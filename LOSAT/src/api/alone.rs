@@ -599,6 +599,130 @@ impl ReportOutputs<'_> {
     }
 }
 
+// The error of a format's run alone.
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+/// The failure of the formats `formats` (positions in the call, ascending) of a call of several
+/// formats whose error is that of their run alone, which the call does not model: BLASTP's
+/// formats of a throw answer whose batches prefetch by the other answer and whose run alone stops
+/// at a batch's prefetch where the call's first format goes on
+/// (`blastp::blast_engine::report_prep::other_stop_error`). The program's entry runs such a format
+/// alone for its error (`ReportOutputs::alone_stop_errors`), before the call's archive ends. It
+/// reads as `refusal`, LOSAT's refusal of that stop (`ListedTitles::stop_refusal`), which stays
+/// where that run writes its report.
+#[derive(Debug)]
+pub(crate) struct AloneStop {
+    pub(crate) formats: Vec<usize>,
+    pub(crate) refusal: anyhow::Error,
+}
+
+impl std::fmt::Display for AloneStop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.refusal, f)
+    }
+}
+
+impl std::error::Error for AloneStop {}
+
+/// The sink of a format's run alone whose bytes are not the format's (its error only,
+/// `ReportOutputs::alone_stop_errors`): `scratch`, of the kind of the format's sink `sink` (review
+/// RV-PORTS0 M6 of line RG-XT X7-2h): where `sink` gives the side files of outfmt 13 and 14 to the
+/// caller's receiver (`OutputSink::Files`, LOSAT Web's), the run alone gives them to a receiver of
+/// the same names that keeps none (`SideFileSink::discarding`), so that it checks and names them as
+/// the format's run in the call does (a writer without them stopped at NCBI's XInclude error,
+/// "Please provide a file name", where the format's own run goes on); every other sink is a
+/// writer, as the caller's writers are and as the library's files of the call are written.
+pub(super) fn alone_sink<'s>(
+    sink: &OutputSink<'_>,
+    scratch: &'s mut (dyn Write + Send),
+) -> OutputSink<'s> {
+    match sink.side_files() {
+        Some(side) => OutputSink::Files(scratch, side.discarding()),
+        None => OutputSink::Writer(scratch),
+    }
+}
+
+impl ReportOutputs<'_> {
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+    /// The result `called` of the search of these outputs, a call of several formats, with each
+    /// error of a format whose run alone decides it (`AloneStop`) replaced by the error of that run:
+    /// `alone` searches the format alone into the outputs that it is given (`ReportOutputs::alone`;
+    /// the program's search of the call's arguments for the format alone), which hold the format's
+    /// `-outfmt` value and a sink of the kind of the format's (`alone_sink`), and whose posts and
+    /// bytes are not the call's (the format failed). Under `FailsAlone` the error is that format's
+    /// (`FormatRefusal::Refused`, at the place of its refusal in the order of the refusals), under
+    /// `FailsCall` the call's, which is that of the first of the stopping formats that fails the
+    /// call (`fails_call`; in the search of a call whose formats are searched apart, `FailsCallAt`,
+    /// the error noted at that format's place, as the stop's was: review RVF1 NEW-1 of PR 2105).
+    /// P2: each format refuses as its run alone does, with every text that run writes before its
+    /// stop (lead items L2-STOPTEXT of line RG item X7-2h PR 2, ad-RG-XT-78, and Left 2 of
+    /// ad-RG-XT-80). The program calls it inside the call's run of records (`run_records`), before
+    /// the call's archive ends, whose error archive is then that error's. Where that run writes its
+    /// report after all, LOSAT's refusal stays (`AloneStop::refusal`). Only a call of several
+    /// formats with such a refusal searches again; any other call's result is `called`.
+    pub(crate) fn alone_stop_errors(
+        &mut self,
+        called: anyhow::Result<()>,
+        alone: &mut dyn FnMut(&mut ReportOutputs<'_>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let stops = |error: &anyhow::Error| error.downcast_ref::<AloneStop>().is_some();
+        let refused_stop = |refusal: &FormatRefusal| refusal.refused_error().is_some_and(stops);
+        if self.formats.len() < 2
+            || (!called.as_ref().is_err_and(stops)
+                && !self
+                    .formats
+                    .iter()
+                    .any(|format| refused_stop(&format.refusal)))
+        {
+            return called;
+        }
+        let mut alone_error = |outfmt: &[u8], sink: &OutputSink<'_>| -> Option<anyhow::Error> {
+            let mut scratch = Vec::new();
+            let mut diagnostics = Vec::new();
+            let mut outputs = ReportOutputs::alone(
+                vec![(outfmt, alone_sink(sink, &mut scratch))],
+                &mut diagnostics,
+                None,
+            );
+            alone(&mut outputs).err()
+        };
+        // The refusal's error, inside the place of the refusal in the order of the call's refusals
+        // (`FormatRefusal::refused_error_mut`).
+        for format in &mut self.formats {
+            if let Some(error) = format
+                .refusal
+                .refused_error_mut()
+                .filter(|error| stops(error))
+            {
+                if let Some(own) = alone_error(format.outfmt, &format.sink) {
+                    *error = own;
+                }
+            }
+        }
+        let Err(error) = called else {
+            return called;
+        };
+        let Some(stop) = error.downcast_ref::<AloneStop>() else {
+            return Err(error);
+        };
+        let failing = stop.formats.iter().copied().find(|&at| {
+            self.formats
+                .get(at)
+                .is_some_and(|format| format.refusal.fails_call())
+        });
+        let Some((at, own)) = failing.and_then(|at| {
+            let format = &self.formats[at];
+            Some((at, alone_error(format.outfmt, &format.sink)?))
+        }) else {
+            return Err(error);
+        };
+        // The format's check of that error, which gives it back: the call's, noted at the format's
+        // place in a call whose formats are searched apart (`FormatRefusal::FailsCallAt`), so that
+        // the call orders it among its searches' errors as the stop's.
+        self.formats[at].refusal.check(Err(own)).and(Err(error))
+    }
+}
+
 // The rerun of a joined archive.
 
 /// The error of a joined archive that the round driver stopped (`FormatRefusal::FailsAlone`

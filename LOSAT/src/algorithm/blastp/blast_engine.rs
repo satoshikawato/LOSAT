@@ -6178,9 +6178,10 @@ fn run_local_formats(
 /// database. The steps are `run`'s and `search_cli`'s, in their order; what differs is what they
 /// read: the records are read already, and the outputs are the caller's. An archive (outfmt 11)
 /// ends as the command line's does (`ReportOutputs::finish_archive`). A later format whose
-/// batches' prefetch stops where the call's first format goes on (`report_prep::AloneStop`) gets
-/// the error of its run alone, made by its search alone (`alone_stop_errors`) before the archive
-/// ends, so that the error archive of a call that fails with it is that error's.
+/// batches' prefetch stops where the call's first format goes on (`api::alone::AloneStop`) gets
+/// the error of its run alone, made by its search alone (`ReportOutputs::alone_stop_errors`)
+/// before the archive ends, so that the error archive of a call that fails with it is that
+/// error's.
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
@@ -6213,132 +6214,24 @@ pub fn run_local_database(
         },
         |(args, _)| args.later_search(),
         |(args, settings), outputs| {
-            // Only a call of several formats has a later format whose batches prefetch by another
-            // answer than the first's (`report_prep::OtherBatches`). The search alone of such a
-            // format makes no strategy file: the call's is the call's (`run_records`).
-            let alone = (outputs.formats.len() > 1).then(|| {
-                let mut alone = args.clone();
-                alone.strategy = None;
-                (alone, settings.clone())
-            });
-            run_local_database_call(args, query_records, query_end, settings, alone, outputs)
+            run_local_database_call(args, query_records, query_end, settings, outputs)
         },
     )
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// The result `called` of the search of a call of several formats whose outputs are `outputs`,
-/// with each error of a later format whose run alone stops at its batches' prefetch where the
-/// call's first format goes on (`report_prep::AloneStop`) replaced by the error of that run, the
-/// search of that format alone of the call's arguments and settings `alone` and its queries (lead
-/// items L2-STOPTEXT of line RG item X7-2h PR 2, ad-RG-XT-78, and Left 2 of ad-RG-XT-80; P2: each
-/// format refuses as its run alone does, with every text that run writes before its stop): under
-/// `FailsAlone` that format's (`FormatRefusal::Refused`), under `FailsCall` the call's, which is
-/// that of the first of the stopping answer's formats that fails the call (`fails_call`; in the
-/// search of a call whose formats are searched apart, `FailsCallAt`, the error noted at that
-/// format's place, as the stop's was: review RVF1 NEW-1 of PR 2105). It runs inside the
-/// call's run of records (`ReportOutputs::run_records`), before the call's archive ends, whose
-/// error archive is then that error's. That run's bytes and posts are not the call's (the format
-/// failed). Where that run writes its report after all, LOSAT's refusal stays
-/// (`AloneStop::refusal`). Only a call with such a refusal searches again.
-#[cold]
-#[inline(never)]
-fn alone_stop_errors(
-    called: Result<()>,
-    outputs: &mut ReportOutputs<'_>,
-    (args, settings): (
-        BlastpArgs,
-        crate::blastinput::ncbi_environment::ApplicationSettings,
-    ),
-    (query_records, query_end): (&[FastaRecord], &QueryEnd),
-) -> Result<()> {
-    use crate::api::local_blast::{FormatOutput, FormatRefusal};
-    let stops = |error: &anyhow::Error| error.downcast_ref::<report_prep::AloneStop>().is_some();
-    let refused_stop = |refusal: &FormatRefusal| refusal.refused_error().is_some_and(stops);
-    if !called.as_ref().is_err_and(stops)
-        && !outputs
-            .formats
-            .iter()
-            .any(|format| refused_stop(&format.refusal))
-    {
-        return called;
-    }
-    let alone_error = |outfmt: &[u8]| -> Option<anyhow::Error> {
-        let mut sink = Vec::new();
-        let mut diagnostics = Vec::new();
-        let mut alone = ReportOutputs {
-            formats: vec![FormatOutput {
-                outfmt,
-                sink: OutputSink::Writer(&mut sink),
-                refusal: FormatRefusal::FailsCall,
-            }],
-            diagnostics: &mut diagnostics,
-            later_warnings: None,
-            hits: None,
-            observer: None,
-            other_outfmts: &[],
-            html_posts: None,
-        };
-        run_local_database_call(
-            args.clone(),
-            query_records,
-            query_end,
-            settings.clone(),
-            None,
-            &mut alone,
-        )
-        .err()
-    };
-    // The refusal's error, inside the place of the refusal in the order of the call's refusals
-    // (`FormatRefusal::refused_error_mut`).
-    for format in &mut outputs.formats {
-        if let Some(error) = format
-            .refusal
-            .refused_error_mut()
-            .filter(|error| stops(error))
-        {
-            if let Some(alone) = alone_error(format.outfmt) {
-                *error = alone;
-            }
-        }
-    }
-    let Err(error) = called else {
-        return called;
-    };
-    let Some(stop) = error.downcast_ref::<report_prep::AloneStop>() else {
-        return Err(error);
-    };
-    let failing = stop.formats.iter().copied().find(|&at| {
-        outputs
-            .formats
-            .get(at)
-            .is_some_and(|format| format.refusal.fails_call())
-    });
-    let Some((at, alone)) =
-        failing.and_then(|at| Some((at, alone_error(outputs.formats[at].outfmt)?)))
-    else {
-        return Err(error);
-    };
-    // The format's check of that error, which gives it back: the call's, noted at the format's
-    // place in a call whose formats are searched apart (`FormatRefusal::FailsCallAt`), so that the
-    // call orders it among its searches' errors as the stop's.
-    outputs.formats[at]
-        .refusal
-        .check(Err(alone))
-        .and(Err(error))
-}
-
-/// [`run_local_database`] of the call's formats together; `alone`, the arguments and settings of
-/// the search of a format alone (`alone_stop_errors`), of a call of several formats.
+/// [`run_local_database`] of the call's formats together. A later format whose error is its run
+/// alone's (`api::alone::AloneStop`) gets the error of its search alone
+/// (`ReportOutputs::alone_stop_errors`), of the call's arguments as the call's search left them:
+/// they are copied only for such a format (PLAN_X72H rule 4 of line RG-XT X7-2h: a call of
+/// several formats copied them before its search). Every field that the call's search sets in them
+/// (the task's case, the archive's handle, the database handler's writes, the matrix's search
+/// path) the search alone sets again before it reads it, so the copy searches as the arguments
+/// given to the call do.
 fn run_local_database_call(
     mut args: BlastpArgs,
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
-    alone: Option<(
-        BlastpArgs,
-        crate::blastinput::ncbi_environment::ApplicationSettings,
-    )>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The warnings of an imported strategy, as the command line's import posts them before its run.
@@ -6371,14 +6264,15 @@ fn run_local_database_call(
         strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |args, outputs| {
-            let called = search_database(args, query_records, query_end, settings, outputs);
-            match alone {
-                Some(alone) => {
-                    alone_stop_errors(called, outputs, alone, (query_records, query_end))
-                }
-                None => called,
-            }
+        |mut args, outputs| {
+            let called = search_database(&mut args, query_records, query_end, &settings, outputs);
+            // The search alone of such a format makes no strategy file: the call's is the call's
+            // (`run_records`).
+            outputs.alone_stop_errors(called, &mut |alone: &mut ReportOutputs<'_>| {
+                let mut own = args.clone();
+                own.strategy = None;
+                run_local_database_call(own, query_records, query_end, settings.clone(), alone)
+            })
         },
     )
 }
@@ -6407,30 +6301,32 @@ fn resolve_db_list(
     list
 }
 
-/// `run_local_database` from the taxid or seqid list on.
+/// `run_local_database` from the taxid or seqid list on, of the call's arguments `args`, which it
+/// leaves to the call (`run_local_database_call`: a format's search alone copies them).
 fn search_database(
-    mut args: BlastpArgs,
+    args: &mut BlastpArgs,
     query_records: &[FastaRecord],
     query_end: &QueryEnd,
-    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     // The handler of the database arguments reads the list before the other handlers (`run`).
-    let list = resolve_db_list(&mut args, &settings, &mut *outputs.diagnostics)?;
+    let list = resolve_db_list(args, settings, &mut *outputs.diagnostics)?;
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     args.matrix_search = Some(settings.matrix_search.clone());
-    let mut resolved = resolve_for_formats(&args, outputs)?;
+    let args: &BlastpArgs = args;
+    let mut resolved = resolve_for_formats(args, outputs)?;
     let database = open_search_database(
-        &args,
+        args,
         &mut resolved,
         list.as_ref(),
-        &settings,
+        settings,
         outputs,
         args.archive.as_ref(),
     )?
     .ok_or_else(crate::blastinput::app::missing_subject_error)?;
-    let xinclude = xinclude_format(&args, outputs)?;
+    let xinclude = xinclude_format(args, outputs)?;
     let no_subjects = SubjectSet {
         records: std::borrow::Cow::Borrowed(&[]),
         placements: seq_range::Placements::default(),
@@ -6454,7 +6350,7 @@ fn search_database(
         check_psiblast_pssm_files(
             &resolved,
             query_records,
-            &pssm_check_scope(&args),
+            &pssm_check_scope(args),
             xinclude.as_ref(),
         )?;
     }

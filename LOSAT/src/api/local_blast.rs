@@ -712,9 +712,9 @@ impl FormatRefusal {
         }
     }
 
-    /// `refused_error`, to replace before the caller takes it (blastp's error of a format's run
-    /// alone in place of LOSAT's refusal of its stop, `blast_engine::alone_stop_errors`), the place
-    /// of the refusal kept.
+    /// `refused_error`, to replace before the caller takes it (the error of a format's run alone
+    /// in place of LOSAT's refusal of its stop, `ReportOutputs::alone_stop_errors`), the place of
+    /// the refusal kept.
     pub(crate) fn refused_error_mut(&mut self) -> Option<&mut anyhow::Error> {
         let FormatRefusal::Refused(error) = self else {
             return None;

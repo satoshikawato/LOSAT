@@ -2643,8 +2643,9 @@ pub(super) struct LoaderAsk {
     prefetched: bool,
     /// Whether a load of the batch makes the ask in the batch's scope, wherever NCBI formats the
     /// report (`LoaderAnswers::entry`): the batch's prefetch where it runs
-    /// (`BatchPrefetch::prefetches`, also one that fails after some loads; of the domain sections
-    /// with one round only), or a PSSM's read (`pssm_read`).
+    /// (`BatchPrefetch::prefetches`, also one that fails after some loads; a domain section's
+    /// counts the batch's domain results, and none runs with rounds: `DomainPrefetch`), or a
+    /// PSSM's read (`pssm_read`).
     batch_load: bool,
     /// For a main report's ask: whether a PSSM of the batch reads its subject in the batch's scope
     /// (`ListedTitles::pssm_reads`), the next round's of the batch's first query or the one that
@@ -2877,9 +2878,10 @@ impl LoaderAnswers {
     /// scope (`deferred`, `LastReport`) is in its own batch's scope too only where a load of the
     /// batch makes it there (`LoaderAsk::batch_load`): `x_PrintXML2Report` only stores the
     /// results, the batch's prefetch loads the reports' subjects, and a domain section's only
-    /// with one round (with rounds NCBI prefetches the main reports' subjects alone), or a PSSM
-    /// reads it; or where another format of the call formats the report in the batch's scope
-    /// (`LastReport::Both`). With `PRE_FETCH_SEQS_LIMIT=0` or a batch over the limit, no prefetch
+    /// with one round (with rounds NCBI prefetches the main reports' subjects alone, the
+    /// section's `BatchPrefetch` none: `DomainPrefetch::None`), or a PSSM reads it; or where
+    /// another format of the call formats the report in the batch's scope (`LastReport::Both`).
+    /// With `PRE_FETCH_SEQS_LIMIT=0` or a batch over the limit, no prefetch
     /// runs. What answered such a load is read in the batch only where a PSSM of the batch reads
     /// it (`LoaderAsk::pssm_read`: the next round's PSSM reads the first query's subjects of the
     /// round, which with rounds make the batch's last report (every round where the batch has one
@@ -2892,7 +2894,6 @@ impl LoaderAnswers {
     fn entry(&self, ask: LoaderAsk, held: bool) -> AskEntry {
         let deferred = ask.last_report && self.last_report != LastReport::InBatch;
         let shown = !deferred || self.last_report == LastReport::Both || ask.pssm_read;
-        let loaded = ask.batch_load && !(ask.section && self.sections_first);
         AskEntry {
             ask,
             batch: self.batch,
@@ -2901,7 +2902,7 @@ impl LoaderAnswers {
                 false => ask.prefetched && !self.sections_first,
             },
             held,
-            in_batch: match (shown, loaded) {
+            in_batch: match (shown, ask.batch_load) {
                 (true, _) => InBatch::Shown,
                 (false, true) => InBatch::Loaded,
                 (false, false) => InBatch::No,

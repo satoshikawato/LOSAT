@@ -10867,6 +10867,27 @@ struct DomainResults<'a> {
         &'a [crate::report::db_subject::HeldMade],
         &'a [crate::algorithm::blastp::held_report::MadeRecord],
     )>,
+    /// NCBI's prefetch of the batch's domain results, which the section's reports read
+    /// (`BlastpReports::batch_seq_aligns`, `BlastpReports::prefetch_limit`).
+    prefetch: DomainPrefetch,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:741-749
+/// NCBI's prefetch of the domain results of a deltablast batch with `-show_domain_hits`
+/// (`DomainResults::prefetch`): one prefetch of the whole set of the batch's domain results with
+/// one round, none with rounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DomainPrefetch {
+    /// One round: after the round's prefetch, one of all of the batch's domain results, whose
+    /// count of Seq-aligns is that of all of them (`s_PreFetchSeqs`), so every section of the
+    /// batch prefetches, or reads its subjects one by one, together (review 6 of line DBID item
+    /// dlzpdb, S1: `1b.ab.f15.pf1`, two sections of one Seq-align each, read one by one at a
+    /// limit of 1).
+    Batch(usize),
+    /// Rounds: NCBI formats the sections with no prefetch of their results.
+    None,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-166
@@ -11192,10 +11213,30 @@ impl<'a> BlastpReports<'a> {
 
     /// The Seq-aligns that NCBI's prefetch counts for a batch of the call whose own count is
     /// `own` (`report_prep::report_values`): those of deltablast's whole batch for a call of its
-    /// round 1 (`DeltaResult::batch_seq_aligns`), else the batch's own.
+    /// round 1 (`DeltaResult::batch_seq_aligns`) and for a domain section of one round
+    /// (`DomainPrefetch::Batch`), else the batch's own.
     fn batch_seq_aligns(&self, own: impl FnOnce() -> usize) -> usize {
-        self.delta_result
-            .map_or_else(own, |result| result.batch_seq_aligns)
+        match (
+            self.delta_result,
+            self.domain_results.map(|domain| domain.prefetch),
+        ) {
+            (Some(result), _) => result.batch_seq_aligns,
+            (None, Some(DomainPrefetch::Batch(seq_aligns))) => seq_aligns,
+            _ => own(),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-737
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:764-766
+    /// The `PRE_FETCH_SEQS_LIMIT` of the call's prefetch, of the run's `limit`
+    /// (`report_prep::refuse_prefetch_environment`): 0 for a domain section with rounds, whose
+    /// results NCBI formats with no prefetch (`DomainPrefetch::None`), as a prefetch at the limit 0
+    /// loads nothing (`s_PreFetchSeqs`, the one reader of the limit), else `limit`.
+    fn prefetch_limit(&self, limit: Option<i32>) -> Option<i32> {
+        match self.domain_results.map(|domain| domain.prefetch) {
+            Some(DomainPrefetch::None) => Some(0),
+            _ => limit,
+        }
     }
 
     /// The database whose walk loads the call's `Hit`s of its held reports
@@ -13915,12 +13956,12 @@ fn prefetch_call<'a>(
     let first_batch_searched = split_steps::searched_batches(&query_batches, &query_batch_skipped)
         .next()
         .is_some_and(|(_, searched)| searched);
-    let prefetch_limit = report_prep::refuse_prefetch_environment(
+    let prefetch_limit = reports.prefetch_limit(report_prep::refuse_prefetch_environment(
         &setup,
         outputs,
         reads.utf8(),
         (first_batch_hits, first_batch_searched),
-    )?;
+    )?);
     let batch_scopes = report_prep::BatchScopes {
         args: &args,
         reports,

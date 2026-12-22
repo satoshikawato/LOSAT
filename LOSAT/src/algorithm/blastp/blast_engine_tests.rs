@@ -4543,3 +4543,35 @@ fn a_stop_ended_at_its_own_check_goes_on_to_its_messages() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-749
+/// The prefetch of a deltablast domain section (`DomainPrefetch`; review 6 of line DBID item
+/// dlzpdb, S1, `1b.ab.f15.pf1`): with one round it counts the Seq-aligns of all of the batch's
+/// domain results, not the section's own, at the run's limit; with rounds none runs, as at the
+/// limit 0. Another call counts its own at the run's limit.
+#[test]
+fn a_domain_sections_prefetch_is_the_batchs_with_one_round_and_none_with_rounds() {
+    let mut reports = BlastpReports::prelim_only(false);
+    assert_eq!(reports.batch_seq_aligns(|| 1), 1);
+    assert_eq!(reports.prefetch_limit(Some(1)), Some(1));
+    let section = |prefetch| DomainResults {
+        lists: &[],
+        gapped_k: None,
+        scope_next: None,
+        before_prefetch: prefetch == DomainPrefetch::None,
+        db_walk: None,
+        prefetch,
+    };
+    reports.domain_results = Some(section(DomainPrefetch::Batch(2)));
+    assert_eq!(reports.batch_seq_aligns(|| 1), 2);
+    for limit in [None, Some(1), Some(i32::MAX)] {
+        assert_eq!(reports.prefetch_limit(limit), limit);
+    }
+    reports.domain_results = Some(section(DomainPrefetch::None));
+    assert_eq!(reports.batch_seq_aligns(|| 1), 1);
+    for limit in [None, Some(1), Some(i32::MAX)] {
+        assert_eq!(reports.prefetch_limit(limit), Some(0));
+    }
+}

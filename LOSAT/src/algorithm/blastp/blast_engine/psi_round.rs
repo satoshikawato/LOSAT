@@ -1360,6 +1360,8 @@ struct DomainCall<'d> {
     /// With rounds NCBI formats the batch's sections before its round 1 is prefetched
     /// (`DomainResults::before_prefetch`).
     before_prefetch: bool,
+    /// NCBI's prefetch of the batch's domain results (`DomainResults::prefetch`).
+    prefetch: super::DomainPrefetch,
 }
 
 /// The walk of `-db` where a domain section makes a held report (`DomainResults::db_walk`): the
@@ -1473,6 +1475,7 @@ impl DomainCall<'_> {
                 scope_next: self.scope_next,
                 before_prefetch: self.before_prefetch,
                 db_walk,
+                prefetch: self.prefetch,
             }),
             record_hits: Some(self.record_hits),
             delta_result: None,
@@ -1841,6 +1844,19 @@ fn search_delta_batch(
         .as_deref()
         .zip(subject_source.database())
         .map(|(side, main)| (main, side.answers()));
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:366-369
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:741-749
+    // With one round NCBI prefetches the batch's domain results as one set, which counts the
+    // Seq-aligns of every query's domain search (gapped, one for each HSP); with rounds it
+    // prefetches none of them (`DomainPrefetch`).
+    let domain_prefetch = match one_round {
+        true => super::DomainPrefetch::Batch(
+            (domains.iter())
+                .map(|query| super::blastp_seq_aligns(std::slice::from_ref(query.list()), true))
+                .sum(),
+        ),
+        false => super::DomainPrefetch::None,
+    };
     if let Some(domain) = domain_reports.as_ref() {
         for (index, domains) in domains.iter().enumerate() {
             let query = batch_queries.start + index;
@@ -1859,6 +1875,7 @@ fn search_delta_batch(
                 apart,
                 followed: !one_round && !alone,
                 before_prefetch: !one_round,
+                prefetch: domain_prefetch,
             };
             let searched = search_call(
                 domain.args.clone(),
@@ -1890,9 +1907,10 @@ fn search_delta_batch(
         write_round_pssm(args, files, first, outputs)?;
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
-    // The prefetches: with one round the round's results, then the domain sections'
-    // (`BlastFormatter_PreFetchSequenceData` of each); with rounds the domain sections are
-    // formatted before the rounds' prefetch.
+    // The prefetches: with one round the round's results, then the batch's domain results
+    // (`BlastFormatter_PreFetchSequenceData` of each set; each section's prefetch counts its
+    // set's Seq-aligns, `DomainPrefetch`); with rounds the domain sections are formatted with no
+    // prefetch, before the rounds' prefetch.
     let mut domain_prefetched = Vec::with_capacity(domain_held.len());
     let mut prefetched: Vec<(DeltaCall<'_>, _, _)> = Vec::with_capacity(held.len());
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365

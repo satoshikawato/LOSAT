@@ -2902,28 +2902,30 @@ fn loader_answers_join_the_next_scope_of_the_last_report() {
 /// `sp|P00002.1|MAIN2|pdb|2XYZ|B`), each the last report's, join where batch 2's prefetch loads the
 /// domain hit before batch 1's report is made there (`xb.ab.f15`), not with
 /// `PRE_FETCH_SEQS_LIMIT=0` (`xb.ab.f15.pf0`) nor where rounds follow, whose domain sections no
-/// prefetch loads (`it.xb.ab.f15`); where another format of the call makes the report in its batch
+/// prefetch loads (`it.xb.ab.f15`: the sections' `BatchPrefetch` runs none, `DomainPrefetch::None`,
+/// while the main reports' runs); where another format of the call makes the report in its batch
 /// (`LastReport::Both`), they join. A main report's domain answer of batch 2 joins too where a
 /// PSSM reads it there.
 #[test]
 fn loader_answers_ask_the_last_report_in_its_batch_where_a_load_makes_it() {
     let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
-    // (rounds follow, the batch's loads run, the call's formats, the two asks join)
-    for (sections_first, loads, last_report, joins) in [
-        (false, true, LastReport::NextBatch, true),
-        (false, false, LastReport::NextBatch, false),
-        (true, true, LastReport::NextBatch, false),
-        (true, false, LastReport::NextBatch, false),
-        (false, false, LastReport::Both, true),
-        (true, true, LastReport::Both, true),
+    // (rounds follow, the main reports' and the sections' loads of the batch run, the call's
+    // formats, the two asks join)
+    for (sections_first, (loads, section_loads), last_report, joins) in [
+        (false, (true, true), LastReport::NextBatch, true),
+        (false, (false, false), LastReport::NextBatch, false),
+        (true, (true, false), LastReport::NextBatch, false),
+        (true, (false, false), LastReport::NextBatch, false),
+        (false, (false, false), LastReport::Both, true),
+        (true, (true, false), LastReport::Both, true),
     ] {
-        let last = |ask: LoaderAsk| LoaderAsk {
+        let last = |ask: LoaderAsk, batch_load| LoaderAsk {
             last_report: true,
-            batch_load: loads,
+            batch_load,
             ..ask
         };
-        let main_db = last(loader_ask(false, false, 0, loads));
-        let section_own = last(loader_ask(true, true, 1, false));
+        let main_db = last(loader_ask(false, false, 0, loads), loads);
+        let section_own = last(loader_ask(true, true, 1, false), section_loads);
         let batch_one = || {
             let mut answers = LoaderAnswers::default();
             answers.next_batch(sections_first, false, last_report);
@@ -2931,7 +2933,7 @@ fn loader_answers_ask_the_last_report_in_its_batch_where_a_load_makes_it() {
             answers.next_batch(sections_first, false, last_report);
             answers
         };
-        let case = format!("{sections_first} {loads} {last_report:?}");
+        let case = format!("{sections_first} {loads} {section_loads} {last_report:?}");
         assert_eq!(
             one_ask(&mut batch_one(), b"pdb|2XYZ|B", section_own),
             joins.then_some(main_db),

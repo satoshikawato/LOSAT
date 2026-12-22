@@ -1446,8 +1446,9 @@ impl Document {
             self.buf.clear();
             let run = self.head.xml_run();
             // BLAST XML's `Hit` reads the run's rank where it makes its names
-            // (`SubjectNames::read_at_hit`); XML2 and JSON write the descriptions in their place.
-            let reads_hit_rank = !self.writer.is_xml2();
+            // (`SubjectNames::read_at_hit`); XML2's and JSON's where they make the descriptions
+            // (`SubjectNames::xml2_read_at_hit`).
+            let xml2 = self.writer.is_xml2();
             let written = self.writer.query(&run, &xml_query, &mut self.buf, |sink| {
                 for HitGroup {
                     subject: src_idx,
@@ -1479,32 +1480,37 @@ impl Document {
                         }
                     }
                     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-407
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:363-417
                     // After the subject's load, the `Hit`'s making ranks its ids: a failed read
                     // posts inside it, before the `Hit`, whose names are the `catch`'s. A subject
                     // whose length throws there is a Bioseq of the archive, whose names read
                     // nothing (`BioseqKey::of_subject`).
-                    let names = match &thrown_names {
-                        Some(thrown) => thrown,
-                        None if reads_hit_rank => {
-                            let (names, failed) = made.read_at_hit();
-                            if let Some(error) = failed {
-                                hit_posts.document(DocumentPosts {
-                                    posts: vec![crate::report::blast_xml::writer::DocumentPost {
-                                        at: sink.position(),
-                                        text: crate::ncbi_exception::error_post_line(
-                                            None,
-                                            crate::ncbi_exception::program_prefix(run.app),
-                                            error.post().as_bytes(),
-                                        ),
-                                        cerr: false,
-                                    }],
-                                    ..Default::default()
-                                });
+                    let caught_xml2;
+                    let (names, failed) = match &thrown_names {
+                        Some(thrown) => (thrown, None),
+                        None if !xml2 => made.read_at_hit(),
+                        None => match made.xml2_read_at_hit() {
+                            (std::borrow::Cow::Borrowed(names), failed) => (names, failed),
+                            (std::borrow::Cow::Owned(names), failed) => {
+                                caught_xml2 = names;
+                                (&caught_xml2, failed)
                             }
-                            names
-                        }
-                        None => made,
+                        },
                     };
+                    if let Some(error) = failed {
+                        hit_posts.document(DocumentPosts {
+                            posts: vec![crate::report::blast_xml::writer::DocumentPost {
+                                at: sink.position(),
+                                text: crate::ncbi_exception::error_post_line(
+                                    None,
+                                    crate::ncbi_exception::program_prefix(run.app),
+                                    error.post().as_bytes(),
+                                ),
+                                cerr: false,
+                            }],
+                            ..Default::default()
+                        });
+                    }
                     let hit = XmlHit::of(names, hit_len(slen));
                     sink.hit(&hit, |hsp_sink| {
                         maker.write_group_hsps(

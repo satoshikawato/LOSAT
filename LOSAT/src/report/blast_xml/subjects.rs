@@ -128,12 +128,24 @@ pub struct SubjectNames {
     /// (`XmlHit::of`): that of the sequence that the lookup of the Seq-align id gives, where its
     /// Bioseq's build throws (`of_thrown`, `ParsedSubject::given_length`); `None` for the others.
     pub given_length: Option<usize>,
-    /// The read of the run's rank that outfmt 5's making of the `Hit` makes, where it ranks a
-    /// `gi` (`ParsedSubject::xml_hit`: blast_formatter's subjects with parsed Seq-ids), with the
-    /// names of NCBI's `catch` that a failed read gives (`read_at_hit`); `None`: the making reads
-    /// nothing. XML2 and JSON do not read it (they write `descriptions`). Boxed: almost every
-    /// `Hit` reads nothing.
-    pub read: Option<Box<(crate::seqid::rank::PrintedRank, SubjectNames)>>,
+    /// The reads of the run's rank that the documents' making of the `Hit` makes where it ranks a
+    /// `gi` (blast_formatter's subjects with parsed Seq-ids), with the names of NCBI's `catch`
+    /// that a failed read gives (`read_at_hit`, `xml2_read_at_hit`); `None`: no making reads it.
+    /// Boxed: almost every `Hit` reads nothing.
+    pub read: Option<Box<HitRead>>,
+}
+
+/// The reads of the run's rank that the making of a `Hit` makes (`SubjectNames::read`).
+#[derive(Clone)]
+pub struct HitRead {
+    /// Outfmt 5's (`ParsedSubject::xml_hit`).
+    pub outfmt5: crate::seqid::rank::PrintedRank,
+    /// XML2's and JSON's: the definition line whose `HitDescr` first ranks a `gi` and the read
+    /// there (`ParsedSubject::hit_descriptions`), where the walk of the lines reaches it.
+    pub xml2: Option<(usize, crate::seqid::rank::PrintedRank)>,
+    /// The names of outfmt 5's `catch` (`SubjectNames::of_unknown`), whose one `HitDescr` (the
+    /// Seq-align id) is the one that the `catch` of XML2 and JSON adds.
+    pub caught: SubjectNames,
 }
 
 impl SubjectNames {
@@ -437,7 +449,7 @@ impl SubjectNames {
         if subject.scope_finds_none() {
             return Self::of_unloaded(subject.alignment_fasta());
         }
-        let mut descriptions = subject.hit_descriptions();
+        let (mut descriptions, reads_at) = subject.hit_descriptions();
         let lineless = subject
             .deflines()
             .iter()
@@ -453,6 +465,10 @@ impl SubjectNames {
                 None => {}
             }
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:368-373
+        // The walk ranks each line's ids before anything else of the line, so it reads the run's
+        // rank at the stop's line too (before its null best id's handle or `GetTaxInfo` throw).
+        let xml2 = reads_at.filter(|&(at, _)| stop.as_ref().is_none_or(|&(stop, _)| at <= stop));
         if let Some((at, answer)) = stop {
             descriptions.truncate(at);
             descriptions.push(HitDescription {
@@ -465,10 +481,16 @@ impl SubjectNames {
         }
         let volume_taxids = subject.volume_taxids();
         let (hit, printed) = subject.xml_hit();
-        // The `catch`'s names that a failed read of the run's rank gives (outfmt 5 alone reads
-        // `read`, so the XML2 descriptions are not kept twice).
-        let read = (printed != crate::seqid::rank::PrintedRank::none())
-            .then(|| Box::new((printed, Self::of_unknown(subject.alignment_fasta()))));
+        // The `catch`'s names that a failed read of the run's rank gives (XML2's and JSON's are
+        // made from `descriptions` at the read, `xml2_read_at_hit`).
+        let read =
+            (printed != crate::seqid::rank::PrintedRank::none() || xml2.is_some()).then(|| {
+                Box::new(HitRead {
+                    outfmt5: printed,
+                    xml2,
+                    caught: Self::of_unknown(subject.alignment_fasta()),
+                })
+            });
         let Some((id, title, accession)) = hit else {
             return SubjectNames {
                 descriptions,
@@ -501,11 +523,43 @@ impl SubjectNames {
     /// failure, whose post NCBI writes inside the read, before the `Hit`.
     pub fn read_at_hit(&self) -> (&SubjectNames, Option<crate::seqid::rank::RankError>) {
         match &self.read {
-            Some(read) => match read.0.read() {
+            Some(read) => match read.outfmt5.read() {
                 Ok(()) => (self, None),
-                Err(error) => (&read.1, Some(error)),
+                Err(error) => (&read.caught, Some(error)),
             },
             None => (self, None),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:363-389, 412-417
+    /// The names that the `Hit` of XML2 and JSON writes, after the read of the run's rank that
+    /// its making makes (`HitRead::xml2`): these, or where the read fails (the run's first of an
+    /// unreadable value) these with the `HitDescr` of the lines before the line that read it and
+    /// then the `catch`'s one (the Seq-align id alone: NCBI pushes each line's `HitDescr` as it
+    /// makes it, and the `catch` adds its own), with the failure, whose post NCBI writes inside
+    /// the read. The length stays the record's (the `catch`'s `GetLength` of the Seq-align id).
+    pub fn xml2_read_at_hit(
+        &self,
+    ) -> (
+        std::borrow::Cow<'_, SubjectNames>,
+        Option<crate::seqid::rank::RankError>,
+    ) {
+        let Some((at, printed)) = self.read.as_ref().and_then(|read| read.xml2) else {
+            return (std::borrow::Cow::Borrowed(self), None);
+        };
+        match printed.read() {
+            Ok(()) => (std::borrow::Cow::Borrowed(self), None),
+            Err(error) => {
+                let caught = &self.read.as_ref().expect("a read has its catch").caught;
+                let mut descriptions = self.descriptions[..at].to_vec();
+                descriptions.extend(caught.descriptions.iter().cloned());
+                let names = SubjectNames {
+                    descriptions,
+                    read: None,
+                    ..self.clone()
+                };
+                (std::borrow::Cow::Owned(names), Some(error))
+            }
         }
     }
 }

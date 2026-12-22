@@ -7433,16 +7433,38 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:365-388
     /// The `HitDescr` of each definition line (XML2 and JSON), without the scientific names; those
     /// of the lines from the first one without a Seq-id on are not written
-    /// (`blast_xml::SubjectNames::of_parsed`).
-    pub fn hit_descriptions(&self) -> Vec<HitDescription> {
-        self.set
+    /// (`blast_xml::SubjectNames::of_parsed`). Made with the rank that the `Hit` makes them with
+    /// (`SubjectRank::made`, which reads nothing), with the first line whose `HitDescr` ranks a
+    /// `gi` (its id list and its best id, before anything else of the line) and the read of the
+    /// run's rank that its making makes there (`SubjectRank::printed`; `None` where no line's
+    /// making reads it): a failed read leaves for NCBI's `catch` there
+    /// (`blast_xml::SubjectNames::xml2_read_at_hit`).
+    pub fn hit_descriptions(
+        &self,
+    ) -> (
+        Vec<HitDescription>,
+        Option<(usize, crate::seqid::rank::PrintedRank)>,
+    ) {
+        let rank = self.rank.made();
+        let reads_at = self
+            .set
+            .deflines
+            .iter()
+            .enumerate()
+            .find_map(|(at, defline)| {
+                let printed = self.rank.printed(&defline.ids);
+                (printed != crate::seqid::rank::PrintedRank::none()).then_some((at, printed))
+            });
+        let descriptions = self
+            .set
             .deflines
             .iter()
             .map(|defline| {
                 let mut id = Vec::new();
-                label::seqid_list_string(&defline.ids, true, &mut id);
+                let Ok(()) = label::seqid_list_string_with(rank, &defline.ids, true, &mut id);
                 let mut accession = Vec::new();
-                if let Some(best) = defline.display_id() {
+                let Ok(best) = defline.display_id_with(rank);
+                if let Some(best) = best {
                     label::format_label(best, false, &mut accession);
                 }
                 HitDescription {
@@ -7453,7 +7475,8 @@ impl ParsedSubject {
                     taxonomy: HitTaxonomy::Unnamed,
                 }
             })
-            .collect()
+            .collect();
+        (descriptions, reads_at)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:935-976

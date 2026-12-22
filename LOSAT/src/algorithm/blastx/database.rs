@@ -979,6 +979,11 @@ impl ReportedSubjects {
         // A pairwise report's reads (`pairwise_read_order`), of the lists that the formatter's cut
         // keeps (`BatchResults::cut_lists`).
         let (after, pairwise_reading) = after;
+        // Whether the pairwise report sorts the hits (`-sorthits` 1 to 4: `BioseqReads`).
+        let sorted_pairwise = pairwise
+            && pairwise_reading
+                .as_ref()
+                .is_some_and(|reading| reading.sort.sorts_hits());
         let pairwise_reading = pairwise_reading
             .filter(|_| one_by_one && after.run().is_some_and(|run| run.after.is_pairwise()));
         let mut pairwise_reads = Vec::new();
@@ -1044,7 +1049,10 @@ impl ReportedSubjects {
         let taxdb_found = database.db.taxdb_found();
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
         // Seq-align id alone.
-        let bioseq_reads = crate::report::db_subject::BioseqReads { taxonomy };
+        let bioseq_reads = crate::report::db_subject::BioseqReads {
+            taxonomy,
+            sorted_pairwise,
+        };
         let reads = tabular_reads || pairwise || structured || taxids || taxonomy;
         // The holders' records that the reports write for subjects (`shared::ShownHolders`).
         let shown_records = if reports {

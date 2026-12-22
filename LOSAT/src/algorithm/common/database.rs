@@ -5827,6 +5827,9 @@ pub(crate) struct ParsedShown {
     pub(crate) tabular: bool,
     /// Outfmt 0 (`check_shown_parsed_subject`).
     pub(crate) pairwise: bool,
+    /// A pairwise report (outfmt 0 to 4) that sorts each query's hits (`-sorthits` 1 to 4,
+    /// `report::hit_sort::ReportSort::sorts_hits`; `report::db_subject::BioseqReads`).
+    pub(crate) sorted_pairwise: bool,
     /// The structured documents, outfmt 5 and 13 to 16, which read the subject's Bioseq for its
     /// ids and title.
     pub(crate) structured: bool,
@@ -5968,10 +5971,12 @@ impl ParsedShown {
     }
 
     /// What the reports that read the subject's Bioseq write of it
-    /// (`report::db_subject::BioseqReads`): the taxids, which the organism report also reads.
+    /// (`report::db_subject::BioseqReads`): the taxids, which the organism report also reads, and
+    /// whether a pairwise report sorts the hits.
     pub(crate) fn bioseq_reads(self) -> crate::report::db_subject::BioseqReads {
         crate::report::db_subject::BioseqReads {
             taxonomy: self.taxonomy,
+            sorted_pairwise: self.sorted_pairwise,
         }
     }
 

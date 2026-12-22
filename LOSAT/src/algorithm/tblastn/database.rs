@@ -1443,13 +1443,15 @@ pub(super) fn seq_aligns_of(hitlists: &[KappaResultHitList], gapped: bool) -> us
 /// 20) whose fields read the subject (`report::tabular::reads_subject`), outfmt 0, the
 /// structured documents (5, 13 to 16), the formats that join the alignments of following hits
 /// whose Seq-align ids match (0, 5, 13 to 16), those that write the sequences' taxids (13 to 16,
-/// the tabular reports of taxonomy fields), and whether the first format's batches prefetch the
+/// the tabular reports of taxonomy fields), whether the first format's batches prefetch the
 /// subjects (`format`, `prefetch_format`), at the run's `PRE_FETCH_SEQS_LIMIT` `limit`
-/// (`RunPrefetch`, which makes both once).
+/// (`RunPrefetch`, which makes both once), and whether a pairwise report sorts the hits by the
+/// run's `sort` (`ParsedShown::sorted_pairwise`).
 fn parsed_shown(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
     format: shared::PrefetchFormat,
     limit: Option<i32>,
+    sort: crate::report::hit_sort::ReportSort,
 ) -> crate::algorithm::common::database::ParsedShown {
     let pairwise = formats
         .iter()
@@ -1481,6 +1483,7 @@ fn parsed_shown(
             )
         }),
         pairwise,
+        sorted_pairwise: pairwise && sort.sorts_hits(),
         structured: formats
             .iter()
             .any(|format| super::stage_e_report::is_structured_xml(format.outfmt)),
@@ -1567,21 +1570,25 @@ pub(super) struct RunPrefetch {
 }
 
 impl RunPrefetch {
-    /// Of the run's formats `formats`, at the run's `PRE_FETCH_SEQS_LIMIT`.
-    pub(super) fn of(formats: &[crate::api::local_blast::FormatOutput<'_>]) -> Self {
-        Self::at(formats, shared::prefetch_seqs_limit())
+    /// Of the run's formats `formats` and sorts `sort`, at the run's `PRE_FETCH_SEQS_LIMIT`.
+    pub(super) fn of(
+        formats: &[crate::api::local_blast::FormatOutput<'_>],
+        sort: crate::report::hit_sort::ReportSort,
+    ) -> Self {
+        Self::at(formats, shared::prefetch_seqs_limit(), sort)
     }
 
-    /// Of the formats `formats`, at the `PRE_FETCH_SEQS_LIMIT` `limit`.
+    /// Of the formats `formats` and sorts `sort`, at the `PRE_FETCH_SEQS_LIMIT` `limit`.
     pub(super) fn at(
         formats: &[crate::api::local_blast::FormatOutput<'_>],
         limit: Option<i32>,
+        sort: crate::report::hit_sort::ReportSort,
     ) -> Self {
         let format = prefetch_format(formats);
         Self {
             format,
             limit,
-            shown: parsed_shown(formats, format, limit),
+            shown: parsed_shown(formats, format, limit, sort),
         }
     }
 

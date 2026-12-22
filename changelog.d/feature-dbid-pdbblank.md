@@ -1,9 +1,13 @@
 - The search programs now write a `-db` sequence whose Seq-align ID is a pdb ID without a chain
   (`pdb|1ABC|`) and whose lookup first gives a sequence of another chain (`pdb|1ABC|AB`,
-  `pdb|1ABC|A`) as NCBI BLAST+ 2.17.0 writes it: NCBI's scope gets no sequence by that ID, so the
+  `pdb|1ABC|A`) as NCBI BLAST+ 2.17.0 writes it: NCBI BLAST+ gets no sequence by that ID, so the
   reports show `Unknown`, skip the alignment as no longer in the database and give length 0, and
-  the JSON reports and a table's `slen` without other subject fields give the length of the
-  sequence that the lookup gives. Before, LOSAT refused such a sequence in every format but
-  `-outfmt 18`. LOSAT still refuses it where NCBI stops: the default `saccver` of `-outfmt 6`, `7`
-  and `10` (after NCBI's rows before the stop), and `losat blast_formatter`, as NCBI's
-  `blast_formatter` then asks NCBI's servers for the ID.
+  `-outfmt 13` to `16` and a table's `slen` without other subject fields give the length of the
+  sequence that the lookup gives. Before, LOSAT refused such a sequence outside `-outfmt 18`.
+  LOSAT still refuses it where NCBI stops: the default `saccver` of `-outfmt 6`, `7` and `10`
+  (after NCBI's rows before the stop). It also still refuses it where NCBI shows it and a hit of a
+  matching ID as one hit (that hit next to it in `-outfmt 0`, `5` and `13` to `16` and in tables
+  of `qcovs` or `qcovus`, or `-sorthits 1` to `4` in `-outfmt 0` to `4`, which can sort it next to
+  that hit), with `-show_gis` in `-outfmt 0` to `4`, in a minus-strand frame of `tblastn` and
+  `tblastx` with an alignment field, and in `losat blast_formatter`, as NCBI's `blast_formatter`
+  then asks NCBI's servers for the ID.

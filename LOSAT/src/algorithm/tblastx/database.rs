@@ -1249,7 +1249,14 @@ pub(crate) fn titles_prefetched(
         .iter()
         .map(|format| super::report::output_format(format.outfmt))
         .collect();
-    parsed_shown(&shown, prefetch_format(formats), limit).titles == shared::TitleReads::Prefetched
+    parsed_shown(
+        &shown,
+        prefetch_format(formats),
+        limit,
+        crate::report::hit_sort::ReportSort::default(),
+    )
+    .titles
+        == shared::TitleReads::Prefetched
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
@@ -1288,11 +1295,13 @@ pub(crate) fn batches_prefetch(
 /// (`reported_subjects`, the batches' refusal of a subject with the id of a query): the batches
 /// prefetch the subjects for the first format, as NCBI's prefetch asks it (`prefetch_format`), at
 /// the run's `PRE_FETCH_SEQS_LIMIT` `limit` (`shared::prefetch_seqs_limit`, read once by the run:
-/// review 3 of line RG-KB item 9b-2, R3-L2).
+/// review 3 of line RG-KB item 9b-2, R3-L2); a pairwise report sorts the hits by the run's `sort`
+/// (`ParsedShown::sorted_pairwise`; the titles alone read none, `titles_prefetched`).
 pub(crate) fn parsed_shown(
     formats: &[super::report::TblastxOutputFormat],
     prefetch_format: shared::PrefetchFormat,
     limit: Option<i32>,
+    sort: crate::report::hit_sort::ReportSort,
 ) -> ParsedShown {
     let pairwise = formats.iter().any(|format| format.is_pairwise());
     ParsedShown {
@@ -1305,6 +1314,7 @@ pub(crate) fn parsed_shown(
         ),
         tabular: formats.iter().any(|format| format.tabular_reads_subject()),
         pairwise,
+        sorted_pairwise: pairwise && sort.sorts_hits(),
         structured: formats.iter().any(|format| format.is_structured_xml()),
         joined: pairwise
             || formats

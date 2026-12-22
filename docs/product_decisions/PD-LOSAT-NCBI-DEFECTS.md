@@ -3354,9 +3354,11 @@ file would differ, and NCBI's programs still could not open the database).
     on every platform, also those that libc++ (NCBI's macOS builds) reads otherwise: `inf` and `nan`
     read as 0 and fail the read; a number ends at the first byte that does not continue it (`0x10`
     is 0, `5x` is 5); one past the range of a double is the largest double with its sign and fails
-    the read; one below the range of a normal double is kept (`1e-320`); a failed read ends a binary
-    line's values, the rest staying 0 (fixture rows `p_pct_lib`, `v_pct_lib`, `v_pct_lib_a` to
-    `v_pct_lib_c`; an explicit rejection of version 1.72 until 2026-12-23).
+    the read; one below the range of a normal double is rounded to the nearest subnormal double or
+    to 0, and the read goes on (`1e-320` is written back as 9.99989e-321, `1e-400` as 0, `-1e-400`
+    as -0); a failed read ends a binary line's values, the rest staying 0 (fixture rows `p_pct_lib`,
+    `v_pct_lib`, `v_pct_lib_a` to `v_pct_lib_c`; an explicit rejection of version 1.72 until
+    2026-12-23).
   - A `-checkdup` interval whose start falls below 0 is printed as NCBI's `size_t` wrap.
 
 ## Explicit rejections (rule 3)

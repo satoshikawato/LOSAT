@@ -100,9 +100,10 @@ def make_counts(windowmasker, env):
     with open(os.path.join(counts, "u4_pctwords.ascii"), "wb") as f:
         f.write(b"\n".join(kept[:at] + words + kept[at:]))
     # ##pct: lines whose numbers libc++ (NCBI's macOS builds) reads otherwise: an infinity or a
-    # NaN, a number with a letter after it, one beyond the range of a double, a subnormal one.
+    # NaN, a number with a letter after it, one beyond the range of a double, a subnormal one, and
+    # a negative one below the subnormals (NCBI's Linux build reads it as -0).
     numbers = [b"0", b"-nan", b"INF", b"infinity", b"0x10", b"5x", b"2.5f", b"1e5e", b"1e999", b"-1e999",
-               b"1e-320", b"nan", b"2.5e-308", b"0e999x", b"1P3"]
+               b"1e-320", b"nan", b"2.5e-308", b"0e999x", b"1P3", b"-1e-400"]
     words = [b"##pct: %d %s" % (i, number) for i, number in enumerate(numbers)]
     with open(os.path.join(counts, "u4_pctlib.ascii"), "wb") as f:
         f.write(b"\n".join(kept[:at] + words + kept[at:]))
@@ -111,7 +112,9 @@ def make_counts(windowmasker, env):
         data = f.read()
     length = int.from_bytes(data[4:8], "little")
     for name, line in (("u4_pctcut.binary", b"##pct: 500 0 0.1 abc 0.3"),
-                       # Numbers that libc++ reads otherwise: the read of each fails the stream.
+                       # Numbers that libc++ reads otherwise. In NCBI's Linux build, in a,
+                       # `1e-320` reads (a subnormal) and `5x` reads 5, and the next read, of the
+                       # `x`, fails the stream; in b `1e999` and in c `inf` fail it.
                        ("u4_pctlib_a.binary", b"##pct: 5 0 1e-320 5x 7 8"),
                        ("u4_pctlib_b.binary", b"##pct: 4 0 50 1e999 99 100"),
                        ("u4_pctlib_c.binary", b"##pct: 3 0 inf 50 60")):

@@ -131,9 +131,7 @@ fn the_counts_modes_refuse_what_ncbi_gives_no_one_result_for() {
 
 // What -convert refuses (review of line NP item M5b, 2026-11-21): the optimized formats of units
 // of 0 letters (NCBI's search for its table size never ends) and units of 17 letters or more
-// (NCBI's reverse complement shifts past 32 bits). A ##pct: word that C++ libraries read
-// differently, refused here until 2026-12-23, is read as NCBI's Linux build reads it: `inf` is 0,
-// as NCBI 2.17.0's windowmasker writes it back from this file (probe of 2026-12-23).
+// (NCBI's reverse complement shifts past 32 bits).
 #[test]
 fn the_convert_mode_refuses_what_ncbi_gives_no_one_result_for() {
     let refusal = |what: &str| format!("Error: {what} is not supported by LOSAT's WINDOWMASKER\n");
@@ -180,8 +178,26 @@ fn the_convert_mode_refuses_what_ncbi_gives_no_one_result_for() {
             )
         )
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A ##pct: word that C++ libraries read differently, refused by -convert until 2026-12-23, is read
+// as NCBI's Linux build (libstdc++) reads it on every platform: `inf` reads as 0, as NCBI 2.17.0's
+// windowmasker writes it back from this file (probe of 2026-12-23).
+#[test]
+fn the_convert_mode_writes_a_pct_word_inf_back_as_0_as_ncbis_linux_build_does() {
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-windowmasker-convert-inf-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
     let inf = dir.join("inf.ascii");
-    std::fs::write(&inf, format!("##pct: 0 inf\n4\n{body}")).unwrap();
+    std::fs::write(
+        &inf,
+        "##pct: 0 inf\n4\n0 5\n\n>t_threshold 6\n>t_extend 5\n>t_low 1\n>t_high 100\n",
+    )
+    .unwrap();
     let inf = inf.to_str().unwrap();
     assert_eq!(
         run_words(&["-convert", "-in", inf, "-sformat", "ascii"]),

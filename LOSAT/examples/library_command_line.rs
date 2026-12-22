@@ -32,8 +32,11 @@
 //! `-outfmt`, or with `-outfmt_own` where the call does not write the argv's own format (LOSAT
 //! Web's call of the other hit list size); `-outfmt_own` alone makes no format. A format that
 //! failed alone has its error in the file `<out>.<n>.refused`; what the call wrote of it stays in
-//! `<out>.<n>`, which the caller drops. A failed call has its error also in `<out>.error`, and
-//! `<out>.silent` where the run ended without a post (`NativeError::silent_end`), an end LOSAT
+//! `<out>.<n>`, which the caller drops. What the call posts for a format besides its standard
+//! error (the diagnostics, its first format's posts), the format's receiver
+//! (`ReportOutputs::later_warnings`, which LOSAT Web adds to stream 3 after the diagnostics), goes
+//! to `<out>.<n>.posts` where it is not empty. A failed call has its error also in `<out>.error`,
+//! and `<out>.silent` where the run ended without a post (`NativeError::silent_end`), an end LOSAT
 //! Web's adapter does not have. The records are read as LOSAT Web's adapter reads them
 //! (`read_search_inputs` with what the argv writes of them), and no check of the records for the
 //! formats (`run`'s) comes before the call, as the adapter makes none of the library's.
@@ -394,9 +397,10 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// alone then searches nothing), and where it shares psiblast's search of rounds
 /// (`BlastpArgs::archive_share`) and the search stopped it (`archive_end`), its run alone
 /// (`rerun_command`) writes the rest of it after the bytes the search wrote (`SkippingWriter`),
-/// that run's error failing it alone. The reports go to
-/// `<path>.<n>` (outfmt 13 and 14 as the command line's `-out`, with their side files next to
-/// it), and the error of each format that failed alone to `<path>.<n>.refused`. The call's error
+/// that run's error failing it alone, and its posts being the archive's receiver. The reports go
+/// to `<path>.<n>` (outfmt 13 and 14 as the command line's `-out`, with their side files next to
+/// it), the error of each format that failed alone to `<path>.<n>.refused`, and each format's
+/// receiver (`ReportOutputs::later_warnings`) to `<path>.<n>.posts`. The call's error
 /// is the run's, also in `<path>.error` (`<path>.silent` marks a run that ended without a post).
 fn web_call(
     program: Program,
@@ -598,7 +602,9 @@ fn web_call(
     drop(outputs);
     // The joined archive's end, as the adapter's `run::search` ends it (`archive_end`): whole;
     // failed on its own; or stopped after the bytes that the shared search wrote of it, its run
-    // alone writing the rest of it into its file (`SkippingWriter`), whose posts are not the call's.
+    // alone writing the rest of it into its file (`SkippingWriter`), whose posts are not the call's
+    // diagnostics but the archive's receiver: they replace what the shared search posted of it
+    // (`Searched::later` of the adapter).
     if let (Ok(()), Some((position, rerun))) = (&result, joined) {
         let written = files[position].metadata().map_or(0, |file| file.len());
         match losat::web_adapter::archive_end(refused[position].take(), written) {
@@ -624,6 +630,7 @@ fn web_call(
                     run_search(rerun, &mut outputs)
                 });
                 drop(outputs);
+                later[position] = posts;
                 refused[position] = rerun.err();
             }
         }
@@ -634,6 +641,13 @@ fn web_call(
                 &format!("{}.{}.refused", call.path, number + 1),
                 &error_bytes(error),
             )?;
+        }
+    }
+    // Each format's receiver (`ReportOutputs::later_warnings`): what the call posts for it beside
+    // the diagnostics, which LOSAT Web adds to stream 3 after them.
+    for (number, posts) in later.iter().enumerate() {
+        if !posts.is_empty() {
+            write_file(&format!("{}.{}.posts", call.path, number + 1), posts)?;
         }
     }
     let Err(error) = result else {

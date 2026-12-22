@@ -1,15 +1,17 @@
 //! The `run_local` calls that LOSAT Web makes for an argv: for each line of standard input,
 //! `key<TAB>program<TAB>word<TAB>word...` (the argv after `losat`, one word per field), one JSON
 //! line on standard output, `{"key": ..., "calls": [[{"outfmt": ..., "number": ..., "stream": ...,
-//! "fails": "call"|"alone"}, ...], ...]}`: the argv's outputs (`run::outputs`) in the calls of the
-//! run (`run::search_groups`), each call's formats in its order, a format failing the call where it
-//! is the argv's own (`Output::requested`, `FormatRefusal::FailsCall`) and alone otherwise
-//! (`FormatRefusal::FailsAlone`), as `run::search` gives them. An argv that the adapter does not
-//! parse gives `{"key": ..., "error": ...}`.
+//! "fails": "call"|"alone", "handler": ...}, ...], ...]}`: the argv's outputs (`run::outputs`) in
+//! the calls of the run (`run::search_groups`), each call's formats in its order, a format failing
+//! the call where it is the argv's own (`Output::requested`, `FormatRefusal::FailsCall`) and alone
+//! otherwise (`FormatRefusal::FailsAlone`), as `run::search` gives them; `handler`, where it is
+//! not empty, the formatting handler's warnings that the run adds to stream 3 for a format after
+//! the first of its call (`run::handler_warnings`, which the search does not write: `search_all`).
+//! An argv that the adapter does not parse gives `{"key": ..., "error": ...}`.
 //!
 //! A test-only tool (line RG-XT item X7-2h): `LOSAT/tests/multi_format_diff.py` runs each call with
 //! the library's entries (`LOSAT/examples/library_command_line.rs`, `-outfmt_alone`) and compares
-//! each format with its run alone.
+//! each format, its report and what the run posts for it, with its run alone.
 //!
 //! ```text
 //! printf 'k1\tblastp\t-query\tq.faa\t-subject\ts.faa\t-outfmt\t6\n' |
@@ -19,7 +21,7 @@
 use std::io::{BufRead, Write};
 
 use losat_web_adapter::json;
-use losat_web_adapter::run::{outputs, parse_run, search_groups};
+use losat_web_adapter::run::{handler_warnings, outputs, parse_run, search_groups};
 
 fn main() {
     let stdin = std::io::stdin();
@@ -50,11 +52,22 @@ fn main() {
                         out.push_str("{\"outfmt\": ");
                         json::string(&mut out, &format.outfmt);
                         out.push_str(&format!(
-                            ", \"number\": {}, \"stream\": {}, \"fails\": \"{}\"}}",
+                            ", \"number\": {}, \"stream\": {}, \"fails\": \"{}\"",
                             format.number,
                             format.stream,
                             if format.requested { "call" } else { "alone" }
                         ));
+                        // What the run adds for a format after the first of its call: the
+                        // handler's warnings, NCBI's fixed ASCII texts with the program's name.
+                        let handler = match at {
+                            0 => Vec::new(),
+                            _ => handler_warnings(program, &command, format.number),
+                        };
+                        if !handler.is_empty() {
+                            out.push_str(", \"handler\": ");
+                            json::string(&mut out, &String::from_utf8_lossy(&handler));
+                        }
+                        out.push('}');
                     }
                     out.push(']');
                 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,6 +19,9 @@ import multi_format_matrix as matrix  # noqa: E402
 
 def result(rc: int, *streams: bytes, stderr: bytes = b"") -> diff.Result:
     return diff.Result(rc, list(streams), stderr)
+
+
+W = diff.WebFormat
 
 
 class ListsTests(unittest.TestCase):
@@ -131,10 +135,12 @@ class WebCallTests(unittest.TestCase):
 
     @staticmethod
     def line(key, *calls, error=None):
+        """A JSON line of web_calls: each call's formats (outfmt, fails[, handler])."""
         entry = {"key": key}
         if error is None:
-            entry["calls"] = [[{"outfmt": outfmt, "number": int(outfmt.split()[0]), "stream": 0,
-                                "fails": "call" if fails else "alone"} for outfmt, fails in call] for call in calls]
+            entry["calls"] = [[{"outfmt": one[0], "number": int(one[0].split()[0]), "stream": 0,
+                                "fails": "call" if one[1] else "alone", **({"handler": one[2]} if one[2:] else {})}
+                               for one in call] for call in calls]
         else:
             entry["error"] = error
         return diff.json.dumps(entry)
@@ -146,8 +152,12 @@ class WebCallTests(unittest.TestCase):
         self.assertEqual(lines[1].split("\t")[0], "db.x7.bp.c | 0")
         calls = diff.read_calls(self.line("db.x7.bp.c | 6 qseqid sseqid", [("6 qseqid sseqid", True), ("6", False)])
                                 + "\n" + self.line("db.x7.bp.c | 20", error="bad"))
-        self.assertEqual(calls, {("db.x7.bp.c", "6 qseqid sseqid"): [(("6 qseqid sseqid", True), ("6", False))],
+        self.assertEqual(calls, {("db.x7.bp.c", "6 qseqid sseqid"): [(diff.WebFormat("6 qseqid sseqid", True),
+                                                                       diff.WebFormat("6", False))],
                                  ("db.x7.bp.c", "20"): "bad"})
+        # The formatting handler's warnings that LOSAT Web adds for a later format (web_calls' `handler`).
+        calls = diff.read_calls(self.line("db.x7.bp.c | 0", [("0", True), ("6", False, "Warning: [blastp] h\n")]))
+        self.assertEqual(calls[("db.x7.bp.c", "0")][0][1], ("6", False, b"Warning: [blastp] h\n"))
 
     def test_each_call_runs_once_and_the_own_format_alone_not_at_all(self):
         calls = diff.read_calls("\n".join([
@@ -168,14 +178,16 @@ class WebCallTests(unittest.TestCase):
         masker = diff.Case("m", "blastn", ["-window_masker_db", "w"], {}, [], owns=["6"])
         self.assertEqual(diff.web_calls(masker, {}, skipped), [])
         psi = diff.Case("p", "psiblast", ["-out_pssm", "x"], {}, [], owns=["6"])
-        calls = {("p", "6"): [(("6", True), ("7", False)), (("11", False),)]}
+        calls = {("p", "6"): [(diff.WebFormat("6", True), diff.WebFormat("7", False)),
+                              (diff.WebFormat("11", False),)]}
         self.assertEqual([text for _, _, text in diff.web_calls(psi, calls, skipped)], ["[6*,7]"])
         self.assertEqual(skipped, {f"blastn cell ({diff.NOT_RUN_WEB['masker']})": 1,
                                    f"psiblast call ({diff.NOT_RUN_WEB['pssm']})": 1})
         self.assertEqual(diff.NOT_RUN_IMPORT, diff.not_run(
             {**NotRunTests.ROW, "extra_args": "-import_search_strategy s.asn"}))
 
-    CALL = (("6", True), ("7", False), ("11", False), ("0", False))
+    CALL = (diff.WebFormat("6", True), diff.WebFormat("7", False), diff.WebFormat("11", False),
+            diff.WebFormat("0", False))
 
     def classes(self, alone, multi, call=CALL):
         return [diff.classify_web(position, call, alone, multi) for position in range(len(call))]
@@ -231,7 +243,139 @@ class WebCallTests(unittest.TestCase):
         rows = diff.web_rows(self.CASE, "[6*,7,11,0]", self.CALL, alone,
                              self.web(0, [b"a", b"b", b"c", b""], [None, None, None, b"e"]))
         self.assertEqual(rows[3][6:], ["0r", "0", "0", "y", "e"])
-        self.assertEqual(rows[0][6:], ["0", "1", "1", "-", ""])
+        # A written format: stderr_same says whether its posts are its run alone's (none on either side here).
+        self.assertEqual(rows[0][6:], ["0", "1", "1", "y", ""])
+
+
+class PostsTests(unittest.TestCase):
+    """What LOSAT Web's call posts for each format it writes against that format's run alone (X7-2h-GATE-STDERR): the
+    first format's are the call's diagnostics, a later format's what LOSAT Web adds for it after them (its formatting
+    handler's warnings and its receiver), each line kept once as LOSAT Web keeps it."""
+
+    POST = b"Error: (803.7) [blastp] Bad char [0x81] in string at line 1\n"
+    HANDLER = b"Warning: [blastp] The parameter -line_length is not applicable for output formats > 4 .\n"
+
+    @staticmethod
+    def web(diagnostics, posts, streams, refused=None, rc=0):
+        return diff.WebResult(rc, list(streams), list(refused or [None] * len(streams)), b"e" if rc else diagnostics,
+                              diagnostics=diagnostics, posts=list(posts))
+
+    @staticmethod
+    def classes(call, alone, multi):
+        return [diff.classify_web(position, call, alone, multi) for position in range(len(call))]
+
+    def test_lines_and_what_losat_web_adds_after_the_held_text(self):
+        self.assertEqual(diff.post_lines(b"a\nb"), [b"a\n", b"b"])
+        self.assertEqual(diff.post_lines(b"\n\na\n"), [b"\n", b"\n", b"a\n"])
+        self.assertEqual(diff.post_lines(b""), [])
+        # Only the line feed ends a line (`split_inclusive`), not a carriage return or a form feed.
+        self.assertEqual(diff.post_lines(b"x\r\x0cy\n"), [b"x\r\x0cy\n"])
+        # A line is added where its copies so far outnumber those held; a later text counts against the most held.
+        self.assertEqual(diff.added([b"s\nq\nq\n"], b"s\nq\n"), b"q\n")
+        self.assertEqual(diff.added([b"h\n", b"h\nq\n"], b""), b"h\nq\n")
+        self.assertEqual(diff.added([b"x\r\n"], b"x\n"), b"x\r\n")
+
+    def test_the_first_format_posts_the_calls_diagnostics(self):
+        call = (W("5", True), W("6", False))
+        alone = {"5": result(0, b"a", stderr=b"s\n"), "6": result(0, b"b", stderr=b"s\nq\n")}
+        self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"", b"q\n"], [b"a", b"b"])), ["EQUAL", "EQUAL"])
+        for diagnostics in (b"", b"s\nq\n", b"s\ns\n", b"s"):
+            multi = self.web(diagnostics, [b"", b"q\n"], [b"a", b"b"])
+            self.assertEqual(self.classes(call, alone, multi)[0], "POSTS-DIFFER", diagnostics)
+        # What the first format's receiver adds to the diagnostics is its post too (the later search of a split call).
+        self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"r\n", b"q\n"], [b"a", b"b"]))[0],
+                         "POSTS-DIFFER")
+        self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"s\n", b"q\n"], [b"a", b"b"]))[0], "EQUAL")
+
+    def test_a_later_format_posts_its_receiver(self):
+        # RV-V1 findings 1 and 2: the archive's posts, or a later format's queries' warnings, that reach no receiver.
+        call = (W("6", True), W("7", False), W("11", False), W("0", False))
+        alone = {"6": result(0, b"a", stderr=b"s\n"), "7": result(0, b"b", stderr=b"s\n"),
+                 "11": result(0, b"c", stderr=b"s\n" + self.POST), "0": result(0, b"d", stderr=b"s\n")}
+        streams = [b"a", b"b", b"c", b"d"]
+        self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"", b"", self.POST, b""], streams)),
+                         ["EQUAL"] * 4)
+        self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b""] * 4, streams)),
+                         ["EQUAL", "EQUAL", "POSTS-DIFFER", "EQUAL"])
+        # A post in another format's receiver, one that the format's run alone does not make.
+        self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"", self.POST, self.POST, b""], streams)),
+                         ["EQUAL", "POSTS-DIFFER", "EQUAL", "EQUAL"])
+        # Lines of the diagnostics repeated in a receiver add nothing (BLASTX gives a later format's whole standard
+        # error of its reports).
+        self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"", b"s\n", b"s\n" + self.POST, b""], streams)),
+                         ["EQUAL"] * 4)
+        # A line that the run alone writes twice is posted twice.
+        alone["7"] = result(0, b"b", stderr=b"s\nq\nq\n")
+        self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"", b"q\n", self.POST, b""], streams))[1],
+                         "POSTS-DIFFER")
+        self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b"", b"q\nq\n", self.POST, b""], streams))[1],
+                         "EQUAL")
+
+    def test_the_formatting_handlers_warnings_of_a_later_format(self):
+        call = (W("0", True), W("6", False, self.HANDLER), W("7", False, self.HANDLER))
+        alone = {"0": result(0, b"a", stderr=b"s\n"), "6": result(0, b"b", stderr=self.HANDLER + b"s\n"),
+                 "7": result(0, b"c", stderr=self.HANDLER + b"s\n")}
+        streams = [b"a", b"b", b"c"]
+        self.assertEqual(self.classes(call, alone, self.web(b"s\n", [b""] * 3, streams)), ["EQUAL"] * 3)
+        bare = (W("0", True), W("6", False), W("7", False))
+        self.assertEqual(self.classes(bare, alone, self.web(b"s\n", [b""] * 3, streams)),
+                         ["EQUAL", "POSTS-DIFFER", "POSTS-DIFFER"])
+        # A handler's warning that the diagnostics hold (the first format's own) is not added again.
+        first = (W("6", True), W("7", False, self.HANDLER))
+        self.assertEqual(self.classes(first, alone, self.web(self.HANDLER + b"s\n", [b""] * 2, [b"b", b"c"])),
+                         ["EQUAL"] * 2)
+
+    def test_formats_that_the_call_does_not_write_keep_their_classes(self):
+        call = (W("6", True), W("0", False))
+        alone = {"6": result(0, b"a", stderr=b"s\n"), "0": result(1, b"", stderr=b"s\nerror of 0\n")}
+        refused = self.web(b"other\n", [b"", b"x\n"], [b"a", b""], refused=[None, b"error of 0"])
+        self.assertEqual(self.classes(call, alone, refused), ["POSTS-DIFFER", "BOTH-REFUSE"])
+        # Bytes that differ stay BYTES-DIFFER.
+        self.assertEqual(self.classes(call, alone, self.web(b"other\n", [b"", b""], [b"x", b""],
+                                                            refused=[None, b"error of 0"]))[0], "BYTES-DIFFER")
+        alone = {"6": result(1, b"", stderr=b"e\n"), "0": result(0, b"d", stderr=b"s\n")}
+        self.assertEqual(self.classes(call, alone, self.web(b"t\n", [b"", b"x\n"], [b"", b""], rc=1)),
+                         ["BOTH-REFUSE", "COLLATERAL"])
+
+    def test_rows_stop_and_where_the_posts_differ(self):
+        case = diff.Case("db.x7.bp.c", "blastp", [], {}, [], owns=["6"])
+        call = (W("6", True), W("11", False))
+        alone = {"6": result(0, b"a", stderr=b"s\n"), "11": result(0, b"c", stderr=b"s\np\n")}
+        multi = self.web(b"s\n", [b"", b""], [b"a", b"c"])
+        rows = diff.web_rows(case, "[6*,11]", call, alone, multi)
+        self.assertEqual([(row[3], row[9]) for row in rows], [("EQUAL", "y"), ("POSTS-DIFFER", "n")])
+        self.assertEqual(diff.stop_rows(rows, web=True), [rows[1]])
+        self.assertEqual(diff.stop_rows(rows), [])
+        self.assertEqual(diff.exit_status(rows, web=True), 1)
+        self.assertIn("POSTS-DIFFER 1", diff.summary(rows, collections.Counter(), 1, web=True))
+        self.assertEqual(diff.web_posts(1, call, alone["11"], multi), (b"p\n", b""))
+        done = matrix.finished(rows[1], "web", alone["11"], b"c", None, diff.web_posts(1, call, alone["11"], multi))
+        self.assertEqual(done[13], "posts at 0: b'p\\n' | b''")
+        self.assertNotIn("POSTS-DIFFER", matrix.GOOD_CLASSES)
+
+    def test_a_call_of_the_example_reads_the_diagnostics_and_the_receivers(self):
+        with tempfile.TemporaryDirectory() as work:
+            fake = Path(work) / "fake_example"
+            fake.write_text(f"#!{sys.executable} -I\n" + textwrap.dedent("""\
+                import sys
+                words = sys.argv[1:]
+                out = words[words.index("-out") + 1]
+                count = sum(word in ("-outfmt", "-outfmt_alone") for word in words)
+                for number in range(1, count + 1):
+                    with open(f"{out}.{number}", "wb") as report:
+                        report.write(b"report %d" % number)
+                with open(f"{out}.2.posts", "wb") as posts:
+                    posts.write(b"q\\n")
+                sys.stderr.write("s\\n")
+                """))
+            fake.chmod(0o755)
+            folder = Path(work) / "call"
+            folder.mkdir()
+            (folder / f"{diff.OUT_NAME}.1.posts").write_bytes(b"stale\n")
+            case = diff.Case("c", "blastp", ["-db", "d"], {}, [], owns=["6"])
+            got = diff.run_web_call(fake, case, "6", (W("6", True), W("0", False)), folder)
+        self.assertEqual((got.rc, got.streams, got.refused), (0, [b"report 1", b"report 2"], [None, None]))
+        self.assertEqual((got.diagnostics, got.posts), (b"s\n", [b"", b"q\n"]))
 
 
 class NotRunTests(unittest.TestCase):

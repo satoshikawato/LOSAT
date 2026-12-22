@@ -7,7 +7,9 @@ measures LOSAT's calls of several formats (LOSAT Web's and the library's) agains
 RG-XT's ONE_LIST_PLAN of 2026-12-17: the completion test drives the work, with the inputs where its blockers were
 found). Binding rule (X7-2h, P2): in a call of several formats each format writes or refuses as its run alone does
 (a format that fails alone, `FailsAlone`, fails alone and the others go on; where every format fails the call,
-`FailsCall`, the call fails with the lowest-position refused format's alone text, lead answer Q1).
+`FailsCall`, the call fails with the lowest-position refused format's alone text, lead answer Q1), and a format of
+LOSAT Web's call that it writes posts what its run alone posts (POSTS-DIFFER otherwise: `multi_format_diff.
+web_posts`; line RG-XT X7-2h-GATE-STDERR).
 
 Cells (the data). The cells of `multi_format_diff.manifest_cases` over the families given (every family of the
 manifest by default), its scope cases and `finding_cells` (inputs of review findings that no manifest row has,
@@ -756,12 +758,19 @@ def last_line(data: bytes) -> str:
     return text[-1][:200].replace("\t", " ") if text else ""
 
 
-def finished(row: list[str], src: str, alone: diff.Result, multi: bytes, error: bytes | None) -> list[str]:
+def finished(row: list[str], src: str, alone: diff.Result, multi: bytes, error: bytes | None,
+             posts: tuple[bytes, bytes] | None = None) -> list[str]:
     """`row` with the matrix's columns: src, the alone error's first line, and the detail: where the bytes differ
-    (BYTES-DIFFER), or the last lines of the call's error and of the format's error alone (ERROR-TEXT)."""
-    detail_text = (detail(alone.streams[0], multi) if row[3] == "BYTES-DIFFER"
-                   else f"call: {last_line(error or b'')} | alone: {last_line(alone.stderr)}" if row[3] == "ERROR-TEXT"
-                   else "")
+    (BYTES-DIFFER), the last lines of the call's error and of the format's error alone (ERROR-TEXT), or where the
+    format's posts differ (POSTS-DIFFER: `posts`, the run alone's and the call's, `multi_format_diff.web_posts`)."""
+    if row[3] == "BYTES-DIFFER":
+        detail_text = detail(alone.streams[0], multi)
+    elif row[3] == "ERROR-TEXT":
+        detail_text = f"call: {last_line(error or b'')} | alone: {last_line(alone.stderr)}"
+    elif row[3] == "POSTS-DIFFER" and posts is not None:
+        detail_text = "posts " + detail(*posts)
+    else:
+        detail_text = ""
     return [*row, src, diff.first_line(alone.stderr) if alone.rc else "", detail_text]
 
 
@@ -790,7 +799,7 @@ def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | Non
 
         rows: list[list[str]] = []
         for own, call, text in case.calls or []:
-            results = {outfmt: one(outfmt) for outfmt, _ in call}
+            results = {format.outfmt: one(format.outfmt) for format in call}
             multi = diff.run_web_call(example, case, own, call, work)
             counts.runs += 1
             if multi.silent:
@@ -799,7 +808,9 @@ def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | Non
             for position, row in enumerate(diff.web_rows(case, text, call, results, multi)):
                 error = multi.refused[position] if multi.refused[position] is not None else (
                     multi.error if multi.rc else None)
-                rows.append(finished(row, "web", results[call[position][0]], multi.streams[position], error))
+                result = results[call[position].outfmt]
+                posts = diff.web_posts(position, call, result, multi) if row[3] == "POSTS-DIFFER" else None
+                rows.append(finished(row, "web", result, multi.streams[position], error, posts))
         for formats in case.lists:
             results = {outfmt: one(outfmt) for outfmt in formats}
             multi = diff.run_call(example, case, formats, work)

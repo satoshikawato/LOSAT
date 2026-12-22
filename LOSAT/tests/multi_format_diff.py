@@ -30,12 +30,15 @@ Classes of a format of a list (alone = `-outfmt F` alone, multi = the list in on
                   error, the one its run alone gives (X7-2h, lead answer Q1); a blocker
   ERROR-TEXT-KEPT  ERROR-TEXT in a cell and list of `KEPT_ERROR_TEXT`, with the error that list names
   MULTI-ONLY-WRITE  the format fails alone, the multi call succeeds: stop and report
+  POSTS-DIFFER    LOSAT Web's calls only (below): EQUAL bytes, but what the call posts for the format is not what
+                  its run alone posts to standard error; a blocker (the library's `run` of a list gives no
+                  receivers: its later formats' posts go nowhere, as the command line's)
   (a failure that is a timeout is a failure; `note` says so)
 
 The table has one row per (cell stem, list, format): stem, list, format, class, then program, alone_rc,
 multi_rc, alone_bytes, multi_bytes (a failing call keeps what it wrote before: a prefix), stderr_same (the
-multi call's standard error equals the alone run's) and note (the multi call's first standard error line when
-it failed). The exit status is 1 when a row is BYTES-DIFFER, ERROR-TEXT or MULTI-ONLY-WRITE, or when a cell and
+multi call's standard error equals the alone run's; for LOSAT Web's calls below, the posts or the error) and note
+(the multi call's first standard error line when it failed). The exit status is 1 when a row is BYTES-DIFFER, ERROR-TEXT or MULTI-ONLY-WRITE, or when a cell and
 list of `KEPT_ERROR_TEXT` ran without its ERROR-TEXT-KEPT row (the kept case is gone: drop it from the list);
 else 0.
 
@@ -50,9 +53,16 @@ own format alone with the example's `-outfmt` (FailsCall) and `-outfmt_alone` (F
 marking its FailsCall format (`[6*,7,11,0]`, or `[0]/own=5`). Classes as above, with a format refused in the call
 (`<out>.<n>.refused`): passing alone, OVER-REFUSAL; failing alone, BOTH-REFUSE, or ERROR-TEXT where the refusal is
 not its alone error; a failing call is COLLATERAL for a format that passes alone only where a FailsCall format of
-the call fails alone. Lead ruling G2 of 2026-12-17 (line RG-XT, X7-2h completion test): what the example does not
-make as the adapter does is not run, counted by reason (`NOT_RUN_WEB`). The table's multi_rc is the call's status,
-`r` added where the format was refused in it.
+the call fails alone. A format that the call writes (EQUAL bytes) is EQUAL only where the call also posts for it
+what its run alone posts (`web_posts`, line RG-XT X7-2h-GATE-STDERR), else POSTS-DIFFER: for the call's first format,
+its run alone's standard error against the call's diagnostics (the example's standard error) and what its receiver
+adds to them; for a later format, the lines that its run alone's standard error adds to the call's diagnostics
+against what LOSAT Web adds for it after them (`search_all`): the formatting handler's warnings that web_calls gives
+for it (`WebFormat.handler`) and its receiver (`<out>.<n>.posts`, `ReportOutputs::later_warnings`), each line kept
+once as LOSAT Web keeps it (`added`). Its stderr_same column says whether they are the same. Lead ruling G2 of
+2026-12-17 (line RG-XT, X7-2h completion test): what the example does not make as the adapter does is not run,
+counted by reason (`NOT_RUN_WEB`). The table's multi_rc is the call's status, `r` added where the format was refused
+in it.
 
 Usage: python3 LOSAT/tests/multi_format_diff.py --library-example PATH [--table FILE] [--summary FILE]
            [--jobs N] [--programs blastp,blastn,...] [--only SUBSTRING] [--limit N] [--calls FILE]
@@ -73,6 +83,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -89,10 +100,10 @@ TIMEOUT = 900
 # The classes that stop the line (the lead decides before any fix).
 STOP_CLASSES = ("BYTES-DIFFER", "ERROR-TEXT", "MULTI-ONLY-WRITE")
 # With LOSAT Web's calls (`--calls`), where each format fails alone but the own: also OVER-REFUSAL (the X7-2h
-# completion test: BYTES-DIFFER, MULTI-ONLY-WRITE and OVER-REFUSAL all 0).
-WEB_STOP_CLASSES = (*STOP_CLASSES, "OVER-REFUSAL")
-CLASSES = ("EQUAL", "OVER-REFUSAL", "COLLATERAL", "BOTH-REFUSE", "ERROR-TEXT-KEPT", "BYTES-DIFFER", "ERROR-TEXT",
-           "MULTI-ONLY-WRITE")
+# completion test: BYTES-DIFFER, MULTI-ONLY-WRITE and OVER-REFUSAL all 0) and POSTS-DIFFER (X7-2h-GATE-STDERR).
+WEB_STOP_CLASSES = (*STOP_CLASSES, "OVER-REFUSAL", "POSTS-DIFFER")
+CLASSES = ("EQUAL", "OVER-REFUSAL", "COLLATERAL", "BOTH-REFUSE", "ERROR-TEXT-KEPT", "POSTS-DIFFER", "BYTES-DIFFER",
+           "ERROR-TEXT", "MULTI-ONLY-WRITE")
 # The calls whose error is kept other than the first refused format's alone error, each (cell stem, list) with the
 # format whose alone error the call gives. PR #2098's body, "What stays", row 5, a known difference (v0.2.1).
 # There a tblastn or blastx `-subject` call of outfmt 5 and then 0, where both refuse alone
@@ -412,8 +423,19 @@ def run_case(example: Path, case: Case, work: Path) -> tuple[list[list[str]], co
 
 # --- LOSAT Web's calls (--dump-web-argvs, --calls) ----------------------------------------------------
 
-# A call of LOSAT Web: its formats in order, each (outfmt, whether it fails the call: `FailsCall`).
-Call = tuple[tuple[str, bool], ...]
+
+class WebFormat(NamedTuple):
+    """A format of a call of LOSAT Web: its outfmt, whether it fails the call (`FailsCall`), and the formatting
+    handler's warnings that LOSAT Web adds to stream 3 for it after the call's diagnostics where it is not the call's
+    first format (`run::handler_warnings`, web_calls' `handler`): the search does not write them."""
+
+    outfmt: str
+    fails: bool
+    handler: bytes = b""
+
+
+# A call of LOSAT Web: its formats in order.
+Call = tuple[WebFormat, ...]
 # The key of a cell's own format in the argv lines and the calls: `<stem> | <own>`.
 WEB_KEY = " | "
 # Why a cell, an own format or a call of LOSAT Web is not run (`--calls`), as the summary counts them; G2 = lead ruling
@@ -431,7 +453,9 @@ PSSM_OPTIONS = ("-out_pssm", "-out_ascii_pssm")
 @dataclass
 class WebResult:
     """A call of LOSAT Web's form: its status, each format's report, each format's refusal (failing alone) or None,
-    the call's error (`<out>.error`, else its standard error) and whether it ended without a post."""
+    the call's error (`<out>.error`, else its standard error), whether it ended without a post, its standard error
+    (the call's diagnostics: what it posts for its first format) and each format's receiver (`<out>.<n>.posts`,
+    `ReportOutputs::later_warnings`: what it posts for the format besides the diagnostics)."""
 
     rc: int
     streams: list[bytes]
@@ -439,6 +463,8 @@ class WebResult:
     error: bytes
     silent: bool = False
     timeout: bool = False
+    diagnostics: bytes = b""
+    posts: list[bytes] = field(default_factory=list)
 
 
 def web_argv(case: Case, own: str) -> list[str]:
@@ -461,14 +487,15 @@ def read_calls(text: str) -> dict[tuple[str, str], list[Call] | str]:
         entry = json.loads(line)
         stem, own = entry["key"].split(WEB_KEY, 1)
         calls[(stem, own)] = entry["error"] if "error" in entry else [
-            tuple((format["outfmt"], format["fails"] == "call") for format in call) for call in entry["calls"]]
+            tuple(WebFormat(format["outfmt"], format["fails"] == "call", format.get("handler", "").encode())
+                  for format in call) for call in entry["calls"]]
     return calls
 
 
 def call_text(call: Call, own: str) -> str:
     """The table's `list` of a call: `[6*,7,11,0]` (`*`: FailsCall), `[0]/own=5` where it has no FailsCall format."""
-    text = "[" + ",".join(outfmt + ("*" if fails else "") for outfmt, fails in call) + "]"
-    return text if any(fails for _, fails in call) else f"{text}/own={own}"
+    text = "[" + ",".join(format.outfmt + ("*" if format.fails else "") for format in call) + "]"
+    return text if any(format.fails for format in call) else f"{text}/own={own}"
 
 
 def web_calls(case: Case, calls: dict[tuple[str, str], list[Call] | str],
@@ -489,9 +516,9 @@ def web_calls(case: Case, calls: dict[tuple[str, str], list[Call] | str],
             skipped[f"{case.program} own format ({NOT_RUN_WEB['argv']})"] += 1
             continue
         for call in entry:
-            if len(call) == 1 and call[0][1]:
+            if len(call) == 1 and call[0].fails:
                 continue
-            if (case.program == "psiblast" and not any(fails for _, fails in call)
+            if (case.program == "psiblast" and not any(format.fails for format in call)
                     and any(word in PSSM_OPTIONS for word in case.argv)):
                 skipped[f"{case.program} call ({NOT_RUN_WEB['pssm']})"] += 1
                 continue
@@ -503,9 +530,9 @@ def run_web_call(example: Path, case: Case, own: str, call: Call, work: Path) ->
     """`call` in one call of LOSAT Web's form (the example's `-outfmt`, `-outfmt_alone`, `-outfmt_own`), to `-out
     <work>/web.<n>`."""
     command = [str(example), case.program, *case.argv, "-num_threads", "1"]
-    for outfmt, fails in call:
-        command += ["-outfmt" if fails else "-outfmt_alone", outfmt]
-    if not any(fails for _, fails in call):
+    for format in call:
+        command += ["-outfmt" if format.fails else "-outfmt_alone", format.outfmt]
+    if not any(format.fails for format in call):
         command += ["-outfmt_own", own]
     out = work / OUT_NAME
     for stale in work.glob(OUT_NAME + "*"):
@@ -522,10 +549,11 @@ def run_web_call(example: Path, case: Case, own: str, call: Call, work: Path) ->
 
     numbers = range(1, len(call) + 1)
     error = read(".error")
-    streams = [files_stream(Path(f"{out}.{number}"), out) if outfmt.split()[0] in FILE_FORMATS
-               else read(f".{number}") or b"" for number, (outfmt, _) in zip(numbers, call)]
+    streams = [files_stream(Path(f"{out}.{number}"), out) if format.outfmt.split()[0] in FILE_FORMATS
+               else read(f".{number}") or b"" for number, format in zip(numbers, call)]
     return WebResult(done.returncode, streams, [read(f".{number}.refused") for number in numbers],
-                     done.stderr if error is None else error, read(".silent") is not None)
+                     done.stderr if error is None else error, read(".silent") is not None,
+                     diagnostics=done.stderr, posts=[read(f".{number}.posts") or b"" for number in numbers])
 
 
 def same_error(alone: bytes, error: bytes) -> bool:
@@ -534,32 +562,79 @@ def same_error(alone: bytes, error: bytes) -> bool:
     return bool(error) and (alone == error or alone.endswith(b"\n" + error))
 
 
+def post_lines(text: bytes) -> list[bytes]:
+    """The lines of a standard error, each with its line feed (a last line without one as it is), as LOSAT Web
+    counts them (`split_inclusive` on the line feed)."""
+    lines = [line + b"\n" for line in text.split(b"\n")]
+    lines[-1] = lines[-1][:-1]
+    return [line for line in lines if line]
+
+
+def added(texts: list[bytes], held: bytes) -> bytes:
+    """What LOSAT Web adds to stream 3 for `texts`, one after another, after the text `held` (`Diagnostics::
+    warnings` of web/adapter/src/run.rs): a line of a text where its copies so far in that text outnumber the copies
+    held, which become the most of either."""
+    held_copies = collections.Counter(post_lines(held))
+    kept: list[bytes] = []
+    for text in texts:
+        copies: collections.Counter = collections.Counter()
+        for line in post_lines(text):
+            copies[line] += 1
+            if copies[line] > held_copies[line]:
+                kept.append(line)
+        for line, count in copies.items():
+            held_copies[line] = max(held_copies[line], count)
+    return b"".join(kept)
+
+
+def web_posts(position: int, call: Call, alone: Result, multi: WebResult) -> tuple[bytes, bytes]:
+    """What the format at `position` of LOSAT Web's call posts and what its run alone posts, as (alone, call). The
+    call's first format: its run alone's standard error, against the call's diagnostics (its standard error) and the
+    lines that its receiver adds to them. A later format: the lines that its run alone's standard error adds to the
+    call's diagnostics, against what LOSAT Web adds for it after them (`search_all`): its formatting handler's
+    warnings (`WebFormat.handler`) and its receiver (`<out>.<n>.posts`), each as LOSAT Web keeps a line once
+    (`added`)."""
+    receiver = multi.posts[position] if position < len(multi.posts) else b""
+    if position == 0:
+        return alone.stderr, multi.diagnostics + added([receiver], multi.diagnostics)
+    return added([alone.stderr], multi.diagnostics), added([call[position].handler, receiver], multi.diagnostics)
+
+
 def classify_web(position: int, call: Call, alone: dict[str, Result], multi: WebResult) -> str:
     """The class of the format at `position` of LOSAT Web's call `call` (module docstring)."""
-    outfmt, _ = call[position]
+    outfmt = call[position].outfmt
     one, refused = alone[outfmt], multi.refused[position]
     if one.rc == 0:
         if refused is not None:
             return "OVER-REFUSAL"
         if multi.rc == 0:
-            return "EQUAL" if same_stream(outfmt, one.streams[0], multi.streams[position]) else "BYTES-DIFFER"
-        return "COLLATERAL" if any(fails and alone[other].rc != 0 for other, fails in call) else "OVER-REFUSAL"
+            if not same_stream(outfmt, one.streams[0], multi.streams[position]):
+                return "BYTES-DIFFER"
+            alone_posts, call_posts = web_posts(position, call, one, multi)
+            return "EQUAL" if alone_posts == call_posts else "POSTS-DIFFER"
+        return ("COLLATERAL" if any(other.fails and alone[other.outfmt].rc != 0 for other in call)
+                else "OVER-REFUSAL")
     if refused is not None:
         return "BOTH-REFUSE" if same_error(one.stderr, refused) else "ERROR-TEXT"
     if multi.rc == 0:
         return "MULTI-ONLY-WRITE"
-    first = next((other for other, fails in call if fails and alone[other].rc != 0), None)
+    first = next((other.outfmt for other in call if other.fails and alone[other.outfmt].rc != 0), None)
     return "ERROR-TEXT" if outfmt == first and not same_error(one.stderr, multi.error) else "BOTH-REFUSE"
 
 
 def web_rows(case: Case, text: str, call: Call, alone: dict[str, Result], multi: WebResult) -> list[list[str]]:
     rows = []
-    for position, (outfmt, _) in enumerate(call):
+    for position, format in enumerate(call):
+        outfmt = format.outfmt
         one, refused = alone[outfmt], multi.refused[position]
         cls = classify_web(position, call, alone, multi)
         error = refused if refused is not None else multi.error if multi.rc else None
         note = ("timeout; " if multi.timeout or one.timeout else "") + (first_line(error) if error is not None else "")
-        same = "-" if one.rc == 0 or error is None else "y" if same_error(one.stderr, error) else "n"
+        if one.rc == 0 and error is None:
+            alone_posts, call_posts = web_posts(position, call, one, multi)
+            same = "y" if alone_posts == call_posts else "n"
+        else:
+            same = "-" if one.rc == 0 or error is None else "y" if same_error(one.stderr, error) else "n"
         rows.append([case.stem, text, outfmt, cls, case.program, str(one.rc),
                      f"{multi.rc}{'r' if refused is not None else ''}", str(len(one.streams[0])),
                      str(len(multi.streams[position])), same, note])
@@ -571,7 +646,7 @@ def run_web_case(example: Path, case: Case, work: Path) -> tuple[list[list[str]]
     work.mkdir(parents=True)
     skipped: collections.Counter = collections.Counter()
     try:
-        formats = sorted({outfmt for _, call, _ in case.calls or [] for outfmt, _ in call})
+        formats = sorted({format.outfmt for _, call, _ in case.calls or [] for format in call})
         alone = {outfmt: run_alone(example, case, outfmt, work) for outfmt in formats}
         rows: list[list[str]] = []
         for own, call, text in case.calls or []:

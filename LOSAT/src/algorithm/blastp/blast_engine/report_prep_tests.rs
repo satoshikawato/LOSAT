@@ -268,7 +268,7 @@ fn the_check_and_the_writer_read_one_producers_subject_finds() {
     };
     let query = believed("gi|123|ref|NP_000001.1|");
     let record = |h: usize| {
-        (h == 0).then(|| QueryRecordRef {
+        (h == 0).then_some(QueryRecordRef {
             believed: Some(&query),
             local_id: "",
             title: b"q",

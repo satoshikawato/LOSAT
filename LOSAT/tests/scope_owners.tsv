@@ -67,6 +67,8 @@ not-a-site	PrefetchQueries::with_warning	a builder setting which call writes the
 not-a-site	QueryScope::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	ScopeBioseqs::with_query_ids	a constructor: it builds an owner, it asks nothing (`ScopeBioseqs::new` with the queries' ids from its caller; the walk and query index constructors count as scope_walk and query_index_new)	#1958
+not-a-site	ScopeBioseqs::carry_untitled_ties	a setter of the note of later untitled -subject holders (the scope of an XML2/JSON object seeded with the note of the objects before, as NCBI keeps one scope there, c++/src/app/blast/blast_formatter.cpp:481-487); it asks nothing (the note is made by the row lookup and read by made_titles, which count)	#2021
+not-a-site	ScopeBioseqs::untitled_ties	a getter of that note, kept for the next XML2/JSON object; it asks nothing	#2021
 not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	GeneratedQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	QueryScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-

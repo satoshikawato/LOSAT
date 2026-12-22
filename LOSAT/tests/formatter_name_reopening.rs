@@ -25,14 +25,18 @@ use std::process::{Command, Output};
 
 use temp_support::{home_and_worker_log, unique_dir, Finished, TempPath};
 
-/// The first line of NCBI's exception and the start of the place of its throw.
-const EXCEPTION: &str = "Error: NCBI C++ Exception:\n    T0 \"";
-/// NCBI's exception of the walk of `NSEQ n1`, after the place of its throw.
-const NSEQ_ERROR: &str = "Error: (CStringException::eConvert) ncbi::NStr::StringToInt8() - \
-     Cannot convert string 'n1' to Int8 (m_Pos = 0)\n\n";
-/// The same of `LENGTH l1`.
-const LENGTH_ERROR: &str = "Error: (CStringException::eConvert) ncbi::NStr::StringToUInt8() - \
-     Cannot convert string 'l1' to Uint8 (m_Pos = 0)\n\n";
+/// The source root of NCBI BLAST+ 2.17.0's release build, in the place of a throw (as in
+/// `tests/makeblastdb_ncbi_exceptions.rs`).
+const ROOT: &str = "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../..";
+/// NCBI's exception of the walk of `NSEQ n1` (probe P-D35E1-C9, "DB (alx)").
+const NSEQ_ERROR: &str = "Error: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", \
+     line 861: Error: (CStringException::eConvert) ncbi::NStr::StringToInt8() - Cannot convert \
+     string 'n1' to Int8 (m_Pos = 0)\n\n";
+/// The same of `LENGTH l1` (probe P-D35E1-C9, "DB (alxl)").
+const LENGTH_ERROR: &str =
+    "Error: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", \
+     line 908: Error: (CStringException::eConvert) ncbi::NStr::StringToUInt8() - Cannot convert \
+     string 'l1' to Uint8 (m_Pos = 0)\n\n";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -187,21 +191,14 @@ fn run(dir: &Path, args: &[String]) -> Finished<Output> {
 }
 
 /// Exit status 255, nothing on standard output, and a standard error of `before`, then NCBI's
-/// exception, whose text ends with `error`: neither `Query is Empty!` nor the XInclude error.
+/// exception `error` in LOSAT's words (`losat::wording::losat_text`), and nothing after it:
+/// neither `Query is Empty!` nor the XInclude error.
 fn assert_exception(output: &Finished<Output>, before: &str, error: &str, label: &str) {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(255), "{label}: {stderr}");
     assert!(output.stdout.is_empty(), "{label}: standard output");
-    assert!(
-        stderr.starts_with(&format!("{before}{EXCEPTION}")),
-        "{label}: {stderr}"
-    );
-    assert!(stderr.ends_with(error), "{label}: {stderr}");
-    assert!(!stderr.contains("Query is Empty!"), "{label}: {stderr}");
-    assert!(
-        !stderr.contains("Please provide a file name"),
-        "{label}: {stderr}"
-    );
+    let error = losat::wording::losat_text(&error.replace("{ROOT}", ROOT)).into_owned();
+    assert_eq!(stderr.as_ref(), format!("{before}{error}"), "{label}");
 }
 
 /// (i), (iv) An empty query with the list ends at `Query is Empty!` (exit status 0) as the same

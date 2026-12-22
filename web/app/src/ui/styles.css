@@ -2226,12 +2226,62 @@ label.inline {
 /* The E value columns are 9.5ch: in Inter an E value of 9 characters ("1.21e-102") is 9.4ch
    wide, wider than the 8.25ch that fitted the system font, and it ran past its header. */
 
-/* NCBI's order: #, Description, Max Score, Total Score, Query Cover, E value, Per. Ident, Length,
-   Subject ID. The scores are as wide as "1.234e+05" (from 10,000 bits on). The Subject ID column is as wide as its longest value (--id-width, measured by SubjectTable), within 10ch
+/* The mark of a run whose subjects have check boxes (SubjectTable: not a search of a database), then NCBI's order: #,
+   Description, Max Score, Total Score, Query Cover, E value, Per. Ident, Length, Subject ID. The scores are as wide as "1.234e+05" (from 10,000 bits on). The Subject ID column is as wide as its longest value (--id-width, measured by SubjectTable), within 10ch
    and 24ch, and starts 12 px further from the right-aligned lengths; the Description has the rest
    (W4b screen review L8). */
 .subject-grid {
-  grid-template-columns: 4ch minmax(12ch, 1fr) 9.5ch 9.5ch 7ch 9.5ch 8ch 8.25ch calc(clamp(10ch, var(--id-width, 24ch), 24ch) + 12px);
+  grid-template-columns: var(--mark-column,) 4ch minmax(12ch, 1fr) 9.5ch 9.5ch 7ch 9.5ch 8ch 8.25ch calc(clamp(10ch, var(--id-width, 24ch), 24ch) + 12px);
+}
+
+.table-scroll.marks {
+  --mark-column: 24px;
+}
+
+/* The mark of a row: a target of 24 px (WCAG 2.5.8) whose focus ring is not cut. */
+.table-row > [data-field='mark'] {
+  overflow: visible;
+}
+
+.row-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.row-mark input {
+  flex: none;
+  margin: 0;
+}
+
+/* What the marked subjects are for: "select all", their count, and "Download", whose open list goes under them. */
+.band-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 6px;
+}
+
+/* A check box and its words: a target of 24 px (WCAG 2.5.8). */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.check input {
+  flex: none;
+  margin: 0;
+}
+
+/* A FASTA file being written, and what its result says (FastaFileStatus). */
+.fasta-status p,
+.fasta-status ul {
+  margin: 6px 0 0;
 }
 
 .subject-grid > [data-col='sseqid'],
@@ -2587,10 +2637,10 @@ pre.range-text > .output-chunk {
   }
 
   /* The key values first (S13 screen review M2): the header's cells and the rows' cells take
-     the same order. Subjects: #, Subject ID, Max Score, E value, Per. Ident, Query Cover, Total
+     the same order. Subjects: the mark (as above), #, Subject ID, Max Score, E value, Per. Ident, Query Cover, Total
      Score, Length, Description. The Subject ID column keeps 12ch, so that IDs with a common prefix stay apart (second screen review). */
   .subject-grid {
-    grid-template-columns: 4ch minmax(12ch, 1fr) 9.5ch 9.5ch 8ch 7ch 9.5ch 8.25ch minmax(16ch, 2fr);
+    grid-template-columns: var(--mark-column,) 4ch minmax(12ch, 1fr) 9.5ch 9.5ch 8ch 7ch 9.5ch 8.25ch minmax(16ch, 2fr);
   }
 
   .subject-grid > [data-col='sseqid'],

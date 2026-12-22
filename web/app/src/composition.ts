@@ -13,7 +13,10 @@ import { CountsLoader } from './application/counts';
 import { ExampleLoader } from './application/examples';
 import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
+import { openRunResidues } from './application/residues';
 import { ResultsBrowser } from './application/results';
+import { isToolRun } from './application/run-kept';
+import { SequenceFiles } from './application/sequence-files';
 import { SessionFiles } from './application/session-files';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
@@ -49,6 +52,8 @@ export interface App {
   readonly subjectDatabase: SubjectDatabase;
   /** What the results screen shows (application/results.ts). */
   readonly results: ResultsBrowser;
+  /** The FASTA files of the letters of hits: "Download" in the Descriptions and the Alignments (application/sequence-files.ts). */
+  readonly sequenceFiles: SequenceFiles;
   /** Wake lock, the warning before leaving, and the check after the page was hidden. */
   readonly attention: Attention;
   /** Whether LOSAT itself works: a part that could not be loaded, or that stopped (line WQA's sweep, D1 and D2). */
@@ -90,10 +95,11 @@ export function createApp(options: AppOptions = {}): App {
     ENGINE_ASSETS === null
       ? { path: 'fake' as const, engineBuild: 'fake-engine' }
       : { path: 'serial' as const, engineBuild: engineBuildName('serial', ENGINE_ASSETS.serial) };
+  const downloader = options.downloader ?? browserDownloader;
   const coordinator = new Coordinator({
     engine,
     data,
-    downloader: options.downloader ?? browserDownloader,
+    downloader,
     now: () => Date.now(),
     newRunId: () => crypto.randomUUID(),
     digest: sha256Hex,
@@ -186,6 +192,21 @@ export function createApp(options: AppOptions = {}): App {
         },
       ),
   });
+  const sequenceFiles = new SequenceFiles({
+    runs: coordinator.state,
+    residues: (signal) =>
+      openRunResidues(
+        {
+          run: (runId) => {
+            const run = coordinator.state.get().runs.find((each) => each.snapshot.runId === runId);
+            return run === undefined || isToolRun(run) ? undefined : run;
+          },
+          data,
+        },
+        signal,
+      ),
+    downloader,
+  });
   const attention = new Attention({
     page: browserPage,
     runs: coordinator.state,
@@ -206,6 +227,7 @@ export function createApp(options: AppOptions = {}): App {
     counts,
     subjectDatabase,
     results,
+    sequenceFiles,
     attention,
     availability,
     usesFakeEngine: ENGINE_ASSETS === null,

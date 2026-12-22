@@ -8,6 +8,7 @@ import { optionValue, splitOptions } from './argv';
 import { primaryBlastDb } from './blast-db';
 import { FILES_OUT, formatNumber } from './output-format';
 import { isSeqdbList } from './list-flags';
+import { SEQIDS_OUTFMT } from './made-seqids';
 import { writtenValue, type FieldValue, type FormValues } from './parameters';
 import {
   allMaskingParameters,
@@ -305,6 +306,22 @@ export function alignmentsFormatterArgv(
     archiveName,
     outfmt: '0',
     values,
+    ...(description === undefined ? {} : { description }),
+    ...(conffile === undefined ? {} : { extra: ['-conffile', conffile] }),
+  });
+}
+
+/**
+ * blast_formatter's argv that writes each HSP's subject Seq-ids from a run's archive (`SEQIDS_OUTFMT`, made-seqids.ts),
+ * which the alignments job of a run with a negative list runs after the outfmt 0 text (`alignmentsFormatterArgv`): the
+ * archive, and the search's `-conffile` name where it read a registry file. None of the run's formatting options: its
+ * hit-list options would leave rows out or reorder them, and the others change both columns alike.
+ */
+export function seqIdsFormatterArgv(archiveName: string, description: ToolDescription | undefined, conffile?: string): readonly string[] {
+  return buildBlastFormatterArgv({
+    archiveName,
+    outfmt: SEQIDS_OUTFMT,
+    values: {},
     ...(description === undefined ? {} : { description }),
     ...(conffile === undefined ? {} : { extra: ['-conffile', conffile] }),
   });

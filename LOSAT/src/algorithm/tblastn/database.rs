@@ -1943,6 +1943,7 @@ pub(super) fn reported_subjects(
                         let rank = usize::try_from(list.oid).ok()?;
                         Some((ordinals[rank], parsed[rank].as_deref()?))
                     }),
+                shown.sorted_pairwise,
                 database.db.oid_map(),
                 PROGRAM,
             )?;

@@ -6454,10 +6454,7 @@ fn a_found_hit_whose_load_throws_where_its_held_report_is_made_is_caught_or_refu
         crate::seqdb::GET_BIOSEQ_SITE,
         crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
     );
-    let reads = BioseqReads {
-        taxonomy: false,
-        sorted_pairwise: false,
-    };
+    let reads = BioseqReads { taxonomy: false };
     let ordered = FormatThrow::from(Some(RunThrow::every_row(AfterThrow::EndsReport)));
     let mut wrong = Vec::new();
     for (case, call, arrives, loads_q) in cases {
@@ -7841,10 +7838,7 @@ fn another_sequence_without_a_bioseq_is_an_empty_handle() {
             ..ScopeResolution::default()
         })
     };
-    let organism_report = BioseqReads {
-        taxonomy: true,
-        sorted_pairwise: false,
-    };
+    let organism_report = BioseqReads { taxonomy: true };
     let null = subject(GivenBuild::Null(150));
     assert!(null.scope_finds_none_of_other());
     assert!(!null.scope_finds_none());
@@ -7912,14 +7906,12 @@ fn another_sequence_without_a_bioseq_is_an_empty_handle() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3082
-// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-67
-// Review 1 of line DBID item pdbblank, B2 (rows db.kb12i.blastp.pv4.f0s2 and f0s4): a pairwise
-// report that sorts the hits (`-sorthits` 1 to 4, `BioseqReads::sorted_pairwise`) can put the
-// empty handle of a blank chain next to the hit of the chain that the lookup gives, which NCBI
-// shows with it as one hit: there the subject keeps line RG-KB item 12i's refusal; every other
-// report, and the pairwise report without that sort, writes it (no refusal).
+// Review 2 of line DBID item pdbblank, S2: the empty handle of another sequence is no refusal of
+// the reports that read the Bioseq, whatever they write and however a pairwise report sorts the
+// hits (the hit list's check refuses the sorted join, `common::database::refuse_joined_hits`);
+// another sequence whose Bioseq the scope gets (`Unread`) keeps the lookup's refusal.
 #[test]
-fn an_empty_handle_of_another_sequence_is_refused_where_the_pairwise_report_sorts_the_hits() {
+fn an_empty_handle_of_another_sequence_is_no_refusal_of_the_reports_that_read_it() {
     let other = DbSequence::of_unrestricted(0);
     let subject = |gives_build: GivenBuild| {
         sequence(vec![gb("AAA00001", 1)], 1).resolved(ScopeResolution {
@@ -7929,35 +7921,18 @@ fn an_empty_handle_of_another_sequence_is_refused_where_the_pairwise_report_sort
             ..ScopeResolution::default()
         })
     };
-    let reads = |taxonomy: bool, sorted_pairwise: bool| BioseqReads {
-        taxonomy,
-        sorted_pairwise,
-    };
     let null = subject(GivenBuild::Null(150));
     assert!(null.empty_handle());
+    let unread = subject(GivenBuild::Unread);
     for taxonomy in [false, true] {
+        let reads = BioseqReads { taxonomy };
         assert_eq!(
-            null.fetched_with_scope(reads(taxonomy, false), HitLoad::Loaded, false),
+            null.fetched_with_scope(reads, HitLoad::Loaded, false),
             Ok(()),
             "taxonomy {taxonomy}"
         );
-        let refused = null
-            .fetched_with_scope(reads(taxonomy, true), HitLoad::Loaded, false)
-            .unwrap_err();
-        assert!(
-            refused.contains(
-                "by which NCBI BLAST+'s lookup gives database sequence 0 first, whose Bioseq \
-                 NCBI BLAST+'s scope does not get for that id"
-            ),
-            "{refused}"
-        );
-    }
-    // The sort changes nothing of another sequence whose Bioseq the scope gets (`Unread`): the
-    // lookup's refusal, sorted or not.
-    let unread = subject(GivenBuild::Unread);
-    for sorted_pairwise in [false, true] {
         let refused = unread
-            .fetched_with_scope(reads(false, sorted_pairwise), HitLoad::Loaded, false)
+            .fetched_with_scope(reads, HitLoad::Loaded, false)
             .unwrap_err();
         assert!(
             refused.contains("writes that sequence's names and letters"),
@@ -8150,10 +8125,7 @@ fn only_the_sequence_whose_build_throws_stops_a_load_by_the_id_alike() {
     assert!(failed.prefetch_stops().is_some());
     assert!(!failed.throws_alike_from(own));
     // L1: hidden by a query of the scope, X is not refused here (X7's refusal speaks), as the dual record.
-    let tables = BioseqReads {
-        taxonomy: false,
-        sorted_pairwise: false,
-    };
+    let tables = BioseqReads { taxonomy: false };
     assert_eq!(x.fetched_with_scope(tables, HitLoad::Loaded, true), Ok(()));
     assert_eq!(
         dual().fetched_with_scope(tables, HitLoad::Loaded, true),

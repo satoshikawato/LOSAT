@@ -2987,11 +2987,10 @@ fn answer_hit_loads(
 /// What the formats `format_plans` read of a reported subject's record, for the checks of the
 /// records that they write (`ListedTitles::check_parsed_reports`, and a held report's carried
 /// `Hit`s, `BlastpDatabase::check_held_in`): what those that read its Bioseq write of it
-/// (`BioseqReads`, whose pairwise report sorts the hits by the run's `sort`), the ids that a table
-/// prints (`PrintedIds`) and what the tables read of a holder besides its record (`HolderTables`).
+/// (`BioseqReads`), the ids that a table prints (`PrintedIds`) and what the tables read of a
+/// holder besides its record (`HolderTables`).
 pub(super) fn subject_reads(
     format_plans: &[BlastpReport],
-    sort: crate::report::hit_sort::ReportSort,
 ) -> (
     crate::report::db_subject::BioseqReads,
     crate::report::tabular::PrintedIds,
@@ -3003,10 +3002,6 @@ pub(super) fn subject_reads(
             BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
             _ => false,
         }),
-        sorted_pairwise: sort.sorts_hits()
-            && format_plans
-                .iter()
-                .any(|outfmt| matches!(outfmt, BlastpReport::Pairwise(_))),
     };
     let words = format_plans.iter().fold(
         crate::report::tabular::PrintedIds::default(),
@@ -3407,7 +3402,7 @@ fn check_answer_reports(
     // do (review 1 of line DBID tabfields, H1). `ListedTitles::pssm_reads` reads those, before
     // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
     // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
-    let (reads, words, tables) = subject_reads(format_plans, args.sort);
+    let (reads, words, tables) = subject_reads(format_plans);
     let shown_records = titles.check_parsed_reports(
         database,
         reported_lists,
@@ -3417,6 +3412,10 @@ fn check_answer_reports(
             BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
             _ => false,
         }),
+        args.sort.sorts_hits()
+            && format_plans
+                .iter()
+                .any(|outfmt| matches!(outfmt, BlastpReport::Pairwise(_))),
         reads,
         (hit_loads, domain_records),
         (words, tables, writers),

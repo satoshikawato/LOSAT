@@ -1709,6 +1709,7 @@ pub(crate) fn reported_subjects(
                     let subject = parsed[rank as usize].as_deref()?;
                     Some((ordinals[rank as usize], subject))
                 }),
+                shown.sorted_pairwise,
                 database.db.oid_map(),
                 database.program,
             )?;

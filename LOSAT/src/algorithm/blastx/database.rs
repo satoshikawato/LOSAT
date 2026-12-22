@@ -919,6 +919,12 @@ impl ReportedSubjects {
                     }),
                 &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
             ));
+        // Whether the pairwise report sorts the hits (`-sorthits` 1 to 4: `refuse_joined_hits`).
+        let sorted_pairwise = pairwise
+            && after
+                .1
+                .as_ref()
+                .is_some_and(|reading| reading.sort.sorts_hits());
         if reports && joined && !parsed.is_empty() {
             for batch in batches.iter() {
                 for (qidx, lists) in batch.queries.iter().enumerate() {
@@ -931,6 +937,7 @@ impl ReportedSubjects {
                                 let ordinal = u32::try_from(list.oid).ok()?;
                                 Some((ordinal, parsed.get(&list.oid)?.as_ref()))
                             }),
+                        sorted_pairwise,
                         database.db.oid_map(),
                         database.program,
                     )?;
@@ -979,11 +986,6 @@ impl ReportedSubjects {
         // A pairwise report's reads (`pairwise_read_order`), of the lists that the formatter's cut
         // keeps (`BatchResults::cut_lists`).
         let (after, pairwise_reading) = after;
-        // Whether the pairwise report sorts the hits (`-sorthits` 1 to 4: `BioseqReads`).
-        let sorted_pairwise = pairwise
-            && pairwise_reading
-                .as_ref()
-                .is_some_and(|reading| reading.sort.sorts_hits());
         let pairwise_reading = pairwise_reading
             .filter(|_| one_by_one && after.run().is_some_and(|run| run.after.is_pairwise()));
         let mut pairwise_reads = Vec::new();
@@ -1049,10 +1051,7 @@ impl ReportedSubjects {
         let taxdb_found = database.db.taxdb_found();
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
         // Seq-align id alone.
-        let bioseq_reads = crate::report::db_subject::BioseqReads {
-            taxonomy,
-            sorted_pairwise,
-        };
+        let bioseq_reads = crate::report::db_subject::BioseqReads { taxonomy };
         let reads = tabular_reads || pairwise || structured || taxids || taxonomy;
         // The holders' records that the reports write for subjects (`shared::ShownHolders`).
         let shown_records = if reports {

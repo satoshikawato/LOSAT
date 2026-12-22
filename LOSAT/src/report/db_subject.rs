@@ -177,16 +177,16 @@ pub fn forced_accession<'a>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-998
 /// What the reports that read a subject's Bioseq by its Seq-align id write of it
 /// ([`ParsedSubject::fetched_with_scope`]): its taxids or their names (`taxonomy`: outfmt 13 to
-/// 16, a table of taxonomy fields, the organism report of outfmt 18), and whether a pairwise
-/// report (outfmt 0 to 4) sorts each query's hits (`sorted_pairwise`: `-sorthits` 1 to 4,
-/// `hit_sort::ReportSort::sorts_hits`). A subject whose handle is empty
-/// (`ParsedSubject::empty_handle`) is written by every report as NCBI writes it, the organism
-/// report leaving its HSPs out (`report::tax_report::TaxSubjects::throws`), except where the sort
-/// can put it next to a hit of a matching id (`ParsedSubject::found_reason`).
+/// 16, a table of taxonomy fields, the organism report of outfmt 18). A subject whose handle is
+/// empty (`ParsedSubject::empty_handle`) is written by every report as NCBI writes it, the
+/// organism report leaving its HSPs out (`report::tax_report::TaxSubjects::throws`); the check of
+/// each query's hit list refuses it where NCBI shows it and another hit as one
+/// (`common::database::refuse_joined_hits`: a neighbour whose Seq-align id matches, and with
+/// `-sorthits` 1 to 4 in outfmt 0 to 4, any such hit where the lookup gives another sequence
+/// first, `ParsedSubject::scope_finds_none_of_other`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BioseqReads {
     pub taxonomy: bool,
-    pub sorted_pairwise: bool,
 }
 
 /// What NCBI's lookup of a subject's Seq-align id in its database finds where that is not the
@@ -5994,14 +5994,7 @@ impl ParsedSubject {
     /// refuse it, `HitLoad::Refused`). A subject whose handle is empty
     /// (`ParsedSubject::empty_handle`) is no refusal: every report writes it.
     pub fn fetched(&self, taxonomy: bool, load: HitLoad) -> Result<(), String> {
-        self.fetched_with_scope(
-            BioseqReads {
-                taxonomy,
-                sorted_pairwise: false,
-            },
-            load,
-            false,
-        )
+        self.fetched_with_scope(BioseqReads { taxonomy }, load, false)
     }
 
     /// `fetched` with what the reports that read the subject's Bioseq write of it (`reads`) and
@@ -6117,14 +6110,7 @@ impl ParsedSubject {
                 found @ (FoundInstead::Failed(_)
                 | FoundInstead::CopyApart(_, CopyApart::TaxonomyTexts)),
             ) => Err(self
-                .found_reason(
-                    found,
-                    BioseqReads {
-                        taxonomy: false,
-                        sorted_pairwise: false,
-                    },
-                    None,
-                )
+                .found_reason(found, BioseqReads { taxonomy: false }, None)
                 .unwrap_or_default()),
             _ => Ok(()),
         }
@@ -6211,21 +6197,11 @@ impl ParsedSubject {
                 self.scope_unsure_reason(*other)
             }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3082
-            // NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-67
             // The formatters' handle is empty (`empty_handle`): the formats write it as NCBI
-            // does, and the loads read that sequence's blob (line DBID item pdbblank). A pairwise
-            // report that sorts the hits (`-sorthits` 1 to 4, `reads.sorted_pairwise`) can put
-            // it next to the hit of a chain whose id matches its own (`CPDB_seq_id::Match`),
-            // which NCBI shows with it as one hit (probes pv4 f0s2 and f0s4 of review 1 of line
-            // DBID item pdbblank): refused there, as line RG-KB item 12i refused it everywhere.
-            // The join of hits that the sort makes neighbours is line WQA's D63-sh1.
-            FoundInstead::Sequence(other)
-                if self.scope_finds_none_of_other() && reads.sorted_pairwise =>
-            {
-                format!(
-                    "has the Seq-align id {id}, by which NCBI BLAST+'s lookup gives database sequence {other} first, whose Bioseq NCBI BLAST+'s scope does not get for that id (depending on the format and its fields, NCBI BLAST+ 2.17.0 writes Unknown or the id's accession for it with fields left from the row before, leaves it out, or stops; LOSAT does not write that yet)"
-                )
-            }
+            // does, and the loads read that sequence's blob (line DBID item pdbblank). Where a
+            // pairwise report that sorts the hits can put it next to another hit whose Seq-align
+            // id matches its own, which NCBI then shows with it as one hit, the hit list's check
+            // refuses it (`common::database::refuse_joined_hits`).
             FoundInstead::Sequence(_) if self.scope_finds_none_of_other() => return None,
             FoundInstead::Sequence(other) => format!(
                 "has the Seq-align id {id}, by which NCBI BLAST+'s lookup gives database sequence {other} first (NCBI BLAST+ 2.17.0 writes that sequence's names and letters, or stops)"
@@ -6280,16 +6256,7 @@ impl ParsedSubject {
             self.resolution
                 .found
                 .as_ref()
-                .and_then(|found| {
-                    self.found_reason(
-                        found,
-                        BioseqReads {
-                            taxonomy: false,
-                            sorted_pairwise: false,
-                        },
-                        None,
-                    )
-                })
+                .and_then(|found| self.found_reason(found, BioseqReads { taxonomy: false }, None))
                 .unwrap_or_default()
         };
         match &self.resolution.found {

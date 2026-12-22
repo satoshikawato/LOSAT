@@ -2982,6 +2982,7 @@ pub(super) fn reported_subjects(
                         let rank = hsp_list.oid as usize;
                         Some((ordinals[rank], parsed[rank].as_deref()?))
                     }),
+                shown.sorted_pairwise,
                 db.oid_map(),
                 database.program,
             )?;

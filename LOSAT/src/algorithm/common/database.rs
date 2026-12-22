@@ -5497,16 +5497,22 @@ fn check_seqids(db: &SeqDb, settings: &ApplicationSettings, program: &str) -> Re
 /// `query`, whose Seq-align ids match (`report::db_subject::joined_in_reports`) and that are not
 /// copies of one record (`joins_as_copy`): NCBI's XML, XML2, JSON and outfmt 0 reports show
 /// their alignments as one hit, and its tabular `qcovs` and `qcovus` the coverage of both on the
-/// first row (`N/A` on the other), which LOSAT does only for copies. `subjects` gives the ordinal
-/// id and the parsed subject of each HSP list of the hit list, in its order (`None` for a
-/// sequence without parsed Seq-ids); `oids` the OIDs, by which the refusal names them.
+/// first row (`N/A` on the other), which LOSAT does only for copies. Where a pairwise report
+/// sorts the hits (`sorted`: `-sorthits` 1 to 4 with outfmt 0 to 4, `ParsedShown::sorted_pairwise`),
+/// also of the sorted join of an empty Bioseq handle ([`sorted_empty_handle_join`]). `subjects`
+/// gives the ordinal id and the parsed subject of each HSP list of the hit list, in its order
+/// (`None` for a sequence without parsed Seq-ids); `oids` the OIDs, by which the refusal names
+/// them.
 pub(crate) fn refuse_joined_hits<'a>(
     query: usize,
     subjects: impl IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
+    sorted: bool,
     oids: crate::seqdb::OidMap<'_>,
     program: &str,
 ) -> Result<()> {
     let mut previous: Option<(u32, &crate::report::db_subject::ParsedSubject)> = None;
+    // The hits that the sort reorders, kept only where it does (no allocation otherwise).
+    let mut hits = Vec::new();
     for subject in subjects {
         if let Some((before, ordinal)) = joined_apart(previous, subject) {
             return Err(anyhow::Error::new(ParsedRefusal::of(format!(
@@ -5516,9 +5522,60 @@ pub(crate) fn refuse_joined_hits<'a>(
                 query + 1
             ))));
         }
+        if sorted {
+            hits.extend(subject);
+        }
         previous = subject;
     }
-    Ok(())
+    match sorted_empty_handle_join(&hits) {
+        Some(((ordinal, subject), other)) => Err(parsed_refusal(
+            oids.oid(ordinal),
+            &format!(
+                "has the Seq-align id {}, {}; with -sorthits 1 to 4, NCBI BLAST+ 2.17.0's outfmt 0 to 4 can sort it next to database sequence {}, another hit of query {} whose Seq-align id matches it, and then shows the two as one hit",
+                String::from_utf8_lossy(&subject.alignment_fasta()),
+                subject.empty_handle_cause(),
+                oids.oid(other),
+                query + 1
+            ),
+            program,
+        )),
+        None => Ok(()),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3103-3118
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
+/// The first of `hits` (the parsed subjects of one query's hit list, with their ordinal ids)
+/// whose Bioseq handle is empty where the lookup of its Seq-align id gives another sequence first
+/// (`ParsedSubject::scope_finds_none_of_other`) and another of `hits` whose Seq-align id matches
+/// its own (`report::db_subject::joined_in_reports`), with that hit's ordinal id. NCBI's sort of
+/// a pairwise report (`SortSeqalignForSortableFormat`, `-sorthits` 1 to 4 with outfmt 0 to 4)
+/// groups the Seq-aligns into hits, sorts them and lists their Seq-aligns again, after which its
+/// writers show following Seq-aligns whose ids match as one hit: it can put the two next to each
+/// other (`pdb|1ABC|` next to `pdb|1ABC|A`, `CPDB_seq_id::Match`; rows db.kb12i.blastp.pv4.f0s2
+/// and f0s4 of line DBID item pdbblank), which LOSAT's search programs do not join. An empty
+/// handle whose Seq-align id matches no other hit's (the not-kept lookups of lines DBID N1, N2a
+/// and N2b: `lcl|300` never matches `bbs|300`) stays alone in any order, and every report writes
+/// it (`ParsedSubject::empty_handle`). The join of the other hits that the sort makes neighbours
+/// is line WQA's D63-sh1.
+fn sorted_empty_handle_join<'a>(
+    hits: &[(u32, &'a crate::report::db_subject::ParsedSubject)],
+) -> Option<((u32, &'a crate::report::db_subject::ParsedSubject), u32)> {
+    use crate::report::db_subject::joined_in_reports;
+    hits.iter()
+        .enumerate()
+        .find_map(|(index, &(ordinal, subject))| {
+            if !subject.scope_finds_none_of_other() {
+                return None;
+            }
+            hits.iter()
+                .enumerate()
+                .find(|&(other, &(_, hit))| {
+                    other != index && joined_in_reports(subject.alignment_id(), hit.alignment_id())
+                })
+                .map(|(_, &(other, _))| ((ordinal, subject), other))
+        })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
@@ -5848,7 +5905,7 @@ pub(crate) struct ParsedShown {
     /// Outfmt 0 (`check_shown_parsed_subject`).
     pub(crate) pairwise: bool,
     /// A pairwise report (outfmt 0 to 4) that sorts each query's hits (`-sorthits` 1 to 4,
-    /// `report::hit_sort::ReportSort::sorts_hits`; `report::db_subject::BioseqReads`).
+    /// `report::hit_sort::ReportSort::sorts_hits`; `refuse_joined_hits`).
     pub(crate) sorted_pairwise: bool,
     /// The structured documents, outfmt 5 and 13 to 16, which read the subject's Bioseq for its
     /// ids and title.
@@ -5991,12 +6048,10 @@ impl ParsedShown {
     }
 
     /// What the reports that read the subject's Bioseq write of it
-    /// (`report::db_subject::BioseqReads`): the taxids, which the organism report also reads, and
-    /// whether a pairwise report sorts the hits.
+    /// (`report::db_subject::BioseqReads`): the taxids, which the organism report also reads.
     pub(crate) fn bioseq_reads(self) -> crate::report::db_subject::BioseqReads {
         crate::report::db_subject::BioseqReads {
             taxonomy: self.taxonomy,
-            sorted_pairwise: self.sorted_pairwise,
         }
     }
 

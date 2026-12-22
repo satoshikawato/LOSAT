@@ -261,17 +261,29 @@ fn a_failed_search_stops_the_pass() {
 
 // While the bytes are above the bound, no item past `floor` is claimed until the owner hands
 // the first ones over; below it, the claims go on to the whole window. Item 0 holds the start
-// of the window until the other threads have gone as far as they may.
+// of the window until every other thread has been refused a claim: it queues one job per other
+// thread on its own deque, and only a thread whose claim found no room runs one (with `assist` a
+// thread that waits for room runs a pending job of the pool; nothing else in the pass does, and
+// item 0's thread is in the item). Each job holds its thread until all of them have started, so
+// that then no thread can claim and each has searched every item it claimed: the highest item
+// searched is the last one the window let them claim, `floor - 1` with the bytes above the bound
+// and `window - 1` below it, whatever the scheduling. A window that lets one more item be claimed,
+// or narrows when it should not, gives another value. The wait gives up after a minute (a thread
+// that is never refused a claim), and the test then fails.
 #[test]
 fn the_bytes_narrow_the_window_to_its_floor() {
+    use std::sync::{Arc, Condvar, Mutex};
     const N: usize = 64;
     const WINDOW: usize = 32;
     const FLOOR: usize = 8;
+    const THREADS: usize = 4;
     for (waiting, last_while_held) in [(1usize, FLOOR - 1), (0, WINDOW - 1)] {
         let waiting_bytes = AtomicUsize::new(waiting);
         let highest = AtomicUsize::new(0);
+        // (the jobs started on refused threads, whether item 0 has read `highest`)
+        let refused = Arc::new((Mutex::new((0usize, false)), Condvar::new()));
         let mut handed = Vec::new();
-        pool(4).install(|| {
+        pool(THREADS).install(|| {
             search_in_order_bounded(
                 N,
                 WINDOW,
@@ -285,15 +297,34 @@ fn the_bytes_narrow_the_window_to_its_floor() {
                 &|_: &mut (), i| {
                     highest.fetch_max(i, Ordering::SeqCst);
                     if i == 0 {
-                        let deadline =
-                            std::time::Instant::now() + std::time::Duration::from_secs(30);
-                        while highest.load(Ordering::SeqCst) < last_while_held
-                            && std::time::Instant::now() < deadline
-                        {
-                            std::thread::yield_now();
+                        for _ in 1..THREADS {
+                            let refused = Arc::clone(&refused);
+                            rayon::spawn(move || {
+                                let (state, wake) = &*refused;
+                                let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
+                                state.0 += 1;
+                                wake.notify_all();
+                                // item 0 sets `.1` whether or not every job started
+                                drop(wake.wait_while(state, |state| !state.1));
+                            });
                         }
-                        std::thread::sleep(std::time::Duration::from_millis(50));
-                        assert_eq!(highest.load(Ordering::SeqCst), last_while_held);
+                        let (state, wake) = &*refused;
+                        let (mut state, wait) = wake
+                            .wait_timeout_while(
+                                state.lock().unwrap_or_else(|e| e.into_inner()),
+                                std::time::Duration::from_secs(60),
+                                |state| state.0 < THREADS - 1,
+                            )
+                            .unwrap_or_else(|e| e.into_inner());
+                        let seen = highest.load(Ordering::SeqCst);
+                        state.1 = true;
+                        wake.notify_all();
+                        drop(state);
+                        assert!(
+                            !wait.timed_out(),
+                            "waiting {waiting}: a thread was never refused a claim"
+                        );
+                        assert_eq!(seen, last_while_held, "waiting {waiting}");
                     }
                     i
                 },

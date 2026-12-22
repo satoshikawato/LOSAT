@@ -47,6 +47,8 @@ git clone https://github.com/satoshikawato/LOSAT.git && cd LOSAT/LOSAT && cargo 
 
 Pre-built archives for Linux, macOS, Windows, and WASI—with `SHA256SUMS`, an SBOM, and GitHub attestations—are on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases). Native builds and serial WASI are **Supported**, threaded WASI is **Supported** outside the NCBI comparison, and LOSAT Web is a **Preview** ([Platforms](docs/manual/src/platforms.md); unsigned-binary steps: [Installation](docs/manual/src/installation.md)).
 
+On Linux x86_64, the LOSAT v0.2.0 archive is 17 MB and holds one 43 MB executable with all 22 programs. The NCBI BLAST+ 2.17.0 archive is 296 MB and includes programs that LOSAT does not provide. Its files for 21 of LOSAT's programs (all but `rpsbproc`, which NCBI distributes separately) total 607 MB, and LOSAT's executable is 7.1% (1/14) of that.
+
 ---
 
 ## Quick start

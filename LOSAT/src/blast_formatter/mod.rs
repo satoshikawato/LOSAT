@@ -129,7 +129,27 @@ pub(crate) fn check_in(
 }
 
 pub(crate) use archive::{archive_databases, ArchiveDatabases};
-pub(crate) use formatting::{formats_before_database, reads_subject_sequences};
+pub(crate) use formatting::{
+    formats_before_database, reads_subject_sequences, DatabaseReads, SubjectReads,
+};
+pub(crate) use search_program::ProgramType;
+
+// No NCBI counterpart: the `-logfile` check (`report::log_inputs::db_use`, line WQA D35, WQA
+// DECISIONS 62) reads what the run's formats look up in the taxonomy name database, as the native
+// open trace shows it.
+/// Whether blast_formatter's `-outfmt` `value` makes its report look every taxid of a `-subject`
+/// search object up in NCBI's taxonomy name database: the organism report (`-outfmt 18`, picked by
+/// the same number in `archive`, `organism.rs` looks each subject's taxids up) and the tabular
+/// reports with the plural names (`TabularSpec::looks_up_every_taxid`). The reports that read a
+/// database's subjects look their names up as they read them (`seqdb::DbUse` of
+/// [`reads_subject_sequences`]).
+pub(crate) fn outfmt_looks_up_every_taxid(value: &[u8]) -> bool {
+    crate::blastinput::app::parse_formatting_string(value).is_ok_and(|choice| {
+        choice.number == crate::blastinput::app::output_format::TAX_FORMAT
+            || crate::report::tabular::TabularSpec::of_formatter(&choice)
+                .is_some_and(|spec| spec.looks_up_every_taxid())
+    })
+}
 
 // No NCBI counterpart: LOSAT Web checks `-logfile` against the input names the run opens for
 // reading, so a `-logfile` naming `-archive` (even when missing) or a file of a database that the
@@ -151,12 +171,13 @@ pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>,
             }
         }
     });
-    let archive_use = archive.use_of(crate::report::log_inputs::db_use(TOOL.program, words));
+    let (run_use, lookups) = crate::report::log_inputs::db_use(TOOL.program, words);
     for_logfile.extend(crate::report::log_inputs::tool_database_files(
         TOOL.program,
         words,
         &archive.databases,
-        archive_use,
+        archive.use_of(run_use),
+        lookups,
     ));
     (for_logfile, Vec::new())
 }

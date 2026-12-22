@@ -890,9 +890,12 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 /// queries of one id and the letters of `pdbchain/q_pdb1ab1` (`.faa`, or `.fna` where the query
 /// is nucleotide) read with `-parse_deflines`, whose find for a database sequence the check
 /// refuses, not shown (`common::database::refuse_id_of_a_query`: several queries hold the id).
-/// Until line RG-XT item qloc-ownid one query under `-query_loc` was refused so; NCBI BLAST+'s
-/// scope holds a located query's whole record, which BLASTP and BLASTN now show for the find as
-/// it does. Against the protein database `pdbdualx` the query is `gb|AB600001.1|`, the Seq-id of
+/// The run alone's refusal must be that check's (its words name the query read with
+/// `-parse_deflines`), so a change that lets the trigger through (one that shows such a find)
+/// fails here instead of passing on a later refusal or failure. Until line RG-XT item
+/// qloc-ownid one query under `-query_loc` was refused so; NCBI BLAST+'s scope holds a located
+/// query's whole record, which BLASTP and BLASTN now show for the find as it does. Against the
+/// protein database `pdbdualx` the query is `gb|AB600001.1|`, the Seq-id of
 /// its record `first`; its letters also find the dual record, whose load in the batch's prefetch
 /// fails (`oid headers do not contain target gi/seq_id`, rows `db.pdbchain.pf9.*`). Against the
 /// nucleotide databases `pdbn pdbndualx` it is `pdb|1AB1|A`, the Seq-id of `pdbn`'s first record
@@ -934,7 +937,11 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
         "-export_search_strategy",
         &strategy_path,
     ];
-    assert_failed_alone_as_alone(&argv, "0", &[strategy.as_path()]);
+    let refusal = assert_failed_alone_as_alone(&argv, "0", &[strategy.as_path()]);
+    assert!(
+        refusal.contains("has the Seq-id of a query read with -parse_deflines"),
+        "{program}: the run alone ends at the found check: {refusal}"
+    );
 }
 
 /// A call whose formats all failed alone at the `-subject` records' finds of its first query
@@ -1045,9 +1052,9 @@ pub(super) fn pdbnorm_1ab8_letters() -> Vec<u8> {
 /// refusal (line RG item X7-2h PR 1, F7h, lead ruling 2026-12-17 04:53): it holds the run's
 /// refusal and ends well, its format holds the bytes that the run wrote, the call posts what the
 /// run posted, and the files `files` (a search strategy file, PSSM files) hold what the run left
-/// in them (each is read, then removed, after each run).
-pub(super) fn assert_failed_alone_as_alone(argv: &[&str], outfmt: &str, files: &[&Path]) {
-    assert_failed_alone_as_alone_with(argv, outfmt, files, false);
+/// in them (each is read, then removed, after each run). Gives the run's refusal.
+pub(super) fn assert_failed_alone_as_alone(argv: &[&str], outfmt: &str, files: &[&Path]) -> String {
+    assert_failed_alone_as_alone_with(argv, outfmt, files, false)
 }
 
 /// [`assert_failed_alone_as_alone`], whose call takes the hits where `hits` (LOSAT Web's,
@@ -1057,7 +1064,7 @@ pub(super) fn assert_failed_alone_as_alone_with(
     outfmt: &str,
     files: &[&Path],
     hits: bool,
-) {
+) -> String {
     let take = || -> Vec<Option<String>> {
         files
             .iter()
@@ -1075,7 +1082,7 @@ pub(super) fn assert_failed_alone_as_alone_with(
     let (call, bytes, refused, posts) = search_refusing_posts_with(argv, &[(outfmt, true)], hits);
     let call_files = take();
     assert_eq!(call, Ok(()), "the call");
-    assert_eq!(refused, [Some(refusal)], "the call's refusal");
+    assert_eq!(refused, [Some(refusal.clone())], "the call's refusal");
     assert!(bytes == alone_bytes, "outfmt {outfmt}'s bytes as alone");
     assert_eq!(
         String::from_utf8_lossy(&posts),
@@ -1083,6 +1090,7 @@ pub(super) fn assert_failed_alone_as_alone_with(
         "the call's posts as alone"
     );
     assert_eq!(call_files, alone_files, "the files as alone");
+    refusal
 }
 
 /// The formats `formats` (outfmt 5 and another) of the `-db` command line `argv` each write

@@ -1,0 +1,900 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: kcd
+           2 sequences; 2,080 total letters
+
+
+
+Query= KCW91004.1 r1
+
+Length=560
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW91004 r0                                                           222     5e-62
+other1 other title                                                    152     7e-41
+
+
+>KCW91004 dbtitle disp
+Length=1040
+
+ Score = 222 bits (120),  Expect = 5e-62
+ Identities = 120/120 (100%), Gaps = 0/120 (0%)
+ Strand=Plus/Plus
+
+Query  321   CAGGACGCTCTGACCCGTAACATCTACTCTAAACGTGCTAAATCTGAATACATCGACATG  380
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  921   CAGGACGCTCTGACCCGTAACATCTACTCTAAACGTGCTAAATCTGAATACATCGACATG  980
+
+Query  381   GTTTGGCAGGTTAAAATGCAGCTGACCGAAAACGCTGAAATGCAGTACGGTATCCGTGCT  440
+             ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  981   GTTTGGCAGGTTAAAATGCAGCTGACCGAAAACGCTGAAATGCAGTACGGTATCCGTGCT  1040
+
+
+ Score = 152 bits (82),  Expect = 7e-41
+ Identities = 82/82 (100%), Gaps = 0/82 (0%)
+ Strand=Plus/Minus
+
+Query  239  CGATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  298
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  564  CGATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  505
+
+Query  299  ATATATATATATATATATATAT  320
+            ||||||||||||||||||||||
+Sbjct  504  ATATATATATATATATATATAT  483
+
+
+ Score = 150 bits (81),  Expect = 3e-40
+ Identities = 81/81 (100%), Gaps = 0/81 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  483  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  542
+
+Query  301  ATATATATATATATATATATC  321
+            |||||||||||||||||||||
+Sbjct  543  ATATATATATATATATATATC  563
+
+
+ Score = 148 bits (80),  Expect = 9e-40
+ Identities = 80/80 (100%), Gaps = 0/80 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  481  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  540
+
+Query  301  ATATATATATATATATATAT  320
+            ||||||||||||||||||||
+Sbjct  541  ATATATATATATATATATAT  560
+
+
+ Score = 148 bits (80),  Expect = 9e-40
+ Identities = 80/80 (100%), Gaps = 0/80 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  560  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  501
+
+Query  301  ATATATATATATATATATAT  320
+            ||||||||||||||||||||
+Sbjct  500  ATATATATATATATATATAT  481
+
+
+ Score = 147 bits (79),  Expect = 3e-39
+ Identities = 81/82 (99%), Gaps = 0/82 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  558  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  499
+
+Query  301  ATATATATATATATATATATCA  322
+            ||||||||||||||||||| ||
+Sbjct  498  ATATATATATATATATATAGCA  477
+
+
+ Score = 147 bits (79),  Expect = 3e-39
+ Identities = 79/79 (100%), Gaps = 0/79 (0%)
+ Strand=Plus/Plus
+
+Query  242  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  301
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  480  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  539
+
+Query  302  TATATATATATATATATAT  320
+            |||||||||||||||||||
+Sbjct  540  TATATATATATATATATAT  558
+
+
+ Score = 137 bits (74),  Expect = 2e-36
+ Identities = 74/74 (100%), Gaps = 0/74 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  489  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  548
+
+Query  301  ATATATATATATAT  314
+            ||||||||||||||
+Sbjct  549  ATATATATATATAT  562
+
+
+ Score = 137 bits (74),  Expect = 2e-36
+ Identities = 74/74 (100%), Gaps = 0/74 (0%)
+ Strand=Plus/Minus
+
+Query  247  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  306
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  562  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  503
+
+Query  307  ATATATATATATAT  320
+            ||||||||||||||
+Sbjct  502  ATATATATATATAT  489
+
+
+ Score = 135 bits (73),  Expect = 7e-36
+ Identities = 73/73 (100%), Gaps = 0/73 (0%)
+ Strand=Plus/Plus
+
+Query  248  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  307
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  480  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  539
+
+Query  308  TATATATATATAT  320
+            |||||||||||||
+Sbjct  540  TATATATATATAT  552
+
+
+ Score = 135 bits (73),  Expect = 7e-36
+ Identities = 73/73 (100%), Gaps = 0/73 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  552  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  493
+
+Query  301  ATATATATATATA  313
+            |||||||||||||
+Sbjct  492  ATATATATATATA  480
+
+
+ Score = 126 bits (68),  Expect = 4e-33
+ Identities = 68/68 (100%), Gaps = 0/68 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  495  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  554
+
+Query  301  ATATATAT  308
+            ||||||||
+Sbjct  555  ATATATAT  562
+
+
+ Score = 126 bits (68),  Expect = 4e-33
+ Identities = 68/68 (100%), Gaps = 0/68 (0%)
+ Strand=Plus/Minus
+
+Query  253  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  312
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  562  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  503
+
+Query  313  ATATATAT  320
+            ||||||||
+Sbjct  502  ATATATAT  495
+
+
+ Score = 124 bits (67),  Expect = 2e-32
+ Identities = 67/67 (100%), Gaps = 0/67 (0%)
+ Strand=Plus/Plus
+
+Query  254  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  313
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  480  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  539
+
+Query  314  TATATAT  320
+            |||||||
+Sbjct  540  TATATAT  546
+
+
+ Score = 124 bits (67),  Expect = 2e-32
+ Identities = 67/67 (100%), Gaps = 0/67 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  546  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  487
+
+Query  301  ATATATA  307
+            |||||||
+Sbjct  486  ATATATA  480
+
+
+ Score = 115 bits (62),  Expect = 9e-30
+ Identities = 62/62 (100%), Gaps = 0/62 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  501  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  560
+
+Query  301  AT  302
+            ||
+Sbjct  561  AT  562
+
+
+ Score = 115 bits (62),  Expect = 9e-30
+ Identities = 62/62 (100%), Gaps = 0/62 (0%)
+ Strand=Plus/Minus
+
+Query  259  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  318
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  562  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  503
+
+Query  319  AT  320
+            ||
+Sbjct  502  AT  501
+
+
+ Score = 113 bits (61),  Expect = 3e-29
+ Identities = 61/61 (100%), Gaps = 0/61 (0%)
+ Strand=Plus/Plus
+
+Query  260  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  319
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  480  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  539
+
+Query  320  T  320
+            |
+Sbjct  540  T  540
+
+
+ Score = 113 bits (61),  Expect = 3e-29
+ Identities = 61/61 (100%), Gaps = 0/61 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  540  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  481
+
+Query  301  A  301
+            |
+Sbjct  480  A  480
+
+
+ Score = 104 bits (56),  Expect = 2e-26
+ Identities = 56/56 (100%), Gaps = 0/56 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  296
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  507  ATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  562
+
+
+ Score = 104 bits (56),  Expect = 2e-26
+ Identities = 56/56 (100%), Gaps = 0/56 (0%)
+ Strand=Plus/Minus
+
+Query  265  ATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  320
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  562  ATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  507
+
+
+ Score = 102 bits (55),  Expect = 7e-26
+ Identities = 55/55 (100%), Gaps = 0/55 (0%)
+ Strand=Plus/Plus
+
+Query  266  TATATATATATATATATATATATATATATATATATATATATATATATATATATAT  320
+            |||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  480  TATATATATATATATATATATATATATATATATATATATATATATATATATATAT  534
+
+
+ Score = 102 bits (55),  Expect = 7e-26
+ Identities = 55/55 (100%), Gaps = 0/55 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATA  295
+            |||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  534  ATATATATATATATATATATATATATATATATATATATATATATATATATATATA  480
+
+
+ Score = 93.5 bits (50),  Expect = 4e-23
+ Identities = 50/50 (100%), Gaps = 0/50 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATAT  290
+            ||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  513  ATATATATATATATATATATATATATATATATATATATATATATATATAT  562
+
+
+ Score = 93.5 bits (50),  Expect = 4e-23
+ Identities = 50/50 (100%), Gaps = 0/50 (0%)
+ Strand=Plus/Minus
+
+Query  271  ATATATATATATATATATATATATATATATATATATATATATATATATAT  320
+            ||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  562  ATATATATATATATATATATATATATATATATATATATATATATATATAT  513
+
+
+ Score = 91.6 bits (49),  Expect = 2e-22
+ Identities = 49/49 (100%), Gaps = 0/49 (0%)
+ Strand=Plus/Plus
+
+Query  272  TATATATATATATATATATATATATATATATATATATATATATATATAT  320
+            |||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  480  TATATATATATATATATATATATATATATATATATATATATATATATAT  528
+
+
+ Score = 91.6 bits (49),  Expect = 2e-22
+ Identities = 49/49 (100%), Gaps = 0/49 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATA  289
+            |||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  528  ATATATATATATATATATATATATATATATATATATATATATATATATA  480
+
+
+ Score = 82.4 bits (44),  Expect = 9e-20
+ Identities = 44/44 (100%), Gaps = 0/44 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATAT  284
+            ||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  519  ATATATATATATATATATATATATATATATATATATATATATAT  562
+
+
+ Score = 82.4 bits (44),  Expect = 9e-20
+ Identities = 44/44 (100%), Gaps = 0/44 (0%)
+ Strand=Plus/Minus
+
+Query  277  ATATATATATATATATATATATATATATATATATATATATATAT  320
+            ||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  562  ATATATATATATATATATATATATATATATATATATATATATAT  519
+
+
+ Score = 80.5 bits (43),  Expect = 3e-19
+ Identities = 43/43 (100%), Gaps = 0/43 (0%)
+ Strand=Plus/Plus
+
+Query  278  TATATATATATATATATATATATATATATATATATATATATAT  320
+            |||||||||||||||||||||||||||||||||||||||||||
+Sbjct  480  TATATATATATATATATATATATATATATATATATATATATAT  522
+
+
+ Score = 80.5 bits (43),  Expect = 3e-19
+ Identities = 43/43 (100%), Gaps = 0/43 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATA  283
+            |||||||||||||||||||||||||||||||||||||||||||
+Sbjct  522  ATATATATATATATATATATATATATATATATATATATATATA  480
+
+
+ Score = 76.8 bits (41),  Expect = 4e-18
+ Identities = 41/41 (100%), Gaps = 0/41 (0%)
+ Strand=Plus/Plus
+
+Query  200  AAATGCAGCCGCTGAAATGCGAAACCGGTTGGTGGAACCCG  240
+            |||||||||||||||||||||||||||||||||||||||||
+Sbjct  880  AAATGCAGCCGCTGAAATGCGAAACCGGTTGGTGGAACCCG  920
+
+
+ Score = 71.3 bits (38),  Expect = 2e-16
+ Identities = 38/38 (100%), Gaps = 0/38 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATAT  278
+            ||||||||||||||||||||||||||||||||||||||
+Sbjct  525  ATATATATATATATATATATATATATATATATATATAT  562
+
+
+ Score = 71.3 bits (38),  Expect = 2e-16
+ Identities = 38/38 (100%), Gaps = 0/38 (0%)
+ Strand=Plus/Minus
+
+Query  283  ATATATATATATATATATATATATATATATATATATAT  320
+            ||||||||||||||||||||||||||||||||||||||
+Sbjct  562  ATATATATATATATATATATATATATATATATATATAT  525
+
+
+ Score = 69.4 bits (37),  Expect = 7e-16
+ Identities = 37/37 (100%), Gaps = 0/37 (0%)
+ Strand=Plus/Plus
+
+Query  284  TATATATATATATATATATATATATATATATATATAT  320
+            |||||||||||||||||||||||||||||||||||||
+Sbjct  480  TATATATATATATATATATATATATATATATATATAT  516
+
+
+ Score = 69.4 bits (37),  Expect = 7e-16
+ Identities = 37/37 (100%), Gaps = 0/37 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATA  277
+            |||||||||||||||||||||||||||||||||||||
+Sbjct  516  ATATATATATATATATATATATATATATATATATATA  480
+
+
+ Score = 60.2 bits (32),  Expect = 4e-13
+ Identities = 32/32 (100%), Gaps = 0/32 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATAT  272
+            ||||||||||||||||||||||||||||||||
+Sbjct  531  ATATATATATATATATATATATATATATATAT  562
+
+
+ Score = 60.2 bits (32),  Expect = 4e-13
+ Identities = 32/32 (100%), Gaps = 0/32 (0%)
+ Strand=Plus/Minus
+
+Query  289  ATATATATATATATATATATATATATATATAT  320
+            ||||||||||||||||||||||||||||||||
+Sbjct  562  ATATATATATATATATATATATATATATATAT  531
+
+
+ Score = 58.4 bits (31),  Expect = 2e-12
+ Identities = 31/31 (100%), Gaps = 0/31 (0%)
+ Strand=Plus/Plus
+
+Query  290  TATATATATATATATATATATATATATATAT  320
+            |||||||||||||||||||||||||||||||
+Sbjct  480  TATATATATATATATATATATATATATATAT  510
+
+
+ Score = 58.4 bits (31),  Expect = 2e-12
+ Identities = 31/31 (100%), Gaps = 0/31 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATA  271
+            |||||||||||||||||||||||||||||||
+Sbjct  510  ATATATATATATATATATATATATATATATA  480
+
+
+>other1 other title
+Length=1040
+
+ Score = 152 bits (82),  Expect = 7e-41
+ Identities = 82/82 (100%), Gaps = 0/82 (0%)
+ Strand=Plus/Minus
+
+Query  239  CGATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  298
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  563  CGATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  504
+
+Query  299  ATATATATATATATATATATAT  320
+            ||||||||||||||||||||||
+Sbjct  503  ATATATATATATATATATATAT  482
+
+
+ Score = 150 bits (81),  Expect = 3e-40
+ Identities = 81/81 (100%), Gaps = 0/81 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  482  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  541
+
+Query  301  ATATATATATATATATATATC  321
+            |||||||||||||||||||||
+Sbjct  542  ATATATATATATATATATATC  562
+
+
+ Score = 148 bits (80),  Expect = 9e-40
+ Identities = 80/80 (100%), Gaps = 0/80 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  480  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  539
+
+Query  301  ATATATATATATATATATAT  320
+            ||||||||||||||||||||
+Sbjct  540  ATATATATATATATATATAT  559
+
+
+ Score = 148 bits (80),  Expect = 9e-40
+ Identities = 80/80 (100%), Gaps = 0/80 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  559  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  500
+
+Query  301  ATATATATATATATATATAT  320
+            ||||||||||||||||||||
+Sbjct  499  ATATATATATATATATATAT  480
+
+
+ Score = 147 bits (79),  Expect = 3e-39
+ Identities = 79/79 (100%), Gaps = 0/79 (0%)
+ Strand=Plus/Plus
+
+Query  242  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  301
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  479  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  538
+
+Query  302  TATATATATATATATATAT  320
+            |||||||||||||||||||
+Sbjct  539  TATATATATATATATATAT  557
+
+
+ Score = 147 bits (79),  Expect = 3e-39
+ Identities = 79/79 (100%), Gaps = 0/79 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  557  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  498
+
+Query  301  ATATATATATATATATATA  319
+            |||||||||||||||||||
+Sbjct  497  ATATATATATATATATATA  479
+
+
+ Score = 137 bits (74),  Expect = 2e-36
+ Identities = 74/74 (100%), Gaps = 0/74 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  488  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  547
+
+Query  301  ATATATATATATAT  314
+            ||||||||||||||
+Sbjct  548  ATATATATATATAT  561
+
+
+ Score = 137 bits (74),  Expect = 2e-36
+ Identities = 74/74 (100%), Gaps = 0/74 (0%)
+ Strand=Plus/Minus
+
+Query  247  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  306
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  561  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  502
+
+Query  307  ATATATATATATAT  320
+            ||||||||||||||
+Sbjct  501  ATATATATATATAT  488
+
+
+ Score = 135 bits (73),  Expect = 7e-36
+ Identities = 73/73 (100%), Gaps = 0/73 (0%)
+ Strand=Plus/Plus
+
+Query  248  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  307
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  479  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  538
+
+Query  308  TATATATATATAT  320
+            |||||||||||||
+Sbjct  539  TATATATATATAT  551
+
+
+ Score = 135 bits (73),  Expect = 7e-36
+ Identities = 73/73 (100%), Gaps = 0/73 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  551  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  492
+
+Query  301  ATATATATATATA  313
+            |||||||||||||
+Sbjct  491  ATATATATATATA  479
+
+
+ Score = 126 bits (68),  Expect = 4e-33
+ Identities = 68/68 (100%), Gaps = 0/68 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  494  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  553
+
+Query  301  ATATATAT  308
+            ||||||||
+Sbjct  554  ATATATAT  561
+
+
+ Score = 126 bits (68),  Expect = 4e-33
+ Identities = 68/68 (100%), Gaps = 0/68 (0%)
+ Strand=Plus/Minus
+
+Query  253  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  312
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  561  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  502
+
+Query  313  ATATATAT  320
+            ||||||||
+Sbjct  501  ATATATAT  494
+
+
+ Score = 124 bits (67),  Expect = 2e-32
+ Identities = 67/67 (100%), Gaps = 0/67 (0%)
+ Strand=Plus/Plus
+
+Query  254  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  313
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  479  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  538
+
+Query  314  TATATAT  320
+            |||||||
+Sbjct  539  TATATAT  545
+
+
+ Score = 124 bits (67),  Expect = 2e-32
+ Identities = 67/67 (100%), Gaps = 0/67 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  545  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  486
+
+Query  301  ATATATA  307
+            |||||||
+Sbjct  485  ATATATA  479
+
+
+ Score = 115 bits (62),  Expect = 9e-30
+ Identities = 62/62 (100%), Gaps = 0/62 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  500  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  559
+
+Query  301  AT  302
+            ||
+Sbjct  560  AT  561
+
+
+ Score = 115 bits (62),  Expect = 9e-30
+ Identities = 62/62 (100%), Gaps = 0/62 (0%)
+ Strand=Plus/Minus
+
+Query  259  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  318
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  561  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  502
+
+Query  319  AT  320
+            ||
+Sbjct  501  AT  500
+
+
+ Score = 113 bits (61),  Expect = 3e-29
+ Identities = 61/61 (100%), Gaps = 0/61 (0%)
+ Strand=Plus/Plus
+
+Query  260  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  319
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  479  TATATATATATATATATATATATATATATATATATATATATATATATATATATATATATA  538
+
+Query  320  T  320
+            |
+Sbjct  539  T  539
+
+
+ Score = 113 bits (61),  Expect = 3e-29
+ Identities = 61/61 (100%), Gaps = 0/61 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  539  ATATATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  480
+
+Query  301  A  301
+            |
+Sbjct  479  A  479
+
+
+ Score = 104 bits (56),  Expect = 2e-26
+ Identities = 56/56 (100%), Gaps = 0/56 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  296
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  506  ATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  561
+
+
+ Score = 104 bits (56),  Expect = 2e-26
+ Identities = 56/56 (100%), Gaps = 0/56 (0%)
+ Strand=Plus/Minus
+
+Query  265  ATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  320
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  561  ATATATATATATATATATATATATATATATATATATATATATATATATATATATAT  506
+
+
+ Score = 102 bits (55),  Expect = 7e-26
+ Identities = 55/55 (100%), Gaps = 0/55 (0%)
+ Strand=Plus/Plus
+
+Query  266  TATATATATATATATATATATATATATATATATATATATATATATATATATATAT  320
+            |||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  479  TATATATATATATATATATATATATATATATATATATATATATATATATATATAT  533
+
+
+ Score = 102 bits (55),  Expect = 7e-26
+ Identities = 55/55 (100%), Gaps = 0/55 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATATATATA  295
+            |||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  533  ATATATATATATATATATATATATATATATATATATATATATATATATATATATA  479
+
+
+ Score = 93.5 bits (50),  Expect = 4e-23
+ Identities = 50/50 (100%), Gaps = 0/50 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATAT  290
+            ||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  512  ATATATATATATATATATATATATATATATATATATATATATATATATAT  561
+
+
+ Score = 93.5 bits (50),  Expect = 4e-23
+ Identities = 50/50 (100%), Gaps = 0/50 (0%)
+ Strand=Plus/Minus
+
+Query  271  ATATATATATATATATATATATATATATATATATATATATATATATATAT  320
+            ||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  561  ATATATATATATATATATATATATATATATATATATATATATATATATAT  512
+
+
+ Score = 91.6 bits (49),  Expect = 2e-22
+ Identities = 49/49 (100%), Gaps = 0/49 (0%)
+ Strand=Plus/Plus
+
+Query  272  TATATATATATATATATATATATATATATATATATATATATATATATAT  320
+            |||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  479  TATATATATATATATATATATATATATATATATATATATATATATATAT  527
+
+
+ Score = 91.6 bits (49),  Expect = 2e-22
+ Identities = 49/49 (100%), Gaps = 0/49 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATATATATA  289
+            |||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  527  ATATATATATATATATATATATATATATATATATATATATATATATATA  479
+
+
+ Score = 82.4 bits (44),  Expect = 9e-20
+ Identities = 44/44 (100%), Gaps = 0/44 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATAT  284
+            ||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  518  ATATATATATATATATATATATATATATATATATATATATATAT  561
+
+
+ Score = 82.4 bits (44),  Expect = 9e-20
+ Identities = 44/44 (100%), Gaps = 0/44 (0%)
+ Strand=Plus/Minus
+
+Query  277  ATATATATATATATATATATATATATATATATATATATATATAT  320
+            ||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  561  ATATATATATATATATATATATATATATATATATATATATATAT  518
+
+
+ Score = 80.5 bits (43),  Expect = 3e-19
+ Identities = 43/43 (100%), Gaps = 0/43 (0%)
+ Strand=Plus/Plus
+
+Query  278  TATATATATATATATATATATATATATATATATATATATATAT  320
+            |||||||||||||||||||||||||||||||||||||||||||
+Sbjct  479  TATATATATATATATATATATATATATATATATATATATATAT  521
+
+
+ Score = 80.5 bits (43),  Expect = 3e-19
+ Identities = 43/43 (100%), Gaps = 0/43 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATATATATA  283
+            |||||||||||||||||||||||||||||||||||||||||||
+Sbjct  521  ATATATATATATATATATATATATATATATATATATATATATA  479
+
+
+ Score = 71.3 bits (38),  Expect = 2e-16
+ Identities = 38/38 (100%), Gaps = 0/38 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATATATATAT  278
+            ||||||||||||||||||||||||||||||||||||||
+Sbjct  524  ATATATATATATATATATATATATATATATATATATAT  561
+
+
+ Score = 71.3 bits (38),  Expect = 2e-16
+ Identities = 38/38 (100%), Gaps = 0/38 (0%)
+ Strand=Plus/Minus
+
+Query  283  ATATATATATATATATATATATATATATATATATATAT  320
+            ||||||||||||||||||||||||||||||||||||||
+Sbjct  561  ATATATATATATATATATATATATATATATATATATAT  524
+
+
+ Score = 69.4 bits (37),  Expect = 7e-16
+ Identities = 37/37 (100%), Gaps = 0/37 (0%)
+ Strand=Plus/Plus
+
+Query  284  TATATATATATATATATATATATATATATATATATAT  320
+            |||||||||||||||||||||||||||||||||||||
+Sbjct  479  TATATATATATATATATATATATATATATATATATAT  515
+
+
+ Score = 69.4 bits (37),  Expect = 7e-16
+ Identities = 37/37 (100%), Gaps = 0/37 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATATATATA  277
+            |||||||||||||||||||||||||||||||||||||
+Sbjct  515  ATATATATATATATATATATATATATATATATATATA  479
+
+
+ Score = 60.2 bits (32),  Expect = 4e-13
+ Identities = 32/32 (100%), Gaps = 0/32 (0%)
+ Strand=Plus/Plus
+
+Query  241  ATATATATATATATATATATATATATATATAT  272
+            ||||||||||||||||||||||||||||||||
+Sbjct  530  ATATATATATATATATATATATATATATATAT  561
+
+
+ Score = 60.2 bits (32),  Expect = 4e-13
+ Identities = 32/32 (100%), Gaps = 0/32 (0%)
+ Strand=Plus/Minus
+
+Query  289  ATATATATATATATATATATATATATATATAT  320
+            ||||||||||||||||||||||||||||||||
+Sbjct  561  ATATATATATATATATATATATATATATATAT  530
+
+
+ Score = 58.4 bits (31),  Expect = 2e-12
+ Identities = 31/31 (100%), Gaps = 0/31 (0%)
+ Strand=Plus/Plus
+
+Query  290  TATATATATATATATATATATATATATATAT  320
+            |||||||||||||||||||||||||||||||
+Sbjct  479  TATATATATATATATATATATATATATATAT  509
+
+
+ Score = 58.4 bits (31),  Expect = 2e-12
+ Identities = 31/31 (100%), Gaps = 0/31 (0%)
+ Strand=Plus/Minus
+
+Query  241  ATATATATATATATATATATATATATATATA  271
+            |||||||||||||||||||||||||||||||
+Sbjct  509  ATATATATATATATATATATATATATATATA  479
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 594184
+
+
+  Database: kcd
+    Posted date:  Dec 22, 2026  10:48 PM
+  Number of letters in database: 2,080
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

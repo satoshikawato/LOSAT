@@ -4543,3 +4543,66 @@ fn a_stop_ended_at_its_own_check_goes_on_to_its_messages() {
         }
     }
 }
+
+// Review RV_R3W B1, R2-N1 and R2-N2 of line RG-XT item X7-2g-R3: the holders of each check of a
+// call's reported sequences (`each_holders_span`). A call of the run's queries: its batches one
+// by one, each with the queries up to its last, then the queries after them with no end. A
+// psiblast or deltablast round's call (one query, the run's records): the query with the queries
+// up to the last of the run's batch that holds it, never a later batch's, which NCBI's reader has
+// not read when the batch's rounds report (row `db.x72g.dl.wver_12b.b100.f5`).
+#[test]
+fn a_checks_holders_end_with_the_batch_that_reports_it() {
+    fn spans(
+        reports: &BlastpReports<'_>,
+        (first, count): (usize, usize),
+        batches: &[seq_range::RangedBatch],
+    ) -> Vec<(std::ops::Range<usize>, usize)> {
+        let mut spans = Vec::new();
+        each_holders_span(reports, (first, count), batches, |queries, end| {
+            spans.push((queries, end));
+            Ok(())
+        })
+        .unwrap();
+        spans
+    }
+    let call_batches = [
+        seq_range::RangedBatch {
+            input: 0..2,
+            searched: 0..2,
+        },
+        seq_range::RangedBatch {
+            input: 2..3,
+            searched: 2..3,
+        },
+    ];
+    let call = BlastpReports::prelim_only(false);
+    assert_eq!(
+        spans(&call, (0, 4), &call_batches),
+        vec![(0..2, 2), (2..3, 3), (3..4, usize::MAX)]
+    );
+    assert_eq!(
+        spans(&call, (5, 3), &call_batches),
+        vec![(0..2, 7), (2..3, 8), (3..3, usize::MAX)]
+    );
+    // The run's batches: the queries 0 and 1, then 2.
+    let run_batches = crate::blastinput::query_batch::QueryBatches {
+        warnings: vec![Vec::new(); 3],
+        input_done: 3,
+        searched_done: 3,
+        starts: vec![(0, 0), (2, 2)],
+        stop: None,
+        stop_batch: None,
+        query_scopes: None,
+        scope_refusal: false,
+        xml_refusals: Vec::new(),
+    };
+    let run_records: &[FastaRecord] = &[];
+    let round = BlastpReports {
+        all_searched_queries: Some(run_records),
+        run_batches: Some(&run_batches),
+        ..BlastpReports::prelim_only(false)
+    };
+    for (query, end) in [(0, 2), (1, 2), (2, 3)] {
+        assert_eq!(spans(&round, (query, 1), &[]), vec![(0..1, end)], "{query}");
+    }
+}

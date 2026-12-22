@@ -12332,33 +12332,21 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
         // longer than the sequence, in BLASTP, BLASTN and TBLASTX alike (rows
         // `db.pd.q1c.bp/bn/tx.clash.before.b1.5`, where only BLASTP's query is the longer; review 30
         // of line RG item X7-2c, E1); LOSAT keeps its refusal (decision XT-X7-2c-6). A round's call
-        // of psiblast or deltablast has the same holders (`round_holders_end`).
-        if all_queries.is_some() {
-            for query in 0..hit_lists.len() {
-                let end = round_holders_end(reports, scopes.first() + query);
+        // of psiblast or deltablast has the same holders (`each_holders_span`).
+        each_holders_span(
+            reports,
+            (scopes.first(), hit_lists.len()),
+            query_batches,
+            |queries, end| {
                 let held = |query: usize| record(query).filter(|_| query < end);
                 let batch_run = crate::report::query_bioseq::SeenRun {
                     known: run.known.clone(),
                     record: &held,
                     ..run
                 };
-                titles.refuse_ids_of_queries(hit_lists, query..query + 1, scopes, &batch_run)?;
-            }
-            return Ok(());
-        }
-        let mut checked = 0;
-        for batch in query_batches {
-            let end = scopes.first() + batch.searched.end;
-            let held = |query: usize| record(query).filter(|_| query < end);
-            let batch_run = crate::report::query_bioseq::SeenRun {
-                known: run.known.clone(),
-                record: &held,
-                ..run
-            };
-            titles.refuse_ids_of_queries(hit_lists, batch.searched.clone(), scopes, &batch_run)?;
-            checked = checked.max(batch.searched.end);
-        }
-        titles.refuse_ids_of_queries(hit_lists, checked..hit_lists.len(), scopes, &run)
+                titles.refuse_ids_of_queries(hit_lists, queries, scopes, &batch_run)
+            },
+        )
     };
     // Where every format has now failed alone, the call ends here
     // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone
@@ -12371,24 +12359,53 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-515
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-293
-/// The end of the run's batch that holds the run's searched query `query`
-/// (`QueryBatches::searched_span` of `reports.run_batches`; no end without them): the holders of
-/// the check of a psiblast or deltablast round's call (`all_searched_queries`: one query a call,
-/// the records the run's) are the queries before it, as a batch of the run's queries gives them
-/// (`resolve_seen_queries`, `check_subject_finds`). NCBI's reader reads one batch at a time and
-/// the batch's rounds report before it reads the next, so a round's scope holds no later batch's
-/// query: of several queries that an id finds, the report of the run's first batch shows the one
-/// that the batch's queries tell, not one of a later batch (review RV_R3W B1 of line RG-XT item
-/// X7-2g-R3; row `db.x72g.dl.wver_12b.b100.f5`), and a later batch's one query is no holder, as
-/// decision XT-X7-2c-6 refuses it. Only a deltablast round that makes no PSSM (its last) writes
-/// such a find: a round that makes a PSSM refuses every own or weak find
-/// (`FoundWriters::finds_gate`, row `db.x72g.ps.wver_12b.it2.f5.reject`), and psiblast's later
-/// rounds, searches of a PSSM, write the finds of generated ids only (`written_finds`).
-fn round_holders_end(reports: &BlastpReports<'_>, query: usize) -> usize {
-    reports
-        .run_batches
-        .filter(|batches| !batches.starts.is_empty())
-        .map_or(usize::MAX, |batches| batches.searched_span(query).end)
+/// Calls `each` with each range of the call's searched queries (indexes of its `count` hit lists,
+/// the run's searched queries from `first`) that a check of the call's reported sequences takes at
+/// once, and the end of the range's holders: the run's searched queries before that end are those
+/// that NCBI's scope holds at the range's report (`resolve_seen_queries`, `check_subject_finds`). A
+/// call of the run's queries reports its batches `query_batches` one by one, each with the queries
+/// up to its last, then the queries after them with no end; a psiblast or deltablast round's call
+/// (`all_searched_queries`: one query a call, the records the run's) reports its query with the
+/// queries up to the last of the run's batch that holds it (`QueryBatches::searched_span` of
+/// `run_batches`, which every such call has). NCBI's reader reads one batch at a time and the
+/// batch's rounds report before it reads the next, so a round's scope holds no later batch's query:
+/// of several queries that an id finds, the report of the run's first batch shows the one that the
+/// batch's queries tell, not one of a later batch (review RV_R3W B1 of line RG-XT item X7-2g-R3;
+/// row `db.x72g.dl.wver_12b.b100.f5`), and a later batch's one query is no holder, as decision
+/// XT-X7-2c-6 refuses it. Only a deltablast round that makes no PSSM (its last) writes such a find:
+/// a round that makes a PSSM refuses every own or weak find (`FoundWriters::finds_gate`, row
+/// `db.x72g.ps.wver_12b.it2.f5.reject`), and psiblast's later rounds, searches of a PSSM, write the
+/// finds of generated ids only (`written_finds`).
+fn each_holders_span(
+    reports: &BlastpReports<'_>,
+    (first, count): (usize, usize),
+    query_batches: &[seq_range::RangedBatch],
+    mut each: impl FnMut(std::ops::Range<usize>, usize) -> Result<()>,
+) -> Result<()> {
+    if reports.all_searched_queries.is_some() {
+        let batches = reports
+            .run_batches
+            .filter(|batches| !batches.starts.is_empty());
+        // Every round's call has the run's batches (`psi_round::round_reports` and the deltablast
+        // call's `reports`); without them no batch would end the holders (review RV_R3W R2-N2).
+        debug_assert!(
+            batches.is_some(),
+            "a round's call without the run's batches"
+        );
+        for query in 0..count {
+            let end = batches.map_or(usize::MAX, |batches| {
+                batches.searched_span(first + query).end
+            });
+            each(query..query + 1, end)?;
+        }
+        return Ok(());
+    }
+    let mut checked = 0;
+    for batch in query_batches {
+        each(batch.searched.clone(), first + batch.searched.end)?;
+        checked = checked.max(batch.searched.end);
+    }
+    each(checked..count, usize::MAX)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
@@ -12497,33 +12514,21 @@ fn check_subject_finds(
         };
         // The holders of a batch's pairs are the queries up to the batch's last, as
         // `resolve_seen_queries` gives them, in a round's call of psiblast or deltablast too
-        // (`round_holders_end`).
-        if all_queries.is_some() {
-            for query in 0..hit_lists.len() {
-                let end = round_holders_end(reports, scopes.first() + query);
+        // (`each_holders_span`).
+        each_holders_span(
+            reports,
+            (scopes.first(), hit_lists.len()),
+            query_batches,
+            |queries, end| {
                 let held = |query: usize| record(query).filter(|_| query < end);
                 let batch_run = crate::report::query_bioseq::SeenRun {
                     known: run.known.clone(),
                     record: &held,
                     ..run
                 };
-                check(query..query + 1, &batch_run)?;
-            }
-            return Ok(());
-        }
-        let mut checked = 0;
-        for batch in query_batches {
-            let end = scopes.first() + batch.searched.end;
-            let held = |query: usize| record(query).filter(|_| query < end);
-            let batch_run = crate::report::query_bioseq::SeenRun {
-                known: run.known.clone(),
-                record: &held,
-                ..run
-            };
-            check(batch.searched.clone(), &batch_run)?;
-            checked = checked.max(batch.searched.end);
-        }
-        check(checked..hit_lists.len(), &run)
+                check(queries, &batch_run)
+            },
+        )
     };
     // Where every format has now failed alone, the call ends here
     // (`query_bioseq::ended_if_all_failed`), by the refusal's exit, as each format's run alone

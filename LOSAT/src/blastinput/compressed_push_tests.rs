@@ -683,12 +683,11 @@ fn zstd_frames_with_a_large_window_are_read_in_one_pass() {
 // LOSAT: a frame of a window over 128 MiB that makeblastdb 2.17.0 does not read in one pass is
 // refused as before, with the window's words: the probe's C (no content size), F (a content size
 // of 16,385, also in a 2-byte field) and H (a frame of 16,385 bytes), each exit status 6 in
-// makeblastdb ("Frame requires
-// too much memory for decoding"); window log 32 (libzstd's largest is 31); the Reserved bit set
-// (makeblastdb: "Unsupported frame parameter", exit status 6); A cut short at every byte; a
-// block of the reserved type. A frame read in one pass whose content is not its content size
-// fails (the probe's K, makeblastdb "Corrupted block detected", exit status 6), as does the zstd
-// CLI's frame of `prot.faa.zst` (no content size) with a window of log 28.
+// makeblastdb ("Frame requires too much memory for decoding"); window log 32 (libzstd's largest
+// is 31); the Reserved bit set (makeblastdb: "Unsupported frame parameter", exit status 6); A cut
+// short at every byte; a block of the reserved type. A frame read in one pass whose content is
+// not its content size fails (the probe's K, makeblastdb "Corrupted block detected", exit status
+// 6), as does the zstd CLI's frame of `prot.faa.zst` (no content size) with a window of log 28.
 #[test]
 fn zstd_frames_not_read_in_one_pass_keep_the_window_refusal() {
     let a = record("a1", 100);

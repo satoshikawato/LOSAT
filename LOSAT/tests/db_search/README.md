@@ -1963,7 +1963,9 @@ most 9 in BLOSUM62).
   stream reads the number at the start of each and leaves the rest for the next read); `rps_mini_kbig.aux` and
   `rps_mini_kover.aux` are `rps_mini.aux` with its last K `1.6e308` and `1e400` (read as the largest double), whose
   search's K (1.2 times it) is infinite (rows `db.rps.auxpre.kbig.6`, `db.rps.auxpre.kover.0`: NCBI drops the hits of
-  that profile). Line RL4 item aux-numeric-prefix, 2026-12-22.
+  that profile). `rps_mini_nulname.aux` is `rps_mini.aux` with its first word `BLOSUM62`, a NUL byte and `x` (row
+  `db.rps.auxpre.nul.6`: NCBI's matrix name ends at the NUL, review 1 L2 of #2189). Line RL4 item aux-numeric-prefix,
+  2026-12-22.
   `wk101.{phr,pin,pdb,pos}.gz` are the files of `rps_mini` built with profile 101 under the
   unversioned `ref|XP_000101|` (`build.sh`; its other files are the same as `rps_mini`'s), which finds the query
   `ref|XP_000101.1|` weakly (rows `db.x73.rps.weak_unver.*`, review B1 of line RG-KB item X7-3 PR-B, 2026-12-05).

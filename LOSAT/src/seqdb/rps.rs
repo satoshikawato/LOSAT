@@ -17,6 +17,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
+use crate::ncbi_str::istream;
 use crate::utils::mapped_file::MappedFile;
 use crate::utils::os_bytes::path_from_bytes;
 
@@ -154,11 +155,9 @@ pub(crate) struct RpsAux {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-218
 /// The `.aux` text read as NCBI's input stream reads it with `>>` in the C locale, by the rules
 /// of the C++ library of NCBI's Linux build (libstdc++, the platform of the reference build), on
-/// every platform. Each read first skips the white space of the C locale (`ncbi_str::is_space`);
-/// at the end of the text, or once a read has failed, a read fails and writes nothing (a failed
-/// stream reads nothing more). A number is read as the longest prefix of the bytes that has its
-/// form, and the rest stays for the next read: `7.5` read as an integer is 7, and the next read
-/// starts at `.5`.
+/// every platform (`ncbi_str::istream`): each number is the longest prefix of the bytes that has
+/// its form, and the rest stays for the next read. Once a read has failed, or at the end of the
+/// text, a read fails and writes nothing (a failed stream reads nothing more).
 struct AuxStream<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -174,117 +173,49 @@ impl<'a> AuxStream<'a> {
         }
     }
 
-    fn peek(&self) -> Option<u8> {
-        self.bytes.get(self.at).copied()
-    }
-
-    /// Skips the white space before a read; false (the stream has failed) at the end of the
-    /// text, or when the stream failed before.
-    fn start(&mut self) -> bool {
-        if !self.failed {
-            while self.peek().is_some_and(crate::ncbi_str::is_space) {
-                self.at += 1;
-            }
-            self.failed = self.at == self.bytes.len();
-        }
-        !self.failed
-    }
-
-    /// Takes a `+` or `-` at the read position: true for a `-`.
-    fn sign(&mut self) -> bool {
-        let sign = self.peek();
-        if matches!(sign, Some(b'+' | b'-')) {
-            self.at += 1;
-        }
-        sign == Some(b'-')
-    }
-
-    /// `>>` of a string: the bytes up to the next white space.
-    fn word(&mut self) -> Option<&'a [u8]> {
-        if !self.start() {
+    /// One read by `extract` (of `ncbi_str::istream`) while the stream has not failed; `None`,
+    /// and the stream has failed, when it writes nothing (the text ends at white space).
+    fn read<T>(&mut self, extract: impl FnOnce(&'a [u8], &mut usize) -> Option<T>) -> Option<T> {
+        if self.failed {
             return None;
         }
-        let begin = self.at;
-        while self
-            .peek()
-            .is_some_and(|byte| !crate::ncbi_str::is_space(byte))
-        {
-            self.at += 1;
-        }
-        Some(&self.bytes[begin..self.at])
-    }
-
-    /// `>>` of an `int`: an optional sign and the decimal digits after it. `None` when the read
-    /// fails: no digit (a sign alone, `.5`, `inf`, a byte that is not ASCII), a value outside
-    /// `i32`, or nothing to read. The value that a failed read writes (0 or the nearer bound of
-    /// `i32`) is never read by NCBI: a header with a failed read is read no further, and a
-    /// profile's length is not used.
-    fn int(&mut self) -> Option<i32> {
-        if !self.start() {
-            return None;
-        }
-        let negative = self.sign();
-        let digits = self.at;
-        let mut value = 0i64;
-        while let Some(digit @ b'0'..=b'9') = self.peek() {
-            value = value
-                .saturating_mul(10)
-                .saturating_add(i64::from(digit - b'0'));
-            self.at += 1;
-        }
-        let read = if self.at > digits {
-            i32::try_from(if negative { -value } else { value }).ok()
-        } else {
-            None
-        };
+        let read = extract(self.bytes, &mut self.at);
         self.failed = read.is_none();
         read
     }
 
-    /// `>>` of a `double`: the value written, `None` when nothing is written (nothing to read).
-    /// The number is the longest prefix of the form: an optional sign, digits with at most one
-    /// `.` among them, then, after one of the digits, an `e` or `E` with an optional sign and
-    /// digits (no `.` after it); `0x10` reads as `0` and leaves `x10`. Its text is converted
-    /// whole (correctly rounded, as the C library of NCBI's build converts it). A text that is not
-    /// a whole number (`1e`, `1e+`, `.`, `-`, or none at all: `inf`, `nan`, `x`) writes 0 and
-    /// fails the stream; a number beyond the range of `f64` writes `f64::MAX` with its sign and
-    /// fails the stream; one below it is 0 or the subnormal number, and the stream goes on.
-    fn double(&mut self) -> Option<f64> {
-        if !self.start() {
-            return None;
-        }
-        let begin = self.at;
-        self.sign();
-        let (mut digit, mut point, mut exponent) = (false, false, false);
-        loop {
-            match self.peek() {
-                Some(b'0'..=b'9') => digit = true,
-                Some(b'.') if !point && !exponent => point = true,
-                Some(b'e' | b'E') if digit && !exponent => {
-                    exponent = true;
-                    if matches!(self.bytes.get(self.at + 1), Some(b'+' | b'-')) {
-                        self.at += 1;
-                    }
+    /// `>>` of a string: the bytes up to the next white space.
+    fn word(&mut self) -> Option<&'a [u8]> {
+        self.read(|bytes, at| {
+            istream::skip_space(bytes, at).then(|| {
+                let begin = *at;
+                while bytes
+                    .get(*at)
+                    .is_some_and(|&byte| !crate::ncbi_str::is_space(byte))
+                {
+                    *at += 1;
                 }
-                _ => break,
-            }
-            self.at += 1;
-        }
-        // The bytes taken are ASCII: digits, signs, `.`, `e` and `E`.
-        let number = std::str::from_utf8(&self.bytes[begin..self.at])
-            .ok()
-            .and_then(|text| text.parse::<f64>().ok());
-        Some(match number {
-            Some(value) if value.is_infinite() => {
-                self.failed = true;
-                f64::MAX.copysign(value)
-            }
-            Some(value) => value,
-            None => {
-                self.failed = true;
-                0.0
-            }
+                &bytes[begin..*at]
+            })
         })
+    }
+
+    /// `>>` of an `int` (`istream::extract_int`): `None` when the read fails. The value that a
+    /// failed read writes (0 or the nearer bound of `i32`) is never read by NCBI: a header with a
+    /// failed read is read no further, and a profile's length is not used.
+    fn int(&mut self) -> Option<i32> {
+        let (value, failed) = self.read(istream::extract_int)?;
+        self.failed = failed;
+        (!failed).then_some(value)
+    }
+
+    /// `>>` of a `double` (`istream::extract_double`): the value written, also by a read that
+    /// fails (0 for a text that is not a whole number, `f64::MAX` with its sign for a number
+    /// beyond the range of `f64`); `None` when nothing is written (nothing to read).
+    fn double(&mut self) -> Option<f64> {
+        let read = self.read(istream::extract_double)?;
+        self.failed = read.failed;
+        Some(read.value)
     }
 }
 
@@ -297,8 +228,12 @@ impl<'a> AuxStream<'a> {
 /// (`RpsAux`). Only the K of the profiles that the database has are used.
 pub(crate) fn parse_aux(text: &[u8]) -> Option<RpsAux> {
     let mut stream = AuxStream::new(text);
-    // The name is compared with `BLOSUM62` and shown in LOSAT's refusal of another matrix.
-    let matrix = String::from_utf8_lossy(stream.word()?).into_owned();
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:108
+    // NCBI's name is the C string of the word (`strdup`), cut at its first NUL byte. The name is
+    // compared with `BLOSUM62` and shown in LOSAT's refusal of another matrix.
+    let word = stream.word()?;
+    let name = word.split(|&byte| byte == 0).next().unwrap_or_default();
+    let matrix = String::from_utf8_lossy(name).into_owned();
     let gap_open = stream.int()?;
     let gap_extend = stream.int()?;
     for _ in 0..2 {

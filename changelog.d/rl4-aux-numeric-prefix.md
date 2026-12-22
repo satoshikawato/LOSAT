@@ -4,6 +4,10 @@
   rest is read as the next value (a length written `190.5` is the length 190 followed by the K value
   0.5, so the later K values move one profile on, as in NCBI's search; a K value written
   `4.16e-02x` is 0.0416). Bytes after the values of the database's profiles, also bytes that are not
-  UTF-8, are no longer read. A K value beyond the range of numbers (such as `1e400`) is read as the
-  largest number, as in NCBI's search, where LOSAT refused the database. A K value of 0 (what NCBI
-  reads for a K value that is not a number) is still refused.
+  UTF-8, no longer make LOSAT refuse the database. A K value beyond the range of numbers (such as
+  `1e400`) is read as the largest number, as in NCBI's search, where LOSAT refused the database. A
+  matrix name ends at its first NUL byte, as in NCBI's search (`BLOSUM62` followed by a NUL byte is
+  BLOSUM62), where LOSAT refused the database. A K value of 0 (what NCBI reads for a K value that is
+  not a number) is still refused. Newly refused: a database whose ungapped K or H at the start of the
+  file is beyond the range of numbers or not a number (`1e400`, `inf`, `nan`), where LOSAT searched it
+  before; NCBI's search then reads no scale and no K values (undefined behavior).

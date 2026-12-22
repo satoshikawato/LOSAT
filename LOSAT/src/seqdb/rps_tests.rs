@@ -83,6 +83,22 @@ fn the_aux_text_is_read_as_the_streams_do() {
     assert!(parse_aux(b"BLOSUM62\n11\n1\n0.0\n0.0\n0\n0\n").is_none());
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:108
+/// The matrix name is the C string of the first word: it ends at the word's first NUL byte
+/// (review 1 L2 of #2189: NCBI 2.17.0 searches `rps_mini` whose first word is `BLOSUM62\0x`,
+/// rc 0, the hits of the unchanged database). The bytes after the NUL are still part of the word,
+/// so the next read starts after them.
+#[test]
+fn the_matrix_name_ends_at_its_first_nul() {
+    let aux = parse_aux(AUX.as_bytes()).unwrap();
+    for word in ["BLOSUM62\0x", "BLOSUM62\0", "BLOSUM62\0PAM30\0"] {
+        let text = AUX.replacen("BLOSUM62", word, 1);
+        assert_eq!(parse_aux(text.as_bytes()).unwrap(), aux, "{word:?}");
+    }
+    let other = parse_aux(AUX.replacen("BLOSUM62", "\0BLOSUM62", 1).as_bytes()).unwrap();
+    assert_eq!((other.matrix.as_str(), other.gap_open), ("", 11));
+}
+
 /// The `.aux` of `AUX`'s header and the pairs `pairs`.
 fn aux_of_pairs(pairs: &str) -> Vec<u8> {
     let header = AUX.strip_suffix("3\n4.1e-02\n2\n3.9e-02\n").unwrap();
@@ -147,11 +163,13 @@ fn a_k_that_does_not_read_is_the_value_of_its_failed_read() {
     assert_eq!(k_of_pairs("3\n4.1e-02\n2\n3.9e"), [0.041, 0.0]);
 }
 
-/// The bytes after the pairs are not read: an `.aux` with a byte that is not UTF-8 there opens.
-/// The K values of the profiles must be positive; one that is 0 (a K that does not read, as of a
-/// length `2x`) is refused here, where NCBI writes E-values of 0 (a later item). A K whose
-/// search's K (1.2 times it) is infinite opens, as NCBI searches it (rows `db.rps.auxpre.kbig.6`,
-/// `db.rps.auxpre.kover.0`: the profile's hits are dropped).
+/// Bytes after the pairs (a byte that is not UTF-8 there too) no longer make LOSAT refuse the
+/// volume: they are read as NCBI's loop reads them, up to the first read that fails. The K values
+/// of the profiles must be positive; one that is 0 (a K that does not read, as of a length `2x`)
+/// is refused here, where NCBI writes E-values of 0 (a later item). A K whose search's K (1.2
+/// times it) is infinite opens, as NCBI searches it (rows `db.rps.auxpre.kbig.6`,
+/// `db.rps.auxpre.kover.0`: the E-values of that profile's hits are infinite, and they are
+/// dropped).
 #[test]
 fn a_volume_opens_with_any_bytes_after_its_pairs_and_refuses_ks_not_positive() {
     let dir = scratch("aux-k");

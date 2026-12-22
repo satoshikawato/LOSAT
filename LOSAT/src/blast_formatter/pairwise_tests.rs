@@ -18,8 +18,8 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
     assert!(stored_gap_columns(&ds, b"ACDEFGH", 1).is_empty());
 }
 
-// The columns of one segment of length 0 (`alignment_length`): its `GetAlnStop()` is 0 + 0 - 1,
-// which wraps in NCBI's `TSeqPos`, and `GetAlnStop() + 1` wraps back to 0 (not 2^32 on 64 bits,
+// The columns of one segment of length 0 (`alignment_length`): its `GetAlnStop` is 0 + 0 - 1,
+// which wraps in NCBI's `TSeqPos`, and that stop plus 1 wraps back to 0 (not 2^32 on 64 bits,
 // nor an overflow on 32).
 #[test]
 fn alignment_length_of_a_segment_of_length_0_wraps_to_0() {

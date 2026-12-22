@@ -5335,7 +5335,7 @@ fn one_based_ends(aln: &AlnMap<'_>, row: usize) -> (usize, usize) {
 /// Every column of the alignment of `aln`, end gaps of either row included: one past its last
 /// column (`GetAlignmentLength`). The sorts and the `-sorthits` columns read it
 /// (`HspScratch::columns`), and so do the HSP header's denominators (`hsp_core`'s `Hit::length`).
-/// In NCBI's unsigned `TSeqPos` arithmetic (`GetAlnStop() + 1`): one segment of length 0 ends at
+/// In NCBI's unsigned `TSeqPos` arithmetic (`GetAlnStop` plus 1): one segment of length 0 ends at
 /// `aln_stop` = 0 + 0 - 1, which wraps, and its length wraps back to 0 as NCBI's does, never
 /// 2^32 or an overflow.
 fn alignment_length(aln: &AlnMap<'_>) -> usize {

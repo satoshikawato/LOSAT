@@ -8374,9 +8374,6 @@ fn search(
         } = &mut *outputs;
         // EXPERIMENT (LOSAT_X_BPQBLOCK): the outputs' `-outfmt` values, in request order.
         let outfmts: Vec<&[u8]> = formats.iter().map(|format| format.outfmt).collect();
-        // EXPERIMENT (LOSAT_X_BPQBLOCK): the reports the blocks write, whose titles are checked
-        // below.
-        let x_pairwise = x_kinds.contains(&XBlockReport::Pairwise);
         // EXPERIMENT (LOSAT_X_BPQBLOCK): the hit records of all blocks, each with the index of its
         // query among the call's queries (the block's index plus the block's first query), handed to
         // the caller's sink once, after the last block: one call with the final list of all
@@ -8411,80 +8408,21 @@ fn search(
                     super::x_query_blocks::x_reach_block_search(false);
                     return Ok(false);
                 };
-                // Outfmt 0, 5, 6 and 7 (psiblast's too) prefetch the subjects of each
-                // batch, which with `taxdb.bti` on the search path reads their taxids and looks
-                // them up in the taxonomy database (`ListedTitles::prefetch_messages`); a refusal
-                // there would come in a later block, so their checks then also read every
-                // sequence's taxid and ask whether any lookup can be refused
-                // (`shared::taxdb_may_refuse`, without the scientific names, which the prefetch
-                // does not ask for). The refusal of NCBI's taxonomy cache
-                // (`shared::TaxdbRun::cache_collision`) can come at any batch that prefetches or
-                // reads (`shared::TaxdbRun::cache_may_refuse`), in a later block: such a run takes
-                // the search of all queries, which refuses before any row. So does a run whose first
-                // format is a Seq-annot that the batches prefetch for
-                // (`PRE_FETCH_SEQS_LIMIT=2147483647`, `shared::seq_annots_prefetch`), whose
-                // prefetch can refuse a subject with parsed Seq-ids too
-                // (`ListedTitles::check_prefetched`). A table of fields that read nothing of the
-                // subject has the same refusals of the prefetch, only on a database with parsed
-                // Seq-ids, whose definition lines the checks below never take
-                // (`database::x_titles_allow_blocks`).
-                if database.is_some()
-                    && outfmts.first().is_some_and(|outfmt| {
-                        crate::algorithm::common::database::seq_annots_prefetch(
-                            crate::blastinput::app::parse_formatting_string(outfmt)
-                                .ok()
-                                .map(|choice| {
-                                    crate::algorithm::common::database::PrefetchFormat::of(
-                                        choice.number,
-                                        args.archive_after_prefetch(),
-                                    )
-                                }),
-                        )
-                    })
-                {
-                    super::x_query_blocks::x_reach_block_search(false);
-                    return Ok(false);
-                }
-                let x_prefetch_taxids = |x_kind: XBlockReport| {
-                    matches!(
-                        x_kind,
-                        XBlockReport::Tabular | XBlockReport::Pairwise | XBlockReport::Xml
-                    ) && database.is_some_and(|database| database.taxdb_found())
-                };
-                // Outfmt 13 to 16 follow the same slot of NCBI's taxonomy cache through the loads
-                // of every batch (their prefetch or reports' reads where it is off), whose refusal
-                // can come at a later block too: the search of all queries, which refuses before
-                // any byte.
+                // With `-db` each block's call checks its own reported subjects before its own
+                // first byte (`run_call`: the generated and display ids of the queries, the
+                // parsed reports, the tabular ids, the Seq-annot prefetch, the taxonomy
+                // database and its cache), as NCBI's batch loop formats each batch after its
+                // search (`blastp_app.cpp` below): a LOSAT refusal in a later block comes after
+                // the reports of the blocks before (DECISIONS X-98-1: the form of Q-F1-REFUSAL =
+                // A, drop-in DECISIONS 44, X2c), and a failure that NCBI makes in a batch
+                // (`ErrorAfterBatchReports`) after the reports of the batches before it, the
+                // block's own written from the run's state at the block's start (below). With
+                // outfmt 0 and `-subject` the blocks are searched only when no subject's title
+                // is refused where the report shows it (`x_block_shown_titles_allowed`), with
+                // outfmt 5, 15 and 16 only when no title of the queries and the subjects is
+                // refused (`names::Refusal`; `x_query_blocks.rs` `x_block_xml_*_allowed`).
                 let titles_allowed = |x_kind: XBlockReport| match (database, x_kind) {
-                    (Some(database), _)
-                        if (x_prefetch_taxids(x_kind)
-                            || matches!(x_kind, XBlockReport::Xml2) && database.taxdb_found())
-                            && database.cache_may_refuse() =>
-                    {
-                        false
-                    }
-                    // Outfmt 5 whose batches read the taxids: the check of outfmt 15 and 16.
-                    // The prefetch asks for no scientific name.
-                    (Some(database), XBlockReport::Xml) if x_prefetch_taxids(x_kind) => {
-                        database::x_titles_taxids_allow_blocks(database, pool)
-                    }
-                    // Outfmt 8, 9, 12 and 5 write no tabular id: only the definition lines' reading
-                    // and bytes can fail (`x_titles_read_allow_blocks`).
-                    (Some(database), XBlockReport::Seqalign | XBlockReport::Xml) => {
-                        database::x_titles_read_allow_blocks(database, pool)
-                    }
-                    // Outfmt 15 and 16 also read each subject's taxid and the taxonomy
-                    // database's name of it, in the same pass over the headers
-                    // (`x_titles_taxids_allow_blocks`).
-                    (Some(database), XBlockReport::Xml2) => {
-                        database::x_titles_taxids_allow_blocks(database, pool)
-                    }
-                    (Some(database), _) => database::x_titles_allow_blocks(
-                        database,
-                        x_pairwise,
-                        x_prefetch_taxids(x_kind),
-                        pool,
-                    ),
+                    (Some(_), _) => true,
                     (None, XBlockReport::Pairwise) => {
                         x_block_shown_titles_allowed(&subjects.records, pool)
                     }
@@ -8546,6 +8484,50 @@ fn search(
                 // table beside it, on the pool (`blast_engine/x_lookup_ahead.rs`).
                 let x_repeat = x_has_repeat_counts(views.is_some(), args.batch_scope.as_ref());
                 let mut x_ahead = x_lookup_ahead::XLookupAhead::new(&args, pool, batch_size);
+                // The reports of the block's queries `block` (or of its batches before a failed
+                // one): `prolog` for the first block, `last` and `ends` (the epilog) for the
+                // last block.
+                let block_reports = |block: &std::ops::Range<usize>,
+                                     prolog: bool,
+                                     last: bool,
+                                     ends: bool| BlastpReports {
+                    reader_warnings: &reader_warnings[block.clone()],
+                    identity_warned,
+                    epilog: ends,
+                    x_prolog: prolog,
+                    x_queries_before: block.start,
+                    x_queries_apart: &[],
+                    xml2_carries: x_kinds
+                        .contains(&XBlockReport::Xml2)
+                        .then_some(&x_xml2_carries),
+                    last_call: last,
+                    psi_round: None,
+                    stopped_pssms: None,
+                    query_scopes: batches
+                        .query_scopes
+                        .as_ref()
+                        .map(|scopes| scopes.numbered_from(block.start)),
+                    all_searched_queries: None,
+                    run_batches: Some(&batches),
+                    scope_records: None,
+                    strategy_next: None,
+                    call_requests: None,
+                    x_plan_blocks: false,
+                    domain_results: None,
+                    record_hits: Some(&record_hits),
+                    delta_result: None,
+                    batch_pass: &[],
+                    pass_made: false,
+                    batch_others: BatchOthers::default(),
+                };
+                // The block whose call failed in one of its batches (`ErrorAfterBatchReports`), and
+                // the run's state at its start (`x_mark`).
+                let mut x_failed: Option<(
+                    usize,
+                    std::ops::Range<usize>,
+                    crate::blastinput::app::ErrorAfterBatchReports,
+                )> = None;
+                let mut x_mark: Option<database::RunMark> = None;
                 let run_one_block = |index: usize,
                                      block: std::ops::Range<usize>,
                                      is_last: bool,
@@ -8595,7 +8577,10 @@ fn search(
                             .as_mut()
                             .map(|offset| offset as &mut (dyn FormatObserver + Send)),
                     };
-                    run_resolved_in_pool(
+                    // The run's state at the block's start, from which a failed batch's batches
+                    // before it in the block are searched again (`BlastpDatabase::run_mark`).
+                    x_mark = database.map(database::BlastpDatabase::run_mark);
+                    let result = run_resolved_in_pool(
                         args.clone(),
                         block_queries,
                         subject_source,
@@ -8610,45 +8595,29 @@ fn search(
                             &subjects.placements,
                             block.start,
                         ),
-                        &BlastpReports {
-                            reader_warnings: &reader_warnings[block.clone()],
-                            identity_warned,
-                            epilog: epilog && is_last,
-                            x_prolog: index == 0,
-                            x_queries_before: block.start,
-                            x_queries_apart: &[],
-                            xml2_carries: x_kinds
-                                .contains(&XBlockReport::Xml2)
-                                .then_some(&x_xml2_carries),
-                            last_call: is_last,
-                            psi_round: None,
-                            stopped_pssms: None,
-                            query_scopes: batches
-                                .query_scopes
-                                .as_ref()
-                                .map(|scopes| scopes.numbered_from(block.start)),
-                            all_searched_queries: None,
-                            run_batches: Some(&batches),
-                            scope_records: None,
-                            strategy_next: None,
-                            call_requests: None,
-                            x_plan_blocks: false,
-                            domain_results: None,
-                            record_hits: Some(&record_hits),
-                            delta_result: None,
-                            batch_pass: &[],
-                            pass_made: false,
-                            batch_others: BatchOthers::default(),
-                        },
+                        &block_reports(&block, index == 0, is_last, epilog && is_last),
                         x_block,
-                    )?;
+                    );
                     drop(block_outputs);
+                    // A failure that NCBI makes in a batch of the block (`ErrorAfterBatchReports`,
+                    // naming the call's query of its batch) ends the blocks; the block's batches
+                    // before it are searched again below, from `x_mark`.
+                    if let Err(error) = result {
+                        return match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
+                            Ok(failure) if failure.query.is_some() => {
+                                x_failed = Some((index, block.clone(), failure));
+                                Err(XBlockFailed.into())
+                            }
+                            Ok(failure) => Err(failure.into()),
+                            Err(error) => Err(error),
+                        };
+                    }
                     x_append_block_hits(&mut x_records, x_found, x_first_query);
                     x_hsps_before += x_records.as_ref().map_or(0, Vec::len) - records_before;
                     Ok(())
                 };
 
-                x_run_block_mode(
+                let blocks_run = x_run_block_mode(
                     &mut x_ahead,
                     block_mode,
                     &searched_queries,
@@ -8662,12 +8631,162 @@ fn search(
                         )
                     },
                     run_one_block,
-                )?;
+                );
+                let Some((index, block, failure)) = x_failed.take() else {
+                    blocks_run?;
+                    for sink in &mut sinks {
+                        sink.flush()?;
+                    }
+                    return Ok(true);
+                };
+                // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-302
+                // NCBI's failure in a batch of the block: NCBI wrote the reports of the batches
+                // before it (the blocks before and the block's own), then the batch's reader
+                // messages and posts, then the error (its `CATCH_ALL`). The block's batches
+                // before the failed one are searched again as one call, from the run's state at
+                // the block's start (`BlastpDatabase::restore_run`: the lookups, the loads'
+                // texts and the models of the header reads that the failed call made are
+                // undone), as the search of all queries searches the batches before a failed one
+                // again from the run's start (`restart_taxonomy`). That search can fail at an
+                // earlier batch of the block (`-use_sw_tback`'s order of failures, below), which
+                // is searched again in turn.
+                let mut failed = block.start + failure.query.expect("a failure of a batch");
+                let mut failure = failure;
+                let failed_start = loop {
+                    let (_, searched_start) = batches.start_of(failed);
+                    if searched_start <= block.start {
+                        break searched_start;
+                    }
+                    if let (Some(database), Some(mark)) = (database, x_mark.take()) {
+                        database.restore_run(mark);
+                        x_mark = Some(database.run_mark());
+                    }
+                    let span = block.start..searched_start;
+                    let span_input = x_block_input_of(
+                        &searched_queries,
+                        (&query_input, &all_batches, x_repeat),
+                        &span,
+                    );
+                    let mut span_outputs = ReportOutputs {
+                        other_outfmts,
+                        formats: sinks
+                            .iter_mut()
+                            .zip(&outfmts)
+                            .zip(&side_sinks)
+                            .map(|((output, &outfmt), side)| {
+                                crate::api::local_blast::FormatOutput {
+                                    outfmt,
+                                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                                    sink: output.block_sink(side.as_ref()),
+                                }
+                            })
+                            .collect(),
+                        diagnostics: &mut **diagnostics,
+                        later_warnings: later_warnings.as_deref_mut(),
+                        html_posts: html_posts
+                            .as_deref_mut()
+                            .map(|posts| posts as &mut (dyn std::io::Write + Send)),
+                        hits: None,
+                        observer: None,
+                    };
+                    let again = run_resolved_in_pool(
+                        args.clone(),
+                        &searched_queries[span.clone()],
+                        subject_source,
+                        "",
+                        subject_label,
+                        &mut span_outputs,
+                        pool,
+                        None,
+                        &BlastpRanges::searched(
+                            &query_records[span.clone()],
+                            &span_input,
+                            &subjects.placements,
+                            span.start,
+                        ),
+                        // The failed batch's request (`-export_search_strategy`) follows the
+                        // reports of the batches before it (`NextRequest`).
+                        &BlastpReports {
+                            strategy_next: Some(NextRequest {
+                                first_query: searched_start,
+                                records: &searched_queries[batches.searched_span(failed)],
+                                placement: query_input.placements.get(searched_start),
+                            }),
+                            ..block_reports(&span, index == 0, true, false)
+                        },
+                        x_lookup_ahead::XAheadBlock::none(),
+                    );
+                    drop(span_outputs);
+                    match again {
+                        Ok(()) => break searched_start,
+                        Err(error) => match error
+                            .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
+                        {
+                            Ok(earlier) if earlier.query.is_some() => {
+                                failed = block.start + earlier.query.expect("checked above");
+                                failure = earlier;
+                            }
+                            Ok(earlier) => return Err(earlier.into()),
+                            Err(error) => return Err(error),
+                        },
+                    }
+                };
                 for sink in &mut sinks {
                     sink.flush()?;
                 }
-                Ok(true)
-            })?;
+                drop(sinks);
+                Err(XBlockFailure {
+                    failed,
+                    searched_start: failed_start,
+                    again: failed_start > block.start,
+                    failure,
+                }
+                .into())
+            });
+        let searched_in_blocks = match searched_in_blocks {
+            Err(error) if error.is::<XBlockFailure>() => {
+                let XBlockFailure {
+                    failed,
+                    searched_start,
+                    again,
+                    failure,
+                } = error
+                    .downcast::<XBlockFailure>()
+                    .expect("the error was checked to be an XBlockFailure");
+                // As the search of all queries below: where no batch of the run was searched
+                // before the failed one, the prologs' checks; the failed batch's request
+                // (`-export_search_strategy`) where no search again released it, after the
+                // requests of the blocks before; then its messages and posts, then its error.
+                if searched_start == 0 {
+                    write_pairwise_prologs(&args, subject_source, subject_label, outputs, false)?;
+                    outputs.end_if_all_failed()?;
+                }
+                if !again {
+                    if let Some(strategy) = args.strategy.as_ref() {
+                        let span = batches.searched_span(failed);
+                        super::archive::requests(
+                            subject_source
+                                .database()
+                                .is_none()
+                                .then(|| subject_source.fasta_records()),
+                            args.lcase_masking,
+                            args.psi_search.as_ref().and_then(|psi| psi.request_pssm()),
+                        )
+                        .write(
+                            strategy,
+                            span.start,
+                            &searched_queries[span.clone()],
+                            query_input.placements.get(span.start),
+                        )?;
+                    }
+                }
+                let messages = batches.warnings[searched_start].as_slice();
+                let failed_end = batches.searched_span(failed).end;
+                write_failed_batch(&args, outputs, database, messages, failed_end, &failure)?;
+                return Err(failure.error);
+            }
+            other => other?,
+        };
         if searched_in_blocks {
             // EXPERIMENT (LOSAT_X_BPQBLOCK): the hit records of all queries, once.
             if let (Some(sink), Some(records)) = (hits.as_mut(), x_records.take()) {
@@ -9154,6 +9273,43 @@ fn x_query_block_plan(
         query_batches,
     ))
 }
+
+// No NCBI counterpart: the end of the block search at a failed batch of a block
+// (`ErrorAfterBatchReports`); it does not change any value NCBI computes.
+/// A block's call failed in one of its batches: `run_one_block` stops the blocks with it and
+/// hands the failure on in `search`'s `x_failed`.
+#[derive(Debug)]
+struct XBlockFailed;
+
+impl std::fmt::Display for XBlockFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a query block failed in a batch")
+    }
+}
+
+impl std::error::Error for XBlockFailed {}
+
+// No NCBI counterpart: the failed batch of the block search, after the reports of the batches
+// before it; it does not change any value NCBI computes.
+/// The block search's failure in the batch of the searched query `failed`, whose first searched
+/// query is `searched_start`, after the reports of the batches before it (`again`: the block's
+/// batches before it were searched again, which released the batch's request): `search` writes
+/// the batch's messages and posts and ends with `failure`'s error.
+#[derive(Debug)]
+struct XBlockFailure {
+    failed: usize,
+    searched_start: usize,
+    again: bool,
+    failure: crate::blastinput::app::ErrorAfterBatchReports,
+}
+
+impl std::fmt::Display for XBlockFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.failure, f)
+    }
+}
+
+impl std::error::Error for XBlockFailure {}
 
 // No NCBI counterpart: appends one block's hit records with query-index offset `first_query`.
 fn x_append_block_hits(

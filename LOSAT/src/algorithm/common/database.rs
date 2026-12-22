@@ -7835,7 +7835,17 @@ fn reads_may_load_again(db: &SeqDb) -> bool {
 /// ([`TaxdbRun::load`]): only what decides the texts of opening and of the offset error, which
 /// only a taxonomy database that writes such texts records ([`TaxdbRun::records_lookups`]).
 /// Nothing grows with the taxids looked up.
-#[derive(Default)]
+/// The lookups of a run at a query block's start ([`TaxdbRun::mark`]).
+pub(crate) struct TaxdbMark {
+    /// Whether the run's handle had handed over the texts of opening; `None`: no handle yet.
+    handed: Option<bool>,
+    volume_lookups: VolumeLookups,
+    /// The rows' texts; `None`: none kept yet.
+    rows_open: Option<Vec<String>>,
+    load_texts: crate::report::query_warnings::LoadTextsMark,
+}
+
+#[derive(Clone, Default)]
 struct VolumeLookups {
     /// By volume, what the slot of the offset error's taxid holds ([`OffsetSlot`]); only where
     /// the taxonomy database has that error.
@@ -7887,7 +7897,7 @@ struct VolumeLookups {
 /// What a run's record of its lookups ([`VolumeLookups`]) held as the prefetch of a query batch
 /// began ([`TaxdbRun::note_prefetch`]): what decides the texts of the batch's prefetch loads, for
 /// the checks after it ([`SlotsAt::BeforePrefetchOf`]).
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct BeforePrefetch {
     /// [`VolumeLookups::looked_up`] then.
     looked_up: bool,
@@ -9087,6 +9097,43 @@ impl TaxdbRun {
             rows_open.lock().expect("the rows' texts").clear();
         }
         self.load_texts.clear();
+    }
+
+    // No NCBI counterpart: NCBI searches and formats each query batch once; LOSAT searches a
+    // query block's batches before a failed one again (`blast_engine.rs` `search`).
+    /// What the lookups of the run have done at a query block's start: the record of the
+    /// volumes' lookups, the rows' texts, the loads' texts left out and whether the run's handle
+    /// handed over the texts of opening ([`TaxdbMark`]). [`TaxdbRun::restore`] goes back to it,
+    /// as [`TaxdbRun::restart`] goes back to the run's start, for the search again of the
+    /// block's batches before a failed one: their prefetch and reports write the texts of the
+    /// lookups that the blocks before did not make, as the first pass made them.
+    pub(crate) fn mark(&self) -> TaxdbMark {
+        TaxdbMark {
+            handed: self.lazy.get().map(|lazy| lazy.opened()),
+            volume_lookups: self
+                .volume_lookups
+                .lock()
+                .expect("the volume lookups")
+                .clone(),
+            rows_open: self
+                .rows_open
+                .get()
+                .map(|rows| rows.lock().expect("the rows' texts").clone()),
+            load_texts: self.load_texts.mark(),
+        }
+    }
+
+    /// Back to the lookups of `mark` ([`TaxdbRun::mark`]). A handle opened after the mark owes
+    /// the texts of opening again (`LazyTaxDb::restart`), as a new handle would.
+    pub(crate) fn restore(&self, mark: TaxdbMark) {
+        if let Some(lazy) = self.lazy.get() {
+            lazy.restore_handed(mark.handed.unwrap_or(false));
+        }
+        *self.volume_lookups.lock().expect("the volume lookups") = mark.volume_lookups;
+        if let Some(rows_open) = self.rows_open.get() {
+            *rows_open.lock().expect("the rows' texts") = mark.rows_open.unwrap_or_default();
+        }
+        self.load_texts.restore(mark.load_texts);
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313

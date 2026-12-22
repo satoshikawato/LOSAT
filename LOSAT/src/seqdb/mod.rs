@@ -1804,9 +1804,18 @@ pub enum BlobHeld {
     Unsure,
 }
 
+/// The reads of a database at a query block's start ([`SeqDb::reads_mark`]).
+#[derive(Debug)]
+pub struct ReadsMark {
+    utf8_claimed: bool,
+    scope_utf8_ended: bool,
+    title_caches: Option<Box<TitleCaches>>,
+    unmodelled_prefetch: bool,
+}
+
 /// The models of NCBI's caches that the reads of a title with a byte outside ' ' ..= '~' meet
 /// (`SeqDb::title_caches`).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct TitleCaches {
     /// NCBI's cache of read header records ([`SeqDb::read_header_record`]).
     headers: HeaderCache,
@@ -1815,7 +1824,7 @@ struct TitleCaches {
 }
 
 /// The model of NCBI's cache of released blobs ([`SeqDb::batch_blobs`]).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct BlobCache {
     /// The subjects of each batch's release that the cache may still hold, oldest first.
     releases: std::collections::VecDeque<Release>,
@@ -1831,7 +1840,7 @@ struct BlobCache {
 
 /// The subjects of one batch's release that NCBI's cache of released blobs may still hold
 /// ([`BlobCache`]).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Release {
     subjects: Vec<u32>,
     /// At most how many of `subjects` it holds.
@@ -1934,7 +1943,7 @@ impl BlobCache {
 /// NCBI's cache of the header records that a volume read (`CSeqDBVol::m_DeflineCache`): by volume,
 /// 256 slots, the slot of a record that of its OID in the volume modulo 256, holding the OID of
 /// the record read last there (`None`: none yet). Allocated at its first read.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct HeaderCache(std::collections::HashMap<usize, Box<[Option<u32>; HEADER_CACHE_SLOTS]>>);
 
 /// The slots of NCBI's cache of a volume's header records (`m_DeflineCache`, made with 256).
@@ -5048,6 +5057,40 @@ impl SeqDb {
             .expect("the title caches are not poisoned") = None;
         self.unmodelled_prefetch
             .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    // No NCBI counterpart: NCBI searches and formats each query batch once; LOSAT searches a
+    // query block's batches before a failed one again (`algorithm::blastp` `search`).
+    /// The loads' posts of NCBI's warning of a UTF8String header and the model of NCBI's caches
+    /// of header records at a query block's start ([`ReadsMark`]), to which
+    /// [`SeqDb::restore_reads`] goes back, as [`SeqDb::restart_utf8_loads`] and
+    /// [`SeqDb::restart_header_reads`] go back to the run's start.
+    pub fn reads_mark(&self) -> ReadsMark {
+        use std::sync::atomic::Ordering;
+        ReadsMark {
+            utf8_claimed: self.utf8_claimed.load(Ordering::Relaxed),
+            scope_utf8_ended: self.scope_utf8_ended.load(Ordering::Relaxed),
+            title_caches: self
+                .title_caches
+                .lock()
+                .expect("the title caches are not poisoned")
+                .clone(),
+            unmodelled_prefetch: self.unmodelled_prefetch.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Back to the reads of `mark` ([`SeqDb::reads_mark`]).
+    pub fn restore_reads(&self, mark: ReadsMark) {
+        use std::sync::atomic::Ordering;
+        self.utf8_claimed.store(mark.utf8_claimed, Ordering::Relaxed);
+        self.scope_utf8_ended
+            .store(mark.scope_utf8_ended, Ordering::Relaxed);
+        *self
+            .title_caches
+            .lock()
+            .expect("the title caches are not poisoned") = mark.title_caches;
+        self.unmodelled_prefetch
+            .store(mark.unmodelled_prefetch, Ordering::Relaxed);
     }
 
     /// What NCBI's read of the header record of the sequence at `at` posts for the bytes outside

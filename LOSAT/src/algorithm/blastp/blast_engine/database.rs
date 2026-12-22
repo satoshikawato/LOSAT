@@ -93,6 +93,12 @@ const BLOCK_BYTES: u64 = 1 << 20;
 ))]
 const BLOCKS_PER_THREAD: usize = 8;
 
+/// The state of a `-db` run at a query block's start (`BlastpDatabase::run_mark`).
+pub(super) struct RunMark {
+    taxdb: shared::TaxdbMark,
+    reads: crate::seqdb::ReadsMark,
+}
+
 /// The database of a `-db` search: the opened database and its name as NCBI keeps it
 /// (`ResolvedBlastpArgs::db`: the `-db` value without white space at its ends).
 pub(super) struct BlastpDatabase {
@@ -174,6 +180,23 @@ impl BlastpDatabase {
         self.taxdb.restart();
         self.db.restart_utf8_loads();
         self.db.restart_header_reads();
+    }
+
+    /// What `restart_taxonomy` goes back from, at a query block's start (`shared::TaxdbRun::mark`,
+    /// `SeqDb::reads_mark`): the state that the block's search again of its batches before a
+    /// failed one starts from (`restore_run`; `blast_engine.rs` `search`).
+    pub(super) fn run_mark(&self) -> RunMark {
+        RunMark {
+            taxdb: self.taxdb.mark(),
+            reads: self.db.reads_mark(),
+        }
+    }
+
+    /// Back to the state of `mark` (`run_mark`), as `restart_taxonomy` goes back to the run's
+    /// start.
+    pub(super) fn restore_run(&self, mark: RunMark) {
+        self.taxdb.restore(mark.taxdb);
+        self.db.restore_reads(mark.reads);
     }
 
     /// The OIDs of the database's ordinal ids, which name the reported sequences without

@@ -5730,7 +5730,9 @@ pub(crate) fn check_pairwise_parsed(
 /// review, `tests/db_search/ids/refuse.faa`), and the `-show_gis` GI of a subject whose Bioseq the
 /// scope does not get, which NCBI never sets (`ParsedSubject::description_gi_unset`). The title of
 /// a Bioseq that NCBI's data loader makes of another definition line than the Seq-align id's is
-/// that line's, as LOSAT writes it (`ParsedSubject::target`, line RG-KB item 12 review 2).
+/// that line's, as LOSAT writes it (`ParsedSubject::target`, line RG-KB item 12 review 2). While a
+/// read of the run's rank can still fail (`seqid::rank::may_fail`), a line whose printing reads it
+/// is refused where either its own start or the `catch`'s is longer than 65 bytes.
 pub(crate) fn description_line_refusal(
     subject: &crate::report::db_subject::ParsedSubject,
     load: crate::report::db_subject::HitLoad,
@@ -5742,6 +5744,18 @@ pub(crate) fn description_line_refusal(
     }
     let id_length = if unloaded {
         subject.thrown_description().0.len()
+    } else if crate::seqid::rank::may_fail() {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433,1587-1590
+        // The row that makes the run's first read of an unreadable value prints the `catch`'s
+        // start (the Seq-align id's, `thrown_description`), and only the report knows which row
+        // that is (`DescriptionLabel::read_at_print`): a line whose printing reads the run's rank
+        // is measured both ways while a read can still fail.
+        let ((start, _, _), printed) = subject.printed_description_line(protein);
+        if printed == crate::seqid::rank::PrintedRank::none() {
+            start.len()
+        } else {
+            start.len().max(subject.thrown_description().0.len())
+        }
     } else if subject.description_may_throw() {
         subject.description_line(protein).0.len()
     } else {

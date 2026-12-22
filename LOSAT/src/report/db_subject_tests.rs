@@ -11717,3 +11717,59 @@ fn a_record_set_takes_back_what_the_set_before_put() {
     assert_eq!(now, ['a', 'x', 'c', 'd']);
     assert!(one.kept.is_empty());
 }
+
+// Line DBID seqrank-junk, hand-over 12 Left 4: while a read of the run's rank can still fail
+// (`seqid::rank::may_fail`), a description line whose printing reads it is refused where the
+// `catch`'s start (the Seq-align id's, which the row that makes the failed read prints) is longer
+// than 65 bytes, also where its own start is not; a line that ranks no `gi`, and every line once
+// the read has failed, is measured by its own start alone.
+#[test]
+fn a_description_line_that_may_catch_a_failed_rank_read_measures_the_catchs_start() {
+    use crate::algorithm::common::database::description_line_refusal;
+    use crate::seqid::rank::{enter, may_fail, read, GiRank, RunRank};
+    let long = ParsedSeqId::Local(ObjectId::Str(vec![b'x'; 70]));
+    let gb = ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+        accession: Some(b"A00001".to_vec()),
+        version: Some(1),
+        ..Default::default()
+    });
+    let subject = |ids: Vec<ParsedSeqId>| {
+        let line = BlastDefline {
+            title: Some(b"t".to_vec()),
+            ids,
+            ..BlastDefline::default()
+        };
+        let set = DeflineSet {
+            deflines: vec![line],
+            utf8: false,
+        };
+        ParsedSubject::of_seq_align_id(set, Some(&long)).unwrap()
+    };
+    let with_gi = subject(vec![ParsedSeqId::Gi(777), gb.clone(), long.clone()]);
+    let without_gi = subject(vec![gb.clone(), long.clone()]);
+    assert!(!may_fail());
+    assert_eq!(
+        description_line_refusal(&with_gi, HitLoad::Loaded, true),
+        None
+    );
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let _run = enter(RunRank::new(prefer));
+    assert!(may_fail());
+    assert!(description_line_refusal(&with_gi, HitLoad::Loaded, true).is_some());
+    assert_eq!(
+        description_line_refusal(&without_gi, HitLoad::Loaded, true),
+        None
+    );
+    assert!(read().is_err());
+    assert!(!may_fail());
+    assert_eq!(
+        description_line_refusal(&with_gi, HitLoad::Loaded, true),
+        None
+    );
+}

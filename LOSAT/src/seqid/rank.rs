@@ -197,6 +197,18 @@ impl RunRank {
             read => Ok(Ranked::of(read)),
         }
     }
+
+    /// Whether a read of the run's rank can still fail (`read`): its value is unreadable and no
+    /// read has failed yet. Moves nothing.
+    fn may_fail(&self) -> bool {
+        self.now.as_ref().is_some_and(|now| {
+            matches!(
+                *now.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                GiRank::Unreadable(_)
+            )
+        })
+    }
 }
 
 /// Two runs rank alike when their starts' values are equal (the reads that one of them made are
@@ -435,6 +447,17 @@ pub fn settled() -> Ranked {
     CURRENT.with(|current| match current.borrow().as_ref() {
         Some(rank) => rank.settled(),
         None => PROCESS.get().map_or(Ranked::Default, RunRank::settled),
+    })
+}
+
+/// Whether a read of the rank of a `gi` of the run whose code this thread runs can still fail
+/// (`read`): a refusal made before a report, which cannot tell which printing makes the run's
+/// first read, measures both texts of a printing that reads it
+/// (`common::database::description_line_refusal`). Moves nothing.
+pub fn may_fail() -> bool {
+    CURRENT.with(|current| match current.borrow().as_ref() {
+        Some(rank) => rank.may_fail(),
+        None => PROCESS.get().is_some_and(RunRank::may_fail),
     })
 }
 

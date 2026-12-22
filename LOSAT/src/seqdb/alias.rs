@@ -23,8 +23,6 @@ use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 
-#[cfg(unix)]
-use crate::utils::open_access::open_permits;
 use crate::utils::os_bytes::{os_str_bytes, path_bytes, path_from_bytes, path_of_bytes};
 use crate::utils::same_file::{folder_identity, FolderIdentity};
 use crate::writedb::build_db::{LMDB_EXTENSIONS, VOLUME_EXTENSIONS};
@@ -1223,92 +1221,13 @@ impl<'a> WrittenAlias<'a> {
 // check (writedb.cpp:374, :612-616); LOSAT's run ignores the failure likewise
 // (`writedb::alias_file`). `File::create` opens an existing file to write it, through its links,
 // and makes a missing one in its folder, also at the target of a link that names no file.
-/// Whether the run's `File::create` of `at` succeeds, without changing anything: an existing file
-/// that is not a folder and that the process may write, or a new file in a folder that the
-/// process may write. An existing regular file is opened to write here as the run opens it, but
-/// not truncated, which changes nothing in it (WASI's `Permissions::readonly` is always false),
-/// but for a file that macOS keeps compressed, which that open would decompress
-/// (`compressed_file_writable`, macOS only); the other files are asked of the system
-/// ([`may_write`]).
+/// Whether the run's `File::create` of `at` succeeds, without changing anything: the answer of
+/// the one question whether `File::create` of a name opens, which the `-logfile` check also asks
+/// of the files that the argument reader opens (`report::run_files::disk_can_create`: an
+/// existing file is opened and closed without being emptied, a FIFO, and on macOS a file that
+/// the file system keeps compressed, is not opened).
 fn run_creates(at: &Path) -> bool {
-    let mut at = at.to_path_buf();
-    // The kernel follows at most 40 links (`ELOOP`).
-    for _ in 0..40 {
-        match std::fs::symlink_metadata(&at) {
-            Ok(meta) if meta.file_type().is_symlink() && std::fs::metadata(&at).is_err() => {
-                let Ok(target) = std::fs::read_link(&at) else {
-                    return false;
-                };
-                at = match at.parent() {
-                    Some(folder) => folder.join(target),
-                    None => target,
-                };
-            }
-            Ok(_) if at.is_file() => {
-                #[cfg(target_os = "macos")]
-                if let Some(writable) = compressed_file_writable(&at) {
-                    return writable;
-                }
-                return std::fs::OpenOptions::new().write(true).open(&at).is_ok();
-            }
-            Ok(_) => return !at.is_dir() && may_write(&at, false),
-            Err(_) => {
-                return at
-                    .parent()
-                    .is_some_and(|folder| folder.is_dir() && may_write(folder, true))
-            }
-        }
-    }
-    false
-}
-
-/// Whether the process may open to write the existing file `at` (links followed) where macOS's file
-/// system keeps it compressed (`UF_COMPRESSED`, `<sys/stat.h>`); `None` for any other file. The
-/// open would decompress the file and give it a new modification time (probe run 48708324566 on
-/// macOS 15: a copy of `/bin/sh` that the `-logfile` check of a refused run opened), so the system
-/// is asked instead ([`open_permits`], with the effective IDs, which the open uses). XNU
-/// decides both with the same authorization of the right to write the data (a read-only volume, the
-/// immutable and append-only flags, ACLs, root), but their answers can still differ, and no call
-/// without the open's side effect tells where: the open fails where its decompression fails (no
-/// room for the decompressed data, a damaged compressed payload), and it asks the security
-/// policies' open hook (`mac_vnode_check_open`, which Endpoint Security clients answer) where
-/// `faccessat` asks their access hook (`mac_vnode_check_access`) and kauth listeners see its
-/// request marked advisory. There the file is taken as written with the run's bytes
-/// ([`WrittenAlias::of_files`]) while the run's write fails, which the run ignores, and its reading
-/// finds the file on the disk. Only for these files: the open stays the check of every other file,
-/// as `access(2)` does not tell every refusal of the open (Linux opens an append-only file to write
-/// only with `O_APPEND`, ioctl_iflags(2), which `access` does not check; on NFS and FUSE its answer
-/// can differ from the open's, access(2) NOTES).
-#[cfg(target_os = "macos")]
-fn compressed_file_writable(at: &Path) -> Option<bool> {
-    use std::os::macos::fs::MetadataExt;
-    let meta = std::fs::metadata(at).ok()?;
-    (meta.st_flags() & UF_COMPRESSED != 0).then(|| open_permits(at, rustix::fs::Access::WRITE_OK))
-}
-
-/// macOS's file flag of a file that the file system keeps compressed (`<sys/stat.h>`).
-#[cfg(target_os = "macos")]
-const UF_COMPRESSED: u32 = 0x20;
-
-/// Whether the process may write the file `path`, which is not a regular file (a pipe would wait
-/// for its reader if it were opened), or make a file in it (a `folder`), as the operating system
-/// decides it for the open ([`open_permits`]).
-#[cfg(unix)]
-fn may_write(path: &Path, folder: bool) -> bool {
-    use rustix::fs::Access;
-    let mode = match folder {
-        true => Access::WRITE_OK | Access::EXEC_OK,
-        false => Access::WRITE_OK,
-    };
-    open_permits(path, mode)
-}
-
-/// Whether the process may write the file `path`, which is not a regular file, or make a file in
-/// it (a folder): outside Unix the system does not tell it without a write, so it is taken as
-/// writable (a new alias file is then read as the run writes it).
-#[cfg(not(unix))]
-fn may_write(_path: &Path, _folder: bool) -> bool {
-    true
+    crate::report::run_files::disk_can_create(at.as_os_str()).is_ok()
 }
 
 /// `path` (relative to the current folder of `search`) with its folder normalised

@@ -28,7 +28,7 @@ On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17
   </picture>
 </p>
 
-*Across 126 searches at 16 threads, LOSAT's median speedup over NCBI BLAST+ 2.17.0 was 3.1×, with medians by mode from 1.6× (`blastn-short`) to 16× (`blastn`). Its median peak memory was 22% (1/4.6) of BLAST+'s, and its output was the same in every search. It was slower in one search and used more memory in two, with 10,000 and 23,879 proteins as queries. Small points are single searches, large points each mode's standard search, ticks medians (number of searches in parentheses); the bottom rows are `makeblastdb` and `rpsbproc` at 1 thread. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. Methods, tables and more figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
+*Across 126 searches at 16 threads, LOSAT's median speedup over NCBI BLAST+ 2.17.0 was 3.1×, with medians by mode from 1.6× (`blastn-short`) to 16× (`blastn`). Its median peak memory was 22% (1/4.6) of BLAST+'s, and its output was the same in every search. It was slower in one search and used more memory in two, with 10,000 and 23,879 proteins as queries. Points are single searches, ticks medians by mode (number of searches in parentheses); the bottom rows are `makeblastdb` and `rpsbproc` at 1 thread. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. Methods, tables and more figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
 
 ---
 

@@ -2240,3 +2240,112 @@ fn push_dense_seg_reads_each_segment_from_the_stored_cells() {
         assert_eq!(read, expected, "{query_offset} {subject_offset}");
     }
 }
+
+/// `Probe`'s sequences whose subjects' labels are made by ranking a `gi` (blast_formatter's
+/// subjects, `ReportSequences::subject_label`): their printing reads the run's rank.
+struct GiProbe<'p> {
+    probe: &'p Probe,
+}
+
+impl Sequences for GiProbe<'_> {
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        self.probe.rows_match(a, b)
+    }
+
+    fn letters(&self, seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
+        self.probe.letters(seq, from, to, out);
+    }
+
+    fn label(&self, seq: SeqKey, out: &mut Vec<u8>) {
+        self.probe.label(seq, out);
+    }
+
+    fn label_read(&self, seq: SeqKey, out: &mut Vec<u8>) -> crate::seqid::rank::PrintedRank {
+        self.probe.label(seq, out);
+        match seq {
+            SeqKey::Subject(_) => {
+                crate::seqid::rank::PrintedRank::of([&crate::seqid::ParsedSeqId::Gi(111)])
+            }
+            _ => crate::seqid::rank::PrintedRank::none(),
+        }
+    }
+
+    fn masks(&self, seq: SeqKey, out: &mut Vec<Mask>) {
+        self.probe.masks(seq, out);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1363-1364
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2096-2111
+// Line DBID item seqrank-junk: blast_formatter's first read of an unreadable rank of a run
+// (`SEQ_ID_AVOID_GI=junk`) in a query-anchored section is the label of its first subject row
+// (`x_FillSeqid` after the row's letters): it posts once (`rank_post`, the writer's
+// `ReportPlace::Rank`), the group's `try` catches it and the section is its line feed alone; the
+// next section of the run reads the rank read already and writes every row, as
+// `query_two_short_rows` does.
+#[test]
+fn a_failed_rank_read_of_a_row_label_posts_and_skips_its_group() {
+    use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
+    let probe = probe(
+        "qnone",
+        2,
+        &["s_multi", "s_ins", "s_ins2", "s_twice", "s_far", "s_c"],
+    );
+    let mut hsps = Hsps::default();
+    push_btop(&mut hsps, 2, 12, 90, "1DS1IYRHDFYP2");
+    push_btop(&mut hsps, 1, 12, 95, "1DS1IYRHDAYP2NQAQIF");
+    let view = View {
+        identity: true,
+        anchored: true,
+        html: false,
+    };
+    let sequences = GiProbe { probe: &probe };
+    let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let rank = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception, GiRank::Default);
+    let GiRank::Unreadable(param) = rank else {
+        panic!("an unreadable rank");
+    };
+    let _run = enter(RunRank::new(rank));
+    let mut posts = Vec::new();
+    let mut section = || {
+        let mut out = Vec::new();
+        write_section_posting(
+            &mut out,
+            (view, 60),
+            &hsps,
+            &sequences,
+            &super::super::pairwise::PlainRows,
+            &mut |error, _: &mut Vec<u8>| {
+                posts.push(error);
+                Ok(())
+            },
+        )
+        .expect("the section");
+        String::from_utf8(out).expect("ASCII")
+    };
+    assert_eq!(section(), "\n");
+    let second = section();
+    assert_eq!(posts, [RankError(param)]);
+    assert_eq!(
+        second,
+        r#"
+Query_2    12   WDRIRDYMHNAI  23
+Subject_3  90   .S.YHFP..     98
+Subject_2  95   .S.YHAP..QQF  106
+
+"#
+    );
+    // A search's section (`write_decorated_section`) returns a failed read as its error.
+    let _again = enter(RunRank::new(rank));
+    let mut out = Vec::new();
+    let error = write_decorated_section(
+        &mut out,
+        view,
+        60,
+        &hsps,
+        &sequences,
+        &super::super::pairwise::PlainRows,
+    )
+    .unwrap_err();
+    assert_eq!(RankError::of_io_error(&error), Some(&RankError(param)));
+}

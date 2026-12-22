@@ -356,7 +356,10 @@ function maskWithCounts(): void {
   });
 }
 
-const command = computed(() => toolCommandWords(props.run.snapshot.argv));
+const command = computed(() => {
+  const { argv, blastdb } = props.run.snapshot;
+  return toolCommandWords(argv, blastdb === undefined ? undefined : { blastdb });
+});
 const toolHeading = computed(() => toolRunTitle(props.run.snapshot.tool, props.run.snapshot.stage));
 const duration = computed(() => {
   const { startedAt, endedAt } = props.run.record;
@@ -383,6 +386,8 @@ function originText(origin: ToolFileOrigin): string {
       return `made by run ${origin.runNumber}`;
     case 'archive':
       return `from run ${origin.runNumber} (-outfmt 11)`;
+    case 'read':
+      return `read by run ${origin.runNumber}`;
     case 'saved':
       return `saved for taxonomy ID ${origin.taxid}`;
   }

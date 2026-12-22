@@ -3,7 +3,7 @@
 // What is its own: the archive of `-archive` (a file, pasted ASN.1 text, or the `-outfmt 11` output
 // of a search of this session) and `-outfmt` / `-out`.
 import type { DirectoryFile } from 'losat/domain';
-import { splitOptions } from '../domain/argv';
+import { splitOptions, type CommandEnv } from '../domain/argv';
 import { normalizeRunPath } from '../domain/blast-db';
 import type { FieldValue, FormValues } from '../domain/parameters';
 import { buildBlastFormatterArgv, runFileNames } from '../domain/tool-argv';
@@ -196,7 +196,21 @@ export class BlastFormatterDraft extends ToolDraftCore<BlastFormatterDraftState>
     if (archive === undefined) throw new Error(MISSING_ARCHIVE[state.archiveSource]);
     const file = 'file' in archive ? archive.file : await this.deps.getSessionArchiveFile(archive.runId, archive.name);
     const directory = this.runDirectoryOf(state, [{ name: archive.name, file, origin: archive.origin }]);
-    return [{ tool: 'blast_formatter', stage: 'format', argv, directory }];
+    // A search's archive of this session is read with the files and the BLASTDB that the search read (`archiveOf`).
+    return [{ tool: 'blast_formatter', stage: 'format', argv, directory, ...('runId' in archive ? { archiveOf: archive.runId } : {}) }];
+  }
+
+  /** The BLASTDB of the search whose archive of this session the run reads (`SessionArchiveEntry.blastdb`), as the run has it. */
+  protected override commandEnv(state: BlastFormatterDraftState): CommandEnv | undefined {
+    let extra: readonly string[];
+    try {
+      extra = this.parseExtra(state);
+    } catch {
+      extra = [];
+    }
+    if (state.archiveSource !== 'session' || this.printsKindOf(state, extra) !== null) return undefined;
+    const blastdb = state.sessionArchive?.blastdb;
+    return blastdb === undefined ? undefined : { blastdb };
   }
 
   // --- internals ----------------------------------------------------------------------------

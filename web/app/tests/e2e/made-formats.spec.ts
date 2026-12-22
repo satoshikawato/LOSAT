@@ -365,6 +365,61 @@ test("blastp -db: a made 1, and a made 6 with sscinames, are the bytes of their 
   expect(names.web.toString('utf8')).toContain('Homo sapiens');
 });
 
+// Format Archive's archive of a -db search of this session (line WPUB-COLTITLE, F1): its blast_formatter reads the
+// database that the search read, under the same names and with the search's BLASTDB, as a made format does, and its
+// Command: line shows that BLASTDB. Before, it had only the archive: blast_formatter found no database and failed.
+test("blastp -db: Format Archive's 0 and 6 with sseq and sscinames of the search's archive are the bytes of its Command: line on the CLI", async ({
+  page,
+  browserName,
+}) => {
+  const folderPick = browserName === 'chromium';
+  const protdb = test.info().outputPath('protdb');
+  const files = proteinDatabase(protdb);
+  const query = readFileSync(join(REPOSITORY, 'LOSAT/tests/db_search/taxfilter/q.faa'), 'utf8');
+  await program(page, 'blastp');
+  await paste(page, 'query', query);
+  await page.getByTestId('subject-source-database').check();
+  if (folderPick) await page.getByTestId('subject-db-folder-input').setInputFiles(protdb);
+  else await page.getByTestId('subject-db-files-input').setInputFiles(files);
+  await expect(page.getByTestId('subject-db-selected')).toContainText(folderPick ? 'protdb/tfp' : 'tfp');
+  await submit(page);
+  await openOutputs(page, 1, undefined);
+  const env = folderPick ? ['BLASTDB=protdb'] : [];
+  const setUp = (directory: string) => void proteinDatabase(folderPick ? join(directory, 'protdb') : directory);
+  // The search's command that writes its archive: the first step of a made format's Command: line.
+  const pairwise = await made(page, 1, 'blastp', { query }, () => page.getByTestId('output-format').selectOption('1'), '1', { env, setUp });
+  const archiveStep = pairwise.steps[0]!;
+  const archive = archiveStep[archiveStep.length - 1]!;
+
+  for (const [run, outfmt] of [[2, '0'], [3, '6 std sseq sscinames']] as const) {
+    await openToolTab(page, 'blast-formatter');
+    await page.getByTestId('bf-source-session').check();
+    await expect(page.getByTestId('bf-session-select')).toHaveValue(/.+/);
+    if (outfmt === '0') await page.getByTestId('bf-outfmt-select').selectOption('0');
+    else {
+      await page.getByTestId('bf-outfmt-select').selectOption('other');
+      await page.getByTestId('bf-outfmt-custom').fill(outfmt);
+    }
+    await expect(page.getByTestId('bf-argv-validation')).toHaveAttribute('data-state', 'ok');
+    await page.getByTestId('bf-run-losat').click();
+    const option = page.getByTestId(`run-${run}-option`);
+    await expect(option).toHaveAttribute('data-status', /^(completed|cancelled|failed)$/, { timeout: 120_000 });
+    await expect(page.getByTestId('tool-run-view')).toHaveAttribute('data-run', String(run));
+    if ((await option.getAttribute('data-status')) !== 'completed') {
+      await page.getByTestId('tool-tab-stderr').click();
+      throw new Error(`Format Archive run ${run} (-outfmt ${outfmt}): ${await page.getByTestId('tool-run-view').innerText()}`);
+    }
+    const steps = await commandSteps(page);
+    expect(steps, 'one step').toHaveLength(1);
+    expect(steps[0]!.slice(0, env.length + 4)).toEqual([...env, 'losat', 'blast_formatter', '-archive', archive]);
+    const web = await downloaded(page, () => page.getByTestId('tool-output-download').click());
+    const cli = nativeSteps([archiveStep, steps[0]!], { query }, setUp).stdout;
+    expect(web.equals(cli), `Format Archive of the -db search, outfmt ${outfmt}`).toBe(true);
+    // The subjects' residues and the taxonomy names of taxdb: read from the database, as by the search.
+    if (outfmt !== '0') expect(web.toString('utf8')).toContain('Homo sapiens');
+  }
+});
+
 test('blastp: a made 1 of a -num_alignments 3 run is the bytes of its Command: line on the CLI', async ({ page }) => {
   await archiveRun(page, 1, 'blastp', PROTEIN, { num_alignments: '3' });
   const pairwise = await made(page, 1, 'blastp', PROTEIN, () => page.getByTestId('output-format').selectOption('1'), '1');

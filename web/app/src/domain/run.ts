@@ -266,6 +266,11 @@ export type ToolFileOrigin =
   | { readonly kind: 'combined'; readonly parts: readonly string[] }
   | { readonly kind: 'made'; readonly runNumber: number }
   | { readonly kind: 'archive'; readonly runNumber: number }
+  /**
+   * A file that search run `runNumber` read and keeps with its archive (its database, filter lists, -filtering_db, registry
+   * file), under the name that the search gave it: Format Archive's archive of that run is read with it, as the search was.
+   */
+  | { readonly kind: 'read'; readonly runNumber: number }
   | { readonly kind: 'saved'; readonly taxid: number };
 
 /** Metadata of one file placed in a tool run's working directory (for Run details). */
@@ -300,6 +305,11 @@ export interface ToolRunSnapshot {
   readonly prints?: PrintedKind;
   /** A masking run's `-outfmt` default from `-xmlhelp`, kept for the run's mask data (`domain/tool-argv.ts` `maskDataName`). */
   readonly outfmtDefault?: string;
+  /**
+   * The `BLASTDB` of the run's command (`BLASTDB=<folders> losat blast_formatter …`): that of the search of this session
+   * whose archive Format Archive reads (`DatabaseSnapshot.blastdbEnv`), which the run's engine has too (ToolRunOptions.blastdb).
+   */
+  readonly blastdb?: string;
   readonly queuedAt: number;
   readonly group?: RunGroup;
 }

@@ -67,10 +67,10 @@
 //!   write-ahead log is a second file this reader does not see.
 //! * Only the NCBI index definition `(parent,taxid)` is read (checked on the
 //!   text of its `CREATE INDEX`); anything else is refused by `descendants`.
-//! * SQLite compares an index record that lies whole on its page with the taxid through its own
-//!   fast decoding, which reads a damaged record in its own way; here the first column of such a
-//!   record is decoded as the file format describes (the header size within the record, the
-//!   column within the payload), and a record that this decoding refuses is a damaged file.
+//! * SQLite's comparison of an index record with the taxid reads the bytes of its first column
+//!   without a test that they lie within the record. Past the record, a record read whole into
+//!   memory is followed by whatever that memory held, and a record on its page near the end of
+//!   the page by memory past the page; this reader reads zeros in both places.
 //! * A walk of a b-tree whose pages are shared by several parents (not a tree, but within the
 //!   depth limit) stops after as many page visits as the file has pages plus 64; SQLite walks
 //!   every path.
@@ -98,19 +98,39 @@ const TABLE_NAME: &str = "TaxidInfo";
 // destructor finalizes it, which gives the error again; the destructor posts that one
 // (`STD_CATCH_ALL_X` with subcode 3 of the module `Db_Sqlite`, error code 1010) before the caller
 // sees the step's.
-/// What NCBI writes where a read of the file fails while `GetLeafNodeTaxids` steps its query
-/// ([`TaxonomySqlite::descendants`]'s [`ReadError::Unreadable`]): the step's exception
+/// What NCBI writes where SQLite's step of the query of `GetLeafNodeTaxids` fails
+/// ([`TaxonomySqlite::descendants`]'s error, [`QueryReadFailure::of`]): the step's exception
 /// ([`QueryReadFailure::step`]), which the caller catches or ends the run with, and the post of
-/// the statement's destructor ([`QueryReadFailure::finalize_post`]), which comes first. A read
-/// that fails before, at the sanity check of the constructor, is one of the constructor's
-/// exceptions, which the callers take as a file that is not there (`ReadError::Unreadable` of
-/// [`TaxonomySqlite::open`]).
-pub struct QueryReadFailure;
+/// the statement's destructor ([`QueryReadFailure::finalize_post`]), which comes first. The text
+/// of both is SQLite's error: a read that the system fails, or a damaged file (NCBI BLAST+ 2.17.0
+/// on a file whose index record runs past the record header's end: "[11] database disk image is
+/// malformed", line RL4 probe idxtext). A failure before, at the sanity check of the constructor,
+/// is one of the constructor's exceptions, which the callers take as a file that is not there
+/// (the errors of [`TaxonomySqlite::open`]).
+pub struct QueryReadFailure {
+    /// SQLite's error code and text, `[code] text`.
+    error: &'static str,
+}
 
 impl QueryReadFailure {
-    /// `SQLITE_SAFE_CALL` of a call that failed on SQLite's read error: `s_ProcessErrorCode`'s
+    /// The SQLite error of a failure of [`TaxonomySqlite::descendants`]: a read that the system
+    /// fails, or a damaged file that SQLite finds damaged in the same way (the error texts of
+    /// SQLite's codes 11, 13 and 18 that this reader's errors start with). `None` for the
+    /// reader's own refusals, which have no SQLite error.
+    pub fn of(error: &ReadError) -> Option<Self> {
+        let error = match error {
+            ReadError::Unreadable(_) => IOERR_READ,
+            ReadError::Format(text) => [CORRUPT, FULL, TOO_BIG]
+                .into_iter()
+                .find(|code| text.starts_with(code))?,
+        };
+        Some(QueryReadFailure { error })
+    }
+
+    /// `SQLITE_SAFE_CALL` of a call that failed on this SQLite error: `s_ProcessErrorCode`'s
     /// exception, rethrown as the wrapper's `kind` with `message` at `line` of `function`.
     fn exception(
+        &self,
         kind: &'static str,
         line: u32,
         function: &'static str,
@@ -125,7 +145,7 @@ impl QueryReadFailure {
                 kind,
                 function: Some("ncbi::s_ProcessErrorCode"),
             },
-            format!("Error from sqlite3: {IOERR_READ}"),
+            format!("Error from sqlite3: {}", self.error),
         )
         .rethrow(
             ThrowSite {
@@ -139,8 +159,8 @@ impl QueryReadFailure {
     }
 
     /// The exception of the step that failed (`CSQLITE_Statement::Step`).
-    pub fn step() -> crate::ncbi_exception::NcbiException {
-        Self::exception(
+    pub fn step(&self) -> crate::ncbi_exception::NcbiException {
+        self.exception(
             "CSQLITE_Exception::eStmtStep",
             762,
             "ncbi::CSQLITE_Statement::Step",
@@ -151,8 +171,8 @@ impl QueryReadFailure {
     /// The post of the statement's destructor in the application whose diagnostic prefix is
     /// `prefix` (`[Error in x_Finalize()] Exception: ` and the finalize's exception report, a line
     /// of severity `Error` with the error code `1010.3`), in LOSAT's words.
-    pub fn finalize_post(prefix: &str) -> Vec<u8> {
-        let exception = Self::exception(
+    pub fn finalize_post(&self, prefix: &str) -> Vec<u8> {
+        let exception = self.exception(
             "CSQLITE_Exception::eStmtFinalize",
             684,
             "ncbi::CSQLITE_Statement::x_Finalize",
@@ -236,8 +256,6 @@ struct Page {
     right: u32,
     /// Offset in the page of the cell pointer array.
     ptrs: usize,
-    /// Offset in the page before which no cell may start.
-    min_cell: usize,
 }
 
 /// The payload of a cell (file format section 1.6 "Cell Format") as one cursor reads it: `size`
@@ -366,12 +384,6 @@ fn varint_padded(b: &[u8]) -> (u64, usize) {
     ((v << 8) | u64::from(byte(8)), 9)
 }
 
-/// The varint at the start of `b`, `None` when `b` ends inside it.
-fn varint(b: &[u8]) -> Option<(u64, usize)> {
-    let (v, n) = varint_padded(b);
-    (n <= b.len()).then_some((v, n))
-}
-
 /// A varint as SQLite reads a record header and the payload size of an index cell: the whole
 /// varint, kept in 32 bits (a larger value becomes `u32::MAX`). Bytes past `b` read as zeros.
 fn varint32_padded(b: &[u8]) -> (u32, usize) {
@@ -379,18 +391,18 @@ fn varint32_padded(b: &[u8]) -> (u32, usize) {
     (u32::try_from(v).unwrap_or(u32::MAX), n)
 }
 
-/// The payload size of a table leaf cell as SQLite reads it: 7 bits of each byte (the ninth too),
-/// at most 9 bytes, kept in 32 bits (the high bits shifted out). `None` when `b` ends inside it.
-fn table_payload_size(b: &[u8]) -> Option<(u32, usize)> {
+// SQLite 3.26.0: src/btree.c (btreeParseCellPtr, btreeParseCellPtrIndex)
+/// The payload size of a table leaf or index cell as SQLite reads it: 7 bits of each byte (the
+/// ninth too), at most 9 bytes, kept in 32 bits (the high bits shifted out).
+fn cell_payload_size(b: &[u8; 9]) -> (u32, usize) {
     let mut v: u32 = 0;
-    for i in 0..9 {
-        let c = *b.get(i)?;
+    for (i, &c) in b.iter().enumerate() {
         v = (v << 7) | u32::from(c & 0x7f);
         if c & 0x80 == 0 {
-            return Some((v, i + 1));
+            return (v, i + 1);
         }
     }
-    Some((v, 9))
+    (v, 9)
 }
 
 fn be_uint(b: &[u8]) -> u64 {
@@ -746,40 +758,54 @@ impl Key {
         u64::from(varint32_padded(&self.head).0)
     }
 
-    /// The first column, decoded as the file format describes.
-    fn first(&self) -> Result<First, ReadError> {
-        let (hsize, hp) = varint32_padded(&self.head);
-        let hsize = u64::from(hsize);
-        if hsize < hp as u64 || hsize > self.size {
-            return Err(corrupt("index record header size").into());
-        }
-        if hp as u64 == hsize {
-            return Err(corrupt("empty index record").into());
-        }
-        let (t, n) = varint32_padded(&self.head[hp..]);
-        if (hp + n) as u64 > hsize {
-            return Err(corrupt("index record header").into());
-        }
-        let len = serial_len(t);
-        if hsize + len > self.size {
-            return Err(corrupt("index record column past the record").into());
-        }
-        // A number of at most 8 bytes at `hsize`: in `head`, or at 1 in `window`.
+    /// The column of serial type `t` at offset `at` of the record as SQLite's comparison with an
+    /// integer reads it: the type byte as it is (a byte of 10 or more is above every number), the
+    /// number from the bytes at `at`, with no test that they lie within the record (bytes past the
+    /// record are those of [`Key`]). `at` is at most 63, or the header size.
+    fn value(&self, t: u8, at: u64) -> First {
+        let width = serial_len(u32::from(t)).min(8) as usize;
         let mut body = [0u8; 8];
-        let (at, width) = (hsize as usize, len.min(8) as usize);
-        if at + width <= KEY_HEAD {
+        if at + width as u64 <= KEY_HEAD as u64 {
+            let at = at as usize;
             body[..width].copy_from_slice(&self.head[at..at + width]);
         } else {
             body[..width].copy_from_slice(&self.window[1..1 + width]);
         }
-        Ok(match t {
+        match t {
             0 => First::Null,
             1..=6 => First::Int(be_int(&body[..width])),
             7 => First::Real(f64::from_bits(be_uint(&body))),
             8 => First::Int(0),
             9 => First::Int(1),
             _ => First::Above,
-        })
+        }
+    }
+
+    // SQLite 3.26.0: src/vdbeaux.c:4142-4345 (sqlite3VdbeRecordCompareWithSkip)
+    /// The order of the record's first column against the integer `x`, as SQLite's general record
+    /// comparison finds it (the end test of the index scan, and the seek where
+    /// [`Self::seek_order`] falls back to it): the header size is the first varint, and only a
+    /// header size past the record is corrupt (`None`); the serial type is the byte that follows
+    /// it, the column starts at the header size.
+    fn record_order(&self, x: i64) -> Option<Ordering> {
+        let (hsize, n) = varint32_padded(&self.head);
+        if u64::from(hsize) > self.size {
+            return None;
+        }
+        Some(self.value(self.head[n], u64::from(hsize)).cmp_int(x))
+    }
+
+    // SQLite 3.26.0: src/vdbeaux.c:4346-4420 (vdbeRecordCompareInt), src/vdbeaux.c:4501-4535
+    // (sqlite3VdbeFindCompare: the comparison of a key whose first field is an integer)
+    /// The order of the record's first column against the integer `x` in the seek: the header size
+    /// is the low 6 bits of the first byte and the serial type the second byte; an integer type
+    /// (1 to 6, 8, 9) is decoded so, any other goes to [`Self::record_order`]. `None` = corrupt.
+    fn seek_order(&self, x: i64) -> Option<Ordering> {
+        let t = self.head[1];
+        if matches!(t, 1..=6 | 8 | 9) {
+            return Some(self.value(t, u64::from(self.head[0] & 0x3f)).cmp_int(x));
+        }
+        self.record_order(x)
     }
 
     // SQLite 3.26.0: src/vdbeaux.c:4536-4600 (sqlite3VdbeIdxRowid)
@@ -1072,10 +1098,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         let interior = kind == 0x02 || kind == 0x05;
         let hs = if interior { 12 } else { 8 };
         let ncells = u16::from_be_bytes([b[3], b[4]]) as usize;
-        let min_cell = off + hs + 2 * ncells;
-        if min_cell > self.usable {
-            return Err(corrupt("cell pointer array past the page").into());
+        if ncells > (self.page_size - 8) / 6 {
+            return Err(corrupt("more cells than a page holds").into());
         }
+        self.check_free_space(&data, off, off + hs + 2 * ncells)?;
         let right = if interior {
             be_uint(&b[8..12]) as u32
         } else {
@@ -1087,18 +1113,67 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             ncells,
             right,
             ptrs: off + hs,
-            min_cell,
         })
     }
 
-    /// Offset in the page of cell `i`.
-    fn cell_off(&self, p: &Page, i: usize) -> Result<usize, ReadError> {
-        let at = p.ptrs + 2 * i;
-        let c = u16::from_be_bytes([p.data[at], p.data[at + 1]]) as usize;
-        if c < p.min_cell || c >= self.usable {
-            return Err(corrupt("cell offset outside the cell content area").into());
+    // SQLite 3.26.0: src/btree.c:1844-1966 (btreeInitPage)
+    /// The free-space test that SQLite makes when it sets up a b-tree page whose header starts at
+    /// `hdr`, with cells from `cell_first` on: the chain of free blocks starts after the cell
+    /// pointers, goes up and stays on the page, and the free space with the start of the cell
+    /// content area is not larger than the usable size.
+    fn check_free_space(
+        &self,
+        data: &[u8],
+        hdr: usize,
+        cell_first: usize,
+    ) -> Result<(), ReadError> {
+        let get2 = |at: usize| usize::from(u16::from_be_bytes([data[at], data[at + 1]]));
+        let cell_last = self.usable - 4;
+        let top = match get2(hdr + 5) {
+            0 => 65_536,
+            t => t,
+        };
+        let mut free = usize::from(data[hdr + 7]) + top;
+        let mut pc = get2(hdr + 1);
+        if pc > 0 {
+            if pc < cell_first {
+                return Err(corrupt("free block before the cells").into());
+            }
+            let (next, size) = loop {
+                if pc > cell_last {
+                    return Err(corrupt("free block past the page").into());
+                }
+                let (next, size) = (get2(pc), get2(pc + 2));
+                free += size;
+                if next <= pc + size + 3 {
+                    break (next, size);
+                }
+                pc = next;
+            };
+            if next > 0 {
+                return Err(corrupt("free blocks out of order").into());
+            }
+            if pc + size > self.usable {
+                return Err(corrupt("free block past the page").into());
+            }
         }
-        Ok(c)
+        if free > self.usable {
+            return Err(corrupt("free space larger than the page").into());
+        }
+        Ok(())
+    }
+
+    /// Offset in the page of cell `i`: the cell pointer within the page size, as SQLite takes it
+    /// (no test that it points into the cell content area).
+    fn cell_off(&self, p: &Page, i: usize) -> usize {
+        let at = p.ptrs + 2 * i;
+        usize::from(u16::from_be_bytes([p.data[at], p.data[at + 1]])) & (self.page_size - 1)
+    }
+
+    /// The refusal of a cell whose bytes that SQLite reads lie past the end of its page (SQLite
+    /// reads the memory that follows the page; LOSAT's own limit).
+    fn past_page(what: &str) -> ReadError {
+        format!("the taxonomy file is damaged: {what} lies past the end of its page").into()
     }
 
     /// Child `ix` of an interior page: the left child of cell `ix`, the rightmost child for `ix`
@@ -1107,11 +1182,11 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         if ix >= p.ncells {
             return Ok(p.right);
         }
-        let c = self.cell_off(p, ix)?;
+        let c = self.cell_off(p, ix);
         let b = p
             .data
             .get(c..c + 4)
-            .ok_or_else(|| corrupt("interior cell"))?;
+            .ok_or_else(|| Self::past_page("the child page number of an interior cell"))?;
         Ok(be_uint(b) as u32)
     }
 
@@ -1202,7 +1277,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 let b = pl
                     .page
                     .get(at..at + 4)
-                    .ok_or_else(|| corrupt("overflow page number past the page"))?;
+                    .ok_or_else(|| Self::past_page("the first overflow page number of a cell"))?;
                 (0, be_uint(b) as u32)
             }
         };
@@ -1319,10 +1394,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             if p.kind == TABLE_INTERIOR {
                 self.walk_table(self.child(&p, i)?, depth + 1, budget, f)?;
             } else {
-                let c = self.cell_off(&p, i)?;
-                let hb = &p.data[c..(c + 18).min(self.usable)];
-                let (size, n1) = table_payload_size(hb).ok_or_else(|| corrupt("cell header"))?;
-                let (_rowid, n2) = varint(&hb[n1..]).ok_or_else(|| corrupt("cell header"))?;
+                let c = self.cell_off(&p, i);
+                let hb = bytes_at::<18>(&p.data, c);
+                let (size, n1) = cell_payload_size(&bytes_at::<9>(&hb, 0));
+                let (_rowid, n2) = varint_padded(&hb[n1..]);
+                if c + n1 + n2 > self.page_size {
+                    return Err(Self::past_page("the header of a table cell"));
+                }
                 let size = u64::from(size);
                 f(Payload {
                     page: Arc::clone(&p.data),
@@ -1412,14 +1490,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// payload)`; the payload is the record `(parent, taxid, rowid)`) and the length of its
     /// size varint.
     fn index_payload(&self, p: &Page, i: usize) -> Result<(Payload, usize), ReadError> {
-        let c = self.cell_off(p, i)?;
+        let c = self.cell_off(p, i);
         let pos = if p.kind == INDEX_LEAF { c } else { c + 4 };
-        let b = p
-            .data
-            .get(pos..self.usable)
-            .ok_or_else(|| corrupt("index cell"))?;
-        let (size, n) = varint(b).ok_or_else(|| corrupt("index cell"))?;
-        let size = u64::from(u32::try_from(size).unwrap_or(u32::MAX));
+        let (size, n) = cell_payload_size(&bytes_at::<9>(&p.data, pos));
+        if pos + n > self.page_size {
+            return Err(Self::past_page("the payload size of an index cell"));
+        }
+        let size = u64::from(size);
         Ok((
             Payload {
                 page: Arc::clone(&p.data),
@@ -1463,10 +1540,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             }
             self.whole_key(&mut pl)?
         };
-        Ok(match key.first()?.cmp_int(x) {
-            Ordering::Less => Ordering::Less,
-            _ => Ordering::Greater,
-        })
+        // An equal first column is above the key (the seek of `>= (x)`); a corrupt record gives
+        // 0 in SQLite, which ends the seek as corrupt.
+        match key.seek_order(x) {
+            Some(Ordering::Less) => Ok(Ordering::Less),
+            Some(_) => Ok(Ordering::Greater),
+            None => Err(corrupt("index record header past the record").into()),
+        }
     }
 
     /// Move the cursor to child page `pgno` of its page (SQLite 3.26.0: src/btree.c:2128,
@@ -1587,7 +1667,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 return Err(corrupt("index entry size").into());
             }
             let key = self.whole_key(&mut pl)?;
-            if matches!(key.first(), Ok(f) if f.cmp_int(x) == Ordering::Greater) {
+            // The end test (`IdxGT`): a corrupt record compares as 0, and the scan goes on.
+            if key.record_order(x) == Some(Ordering::Greater) {
                 break;
             }
             let rowid = key.rowid()?;

@@ -417,10 +417,14 @@ fn a_read_that_fails_in_the_query_gives_ncbis_sqlite_texts() {
         from: 4096,
     };
     let db = TaxonomySqlite::open(&late).expect("the sanity check reads page 1 alone");
+    let error = db
+        .descendants(9606)
+        .expect_err("the reads from offset 4096 fail");
     assert!(matches!(
-        db.descendants(9606),
-        Err(ReadError::Unreadable(crate::seqdb::SeqDbError::Read { .. }))
+        error,
+        ReadError::Unreadable(crate::seqdb::SeqDbError::Read { .. })
     ));
+    let failure = QueryReadFailure::of(&error).expect("a failed read is SQLite's read error");
     let early = FailsFrom {
         data: &data,
         from: 100,
@@ -444,7 +448,7 @@ fn a_read_that_fails_in_the_query_gives_ncbis_sqlite_texts() {
         place(684, "eStmtFinalize", "CSQLITE_Statement::x_Finalize"),
     );
     assert_eq!(
-        String::from_utf8(QueryReadFailure::finalize_post("blastp")).unwrap(),
+        String::from_utf8(failure.finalize_post("blastp")).unwrap(),
         crate::wording::losat_text(&ncbi_finalize)
     );
     let ncbi_step = format!(
@@ -455,7 +459,7 @@ fn a_read_that_fails_in_the_query_gives_ncbis_sqlite_texts() {
         place(762, "eStmtStep", "CSQLITE_Statement::Step"),
     );
     assert_eq!(
-        String::from_utf8(QueryReadFailure::step().what()).unwrap(),
+        String::from_utf8(failure.step().what()).unwrap(),
         crate::wording::losat_text(&ncbi_step)
     );
 }
@@ -614,4 +618,201 @@ fn overflow_pages_past_the_page_count_read_as_sqlite_reads_them() {
             .to_string();
         assert!(error.starts_with(code), "{error}");
     }
+}
+
+// --- payload reads as SQLite 3.26.0 makes them (line RL4, item tax-sqlite-loop-payload-over-file) ---
+//
+// The files are those of the item's probes (NCBI BLAST+ 2.17.0, `blastn -db tfe_n -taxids 7742`,
+// 2026-12-22), made from `tests/db_search/taxfilter/taxonomy4blast.sqlite3` with a view whose
+// definition overflows (chain_*), or the same rows in an auto-vacuum database (autovacuum_*).
+
+/// The descendants of 7742 in the taxfilter file, which every probe file holds.
+fn taxfilter_7742() -> Vec<i32> {
+    let data = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/taxfilter/taxonomy4blast.sqlite3"),
+    )
+    .unwrap();
+    let mut ids = TaxonomySqlite::open(&data)
+        .unwrap()
+        .descendants(7742)
+        .unwrap();
+    ids.sort_unstable();
+    assert!(!ids.is_empty());
+    ids
+}
+
+fn sorted_7742(name: &str) -> Vec<i32> {
+    let data = load(name);
+    let db = TaxonomySqlite::open(&data).unwrap_or_else(|e| panic!("{name}: open: {e}"));
+    let mut ids = db
+        .descendants(7742)
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+    ids.sort_unstable();
+    ids
+}
+
+/// The view's payload size raised past the size of the file (19,851 to 132,627 bytes) and its
+/// overflow chain made a loop: SQLite reads the columns it needs page by page around the loop, and
+/// NCBI expands the taxids (probe loop: no warning, the hits of the intact file). Before this item
+/// the reader refused a payload larger than the file at open (the warning of a missing file).
+#[test]
+fn a_payload_larger_than_the_file_on_a_looping_chain_opens() {
+    assert_eq!(sorted_7742("chain_loop.sqlite3"), taxfilter_7742());
+}
+
+/// The view's last overflow page held in part by the file (258 of 512 bytes): the pager reads the
+/// rest as zeros, in NCBI as here (probe cut).
+#[test]
+fn a_last_page_held_in_part_reads_as_zeros() {
+    assert_eq!(sorted_7742("chain_cut.sqlite3"), taxfilter_7742());
+}
+
+/// Auto-vacuum: the next-page number of an overflow page that a column read passes over is zero,
+/// but the pointer map names the page after it as the successor, so SQLite never reads it (probe
+/// avnext: NCBI expands the taxids). Before this item the reader followed the chain and refused
+/// it as ending early at open.
+#[test]
+fn auto_vacuum_passes_over_a_page_by_the_pointer_map() {
+    assert_eq!(sorted_7742("autovacuum_next.sqlite3"), taxfilter_7742());
+}
+
+/// Auto-vacuum with an intact chain but a pointer-map entry of type 0 for the page that the guess
+/// looks up: SQLite finds the file damaged at the schema load (probe avptrmap: NCBI's warning of a
+/// missing file, which every error of `open` gives). Before this item the reader never read the
+/// pointer map and opened the file.
+#[test]
+fn auto_vacuum_pointer_map_entry_of_no_type_is_corrupt() {
+    let data = load("autovacuum_ptrmap.sqlite3");
+    let error = TaxonomySqlite::open(&data)
+        .err()
+        .expect("a damaged pointer map")
+        .to_string();
+    assert!(error.starts_with(CORRUPT), "{error}");
+}
+
+/// An index entry whose parent is a text of 2,000 bytes with its overflow chain cut after its first
+/// page: the query reads every key it meets whole, and that read finds the chain ending early.
+/// NCBI posts the finalize error "[11] database disk image is malformed" and fails the taxid list
+/// (probe idxtext); the step's exception has the same text (probe idxtext_dbcmd, blastdbcmd exit
+/// status 255). Before this item the reader read the keys in part and gave the descendants.
+#[test]
+fn an_index_key_cut_short_fails_the_query_with_sqlites_corrupt_error() {
+    let data = load("index_text.sqlite3");
+    let db = TaxonomySqlite::open(&data).expect("the sanity check does not read the index");
+    let error = db.descendants(7742).expect_err("a damaged index key");
+    let failure = QueryReadFailure::of(&error).expect("SQLite's error");
+    let root = crate::ncbi_exception::NCBI_BUILD_ROOT;
+    let place = |line: u32, kind: &str, function: &str| {
+        format!(
+            "    T0 \"{root}/src/db/sqlite/sqlitewrapp.cpp\", line {line}: Error: \
+             (CSQLITE_Exception::{kind}) ncbi::{function}() - "
+        )
+    };
+    let ncbi_finalize = format!(
+        "Error: (1010.3) [blastn] [Error in x_Finalize()] Exception: NCBI C++ Exception:\n\
+         {}Error from sqlite3: [11] database disk image is malformed\n\
+         {}Cannot finalize statement\n\n",
+        place(193, "eStmtFinalize", "s_ProcessErrorCode"),
+        place(684, "eStmtFinalize", "CSQLITE_Statement::x_Finalize"),
+    );
+    assert_eq!(
+        String::from_utf8(failure.finalize_post("blastn")).unwrap(),
+        crate::wording::losat_text(&ncbi_finalize)
+    );
+    let ncbi_step = format!(
+        "NCBI C++ Exception:\n\
+         {}Error from sqlite3: [11] database disk image is malformed\n\
+         {}Error stepping through statement results\n",
+        place(193, "eStmtStep", "s_ProcessErrorCode"),
+        place(762, "eStmtStep", "CSQLITE_Statement::Step"),
+    );
+    assert_eq!(
+        String::from_utf8(failure.step().what()).unwrap(),
+        crate::wording::losat_text(&ncbi_step)
+    );
+}
+
+/// The reader's own refusals have no SQLite error: the callers write no SQLite text for them.
+#[test]
+fn only_sqlites_errors_have_sqlite_texts() {
+    for (text, sqlite) in [
+        (format!("{CORRUPT}: overflow chain ends early"), true),
+        (FULL.to_string(), true),
+        (TOO_BIG.to_string(), true),
+        (
+            "the taxonomy file is damaged: x lies past the end of its page".to_string(),
+            false,
+        ),
+        (TaxonomySqlite::<[u8]>::shared_pages().to_string(), false),
+    ] {
+        assert_eq!(
+            QueryReadFailure::of(&ReadError::Format(text.clone())).is_some(),
+            sqlite,
+            "{text}"
+        );
+    }
+}
+
+/// A record whose header gives its columns one byte less than its payload size: when SQLite's
+/// column read parses the header to its end (the schema load reads the fifth column, `sql`, of
+/// every `sqlite_master` row) the offsets must end at the payload size, or the file is damaged
+/// (SQLite 3.26.0 `OP_Column`; not probed). Before this item the reader decoded the record without
+/// that test and opened the file.
+#[test]
+fn a_schema_record_whose_columns_end_before_its_payload_is_corrupt() {
+    let mut data = load("p512.sqlite3");
+    let be2 = |d: &[u8], at: usize| usize::from(u16::from_be_bytes([d[at], d[at + 1]]));
+    // sqlite_master: page 1, an interior page here; its first leaf is the left child of cell 0.
+    assert_eq!(data[100], 0x05, "sqlite_master has more than one page");
+    let first = be2(&data, 112);
+    let leaf = (be_uint(&data[first..first + 4]) as usize - 1) * 512;
+    assert_eq!(data[leaf], 0x0d);
+    let cell = leaf + be2(&data, leaf + 8);
+    let (_, n1) = varint_padded(&data[cell..]);
+    let (_, n2) = varint_padded(&data[cell + n1..]);
+    let header = cell + n1 + n2;
+    let (hsize, mut at) = varint_padded(&data[header..]);
+    for _ in 0..4 {
+        at += varint_padded(&data[header + at..]).1;
+    }
+    let (sql_type, n) = varint_padded(&data[header + at..]);
+    assert!(at as u64 + n as u64 == hsize && sql_type >= 15 && sql_type % 2 == 1);
+    // The last byte of the varint: two less is one byte less of text.
+    let last = header + at + n - 1;
+    assert!(data[last] & 0x7f >= 2);
+    data[last] -= 2;
+    let error = TaxonomySqlite::open(&data)
+        .err()
+        .expect("columns end before the payload")
+        .to_string();
+    assert!(error.starts_with(CORRUPT), "{error}");
+}
+
+/// The seek compares an index record with the taxid as SQLite's comparison of a key whose first
+/// field is an integer does: the header size from the low 6 bits of the first byte, the serial
+/// type from the second byte (SQLite 3.26.0 `vdbeRecordCompareInt`); a record of another first
+/// type, and the end test of the scan, go through the general comparison, where only a header size
+/// past the record is corrupt (`sqlite3VdbeRecordCompareWithSkip`).
+#[test]
+fn index_records_compare_as_sqlites_record_comparisons_read_them() {
+    // (parent 5, taxid 9, rowid 9) with the header-size byte 4 written as 0x44.
+    let page = [0x44, 0x01, 0x01, 0x01, 0x05, 0x09, 0x09];
+    let key = Key::on_page(&page, 0, 7);
+    assert_eq!(key.seek_order(5), Some(Ordering::Equal));
+    assert_eq!(key.seek_order(6), Some(Ordering::Less));
+    assert_eq!(
+        key.record_order(5),
+        None,
+        "a header size of 68 in a record of 7 bytes"
+    );
+    // A first column of type 7 goes to the general comparison, which reads the varint 3.
+    let page = [0x03, 0x07, 0x01, 0x40, 0x14, 0, 0, 0, 0, 0, 0, 0x09];
+    let key = Key::on_page(&page, 0, 12);
+    assert_eq!(key.seek_order(5), Some(Ordering::Equal));
+    assert_eq!(key.seek_order(6), Some(Ordering::Less));
+    // Its type byte 10 or more is above every integer, without a test of the header's end.
+    let page = [0x01, 0x0a];
+    let key = Key::on_page(&page, 0, 2);
+    assert_eq!(key.record_order(i64::MAX), Some(Ordering::Greater));
 }

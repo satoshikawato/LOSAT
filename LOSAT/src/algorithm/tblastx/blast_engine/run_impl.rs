@@ -4370,6 +4370,69 @@ fn check_found_records(
     crate::report::query_bioseq::per_format(&writers, outputs, walk)
 }
 
+/// The checks after a batch's search of its reported sequences that the run's scope finds as a
+/// query: the `-subject` records' (`check_found_records`, line RG-XT item X7-6; `finds` is empty
+/// in an ordinary run, `parsed` their parsed ids) and a database's (`check_found_queries`), for
+/// the batch of the searched queries `start..end` (`query_records`) read from the input records
+/// `batch_input` of `query_runs` (the records that a `-query_loc` range skips among them
+/// included), whose hits are `ordered`. A database's generated ids are those of the batch's input
+/// records, or of the run's from its first with outfmt 5, whose scope NCBI keeps (`xml_scope`,
+/// the scope `batch_scope` of a run of input records). Gives the held refusal of a generated id
+/// (`check_found_queries`), which the caller gives after the batch's prefetch; every other
+/// refusal is the error.
+fn check_batch_found(
+    (subjects, outputs, reports): (
+        &ShownSubjects<'_>,
+        &mut [crate::api::local_blast::FormatOutput<'_>],
+        &BatchReports<'_>,
+    ),
+    (finds, parsed): (
+        &crate::blastinput::query_batch::SubjectFinds,
+        &std::cell::OnceCell<ParsedRecords>,
+    ),
+    (start, end, query_records): (usize, usize, &[FastaRecord]),
+    (query_runs, batch_input, xml_scope): (&QueryRuns<'_>, std::ops::Range<usize>, bool),
+    batch_scope: &dyn Fn(std::ops::Range<usize>) -> crate::seqid::relation::QueryIndex,
+    (ordered, prefetch_format): (
+        &[super::TblastxHsp],
+        crate::algorithm::common::database::PrefetchFormat,
+    ),
+) -> Result<Option<anyhow::Error>> {
+    let (input_records, skipped) = (query_runs.input_records, &query_runs.input.skipped[..]);
+    if !finds.finds().is_empty() {
+        check_found_records(
+            outputs,
+            reports,
+            (finds, parsed.get().map_or(&[][..], Vec::as_slice)),
+            (start, end, query_records),
+            (input_records, skipped, batch_input.clone()),
+            ordered,
+        )?;
+    }
+    let ShownSubjects::Database { database, .. } = subjects else {
+        return Ok(None);
+    };
+    let (scope_first, scope_records) = match xml_scope {
+        true => (0, 0..input_records.len()),
+        false => (batch_input.start, batch_input.clone()),
+    };
+    check_found_queries(
+        database,
+        outputs,
+        reports,
+        (
+            start,
+            end,
+            query_records,
+            (input_records, scope_first),
+            skipped,
+        ),
+        (&|| batch_scope(scope_records.clone()), batch_input),
+        ordered,
+        prefetch_format,
+    )
+}
+
 // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:288-310
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644,720-728
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
@@ -5220,58 +5283,21 @@ fn run_batch_loop(
             batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
             return Err(error);
         }
-        // `-subject`: the batch's reported records that the run's scope finds as a query (line
-        // RG-XT item X7-6), checked as a database's reported sequences are (below), after the
-        // reports of the batches before (`refused!`); none in an ordinary run.
-        if !subject_finds.finds().is_empty() {
-            refused!(check_found_records(
-                &mut outputs.formats,
-                reports,
-                (
-                    &subject_finds,
-                    parsed_records.get().map_or(&[][..], Vec::as_slice)
-                ),
-                (start, end, query_records),
-                (
-                    query_runs.input_records,
-                    &input.skipped,
-                    input_start..input_end
-                ),
-                batch.hits.as_slice(),
-            ));
-        }
+        // The batch's reported sequences that the run's scope finds as a query, `-subject` records
+        // (line RG-XT item X7-6; none in an ordinary run) or a database's (`check_batch_found`):
+        // the refusals made now (`-parse_deflines` ids, `qseq` past the found query) come after
+        // the reports of the batches before (`refused!`, D-SO-5); a generated id's is held until
+        // after the batch's prefetch (`found_refusal`, below).
+        let found_refusal = refused!(check_batch_found(
+            (&subjects.shown, &mut outputs.formats, reports),
+            (&subject_finds, &parsed_records),
+            (start, end, query_records),
+            (query_runs, input_start..input_end, xml_scope),
+            &batch_scope,
+            (batch.hits.as_slice(), prefetch_format),
+        ));
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
             let ordered = batch.hits.as_slice();
-            // The refusals made now (`-parse_deflines` ids, `qseq` past the found query) come
-            // after the reports of the batches before (`refused!`, D-SO-5); a generated id's is
-            // held until after the batch's prefetch (`found_refusal`, below).
-            let found_refusal = refused!(check_found_queries(
-                database,
-                &mut outputs.formats,
-                reports,
-                (
-                    start,
-                    end,
-                    query_records,
-                    (
-                        query_runs.input_records,
-                        if xml_scope { 0 } else { input_start },
-                    ),
-                    &input.skipped,
-                ),
-                (
-                    &|| {
-                        batch_scope(if xml_scope {
-                            0..query_runs.input_records.len()
-                        } else {
-                            input_start..input_end
-                        })
-                    },
-                    input_start..input_end,
-                ),
-                ordered,
-                prefetch_format,
-            ));
             // The sequences that the batch reports, read once each where NCBI fetches them before
             // the batch's reports (`BlastFormatter_PreFetchSequenceData`, below), when a report
             // reads their letters, else their lengths alone (the index and the last byte of each):

@@ -14499,15 +14499,42 @@ fn prefetch_call<'a>(
                     .collect();
                 let lengths =
                     crate::blastinput::query_batch::shown_lengths(reports.query_scopes, &records);
+                let oids: Option<Vec<u32>> =
+                    listed_subjects
+                        .as_ref()
+                        .zip(database)
+                        .map(|(listed, database)| {
+                            let ordinals = listed.ordinals.iter();
+                            ordinals
+                                .map(|&o| database.oid_map().oid(o).get())
+                                .collect()
+                        });
                 observer.subject_scores(crate::report::subject_scores::SubjectScores::of_hits(
                     pairwise_hits,
                     &crate::report::subject_scores::TableReport {
                         sort: args.sort,
                         tblastx: false,
                         reads: crate::report::subject_scores::RowReads::All,
-                        parsed: listed_titles
-                            .as_ref()
-                            .map_or(records_parsed.as_slice(), |titles| titles.parsed.as_slice()),
+                        headings: crate::report::pairwise::HeadingReads {
+                            parsed: listed_titles
+                                .as_ref()
+                                .map_or(records_parsed.as_slice(), |titles| {
+                                    titles.parsed.as_slice()
+                                }),
+                            found: held.found_records(),
+                            titles: &subject_titles,
+                            sources: listed_titles
+                                .as_ref()
+                                .map_or(&[], |titles| titles.sources.as_slice()),
+                            loads: Some(
+                                &prefetched.walks[crate::report::db_subject::FormatAnswers::FIRST],
+                            ),
+                            oids: oids.as_deref(),
+                            // As the report's headings (`write_blastp_subject_part`).
+                            gapped: true,
+                            protein: true,
+                            blastx: false,
+                        },
                     },
                     |q_idx| lengths[q_idx],
                 ));

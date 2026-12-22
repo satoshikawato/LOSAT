@@ -7067,6 +7067,27 @@ impl ParsedSubject {
         every_line: bool,
         html: Option<HtmlHeading<'_>>,
     ) -> std::io::Result<Result<Vec<u8>, Vec<u8>>> {
+        self.heading_lines(protein, every_line, html, true)
+    }
+
+    /// The title that `heading` shows, for a caller that shows it in a place of its own
+    /// (`pairwise::HeadingReads::title`): the same definition lines without the first one's `>`
+    /// and the others' leading space, unwrapped, with a newline between two of them; `Err` as
+    /// `heading` has it.
+    pub fn heading_title(&self, protein: bool, every_line: bool) -> Result<Vec<u8>, Vec<u8>> {
+        self.heading_lines(protein, every_line, None, false)
+            .unwrap_or_else(|_| Err(self.skipped_id().to_vec()))
+    }
+
+    /// The definition lines of `heading`, `marked`: as the report writes them (each with `>` or a
+    /// space before it, wrapped, with its newline), or else `heading_title`'s.
+    fn heading_lines(
+        &self,
+        protein: bool,
+        every_line: bool,
+        html: Option<HtmlHeading<'_>>,
+        marked: bool,
+    ) -> std::io::Result<Result<Vec<u8>, Vec<u8>>> {
         if self.scope_finds_none {
             return Ok(Err(self.skipped_id().to_vec()));
         }
@@ -7091,8 +7112,12 @@ impl ParsedSubject {
                 continue;
             }
             shown += 1;
+            if marked {
+                out.push(if first { b'>' } else { b' ' });
+            } else if !first {
+                out.push(b'\n');
+            }
             let start = out.len();
-            out.push(if first { b'>' } else { b' ' });
             match html {
                 None => alignment_line_id(defline, self.show_gis, self.record, &mut out),
                 Some(html) => {
@@ -7123,7 +7148,7 @@ impl ParsedSubject {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2361, 2461-2463
             // The line of a Bioseq without definition lines (`self.record`) always has the space,
             // also after a bare `>` whose id is left out (`alignment_line_id`).
-            if self.record || !first || out.len() - start > 1 {
+            if out.len() > start || (marked && (self.record || !first)) {
                 out.push(b' ');
             }
             first = false;
@@ -7138,6 +7163,10 @@ impl ParsedSubject {
                 },
             };
             match html {
+                None if !marked => {
+                    out.extend_from_slice(title);
+                    continue;
+                }
                 None => wrap_title(title, &mut out),
                 Some(_) => wrap_title(&crate::report::html::html_encode(title), &mut out),
             }

@@ -1339,6 +1339,38 @@ impl SubjectHeading<'_> {
         }
     }
 
+    /// The title that the heading shows, unwrapped and without its `>`, from the functions that
+    /// `write_heading` takes it from; where NCBI makes no heading, or one with an empty title, the
+    /// Seq-id text of its line in place of each alignment (`skip_id`), so that a subject always
+    /// has a name.
+    fn title(
+        self,
+        protein: bool,
+        parsed: ParsedSubjects<'_>,
+        oids: Option<&[u32]>,
+        s_idx: u32,
+    ) -> Vec<u8> {
+        let title = match self {
+            SubjectHeading::Database(DatabaseHeading::Title(title, source)) => {
+                stored_heading_title(title, source, protein)
+                    .map(Cow::into_owned)
+                    .map_err(<[u8]>::to_vec)
+            }
+            SubjectHeading::Database(DatabaseHeading::Parsed(subject, every_line)) => {
+                subject.heading_title(protein, every_line)
+            }
+            SubjectHeading::Database(DatabaseHeading::Skipped(id)) => Err(id.to_vec()),
+            SubjectHeading::Record(record) => record
+                .heading(protein)
+                .map(Cow::into_owned)
+                .map_err(|_| subject_skipped_id(parsed, None, s_idx)),
+        };
+        match title {
+            Ok(title) if title.is_empty() => self.skip_id(parsed, oids, s_idx),
+            Ok(title) | Err(title) => title,
+        }
+    }
+
     /// Writes the subject heading (`Database` or `Record`), returning `Some(skip_id)` when the
     /// heading itself throws and each alignment is skipped instead.
     #[allow(clippy::too_many_arguments)]
@@ -1429,24 +1461,108 @@ fn group_heading<'g>(
     thrown: bool,
     s_idx: u32,
 ) -> SubjectHeading<'g> {
-    let title = &group.subject_titles[&s_idx];
-    match parsed_subject(parsed, s_idx) {
-        Some(subject) => SubjectHeading::Database(DatabaseHeading::loaded(
-            subject,
+    match titled_record(parsed, s_idx) {
+        Some(record) => {
+            SubjectHeading::Record(RecordTitle::of(record.first_title(), parsed, s_idx))
+        }
+        None => subject_heading(
+            &group.subject_titles[&s_idx],
+            parsed,
+            sources,
+            database,
             gapped,
             group.own_hsps(s_idx),
             thrown,
-        )),
-        None => match titled_record(parsed, s_idx) {
-            Some(record) => {
-                SubjectHeading::Record(RecordTitle::of(record.first_title(), parsed, s_idx))
-            }
-            None if database => SubjectHeading::Database(DatabaseHeading::Title(
-                title,
-                stored_source(sources, s_idx),
-            )),
-            None => SubjectHeading::Record(RecordTitle::of(title, parsed, s_idx)),
-        },
+            s_idx,
+        ),
+    }
+}
+
+/// `group_heading` of a subject with `hsps` HSPs of its own and the title `title` (a database
+/// sequence's stored one, a `-subject` record's) that no found query's record names: BLASTX's
+/// headings, and the others' of the subjects that `titled_record` leaves.
+#[allow(clippy::too_many_arguments)]
+fn subject_heading<'g>(
+    title: &'g [u8],
+    parsed: ParsedSubjects<'g>,
+    sources: &'g [super::defline::SourceTaxname],
+    database: bool,
+    gapped: bool,
+    hsps: usize,
+    thrown: bool,
+    s_idx: u32,
+) -> SubjectHeading<'g> {
+    match parsed_subject(parsed, s_idx) {
+        Some(subject) => {
+            SubjectHeading::Database(DatabaseHeading::loaded(subject, gapped, hsps, thrown))
+        }
+        None if database => {
+            SubjectHeading::Database(DatabaseHeading::Title(title, stored_source(sources, s_idx)))
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
+        None => SubjectHeading::Record(RecordTitle::of(title, parsed, s_idx)),
+    }
+}
+
+/// What the alignment headings of a program's outfmt 0 read of its subjects, all by subject index:
+/// for a caller that shows their titles without that report (`subject_scores::SubjectScores`).
+pub(crate) struct HeadingReads<'a> {
+    /// The subjects with parsed Seq-ids.
+    pub(crate) parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    /// The found queries' records in the places of their subjects.
+    pub(crate) found: FoundRecords<'a>,
+    /// The stored titles of database sequences, or the `-subject` records' titles.
+    pub(crate) titles: &'a [Arc<[u8]>],
+    /// The sources of database sequences (`stored_source`).
+    pub(crate) sources: &'a [super::defline::SourceTaxname],
+    /// What the loads of the run's reports do at each subject; `None` where all are loaded.
+    pub(crate) loads: Option<&'a crate::report::db_subject::HitLoads>,
+    /// The OIDs of database sequences; `None` for `-subject`.
+    pub(crate) oids: Option<&'a [u32]>,
+    pub(crate) gapped: bool,
+    /// Whether the subjects are proteins (BLASTP's, BLASTX's).
+    pub(crate) protein: bool,
+    /// Whether the report is BLASTX's, which reads no found query's title (`subject_heading`).
+    pub(crate) blastx: bool,
+}
+
+impl HeadingReads<'_> {
+    /// The title of the heading of subject `s_idx` of `group`, query `q_idx`'s group with the
+    /// titles `titles` (`SubjectHeading::title`), whether or not a report shows the subject.
+    pub(crate) fn title(
+        &self,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Vec<u8> {
+        let parsed = self.found.parsed_at(self.parsed, || q_idx, s_idx);
+        let thrown = self
+            .loads
+            .is_some_and(|loads| loads.thrown(s_idx as usize).is_some());
+        let database = self.oids.is_some();
+        let heading = if self.blastx {
+            subject_heading(
+                &group.subject_titles[&s_idx],
+                &parsed,
+                self.sources,
+                database,
+                self.gapped,
+                group.own_hsps(s_idx),
+                thrown,
+                s_idx,
+            )
+        } else {
+            group_heading(
+                group,
+                &parsed,
+                self.sources,
+                database,
+                self.gapped,
+                thrown,
+                s_idx,
+            )
+        };
+        heading.title(self.protein, &parsed, self.oids, s_idx)
     }
 }
 
@@ -8371,30 +8487,31 @@ impl BlastxSections<'_> {
             writeln!(writer)
         };
         let heading_of = |s_idx: u32| {
-            let parsed = match self.database {
-                Some((_, _, parsed, _)) => parsed_subject(parsed, s_idx),
-                None => parsed_subject(self.records_parsed, s_idx),
-            };
-            match (parsed, self.database) {
-                (Some(subject), _) => SubjectHeading::Database(DatabaseHeading::loaded(
-                    subject,
-                    self.options.gapped,
-                    group.own_hsps(s_idx),
-                    super::x_pairwise_par::QuerySections::thrown(self, s_idx).is_some(),
-                )),
-                (None, Some((_, titles, _, sources))) => SubjectHeading::Database(
-                    DatabaseHeading::Title(&titles[s_idx as usize], stored_source(sources, s_idx)),
+            let (title, parsed, sources): (&[u8], _, _) = match self.database {
+                Some((_, titles, parsed, sources)) => (
+                    titles.get(s_idx as usize).map_or(&[], |title| title),
+                    parsed,
+                    sources,
                 ),
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
-                (None, None) => SubjectHeading::Record(RecordTitle::of(
+                None => (
                     self.record_titles
                         .get(s_idx as usize)
                         .copied()
                         .unwrap_or_default(),
                     self.records_parsed,
-                    s_idx,
-                )),
-            }
+                    &[],
+                ),
+            };
+            subject_heading(
+                title,
+                parsed,
+                sources,
+                self.database.is_some(),
+                self.options.gapped,
+                group.own_hsps(s_idx),
+                super::x_pairwise_par::QuerySections::thrown(self, s_idx).is_some(),
+                s_idx,
+            )
         };
         write_subject_part(
             writer,

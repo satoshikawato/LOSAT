@@ -693,6 +693,18 @@ pub(super) fn render(
                     .map(|(q_idx, query)| ranges.queries.length(q_idx, query.seq().len()))
                     .collect();
                 let lengths = crate::blastinput::query_batch::shown_lengths(shown_scopes, &records);
+                let titles: Vec<Arc<[u8]>> = subject_records
+                    .iter()
+                    .map(|record| Arc::from(record.title()))
+                    .collect();
+                let (loads, oids) = match shown {
+                    ShownSubjects::Fasta { .. } => (None, None),
+                    ShownSubjects::Database { reported, .. } => {
+                        let oids: Vec<u32> =
+                            shown.report_oids().into_iter().map(|oid| oid.get()).collect();
+                        (Some(&reported.loads), Some(oids))
+                    }
+                };
                 observer.subject_scores(crate::report::subject_scores::SubjectScores::of_hits(
                     pairwise_hits,
                     &crate::report::subject_scores::TableReport {
@@ -701,7 +713,17 @@ pub(super) fn render(
                         reads: crate::report::subject_scores::RowReads::StdSegs {
                             remaps: matches!(shown, ShownSubjects::Fasta { .. }),
                         },
-                        parsed: shown.parsed_subjects(),
+                        headings: crate::report::pairwise::HeadingReads {
+                            parsed: shown.parsed_subjects(),
+                            found: Default::default(),
+                            titles: &titles,
+                            sources: shown.subject_sources(),
+                            loads,
+                            oids: oids.as_deref(),
+                            gapped: scoring.gapped,
+                            protein: false,
+                            blastx: false,
+                        },
                     },
                     |q_idx| lengths[q_idx],
                 ));

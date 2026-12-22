@@ -5255,6 +5255,7 @@ impl BlastnReportInputs<'_> {
 #[inline(never)]
 fn blastn_subject_scores(
     report: &BlastnReportInputs<'_>,
+    hit_lists: &[Option<BlastnHitList>],
     hits: &[crate::report::PairwiseHit],
 ) -> Vec<crate::report::subject_scores::SubjectScores> {
     use crate::report::subject_scores::{RowReads, SubjectScores, TableReport};
@@ -5267,6 +5268,9 @@ fn blastn_subject_scores(
         .map(|(q_idx, query)| placements.length(q_idx, query.seq().len()))
         .collect();
     let lengths = crate::blastinput::query_batch::shown_lengths(report.query_scopes, &records);
+    let titles: Vec<Arc<[u8]>> = report.subjects.records().iter().map(record_title).collect();
+    let found = report_write::found_records(report, hit_lists);
+    let oids = subject_oids(report);
     SubjectScores::of_hits(
         hits,
         &TableReport {
@@ -5277,10 +5281,27 @@ fn blastn_subject_scores(
             } else {
                 RowReads::DenseSegs
             },
-            parsed: report.database_parsed,
+            headings: crate::report::pairwise::HeadingReads {
+                parsed: report.database_parsed,
+                found: crate::report::pairwise::FoundRecords::new(&found),
+                titles: &titles,
+                sources: report.database_sources,
+                loads: Some(report.database_loads),
+                oids: oids.as_deref(),
+                gapped: !report.ungapped,
+                protein: false,
+                blastx: false,
+            },
         },
         |q_idx| lengths[q_idx],
     )
+}
+
+/// The OIDs of a database's reported sequences, by rank; `None` for `-subject`.
+fn subject_oids(report: &BlastnReportInputs<'_>) -> Option<Arc<[u32]>> {
+    let (ordinals, reader) = report.database_ordinals.zip(report.database_reader)?;
+    let oids = reader.oid_map();
+    Some(ordinals.iter().map(|&o| oids.oid(o).get()).collect())
 }
 
 /// The per-query and run-level data of the pairwise report.
@@ -5355,14 +5376,7 @@ fn blastn_pairwise_report(
         epilog: report.epilog,
         parsed_subjects: report.database_parsed.to_vec(),
         subject_sources: report.database_sources.to_vec(),
-        subject_oids: report.database_ordinals.zip(report.database_reader).map(
-            |(ordinals, reader)| {
-                ordinals
-                    .iter()
-                    .map(|&o| reader.oid_map().oid(o).get())
-                    .collect::<Arc<[u32]>>()
-            },
-        ),
+        subject_oids: subject_oids(report),
         ancillary: None,
     };
     Ok((queries, pairwise_report))
@@ -5969,7 +5983,7 @@ fn post_process_hits_and_write(
         }
         if let Some(observer) = outputs.observer.as_deref_mut() {
             if observer.wants_subject_scores() {
-                observer.subject_scores(blastn_subject_scores(report, hits));
+                observer.subject_scores(blastn_subject_scores(report, &hit_lists, hits));
             }
         }
     }

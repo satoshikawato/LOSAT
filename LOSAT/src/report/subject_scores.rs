@@ -2,7 +2,9 @@
 //! Score, Query Cover, E value, Per. Ident), for a caller that shows a table of its own (LOSAT
 //! Web's, `api::local_blast::FormatObserver::subject_scores`): the values of outfmt 0's
 //! `-sorthits` table, made by the functions that write it (`pairwise::write_description_table`),
-//! of every subject of the hit list, whatever `-num_descriptions` and `-outfmt` are.
+//! of every subject of the hit list, whatever `-num_descriptions` and `-outfmt` are. With them the
+//! title of the subject's alignment heading, made by the functions that write the heading
+//! (`pairwise::HeadingReads`), whatever `-num_alignments` is.
 
 use super::hit_sort::ReportSort;
 use super::pairwise::{self, PairwiseHit, SortColumnValues, SortColumns};
@@ -15,6 +17,10 @@ pub struct SubjectScores {
     pub q_idx: u32,
     /// The subject, as `Hit::s_idx` of the final hit list counts.
     pub s_idx: u32,
+    /// The title of the subject's alignment heading in outfmt 0: its definition lines without the
+    /// `>`, unwrapped, a newline between two of them. Never empty: where NCBI writes no heading,
+    /// or an empty one, the id of its line `Sequence with id <id> no longer exists in database`.
+    pub title: Vec<u8>,
     /// The row's values; `None` where the table's read of the subject's HSPs throws, so that
     /// NCBI has no row for it (`RowReads`).
     pub row: Option<TableRow>,
@@ -88,9 +94,9 @@ pub(crate) struct TableReport<'a> {
     /// Whether the report is TBLASTX's (`SortColumns::tblastx`).
     pub(crate) tblastx: bool,
     pub(crate) reads: RowReads,
-    /// The subjects with parsed Seq-ids by subject index: which subjects one row shows
-    /// (`db_subject::rank_joins_in_hit`).
-    pub(crate) parsed: &'a [Option<std::sync::Arc<super::db_subject::ParsedSubject>>],
+    /// What the alignment headings read of the subjects; its parsed Seq-ids also say which
+    /// subjects one row shows (`db_subject::rank_joins_in_hit`).
+    pub(crate) headings: pairwise::HeadingReads<'a>,
 }
 
 impl SubjectScores {
@@ -98,45 +104,59 @@ impl SubjectScores {
     /// as the reports print them), in the order of the subjects' first HSPs. `query_length`: the
     /// length of a query's Bioseq by its index, that of the report's `Length=` line. A subject
     /// whose HSPs the report shows in the row of another (copies of one record) has that row's
-    /// values.
+    /// values and title.
     pub(crate) fn of_hits(
         hits: &[PairwiseHit],
         report: &TableReport<'_>,
         query_length: impl Fn(usize) -> usize,
     ) -> Vec<SubjectScores> {
         let joins = |previous: u32, s_idx: u32| {
-            super::db_subject::rank_joins_in_hit(report.parsed, previous as usize, s_idx as usize)
+            super::db_subject::rank_joins_in_hit(
+                report.headings.parsed,
+                previous as usize,
+                s_idx as usize,
+            )
         };
         let mut scores = Vec::new();
         for query in hits.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx) {
             let q_idx = query[0].hit.q_idx;
             let indexed: Vec<_> = query.iter().enumerate().collect();
-            let Some(group) =
-                QueryGroup::sorted(&indexed, &[], joins, report.sort, (report.tblastx, &[]))
-            else {
+            let Some(group) = QueryGroup::sorted(
+                &indexed,
+                report.headings.titles,
+                joins,
+                report.sort,
+                (report.tblastx, &[]),
+            ) else {
                 continue;
             };
             let columns = SortColumns {
                 query_length: query_length(q_idx as usize),
                 tblastx: report.tblastx,
             };
-            let rows: std::collections::HashMap<u32, Option<TableRow>> = group
+            let rows: std::collections::HashMap<u32, (Vec<u8>, Option<TableRow>)> = group
                 .subject_hits
                 .iter()
                 .map(|(&shown, hsps)| {
                     let throws =
                         pairwise::table_reads_throw(report.reads, shown, &group.subject_hits);
-                    (shown, (!throws).then(|| table_row(hsps, columns)))
+                    let title = report.headings.title(&group, q_idx as usize, shown);
+                    (
+                        shown,
+                        (title, (!throws).then(|| table_row(hsps, columns))),
+                    )
                 })
                 .collect();
             let s_idxs = || query.iter().map(|hit| hit.hit.s_idx);
             let mut listed = std::collections::HashSet::new();
             for (s_idx, shown) in s_idxs().zip(shown_subjects(s_idxs(), joins)) {
                 if listed.insert(s_idx) {
+                    let (title, row) = &rows[&shown];
                     scores.push(SubjectScores {
                         q_idx,
                         s_idx,
-                        row: rows[&shown],
+                        title: title.clone(),
+                        row: *row,
                     });
                 }
             }

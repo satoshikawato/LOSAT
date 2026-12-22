@@ -2677,15 +2677,32 @@ fn write_tblastx_outputs(
         hits_sink(std::sync::Arc::clone(pairwise));
         if let Some(observer) = outputs.observer.as_deref_mut() {
             if observer.wants_subject_scores() {
+                let titles: Vec<Arc<[u8]>> = run
+                    .subjects
+                    .iter()
+                    .map(|subject| Arc::from(subject.title.as_slice()))
+                    .collect();
+                let reported = run.database.as_ref().map(|database| database.reported);
+                let oids: Option<Vec<u32>> = run.database.as_ref().map(|database| {
+                    let ordinals = database.reported.ordinals.iter();
+                    ordinals.map(|&o| database.oids.oid(o).get()).collect()
+                });
                 observer.subject_scores(crate::report::subject_scores::SubjectScores::of_hits(
                     pairwise,
                     &crate::report::subject_scores::TableReport {
                         sort: args.formatting.report_sort(),
                         tblastx: true,
                         reads: crate::report::subject_scores::RowReads::All,
-                        parsed: match &run.database {
-                            Some(database) => &database.reported.parsed,
-                            None => &records_parsed,
+                        headings: crate::report::pairwise::HeadingReads {
+                            parsed: reported.map_or(&records_parsed, |reported| &reported.parsed),
+                            found: Default::default(),
+                            titles: &titles,
+                            sources: reported.map_or(&[], |reported| &reported.sources),
+                            loads: reported.map(|reported| &reported.loads),
+                            oids: oids.as_deref(),
+                            gapped: false,
+                            protein: false,
+                            blastx: false,
                         },
                     },
                     |q_idx| run.query_bioseq_length(q_idx, run.queries[q_idx].seq().len()),

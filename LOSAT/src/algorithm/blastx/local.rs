@@ -1328,6 +1328,17 @@ fn write_run(
             // The values of the batch's subjects, by the batch's queries and ranks; numbered as
             // the run's hit list below.
             let scores = run_scores.is_some().then(|| {
+                let shown = batch_shown(database.as_ref(), reported.as_ref(), shown);
+                let reported = reported.as_ref();
+                let titles: std::borrow::Cow<'_, [std::sync::Arc<[u8]>]> = match reported {
+                    Some(reported) => reported.stored_titles().into(),
+                    None => subjects
+                        .iter()
+                        .map(|record| std::sync::Arc::from(record.title.as_slice()))
+                        .collect(),
+                };
+                let oids: Option<Vec<u32>> =
+                    reported.map(|reported| reported.oids().iter().map(|oid| oid.get()).collect());
                 SubjectScores::of_hits(
                     hits.as_deref().unwrap_or_default(),
                     &TableReport {
@@ -1336,8 +1347,17 @@ fn write_run(
                         reads: RowReads::StdSegs {
                             remaps: database.is_none(),
                         },
-                        parsed: batch_shown(database.as_ref(), reported.as_ref(), shown)
-                            .parsed_subjects(),
+                        headings: crate::report::pairwise::HeadingReads {
+                            parsed: shown.parsed_subjects(),
+                            found: Default::default(),
+                            titles: &titles,
+                            sources: reported.map_or(&[], ReportedSubjects::sources),
+                            loads: reported.map(ReportedSubjects::loads),
+                            oids: oids.as_deref(),
+                            gapped: search_options.gapped,
+                            protein: true,
+                            blastx: true,
+                        },
                     },
                     |q_idx| queries[q_idx].bioseq_length(),
                 )

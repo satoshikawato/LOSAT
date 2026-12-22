@@ -42,7 +42,17 @@ fn of_hits(hits: &[PairwiseHit], tblastx: bool, reads: RowReads) -> Vec<SubjectS
         sort: ReportSort::default(),
         tblastx,
         reads,
-        parsed: &[],
+        headings: pairwise::HeadingReads {
+            parsed: &[],
+            found: Default::default(),
+            titles: &[],
+            sources: &[],
+            loads: None,
+            oids: None,
+            gapped: true,
+            protein: false,
+            blastx: false,
+        },
     };
     SubjectScores::of_hits(hits, &report, |_| 200)
 }

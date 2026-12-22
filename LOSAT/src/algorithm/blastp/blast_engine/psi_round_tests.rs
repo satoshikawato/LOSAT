@@ -367,6 +367,62 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
     assert_eq!(&*letters, &ncbistdaa_letters(b"ACD")[..]);
 }
 
+// Line RG-XT item X7-2d (probe cells `mdb3_6`, `msb3_6`, `gdb3_6` of h/lead99/x7-2d): the next or
+// saved PSSM reads a subject that NCBI's scope finds as a query (`FoundReads::Letters`) from that
+// query's Bioseq, its record's letters in upper case, not the subject's own; a subject that the
+// scope does not find keeps its own letters; the keys alone (`FoundReads::Keys`) read nothing of
+// the find; a find whose letters LOSAT does not hold as NCBI's Bioseq (`FoundReads::Refused`) is
+// refused.
+#[test]
+fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
+    let reads = super::super::database::PssmReads::default();
+    let query = FastaRecord::new("q1", b"q found", b"acdefg");
+    let mut seen = crate::report::query_bioseq::FoundShown::default();
+    seen.note_generated(
+        (0, 0),
+        Some(crate::report::query_bioseq::QueryRecordRef::of(&query)),
+        true,
+    );
+    let found = seen.numbered_from(0);
+    let keys = |found| SubjectKeys {
+        listed_ordinals: None,
+        parsed: &[],
+        reads: &reads,
+        held: None,
+        found,
+    };
+    let records = [
+        FastaRecord::new("s1", b"subject one", b"KLMNPQ"),
+        FastaRecord::new("s2", b"subject two", b"RSTV"),
+    ];
+    let subjects = ShownSubjects::Records(&records);
+    let read = |found, s_idx| {
+        keys(found)
+            .letters(subjects, 0, s_idx)
+            .map(|letters| letters.map(Cow::into_owned))
+    };
+    assert_eq!(
+        read(FoundReads::Letters(found), 0).unwrap(),
+        Some(ncbistdaa_letters(b"ACDEFG"))
+    );
+    assert_eq!(
+        read(FoundReads::Letters(found), 1).unwrap(),
+        Some(ncbistdaa_letters(b"RSTV"))
+    );
+    assert_eq!(
+        read(FoundReads::Keys, 0).unwrap(),
+        Some(ncbistdaa_letters(b"KLMNPQ"))
+    );
+    assert!(read(FoundReads::Refused(found), 0)
+        .unwrap_err()
+        .to_string()
+        .contains("is not supported by LOSAT's PSIBLAST"));
+    assert_eq!(
+        read(FoundReads::Refused(found), 1).unwrap(),
+        Some(ncbistdaa_letters(b"RSTV"))
+    );
+}
+
 // PS15b-5 (rows `k6.AB.q12.it0.*`, `k5.*.q12.it0.*.pd.*`): deltablast's batch [q1, q2] with rounds.
 // q1's round-1 report is held to q2's round 1, which makes it in the batch's scope (NCBI writes
 // q1's subject A there, whose id the batch's one prefetch also registered for q2's subject B on

@@ -188,6 +188,7 @@ pub(super) fn print_object(
         locations: true,
         rows: RowIds::TaxSubjects,
         cut: inputs.hitlist,
+        headers: None,
     };
     let queries = object_queries(
         inputs,

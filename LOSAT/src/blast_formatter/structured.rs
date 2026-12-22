@@ -914,6 +914,7 @@ impl Document {
                     locations: true,
                     rows: RowIds::QuerySubject,
                     cut: inputs.hitlist,
+                    headers: None,
                 }),
             )?
         } else {

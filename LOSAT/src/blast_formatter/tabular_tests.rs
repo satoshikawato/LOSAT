@@ -654,6 +654,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             locations: true,
             rows: RowIds::QuerySubject,
             cut: u32::MAX,
+            headers: None,
         }
     }
     for value in [&mm2, &mm3] {

@@ -1972,6 +1972,36 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         )
     }
 
+    /// What an outfmt 7 header of a run of query locations takes for its subject id `id` (own
+    /// keys `own`) of the answer `answer` of the object's scope at its turn
+    /// (`subject_header_texts`): as the queries' lookup and then the `-subject` Bioseqs' read
+    /// it (`queries_holding_keys`, `subjects_holding`), the first added of an untitled tie where
+    /// it is a query location's Bioseq or a query location's Bioseq holds `id`, the answer
+    /// otherwise (the tie's note refuses it, [`SubjectMiss::UntitledTie`]).
+    fn located_header_finds(
+        &self,
+        answer: ScopeAnswer,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+    ) -> std::result::Result<Option<Finds>, SubjectMiss> {
+        match answer {
+            Err(miss @ SubjectMiss::UntitledTie { first, .. })
+                if self
+                    .query_of
+                    .contains_key(&ScopeSequence::Bioseq(self.subjects[first].place()))
+                    || self.with_blockers(|blockers| {
+                        matches!(
+                            self.query_bioseqs_holding(own, id, blockers),
+                            Some(Finds::One(_))
+                        )
+                    }) =>
+            {
+                miss.taken()
+            }
+            answer => answer,
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3136-3157
     /// `subjects_holding` of a row's subject id (`Subjects::source_of`): NCBI's first added Bioseq
     /// of a Seq-id that `-subject` Bioseqs hold that are not equal, the later ones without a title
@@ -4477,6 +4507,10 @@ pub(super) fn print_object(
     // write the query's rows without its sequence (the rows of tests/blast_formatter from
     // of10_loc_lcl_c on, and of6_loc_lcl_c).
     let subject_bioseqs = request.subject.bioseqs();
+    // outfmt 7's `# Subject:` line of each query where the formatter has no database name
+    // (`subject_header_texts`).
+    let subject_headers =
+        commented && inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some();
     let aligns = PrefetchAligns {
         sets,
         alignments,
@@ -4487,6 +4521,7 @@ pub(super) fn print_object(
             subject: spec.reads_subject_bioseq(),
         },
         cut: inputs.hitlist,
+        headers: subject_headers.then(|| inputs.subject_index.get()),
     };
     let queries = object_queries(
         inputs,
@@ -4767,18 +4802,15 @@ pub(super) fn print_object(
         None => None,
     };
 
-    // outfmt 7's `# Subject:` line of each query where the formatter has no database name.
-    let subject_headers =
-        if commented && inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some() {
-            Some(subject_header_texts(
-                inputs,
-                &scope,
-                &subject_bioseqs,
-                plans.len(),
-            )?)
-        } else {
-            None
-        };
+    let subject_headers = match subject_headers {
+        true => Some(subject_header_texts(
+            inputs,
+            &scope,
+            &subject_bioseqs,
+            plans.len(),
+        )?),
+        false => None,
+    };
 
     print_prolog(sink)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
@@ -5045,8 +5077,11 @@ const UNRESOLVED_FRAME: &str =
 /// of its query locations ([`object_queries`], `SubjectScope::replay`): its result sets `sets`
 /// of `alignments`, whether the prefetch runs (`runs`, [`prefetches`]), whether each result
 /// set's query location is looked up (`locations`; not at `-outfmt 17`), the Seq-ids of each
-/// Seq-align that the rows look up (`rows`) and the number of subjects whose Seq-aligns they
-/// reach (`cut`, `PruneSeqalign`'s; `u32::MAX`: every one).
+/// Seq-align that the rows look up (`rows`), the number of subjects whose Seq-aligns they
+/// reach (`cut`, `PruneSeqalign`'s; `u32::MAX`: every one) and, where outfmt 7's header of each
+/// result set names a `-subject` Bioseq (`BL2SEQ_LEGACY`, no database: `subject_header_texts`),
+/// the run's index of its first subject (`headers`, `ObjectInputs::subject_index`; `None`
+/// elsewhere).
 #[derive(Clone, Copy)]
 pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) sets: &'p [std::ops::Range<usize>],
@@ -5055,6 +5090,7 @@ pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) locations: bool,
     pub(super) rows: RowIds,
     pub(super) cut: u32,
+    pub(super) headers: Option<u32>,
 }
 
 /// The queries `queries` of an object whose `-subject` Bioseqs are `subjects` as every output
@@ -5298,8 +5334,9 @@ type ScopeAnswer = std::result::Result<Option<Finds>, SubjectMiss>;
 /// (`request_ranks`, known in the run's first object alone), made by the first walk that needs
 /// them. The one lookup is [`Self::find`], NCBI's order of the object's lookups
 /// [`Self::replay`], and the rows read the state with [`Self::lookup`]
-/// (`ScopeBioseqs::subject_scope`). Line RG-F3 item WKF-L3, review 6 H-1, M-s and L-r: one rule
-/// for every lookup of the object, in NCBI's order.
+/// (`ScopeBioseqs::subject_scope`); outfmt 7's header of each result set reads the answer of
+/// its subject's lookup at its turn (`headers`, [`Self::header`]). Line RG-F3 item WKF-L3,
+/// review 6 H-1, M-s and L-r: one rule for every lookup of the object, in NCBI's order.
 pub(super) struct SubjectScope {
     index: ScopeIndex,
     before: ScopeIndex,
@@ -5308,6 +5345,7 @@ pub(super) struct SubjectScope {
     handles: Option<UnpackedAccessions>,
     ranks: std::sync::OnceLock<HandleRanks>,
     first: bool,
+    headers: Vec<ScopeAnswer>,
 }
 
 /// The Seq-ids of each Seq-align that a format's rows look up, in order ([`PrefetchAligns`]).
@@ -5385,7 +5423,13 @@ impl SubjectScope {
             handles,
             ranks: std::sync::OnceLock::new(),
             first,
+            headers: Vec::new(),
         }
+    }
+
+    /// The answer of the lookup of the `n`-th outfmt 7 header's subject ([`Self::replay`]).
+    fn header(&self, n: usize) -> Option<&ScopeAnswer> {
+        self.headers.get(n)
     }
 
     /// The unpacked accessions of the handles made so far.
@@ -5536,8 +5580,11 @@ impl SubjectScope {
     ///    subjects (`PruneSeqalign`) the Seq-ids of the rows that the format looks up
     ///    (`plan.rows`; the organism report's [`RowIds::TaxSubjects`] and the pairwise reports'
     ///    two passes [`RowIds::Pairwise`] read the set their own way), up to a Seq-align whose
-    ///    read throws. Without the location lookups, each
-    ///    location's answer is the state's after them ([`Self::lookup`]).
+    ///    read throws. Where outfmt 7's header names a `-subject` Bioseq (`plan.headers`), the
+    ///    lookup of its subject's best id comes after the location's and before the rows
+    ///    (`x_CreateSubjectBioseq`, at the run's index, [`next_header_subject`]; design check
+    ///    C4: cell `Ql_L7`), whose answer the header reads ([`Self::header`]). Without the
+    ///    location lookups, each location's answer is the state's after them ([`Self::lookup`]).
     fn replay(
         &mut self,
         subjects: &[Bioseq<'_>],
@@ -5566,9 +5613,21 @@ impl SubjectScope {
         }
         let mut answers = Vec::with_capacity(locations.len());
         let mut stopped = false;
+        let mut header = plan.headers;
         for (at, location) in locations.iter().enumerate() {
             if plan.locations {
                 answers.push(self.find(subjects, location));
+            }
+            if let Some(index) = header.as_mut().filter(|_| at < plan.sets.len()) {
+                // The header's lookups stop where its text stops (`subject_header_texts`).
+                match next_header_subject(index, subjects.len()).and_then(|s| subjects[s].best_id())
+                {
+                    Some(id) => {
+                        let answer = self.find(subjects, id);
+                        self.headers.push(answer);
+                    }
+                    None => header = None,
+                }
             }
             let Some(set) = plan.sets.get(at).filter(|_| !stopped) else {
                 continue;
@@ -5824,9 +5883,14 @@ pub(super) fn database_letters(
 /// scan mode): the text of `AcknowledgeBlastSubject` (`acknowledged_title`) of the Bioseq that
 /// the scope finds for the id of the subject at the run's index (`FindBestChoice` of its ids by
 /// `BestRank`; the query Bioseqs before the subjects), the index then moving on and starting
-/// again at 0 past the object's last subject. The texts stop before the query whose index is
-/// past the object's subjects (an index kept from an object of more subjects), where NCBI's
-/// `GetId` throws (the run's engine error).
+/// again at 0 past the object's last subject ([`next_header_subject`]). The texts stop before
+/// the query whose index is past the object's subjects (an index kept from an object of more
+/// subjects), where NCBI's `GetId` throws (the run's engine error). In a run of query locations
+/// the Bioseq is the answer of the lookup that the object's scope made at the header's turn
+/// (`SubjectScope::header`, after the result set's location and before its rows: design check
+/// C4 of line RG-F3 item WKF-L3, cell `Ql_L7`, NCBI BLAST+ 2.17.0 rc 0, twice), read as the
+/// queries' and then the `-subject` Bioseqs' lookups read it
+/// ([`ScopeBioseqs::located_header_finds`]).
 fn subject_header_texts(
     inputs: &ObjectInputs<'_>,
     scope: &ScopeBioseqs<'_, '_>,
@@ -5838,19 +5902,39 @@ fn subject_header_texts(
     }
     let mut texts = Vec::with_capacity(count);
     let mut index = inputs.subject_index.get();
-    for _ in 0..count {
-        let Some(&subject) = subjects.get(index as usize) else {
+    for n in 0..count {
+        let Some(at) = next_header_subject(&mut index, subjects.len()) else {
             break;
         };
-        index += 1;
-        if index as usize >= subjects.len() {
-            index = 0;
-        }
-        let Some(id) = subject.best_id() else {
+        let Some(id) = subjects[at].best_id() else {
             return Err(refused("a subject Bioseq without an id that names it"));
         };
         let own = OwnKeys::of(id);
         let refuse = |miss: SubjectMiss| refused(&miss.words());
+        if let Some(located) = &scope.subject_scope {
+            let answer = located
+                .header(n)
+                .expect("the replay looks up the subject of each header")
+                .clone();
+            let shown = match scope
+                .located_header_finds(answer, &own, id)
+                .map_err(refuse)?
+            {
+                Some(Finds::One(at)) => subjects[at],
+                None => {
+                    return Err(refused(
+                        "a subject id that names no -subject Bioseq of the request",
+                    ))
+                }
+                Some(Finds::Several) => {
+                    return Err(refused(&format!(
+                        "a subject id that names several query Bioseqs, {PICKED_BY_ADDRESS}"
+                    )))
+                }
+            };
+            texts.push(acknowledged_title(shown, inputs.believe));
+            continue;
+        }
         let shown = match scope.queries_holding_own(&own, id).map_err(refuse)? {
             Some(Finds::One(at)) => scope.queries[at].bioseq().expect("a query Bioseq"),
             None => match scope.subjects_holding(&own, id).map_err(refuse)? {
@@ -5876,6 +5960,23 @@ fn subject_header_texts(
     }
     inputs.subject_index.set(index);
     Ok(texts)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1024-1047
+/// The position among the object's `subjects` `-subject` Bioseqs of the subject at the run's
+/// index `index` that `x_CreateSubjectBioseq` looks up for an outfmt 7 header, the index then
+/// moving on and starting again at 0 past the last; `None` where the index is past them (an
+/// index kept from an object of more subjects: `GetId` throws).
+fn next_header_subject(index: &mut u32, subjects: usize) -> Option<usize> {
+    let at = *index as usize;
+    if at >= subjects {
+        return None;
+    }
+    *index += 1;
+    if *index as usize >= subjects {
+        *index = 0;
+    }
+    Some(at)
 }
 
 /// The lookup of a row's subject whose length throws in its subject block (`GetBioseqLength`):
@@ -6646,9 +6747,8 @@ pub(super) fn prefetch_object<'db, 'r>(
     // `Pa3_m2`; [`PREFETCH_ELSEWHERE`]). An id whose holder the other handles decide is refused
     // at its turn below, not here.
     if inputs.database.is_none()
-        && (firsts.iter()).any(|&id| {
-            !asks_no_server(id) && matches!(scope.holds_none(id, formats), Ok(true))
-        })
+        && (firsts.iter())
+            .any(|&id| !asks_no_server(id) && matches!(scope.holds_none(id, formats), Ok(true)))
     {
         return Err(refused_in(formats, PREFETCH_ELSEWHERE));
     }

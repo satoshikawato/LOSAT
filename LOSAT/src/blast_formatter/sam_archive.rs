@@ -114,6 +114,7 @@ pub(super) fn print_object(
             subject_reference: SamSpec::parse(&inputs.choice.spec).subject_as_reference,
         },
         cut: u32::MAX,
+        headers: None,
     };
     let queries = object_queries(
         inputs,

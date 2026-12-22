@@ -958,6 +958,7 @@ pub(super) fn print_object(
                 alignments: formatting.counts.num_alignments,
             },
             cut: inputs.hitlist,
+            headers: None,
         }),
     )?;
     if sets.len() > queries.len() {

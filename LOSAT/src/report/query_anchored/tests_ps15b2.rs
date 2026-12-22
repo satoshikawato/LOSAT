@@ -423,7 +423,7 @@ fn a_failed_merge_of_a_subject_found_of_the_other_molecule_is_refused_before_the
     // A BLASTX section whose second subject is found a nucleotide query: its words, where the
     // section aligns that subject; one that it does not align (or a subject without a Bioseq,
     // which the sections leave out) is not in the merge (review D7 NIT-B).
-    let mut blastx = Hsps::of_translated_query();
+    let mut blastx = Hsps::of_translated_query(30);
     blastx.set_subject_proteins(&[true, false]);
     assert!(blastx.found_other_subject().is_none());
     push_btop(&mut blastx, 0, 1, 1, "10");
@@ -465,7 +465,7 @@ fn widths_follow_the_found_query_molecule() {
     });
     assert_eq!(merged_widths(same, None), [1, 3]);
     // BLASTX's archive whose query location names a protein database sequence: proteins only.
-    let mut blastx = Hsps::of_translated_query();
+    let mut blastx = Hsps::of_translated_query(30);
     blastx.set_found(FoundMolecules {
         query: Some(true),
         subjects: None,
@@ -480,7 +480,7 @@ fn a_row_of_another_query_keeps_the_program_molecule() {
     // row of another query (`SeqKey::Row`) reads the program's query molecule, as
     // `OfQuery::is_protein` does, and a PSSM query of the molecule `other`
     // (`Hsps::set_query_not_protein`, `other_queries`) replaces the found one on the query row.
-    let mut hsps = Hsps::of_translated_query();
+    let mut hsps = Hsps::of_translated_query(30);
     for query in [SeqKey::Query, SeqKey::Row(1)] {
         hsps.push_dense_seg(
             query,

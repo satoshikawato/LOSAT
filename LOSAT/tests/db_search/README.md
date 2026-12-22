@@ -3675,6 +3675,19 @@ it in that place (`lcl|AB000001`, 18 letters, for `gnl|BL_ORD_ID|1`; `lcl|Query_
 they end before the alignment's range; `MAIN2` stays `-db`'s. `gnl|BL_ORD_ID|0` is left out: makeblastdb stores the tag `0`
 as a string (`CObject_id::SetStrOrId`, Object_id.cpp:187-198), and NCBI 2.17.0 then writes that subject as `Unknown` and outfmt 0 stops with an `Object_id` choice error.
 
+Review 6c of the item (2026-12-22, B1 and S-B): a query batch's one `Error pre-fetching sequence data` where a file of the
+taxonomy database cannot be read (rows `btd.dl.*` of `../seqdb/expected/taxdb_unreadable.tsv`, which
+`tests/db_taxdb_unreadable.rs` runs with `taxdb.btd` of mode 000). `dts.faa`, `dta.faa` and `dtn.faa` hold `dm2.faa`'s letters
+under `gnl|TST|a1`, `gnl|TST|a2` and `gnl|TST|a3`; their sequence files are NCBI BLAST+ 2.17.0's `makeblastdb -dbtype prot
+-blastdb_version 4` with `-parse_seqids -taxid 9606` (`dts`: taxid 9606 on all three; `.phr .pin .pjs .pog .psd .psi .psq`),
+`-parse_seqids -taxid_map dta.map` (`dta`: 9606 on `gnl|TST|a2` only) and `-taxid 9606` (`dtn`: no parsed Seq-ids; `.phr .pin
+.pjs .psq`). Their RPS files (`.aux .freq .loo .obsr .rps .wcounts`) are `dm2`'s bytes, which the harness copies under their
+name, so they are not stored again. `qab.faa` against `pc` with `-show_domain_hits` and `-rpsdb dts`, `dta` or `dtn`
+(`btd.dl.sym`, `btd.dl.asym`, `btd.dl.nsym`) and against `-db dta` or `dtn` with `-rpsdb dm2` (`btd.dl.masym`,
+`btd.dl.mnsym`): NCBI writes the warning once for the batch, whichever query's hits hold the subject with a positive taxid (it
+catches the load's exception at the batch's one prefetch, blast_app_util.cpp:768-790); dev on 2026-12-22 wrote it once
+for each section (sym, nsym, mnsym: 2 lines) or not at all (masym).
+
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 
 Inputs of the rows `db.x7.s7.*` of `../db_search_manifest/<program>.x7.tsv` (NCBI BLAST+ 2.17.0, 2026-12-04; probes

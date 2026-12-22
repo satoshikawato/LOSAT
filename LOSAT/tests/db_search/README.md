@@ -3856,3 +3856,8 @@ The rows `db.sre.<bp|bx|bn|tn|tx|ps|dl>.db.*` (`<program>.sre.tsv`) search `sp_m
 (`emb|CAX00009.1| first title` then `gi|55|ref|NP_005555.1| second title`, ...), and `sp_mdl` is NCBI 2.17.0's
 `makeblastdb -parse_seqids -title sp_mdl` database of it; the rows `db.sre.bp.mdl.*` search it with `-db` and the query
 `qm.faa`: a true value names each entry by its accession's line, not its gi's (outfmt 6 `sseqid` and `sacc`, 0 and 11).
+`msa_gi.aln` (line DBID item seqrank-junk, 2026-12-23) is a three-row `-in_msa` alignment whose second row's id is
+`gi|111` and whose first row has an unrecognized modifier (`[foo=1]`); the row `db.sre.ps.msa.aj.0`
+(`../../db_search_manifest/psiblast.sre.tsv`) reads it with `SEQ_ID_AVOID_GI=junk`, a value NCBI cannot read: the read
+of the rank fails where the alignment's read ranks every row's ids, before any modifier (NCBI's exit status 255 with
+its post and exception report, no warning).

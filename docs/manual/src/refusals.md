@@ -56,7 +56,6 @@ One section covers the five core search programs (`blastn`, `blastp`, `blastx`, 
 | `-use_index true` | `blastn` | Runs (including partial-volume indexes, `-window_size` > 0, `-db_hard_mask`); damaged or mismatched index volumes refused `[crash]` / `[undef]` |
 | `-outfmt` in `psiblast` | `psiblast` | Formats `0`–`16`, `18`, `20` run (FASTA, `-in_pssm`, `-in_msa`, `-phi_pattern`); `17`, `19`, `21`, and `13`/`14` without `-out` give NCBI's errors; specific `1`–`4`, `11`, `13`–`16` edge cases refused |
 | `-mk_counts -infmt seqids` | `windowmasker` | Refused `[server]` |
-| `SEQ_ID_PREFER_ACCESSION_OVER_GI` or `SEQ_ID_AVOID_GI` with a value that is neither true nor false (`junk`, `99999999999`) | Every program | Refused when the program starts. NCBI BLAST+ fails only where it first ranks a gi (exit status 255, or 1 for a `-parse_deflines` query that has a gi) and completes the runs that rank none (`blastdbcmd -info`, `dustmasker`, `-dryrun`). |
 
 ## All five search programs
 
@@ -313,7 +312,7 @@ Missing `.aux`/`.loo`/`.rps` and empty `.aux` give NCBI's errors (exit `3`); ref
 | Input | What happens |
 | :--- | :--- |
 | Motif match depending on bytes read past a site's residues; or site / protein-query motif outside query or frame residues (except end) | Refused `[undef]` (nucleotide motif lines print positions only and run). |
-| `[datafiles]` in `rpsbproc.ini` or `-conffile`; `.ncbirc` syntax error; `OBJECTS_SEQ_DESCR_ALLOW_EMPTY`; `SEQ_ID_PREFER_ACCESSION_OVER_GI` or `SEQ_ID_AVOID_GI` with a true value on a query with a GI | Refused (for the `.ncbirc` syntax error, NCBI's report names a source file of its own build). |
+| `[datafiles]` in `rpsbproc.ini` or `-conffile`; `.ncbirc` syntax error; `OBJECTS_SEQ_DESCR_ALLOW_EMPTY`; `SEQ_ID_PREFER_ACCESSION_OVER_GI` or `SEQ_ID_AVOID_GI` with a true value, or one that is neither true nor false, on a query with a GI | Refused (for the `.ncbirc` syntax error, NCBI's report names a source file of its own build). |
 | Archive with unread parts | Refused `[pending]` ([Rare and pathological inputs](refusals-edge-cases.md)). |
 
 Rare inputs: [rpsbproc](refusals-edge-cases.md#rpsbproc).

@@ -517,7 +517,7 @@ impl Stream {
         ) else {
             return Ok(());
         };
-        if posts.text().is_empty() {
+        if posts.text_is_empty() {
             return Ok(());
         }
         // One format: more are never streamed (`Off::Outputs`).

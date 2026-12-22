@@ -363,18 +363,55 @@ impl Posts {
     /// What standard error shows of the posts.
     pub fn text(&self) -> Vec<u8> {
         let mut text = Vec::new();
+        let _ = self.each_text(&mut |piece| {
+            text.extend_from_slice(piece);
+            std::ops::ControlFlow::Continue(())
+        });
+        text
+    }
+
+    /// Whether standard error shows nothing of the posts (`text` is empty), asked without making
+    /// the text: the pieces of `text` are made one by one up to the first that is not empty
+    /// (`each_text`). A load's piece is made to answer (`SubjectRead::placed`, which takes the
+    /// texts that the run's loads left out); the loads after the first piece that is not empty are
+    /// not made here, so their texts stay for the place where the posts are written.
+    pub fn text_is_empty(&self) -> bool {
+        self.each_text(&mut |piece| match piece.is_empty() {
+            true => std::ops::ControlFlow::Continue(()),
+            false => std::ops::ControlFlow::Break(()),
+        })
+        .is_continue()
+    }
+
+    /// Hands `piece` the pieces of what standard error shows of the posts (`text`), in their
+    /// order, until it breaks: the lines, whole posts and `cerr` lines as they are, the text of
+    /// each post of a replaced byte and of each load (`SubjectRead::placed`) as it is made, the
+    /// first format's own posts in their place; a request mark, a later format's lines and a save
+    /// show nothing.
+    fn each_text(
+        &self,
+        piece: &mut impl FnMut(&[u8]) -> std::ops::ControlFlow<()>,
+    ) -> std::ops::ControlFlow<()> {
         for post in &self.0 {
             match post {
                 Post::Lines(bytes) | Post::Whole { text: bytes, .. } | Post::Cerr(bytes) => {
-                    text.extend_from_slice(bytes)
+                    piece(bytes)?
                 }
-                Post::Replaced(posts) => posts.extend_text(&mut text),
-                Post::FirstFormat(posts) => text.extend(posts.text()),
-                Post::Loads(reads) => text.extend(reads.iter().flat_map(|read| read.placed())),
+                Post::Replaced(posts) => {
+                    for text in posts.texts() {
+                        piece(&text)?;
+                    }
+                }
+                Post::FirstFormat(posts) => posts.each_text(piece)?,
+                Post::Loads(reads) => {
+                    for read in reads {
+                        piece(&read.placed())?;
+                    }
+                }
                 Post::Request(_) | Post::Later(_) | Post::Save(_) => {}
             }
         }
-        text
+        std::ops::ControlFlow::Continue(())
     }
 
     /// Writes the posts to `diagnostics`, the stream of the run's diagnostics: the lines as they

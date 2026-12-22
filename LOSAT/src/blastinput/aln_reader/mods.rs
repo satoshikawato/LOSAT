@@ -78,9 +78,6 @@ pub(crate) enum ModsStop {
     /// An exception of NCBI's toolkit that nothing in the reader catches, after the warnings that
     /// NCBI posted before it.
     Exception(Box<crate::ncbi_exception::NcbiException>, Vec<Vec<u8>>),
-    /// The first rank of a `gi` of a run whose rank is unreadable, where the protein feature is
-    /// made (`descr::Content::protein`), after the warnings that NCBI posted before it.
-    Rank(crate::seqid::rank::RankError, Vec<Vec<u8>>),
     /// NCBI's reader does something here that LOSAT does not reproduce.
     Undefined(&'static str),
 }
@@ -848,13 +845,13 @@ impl Adder<'_> {
     }
 
     /// `CFeatModApply::Apply`: the protein qualifiers (a warning on a nucleotide Bioseq). The
-    /// first one of a protein Bioseq makes its feature, which ranks its ids
-    /// (`descr::Content::protein`: a failed rank stops the read).
+    /// first one of a protein Bioseq makes its feature, located by the best of its ids
+    /// (`descr::Content::protein`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/feature_mod_apply.cpp:62-106
-    fn feat_apply(&mut self, canonical: &[u8], values: &[ModData]) -> Result<bool, ModsStop> {
+    fn feat_apply(&mut self, canonical: &[u8], values: &[ModData]) -> bool {
         if !PROTEIN_QUALS.contains(&canonical) {
-            return Ok(false);
+            return false;
         }
         if self.mol.is_na() {
             self.warnings.push(message(&[
@@ -863,11 +860,7 @@ impl Adder<'_> {
             ]));
             self.skipped.extend(values.iter().cloned());
         } else {
-            let prot = self
-                .effects
-                .content
-                .protein(self.ids)
-                .map_err(|rank| ModsStop::Rank(rank, Vec::new()))?;
+            let prot = self.effects.content.protein(self.ids);
             let texts = || -> Vec<Vec<u8>> { values.iter().map(|m| m.value.clone()).collect() };
             match canonical {
                 b"protein-desc" => prot.desc = Some(Self::single_value(values).to_vec()),
@@ -876,7 +869,7 @@ impl Adder<'_> {
                 _ => prot.activity = Some(texts()),
             }
         }
-        Ok(true)
+        true
     }
 }
 
@@ -1009,7 +1002,7 @@ pub(crate) fn apply_defline(
             if adder.descr_apply(canonical, values)? {
                 return Ok(());
             }
-            if adder.seq_inst_apply(canonical, values)? || adder.feat_apply(canonical, values)? {
+            if adder.seq_inst_apply(canonical, values)? || adder.feat_apply(canonical, values) {
                 return Ok(());
             }
             for modifier in values {
@@ -1027,7 +1020,6 @@ pub(crate) fn apply_defline(
                     message: failure.message,
                 }),
                 ModsStop::Exception(exception, _) => ModsStop::Exception(exception, adder.warnings),
-                ModsStop::Rank(rank, _) => ModsStop::Rank(rank, adder.warnings),
                 other => other,
             });
         }

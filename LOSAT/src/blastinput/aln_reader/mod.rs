@@ -99,11 +99,10 @@ pub(crate) enum AlnError {
     /// An exception that nothing in the reader catches, thrown while a defline's modifiers are
     /// applied, after the warnings that NCBI posted before it.
     ModifierException(Vec<Vec<u8>>, Box<crate::ncbi_exception::NcbiException>),
-    /// The first rank of a `gi` of a run whose rank is unreadable, where a defline's protein
-    /// modifier makes the feature that the Bioseq's best id locates (`mods::ModsStop::Rank`),
-    /// after the warnings that NCBI posted before it: the run ends with the rank's post
-    /// (`cli::NativeError::rank`).
-    Rank(Vec<Vec<u8>>, crate::seqid::rank::RankError),
+    /// The first rank of a `gi` of a run whose rank is unreadable, where `GetSeqAlign` chooses
+    /// each row's Seq-align id ([`entries`]), before any row's modifiers apply (so before any
+    /// of their warnings): the run ends with the rank's post (`cli::NativeError::rank`).
+    Rank(crate::seqid::rank::RankError),
     /// A `std::exception` of the reader that nothing catches (`what()`): `Error: ` and its text,
     /// exit status 255.
     StdException(String),
@@ -235,6 +234,15 @@ pub(crate) fn row_ids(id: &[u8]) -> Result<Vec<ParsedSeqId>, AlnError> {
 /// (`sReportError` throws `CObjReaderParseException`: no listener. The letters are upper case with
 /// no gap: `m_SeqVec`; the missing characters of the sequence info are none.) An id that names a
 /// molecule decides before the letters are looked at.
+///
+/// `GetSeqEntry` first makes the Seq-align (`GetSeqAlign`), whose `x_AssignDensegIds` gives each
+/// row, in order, the best of its ids (`GenerateID`: `FindBestChoice`, `CSeq_id::BestRank`): the
+/// run's rank of a `gi` is read there, before any molecule or modifier, and a run whose rank is
+/// unreadable fails at the first row whose ids hold a `gi` ([`AlnError::Rank`]; the reads that
+/// the protein feature makes later, `descr::Content::protein`, rank with the rank read here).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/aln_reader.cpp:485-513
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/aln_reader.cpp:722-738
 fn entries(scanned: base::Scanned, ids: Vec<Vec<ParsedSeqId>>) -> Result<Alignment, AlnError> {
     let base::Scanned {
         rows,
@@ -242,6 +250,10 @@ fn entries(scanned: base::Scanned, ids: Vec<Vec<ParsedSeqId>>) -> Result<Alignme
         info,
         ..
     } = scanned;
+    for row_ids in &ids {
+        crate::seqid::rank::find_best(row_ids, crate::seqid::rank::best_rank_score)
+            .map_err(AlnError::Rank)?;
+    }
     let mut bioseqs = Vec::with_capacity(rows.len());
     for (row, ids) in rows.iter().zip(ids) {
         let letters: Vec<u8> = row
@@ -303,11 +315,6 @@ fn entries(scanned: base::Scanned, ids: Vec<Vec<ParsedSeqId>>) -> Result<Alignme
                         let mut all = std::mem::take(&mut warnings);
                         all.append(&mut posted);
                         AlnError::ModifierException(all, exception)
-                    }
-                    mods::ModsStop::Rank(rank, mut posted) => {
-                        let mut all = std::mem::take(&mut warnings);
-                        all.append(&mut posted);
-                        AlnError::Rank(all, rank)
                     }
                     mods::ModsStop::Undefined(cause) => AlnError::Undefined(cause),
                 })?;

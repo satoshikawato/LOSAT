@@ -291,15 +291,16 @@ fn modifier_content_and_the_molecule() {
         .is_none());
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/readers/feature_mod_apply.cpp:160-204
-/// Line DBID item seqrank-junk: a row's first protein modifier makes its feature, located by the
-/// best of the row's ids, which ranks them where `GetSeqEntry` reads the alignment
-/// (`x_GetWholeSeqLoc`, `descr::Content::protein`). A row without a `gi` reads nothing (its
-/// feature is on its id); with `SEQ_ID_AVOID_GI=junk` a row whose ids hold a `gi` fails there
-/// (`AlnError::Rank`), after the warnings of the rows before it and of its modifiers before
-/// `protein` (`aaa`), not of those after it (`zzz`) or of the rows after it.
+// NCBI reference (598d8ae6): c++/src/objtools/readers/aln_reader.cpp:485-513
+/// Line DBID item seqrank-junk: `GetSeqAlign` ranks every row's ids, in row order, before any
+/// molecule or modifier (`x_AssignDensegIds`). With `SEQ_ID_AVOID_GI=junk` the read fails at the
+/// first row whose ids hold a `gi` (`AlnError::Rank`), with no warning before it (NCBI 2.17.0
+/// psiblast -in_msa: a `gi` row with no modifier, as a later row, or after a row with an
+/// unrecognized modifier, ends at exit status 255 with no `Unrecognized modifier` post, and a
+/// `[topology=xyz]` row ends there before its invalid value); rows without a `gi` read nothing,
+/// and a protein modifier's feature is on the best of its row's ids (`x_GetWholeSeqLoc`).
 #[test]
-fn a_protein_modifier_ranks_the_row_ids_at_the_read() {
+fn every_row_s_ids_rank_at_the_seq_align_before_the_modifiers() {
     use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
     let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
     let rank = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception, GiRank::Default);
@@ -307,20 +308,29 @@ fn a_protein_modifier_ranks_the_row_ids_at_the_read() {
         panic!("an unreadable rank");
     };
     let _run = enter(RunRank::new(rank));
-    let local =
-        read_alignment(b">q1 [protein=a] t\nMKVLA-GT\n>s1\nMKVIAAGT\n>s2\n-KVLAAGT\n").unwrap();
-    let prot = local.bioseqs[0].content.protein.as_ref().unwrap();
-    assert_eq!(prot.whole.as_ref(), local.bioseqs[0].ids.first());
-    let text = b">q1 [foo=1] t\nMKVLA-GT\n>gi|111 [aaa=1][protein=a][zzz=1] t\nMKVIAAGT\n\
-        >s2 [bbb=1][protein=b]\n-KVLAAGT\n";
+    let local = read_alignment(
+        b">q1 [foo=1][protein=a] t\nMKVLA-GT\n>s1 [protein=b]\nMKVIAAGT\n>s2\n-KVLAAGT\n",
+    )
+    .unwrap();
     assert_eq!(
-        read_alignment(text),
-        Err(AlnError::Rank(
-            vec![
-                b"Unrecognized modifier: foo.".to_vec(),
-                b"Unrecognized modifier: aaa.".to_vec()
-            ],
-            RankError(param)
-        ))
+        local.warnings,
+        vec![b"Unrecognized modifier: foo.".to_vec()]
     );
+    for bioseq in &local.bioseqs[..2] {
+        let prot = bioseq.content.protein.as_ref().unwrap();
+        assert_eq!(prot.whole.as_ref(), bioseq.ids.first());
+    }
+    for text in [
+        &b">gi|111 t\nMKVLA-GT\n>s1\nMKVIAAGT\n>s2\n-KVLAAGT\n"[..],
+        b">q1 [foo=1] t\nMKVLA-GT\n>s1\nMKVIAAGT\n>gi|112 u\n-KVLAAGT\n",
+        b">gi|111 [topology=xyz][protein=a] t\nMKVLA-GT\n>s1\nMKVIAAGT\n>s2\n-KVLAAGT\n",
+        b">q1 [foo=1] t\nMKVLA-GT\n>gi|111 [aaa=1][protein=a] t\nMKVIAAGT\n>s2\n-KVLAAGT\n",
+    ] {
+        assert_eq!(
+            read_alignment(text),
+            Err(AlnError::Rank(RankError(param))),
+            "{}",
+            String::from_utf8_lossy(text)
+        );
+    }
 }

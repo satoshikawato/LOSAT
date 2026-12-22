@@ -418,8 +418,7 @@ pub(crate) fn pssm_from_msa(
                 &exception,
             )));
         }
-        Err(AlnError::Rank(warnings, rank)) => {
-            post_warnings(diagnostics, &warnings)?;
+        Err(AlnError::Rank(rank)) => {
             return Err(anyhow::Error::from(crate::cli::NativeError::rank(
                 "psiblast", &rank,
             )));

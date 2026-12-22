@@ -657,12 +657,12 @@ fn the_id_refusals_name_the_master_sequence_after_round_1s_files() {
     }
 }
 
-/// Line DBID item seqrank-junk: a protein modifier of a row whose ids hold a `gi` ranks them at
-/// the alignment's read (`AlnError::Rank`): with `SEQ_ID_AVOID_GI=junk` the run's first read
-/// fails there and ends the run with psiblast's post (`NativeError::rank`), after the reader's
-/// warnings before it.
+/// Line DBID item seqrank-junk: `GetSeqAlign` ranks the ids of every row at the alignment's read
+/// (`AlnError::Rank`): with `SEQ_ID_AVOID_GI=junk` the run's first read fails at a row whose ids
+/// hold a `gi` and ends the run with psiblast's post (`NativeError::rank`), before any modifier
+/// applies, so with no warning (NCBI 2.17.0: exit status 255, no `Unrecognized modifier: foo.`).
 #[test]
-fn a_protein_modifier_of_a_gi_row_ends_the_run_with_the_rank_post() {
+fn a_gi_row_ends_the_run_with_the_rank_post_before_any_modifier_warning() {
     use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
     let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
     let rank = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception, GiRank::Default);
@@ -698,7 +698,9 @@ fn a_protein_modifier_of_a_gi_row_ends_the_run_with_the_rank_post() {
             String::from_utf8(expected.message).expect("a UTF-8 message")
         )
     );
-    let mut posted = Vec::new();
-    post_warnings(&mut posted, &[b"Unrecognized modifier: foo.".to_vec()]).unwrap();
-    assert_eq!(diagnostics, posted);
+    assert!(
+        diagnostics.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&diagnostics)
+    );
 }

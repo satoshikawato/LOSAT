@@ -827,22 +827,20 @@ impl Content {
     // NCBI reference (598d8ae6): c++/src/objtools/readers/feature_mod_apply.cpp:160-204
     /// The protein feature (`x_SetProtein`), made where the first protein modifier of the Bioseq
     /// applies: on the whole sequence, located by the best of the Bioseq's `ids`
-    /// (`x_GetWholeSeqLoc`: `FindBestChoice`, `CSeq_id::BestRank`), ranked there with the run's
-    /// rank. NCBI makes the feature as `CAlnReader::GetSeqEntry` reads the alignment, so a run
-    /// whose rank of a `gi` is unreadable fails at that read (`seqid::rank::read`, for a `gi`
-    /// alone), after the posts of the modifiers before it.
-    pub(crate) fn protein(
-        &mut self,
-        ids: &[crate::seqid::ParsedSeqId],
-    ) -> Result<&mut ProtRef, crate::seqid::rank::RankError> {
-        if self.protein.is_none() {
-            let whole = crate::seqid::rank::find_best(ids, crate::seqid::rank::best_rank_score)?;
-            self.protein = Some(ProtRef {
+    /// (`x_GetWholeSeqLoc`: `FindBestChoice`, `CSeq_id::BestRank`). `GetSeqAlign` ranked these
+    /// ids before any modifier (`super::entries`), so the run's rank is read here already: the
+    /// rank is the settled one (`seqid::rank::settled`), and nothing here can fail.
+    pub(crate) fn protein(&mut self, ids: &[crate::seqid::ParsedSeqId]) -> &mut ProtRef {
+        self.protein.get_or_insert_with(|| {
+            let rank = crate::seqid::rank::settled();
+            let Ok(whole) = crate::seqid::rank::find_best(ids, |id| {
+                crate::seqid::rank::best_rank_score_with(rank, id)
+            });
+            ProtRef {
                 whole: whole.cloned(),
                 ..ProtRef::default()
-            });
-        }
-        Ok(self.protein.get_or_insert_with(ProtRef::default))
+            }
+        })
     }
 }
 

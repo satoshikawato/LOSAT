@@ -9,6 +9,7 @@ import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, 
 import type { HspRecord, InputCheck, RunOutputSink, SubjectScores } from 'losat/ports';
 import type { DatasetRevision } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
+import type { SubjectTable } from '../domain/subject-values';
 import { withUnit } from '../domain/units';
 
 export interface SourceRef {
@@ -180,6 +181,8 @@ export interface RunStore {
   readHitTable(runId: string): Promise<HspTable>;
   /** The values of NCBI's description table of each query and subject (and round) of a committed run's HSP records. */
   readSubjectScores(runId: string): Promise<readonly SubjectScores[]>;
+  /** The same values as the bytes of their lines, by query (domain/subject-values.ts), built in the Data worker as the HSP table is. */
+  readSubjectTable(runId: string): Promise<SubjectTable>;
   readDiagnostics(runId: string): Promise<string>;
   deleteRun(runId: string): Promise<void>;
   /**

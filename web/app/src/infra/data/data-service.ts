@@ -41,6 +41,7 @@ import { includedRecords, normalizeExclusion, recordKey, type DatasetRecord, typ
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
+import { subjectTable, type SubjectTable } from '../../domain/subject-values';
 import type {
   ArchiveLoss,
   CleanupState,
@@ -522,6 +523,10 @@ export class DataService implements DataGateway {
 
   async readSubjectScores(runId: string): Promise<readonly SubjectScores[]> {
     return parseSubjectScores(new TextDecoder().decode(await this.readStream(runId, SUBJECT_SCORES_STREAM)));
+  }
+
+  async readSubjectTable(runId: string): Promise<SubjectTable> {
+    return subjectTable(await this.readStream(runId, SUBJECT_SCORES_STREAM));
   }
 
   async readDiagnostics(runId: string): Promise<string> {

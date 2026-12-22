@@ -14,8 +14,10 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1593
 //! (`DeleteBlastDb`), :1040-1058 (`CSeqDB::FindVolumePaths`),
-//! c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:85-123 (`x_Tokenize`, `x_ResolveNames`),
-//! :831-841 (the volume of the working directory first),
+//! c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:85-123 (the alias node of the name, which
+//! tokenizes it with `x_Tokenize` and resolves the pieces), :249-320 (`x_ResolveNames`),
+//! :831-849 (`x_ExpandAliases`: a volume of the working directory first, then the one beside
+//! the alias file),
 //! c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803 (`SeqDB_SplitQuoted`).
 #![cfg(target_os = "linux")]
 

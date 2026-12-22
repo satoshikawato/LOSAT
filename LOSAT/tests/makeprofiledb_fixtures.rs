@@ -1433,7 +1433,7 @@ fn makeprofiledb_removes_the_volumes_in_its_folder_of_a_database_blastdb_finds()
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1593
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-841
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-849
 /// makeprofiledb with `-out b/db -max_smp_vol 2` over an old profile database `b/db` of two
 /// volumes, whose alias file names them by relative names (`DBLIST "db.00" "db.01" `), where the
 /// working directory holds the volumes `db.00` and `db.01` of another profile database (its alias

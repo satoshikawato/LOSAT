@@ -41,9 +41,10 @@ const MARKS = [SORT_MARKS.ascending, SORT_MARKS.descending];
  * as Firefox's View > Zoom > Zoom Text Only) or a change of the page's base size change the band's
  * size with the samples', so the table is measured in the frame that shows it at that type; a
  * browser's minimum font size set, changed or removed while the page is open where it is above
- * the labels' type before or after changes the tables' type alone (not the heading's), so the
- * table is measured one frame later, and that frame is painted with the widths before (one set
- * before the page opens is in the first measurement). A page zoom (the browsers' Ctrl + and - by
+ * the labels' type before or after: up to the headings' type (15.75 px) it changes the tables'
+ * type alone (not the heading's), so the table is measured one frame later, and that frame is
+ * painted with the widths before; a larger one enlarges the heading too and is measured in the
+ * frame that shows it (one set before the page opens is in the first measurement). A page zoom (the browsers' Ctrl + and - by
  * default) scales px with the type, so the widths in px hold; where a browser's text at the zoomed
  * size is a fraction of a px wider or narrower in px, the samples' sizes move with it and the list
  * is measured again.

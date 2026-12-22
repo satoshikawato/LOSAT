@@ -18,6 +18,16 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
     assert!(stored_gap_columns(&ds, b"ACDEFGH", 1).is_empty());
 }
 
+// The columns of one segment of length 0 (`alignment_length`): its `GetAlnStop()` is 0 + 0 - 1,
+// which wraps in NCBI's `TSeqPos`, and `GetAlnStop() + 1` wraps back to 0 (not 2^32 on 64 bits,
+// nor an overflow on 32).
+#[test]
+fn alignment_length_of_a_segment_of_length_0_wraps_to_0() {
+    let ds = PairDenseg::new(&[0, 0], [0], [Strand::Unknown, Strand::Unknown], [1, 1]);
+    let (columns, _, _) = HspScratch::new().columns(&ds).unwrap();
+    assert_eq!(columns, 0);
+}
+
 // `CheckedExtents` holds each subject source's checked letters in 4 bytes a position, 12 bytes a
 // source as dev's `Option<(u32, u32)>`, and gives each position back whole: 0, 2^31, 2^32 - 3,
 // 2^32 - 2, 2^32 - 1, 2^32 + 15 and 2^33 (a range of letters holds no NCBI -1). A range that

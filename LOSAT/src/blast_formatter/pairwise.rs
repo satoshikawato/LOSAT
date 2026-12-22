@@ -474,17 +474,13 @@ impl PlannedQuery<'_> {
         })
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2009
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2081-2083
-    /// Whether the query's report in `view` reads none of its letters: a query-anchored display
-    /// (outfmt 1 to 4) converts every Seq-align that it shows to a Dense-seg
-    /// (`CreateDensegFromStdseg`) before its merge reads any letter, so the query whose display
-    /// throws there (`end`, the last query of the plan) ends the run after its description
-    /// table, before any read of its letters or of a later query's. The pairwise view (outfmt 0)
-    /// shows the alignments before `end` first. Asked by the check before the object's first byte
-    /// (`validate_object_hits`) and by the writer (`QueryArchiveSequences::new`).
+    /// Whether the query's report in `view` reads none of its letters: its display throws at its
+    /// first Seq-align that does not convert (`end`, the last query of the plan) before it reads
+    /// any (`PairwiseView::ends_before_letters`, the rule of the BLASTX writer's free check too).
+    /// Asked by the check before the object's first byte (`validate_object_hits`) and by the
+    /// writer (`QueryArchiveSequences::new`).
     fn reads_no_letters(&self, view: PairwiseView) -> bool {
-        view != PairwiseView::Pairwise && self.end.is_some()
+        view.ends_before_letters(self.end.is_some())
     }
 
     /// Whether the report never converts the Seq-align `i` of the query (`placeholders`, else
@@ -5334,11 +5330,16 @@ fn one_based_ends(aln: &AlnMap<'_>, row: usize) -> (usize, usize) {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4306
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1487-1488
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:495-498
 /// Every column of the alignment of `aln`, end gaps of either row included: one past its last
 /// column (`GetAlignmentLength`). The sorts and the `-sorthits` columns read it
 /// (`HspScratch::columns`), and so do the HSP header's denominators (`hsp_core`'s `Hit::length`).
+/// In NCBI's unsigned `TSeqPos` arithmetic (`GetAlnStop() + 1`): one segment of length 0 ends at
+/// `aln_stop` = 0 + 0 - 1, which wraps, and its length wraps back to 0 as NCBI's does, never
+/// 2^32 or an overflow.
 fn alignment_length(aln: &AlnMap<'_>) -> usize {
-    aln.aln_stop() as usize + 1
+    aln.aln_stop().wrapping_add(1) as usize
 }
 
 /// The validated core of one HSP (`align` / `ds`) shared by pre-pass validation and

@@ -309,6 +309,21 @@ impl PairwiseView {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2009
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2081-2083
+    /// Whether a query's report in this view whose alignment display meets a Seq-align that it
+    /// cannot convert (`unconverted`, `PairwiseConfig::unconverted`) ends there before it reads
+    /// any of the query's letters: a query-anchored display (outfmt 1 to 4) converts every
+    /// Seq-align that it shows to a Dense-seg (`CreateDensegFromStdseg`) before its merge reads
+    /// any letter or frees any segment, so it throws after the description table, before any
+    /// read of its letters, its merge or a later query's. The pairwise view (outfmt 0) shows the
+    /// alignments before that Seq-align first. The one rule of blast_formatter's check before the
+    /// object's first byte (`PlannedQuery::reads_no_letters`) and of the BLASTX writer's free
+    /// check (`PairwiseConfig::ends_before_letters`).
+    pub(crate) fn ends_before_letters(self, unconverted: bool) -> bool {
+        self != Self::Pairwise && unconverted
+    }
+
     /// How a report of this view reads its subjects (`PairwiseReading`): `sort` as it reads it
     /// (`report_sort`) and what it shows of each query (`shown`, `-num_descriptions` and
     /// `-num_alignments`).
@@ -359,6 +374,13 @@ impl PairwiseConfig {
     /// its view, with `-html` where it has its links).
     pub(crate) fn after_throw(&self) -> crate::report::db_subject::AfterThrow {
         self.view.after_throw(self.html.is_some())
+    }
+
+    /// Whether the report's display throws at a Seq-align that it cannot convert before it reads
+    /// any letter or frees any segment (`PairwiseView::ends_before_letters` of its view, with
+    /// `unconverted`; blast_formatter writes one query per call).
+    pub(crate) fn ends_before_letters(&self) -> bool {
+        self.view.ends_before_letters(self.unconverted.is_some())
     }
 
     /// The `-html` report with what it does after a throw (`after_throw`), for its description
@@ -4530,7 +4552,9 @@ fn blastx_mapped_empty_rows(remaps: bool, hits: &[&PairwiseHit]) -> bool {
 /// (`EmptyRowsStop::MergeFreesSegment`, `query_anchored::section_frees`: the split of a segment at
 /// an HSP of length 0 at a codon of an alignment in the query's reading frame +1, or
 /// `FillUnalignedRegions` after a segment of length 0). `None` for a report without such an
-/// HSP among its aligned subjects. What NCBI writes before the crash is what its stream had flushed
+/// HSP among its aligned subjects, or whose display throws before its merge at a Seq-align that it
+/// cannot convert (`PairwiseConfig::ends_before_letters`, blast_formatter's: one query per
+/// call), which the writer meets there. What NCBI writes before the crash is what its stream had flushed
 /// (no prefix of it is NCBI's, as for `query_anchored::merge_stop`): the program refuses the
 /// report before the call's first byte (`unported_anchored_free`), unless a query
 /// before it ends the run with an exception. The rows that the table takes from their first
@@ -4559,6 +4583,12 @@ fn blastx_anchored_stop(
         .any(|s_idx| blastx_mapped_empty_rows(remaps, &grouped[s_idx]))
     {
         return Ok(Some(EmptyRowsStop::StdSegLengths));
+    }
+    // A display that throws at a Seq-align that it cannot convert does so before its merge
+    // (`PairwiseConfig::ends_before_letters`): the report ends there with NCBI's exception, and
+    // no free is asked of its section.
+    if config.ends_before_letters() {
+        return Ok(None);
     }
     blastx_section_frees(options.num_alignments, group)
 }
@@ -8392,8 +8422,8 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
         by_query[hit.hit.q_idx as usize].push((first_hsp + index, hit));
     }
     // A query-anchored section (outfmt 1 to 4) whose merge NCBI BLAST+ frees a segment in is
-    // refused before the call's first byte, unless the report of a query before it ends with
-    // NCBI's exception (`blastx_anchored_stop`); only HSPs of length 0 get there.
+    // refused before the call's first byte, unless its own report or a query's before it ends
+    // with NCBI's exception first (`blastx_anchored_stop`); only HSPs of length 0 get there.
     if config.view != PairwiseView::Pairwise && hits.iter().any(PairwiseHit::rows_empty) {
         for query_hits in &by_query {
             let Some(group) =

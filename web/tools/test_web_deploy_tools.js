@@ -113,6 +113,12 @@ function makeValidDist(baseDir, requiredFiles) {
   return distDir;
 }
 
+/** Asserts that `errors` are the `expected` ones, in order: each a string that is the error, or a pattern that it matches. */
+function assertErrors(errors, expected) {
+  assert.equal(errors.length, expected.length, errors.join('\n'));
+  expected.forEach((want, i) => (want instanceof RegExp ? assert.match(errors[i], want) : assert.equal(errors[i], want)));
+}
+
 function withTempDir(fn) {
   const dir = mkdtempSync(join(tmpdir(), 'losat-web-deploy-test-'));
   try {
@@ -495,7 +501,6 @@ test('preview JSON parsing and production URL resolution handle domain, workers.
 async function withMockSite(options, fn) {
   const { parseHeadersFile, pathHeaders } = await headersToolPromise;
   const rules = parseHeadersFile(readFileSync(SOURCE_HEADERS, 'utf8'));
-<<<<<<< c7b3c5ab1daa97b243a801eb09f6d6243f4cd0d7
   const routes = new Map([
     [
       '/',
@@ -531,30 +536,15 @@ async function withMockSite(options, fn) {
   ]);
   // As a host serves for a few seconds after a deploy: the previous version, whose root loads another bundle and
   // which has none of the new engine files, for the first `options.olderRoots` requests of `/` (Infinity: always).
-  const site = { rootRequests: 0, requests: [] };
+  // `options.conditionalStatuses` has by path the statuses that the next conditional requests (with `If-None-Match`) of
+  // the file get, in order, before it is served as usual (a host that has not yet got a new file at every edge);
+  // `options.plainStatuses` the same for the requests without `If-None-Match`.
+  const site = { rootRequests: 0, requests: [], conditionalRequests: {}, plainRequests: {} };
   const olderRoot = {
     body: '<!doctype html><html><body><div id="app"></div><script type="module" src="/assets/index-0ldBu1ld.js"></script></body></html>',
     contentType: 'text/html; charset=utf-8',
     etag: '"root-v0"',
   };
-=======
-  // The files of a test dist. `options.changed` has by path what the site serves otherwise: `body`, `headers` (an
-  // undefined one is not sent), or null for a file that it does not have.
-  const routes = new Map([...SITE].map(([path, body]) => [path, { body }]));
-  for (const [path, change] of Object.entries(options.changed ?? {})) {
-    if (change === null) routes.delete(path);
-    else routes.set(path, { ...routes.get(path), ...change });
-  }
-  // As a host serves for a few seconds after a deploy: the previous version, whose root (`options.olderPage`) is of
-  // another release and loads another bundle, and which has none of the new engine files, for the first
-  // `options.olderRoots` requests of `/` (Infinity: always). `options.olderFiles` has by path for how many requests a
-  // file is still the older one while `/` is already the new one.
-  // `options.conditionalStatuses` has by path the statuses that the next conditional requests (with `If-None-Match`) of
-  // the file get, in order, before it is served as usual (a host that has not yet got a new file at every edge);
-  // `options.plainStatuses` the same for the requests without `If-None-Match`.
-  const site = { rootRequests: 0, requests: [], conditionalRequests: {}, plainRequests: {} };
-  const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'assets/index-0ldBu1ld.js') };
->>>>>>> 308aada395
 
   const server = createServer((req, res) => {
     const reqPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
@@ -564,9 +554,6 @@ async function withMockSite(options, fn) {
     let entry = routes.get(reqPath);
     if (older && reqPath === '/') entry = olderRoot;
     else if (older && reqPath.startsWith('/engine/')) entry = undefined;
-<<<<<<< c7b3c5ab1daa97b243a801eb09f6d6243f4cd0d7
-=======
-    const nth = site.requests.filter((path) => path === reqPath).length;
     if (req.headers['if-none-match'] !== undefined) {
       site.conditionalRequests[reqPath] = (site.conditionalRequests[reqPath] ?? 0) + 1;
       const status = options.conditionalStatuses?.[reqPath]?.shift();
@@ -584,8 +571,6 @@ async function withMockSite(options, fn) {
         return;
       }
     }
-    if (nth <= (options.olderFiles?.[reqPath] ?? 0)) entry = { body: OLDER_FILES[reqPath] };
->>>>>>> 308aada395
     if (!entry) {
       res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain' });
       res.end('Not found');
@@ -776,16 +761,8 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
     // Without --dist the first page that answers 200 is checked, as before: here the previous version, whose
     // bundle the site no longer has.
     await withMockSite({ olderRoots: Infinity }, async (url) => {
-<<<<<<< c7b3c5ab1daa97b243a801eb09f6d6243f4cd0d7
-      const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
-      assert.ok(result.errors.includes('/assets/index-0ldBu1ld.js: expected HTTP 200, got 404'), result.errors.join('\n'));
-=======
       const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 1, retryDelayMs: 1 });
-      assert.deepEqual(result.errors.slice(0, 2), [
-        `/release.json: is of release "${release}", but / is of release ${OLDER_RELEASE}`,
-        '/assets/index-0ldBu1ld.js: expected HTTP 200, got 404',
-      ]);
->>>>>>> 308aada395
+      assert.ok(result.errors.includes('/assets/index-0ldBu1ld.js: expected HTTP 200, got 404'), result.errors.join('\n'));
     });
 
     // A dist whose index.html loads no module script cannot name the build to wait for.

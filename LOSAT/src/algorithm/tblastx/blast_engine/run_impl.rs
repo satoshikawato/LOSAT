@@ -4477,14 +4477,20 @@ fn add_batch_to_scopes(
 /// against a database every input record's ids from the start (`with_whole_run_of`), with what
 /// NCBI's set-up of a batch reads (the run's query range, `-query_loc` or an imported strategy's;
 /// `-strand minus`: `ScopeRefusal`, `RepeatQuery`) and the run's XML failure for its matrix name
-/// (`xml_matrix`).
+/// (`xml_matrix`). Beside outfmt 5, the other formats of a database search keep one batch's
+/// scope: outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`), and the
+/// description lines look a display id up in their batch's scope alone
+/// (`QueryScopes::with_batch_keys`).
 fn tblastx_query_scopes(
     args: &TblastxArgs,
     query_runs: &QueryRuns<'_>,
     subject_records: bool,
-    xml: bool,
+    outputs: &ReportOutputs<'_>,
     xml_matrix: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
 ) -> Option<QueryScopes> {
+    use crate::blastinput::query_batch::{outfmts_describe_beside_xml, outfmts_have_xml};
+    let outfmts = || outputs.formats.iter().map(|format| format.outfmt);
+    let xml = args.parse_deflines && outfmts_have_xml(outfmts());
     let strand = crate::algorithm::blastn::args::QueryStrand::from_option(&args.strand);
     QueryScopes::of_search(args.parse_deflines, subject_records, xml, "TBLASTX").map(|scopes| {
         let scopes = scopes.named(args.app().name());
@@ -4498,6 +4504,8 @@ fn tblastx_query_scopes(
         .with_query_range(query_runs.query_range)
         .with_strand(strand)
         .with_xml_matrix_failure(xml_matrix)
+        .with_batch_starts(!subject_records)
+        .with_batch_keys(!subject_records && outfmts_describe_beside_xml(outfmts()))
     })
 }
 
@@ -4711,29 +4719,14 @@ fn run_batch_loop(
     // loop reads the batches; a batch's refusal comes after the reports of the batches before.
     // With outfmt 5 against a database, every query's ids from the start (`with_whole_run_of`).
     let subject_records = matches!(subjects.shown, ShownSubjects::Fasta { .. });
-    let xml = args.parse_deflines
-        && crate::blastinput::query_batch::outfmts_have_xml(
-            outputs.formats.iter().map(|format| format.outfmt),
-        );
     let query_scopes = &reports.query_scopes;
     *query_scopes.borrow_mut() = tblastx_query_scopes(
         args,
         query_runs,
         subject_records,
-        xml,
+        outputs,
         reports.xml_matrix_failure(outputs),
-    )
-    .map(|scopes| {
-        // Beside outfmt 5, the other formats of a database search keep one batch's scope; outfmt
-        // 5 finds a later batch's query (`QueryScopes::with_batch_starts`), and the description
-        // lines look a display id up in their batch's scope alone (`QueryScopes::with_batch_keys`).
-        scopes.with_batch_starts(!subject_records).with_batch_keys(
-            !subject_records
-                && crate::blastinput::query_batch::outfmts_describe_beside_xml(
-                    outputs.formats.iter().map(|format| format.outfmt),
-                ),
-        )
-    });
+    );
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
     // A structured format (outfmt 5, 8, 9, 12) writes none of a query's own warnings
     // (`ReportFormat::writes_query_warnings`; outfmt 5 puts them in the Iteration's message,

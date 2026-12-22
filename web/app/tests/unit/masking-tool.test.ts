@@ -53,7 +53,7 @@ import { countsName } from '../../src/domain/counts';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FAKE_MARKER, FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { told } from '../../src/ui/announcer';
 import { maskingFormModel } from '../../src/ui/form-model';
 import MaskingPanel from '../../src/ui/MaskingPanel.vue';
@@ -84,6 +84,7 @@ function makeData() {
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `t-${++tok}`,
   });

@@ -1795,13 +1795,14 @@ impl<'a> QueryScope<'a> {
         let Some(id) = query_id else {
             return false;
         };
-        if find_bioseq_by_id(self, id).is_some() || self.located_in_obj1(id) {
-            return false;
-        }
+        // The counts first: where no Seq-id was added twice (a document of one object), object
+        // 1's lists are not read and their indexes not made; the answer is the same.
         self.ids
             .added_counts
             .first(id, |&count| count >= 2)
             .is_some()
+            && find_bioseq_by_id(self, id).is_none()
+            && !self.located_in_obj1(id)
     }
 }
 

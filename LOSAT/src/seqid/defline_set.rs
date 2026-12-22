@@ -686,6 +686,7 @@ impl FieldWords {
     /// The words of the fields `fields`: an integer's its value beside a mark, bytes' their hash
     /// with the high bit set (a value's word is neither 0, [`FieldWords::ABSENT`] nor
     /// [`FieldWords::ANY`]; two values of one word are a collision, as two keys of one hash).
+    #[inline]
     fn of(fields: &KeyFields<'_>) -> Self {
         use std::hash::{Hash, Hasher};
         let word = |field: Option<OptionalField<'_>>| match field {
@@ -746,6 +747,7 @@ impl PartKeys {
     /// field that is one of the key's parts, each of the field's choices
     /// ([`FieldWords::accession_choices`], [`FieldWords::optional_choices`]); `base`'s alone
     /// where no field is one of the key's parts (the key of most kinds of Seq-id).
+    #[inline]
     fn of(base: &rustc_hash::FxHasher, words: FieldWords, lookup: bool) -> Self {
         use std::hash::Hasher;
         if words.accession.is_none() && words.optional == [0, 0] {

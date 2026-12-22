@@ -73,13 +73,15 @@ impl RecordMark {
         // `write` takes the bytes as one stream, in any pieces: the letters up to each gap, then
         // its run.
         let mut piece = [0u8; 4096];
+        // The piece of the gaps' runs, filled at the first gap (`write_run`).
+        let mut run = None;
         let mut from = 0;
         for (position, length) in gaps {
             // The reader's gaps are in order and within the letters; another caller's are
             // clamped there.
             let position = (position as usize).clamp(from, letters.len());
             Self::write_letters(&mut hasher, &mut piece, &letters[from..position], protein);
-            Self::write_run(&mut hasher, gap_letter(protein), length as usize);
+            Self::write_run(&mut hasher, &mut run, gap_letter(protein), length as usize);
             from = position;
         }
         Self::write_letters(&mut hasher, &mut piece, &letters[from..], protein);
@@ -107,10 +109,17 @@ impl RecordMark {
         }
     }
 
-    /// A run of `length` letters `letter` into the mark's stream.
+    /// A run of `length` letters `letter` into the mark's stream, through `run`: a piece of
+    /// `letter`s filled at the record's first gap and kept for its next ones (the letter is the
+    /// record's), so a record of many short gaps fills it once.
     #[cold]
-    fn write_run(hasher: &mut DefaultHasher, letter: u8, length: usize) {
-        let piece = [letter; 4096];
+    fn write_run(
+        hasher: &mut DefaultHasher,
+        run: &mut Option<[u8; 4096]>,
+        letter: u8,
+        length: usize,
+    ) {
+        let piece = run.get_or_insert_with(|| [letter; 4096]);
         let mut left = length;
         while left > 0 {
             let part = left.min(piece.len());

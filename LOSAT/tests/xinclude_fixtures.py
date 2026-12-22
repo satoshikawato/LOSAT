@@ -92,7 +92,8 @@ def keep_pssm_inputs(directory: Path) -> None:
     """Inflate the `pssm-gz:` PSSMs of the later `query_argv` calls into `directory` and keep them there: for argvs
     that another process runs after this one ends (the completion matrix's `--matrix-prepare`, whose variants
     `--matrix` runs: in the temporary directory, removed at this process's exit, their `-in_pssm` files would be
-    gone, line RG-XT U7SELF 2026-12-23)."""
+    gone, line RG-XT U7SELF 2026-12-23). A file of `directory` that holds other bytes than its PSSM, an earlier
+    prepare's of the same name, is written again."""
     directory.mkdir(parents=True, exist_ok=True)
     _PSSM_INPUTS[:] = [directory]
 
@@ -122,8 +123,10 @@ def query_argv(cell: str, root: Path) -> list[str]:
             _PSSM_INPUTS.append(Path(tempfile.mkdtemp(prefix="pssm_inputs_")))
             atexit.register(shutil.rmtree, _PSSM_INPUTS[0], True)
         target = _PSSM_INPUTS[0] / source.name.removesuffix(".gz")
-        if not target.exists():
-            target.write_bytes(gzip.decompress(source.read_bytes()))
+        pssm = gzip.decompress(source.read_bytes())
+        # A kept directory may hold an earlier prepare's PSSM of the same name (line RG-XT, review RV_U7 R6-N1).
+        if not target.exists() or target.read_bytes() != pssm:
+            target.write_bytes(pssm)
         return ["-in_pssm", str(target)]
     return ["-query", cell]
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import collections
+import gzip
 import os
 import subprocess
 import sys
@@ -999,6 +1000,48 @@ class MatrixTests(unittest.TestCase):
             missing = matrix.Variant("m@base@fix", "m", "base", "fix", "tblastn",
                                      ["-db", "d", "-in_pssm", "tests/fixtures/pssm/ps7_missing.asn"], {})
             self.assertEqual(matrix.missing_inputs([missing]), [])
+
+    def test_a_pssm_of_an_earlier_prepare_in_the_kept_directory_is_written_again(self):
+        # Review RV_U7 R6-N1 (2026-12-23): in the kept directory a second prepare into the same data found a PSSM of
+        # the same name and kept it, so its variants searched an earlier fixture's bytes, not the manifest row's.
+        xinclude = matrix.fixtures.xinclude
+        saved = list(xinclude._PSSM_INPUTS)
+        try:
+            with tempfile.TemporaryDirectory() as work:
+                kept = Path(work) / "pssm"
+                xinclude.keep_pssm_inputs(kept)
+                source = "tests/fixtures/pssm/d3a_c09_ctrl.asn.gz"
+                target = kept / "d3a_c09_ctrl.asn"
+                target.write_bytes(b"an earlier prepare's PSSM")
+                self.assertEqual(xinclude.query_argv("pssm-gz:" + source, diff.ENGINE), ["-in_pssm", str(target)])
+                self.assertEqual(target.read_bytes(), gzip.decompress((diff.ENGINE / source).read_bytes()))
+        finally:
+            xinclude._PSSM_INPUTS[:] = saved
+
+    def test_a_database_or_taxonomy_directory_of_the_data_that_is_gone_stops_the_run(self):
+        # Review RV_U7 R6-N2 (2026-12-23): the prepare also names by their absolute paths the databases that it makes
+        # (DIR/db/<name>/db, a -db list may name several) and the BLASTDB directories (DIR/tax_*). One that is gone
+        # gives each variant on it BOTH-REFUSE although nothing was searched.
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            (root / "db").mkdir()
+            (root / "tax").mkdir()
+            for name in ("a.pin", "b.pin"):
+                (root / "db" / name).write_bytes(b"")
+            a, b, tax = str(root / "db" / "a"), str(root / "db" / "b"), str(root / "tax")
+
+            def variant(argv: list[str], env: dict[str, str]) -> matrix.Variant:
+                return matrix.Variant("v@base@fix", "v", "base", "fix", "blastp", argv, env)
+
+            variants = [variant(["-db", f"{a} {b}", "-query", "tests/q.fa"], {"BLASTDB": tax}),
+                        # the manifest's own inputs, relative and missing on purpose, are not the run's to stop
+                        variant(["-db", "tests/db_search/gone"], {"BLASTDB": "tests/seqdb/taxdb/gone"}),
+                        # nor are the absolute paths of other options: the manifest's, or outputs
+                        variant(["-db", a, "-gilist", str(root / "none.txt"), "-out_pssm", str(root / "o.pssm")], {})]
+            self.assertEqual(matrix.missing_inputs(variants), [])
+            (root / "db" / "b.pin").unlink()
+            (root / "tax").rmdir()
+            self.assertEqual(matrix.missing_inputs(variants), [b, tax])
 
 
 if __name__ == "__main__":

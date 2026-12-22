@@ -8,7 +8,9 @@
 //! the table blastp's scan reads (`x_seed_fused::x_scan_two_hit`). Storage width only.
 
 use super::rows::PssmRows;
-use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
+use crate::algorithm::tblastx::lookup::{
+    x_pv_words, BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL,
+};
 use crate::core::blast_util::BLASTAA_SIZE;
 
 /// NCBI's `PV_ARRAY_BTS` (c++/include/algo/blast/core/blast_lookup.h:41-44): 32 presence bits per word.
@@ -296,7 +298,7 @@ fn finalize(
     let mut backbone: Vec<BackboneCell> = (0..backbone_size)
         .map(|_| BackboneCell::default())
         .collect();
-    let mut pv = vec![0u32; (backbone_size >> PV_ARRAY_BTS) + 1];
+    let mut pv = vec![0u32; x_pv_words(backbone_size, mask)];
     let mut overflow = vec![0i32; overflow_cells_needed];
     let mut overflow_cursor = 0usize;
     for (i, chain) in thin.chains.into_iter().enumerate() {

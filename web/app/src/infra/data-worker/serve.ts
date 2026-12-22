@@ -28,9 +28,9 @@ export interface DataWorkerParts {
    * that it holds none: the first step of its start, before the storage (DataSessionEnv.lockKnown).
    */
   readonly lock: Promise<string | undefined>;
-  /** The saved Example sets, opened after the session. */
+  /** The saved Example sets, opened once the session has reached the storage (saved-store.ts). */
   readonly examples: Promise<ExampleStore>;
-  /** The saved WindowMasker counts, opened after the session. */
+  /** The saved WindowMasker counts, opened once the session has reached the storage (saved-store.ts). */
   readonly counts: Promise<CountsStore>;
   /** The inflation of a downloaded Example set. */
   readonly whole: WholeFileInflater;

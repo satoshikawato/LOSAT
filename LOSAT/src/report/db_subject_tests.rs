@@ -11663,7 +11663,10 @@ fn a_held_call_notes_its_scopes_from_the_first_that_holds_an_entry() {
     let loads = held_walk_of_a_and_b(&last);
     assert_eq!(loads.scoped.scopes, [(2, 3)]);
     assert_eq!(scopes_of(&loads), [0, 0, 3]);
-    assert_eq!((loads.scope_reports(0), loads.scope_reports(3)), (0..2, 2..3));
+    assert_eq!(
+        (loads.scope_reports(0), loads.scope_reports(3)),
+        (0..2, 2..3)
+    );
     assert_eq!(loads.load_in(1, 0), HitLoad::Loaded);
     assert!(matches!(loads.load_in(2, 0), HitLoad::Shown(_)));
 }

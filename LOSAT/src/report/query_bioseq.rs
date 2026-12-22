@@ -2827,8 +2827,10 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub protein: bool,
     pub writers: Option<&'s FoundWriters<'s>>,
     /// The verdict of [`SeenRun::shows`] for this run's writers, asked at the first found pair
-    /// that reaches it and read at the others, as each program asked it once per walk before
-    /// the verdict had one owner (review rv2011d N4 of line RG-KB): `Default::default()` (not
+    /// that reaches this run value and read at the others (once per run value: once per walk,
+    /// once per batch in blastp, once per found pair for each part of a split walk), as each
+    /// program asked it once per walk before the verdict had one owner (review rv2011d N4 of
+    /// line RG-KB): `Default::default()` (not
     /// asked) in a walk's run; blastp's run of one batch of the walk, of the walk's writers,
     /// starts from a clone of the walk's (asked at most once per batch); [`check`]'s run of each
     /// scope's part of the writers (`FoundWriters::split`) asks its own.
@@ -2900,8 +2902,9 @@ impl SeenRun<'_, '_> {
     /// and the verdict of these reports, `FoundWriters::shows_shown` (a walk without writers:
     /// the run's conditions alone). The one owner of the verdict, which a walk that checks each
     /// scope's formats apart ([`check`], `FoundWriters::split`) reads for each part's writers as
-    /// that part's command lines alone (review rv2011b M2). Asked once per walk
-    /// ([`SeenRun::shown`]).
+    /// that part's command lines alone (review rv2011b M2). Asked once per run value
+    /// ([`SeenRun::shown`]): once per walk, once per batch in blastp, once per found pair for each
+    /// part of a split walk.
     fn shows(&self) -> bool {
         *self
             .shown

@@ -39,3 +39,14 @@ export function waitingFor(runs: readonly AnyRunView[], formats: readonly Format
   const run = runs.find((other) => !isTerminal(other.status) && other.status !== 'queued');
   return run === undefined ? undefined : `Waiting for run ${run.snapshot.number}`;
 }
+
+/**
+ * What the alignments that the results screen makes of run `runId` past its stored outfmt 0 (`FormatJobView.alignments`)
+ * wait for while their job is in the queue (`waitingFor`; `Waiting` while nothing has the engine yet); undefined while
+ * the job has the engine, and when it is not asked.
+ */
+export function alignmentsWaiting(runId: string, runs: readonly AnyRunView[], formats: readonly FormatJobView[] | undefined): string | undefined {
+  const job = formats?.find((each) => each.alignments === true && each.runId === runId);
+  if (job === undefined || job.startedAt !== undefined) return undefined;
+  return waitingFor(runs, formats) ?? 'Waiting';
+}

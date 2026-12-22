@@ -14,7 +14,8 @@ import OptionName from './OptionName.vue';
 import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
 
-const props = defineProps<{ state: ResultsState }>();
+/** `waiting`: what the job that makes the text from the run's archive waits for while it is in the queue (`alignmentsWaiting`). */
+const props = defineProps<{ state: ResultsState; waiting?: string | undefined }>();
 defineEmits<{ clear: [] }>();
 
 const totals = computed(() => props.state.queryTotals);
@@ -59,19 +60,24 @@ const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slic
 /** "description and alignments" of one subject, "descriptions and alignments" of several. */
 const what = (count: number) => (count === 1 ? 'description and alignments' : 'descriptions and alignments');
 /**
- * What the notice says of the text made from the run's archive (`ResultsState.made`): being made, not made and why, or
- * shown from it (also before it is first needed, where the run has an archive that can be read), apart from the subjects
- * whose alignments in it are not those of the run's HSPs (`ResultsState.madeUnmatched`), which are counted and not said
- * to be shown.
+ * What the notice says of the text made from the run's archive (`ResultsState.made`): that it is made when the subjects
+ * come into view, before it is first needed (where the run has an archive that can be read); what its job waits for in
+ * the queue (`waiting`), or that it is being made; not made and why; or shown from it, apart from the subjects whose
+ * alignments in it are not those of the run's HSPs (`ResultsState.madeUnmatched`), which are counted and not said to be
+ * shown.
  */
 const madeWords = computed(() => {
   const { words, count } = others.value;
   const made = props.state.made;
+  if (made?.phase === 'making' && props.waiting !== undefined) {
+    return `${props.waiting} before making the ${what(count)} of ${words} from the run's archive (blast_formatter).`;
+  }
   if (made?.phase === 'making') return `Making the ${what(count)} of ${words} from the run's archive (blast_formatter).`;
   if (made?.phase === 'failed') return `The ${what(count)} of ${words} are not shown: ${sentence(made.reason)}`;
   const loaded = props.state.loaded;
   const archive = loaded === undefined ? undefined : archiveOf(loaded.run);
   if (made === undefined && (archive === undefined || 'lost' in archive)) return '';
+  if (made === undefined) return `The ${what(count)} of ${words} are made from the run's archive by blast_formatter when they come into view.`;
   const unmatched = Math.min(props.state.madeUnmatched, count);
   const notThose = (n: number) => `${n === 1 ? 'its' : 'their'} alignments in blast_formatter's text are not those of the run's HSPs.`;
   if (unmatched === 0) return `${capital(words)} ${count === 1 ? 'is' : 'are'} shown from the run's archive, formatted by blast_formatter.`;
@@ -158,8 +164,8 @@ const withheldBy = computed(() => negativeList(props.state.loaded?.run.snapshot.
         >
         {{ madeWords }}
         <template v-if="state.withheldHeadings > 0"
-          >The definition lines of {{ plural(state.withheldHeadings, 'subject') }} are not shown: <OptionName :name="withheldBy" /> leaves
-          some of {{ state.withheldHeadings === 1 ? 'its' : 'their' }} lines out of the search's output, and blast_formatter writes them
+          >The definition lines of {{ plural(state.withheldHeadings, 'subject') }} are not shown: with <OptionName :name="withheldBy" /> the
+          search's output may leave some of {{ state.withheldHeadings === 1 ? 'its' : 'their' }} lines out, and blast_formatter writes them
           all.</template
         >
       </p>

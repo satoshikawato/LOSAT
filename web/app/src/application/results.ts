@@ -1202,6 +1202,7 @@ export function negativeList(argv: readonly string[]): string | undefined {
 /**
  * The negative list of the run (its option), where the made heading of `row` has several definition lines: blast_formatter
  * writes every line of the entry, the search left out those that its list excludes (FINDINGS (d)), so it is not shown.
+ * Whether the list excludes a line of this entry is the engine's to know (DECISIONS 54), so the reason says "may".
  */
 function withheld(loaded: LoadedRun, map: MadeMap, row: number): string | undefined {
   if (map.definitionLines[row]! <= 1) return undefined;
@@ -1209,7 +1210,7 @@ function withheld(loaded: LoadedRun, map: MadeMap, row: number): string | undefi
 }
 
 function withheldReason(flag: string): string {
-  return `The definition lines of this subject are not shown: ${flag} leaves some of them out of the search's output, and blast_formatter writes them all.`;
+  return `The definition lines of this subject are not shown: with ${flag} the search's output may leave some of them out, and blast_formatter writes them all.`;
 }
 
 /** Why the selected query shows no HSP, in the order of the notices of the results (ResultNotices). */

@@ -39,6 +39,7 @@ import ResultNotices from './ResultNotices.vue';
 import RunDetails from './RunDetails.vue';
 import RunFiles from './RunFiles.vue';
 import RunStatus from './RunStatus.vue';
+import { alignmentsWaiting } from './run-phase';
 import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
 import SubjectTable from './SubjectTable.vue';
@@ -196,6 +197,11 @@ const downloadJobs = computed(() =>
     (job) => job.alignments !== true && job.runId === loaded.value?.run.snapshot.runId && downloadsAsked.value.includes(`${job.runId}:${job.value}`),
   ),
 );
+/** What the text made from the loaded run's archive for the results screen waits for while its job is in the queue (`alignmentsWaiting`). */
+const madeWaiting = computed(() => {
+  const runId = loaded.value?.run.snapshot.runId;
+  return runId === undefined ? undefined : alignmentsWaiting(runId, app.value.runs, app.value.formats);
+});
 const downloadsOpen = ref(false);
 const downloadsId = useId();
 const downloadsButton = ref<HTMLButtonElement>();
@@ -576,7 +582,7 @@ function clearFilters(): void {
       <template v-if="state.phase === 'ready' && loaded">
         <!-- A dry run (-dryrun), and a run that printed the command line's help or version, searched no query: its notice says so. -->
         <QueryPicker v-if="multiQuery && !loaded.run.snapshot.dryRun && !loaded.run.snapshot.prints" :results="results" :state="state" />
-        <ResultNotices :state="state" @clear="clearFilters" />
+        <ResultNotices :state="state" :waiting="madeWaiting" @clear="clearFilters" />
 
         <TabList v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 
@@ -593,7 +599,7 @@ function clearFilters(): void {
             </section>
             <section v-if="state.hsps.length > 0" class="hits-section" data-testid="section-alignments">
               <h3 class="section-heading">Alignments</h3>
-              <AlignmentsView ref="alignments" :results="results" :state="state" />
+              <AlignmentsView ref="alignments" :results="results" :state="state" :waiting="madeWaiting" />
             </section>
             <section
               v-if="state.hsps.length > 0"

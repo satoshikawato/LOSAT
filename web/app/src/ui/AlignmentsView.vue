@@ -20,7 +20,8 @@ import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
 
-const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
+/** `waiting`: what the job that makes the text from the run's archive waits for while it is in the queue (`alignmentsWaiting`). */
+const props = defineProps<{ results: ResultsBrowser; state: ResultsState; waiting?: string | undefined }>();
 
 /** Ranges shown on each side of the selected one, and added by "Show earlier/later matches". */
 const REACH = 25;
@@ -325,7 +326,8 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
         >
       </p>
       <p v-else-if="subject.text === 'making' && state.made?.phase === 'making'" class="muted" aria-busy="true" data-testid="alignments-making">
-        <LosatLoader />Making the description and alignments of this subject from the run's archive (blast_formatter)…
+        <LosatLoader /><template v-if="waiting !== undefined">{{ waiting }} before making</template><template v-else>Making</template> the
+        description and alignments of this subject from the run's archive (blast_formatter)…
       </p>
       <!-- The fields on one line of the template: the spaces between them are part of the text. -->
       <p class="alignments-summary" data-testid="alignments-summary">

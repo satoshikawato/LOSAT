@@ -1007,8 +1007,8 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
     return { tag, text: unescapeHtml(cell![2]!), ...(title === undefined ? {} : { title: unescapeHtml(title) }), busy: /\baria-busy="true"/.test(tag) };
   }
   /** The notice of the selected query on the stored outfmt 0 and the made text, as read. */
-  async function notice(results: ResultsBrowser): Promise<string> {
-    const html = await renderHtml(ResultNotices, { state: results.state.get() });
+  async function notice(results: ResultsBrowser, waiting?: string): Promise<string> {
+    const html = await renderHtml(ResultNotices, { state: results.state.get(), waiting });
     const match = /<p[^>]*data-kind="outfmt0-(?:partial|failed)"[^>]*>([\s\S]*?)<\/p>/.exec(html);
     expect(match, `expected the outfmt 0 notice in ${html}`).not.toBeNull();
     return shownText(match![1]!);
@@ -1027,10 +1027,17 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
     });
     await results.open('r1');
     await settle();
-    expect(await notice(results)).toBe(`${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter.`);
+    // Nothing is made yet: the notice says when it is, not that it is shown (review MAIN N1).
+    expect(await notice(results)).toBe(
+      `${STORED} The description and alignments of subject 3 are made from the run's archive by blast_formatter when they come into view.`,
+    );
     holdMade(true);
     results.requestHeadings([0, 1, 2]);
     await settle();
+    // While its job waits in the queue of the runs, the notice says what for (ResultsPanel's `alignmentsWaiting`).
+    expect(await notice(results, 'Waiting for run 2')).toBe(
+      `${STORED} Waiting for run 2 before making the description and alignments of subject 3 from the run's archive (blast_formatter).`,
+    );
     expect(await descriptionCell(results, 2)).toMatchObject({ text: '', busy: true });
     expect((await descriptionCell(results, 2)).title).toBeUndefined();
     expect(await descriptionCell(results, 1)).toMatchObject({ text: 's1 subject number 1', busy: false });
@@ -1095,7 +1102,7 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
 
   it('Descriptions: a made heading of several definition lines in a run with a negative list is not shown, and the notice says why', async () => {
     const { results } = setup({
-      made: madeText({ heading: '> s2 subject two, made\n>s2b another line of it' }),
+      made: madeText({ heading: '>AAA00004.1 zero\n AAA00005.1 one\n AAA00006.1 two' }),
       argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-negative_seqidlist', 'x'],
     });
     await results.open('r1');
@@ -1105,10 +1112,11 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
     await settle();
     expect(await descriptionCell(results, 2)).toMatchObject({
       text: '',
-      title: "The definition lines of this subject are not shown: -negative_seqidlist leaves some of them out of the search's output, and blast_formatter writes them all.",
+      title:
+        "The definition lines of this subject are not shown: with -negative_seqidlist the search's output may leave some of them out, and blast_formatter writes them all.",
     });
     expect(await notice(results)).toBe(
-      `${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter. The definition lines of 1 subject are not shown: -negative_seqidlist leaves some of its lines out of the search's output, and blast_formatter writes them all.`,
+      `${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter. The definition lines of 1 subject are not shown: with -negative_seqidlist the search's output may leave some of its lines out, and blast_formatter writes them all.`,
     );
   });
 
@@ -1129,6 +1137,27 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
     expect(html).not.toContain('not shown');
     expect(shownText(/<pre[^>]*data-testid="detail-heading"[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? '')).toBe('> s2 subject two, made Length=500');
     expect(shownText(/data-testid="detail-section"[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? '')).toBe(shownText(madeSection([7, 7], [9, 9])));
+  });
+
+  // Review MAIN N1: while the job that makes the text waits in the queue of the runs, the subject's Alignments say what for.
+  it('the Alignments of a subject being made say that it is made, or what its job waits for', async () => {
+    const { results, holdMade, releaseMade } = setup({ made: madeText() });
+    await results.open('r1');
+    await settle();
+    holdMade(true);
+    results.selectSubject(2);
+    await settle();
+    const making = async (waiting?: string) =>
+      shownText(/<p[^>]*data-testid="alignments-making"[^>]*>([\s\S]*?)<\/p>/.exec(await renderHtml(AlignmentsView, { results, state: results.state.get(), waiting }))?.[1] ?? '');
+    expect(await making()).toBe("Making the description and alignments of this subject from the run's archive (blast_formatter)…");
+    expect(await making('Waiting for run 2')).toBe(
+      "Waiting for run 2 before making the description and alignments of this subject from the run's archive (blast_formatter)…",
+    );
+    holdMade(false);
+    releaseMade();
+    await settle();
+    await settle();
+    expect(await making('Waiting for run 2')).toBe('');
   });
 
   it('the Alignments of a subject whose text could not be made say why once, and keep its outfmt 6 row', async () => {

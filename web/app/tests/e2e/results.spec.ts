@@ -1054,9 +1054,9 @@ test('with -sorthits, outfmt 0 shows the alignments of the first subjects in its
   const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
   await expect(partial).toContainText(`The run's outfmt 0 holds the alignments of the first ${shown} subjects of this query in its order of -sorthits`);
   if (!BUILD_HAS_ENGINE) return;
-  // The others are not its last ones in the engine's order: the notice counts them, and each has its description from
-  // the run's archive, those that outfmt 0 holds theirs from it.
-  await expect(partial).toContainText(`The other ${total - shown} subjects are shown from the run's archive, formatted by blast_formatter.`);
+  // The others are not its last ones in the engine's order: the notice counts them (made, being made or shown), and each
+  // has its description from the run's archive, those that outfmt 0 holds theirs from it.
+  await expect(partial).toContainText(new RegExp(`[Tt]he other ${total - shown} subjects`));
   await show(page, 'hits');
   await page.getByTestId('subject-sort-order').click();
   await expect(page.getByTestId('subject-sort-order').locator('..')).toHaveAttribute('aria-sort', 'descending');
@@ -1277,7 +1277,11 @@ test("subjects 251 to 260 past the stored outfmt 0: their descriptions, Graphic 
   await show(page, 'hits');
   await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', '260');
   const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
-  await expect(partial).toContainText("Subjects 251 to 260 are shown from the run's archive, formatted by blast_formatter.");
+  // Nothing is made before one of them comes into view: the notice says when it is (review MAIN N1).
+  await expect(partial).toContainText(
+    "The descriptions and alignments of subjects 251 to 260 are made from the run's archive by blast_formatter when they come into view.",
+  );
+  await expect(partial).toHaveAttribute('data-made', 'none');
 
   // The Graphic Summary's last row (subject 260): the popover's title.
   await page.getByTestId('graphic-show-all').click();
@@ -1300,6 +1304,7 @@ test("subjects 251 to 260 past the stored outfmt 0: their descriptions, Graphic 
   await expect(popover.locator('p')).toHaveCount(3, { timeout: 60_000 });
   await expect(popover).toHaveAttribute('data-hsp', target.hsp);
   expect(await text(popover.locator('p').nth(1))).toBe(last.title);
+  await expect(partial).toContainText("Subjects 251 to 260 are shown from the run's archive, formatted by blast_formatter.");
 
   // The "#" column the other way round: subjects 260 to 251 head the list.
   await page.getByTestId('subject-sort-order').click();

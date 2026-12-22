@@ -44,8 +44,9 @@ link, invoke, or fall back to NCBI BLAST+.
 
 ## After a release tag
 
-BiocondaBot usually opens the version bump itself. Copy any changes from
-`meta.yaml.template` and `build.sh` into it.
+BiocondaBot usually opens the version bump itself. Copy into it the changes
+made to `meta.yaml.template` and `build.sh` since the last Bioconda recipe;
+keep the bot's `version` and `sha256`.
 
 To update the recipe by hand for a release tag `v<version>`:
 

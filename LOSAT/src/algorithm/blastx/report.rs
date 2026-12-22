@@ -1342,7 +1342,7 @@ pub(super) fn pairwise_hits(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:982-986
     let code = crate::utils::genetic_code::GeneticCode::from_id(options.query_gencode);
     use crate::common::Hit;
-    use crate::report::pairwise::PairwiseHit;
+    use crate::report::pairwise::{PairwiseHit, SumN};
     let mut hits = Vec::new();
     // The rows' masks, kept from row to row (`query_row_masks`).
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
@@ -1439,7 +1439,7 @@ pub(super) fn pairwise_hits(
                             ShownSubjects::Database { .. } => None,
                         },
                         comp_adjust_method: Some(u8::try_from(hsp.composition_method)?),
-                        sum_n: Some(hsp.num),
+                        sum_n: Some(SumN::Linked(hsp.num)),
                         subject_stored_gaps: a.subject_stored_gaps,
                         query_stored_gaps: Vec::new(),
                         query_case: Default::default(),

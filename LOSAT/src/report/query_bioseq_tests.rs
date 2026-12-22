@@ -5611,6 +5611,113 @@ fn a_dropped_querys_load_that_throws_ends_the_walk_of_the_loaders() {
     }
 }
 
+/// The reported sequence of `pdbdual`'s `dual` record (OID 1, the 1AB1 chains 321 and 65 without
+/// chain-ids: Seq-align id `pdb|1AB1|A`), as the reports parse its header.
+fn pdbdual_dual(pdbdual: &crate::seqdb::SeqDb) -> ParsedSubject {
+    let set = crate::algorithm::common::database::bioseq_lines(pdbdual, 1).unwrap();
+    ParsedSubject::new(set).unwrap()
+}
+
+/// `DroppedReport::hit` where the load of the Seq-align id by deltablast's `-show_domain_hits`
+/// domain database throws (`Served::Throws` with `LoaderLoads::Domain`; line PS item PS-FQB-O3,
+/// rows `db.fqb.o3.dl.dom.it1.15` and `db.fqb.o3.dl.doms.it1.15`, NCBI BLAST+ 2.17.0): the domain
+/// database `pdbdualdom` holds `pdbdual`'s sequences, its dual record (OID 1) with `pdbdual`'s pdb
+/// Seq-ids, whose load throws as `pdbdual`'s does. The report of the dropped query `pdb|1AB1|A`
+/// without a find shows `pdbdual`'s dual record by the query's catch (`DroppedHit::Caught`: the
+/// throw ends the scope's walk of the loaders, and NCBI's `Hit` is the catch form). Where that
+/// catch does not hold (the query has a find; the query's Seq-loc id is another chain's,
+/// `pdb|1AB1|B`; no record of the query) the sequence is refused (`DroppedHit::Domain`): LOSAT's
+/// writer makes the catch's names by the query's catch alone (`SubjectNameCache::caught`). (A
+/// `pdb` Seq-align id has no weak keys, `seqid::relation::weak_keys`: no query ties to it by a
+/// weak key alone.)
+#[test]
+fn a_dropped_reports_hit_whose_domain_load_throws_is_the_catch_of_the_query_alone() {
+    let dual_db = open_protein_db("pdbchain/pdbdual");
+    let domain_db = open_protein_db("pdbchain/pdbdualdom");
+    let domain_lookup = domain_db.seqid_lookup().unwrap();
+    let domain = ScopeDatabase {
+        sequence: DOMAIN_DATABASE_SEQUENCE,
+        seqdb: &domain_db,
+        lookup: Some(&domain_lookup),
+        indexed: None,
+        other_database: Some(&dual_db),
+    };
+    let dual = pdbdual_dual(&dual_db);
+    assert_eq!(dual.alignment_fasta(), b"pdb|1AB1|A");
+    assert_eq!(
+        domain
+            .serves(dual.alignment_id(), LoaderLoads::Domain)
+            .unwrap(),
+        Served::Throws(1)
+    );
+    let caught = DroppedQuery::new(&id("pdb|1AB1|A"), None, None);
+    let report = DroppedReport {
+        query: Some(&caught),
+        domain: Some(&domain),
+    };
+    assert_eq!(report.hit(&dual), DroppedHit::Caught);
+    let found = DroppedQuery::new(
+        &id("pdb|1AB1|A"),
+        Some(DroppedFind {
+            id: Vec::new(),
+            title: Vec::new(),
+            letters: Vec::new(),
+        }),
+        None,
+    );
+    let other_chain = DroppedQuery::new(&id("pdb|1AB1|B"), None, None);
+    for query in [Some(&found), Some(&other_chain), None] {
+        let report = DroppedReport {
+            query,
+            domain: Some(&domain),
+        };
+        assert_eq!(
+            report.hit(&dual),
+            DroppedHit::Domain,
+            "{:?}",
+            query.map(|query| query.find.is_some())
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+/// `ScopeDatabase::sequence_length`, through `ScopeLookups` as `SubjectNameCache::make_dropped`
+/// asks it: the length that a data loader gives NCBI's scope for the Seq-align id of a dropped
+/// query's caught `Hit` (line PS item PS-FQB-O3; rows `db.fqb.o3.dl.dom.it1.15` and
+/// `db.fqb.o3.dl.doms.it1.15`, NCBI BLAST+ 2.17.0: deltablast `-show_domain_hits -db pdbdual`
+/// writes `len` 220 with the domain database `pdbdualdom` and 200 with `pdbdualdoms` for the `Hit`
+/// of `pdbdual`'s dual record, whose own length is 220). The lookup of `pdb|1AB1|A` gives each
+/// database's dual record (OID 1, whose load throws): 220 long in `pdbdualdom` and `pdbdual`, 200
+/// in `pdbdualdoms`; an id that the lookup does not give has none (the scope asks its next loader).
+#[test]
+fn a_scope_databases_sequence_length_is_that_of_the_sequence_its_lookup_gives() {
+    let dual_db = open_protein_db("pdbchain/pdbdual");
+    let dual = pdbdual_dual(&dual_db);
+    for (name, length) in [
+        ("pdbchain/pdbdualdom", 220),
+        ("pdbchain/pdbdualdoms", 200),
+        ("pdbchain/pdbdual", 220),
+    ] {
+        let seqdb = open_protein_db(name);
+        let lookups = ScopeLookups::of(&seqdb);
+        let database = lookups.database(DOMAIN_DATABASE_SEQUENCE, Some(&dual_db));
+        assert_eq!(
+            database
+                .sequence_length(dual.alignment_id(), "DELTABLAST")
+                .unwrap(),
+            Some(length),
+            "{name}"
+        );
+        assert_eq!(
+            database
+                .sequence_length(&id("gb|AB699999.1|"), "DELTABLAST")
+                .unwrap(),
+            None,
+            "{name}"
+        );
+    }
+}
+
 // Line RG-XT item X7-6 (DESIGN §3.4, probe p812) and X7-6c: the archive of a `-subject` search, in
 // which NCBI writes the found query's Bioseq in the subject record's place, writes the finds of
 // the program's rule (BLASTX's since X7-6c step 4a, TBLASTN's since step 4b), no find of a rule

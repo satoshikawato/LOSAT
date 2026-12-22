@@ -720,3 +720,71 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
         (&own_two.0, &own_two.1, own_two.2)
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:412-417
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+// Line PS item PS-FQB-O3, rows `db.fqb.o3.dl.dom.it1.15` and `db.fqb.o3.dl.doms.it1.15` (NCBI
+// BLAST+ 2.17.0, deltablast `-show_domain_hits -db pdbdual`): in the report of the dropped query
+// `pdb|1AB1|A`, the `Hit` of `pdbdual`'s dual record (OID 1, 220 long, whose load throws) is the
+// catch form with `len` 220 with the domain database `pdbdualdom` and 200 with `pdbdualdoms`,
+// whose dual record is cut to 200 letters: `sequence::GetLength` asks the domain loader first.
+// The catch's names that `make_dropped` makes carry the length of the domain database's sequence
+// that its lookup gives for the Seq-align id (`given_length`, which the `Hit` writes in place of
+// the record's own, `XmlHit::of`); without a domain database, none (the record's own 220).
+#[test]
+fn a_dropped_querys_caught_hit_has_the_length_that_the_domain_database_gives() {
+    use crate::report::db_subject::HitLoads;
+    use crate::report::query_bioseq::DroppedQuery;
+    let open = |name: &str| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/pdbchain")
+            .join(name);
+        crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
+    };
+    let dual_db = open("pdbdual");
+    let set = crate::algorithm::common::database::bioseq_lines(&dual_db, 1).unwrap();
+    let parsed = vec![Some(Arc::new(ParsedSubject::new(set).unwrap()))];
+    let loads = HitLoads::default();
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"dual"[..])];
+    let subjects = XmlSubjects::Database {
+        ordinals: &[1],
+        oids: crate::seqdb::OidMap::unrestricted(),
+        titles: XmlTitles::Shared(&titles),
+        taxids: &[],
+        taxonomy: &[],
+        length: &|_| 220,
+        parsed: &parsed,
+        parsed_taxonomy: &[],
+        loads: &loads,
+        found: Default::default(),
+    };
+    let query_id = crate::seqid::parse::parse_ids(b"pdb|1AB1|A", 0, &mut |_| {})
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .next()
+        .unwrap();
+    let query = DroppedQuery::new(&query_id, None, None);
+    for (domain, given_length) in [
+        (Some("pdbdualdom"), Some(220)),
+        (Some("pdbdualdoms"), Some(200)),
+        (None, None),
+    ] {
+        let domain_db = domain.map(|name| open(name));
+        let mut cache = SubjectNameCache::new(&subjects);
+        cache
+            .make_dropped(
+                Some(&query),
+                domain_db.as_ref().map(|domain_db| (domain_db, &dual_db)),
+                0,
+                "DELTABLAST",
+            )
+            .unwrap();
+        let (names, length) = cache.held(None, Some(&query), 0).unwrap();
+        let names = names.names().unwrap();
+        assert!(names.unloaded, "{domain:?}");
+        assert_eq!(names.id, b"pdb|1AB1|A", "{domain:?}");
+        assert_eq!(names.given_length, given_length, "{domain:?}");
+        assert_eq!(length, 220, "{domain:?}");
+    }
+}

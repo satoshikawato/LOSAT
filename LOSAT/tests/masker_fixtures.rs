@@ -2483,7 +2483,8 @@ const REFUSED_ROWS: [RefusedRow; 184] = [
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "a blastn alignment whose query id names a protein query sequence",
-    },    // Line RG-KB item X7-3 PR-D review D7 MEDIUM-D: a BLASTX archive's section without a self-hit
+    },
+    // Line RG-KB item X7-3 PR-D review D7 MEDIUM-D: a BLASTX archive's section without a self-hit
     // whose database subject s1 NCBI's scope finds as the nucleotide query q2 (in/kbd7_bx_fo.asn):
     // NCBI's merge crashes (exit 139 after the version line); LOSAT refuses before the object's
     // first byte (before, its writer refused after q1's description table).

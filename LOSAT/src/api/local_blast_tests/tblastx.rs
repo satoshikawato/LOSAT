@@ -1035,13 +1035,18 @@ fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
 // subject frame that the custom tabular report of the same call writes (`sframe`: in the found
 // query's Bioseq, whose length the frame of a minus-strand row reads), as a database sequence's
 // found pair does; before the merge the records' frame read the `-subject` record's own length.
-// With and without `-subject_loc`.
+// With and without `-subject_loc`. The found queries are 961 and 962 letters long and the
+// records 360 (288 searched under `-subject_loc`), so a minus-strand row's frame in the found
+// query differs from the one in the record (review rv70f LOW-1; NCBI BLAST+ 2.17.0's `sframe` of
+// these runs is the found query's, probed on the local oracle); the rows of the found pairs show
+// the query's Seq-id as `sseqid`.
 #[test]
 fn the_hit_records_of_a_found_subject_show_the_tables_subject_frame() {
     const FIELDS: &str = "6 qseqid sseqid sstart send sframe";
+    const RECORD_LENGTH: usize = 360;
     for query in [
-        "tests/db_search/x76/qnn_weak_name_2.fna",
-        "tests/db_search/x76/qnn_weak_unver_2.fna",
+        "tests/db_search/x76/qnn_weak_name_2l.fna",
+        "tests/db_search/x76/qnn_weak_unver_2l.fna",
     ] {
         for loc in [None, Some("13-300")] {
             let mut argv = vec![
@@ -1064,6 +1069,27 @@ fn the_hit_records_of_a_found_subject_show_the_tables_subject_frame() {
             } = super::support::search_called(&argv, &[(FIELDS, false)], true, None, None);
             assert_eq!(result, Ok(()), "{argv:?}");
             let table = String::from_utf8(sinks[0].clone()).expect("the rows are UTF-8");
+            let found_minus: Vec<(usize, i32)> = table
+                .lines()
+                .filter_map(|row| {
+                    let cells: Vec<&str> = row.split('\t').collect();
+                    let frame: i32 = cells[4].parse().expect("sframe");
+                    let high = cells[2]
+                        .parse::<usize>()
+                        .expect("sstart")
+                        .max(cells[3].parse().expect("send"));
+                    (cells[0] == cells[1] && frame < 0).then_some((high, frame))
+                })
+                .collect();
+            assert!(
+                !found_minus.is_empty(),
+                "{argv:?}: no minus-strand row of the found pair"
+            );
+            for (high, frame) in found_minus {
+                let in_record =
+                    crate::blastinput::seq_range::record_frame(false, high - 1, RECORD_LENGTH);
+                assert_ne!(frame, in_record, "{argv:?}: high end {high}");
+            }
             let mut rows: Vec<String> = table
                 .lines()
                 .map(|row| row.splitn(3, '\t').nth(2).unwrap_or_default().to_owned())

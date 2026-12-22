@@ -1,0 +1,58 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/x76/sn_two_ids_split.fa).
+           3 sequences; 340 total letters
+
+
+
+Query= NM_000001.1 q two ids
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NM_000001.1 q two ids                                                 222     3e-63
+s3 s3                                                                 200     1e-56
+NM_000001.1 q two ids                                                 185     4e-52
+
+
+
+NM_000001.1  1    ATCATCGACGCTCCGTTCCACCACACCCACTCTAACGGTATCGCTACCGAAGACCACACC  60
+NM_000001.1  1    ............................................................  60
+NM_000001.1  1    ............................................................  60
+s3           1    .....T..................................C...................  60
+
+NM_000001.1  61   CGTTTCTCTATGTACGGTCCGACCCTGTGCGGTTGGTACGGTACCGGTATGGCTGACACC  120
+NM_000001.1  61   ............................................................  120
+NM_000001.1  61   ........................................                      100
+s3           61   ...............A..................................A.........  120
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 34743
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/x76/sn_two_ids_split.fa).
+    Posted date:  Unknown
+  Number of letters in database: 340
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

@@ -2363,11 +2363,16 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //   the registry's `[BLAST] BLASTDB`; seqdbalias.cpp:877-917, cited at
 //   `Resolver::expand`), and its removal unlinks the volume found there, which
 //   may be another database's in a folder of `BLASTDB`, with the old alias
-//   file: its build ends with exit status 0 (probe P-D41OA-TOTr1 P1,
-//   2026-12-23). LOSAT's listing fails there, as NCBI's does where the restart
-//   finds nothing (P1ctl): only the LMDB files are removed, the old alias file
-//   stays beside the new volumes, and the final open ends with exit status 2
-//   ("Could not find volume or alias file ...").
+//   file: makeblastdb's build then ends with exit status 0 (probe
+//   P-D41OA-TOTr1 P1, 2026-12-23). LOSAT's listing fails there, as NCBI's
+//   does where the restart finds nothing (makeblastdb: probe P1ctl;
+//   makeprofiledb: by NCBI's code), and each program ends as NCBI's does
+//   then. makeblastdb removes only the LMDB files, the old alias file stays
+//   beside the new volumes, and the final open ends with exit status 2
+//   ("Could not find volume or alias file ..."). makeprofiledb removes its
+//   RPS and LMDB files and ends with exit status 0: a build of one volume
+//   leaves the old alias file, which hides the new volume; one of several
+//   writes the new alias file over the old one.
 /// The files of the one database `db_base` for its removal: what `take` takes from where the name
 /// was found (the directory of the search path joined with it, without the extension of its alias
 /// or index file, and whether by the name's spelling: [`Found`]), before the files are read and

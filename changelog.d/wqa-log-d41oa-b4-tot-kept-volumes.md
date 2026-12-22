@@ -9,4 +9,5 @@
   BLAST+ does ("Unable to open input ... as BLAST db", exit status 2) instead of copying them.
   An old alias file that names a volume missing beside it but present in the working directory,
   where NCBI BLAST+ finds it, is now removed with the volumes beside it; before, LOSAT removed
-  only the old LMDB files, and the old alias file hid the new database.
+  only the old LMDB files (makeprofiledb: and its RPS files), and the old alias file hid the new
+  database (makeblastdb; makeprofiledb with one volume).

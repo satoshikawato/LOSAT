@@ -9,6 +9,7 @@
 use anyhow::{bail, Result};
 
 use crate::algorithm::blastp::hsp::BlastpHitList;
+use crate::algorithm::common::database::LineCheck;
 use crate::seqdb::rps::{
     recorded_volume_path, RpsOpenError, RpsVolumeFault, RpsVolumeFiles, VolumeNamed,
 };
@@ -580,14 +581,20 @@ pub(crate) fn report_ordinal_ids(
     // past the formatter's cut too: the first that cannot be read or that LOSAT refuses, in the
     // lists' order, is the batch's error. The volumes of several are searched bare (below; probe
     // xp3v of D1b-2: NCBI's Seq-aligns keep profile `ref|XP_000102.1|`).
+    // No NCBI counterpart: indexing only. NCBI reads the header at each Seq-align; the answer of
+    // a profile cannot change during the call, so each is read once (`LineCheck`, line PAUD
+    // PRE-RPSLINE: the queries' lists name the same profiles again and again), and a read that
+    // fails is not kept, so the first failure in the lists' order is the batch's error, as
+    // before.
     let erasing = db.drops_lineless_hits();
     if erasing && !bare {
+        let keeps_line = LineCheck::reading(db, SeqDb::keeps_line_of_oid);
         for list in lists.iter_mut().flatten() {
             list.hsplist_array.truncate(list.hsplist_count);
             let keep = list
                 .hsplist_array
                 .iter()
-                .map(|hsp_list| db.keeps_line_of_oid(hsp_list.oid))
+                .map(|hsp_list| keeps_line.read(hsp_list.oid))
                 .collect::<Result<Vec<bool>, _>>()
                 .map_err(|error| {
                     crate::algorithm::common::database::database_error(error, program)
@@ -611,6 +618,8 @@ pub(crate) fn report_ordinal_ids(
             )
         })
     };
+    // Each profile's read of the bare volumes' erasure, once (as `keeps_line` above).
+    let erases_a_line = LineCheck::reading(db, SeqDb::erases_a_line_of_oid);
     for (index, slot) in lists.iter_mut().enumerate() {
         let Some(list) = slot.as_mut() else {
             continue;
@@ -634,7 +643,7 @@ pub(crate) fn report_ordinal_ids(
             // stored header (the Seq-align's read; `erases_a_line_of_oid` reads the same bytes,
             // and meets NCBI's exception of an id list's lookup there).
             if erasing && bare {
-                match db.erases_a_line_of_oid(hsp_list.oid) {
+                match erases_a_line.read(hsp_list.oid) {
                     Err(error) => {
                         failed = Some(crate::algorithm::common::database::database_error(
                             error, program,

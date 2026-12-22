@@ -36,6 +36,7 @@ use crate::blastinput::seq_range::{
 use crate::cli::Commands;
 use crate::report::archive::options::RequestKind;
 use crate::report::blast_xml::XmlStats;
+use crate::report::pairwise::SumN;
 use crate::report::PairwiseHit;
 
 /// One report of a search: the bytes that the command line writes to `-out` for this
@@ -1838,7 +1839,7 @@ pub(super) fn records(
                 mismatch: hit.mismatch,
                 gap_open: counts.gap_opens,
                 gaps: counts.gaps,
-                sum_n: record.sum_n,
+                sum_n: record.sum_n.map(SumN::value),
                 comp_adjust_method: record.comp_adjust_method,
                 query_aligned: record.query_seq.clone(),
                 subject_aligned: record.subject_seq.clone(),

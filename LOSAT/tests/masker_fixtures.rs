@@ -847,7 +847,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 179] = [
+const REFUSED_ROWS: [RefusedRow; 184] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1382,6 +1382,53 @@ const REFUSED_ROWS: [RefusedRow; 179] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "one subject Bioseq in two hits",
+    },
+    // NCBI's own archive of `blastp -subject -parse_deflines -outfmt 11` whose -subject records
+    // `lcl|AB12|gb||AB12` and `pir|AB12|` NCBI takes for one Bioseq (the packed accession finds
+    // gb||AB12 by its name): its two hits name that Bioseq under the Seq-ids pir|AB12| and
+    // gb||AB12, which do not match. NCBI writes -outfmt 1 to 4 and 18 (exit status 0, its bytes
+    // stay in `ncbi/`); LOSAT refuses 1 to 4 as it does a11_x9_1 (`refuse_bioseq_in_hits`) and 18
+    // by the organism report's `check_skips` (line RG-KB item 12i-d; lifting is line RG-F3's item
+    // F-2HIT, one Bioseq under two Seq-ids). Its other formats give NCBI's bytes.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_4",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_18",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "Seq-aligns of one subject under ids that do not match",
     },
     // The rows of #1987 (D63) whose one subject Bioseq is in two hits under `-sorthits 1` (and
     // `-sorthsps 1`): NCBI writes them (exit status 0, its bytes stay in `ncbi/`), LOSAT refuses

@@ -264,6 +264,139 @@ fn a_null_matrix_name_stops_the_epilog_after_its_label() {
     assert!(crate::report::ostream::is_report_write_failure(&error));
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280 (cited at
+// `write_gap_penalties`)
+// The `Gap Penalties` line of the epilog of formats 0-4: the existence cost as an `int`, the
+// extension as the stream writes a double, which takes its exponent form from 1000000 on. NCBI
+// BLAST+ 2.17.0 (blastn -db tests/db_search/taxfilter/tfn, -task blastn, dc-megablast and
+// megablast -no_greedy, the same gap open and extension costs): 999999 writes `Extension:
+// 999999`, 1000000 `Extension: 1e+06`, 1234567 `Extension: 1.23457e+06`, 2147483647
+// `Extension: 2.14748e+09`, each with the existence cost whole (rows `db.gpx.*`). BLASTN's,
+// BLASTP's and BLASTX's epilogs write the line alike (the protein programs take only the costs
+// of their matrix's table, all below 1000000), and BLASTN's half number of a zero extension cost
+// is written whole.
+#[test]
+fn the_gap_extension_is_written_as_the_stream_writes_a_double() {
+    let blastn_report = |gap_open: i32, gap_extend: i32| BlastnPairwiseReport {
+        intro: BlastnIntro {
+            megablast: false,
+            indexed_megablast: false,
+            matrix_only: false,
+        },
+        database_name: b"tfn".to_vec(),
+        database_num_sequences: 16,
+        database_total_letters: 10_937,
+        database: None,
+        reward: 1,
+        penalty: -2,
+        gap_open,
+        gap_extend,
+        zero_gap_extension_formula: true,
+        window_size: 0,
+        gapped: true,
+        num_descriptions: 500,
+        num_alignments: 250,
+        unsearched: Vec::new(),
+        epilog: true,
+        parsed_subjects: Vec::new(),
+        subject_sources: Vec::new(),
+        subject_oids: None,
+        ancillary: None,
+    };
+    let protein_report = |gap_open: i32, gap_extend: i32| BlastpPairwiseReport {
+        version: "2.17.0+".into(),
+        database_name: b"d".to_vec(),
+        database_num_sequences: 1,
+        database_total_letters: 10,
+        matrix_name: Some("BLOSUM62".into()),
+        gap_open,
+        gap_extend,
+        word_threshold: 11.0,
+        window_size: 40,
+        gapped_karlin: Default::default(),
+        gumbel: None,
+        gapped: true,
+        show_linked_set_size: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        ancillary: None,
+    };
+    let blastx_options = BlastxPairwiseOptions {
+        word_threshold: 12.0,
+        gapped: true,
+        sum_stats: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+    };
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    for (gap_open, gap_extend, line) in [
+        (11, 1, "Gap Penalties: Existence: 11, Extension: 1\n"),
+        (
+            999_999,
+            999_999,
+            "Gap Penalties: Existence: 999999, Extension: 999999\n",
+        ),
+        (
+            1_000_000,
+            1_000_000,
+            "Gap Penalties: Existence: 1000000, Extension: 1e+06\n",
+        ),
+        (
+            5,
+            1_000_000,
+            "Gap Penalties: Existence: 5, Extension: 1e+06\n",
+        ),
+        (
+            1_234_567,
+            1_234_567,
+            "Gap Penalties: Existence: 1234567, Extension: 1.23457e+06\n",
+        ),
+        (
+            i32::MAX,
+            i32::MAX,
+            "Gap Penalties: Existence: 2147483647, Extension: 2.14748e+09\n",
+        ),
+    ] {
+        let mut line_only = Vec::new();
+        write_gap_penalties(&mut line_only, gap_open, f64::from(gap_extend)).unwrap();
+        assert_eq!(text(line_only), line);
+
+        let mut blastn = Vec::new();
+        write_blastn_final_footer(&mut blastn, &blastn_report(gap_open, gap_extend), false)
+            .unwrap();
+        assert!(
+            text(blastn).ends_with(&format!("\nMatrix: blastn matrix 1 -2\n{line}")),
+            "blastn {gap_extend}"
+        );
+
+        let report = protein_report(gap_open, gap_extend);
+        let mut blastp = Vec::new();
+        write_blastp_final_footer(&mut blastp, &report, None, false).unwrap();
+        assert!(
+            text(blastp).ends_with(&format!(
+                "\nMatrix: BLOSUM62\n{line}Neighboring words threshold: 11\n\
+                 Window for multiple hits: 40\n"
+            )),
+            "blastp {gap_extend}"
+        );
+        let mut blastx = Vec::new();
+        write_blastx_epilog(&mut blastx, &report, &blastx_options, None, false).unwrap();
+        assert!(
+            text(blastx).ends_with(&format!(
+                "\nMatrix: BLOSUM62\n{line}Neighboring words threshold: 12\n\
+                 Window for multiple hits: 40\n"
+            )),
+            "blastx {gap_extend}"
+        );
+    }
+
+    // BLASTN's zero extension cost: the reward less twice the penalty, halved (NCBI BLAST+
+    // 2.17.0, -task megablast -gapopen 0 -gapextend 0: `Extension: 2.5`).
+    let mut zero = Vec::new();
+    write_blastn_final_footer(&mut zero, &blastn_report(0, 0), false).unwrap();
+    assert!(text(zero).ends_with("\nGap Penalties: Existence: 0, Extension: 2.5\n"));
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:642-649 (`s_SetFlags`,
 // cited at `report::query_anchored`) and c++/src/algo/blast/blastinput/blast_args.cpp:2980-2987
 // (cited at `PairwiseView::report_sort`).

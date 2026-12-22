@@ -3781,20 +3781,38 @@ fn write_blastp_final_footer<W: ReportWrite>(
         )?,
     }
     write_matrix_line(writer, report.matrix_name.as_deref())?;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2288 (cited at
-    // `write_blastn_final_footer`): with `options.GetGappedMode()` true it writes "Gap Penalties: ".
     if report.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, report.gap_extend
-        )?;
+        write_gap_penalties(writer, report.gap_open, f64::from(report.gap_extend))?;
     }
     write_epilog_end(
         writer,
         report.word_threshold,
         report.window_size as i64,
         html,
+    )
+}
+
+/// The `Gap Penalties` line of `CBlastFormat::PrintEpilog` of formats 0-4, the one place of it for
+/// every program, which writes it in a gapped search (`GetGappedMode()`): the existence cost, an
+/// `int`, then the extension, a double (the extension cost, or BLASTN's value for an extension
+/// cost of 0, `write_blastn_final_footer`) written with the stream's default format
+/// (`cpp_default_double`): an extension cost of 999999 is `999999`, one of 1000000 `1e+06`, one
+/// of 1234567 `1.23457e+06` (NCBI BLAST+ 2.17.0, rows `db.gpx.*`). The protein programs take only
+/// the costs of their matrix's table (`Blast_KarlinBlkGappedLoadFromTables`), all below 1000000,
+/// which both forms write alike.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280
+/// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_options.hpp:415-418
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3576-3646
+fn write_gap_penalties<W: Write + ?Sized>(
+    writer: &mut W,
+    gap_open: i32,
+    gap_extension: f64,
+) -> io::Result<()> {
+    writeln!(
+        writer,
+        "Gap Penalties: Existence: {gap_open}, Extension: {}",
+        cpp_default_double(gap_extension)
     )
 }
 
@@ -6410,8 +6428,10 @@ fn write_query_footer<W: crate::report::ostream::ReportWrite>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2261-2279
 // The word threshold and the window size are 0 for blastn (blast_format.cpp:2281-2288),
-// so those lines are not printed. The extension is a whole or half number, which the
-// C++ stream and Rust print alike (`2`, `2.5`).
+// so those lines are not printed. The extension is the extension cost, or for a cost of 0
+// in the tasks megablast and blastn (`zero_gap_extension_formula`) the reward less twice the
+// penalty, halved; `write_gap_penalties` writes it as the stream writes a double (`2.5`,
+// `1e+06`).
 fn write_blastn_final_footer<W: ReportWrite>(
     writer: &mut W,
     report: &BlastnPairwiseReport,
@@ -6438,11 +6458,7 @@ fn write_blastn_final_footer<W: ReportWrite>(
         f64::from(report.gap_extend)
     };
     if report.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, gap_extension
-        )?;
+        write_gap_penalties(writer, report.gap_open, gap_extension)?;
     }
     write_epilog_end(writer, 0.0, report.window_size as i64, html)
 }
@@ -8677,11 +8693,7 @@ pub fn write_blastx_epilog(
     }
     write_matrix_line(writer, report.matrix_name.as_deref())?;
     if options.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, report.gap_extend
-        )?;
+        write_gap_penalties(writer, report.gap_open, f64::from(report.gap_extend))?;
     }
     write_epilog_end(
         writer,

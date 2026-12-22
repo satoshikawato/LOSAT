@@ -385,8 +385,8 @@ function originText(origin: ToolFileOrigin): string {
       return `made by run ${origin.runNumber}`;
     case 'archive':
       return `from run ${origin.runNumber} (-outfmt 11)`;
-    case 'read':
-      return `read by run ${origin.runNumber}`;
+    case 'given':
+      return `given to run ${origin.runNumber}`;
     case 'saved':
       return `saved for taxonomy ID ${origin.taxid}`;
   }

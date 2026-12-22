@@ -457,9 +457,9 @@ pub(crate) struct CompactLoc {
     ids: LocIds,
     /// Whether `strand` waits for the picks of ties (`TseFeatureIndex::loc_strand`).
     deferred: Deferred,
-    /// Whether `sequence::GetLength` throws for the location (`loc_throws`).
+    /// Whether `sequence::GetLength` throws for the location (`LocReads`).
     length_unknown: bool,
-    /// Whether `GetReverseComplement` throws for the location (`loc_throws`).
+    /// Whether `GetReverseComplement` throws for the location (`LocReads`).
     revcomp_unsupported: bool,
     /// What `GetOverlappingFeatures` reads of the location and of its reverse complement
     /// (`query_reads`, `overlap_query`).
@@ -485,9 +485,9 @@ enum QueryReads {
     /// A `whole` top level: the whole range on the unknown strand.
     Whole,
     /// An `int`, `pnt`, `packed-int`, `mix` or `packed-pnt` top level: its start and its stop
-    /// at their positional extremes (`seq_loc_extreme`) and its strand where set.
+    /// at their positional extremes (`LocReads`) and its strand where set.
     At { start: u32, stop: u32, strand: i32 },
-    /// Reading the start, the stop or the strand throws (`seq_loc_extreme`).
+    /// Reading the start, the stop or the strand throws (`LocReads`).
     Throws(LocThrow),
 }
 
@@ -6090,8 +6090,9 @@ impl OwnStrand {
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3541-3630
 pub(super) fn extract_loc(root: &Value, interner: &mut SeqIdInterner) -> CompactLoc {
     let mut out = CompactLoc::default();
-    (out.length_unknown, out.revcomp_unsupported) = loc_throws(root);
-    out.query = [query_reads(root, false), query_reads(root, true)];
+    let reads = [loc_reads(root, false), loc_reads(root, true)];
+    (out.length_unknown, out.revcomp_unsupported) = (reads[0].length_throws, reads[0].revcomp_throws);
+    out.query = [query_reads(root, &reads[0]), query_reads(root, &reads[1])];
     let Some((choice, inner)) = as_choice(root) else {
         return out;
     };
@@ -6144,41 +6145,364 @@ pub(super) fn extract_loc(root: &Value, interner: &mut SeqIdInterner) -> Compact
     out
 }
 
-/// Whether `sequence::GetLength` and `GetReverseComplement` throw for the `Seq-loc` `loc`: the
-/// first for a location not set, `feat` or `equiv` (through `mix`), the second for one not set,
-/// `feat` or `bond` (through `mix` and `equiv`).
+/// What NCBI reads of a `Seq-loc` (`loc_reads`), or of the reverse complement that
+/// `GetReverseComplement` makes of it: whether `sequence::GetLength` and `GetReverseComplement`
+/// throw for it, whether it has a `feat` part and names a Seq-id, its `GetStrand` and
+/// `IsSetStrand`, and its `GetStart` and `GetStop` at their positional extremes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LocReads {
+    /// `sequence::GetLength` throws: for a location not set, `feat` or `equiv` (through `mix`).
+    length_throws: bool,
+    /// `GetReverseComplement` throws: for a location not set, `feat` or `bond` (through `mix`
+    /// and `equiv`).
+    revcomp_throws: bool,
+    /// A part is a `feat` (through `mix` and `equiv`).
+    has_feat: bool,
+    /// `CSeq_loc::GetId` is not null for a location on one Seq-id: every `int`, `pnt`, `whole`,
+    /// `empty`, `packed-pnt` and `bond`, a `packed-int` with an interval, a `mix` or `equiv`
+    /// with a part that names one.
+    has_id: bool,
+    /// `CSeq_loc::GetStrand`.
+    strand: Result<i32, LocThrow>,
+    /// `CSeq_loc::IsSetStrand`.
+    set_strand: Result<bool, LocThrow>,
+    /// `CSeq_loc::GetStart` at its positional extreme.
+    start: Result<u32, LocThrow>,
+    /// `CSeq_loc::GetStop` at its positional extreme.
+    stop: Result<u32, LocThrow>,
+}
+
+/// NCBI's invalid position (`kInvalidSeqPos`).
+const INVALID_POS: u32 = u32::MAX;
+
+/// The reads (`LocReads`) of the `Seq-loc` `loc`, or (`rev`) of its reverse complement, made
+/// from a list on the heap: a `mix` and an `equiv` nest to any depth (the reader reads any
+/// depth), so a read of each part inside the read of the location that holds it would recurse
+/// as deep as they nest. Each location's reads are made once, from those of its parts
+/// (`leaf_reads`, `PartReads`).
+fn loc_reads(loc: &Value, rev: bool) -> LocReads {
+    /// An open `mix` or `equiv`: its parts, how many of them are read, and their reads.
+    struct Open<'a> {
+        choice: usize,
+        parts: &'a [Value],
+        read: usize,
+        reads: PartReads,
+    }
+    let (mix, equiv) = (member::seq_loc::MIX.index(), member::seq_loc::EQUIV.index());
+    let mut open: Vec<Open<'_>> = Vec::new();
+    let mut next = loc;
+    loop {
+        // The reads made, with the choice of the location they are of.
+        let mut done = match as_choice(next) {
+            Some((choice, inner)) if choice == mix || choice == equiv => {
+                open.push(Open {
+                    choice,
+                    parts: as_list(inner).unwrap_or_default(),
+                    read: 0,
+                    reads: PartReads::default(),
+                });
+                None
+            }
+            node => Some((node.map(|(choice, _)| choice), leaf_reads(node, rev))),
+        };
+        // The reads made go to the location that holds them, until one has a part left.
+        loop {
+            let Some(top) = open.last_mut() else {
+                return done.expect("the reads of the location").1;
+            };
+            if let Some((choice, reads)) = done.take() {
+                top.reads.add(choice, &reads);
+            }
+            // The parts in the order of the location, or (`rev`) of its reverse complement.
+            if top.read < top.parts.len() {
+                let at = if rev {
+                    top.parts.len() - 1 - top.read
+                } else {
+                    top.read
+                };
+                top.read += 1;
+                let parts = top.parts;
+                next = &parts[at];
+                break;
+            }
+            let top = open.pop().expect("an open mix or equiv");
+            let reads = top
+                .reads
+                .close(top.choice == equiv, top.parts.is_empty(), rev);
+            done = Some((Some(top.choice), reads));
+        }
+    }
+}
+
+/// The reads (`LocReads`) of a location that is neither a `mix` nor an `equiv` (`node`: its
+/// choice and value, `None` for a location not set), or (`rev`) of its reverse complement, whose
+/// `int`, `pnt` and `packed-pnt` strands are reversed (an unset one reads as unknown) and whose
+/// `packed-int` intervals come in reverse order. `GetStrand` throws for `feat` and a reversed
+/// `bond` (`GetReverseComplement` throws for it first), which are not modeled. `GetStart` and
+/// `GetStop`: `INVALID_POS` for `null`, `empty`, a location not set and a `packed-int` without
+/// intervals; a `packed-int` reads its last interval for the start (its first for the stop)
+/// when its strand is a reverse one, a `packed-pnt` its last point when its own strand is a
+/// reverse one; `feat`, a reversed `bond` and a `packed-pnt` without points are not modeled.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:88-114
 /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_reverse_complementer.cpp:84-154
-fn loc_throws(loc: &Value) -> (bool, bool) {
-    let Some((c, inner)) = as_choice(loc) else {
-        return (true, true);
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:858-878
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:880-906
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:915-1009
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqint.cpp:78-90,188-210,220-236
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqpnt.cpp:55-62,172-189
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_bond.cpp:56-76
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_interval.cpp:230-241
+/// NCBI reference (598d8ae6): c++/include/objects/seqloc/Na_strand.hpp:90-104
+fn leaf_reads(node: Option<(usize, &Value)>, rev: bool) -> LocReads {
+    let Some((c, inner)) = node else {
+        return LocReads {
+            length_throws: true,
+            revcomp_throws: true,
+            has_feat: false,
+            has_id: false,
+            strand: Ok(0),
+            set_strand: Ok(false),
+            start: Ok(INVALID_POS),
+            stop: Ok(INVALID_POS),
+        };
     };
-    if c == member::seq_loc::FEAT.index() {
-        return (true, true);
-    }
-    let mix = c == member::seq_loc::MIX.index();
-    let equiv = c == member::seq_loc::EQUIV.index();
-    let (mut length, mut revcomp) = (equiv, c == member::seq_loc::BOND.index());
-    if mix || equiv {
-        for part in as_list(inner).unwrap_or_default() {
-            let (l, r) = loc_throws(part);
-            length |= mix && l;
-            revcomp |= r;
+    let leaf = |s: Option<i32>| {
+        let s = s.unwrap_or(0);
+        if rev {
+            reverse_strand(s)
+        } else {
+            s
         }
+    };
+    let set = |v: &Value, m: usize| rev || strand_member(v, m).is_some();
+    let pos = |v: &Value, m: usize| int_member(v, m).unwrap_or(0) as u32;
+    let interval = |iv: &Value, stop: bool| {
+        let from = pos(iv, member::seq_interval::FROM.index());
+        if stop {
+            int_member(iv, member::seq_interval::TO.index()).map_or(from, |n| n as u32)
+        } else {
+            from
+        }
+    };
+    let mut reads = LocReads {
+        length_throws: false,
+        revcomp_throws: false,
+        has_feat: false,
+        has_id: c != member::seq_loc::NULL.index() && c != member::seq_loc::FEAT.index(),
+        strand: Ok(0),
+        set_strand: Ok(false),
+        start: Err(LocThrow::Unmodeled),
+        stop: Err(LocThrow::Unmodeled),
+    };
+    if c == member::seq_loc::NULL.index() || c == member::seq_loc::EMPTY.index() {
+        (reads.start, reads.stop) = (Ok(INVALID_POS), Ok(INVALID_POS));
+    } else if c == member::seq_loc::WHOLE.index() {
+        reads.strand = Ok(3);
+        (reads.start, reads.stop) = (Ok(0), Ok(INVALID_POS - 1));
+    } else if c == member::seq_loc::INT.index() {
+        let strand = member::seq_interval::STRAND.index();
+        reads.strand = Ok(leaf(strand_member(inner, strand)));
+        reads.set_strand = Ok(set(inner, strand));
+        (reads.start, reads.stop) = (Ok(interval(inner, false)), Ok(interval(inner, true)));
+    } else if c == member::seq_loc::PNT.index() {
+        let strand = member::seq_point::STRAND.index();
+        reads.strand = Ok(leaf(strand_member(inner, strand)));
+        reads.set_strand = Ok(set(inner, strand));
+        let point = pos(inner, member::seq_point::POINT.index());
+        (reads.start, reads.stop) = (Ok(point), Ok(point));
+    } else if c == member::seq_loc::PACKED_PNT.index() {
+        let strand = leaf(strand_member(
+            inner,
+            member::packed_seqpnt::STRAND.index(),
+        ));
+        reads.strand = Ok(strand);
+        reads.set_strand = Ok(set(inner, member::packed_seqpnt::STRAND.index()));
+        let (mut first, mut last) = (None, None);
+        if let Some(v) = inner.member(member::packed_seqpnt::POINTS.index()) {
+            for_each_packed_point(v, |pt| {
+                first.get_or_insert(pt as u32);
+                last = Some(pt as u32);
+            });
+        }
+        let (start, stop) = if is_reverse_strand(strand) {
+            (last, first)
+        } else {
+            (first, last)
+        };
+        reads.start = start.ok_or(LocThrow::Unmodeled);
+        reads.stop = stop.ok_or(LocThrow::Unmodeled);
+    } else if c == member::seq_loc::PACKED_INT.index() {
+        let ints = as_list(inner).unwrap_or_default();
+        let strand_of = |iv: &Value| leaf(strand_member(iv, member::seq_interval::STRAND.index()));
+        let mut fold = StrandFold::default();
+        if rev {
+            ints.iter().rev().for_each(|iv| fold.add(strand_of(iv)));
+        } else {
+            ints.iter().for_each(|iv| fold.add(strand_of(iv)));
+        }
+        let strand = fold.value();
+        reads.has_id = !ints.is_empty();
+        reads.strand = Ok(strand);
+        reads.set_strand = Ok(ints
+            .iter()
+            .any(|iv| set(iv, member::seq_interval::STRAND.index())));
+        let end = |stop: bool| {
+            let last = is_reverse_strand(strand) ^ stop ^ rev;
+            let iv = if last { ints.last() } else { ints.first() };
+            iv.map_or(INVALID_POS, |iv| interval(iv, stop))
+        };
+        (reads.start, reads.stop) = (Ok(end(false)), Ok(end(true)));
+    } else if c == member::seq_loc::BOND.index() {
+        reads.revcomp_throws = true;
+        if rev {
+            reads.strand = Err(LocThrow::Unmodeled);
+        } else {
+            let point = |m: usize| inner.member(m);
+            let strand = |m: usize| {
+                point(m).map_or(0, |p| {
+                    strand_member(p, member::seq_point::STRAND.index()).unwrap_or(0)
+                })
+            };
+            reads.strand = Ok(bond_strand(
+                strand(member::seq_bond::A.index()),
+                strand(member::seq_bond::B.index()),
+            ));
+            let at = |m: usize| point(m).map(|p| pos(p, member::seq_point::POINT.index()));
+            let a = at(member::seq_bond::A.index()).unwrap_or(0);
+            let b = at(member::seq_bond::B.index()).unwrap_or(a);
+            (reads.start, reads.stop) = (Ok(a.min(b)), Ok(a.max(b)));
+        }
+    } else if c == member::seq_loc::FEAT.index() {
+        (reads.length_throws, reads.revcomp_throws, reads.has_feat) = (true, true, true);
+        reads.strand = Err(LocThrow::Unmodeled);
     }
-    (length, revcomp)
+    reads
 }
 
-/// What `GetOverlappingFeatures` reads of the `Seq-loc` `loc`, or (`rev`) of the reverse
-/// complement `GetReverseComplement` makes of it, before it makes its feature iterator
-/// (`QueryReads`): for `int`, `pnt`, `packed-int`, `mix` and `packed-pnt`, the start and the
-/// stop at their positional extremes (`seq_loc_extreme`) and the strand where set
-/// (`seq_loc_is_set_strand`, `seq_loc_strand`), or `Throws` when one of these reads throws.
+/// The reads of the parts of a `mix` or `equiv` (`loc_reads`), in the order of the location or
+/// of its reverse complement. A `mix`'s `GetStrand` skips `null` and `empty` parts and is
+/// `other` at a part without a Seq-id, and it throws at a part whose `GetStrand` throws; its
+/// `IsSetStrand` asks its parts in order for a strand other than unknown (`GetStrand`, which
+/// can throw); its `GetStart` and `GetStop` (`INVALID_POS` when it has no part) read its last
+/// part that is not `null` for the start (its first for the stop) when its strand is a reverse
+/// one, and a read of no part (a `mix` of `null` parts only) is not modeled. An `equiv`'s
+/// `GetStrand` and `GetStop` throw; its `GetStart` (which a `mix` never reaches: its strand
+/// throws first) is not modeled.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:858-878,880-906,915-1009
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:57-79,105-117,203-216
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:219-255,258-273
+#[derive(Default)]
+struct PartReads {
+    length_throws: bool,
+    revcomp_throws: bool,
+    has_feat: bool,
+    has_id: bool,
+    /// The `GetStrand` fold, and what it gave when it stopped.
+    strand: StrandFold,
+    strand_end: Option<Result<i32, LocThrow>>,
+    /// `IsSetStrand` once a part decides it.
+    set_strand: Option<Result<bool, LocThrow>>,
+    /// The `GetStart` and `GetStop` of the first and the last part read that is not `null`.
+    first: Option<(Result<u32, LocThrow>, Result<u32, LocThrow>)>,
+    last: Option<(Result<u32, LocThrow>, Result<u32, LocThrow>)>,
+}
+
+impl PartReads {
+    /// Adds the reads of the next part (`choice`: its choice, `None` for one not set).
+    fn add(&mut self, choice: Option<usize>, part: &LocReads) {
+        self.length_throws |= part.length_throws;
+        self.revcomp_throws |= part.revcomp_throws;
+        self.has_feat |= part.has_feat;
+        self.has_id |= part.has_id;
+        let null = choice == Some(member::seq_loc::NULL.index());
+        let empty = choice == Some(member::seq_loc::EMPTY.index());
+        if self.strand_end.is_none() && !null && !empty {
+            match part.strand {
+                _ if !part.has_id => self.strand_end = Some(Ok(255)),
+                Ok(s) => self.strand.add(s),
+                Err(e) => self.strand_end = Some(Err(e)),
+            }
+        }
+        if self.set_strand.is_none() {
+            match part.strand {
+                Ok(0) => {}
+                Ok(_) => self.set_strand = Some(Ok(true)),
+                Err(e) => self.set_strand = Some(Err(e)),
+            }
+        }
+        if !null {
+            let ends = (part.start, part.stop);
+            self.first.get_or_insert(ends);
+            self.last = Some(ends);
+        }
+    }
+
+    /// The reads of the `mix` (or `equiv`) whose parts were added (`empty`: it has none), in
+    /// the order of its reverse complement when `rev`.
+    fn close(self, equiv: bool, empty: bool, rev: bool) -> LocReads {
+        let (strand, set_strand, start, stop) = if equiv {
+            (
+                Err(LocThrow::EquivStrand),
+                Ok(false),
+                Err(LocThrow::Unmodeled),
+                Err(LocThrow::EquivStop),
+            )
+        } else {
+            let strand = self.strand_end.unwrap_or(Ok(self.strand.value()));
+            // The first and the last part that is not `null`, in the order of the location.
+            let (first, last) = if rev {
+                (self.last, self.first)
+            } else {
+                (self.first, self.last)
+            };
+            let end = |stop: bool| match strand {
+                _ if empty => Ok(INVALID_POS),
+                Err(e) => Err(e),
+                Ok(s) => {
+                    let part = if is_reverse_strand(s) ^ stop ^ rev {
+                        last
+                    } else {
+                        first
+                    };
+                    let (start, end) = part.ok_or(LocThrow::Unmodeled)?;
+                    if stop {
+                        end
+                    } else {
+                        start
+                    }
+                }
+            };
+            (
+                strand,
+                self.set_strand.unwrap_or(Ok(false)),
+                end(false),
+                end(true),
+            )
+        };
+        LocReads {
+            length_throws: equiv || self.length_throws,
+            revcomp_throws: self.revcomp_throws,
+            has_feat: self.has_feat,
+            has_id: self.has_id,
+            strand,
+            set_strand,
+            start,
+            stop,
+        }
+    }
+}
+
+/// What `GetOverlappingFeatures` reads of the `Seq-loc` `loc` (`reads`: its `loc_reads`, or
+/// those of the reverse complement `GetReverseComplement` makes of it) before it makes its
+/// feature iterator (`QueryReads`): for `int`, `pnt`, `packed-int`, `mix` and `packed-pnt`,
+/// the start and the stop at their positional extremes and the strand where set, or `Throws`
+/// when one of these reads throws.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:979-998
 /// NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_reverse_complementer.cpp:61-154
-fn query_reads(loc: &Value, rev: bool) -> QueryReads {
+fn query_reads(loc: &Value, reads: &LocReads) -> QueryReads {
     let Some((c, _)) = as_choice(loc) else {
         return QueryReads::Other;
     };
@@ -6198,17 +6522,13 @@ fn query_reads(loc: &Value, rev: bool) -> QueryReads {
     if !positional.contains(&c) {
         return QueryReads::Other;
     }
-    if loc_has_feat(loc) {
+    if reads.has_feat {
         return QueryReads::Throws(LocThrow::Unmodeled);
     }
     let read = || {
-        let start = seq_loc_extreme(loc, rev, false)?;
-        let stop = seq_loc_extreme(loc, rev, true)?;
-        let strand = if seq_loc_is_set_strand(loc, rev)? {
-            seq_loc_strand(loc, rev)?
-        } else {
-            0
-        };
+        let start = reads.start?;
+        let stop = reads.stop?;
+        let strand = if reads.set_strand? { reads.strand? } else { 0 };
         Ok(QueryReads::At {
             start,
             stop,
@@ -6216,19 +6536,6 @@ fn query_reads(loc: &Value, rev: bool) -> QueryReads {
         })
     };
     read().unwrap_or_else(QueryReads::Throws)
-}
-
-/// Whether `loc` has a `feat` part (through `mix` and `equiv`).
-fn loc_has_feat(loc: &Value) -> bool {
-    match as_choice(loc) {
-        Some((c, _)) if c == member::seq_loc::FEAT.index() => true,
-        Some((c, inner))
-            if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() =>
-        {
-            as_list(inner).unwrap_or_default().iter().any(loc_has_feat)
-        }
-        _ => false,
-    }
 }
 
 /// The integer member `m` of `v` (a position) when set.
@@ -6244,17 +6551,6 @@ fn strand_member(v: &Value, m: usize) -> Option<i32> {
     match v.member(m) {
         Some(Value::Enum(s)) => Some(*s),
         _ => None,
-    }
-}
-
-/// The parts of a `mix` or `packed-int` in the order of the location, or (`rev`) of its reverse
-/// complement.
-fn loc_parts(inner: &Value, rev: bool) -> Vec<&Value> {
-    let parts = as_list(inner).unwrap_or_default();
-    if rev {
-        parts.iter().rev().collect()
-    } else {
-        parts.iter().collect()
     }
 }
 
@@ -6274,227 +6570,9 @@ fn bond_strand(mut a: i32, mut b: i32) -> i32 {
     }
 }
 
-/// `CSeq_loc::GetStrand` of `loc`, or (`rev`) of its reverse complement, whose `int`, `pnt` and
-/// `packed-pnt` strands are reversed (an unset one reads as unknown) and whose `packed-int` and
-/// `mix` parts come in reverse order: a `mix` skips `null` and `empty` parts and is `other` at
-/// a part without a Seq-id (`loc_has_id`). Throws for `equiv`; `feat` and a reversed `bond`
-/// (`GetReverseComplement` throws for it first) are not modeled.
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:880-906
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:219-255
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqint.cpp:188-210
-/// NCBI reference (598d8ae6): c++/include/objects/seqloc/Na_strand.hpp:90-104
+/// `CSeq_loc::GetStrand` of `loc`, or (`rev`) of its reverse complement (`LocReads::strand`).
 pub(super) fn seq_loc_strand(loc: &Value, rev: bool) -> Result<i32, LocThrow> {
-    let leaf = |s: Option<i32>| {
-        let s = s.unwrap_or(0);
-        if rev {
-            reverse_strand(s)
-        } else {
-            s
-        }
-    };
-    let Some((c, inner)) = as_choice(loc) else {
-        return Ok(0);
-    };
-    if c == member::seq_loc::WHOLE.index() {
-        Ok(3)
-    } else if c == member::seq_loc::INT.index() {
-        Ok(leaf(strand_member(
-            inner,
-            member::seq_interval::STRAND.index(),
-        )))
-    } else if c == member::seq_loc::PNT.index() {
-        Ok(leaf(strand_member(
-            inner,
-            member::seq_point::STRAND.index(),
-        )))
-    } else if c == member::seq_loc::PACKED_PNT.index() {
-        Ok(leaf(strand_member(
-            inner,
-            member::packed_seqpnt::STRAND.index(),
-        )))
-    } else if c == member::seq_loc::PACKED_INT.index() {
-        let mut fold = StrandFold::default();
-        for iv in loc_parts(inner, rev) {
-            fold.add(leaf(strand_member(
-                iv,
-                member::seq_interval::STRAND.index(),
-            )));
-        }
-        Ok(fold.value())
-    } else if c == member::seq_loc::MIX.index() {
-        let mut fold = StrandFold::default();
-        for part in loc_parts(inner, rev) {
-            match as_choice(part) {
-                Some((pc, _))
-                    if pc == member::seq_loc::NULL.index()
-                        || pc == member::seq_loc::EMPTY.index() => {}
-                _ if !loc_has_id(part) => return Ok(255),
-                _ => fold.add(seq_loc_strand(part, rev)?),
-            }
-        }
-        Ok(fold.value())
-    } else if c == member::seq_loc::BOND.index() {
-        if rev {
-            return Err(LocThrow::Unmodeled);
-        }
-        let point = |m: usize| {
-            inner.member(m).map_or(0, |p| {
-                strand_member(p, member::seq_point::STRAND.index()).unwrap_or(0)
-            })
-        };
-        Ok(bond_strand(
-            point(member::seq_bond::A.index()),
-            point(member::seq_bond::B.index()),
-        ))
-    } else if c == member::seq_loc::EQUIV.index() {
-        Err(LocThrow::EquivStrand)
-    } else if c == member::seq_loc::FEAT.index() {
-        Err(LocThrow::Unmodeled)
-    } else {
-        Ok(0)
-    }
-}
-
-/// `CSeq_loc::IsSetStrand` of `loc`, or (`rev`) of its reverse complement, whose `int`, `pnt`,
-/// `packed-pnt` and intervals all have their strands set: a `mix` asks its parts in order for a
-/// strand other than unknown (`seq_loc_strand`, which can throw).
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:858-878
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:203-216
-fn seq_loc_is_set_strand(loc: &Value, rev: bool) -> Result<bool, LocThrow> {
-    let Some((c, inner)) = as_choice(loc) else {
-        return Ok(false);
-    };
-    let set = |v: &Value, m: usize| rev || strand_member(v, m).is_some();
-    if c == member::seq_loc::INT.index() {
-        Ok(set(inner, member::seq_interval::STRAND.index()))
-    } else if c == member::seq_loc::PNT.index() {
-        Ok(set(inner, member::seq_point::STRAND.index()))
-    } else if c == member::seq_loc::PACKED_PNT.index() {
-        Ok(set(inner, member::packed_seqpnt::STRAND.index()))
-    } else if c == member::seq_loc::PACKED_INT.index() {
-        Ok(loc_parts(inner, rev)
-            .into_iter()
-            .any(|iv| set(iv, member::seq_interval::STRAND.index())))
-    } else if c == member::seq_loc::MIX.index() {
-        for part in loc_parts(inner, rev) {
-            if seq_loc_strand(part, rev)? != 0 {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    } else {
-        Ok(false)
-    }
-}
-
-/// `CSeq_loc::GetStart` (`stop` false) or `GetStop` (`stop` true) of `loc` at its positional
-/// extreme, or (`rev`) of its reverse complement, whose `packed-int` and `mix` parts come in
-/// reverse order. `u32::MAX` (NCBI's invalid position) for `null`, `empty`, and an empty `mix`
-/// or `packed-int`; a `mix` or `packed-int` reads its last part for the start (its first for
-/// the stop) when its strand is a reverse one, a `mix` skipping `null` parts; a `packed-pnt`
-/// reads its last point for the start when its own strand is a reverse one. Throws for `GetStop`
-/// on an `equiv`; `GetStart` on one (which a `mix` never reaches: its strand throws first),
-/// `feat`, a reversed `bond`, and a read of no part (a `mix` of `null` parts only, a `packed-pnt`
-/// without points) are not modeled.
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:915-1009
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:57-79,105-117,258-273
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqint.cpp:78-90,220-236
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Packed_seqpnt.cpp:55-62,172-189
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_bond.cpp:56-76
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_interval.cpp:230-241
-fn seq_loc_extreme(loc: &Value, rev: bool, stop: bool) -> Result<u32, LocThrow> {
-    const INVALID: u32 = u32::MAX;
-    let Some((c, inner)) = as_choice(loc) else {
-        return Ok(INVALID);
-    };
-    let pos = |v: &Value, m: usize| int_member(v, m).unwrap_or(0) as u32;
-    let interval = |iv: &Value| {
-        let from = pos(iv, member::seq_interval::FROM.index());
-        if stop {
-            int_member(iv, member::seq_interval::TO.index()).map_or(from, |n| n as u32)
-        } else {
-            from
-        }
-    };
-    if c == member::seq_loc::NULL.index() || c == member::seq_loc::EMPTY.index() {
-        Ok(INVALID)
-    } else if c == member::seq_loc::WHOLE.index() {
-        Ok(if stop { INVALID - 1 } else { 0 })
-    } else if c == member::seq_loc::INT.index() {
-        Ok(interval(inner))
-    } else if c == member::seq_loc::PNT.index() {
-        Ok(pos(inner, member::seq_point::POINT.index()))
-    } else if c == member::seq_loc::PACKED_INT.index() {
-        let ints = as_list(inner).unwrap_or_default();
-        let last = is_reverse_strand(seq_loc_strand(loc, rev)?) ^ stop ^ rev;
-        let iv = if last { ints.last() } else { ints.first() };
-        Ok(iv.map_or(INVALID, interval))
-    } else if c == member::seq_loc::MIX.index() {
-        let parts = as_list(inner).unwrap_or_default();
-        if parts.is_empty() {
-            return Ok(INVALID);
-        }
-        let last = is_reverse_strand(seq_loc_strand(loc, rev)?) ^ stop ^ rev;
-        let null = member::seq_loc::NULL.index();
-        let not_null = |p: &&Value| as_choice(p).is_none_or(|(pc, _)| pc != null);
-        let part = if last {
-            parts.iter().rev().find(not_null)
-        } else {
-            parts.iter().find(not_null)
-        };
-        let part = part.ok_or(LocThrow::Unmodeled)?;
-        seq_loc_extreme(part, rev, stop)
-    } else if c == member::seq_loc::PACKED_PNT.index() {
-        let strand = strand_member(inner, member::packed_seqpnt::STRAND.index()).unwrap_or(0);
-        let strand = if rev { reverse_strand(strand) } else { strand };
-        let mut points = Vec::new();
-        if let Some(v) = inner.member(member::packed_seqpnt::POINTS.index()) {
-            for_each_packed_point(v, |pt| points.push(pt as u32));
-        }
-        let point = if is_reverse_strand(strand) ^ stop {
-            points.last()
-        } else {
-            points.first()
-        };
-        point.copied().ok_or(LocThrow::Unmodeled)
-    } else if c == member::seq_loc::BOND.index() {
-        if rev {
-            return Err(LocThrow::Unmodeled);
-        }
-        let point = |m: usize| {
-            inner
-                .member(m)
-                .map(|p| pos(p, member::seq_point::POINT.index()))
-        };
-        let a = point(member::seq_bond::A.index()).unwrap_or(0);
-        let b = point(member::seq_bond::B.index()).unwrap_or(a);
-        Ok(if stop { a.max(b) } else { a.min(b) })
-    } else if c == member::seq_loc::EQUIV.index() && stop {
-        Err(LocThrow::EquivStop)
-    } else {
-        Err(LocThrow::Unmodeled)
-    }
-}
-
-/// Whether `loc` names a Seq-id (`CSeq_loc::GetId` is not null for a location on one Seq-id):
-/// every `int`, `pnt`, `whole`, `empty`, `packed-pnt` and `bond`, a `packed-int` with an
-/// interval, a `mix` or `equiv` with a part that names one.
-///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:219-255
-fn loc_has_id(loc: &Value) -> bool {
-    let Some((c, inner)) = as_choice(loc) else {
-        return false;
-    };
-    if c == member::seq_loc::PACKED_INT.index() {
-        !as_list(inner).unwrap_or_default().is_empty()
-    } else if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() {
-        as_list(inner).unwrap_or_default().iter().any(loc_has_id)
-    } else {
-        c != member::seq_loc::NULL.index() && c != member::seq_loc::FEAT.index()
-    }
+    loc_reads(loc, rev).strand
 }
 
 /// Why NCBI's `CSeqMap` of a Bioseq cannot be built (`map_throw`): the map is built at its first

@@ -1074,12 +1074,19 @@ fn extract_user_object(val: &Value) -> AutoDefUserObject {
     let fields = val
         .member(member::user_object::DATA.index())
         .and_then(as_list)
-        .map(|list| list.iter().map(extract_user_field).collect())
+        .map(|list| list.iter().map(|field| extract_user_field(field, true)).collect())
         .unwrap_or_default();
     AutoDefUserObject { type_str, fields }
 }
 
-fn extract_user_field(val: &Value) -> AutoDefUserField {
+/// A `User-field` of a `User-object` as `CAutoDefOptions` and the HumanSTR comments read it
+/// (`AutoDefUserData`), with the fields of its `fields` data (`with_fields`), whose own `fields`
+/// data no reader reads (`CAutoDefOptions` reads the strings of the fields of `ModifierList`):
+/// fields nest to any depth (the reader reads any depth), so they are kept as `Other` and not
+/// read as deep as they nest.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_options.cpp:468-495
+fn extract_user_field(val: &Value, with_fields: bool) -> AutoDefUserField {
     let label = match val
         .member(member::user_field::LABEL.index())
         .and_then(as_choice)
@@ -1114,8 +1121,15 @@ fn extract_user_field(val: &Value) -> AutoDefUserField {
                     .collect(),
             )
         }
-        Some((c, Value::List(items))) if c == member::user_field::data::FIELDS.index() => {
-            AutoDefUserData::Fields(items.iter().map(extract_user_field).collect())
+        Some((c, Value::List(items)))
+            if with_fields && c == member::user_field::data::FIELDS.index() =>
+        {
+            AutoDefUserData::Fields(
+                items
+                    .iter()
+                    .map(|field| extract_user_field(field, false))
+                    .collect(),
+            )
         }
         _ => AutoDefUserData::Other,
     };

@@ -11360,11 +11360,17 @@ fn walk_of_a_and_b_by(
     let a = sequence(vec![gb("AA000001", 1)], 0);
     let b = lines(vec![vec![gb("BB000001", 1)], vec![gb("AA000001", 1)]])
         .in_database(DbSequence::of_unrestricted(1));
-    let parsed = |key: usize| match key {
-        0 => Some(&a),
-        1 => Some(&b),
-        _ => None,
-    };
+    walk_of_subjects(&[a, b], reports, (keeps_scope, call_only), call)
+}
+
+/// [`walk_of_a_and_b_by`] of the subjects `subjects` (the keys of `reports` index them).
+fn walk_of_subjects(
+    subjects: &[ParsedSubject],
+    reports: &[(usize, &[usize])],
+    (keeps_scope, call_only): (bool, bool),
+    call: &CallReads,
+) -> HitLoads {
+    let parsed = |key: usize| subjects.get(key);
     let reports = reports.iter().map(|&(batch, keys)| {
         (
             ReportRead {
@@ -11459,8 +11465,11 @@ fn a_walk_of_two_batches_keeps_a_record_of_each_scope() {
 // Line DBID hlb step 2d-1 (D-2d-1): a held report (`CallReads::held`, psiblast's XML2 and JSON)
 // is of the scope of its making, not of its arrival. NCBI makes query k's report at query k+1's
 // arrival, after `ResetScopeHistory` and that batch's prefetch, and the last at the epilog in a
-// scope of its own (psiblast_app.cpp:509-517, blast_format.cpp:2358-2399). A is B's (B's blob
-// registers A's id) where B's `Hit` loads first in the scope that makes the report.
+// scope of its own (psiblast_app.cpp:509-517, blast_format.cpp:2358-2399); the loader's `m_Ids`
+// stay (bdbloader.cpp:379-387). The q12 and q21 tests are NCBI 2.17.0's `psiblast -db "lkH lkS
+// lkT" -query lk_q12.faa` (`lk_q21.faa`) `-num_iterations 1 -outfmt 16` with
+// PRE_FETCH_SEQS_LIMIT=0 (the databases and queries in tests/db_search/multidb, Shape A of line
+// DBID hlb 2d): H, S and T ([`placed_subjects`]); q1's `Hit`s are H, S and T, q2's T, S and H.
 
 /// A held call whose last report is made at the epilog, in a scope of its own or not.
 fn held_call(epilog_in_scope: bool) -> CallReads {
@@ -11477,13 +11486,32 @@ fn held_walk_of_a_and_b(reports: &[(usize, &[usize])]) -> HitLoads {
     walk_of_a_and_b_by(reports, (false, false), &held_call(false))
 }
 
-// Shape A q12: query 1's report (B, A) is made in batch 2's scope, which gives B's record for A;
-// query 2's (A, B) at the epilog, where A is its own. The arrival map gave A's holder record to
-// query 2's report (defect D2 of line DBID hlb 2d).
+/// [`walk_of_subjects`] of H, S and T ([`placed_subjects`]) in a held call whose epilog makes the
+/// last report in a scope of its own (`held`), or in a call that is not held.
+fn walk_of_h_s_t(reports: &[(usize, &[usize])], held: bool) -> HitLoads {
+    let call = if held {
+        held_call(false)
+    } else {
+        CallReads::default()
+    };
+    walk_of_subjects(&placed_subjects(), reports, (false, false), &call)
+}
+
+/// Whether the answer `load` gives the record of `holder`.
+fn shows(load: HitLoad, holder: DbSequence) -> bool {
+    matches!(load, HitLoad::Shown(shown) if shown.holder() == Some(holder))
+}
+
+// Shape A q12: q1's report (H, S, T) is made at q2's arrival, in batch 2's scope, where H's
+// `Hit` loads H's Bioseq first: S writes H's record, T S's; q2's report (T, S, H) at the epilog,
+// where T's `Hit` loads S's Bioseq first: S writes its own (NCBI: Query_1 writes H, H, S;
+// Query_2 S, S, H). The arrival map gave H's record for S to q2's report (defect D2 of line DBID
+// hlb 2d).
 #[test]
 fn a_held_report_is_of_the_scope_of_its_making_q12() {
-    let b = DbSequence::of_unrestricted(1);
-    let loads = held_walk_of_a_and_b(&[(0, &[1, 0]), (1, &[0, 1])]);
+    let [h, s, _] = [0, 1, 2].map(DbSequence::of_unrestricted);
+    let reports: [(usize, &[usize]); 2] = [(0, &[0, 1, 2]), (1, &[2, 1, 0])];
+    let loads = walk_of_h_s_t(&reports, true);
     assert!(loads.scoped.split);
     assert_eq!((loads.scope_of(0), loads.scope_of(1)), (1, 2));
     assert_eq!(
@@ -11494,60 +11522,70 @@ fn a_held_report_is_of_the_scope_of_its_making_q12() {
         ),
         (0..0, 0..1, 1..2)
     );
-    assert!(matches!(loads.load_in(0, 0), HitLoad::Shown(_)));
+    // Query_1: H's own record for H, H's for S, S's for T.
+    assert_eq!(loads.load_in(0, 0), HitLoad::Loaded);
+    assert!(shows(loads.load_in(0, 1), h));
     assert_eq!(
-        loads.written_holder_in(0, 0).map(|(holder, _)| holder),
-        Some(b)
+        loads.written_holder_in(0, 1).map(|(holder, _)| holder),
+        Some(h)
     );
+    assert!(shows(loads.load_in(0, 2), s));
+    // Query_2: S's record for T, S's own for S, H's own for H.
+    assert!(shows(loads.load_in(1, 2), s));
+    assert_eq!(loads.load_in(1, 1), HitLoad::Placed);
+    assert_eq!(loads.written_holder_in(1, 1), None);
     assert_eq!(loads.load_in(1, 0), HitLoad::Loaded);
-    assert_eq!(loads.written_holder_in(1, 0), None);
     assert_eq!(
-        record_scopes(&loads, 0, 0..2),
-        [(Some(1), Some(b)), (Some(2), None)]
+        record_scopes(&loads, 1, 0..2),
+        [(Some(1), Some(h)), (Some(2), None)]
     );
-    // B is its own in each making's scope.
-    assert_eq!(
-        (loads.load_in(0, 1), loads.load_in(1, 1)),
-        (HitLoad::Loaded, HitLoad::Loaded)
-    );
-    // The same reports not held keep the arrival map: each report is of its batch's scope.
-    let arrival = walk_of_a_and_b(&[(0, &[1, 0]), (1, &[0, 1])], false);
+    // The same reports not held keep the arrival map: each report is of its batch's scope, where
+    // its `Hit`s load at its arrival.
+    let arrival = walk_of_h_s_t(&reports, false);
     assert!(arrival.scoped.split);
     assert_eq!((arrival.scope_of(0), arrival.scope_of(1)), (0, 1));
     assert_eq!(
         (arrival.scope_reports(0), arrival.scope_reports(1)),
         (0..1, 1..2)
     );
-    assert!(matches!(arrival.load_in(0, 0), HitLoad::Shown(_)));
-    assert_eq!(arrival.load_in(1, 0), HitLoad::Loaded);
+    assert!(shows(arrival.load_in(0, 1), h));
+    assert_eq!(arrival.load_in(1, 1), HitLoad::Placed);
 }
 
-// Shape A q21: query 1's report (A, B) is made in batch 2's scope, where A is its own; query 2's
-// (B, A) at the epilog, which gives B's record for A. The arrival map gave the epilog's scope no
-// report, so no check saw A's holder record and the writer's guard failed (defect D1).
+// Shape A q21: q2's report (T, S, H) is made at q1's arrival, in batch 2's scope, where T's
+// `Hit` loads S's Bioseq first: S writes its own; q1's report (H, S, T) at the epilog, where H's
+// `Hit` loads H's Bioseq first: S writes H's record (NCBI: Query_1 writes S, S, H; Query_2 H, H,
+// S). The arrival map gave the epilog's scope no report, so no check saw H's record for S and the
+// writer's guard failed (defect D1).
 #[test]
 fn a_held_report_is_of_the_scope_of_its_making_q21() {
-    let b = DbSequence::of_unrestricted(1);
-    let loads = held_walk_of_a_and_b(&[(0, &[0, 1]), (1, &[1, 0])]);
+    let [h, s, _] = [0, 1, 2].map(DbSequence::of_unrestricted);
+    let loads = walk_of_h_s_t(&[(0, &[2, 1, 0]), (1, &[0, 1, 2])], true);
     assert!(loads.scoped.split && loads.scoped.unsure.is_empty());
     assert_eq!((loads.scope_of(0), loads.scope_of(1)), (1, 2));
     assert_eq!(
         (loads.scope_reports(1), loads.scope_reports(2)),
         (0..1, 1..2)
     );
+    // Query_1: S's record for T, S's own for S, H's own for H.
+    assert!(shows(loads.load_in(0, 2), s));
+    assert_eq!(loads.load_in(0, 1), HitLoad::Placed);
+    assert_eq!(loads.written_holder_in(0, 1), None);
     assert_eq!(loads.load_in(0, 0), HitLoad::Loaded);
-    assert_eq!(loads.written_holder_in(0, 0), None);
-    assert!(matches!(loads.load_in(1, 0), HitLoad::Shown(_)));
+    // Query_2: H's own record for H, H's for S, S's for T.
+    assert_eq!(loads.load_in(1, 0), HitLoad::Loaded);
+    assert!(shows(loads.load_in(1, 1), h));
     assert_eq!(
-        loads.written_holder_in(1, 0).map(|(holder, _)| holder),
-        Some(b)
+        loads.written_holder_in(1, 1).map(|(holder, _)| holder),
+        Some(h)
     );
+    assert!(shows(loads.load_in(1, 2), s));
     assert_eq!(
-        record_scopes(&loads, 0, 0..2),
-        [(Some(1), None), (Some(2), Some(b))]
+        record_scopes(&loads, 1, 0..2),
+        [(Some(1), None), (Some(2), Some(h))]
     );
-    // The call's record writes no holder (A was read as itself before): the scope's does.
-    assert_eq!(loads.written_holder(0), None);
+    // The call's record writes no holder for S (S was read as itself before): the scope's does.
+    assert_eq!(loads.written_holder(1), None);
 }
 
 // A held call of one batch: unsplit where the epilog makes the last report in the batch's scope;

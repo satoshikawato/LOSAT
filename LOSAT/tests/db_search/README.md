@@ -3859,4 +3859,5 @@ refuses it (row `db.x72h.bp.title.f5.reject`).
   `-parse_deflines -phi_pattern tests/fixtures/phi/nglst.pat`: every shown id is shorter than `pattern`, whose
   length NCBI's ids' column takes (outfmt 2 and 3).
 - `q65.faa` (`qxy`'s first 65 residues, one occurrence) as its own subject with `-parse_deflines`: the subject's
-  row has the query's Seq-id, and NCBI writes the pattern row below it too (outfmt 1 and 3).
+  row has the query's Seq-id, and NCBI writes the pattern row below it too (outfmt 1 and 3), below the `Sbjct`
+  row in outfmt 0.

@@ -2074,21 +2074,22 @@ fn write_phi_window(
     } = *report_view;
     let phi_query_masks = query_record_masks(query_frames, &ranges.query_input.placements);
     let phi_query_masks = (!phi_query_masks.iter().all(Vec::is_empty)).then_some(phi_query_masks);
-    let anchored_sequences =
-        (pairwise_config.view != PairwiseView::Pairwise).then(|| anchored::AnchoredSequences {
-            contexts: report_contexts,
-            queries: ShownQueries::of(query_records, args, None),
-            query_placements: &ranges.query_input.placements,
-            subjects,
-            shown_subjects,
-            held: report_view.held,
-            subject_placements: ranges.subject_placements,
-            names: report_view.subject_names(),
-            subject_seen: report_view.subject_seen,
-            show_gis: args.show_gis,
-            query_masks: phi_query_masks.as_deref(),
-            subject_masks: Default::default(),
-        });
+    // The report's sequences: the query-anchored sections' (outfmt 1 to 4), and outfmt 0's test
+    // of a subject's Seq-id against the query's (`phi_round::PatternRow::subject_matches`).
+    let report_sequences = anchored::AnchoredSequences {
+        contexts: report_contexts,
+        queries: ShownQueries::of(query_records, args, None),
+        query_placements: &ranges.query_input.placements,
+        subjects,
+        shown_subjects,
+        held: report_view.held,
+        subject_placements: ranges.subject_placements,
+        names: report_view.subject_names(),
+        subject_seen: report_view.subject_seen,
+        show_gis: args.show_gis,
+        query_masks: phi_query_masks.as_deref(),
+        subject_masks: Default::default(),
+    };
     use crate::report::pairwise::psiblast_round::phi_round;
     for q_idx in window {
         // A batch's report is headed by its first query (`PhiBatch`).
@@ -2161,9 +2162,7 @@ fn write_phi_window(
                 pairwise_database.as_ref(),
                 probe,
                 batch_warnings.as_deref_mut(),
-                anchored_sequences.as_ref().map(|sequences| {
-                    sequences as &dyn crate::report::query_anchored::ReportSequences
-                }),
+                &report_sequences,
                 report_view.held.found_records(),
             )
         })

@@ -60,7 +60,11 @@ fn outfmt_2_rows(rows: &Rows) -> String {
     let mut buffers = MapBuffers::default();
     let mut map = AlnMap::new_in(&ds, &mut buffers).unwrap();
     map.set_anchor(0).unwrap();
-    let pattern = PatternRow { from: 30, to: 34 };
+    let pattern = PatternRow {
+        from: 30,
+        to: 34,
+        subject_matches: false,
+    };
     let data = prepare_rows(&map, 60, 0, rows, &pattern).expect("the rows");
     let view = View {
         identity: false,

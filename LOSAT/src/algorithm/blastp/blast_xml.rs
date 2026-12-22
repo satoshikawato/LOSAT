@@ -138,6 +138,13 @@ pub(crate) struct BlastpXml<'a> {
     /// (`StructuredXml::drops_queries`), by each query's number among the run's searched queries
     /// (`searched_base` plus the call's query, or `XmlShow::before`).
     pub dropped_queries: &'a crate::report::query_bioseq::DroppedQueries,
+    /// deltablast's `-show_domain_hits` where `-rpsdb` is not `-db` (`DeltaRun::scope_domain`):
+    /// the domain database, whose data loader NCBI's scope asks before `-db`'s, and `-db`. The
+    /// length of a `Hit` that a dropped query's report shows by the catch's names is the domain
+    /// database's where its lookup gives a sequence for the Seq-align id
+    /// (`SubjectNameCache::make_dropped`). `None` for the other programs and for the reports of
+    /// a domain section, whose call has no `DeltaRun`.
+    pub caught_domain: Option<(&'a crate::seqdb::SeqDb, &'a crate::seqdb::SeqDb)>,
     /// The number among the run's searched queries of the call's first query
     /// (`BlastpRanges::searched_base`).
     pub searched_base: usize,
@@ -392,7 +399,7 @@ fn write_documents<W: StructuredXml>(
             if let Some(hsp) = hsp_list.hsps.first() {
                 let s_idx = hsp.s_idx as usize;
                 subjects.get(s_idx, program)?;
-                subjects.make_dropped(dropped, s_idx);
+                subjects.make_dropped(dropped, xml.caught_domain, s_idx, program)?;
                 if held_finds {
                     subjects.make_found(q_idx, s_idx, program)?;
                 }

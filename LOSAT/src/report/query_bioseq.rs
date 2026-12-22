@@ -3511,9 +3511,12 @@ pub(crate) enum DroppedHit {
     /// The names that the `catch` of the `Hit` writes where its scope's handle or
     /// `GenerateDefline` threw (`Hit` of its Seq-align id alone;
     /// `blast_xml::SubjectNames::of_caught_load`), with the length that `sequence::GetLength`
-    /// reads by that id (the sequence's own, or that of the sequence that the database's lookup
-    /// of the id gives where its Bioseq's build throws, `ParsedSubject::given_length`): the scope
-    /// no longer holds the query's Bioseq for the id, or the load of the id throws
+    /// reads by that id from the first of the scope's data loaders whose lookup gives a sequence
+    /// for it: the domain database's of deltablast's `-show_domain_hits`, whose loader the scope
+    /// asks before `-db`'s (`ScopeDatabase::sequence_length`; rows `db.fqb.o3.dl.doms.it1.15`
+    /// and `.16`), else `-db`'s (the sequence's own, or that of the sequence that the database's
+    /// lookup of the id gives where its Bioseq's build throws, `ParsedSubject::given_length`):
+    /// the scope no longer holds the query's Bioseq for the id, or the load of the id throws
     /// (`DroppedLoad::Throws`, or the domain loader's `Served::Throws`; `DroppedReport::hit`).
     Caught,
     /// Refused: the scope of the query's batch found a query for the sequence's Seq-align id when
@@ -3642,6 +3645,7 @@ impl DroppedReport<'_> {
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1954-1962
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:411-416
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
     /// What the report shows for the reported sequence `subject`, where no query of the batch
     /// whose result makes the report has the sequence's Seq-align id (one that does, by an own or
     /// a weak key, or as its generated id `lcl|Query_N`, shows that later query's Bioseq: probes
@@ -3686,9 +3690,13 @@ impl DroppedReport<'_> {
     ///   length of `dual`, row `db.fqb.o3.ps.qx.it1.15`). So too where the domain loader's load of
     ///   the Seq-align id throws
     ///   (`Served::Throws` with `LoaderLoads::Domain`): the scope asks that loader first, the throw
-    ///   ends its walk of the loaders, and the `Hit`'s `catch` writes the sequence (probes
-    ///   `dom.dl.q.*` of PS-FQB-O3: deltablast `-show_domain_hits` with a domain database of
-    ///   `pdbdual`'s sequences, the same `Hit` of `dual`). The report's writer makes the catch's
+    ///   ends its walk of the loaders, and the `Hit`'s `catch` writes the sequence, with the
+    ///   length that the domain loader gives for the id where its lookup gives a sequence
+    ///   (`ScopeDatabase::sequence_length`, `SubjectNameCache::make_dropped`; rows
+    ///   `db.fqb.o3.dl.dom.it1.15` and `db.fqb.o3.dl.doms.it1.15`, NCBI BLAST+ 2.17.0: deltablast
+    ///   `-show_domain_hits` with a domain database of `pdbdual`'s sequences, the same `Hit` of
+    ///   `dual`, whose `len` is that of the domain database's `dual`: 220 with `pdbdualdom`, 200
+    ///   with `pdbdualdoms`, where `-db`'s is 220). The report's writer makes the catch's
     ///   names by the query's own catch alone (`SubjectNameCache::caught`), so such a sequence is
     ///   refused ([`DroppedHit::Domain`]) where that catch does not hold (a Seq-align id that is
     ///   the query's by a weak key alone, or a query with a find).
@@ -3702,7 +3710,8 @@ impl DroppedReport<'_> {
             match domain.serves(subject.alignment_id(), LoaderLoads::Domain) {
                 Ok(Served::Nothing) => {}
                 // The catch of the domain loader's throw: the query's catch below writes it
-                // (`SubjectNameCache::caught`, which asks no domain database).
+                // (`SubjectNameCache::caught`, which asks no domain database here), with the
+                // length that the domain loader gives (`SubjectNameCache::make_dropped`).
                 Ok(Served::Throws(_)) if caught => {}
                 Ok(Served::Unsure(Unsure::Utf8(record))) => {
                     return DroppedHit::DomainUtf8(domain.seqdb.record_oid(record));
@@ -3900,6 +3909,45 @@ pub(crate) struct ScopeDatabase<'l, 'd> {
     pub(crate) lookup: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
     pub(crate) indexed: Option<&'l crate::seqdb::lookup::SeqidLookup<'d>>,
     pub(crate) other_database: Option<&'l crate::seqdb::SeqDb>,
+}
+
+/// The lookups of a database of NCBI's scope that a [`ScopeDatabase`] reads (`lookup`,
+/// `indexed`), opened once for the database (`seqdb`): of its ids, and of its ids in its files
+/// with the accession table; `None` where its lookup files do not open.
+pub(crate) struct ScopeLookups<'d> {
+    seqdb: &'d crate::seqdb::SeqDb,
+    lookup: Option<crate::seqdb::lookup::SeqidLookup<'d>>,
+    indexed: Option<crate::seqdb::lookup::SeqidLookup<'d>>,
+}
+
+impl<'d> ScopeLookups<'d> {
+    /// The lookups of `seqdb`.
+    pub(crate) fn of(seqdb: &'d crate::seqdb::SeqDb) -> Self {
+        ScopeLookups {
+            seqdb,
+            lookup: seqdb.seqid_lookup().ok(),
+            indexed: seqdb
+                .seqid_lookup()
+                .ok()
+                .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files),
+        }
+    }
+
+    /// The database of the scope that these lookups read, named `sequence` in the refusals, whose
+    /// scope's other database is `other_database` ([`ScopeDatabase`]'s fields).
+    pub(crate) fn database<'l>(
+        &'l self,
+        sequence: &'static str,
+        other_database: Option<&'l crate::seqdb::SeqDb>,
+    ) -> ScopeDatabase<'l, 'd> {
+        ScopeDatabase {
+            sequence,
+            seqdb: self.seqdb,
+            lookup: self.lookup.as_ref(),
+            indexed: self.indexed.as_ref(),
+            other_database,
+        }
+    }
 }
 
 /// What a BLAST database's data loader serves NCBI's scope for a Seq-id
@@ -4131,6 +4179,85 @@ impl ScopeDatabase<'_, '_> {
             }
         }
         Ok(served)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1629-1646
+    /// The length that this database's data loader gives NCBI's scope for the Seq-id `id`
+    /// without a Bioseq (`GetSequenceLength`, which the scope asks where it holds no Bioseq for
+    /// the id): that of the sequence whose OID the lookup gives first (`SeqidToOid`), whether
+    /// `x_GetOid` keeps it or not and whether its Bioseq's build throws ([`Self::serves`]'s
+    /// `Served::Kept`, `Served::Throws` and `Served::Nothing` of a sequence that the loader does
+    /// not keep alike); `None` where the lookup gives none, and the scope asks its next loader.
+    /// Refused (`program`'s words) where LOSAT cannot tell it: the lookup fails, a sequence of the
+    /// files without the accession table holds the id (`serves`' `Unsure::LookupFails` and
+    /// `Unsure::Unindexed`), or the lookup reads a header that holds a UTF8String while the run has
+    /// not posted NCBI's warning of it, which that read posts.
+    pub(crate) fn sequence_length(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        program: &str,
+    ) -> anyhow::Result<Option<usize>> {
+        let length = self.read_length(id, program);
+        // As in `serves`: the notes of LOSAT's own lookups are no post of NCBI's.
+        for lookup in [self.lookup, self.indexed].into_iter().flatten() {
+            let _ = lookup.take_utf8();
+        }
+        length
+    }
+
+    /// [`Self::sequence_length`] before the lookups drop their notes.
+    fn read_length(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        program: &str,
+    ) -> anyhow::Result<Option<usize>> {
+        let refused = |why: &str| {
+            let mut label = Vec::new();
+            crate::seqid::label::fasta(id, &mut label);
+            let label = String::from_utf8_lossy(&label);
+            let sequence = self.sequence;
+            anyhow::anyhow!(
+                "the Hit of {label} in the XML2 and JSON reports (outfmt 13 to 16) has the length \
+                 of the {sequence} that NCBI BLAST+'s data loader gives for that Seq-id after the \
+                 catch of its load, if any, which LOSAT cannot tell: {why}; this is not supported \
+                 by LOSAT's {program}"
+            )
+        };
+        let fails = "the lookup of the id fails";
+        let Some(lookup) = self.lookup else {
+            return Err(refused(fails));
+        };
+        // A note of an earlier lookup is not this ask's (as at `common::database::loader_oid`).
+        let _ = lookup.take_utf8();
+        let found = lookup.seqid_to_oid(id);
+        let utf8_posted = self.seqdb.utf8_posted()
+            || self.other_database.is_some_and(|other| other.utf8_posted());
+        if lookup.take_utf8().is_some() && !utf8_posted {
+            return Err(refused(
+                "the lookup reads a header that holds a UTF8String, and NCBI BLAST+ posts its \
+                 warning of it at that read",
+            ));
+        }
+        let oid = match found {
+            Ok(Some(oid)) => oid,
+            Ok(None) => return Ok(None),
+            Err(error)
+                if error.ncbi_message().as_deref()
+                    == Some(crate::seqdb::tax_files::NO_ACCESSION_INFO.as_bytes()) =>
+            {
+                return match self.indexed.map(|indexed| indexed.seqid_to_oids(id, true)) {
+                    Some(Ok(oids)) if oids.is_empty() => Ok(None),
+                    Some(Ok(_)) => Err(refused(
+                        "a sequence of its files without the accession table holds the id",
+                    )),
+                    Some(Err(_)) | None => Err(refused(fails)),
+                };
+            }
+            Err(_) => return Err(refused(fails)),
+        };
+        let length = self.seqdb.protein_length(self.seqdb.ordinal_of(oid))?;
+        Ok(Some(length as usize))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:382-388

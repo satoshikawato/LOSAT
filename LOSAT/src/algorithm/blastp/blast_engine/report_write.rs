@@ -802,6 +802,12 @@ fn write_xml_of<const PHI: bool>(
             &filter_owned
         }
     };
+    // deltablast's `-show_domain_hits` domain database of the main calls (`args.delta`; the calls
+    // of the domain reports have none), as the prefetch's `refuse_dropped_hits` asks it.
+    let scope_domain = args
+        .delta
+        .as_deref()
+        .and_then(super::DeltaRun::scope_domain);
     let xml = blast_xml::BlastpXml {
         run: crate::report::blast_xml::XmlRun {
             program: args.report_program(),
@@ -875,6 +881,10 @@ fn write_xml_of<const PHI: bool>(
         follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
         results: phi_results.as_ref().map(|results| &results.results[..]),
         dropped_queries: &args.dropped_queries,
+        caught_domain: scope_domain
+            .as_deref()
+            .zip(database)
+            .map(|(side, database)| (side.database().seqdb(), database.seqdb())),
         searched_base: ranges.searched_base,
     };
     if PHI && xml2_kind.is_none() {

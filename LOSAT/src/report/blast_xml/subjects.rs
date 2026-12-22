@@ -226,25 +226,32 @@ impl SubjectNames {
         exception: crate::ncbi_exception::NcbiException,
     ) -> Self {
         if subject.bioseq_load_throws() {
-            return Self::of_caught_load(subject);
+            return Self::of_caught_load(subject, None);
         }
         Self::of_lookup_throw(subject.alignment_fasta(), exception)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:412-417
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
     /// The names and length that XML2's and JSON's `catch` writes for the `Hit` of the database
     /// sequence `subject` where its scope gets no Bioseq for the Seq-align id and
     /// `sequence::GetLength` then reads the length by that id: the `HitDescr` of the id alone and
-    /// caught HSPs (`of_unloaded`), with the length of the sequence that the database's lookup of
-    /// the id gives where that is another sequence whose Bioseq's build throws
-    /// (`ParsedSubject::given_length`; the loader's `GetSequenceLength` of the OID that
-    /// `SeqidToOid` gives), else the record's own. The one form of the subject whose own load
-    /// throws (`of_thrown`) and of the subject that a dropped query's report ties to the query
-    /// (`SubjectNameCache::make_dropped`, `DroppedHit::Caught`).
-    fn of_caught_load(subject: &ParsedSubject) -> Self {
+    /// caught HSPs (`of_unloaded`), with the length that the first of the scope's data loaders,
+    /// in its order, whose lookup gives a sequence for the id reads (`GetSequenceLength`): the
+    /// domain database's of deltablast's `-show_domain_hits` (`domain_length`, whose loader the
+    /// scope asks before `-db`'s: `ScopeDatabase::sequence_length`; rows
+    /// `db.fqb.o3.dl.doms.it1.15` and `.16`, NCBI BLAST+ 2.17.0: `len` 200, the domain database's,
+    /// for the `Hit` of `pdb|1AB1|A`, whose record in `-db` is 220 long), else `-db`'s: that of
+    /// the sequence that its lookup of the id gives where that is another sequence whose Bioseq's
+    /// build throws (`ParsedSubject::given_length`; the loader's `GetSequenceLength` of the OID
+    /// that `SeqidToOid` gives), else the record's own. The one form of the subject whose own load
+    /// throws (`of_thrown`, which asks no domain database) and of the subject that a dropped
+    /// query's report ties to the query (`SubjectNameCache::make_dropped`, `DroppedHit::Caught`).
+    fn of_caught_load(subject: &ParsedSubject, domain_length: Option<usize>) -> Self {
         SubjectNames {
-            given_length: subject.given_length(),
+            given_length: domain_length.or_else(|| subject.given_length()),
             ..Self::of_unloaded(subject.alignment_fasta())
         }
     }
@@ -873,17 +880,36 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
     /// Makes, before the first byte, the names of subject `s_idx`'s `Hit` in the held report of
     /// the dropped query `query` where it shows the catch's names and length (`caught`:
     /// `SubjectNames::of_caught_load`, its Seq-align id alone and the length of the sequence that
-    /// the lookup of that id gives), which `held` reads where the report is made.
+    /// the lookup of that id gives), which `held` reads where the report is made. `domain`:
+    /// deltablast's domain database of `-show_domain_hits` and `-db` (`BlastpXml::caught_domain`),
+    /// whose lookup of the Seq-align id gives the length first
+    /// (`ScopeDatabase::sequence_length`, opened for a caught subject alone; `-db`'s reads tell
+    /// whether the run posted NCBI's warning of a UTF8String). A length that LOSAT cannot tell is
+    /// refused here (`program`'s words).
     pub(crate) fn make_dropped(
         &mut self,
         query: Option<&crate::report::query_bioseq::DroppedQuery>,
+        domain: Option<(&crate::seqdb::SeqDb, &crate::seqdb::SeqDb)>,
         s_idx: usize,
-    ) {
-        if let Some(subject) = self.caught(query, s_idx) {
-            self.caught.entry(s_idx).or_insert_with(|| {
-                HitNames::Names(Box::new(SubjectNames::of_caught_load(subject)))
-            });
+        program: &str,
+    ) -> Result<()> {
+        use crate::report::query_bioseq::{ScopeLookups, DOMAIN_DATABASE_SEQUENCE};
+        let Some(subject) = self.caught(query, s_idx) else {
+            return Ok(());
+        };
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.caught.entry(s_idx) {
+            let domain_length = match domain {
+                Some((domain, database)) => ScopeLookups::of(domain)
+                    .database(DOMAIN_DATABASE_SEQUENCE, Some(database))
+                    .sequence_length(subject.alignment_id(), program)?,
+                None => None,
+            };
+            slot.insert(HitNames::Names(Box::new(SubjectNames::of_caught_load(
+                subject,
+                domain_length,
+            ))));
         }
+        Ok(())
     }
 
     /// Makes, before the first byte, the names of subject `s_idx`'s `Hit` in the held report of

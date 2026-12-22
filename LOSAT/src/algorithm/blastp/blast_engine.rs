@@ -7458,26 +7458,14 @@ fn check_held_xml2_reports(
     let program = args.app.name();
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
     // The databases of the scope in its order, whose sequences the finds read.
-    let domain_lookups = domain.map(|domain| (domain, scope_lookups(domain)));
-    let main = scope_lookups(database);
-    use crate::report::query_bioseq::{ScopeDatabase, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE};
+    use crate::report::query_bioseq::{ScopeLookups, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE};
+    let domain_lookups = domain.map(|domain| ScopeLookups::of(domain.seqdb()));
+    let main = ScopeLookups::of(database.seqdb());
     let mut databases = Vec::with_capacity(2);
-    if let Some((domain, (lookup, indexed))) = &domain_lookups {
-        databases.push(ScopeDatabase {
-            sequence: DOMAIN_DATABASE_SEQUENCE,
-            seqdb: domain.seqdb(),
-            lookup: lookup.as_ref(),
-            indexed: indexed.as_ref(),
-            other_database: Some(database.seqdb()),
-        });
+    if let Some(lookups) = &domain_lookups {
+        databases.push(lookups.database(DOMAIN_DATABASE_SEQUENCE, Some(database.seqdb())));
     }
-    databases.push(ScopeDatabase {
-        sequence: DATABASE_SEQUENCE,
-        seqdb: database.seqdb(),
-        lookup: main.0.as_ref(),
-        indexed: main.1.as_ref(),
-        other_database: domain.map(|domain| domain.seqdb()),
-    });
+    databases.push(main.database(DATABASE_SEQUENCE, domain.map(|domain| domain.seqdb())));
     let searched = &searched_queries[..batches.searched_done.min(searched_queries.len())];
     // The searched batches, whose number decides what the scope gives a dropped query
     // (`found_dropped_query`).
@@ -7565,23 +7553,6 @@ fn check_held_xml2_reports(
     }
     args.dropped_queries.set(dropped, searched_batches == 1);
     Ok(())
-}
-
-/// The lookups of a database of NCBI's scope (`report::query_bioseq::ScopeDatabase`): of its ids,
-/// and of its ids in its files with the accession table; `None` where its lookup files do not open.
-fn scope_lookups(
-    database: &database::BlastpDatabase,
-) -> (
-    Option<crate::seqdb::lookup::SeqidLookup<'_>>,
-    Option<crate::seqdb::lookup::SeqidLookup<'_>>,
-) {
-    let lookup = database.seqdb().seqid_lookup().ok();
-    let indexed = database
-        .seqdb()
-        .seqid_lookup()
-        .ok()
-        .map(crate::seqdb::lookup::SeqidLookup::in_indexed_files);
-    (lookup, indexed)
 }
 
 /// The Seq-id of a searched query (`record`) as NCBI's formatter meets it, the id of its Seq-loc:
@@ -7695,23 +7666,21 @@ fn refuse_dropped_hits(
     query_records: &[FastaRecord],
     first: usize,
 ) -> Result<()> {
-    use crate::report::query_bioseq::{DroppedReport, ScopeDatabase, DOMAIN_DATABASE_SEQUENCE};
+    use crate::report::query_bioseq::{DroppedReport, ScopeLookups, DOMAIN_DATABASE_SEQUENCE};
     if titles.parsed.is_empty() {
         return Ok(());
     }
     // deltablast's main calls (`args.delta`; the calls of the domain reports have none).
     let side = args.delta.as_deref().and_then(DeltaRun::scope_domain);
-    let lookups = side.as_deref().map(|side| scope_lookups(side.database()));
-    let domain = side
+    let lookups = side
         .as_deref()
-        .zip(lookups.as_ref())
-        .map(|(side, (lookup, indexed))| ScopeDatabase {
-            sequence: DOMAIN_DATABASE_SEQUENCE,
-            seqdb: side.database().seqdb(),
-            lookup: lookup.as_ref(),
-            indexed: indexed.as_ref(),
-            other_database: database.map(database::BlastpDatabase::seqdb),
-        });
+        .map(|side| ScopeLookups::of(side.database().seqdb()));
+    let domain = lookups.as_ref().map(|lookups| {
+        lookups.database(
+            DOMAIN_DATABASE_SEQUENCE,
+            database.map(database::BlastpDatabase::seqdb),
+        )
+    });
     titles.refuse_dropped_hits(hit_lists, |query| DroppedReport {
         query: query_records
             .get(query)

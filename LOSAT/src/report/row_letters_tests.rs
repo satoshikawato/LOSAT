@@ -172,3 +172,19 @@ fn column_runs_merge_adjacent_columns_and_find_them() {
         ColumnRuns(Some(Box::new(vec![(2, 3), (9, 1)])))
     );
 }
+
+// A row's text keeps the row's buffer where its letters are UTF-8, and is the lossy text of a
+// row with a byte that is not (the bytes of a Bioseq's data that no letter maps, as 0xff).
+#[test]
+fn row_texts_are_the_lossy_text_of_the_rows() {
+    for row in [&b"ARNDxyz*-"[..], b"", &[b'A', 0xff, b'C', 0xc3]] {
+        assert_eq!(
+            row_text(row.to_vec()),
+            String::from_utf8_lossy(row).into_owned()
+        );
+    }
+    let row = b"MKV".to_vec();
+    let pointer = row.as_ptr();
+    let text = row_text(row);
+    assert_eq!(text.as_ptr(), pointer);
+}

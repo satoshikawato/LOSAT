@@ -70,7 +70,7 @@ use crate::report::query_anchored::{
     fill_seqid, pair_plus, Denseg, Mask, MergeStop, ReportSequences, SeqKey,
 };
 use crate::report::query_warnings::QueryWarnings;
-use crate::report::row_letters::ColumnRuns;
+use crate::report::row_letters::{row_text, ColumnRuns};
 use crate::report::serial::seqalign::{Segments, Strand};
 use crate::report::serial::seqalign_read::{
     iter_set, AlnScores, PairDenseg, ReadAlign, ReadStop, TableValues,
@@ -6468,8 +6468,8 @@ fn pairwise_hit(
         // of the Bioseq that NCBI's scope finds for it shows them too (`residue_gaps`).
         let q_gaps = residue_gaps(&core.aln, letters, 0, &query_row, query_fills);
         let s_gaps = residue_gaps(&core.aln, letters, 1, &subject_row, subject_fills);
-        let q_seq = row_string(query_row);
-        let s_seq = row_string(subject_row);
+        let q_seq = row_text(query_row);
+        let s_seq = row_text(subject_row);
         (
             num_ident,
             query_case,
@@ -6568,14 +6568,6 @@ fn pairwise_hit(
     })
 }
 
-/// The letters of an HSP's row (`read_aln_rows`) as the text that the display shows,
-/// `String::from_utf8_lossy`'s: in their own buffer where they are UTF-8 (a row's letters are ASCII
-/// but for the bytes of an IUPACna Bioseq read as they are), so that a row is not copied.
-fn row_string(letters: Vec<u8>) -> String {
-    String::from_utf8(letters)
-        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
-}
-
 /// The columns of row `row` of the map `aln` whose `-` is a residue (`stored_gap_columns`),
 /// `row_letters` its letters and `fills` the columns that the map filled past the end of its
 /// Bioseq (`read_aln_rows`). Where the row's letters can be `-` (a protein's, a translation's,
@@ -6616,9 +6608,9 @@ fn residue_gaps(
 /// are residues (`blast_engine::set_row_masks`). The segments are the map's, in its order: those
 /// of the Dense-seg reversed where its first strand is minus (`hsp_core`, a minus-strand BLASTN
 /// HSP). `residue_gaps` scans the letters so only for a row whose letters can be `-` (a row of
-/// width 3, or one whose `RowSequence::gap_letters` is set); a row whose letters hold no `-` takes
-/// its columns from the fills of `AlnMap::whole_aln_row` (`AlnRows::fills`), which debug builds
-/// check against this scan.
+/// width 3, or one whose `RowSequence::gap_letters` is set); a row of width 1 whose letters cannot
+/// be `-` takes its columns from the fills of `AlnMap::whole_aln_row` (`AlnRows::fills`), which
+/// debug builds check against this scan.
 fn stored_gap_columns(aln: &AlnMap<'_>, letters: &[u8], row: usize) -> ColumnRuns {
     if !letters.contains(&b'-') {
         return ColumnRuns::new();

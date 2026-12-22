@@ -230,7 +230,7 @@ struct Letters<'a, F> {
 
 /// Where `aln_seq_string` notes the columns of a segment that the gap character fills past the
 /// letters that its sequence holds (`Letters::fills`): nowhere (`()`: every caller but
-/// `AlnMap::whole_aln_row`, whose instance of the body is the one without it), or a row's
+/// `AlnMap::whole_aln_row`; theirs is the instance of the body without it), or a row's
 /// `ColumnRuns`.
 trait FillSink {
     /// Notes the `count` columns from `first` on (counted from the buffer's first byte).

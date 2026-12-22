@@ -473,9 +473,9 @@ pub struct PairwiseHit {
     /// NCBIstdaa 0, which makeblastdb stores for a `-` of a protein FASTA): residues of the
     /// subject that the row shows as the letter of a gap. In blast_formatter also a column that
     /// the Seq-align gives the row past the end of the Bioseq read for it, which the row shows as
-    /// `-`: from the fills of `AlnMap::whole_aln_row` for a row whose letters hold no `-`, else
-    /// from the scan of its letters (`stored_gap_columns` there). Empty when the subject holds
-    /// none.
+    /// `-`: from the fills of `AlnMap::whole_aln_row` for a row of width 1 whose letters cannot
+    /// hold `-` (`RowSequence::gap_letters` unset), else from the scan of its letters
+    /// (`stored_gap_columns` there). Empty when the subject holds none.
     /// NCBI counts the coordinates of the rows by the Dense-seg, where these columns are
     /// residues (`write_hsp_rows`).
     pub subject_stored_gaps: crate::report::row_letters::ColumnRuns,

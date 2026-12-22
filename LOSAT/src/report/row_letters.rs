@@ -1,8 +1,9 @@
 //! The letters of an alignment's rows as NCBI's reports read and compare them: the query's
 //! letters (`QueryLetters`: a FASTA record's, or the Bioseq's of a PSSM query), how a query row's
 //! lower case reads (`QueryCase`), the positives of two rows (`display_positives`), the
-//! columns whose `-` is a residue (`stored_gap_columns`), and the letters that a row shows of a
-//! subject's holder (`shown_subject_row`, `shown_subject_letter`).
+//! columns whose `-` is a residue (`stored_gap_columns`), the letters that a row shows of a
+//! subject's holder (`shown_subject_row`, `shown_subject_letter`), and a row's letters as the
+//! text of the reports (`row_text`).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2520-2521
@@ -372,6 +373,19 @@ pub(crate) fn shown_subject_row(
 #[inline]
 pub(crate) fn shown_subject_letter(holder: &[u8], position: usize, gap: u8) -> u8 {
     holder.get(position).copied().unwrap_or(gap)
+}
+
+// No NCBI counterpart: a row becomes its `String` in its own buffer, with no copy and no
+// second allocation (`tblastx::report::displayed_counts` says why that counts on LOSAT Web).
+/// The letters of a displayed row (`pairwise::PairwiseHit::query_seq`, `subject_seq`) as the text
+/// that the reports show, `String::from_utf8_lossy`'s: in the row's own buffer where its letters
+/// are UTF-8, so that a row is not copied. A row's letters are ASCII but for bytes that a
+/// Bioseq's data give as they are (IUPACna, IUPACaa or NCBIeaa data that blast_formatter reads)
+/// or that no letter maps (an NCBIstdaa code past the alphabet reads as 255); a row with a byte
+/// that is not UTF-8 is the lossy text.
+pub(crate) fn row_text(letters: Vec<u8>) -> String {
+    String::from_utf8(letters)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373

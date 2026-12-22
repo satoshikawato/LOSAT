@@ -157,9 +157,9 @@ fn a_blastn_row_past_its_record_keeps_the_mask_on_its_dense_seg_column() {
 // shows `-` at its last column, a residue of the row's Dense-seg: a subject mask of that position
 // goes to that column (`x_FillLocList` by the map), not to the row's last letter. The row's
 // residue `-` columns come from the fills of its map alone (one run, `AlnMap::whole_aln_row`):
-// its record's letters hold no `-` (`RowSequence::gap_letters`). A record whose letters can hold
-// `-` (a database nucleotide with an ambiguity run of NCBI4na 0) has its letters read for them
-// too: its `-` at position 2 is a residue.
+// its record's letters cannot hold `-` (`RowSequence::gap_letters` unset). A record whose
+// letters can hold `-` (a database nucleotide with an ambiguity run of NCBI4na 0) has its letters
+// read for them too: its `-` at position 2 is a residue.
 #[test]
 fn a_blastn_subject_row_past_its_record_keeps_the_mask_on_its_dense_seg_column() {
     use crate::report::row_letters::ColumnRuns;

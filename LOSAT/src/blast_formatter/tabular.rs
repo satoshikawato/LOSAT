@@ -1111,44 +1111,47 @@ fn subject_finds<'h>(
 /// The `-subject` Bioseq `first` (a position in `subjects`) that NCBI's scope finds for a Seq-id
 /// held by it and the later Bioseqs `others` ([`subject_finds`]): the first added, as
 /// `AddStaticTSE` gives each its own blob version, below the one before, and both the scope
-/// (`x_IsBetter`) and the data source (`GetBestTSEs`) keep the best. Where one of `others` that is
-/// not equal to it has no title descriptor, [`SubjectMiss::UntitledTie`]: NCBI makes that one's
-/// title of its annotations, and where the scope resolved one of its ids to `first` before, it
-/// warns that the id is resolved to another Bioseq (cell `T1` of review 3 M-3, line RG-F3 item
-/// WKF-L3), which LOSAT does not write.
+/// (`x_IsBetter`) and the data source (`GetBestTSEs`) keep the best. Where some of `others` that
+/// are not equal to it have no title descriptor, [`SubjectMiss::UntitledTie`] with those: the
+/// lookup binds the Seq-id to `first`, and where NCBI then makes the title of one of those of its
+/// annotations, it warns that the id is resolved to another Bioseq (cell `T1` of review 3 M-3,
+/// line RG-F3 item WKF-L3), which LOSAT does not write ([`ScopeBioseqs::made_titles`]).
 fn first_added(
     subjects: &[Bioseq<'_>],
     first: usize,
     others: impl IntoIterator<Item = usize>,
 ) -> std::result::Result<Option<Finds>, SubjectMiss> {
     let value = subjects[first].value().value;
-    let untitled =
-        |at: usize| subjects[at].value().value != value && subjects[at].title().is_none();
-    if others.into_iter().any(untitled) {
-        Err(SubjectMiss::UntitledTie(first))
-    } else {
+    let untitled: Vec<usize> = (others.into_iter())
+        .filter(|&at| subjects[at].value().value != value && subjects[at].title().is_none())
+        .collect();
+    if untitled.is_empty() {
         Ok(Some(Finds::One(first)))
+    } else {
+        Err(SubjectMiss::UntitledTie { first, untitled })
     }
 }
 
 /// Why [`subject_finds`] gives no answer, its words made where a caller refuses ([`Self::words`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SubjectMiss {
     /// The other handles of the run decide whether a Bioseq is found ([`subject_unsure`]).
     Unsure,
-    /// The first added (its position) of `-subject` Bioseqs that are not equal and hold the
-    /// Seq-id, where a later one has no title descriptor ([`first_added`],
-    /// [`subject_untitled_tie`]): refused where a row's subject is looked up in a run whose
-    /// queries' lookup did not take a query location's Bioseq for the id
-    /// (`ScopeBioseqs::subjects_holding`), else the Bioseq found ([`Self::taken`]).
-    UntitledTie(usize),
+    /// The first added (`first`, its position) of `-subject` Bioseqs that are not equal and hold
+    /// the Seq-id, whose later holders `untitled` have no title descriptor ([`first_added`]): a
+    /// row's subject lookup takes `first` and notes `untitled`, whose titles are refused where
+    /// they are made ([`ScopeBioseqs::row_subjects_holding`]), in a run whose queries' lookup did
+    /// not take a query location's Bioseq for the id (`ScopeBioseqs::subjects_holding`); the
+    /// lookup of an outfmt 7 header's subject refuses it ([`subject_untitled_tie`]); the others
+    /// take `first` ([`Self::taken`]).
+    UntitledTie { first: usize, untitled: Vec<usize> },
 }
 
 impl SubjectMiss {
-    fn words(self) -> Cow<'static, str> {
+    fn words(&self) -> Cow<'static, str> {
         match self {
             SubjectMiss::Unsure => subject_unsure(),
-            SubjectMiss::UntitledTie(_) => subject_untitled_tie(),
+            SubjectMiss::UntitledTie { .. } => subject_untitled_tie(),
         }
     }
 
@@ -1156,7 +1159,7 @@ impl SubjectMiss {
     /// [`SubjectMiss::UntitledTie`]; any other miss stays.
     fn taken(self) -> std::result::Result<Option<Finds>, SubjectMiss> {
         match self {
-            SubjectMiss::UntitledTie(first) => Ok(Some(Finds::One(first))),
+            SubjectMiss::UntitledTie { first, .. } => Ok(Some(Finds::One(first))),
             miss => Err(miss),
         }
     }
@@ -1170,8 +1173,9 @@ fn subject_unsure() -> Cow<'static, str> {
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524
 /// LOSAT's words for a Seq-id that `-subject` Bioseqs hold that are not equal, a later one of them
-/// without a title descriptor ([`SubjectMiss::UntitledTie`]): NCBI takes the first added and can
-/// warn about the later one as it makes that one's title, which LOSAT does not write.
+/// without a title descriptor ([`SubjectMiss::UntitledTie`]), where an outfmt 7 header's subject
+/// is looked up by it (`subject_header_texts`): NCBI takes the first added and can warn about the
+/// later one as it makes that one's title, which LOSAT does not write.
 fn subject_untitled_tie() -> Cow<'static, str> {
     Cow::Borrowed(
         "a Seq-id that two -subject Bioseqs of the request hold that are not equal, the later one \
@@ -1179,6 +1183,14 @@ fn subject_untitled_tie() -> Cow<'static, str> {
          warning about the later one, which LOSAT does not write",
     )
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3136-3157
+/// LOSAT's words, after "a subject Bioseq", for the title of a `-subject` Bioseq without a title
+/// descriptor a Seq-id of which a row's subject lookup found in an earlier added `-subject` Bioseq
+/// not equal to it (`ScopeBioseqs::made_titles`).
+const UNTITLED_TIE_TITLE: &str = "without a title of its own, a Seq-id of which names an earlier \
+    -subject Bioseq of the request that is not equal to it, whose title NCBI BLAST+ 2.17.0 makes \
+    with a warning about that Seq-id, which LOSAT does not write";
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 202-219
 /// The unpacked accessions of the handles that NCBI's process holds before the object's lookups
@@ -1294,6 +1306,10 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// only ids that match can find, and of those ids' trees alone
     /// (`ScopeIndex::only_name_trees`); `None` elsewhere (a lookup there takes no borrow).
     handles: Option<RefCell<UnpackedAccessions>>,
+    /// The `-subject` Bioseqs (positions) without a title descriptor that a row's subject lookup
+    /// found a Seq-id of in an earlier added `-subject` Bioseq not equal to them
+    /// (`row_subjects_holding`), whose titles are refused where they are made (`made_titles`).
+    untitled_ties: RefCell<Vec<usize>>,
     /// For each query Bioseq of the request, the query Bioseq that the scope finds for its
     /// Seq-id in NCBI's query vector and for its result's (`QueryEntry::seq_ids`:
     /// `query_bioseq_of`), [`NO_BIOSEQ`] where none or several do and for a query location:
@@ -1439,6 +1455,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             first_object: loaders.first_object(),
             ranks: OnceCell::new(),
             handles: handles.map(RefCell::new),
+            untitled_ties: RefCell::new(Vec::new()),
             bioseqs_found: Vec::new(),
         };
         // After every add: what the scope finds for each query Bioseq's two ids asked above (none
@@ -1810,12 +1827,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// The `-subject` Bioseq or Bioseqs that NCBI's scope finds for `id` at the handles of now
     /// (`with_blockers`), whose own keys the caller made for its lookups of `id` in both data
     /// sources (`own`, [`OwnKeys::of`] of `id`: `queries_holding_own` first), with its refusal's
-    /// words (`subjects_holding_with`): the lookup of a row's subject id (`Subjects::source_of`,
-    /// `subject_header_texts`), which refuses NCBI's first added Bioseq of a Seq-id whose later
-    /// holder has no title descriptor ([`SubjectMiss::UntitledTie`]) but where the queries'
-    /// lookup of the run takes a query location's Bioseq for `id` (`query_ids`, the lookup of a
-    /// located run before the first added rule of line RG-F3 item WKF-L3 review 3 M-3: cells
-    /// `M3i_a` and `M3i_c`, NCBI BLAST+ 2.17.0 rc 0, stderr empty).
+    /// words (`subjects_holding_with`): the lookup of a row's subject id
+    /// ([`Self::row_subjects_holding`]) and of an outfmt 7 header's (`subject_header_texts`),
+    /// which give NCBI's first added Bioseq of a Seq-id whose later holders have no title
+    /// descriptor as [`SubjectMiss::UntitledTie`] but where the queries' lookup of the run takes
+    /// a query location's Bioseq for `id` (`query_ids`, the lookup of a located run before the
+    /// first added rule of line RG-F3 item WKF-L3 review 3 M-3: cells `M3i_a` and `M3i_c`, NCBI
+    /// BLAST+ 2.17.0 rc 0, stderr empty).
     fn subjects_holding(
         &self,
         own: &OwnKeys,
@@ -1823,7 +1841,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
         self.with_blockers(
             |blockers| match self.subjects_holding_with(own, id, blockers) {
-                Err(miss @ SubjectMiss::UntitledTie(_))
+                Err(miss @ SubjectMiss::UntitledTie { .. })
                     if self.located
                         && matches!(
                             self.query_bioseqs_holding(own, id, blockers),
@@ -1835,6 +1853,51 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 found => found,
             },
         )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3136-3157
+    /// `subjects_holding` of a row's subject id (`Subjects::source_of`): NCBI's first added Bioseq
+    /// of a Seq-id that `-subject` Bioseqs hold that are not equal, the later ones without a title
+    /// descriptor noted ([`SubjectMiss::UntitledTie`], `untitled_ties`): the lookup binds the
+    /// Seq-id to the first, and NCBI warns about it where it makes the title of one of those of
+    /// its annotations, which LOSAT does not write ([`Self::made_titles`]; cells `T1`, warned,
+    /// and `c2_n` at `-max_target_seqs 1`, whose later holder's title is not made, NCBI BLAST+
+    /// 2.17.0 rc 0 and stderr without the warning: line RG-F3 item WKF-L3 review 3, L-f).
+    fn row_subjects_holding(
+        &self,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+    ) -> std::result::Result<Option<Finds>, SubjectMiss> {
+        match self.subjects_holding(own, id) {
+            Err(SubjectMiss::UntitledTie { first, untitled }) => {
+                let mut ties = self.untitled_ties.borrow_mut();
+                for at in untitled {
+                    if !ties.contains(&at) {
+                        ties.push(at);
+                    }
+                }
+                Ok(Some(Finds::One(first)))
+            }
+            found => found,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3136-3157
+    /// The titles that NCBI makes of the Bioseq `bioseq` of the request ([`bioseq_titles`]), the
+    /// `-subject` Bioseq at `subject` where it is one: refused ([`UNTITLED_TIE_TITLE`]) for a
+    /// `-subject` Bioseq that lost a row's subject lookup to an earlier added one
+    /// (`untitled_ties`, [`Self::row_subjects_holding`]), whose title NCBI makes of its
+    /// annotations with a warning that a Seq-id of it is resolved to another Bioseq.
+    pub(super) fn made_titles(
+        &self,
+        bioseq: Bioseq<'_>,
+        subject: Option<usize>,
+        ids: &[ParsedSeqId],
+    ) -> std::result::Result<BioseqTitles, &'static str> {
+        if subject.is_some_and(|at| self.untitled_ties.borrow().contains(&at)) {
+            return Err(UNTITLED_TIE_TITLE);
+        }
+        bioseq_titles(bioseq, ids)
     }
 
     /// `subjects_holding` of a lookup whose handles' unpacked accessions are `blockers`
@@ -3279,7 +3342,7 @@ impl<'db> Subjects<'db> {
             }
             None => match inputs.database {
                 None => {
-                    match scope.subjects_holding(&own, id).map_err(refuse)? {
+                    match scope.row_subjects_holding(&own, id).map_err(refuse)? {
                         Some(Finds::One(at)) => SubjectSource::Bioseq(at),
                         // Built on the miss path alone.
                         None => SubjectSource::no_bioseq(id).ok_or_else(|| {
@@ -3842,7 +3905,7 @@ impl BioseqRecords {
     /// Bioseq with a BioSource or an Org-ref of its own is refused: NCBI shows that taxid, which
     /// LOSAT does not read (the organism report reads a taxid only from a Blast-def-line,
     /// taxFormat.cpp:959-964). Those of the sets around a query Bioseq are not read: NCBI's scope
-    /// holds each query Bioseq alone (`Queries::bioseqs`). The titles (`bioseq_titles`) are made
+    /// holds each query Bioseq alone (`Queries::bioseqs`). The titles (`made_titles`) are made
     /// of the Bioseqs whose titles the report reads (`read`), as NCBI makes a title only where its
     /// report reads it: the others have none (`titles`), no refusal (`title_refusals`) and, for
     /// one local id, its replaced text as its id, which the rows print in no field that reads it
@@ -3871,7 +3934,7 @@ impl BioseqRecords {
             title_refusals: Vec::new(),
         };
         for source in sources {
-            let (bioseq, parse_local) = match *source {
+            let (bioseq, subject, parse_local) = match *source {
                 SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => {
                     records.ids.push(None);
                     records.parsed.push(None);
@@ -3884,9 +3947,10 @@ impl BioseqRecords {
                     records.titles.push(None);
                     continue;
                 }
-                SubjectSource::Bioseq(at) => (scope.subjects[at], believe),
+                SubjectSource::Bioseq(at) => (scope.subjects[at], Some(at), believe),
                 SubjectSource::Query(at) => (
                     scope.queries[at].bioseq().expect("a query Bioseq"),
+                    None,
                     database || believe,
                 ),
             };
@@ -3913,7 +3977,7 @@ impl BioseqRecords {
             };
             let title = bioseq.title().unwrap_or_default();
             let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
-            let mut titles = made.then(|| bioseq_titles(bioseq, &ids));
+            let mut titles = made.then(|| scope.made_titles(bioseq, subject, &ids));
             let locals = ids
                 .iter()
                 .filter(|id| matches!(id, ParsedSeqId::Local(_)))
@@ -3944,7 +4008,7 @@ impl BioseqRecords {
                     );
                     let id = crate::report::defline::listed_subject_id(replaced, || {
                         if row && subject_ids {
-                            titles = Some(bioseq_titles(bioseq, &ids));
+                            titles = Some(scope.made_titles(bioseq, subject, &ids));
                         }
                         match &titles {
                             Some(Ok(titles)) => titles.title(false).map(|title| {
@@ -3987,7 +4051,7 @@ impl BioseqRecords {
                         all: (believe != parse_local).then(|| form(believe)),
                     }));
                     if row && subject_id_reads_title(&ids, title, parse_local) {
-                        titles = Some(bioseq_titles(bioseq, &ids));
+                        titles = Some(scope.made_titles(bioseq, subject, &ids));
                     }
                     if let Some(&Err(what)) = titles.as_ref().filter(|_| made || subject_ids) {
                         records

@@ -1993,13 +1993,15 @@ fn build_subject_names(
             }
             SubjectSource::Bioseq(index) => {
                 let bioseq = scope.subjects[*index];
-                let (names, len) = bioseq_subject_names(bioseq, protein, written[idx])?;
+                let (names, len) =
+                    bioseq_subject_names(scope, bioseq, Some(*index), protein, written[idx])?;
                 names_out.push(names);
                 lengths_out.push(len);
             }
             SubjectSource::Query(index) => {
                 let bioseq = query_bioseq(&scope.queries[*index]);
-                let (names, len) = bioseq_subject_names(bioseq, protein, written[idx])?;
+                let (names, len) =
+                    bioseq_subject_names(scope, bioseq, None, protein, written[idx])?;
                 names_out.push(names);
                 lengths_out.push(len);
             }
@@ -2016,15 +2018,18 @@ fn build_subject_names(
     Ok((names_out, lengths_out, taxdb_notes))
 }
 
-/// Builds `SubjectNames` and length for a `-subject` or self-hit query Bioseq. Its titles
-/// (`tabular::bioseq_titles`) are made where the report writes a `Hit` of the subject
-/// (`written`), whose title NCBI makes there, and a title that LOSAT does not make is refused
-/// there; the names of a subject without a `Hit` are never read, and are not made.
+/// Builds `SubjectNames` and length for a `-subject` Bioseq (`subject`, its position) or self-hit
+/// query Bioseq of `scope`. Its titles (`ScopeBioseqs::made_titles`) are made where the report
+/// writes a `Hit` of the subject (`written`), whose title NCBI makes there, and a title that LOSAT
+/// does not make is refused there; the names of a subject without a `Hit` are never read, and are
+/// not made.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264
 fn bioseq_subject_names(
+    scope: &ScopeBioseqs<'_, '_>,
     bioseq: Bioseq<'_>,
+    subject: Option<usize>,
     protein: bool,
     written: bool,
 ) -> Result<(SubjectNames, SubjectPos)> {
@@ -2034,7 +2039,7 @@ fn bioseq_subject_names(
     }
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
     let title = bioseq.title().unwrap_or_default();
-    let titles = super::tabular::bioseq_titles(bioseq, &ids)
+    let titles = (scope.made_titles(bioseq, subject, &ids))
         .map_err(|what| refused(&format!("a subject Bioseq {what}")))?;
     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
     let mut names = SubjectNames::of_bioseq(&believed, title, Some(titles), protein)

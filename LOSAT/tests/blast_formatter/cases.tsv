@@ -4498,6 +4498,7 @@ wkfl3_M3i_a	-archive in/wkfl3_M3i_a.asn -outfmt "6 qseqid sseqid sallseqid stitl
 wkfl3_M3i_c	-archive in/wkfl3_M3i_c.asn -outfmt "6 qseqid sseqid sallseqid stitle"
 wkfl3_M3i_e	-archive in/wkfl3_M3i_e.asn -outfmt "6 qseqid sseqid sallseqid stitle"
 wkfl3_T1c_6	-archive in/wkfl3_T1c.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_c2_n_m1	-archive in/wkfl3_c2_n.asn -outfmt 6 -max_target_seqs 1
 wkfl3_M1_0	-archive in/wkfl3_M1.asn -outfmt 0
 wkfl3_M2_c	-archive in/wkfl3_M2.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
 wkfl3_M8_c	-archive in/wkfl3_M8.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"

@@ -12,5 +12,6 @@
   later object of the archive NCBI's records come from memory that the object before freed, so its
   choice follows memory addresses: LOSAT refuses such an archive with that case named. Where two
   `-subject` sequences that are not equal hold one id, LOSAT now takes the one given first, as
-  NCBI does, where it refused before; it still refuses a row's subject id that such a pair holds
-  where the later one has no title of its own (NCBI can then warn about it).
+  NCBI does, where it refused before; where the later one has no title of its own, it refuses
+  that one's title where a row needs it (NCBI then warns about the id), and writes the rows
+  that do not need it.

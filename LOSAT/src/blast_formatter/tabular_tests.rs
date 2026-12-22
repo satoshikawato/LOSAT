@@ -1087,8 +1087,9 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
 /// Review 3 M-3 of line RG-F3 item WKF-L3 (cells `La3`, `La4`, NCBI BLAST+ 2.17.0 rc 0, each
 /// twice): of two `-subject` Bioseqs that are not equal and hold a Seq-id, NCBI's scope takes the
 /// first added, among all of them and among those found before in either order
-/// (`ArchiveLookups`); where the later one has no title descriptor, `SubjectMiss::UntitledTie`
-/// of the first (cell `T1`: NCBI's warning about the later one), not where the first has none.
+/// (`ArchiveLookups`); where later ones have no title descriptor, `SubjectMiss::UntitledTie`
+/// of the first with those (cell `T1`: NCBI's warning about the later one where it makes that
+/// one's title), not where the first has none.
 #[test]
 fn two_subjects_of_one_id_give_the_first_added() {
     use crate::report::serial::asn_input::Names;
@@ -1166,17 +1167,108 @@ fn two_subjects_of_one_id_give_the_first_added() {
     assert_eq!(finds(&[s0, s1], Some(&[1, 0])), one(0));
     assert_eq!(finds(&[s0, s1], Some(&[0, 1])), one(0));
     assert_eq!(finds(&[s0, s1], Some(&[1])), one(1));
-    // A later holder without a title descriptor; a first one without it is taken.
-    assert_eq!(
-        finds(&[s0, untitled], None),
-        Err(SubjectMiss::UntitledTie(0))
-    );
-    assert_eq!(
-        finds(&[s0, untitled], Some(&[1, 0])),
-        Err(SubjectMiss::UntitledTie(0))
-    );
+    // A later holder without a title descriptor is noted; a first one without it is taken.
+    let tie = || {
+        Err(SubjectMiss::UntitledTie {
+            first: 0,
+            untitled: vec![1],
+        })
+    };
+    assert_eq!(finds(&[s0, untitled], None), tie());
+    assert_eq!(finds(&[s0, untitled], Some(&[1, 0])), tie());
+    assert_eq!(finds(&[s0, s1, untitled], None), {
+        Err(SubjectMiss::UntitledTie {
+            first: 0,
+            untitled: vec![2],
+        })
+    });
     assert_eq!(finds(&[untitled, s0], None), one(0));
-    assert_eq!(SubjectMiss::UntitledTie(1).taken(), one(1));
+    assert_eq!(tie().or_else(SubjectMiss::taken), one(0));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3136-3157
+/// Review 3 L-f of line RG-F3 item WKF-L3 (cells `c2_n` at `-max_target_seqs 1` and `T1`, NCBI
+/// BLAST+ 2.17.0 rc 0, each twice): a row's subject lookup of a Seq-id that two `-subject` Bioseqs
+/// hold that are not equal takes the first added and notes the later one without a title
+/// descriptor (`ScopeBioseqs::row_subjects_holding`), whose title is refused where it is made
+/// (`ScopeBioseqs::made_titles`, `BioseqRecords::of`): NCBI warns about the Seq-id there. Where
+/// that title is not made (`c2_n`: the row of the later Bioseq is not written), nothing is
+/// refused; the lookup of an outfmt 7 header's subject keeps the tie (`subjects_holding`).
+#[test]
+fn a_later_untitled_holder_is_refused_where_its_title_is_made() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqid::parse::seq_id_from_text;
+    let values: Vec<_> = [
+        ("Subject_1", "descr { title \"s1 subject one\" }, "),
+        ("Subject_2", ""),
+    ]
+    .iter()
+    .map(|(id, descr)| {
+        let text = format!(
+            "Bioseq ::= {{ id {{ local str \"{id}\", local str \"A\" }}, {descr}inst {{ repr \
+             raw, mol aa, length 4, seq-data ncbieaa \"MKVL\" }} }}"
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.expect("a Bioseq")
+    })
+    .collect();
+    let subjects: Vec<Bioseq<'_>> = values
+        .iter()
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+        .collect();
+    let id = |text: &[u8]| {
+        seq_id_from_text(
+            text,
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .unwrap()
+    };
+    let (shared, own_two) = (id(b"lcl|A"), id(b"lcl|Subject_2"));
+    let ids = |at: usize| -> Vec<ParsedSeqId> { subjects[at].ids().cloned().collect() };
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let made = |at: usize, subject: Option<usize>| {
+        scope.made_titles(subjects[at], subject, &ids(at)).err()
+    };
+    let as_made = bioseq_titles(subjects[1], &ids(1)).err();
+    assert_eq!(made(1, Some(1)), as_made);
+    // The header's lookup keeps the tie; the Bioseq's own id finds it alone.
+    let tie = Err(SubjectMiss::UntitledTie {
+        first: 0,
+        untitled: vec![1],
+    });
+    assert_eq!(scope.subjects_holding(&OwnKeys::of(&shared), &shared), tie);
+    assert_eq!(made(1, Some(1)), as_made);
+    assert_eq!(
+        scope.row_subjects_holding(&OwnKeys::of(&own_two), &own_two),
+        Ok(Some(Finds::One(1)))
+    );
+    assert_eq!(made(1, Some(1)), as_made);
+    // A row's lookup takes the first added and notes the later one.
+    assert_eq!(
+        scope.row_subjects_holding(&OwnKeys::of(&shared), &shared),
+        Ok(Some(Finds::One(0)))
+    );
+    assert_eq!(made(1, Some(1)), Some(UNTITLED_TIE_TITLE));
+    assert_eq!(made(1, None), as_made);
+    assert_eq!(made(0, Some(0)), None);
+    let records_of = |at: usize| {
+        BioseqRecords::of(
+            &[SubjectSource::Bioseq(at)],
+            &scope,
+            false,
+            false,
+            false,
+            super::super::refusals::TABULAR_FORMATS,
+            TitlesRead::Every,
+        )
+        .expect("records")
+    };
+    // `c2_n`: the first's title alone is made; `T1`: the later one's is refused.
+    assert_eq!(records_of(0).title_refusal(0), None);
+    assert_eq!(records_of(1).title_refusal(0), Some(UNTITLED_TIE_TITLE));
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
@@ -1262,14 +1354,14 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         finds_with(&[0], "pir|AB12|", known(&open)),
         Ok(Some(Finds::One(0)))
     );
-    assert_eq!(
-        finds_with(&[0, 1], "pir|AB12|", known(&open)),
-        Err(SubjectMiss::UntitledTie(0))
-    );
-    assert_eq!(
-        finds_with(&[1, 0], "pir|AB12|", known(&open)),
-        Err(SubjectMiss::UntitledTie(0))
-    );
+    let tie = || {
+        Err(SubjectMiss::UntitledTie {
+            first: 0,
+            untitled: vec![1],
+        })
+    };
+    assert_eq!(finds_with(&[0, 1], "pir|AB12|", known(&open)), tie());
+    assert_eq!(finds_with(&[1, 0], "pir|AB12|", known(&open)), tie());
     assert_eq!(finds_with(&[0], "pir|AB12|", known(&blocked)), Ok(None));
     assert_eq!(finds_with(&[0, 1], "pir|AB12|", known(&blocked)), Ok(None));
 }

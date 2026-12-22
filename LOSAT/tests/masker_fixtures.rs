@@ -843,7 +843,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 181] = [
+const REFUSED_ROWS: [RefusedRow; 183] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2464,6 +2464,25 @@ const REFUSED_ROWS: [RefusedRow; 181] = [
     RefusedRow {
         program: "blast_formatter",
         name: "x2g_p0127_1nd0s3",
+        kind: "AnchoredFree",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
+    },
+    // The same free in the archive of a `-subject` search, which NCBI's blast_formatter reads
+    // without that search's Seq-loc mapper, and in a query whose description table takes the
+    // archive's own values (`seq_hspnum`), so that it reads no range before the merge.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "bx_es2_1nd0",
+        kind: "AnchoredFree",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "x2g_ord_h1_1n1a5",
         kind: "AnchoredFree",
         ncbi_status: 139,
         ncbi_err: "",

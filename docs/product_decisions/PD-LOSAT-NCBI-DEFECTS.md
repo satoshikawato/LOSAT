@@ -3878,10 +3878,16 @@ file would differ, and NCBI's programs still could not open the database).
   (`pairwise::blastx_anchored_stop`; fixture rows `db.x2g.bx.of.p0127.nd0.1`,
   `db.x2g.bx.of.ord.n1a5.1`, `db.x2g.bx.of.ord2.n1a5.3`, `db.x2g.bx.of.r11_001.nd0m.1`,
   `db.x2g.bx.of.r11_019.nd0m.3`). blast_formatter refuses a BLASTX archive in the same case, in the
-  search's words, before the archive object's first byte (`validate_object_hits` asks the same
-  `blastx_anchored_stop` through `pairwise::blastx_archive_anchored_stop`), and checks no later
-  query once a query's report ends with NCBI's exception (blast_formatter fixture rows
-  `x2g_p0127_1nd0`, `x2g_p0127_1nd0s3`, `x2g_ord_cut_1n1a5`; line WQA item D64-x5).
+  search's words, before the archive object's first byte (`validate_object_hits` asks the free of
+  the same model, `pairwise::blastx_archive_section_frees`; NCBI's blast_formatter reads the
+  archive's alignments as written, without the `-subject` search's Seq-loc mapper), unless the
+  report stops before that merge with NCBI's exception, which blast_formatter's plan of the report
+  finds first; no later query is checked then (`print_object`; line WQA `DECISIONS.md` 236 and
+  249). blast_formatter fixture rows (line WQA item D64-x5): `x2g_p0127_1nd0` and
+  `x2g_p0127_1nd0s3` (the free in a `-db` archive), `bx_es2_1nd0` (in a `-subject` archive, not
+  mapped again), `x2g_ord_h1_1n1a5` (a query whose description table takes the archive's own
+  values, so it reads no range and reaches the merge), `x2g_ord_cut_1n1a5` (the plan's stop at the
+  first query's table, before the second query's free).
 
 - RPSBLAST `-use_sw_tback` with composition-based statistics (version 1.30, 2026-11-15, line PS
   item PS11c-3, Owner-delegated, line PS `DECISIONS.md` 63): a profile with two or more

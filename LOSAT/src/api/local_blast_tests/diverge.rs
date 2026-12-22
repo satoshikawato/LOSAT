@@ -4,12 +4,14 @@
 //! and LOSAT Web's searches call it, each format of a call of several formats writes, refuses
 //! alone or fails the call as its command line alone does. Each cause of PLAN_X72H section 2 by
 //! its example there (K1-K4, K8, K10-K12), the kept tests of the parked branches of X7-2h PR 2
-//! (section 3: the holder's subject of `tests/db_search/hr2dl` in every program, LOSAT Web's
-//! psiblast run W1, the parsed title of `tests/db_search/tchar` in every program), and one test
-//! per error of the run that no format's check gives (K10's archive bail, K12's
-//! `PRE_FETCH_SEQS_LIMIT` reading, TX17's outfmt 17 of TBLASTX). Each failed on dev, whose calls
-//! refused or failed where each format writes alone; the engines' own calls
-//! (`support::search_called`) still refuse there (their callers' owner runs the formats alone).
+//! (section 3: the holder's subject of `tests/db_search/hr2dl` in every program and beside a
+//! format that does not prefetch, LOSAT Web's psiblast run W1, the parsed title of
+//! `tests/db_search/tchar` in every program, the joined hits of `njoined` and `pfound_v5`, the
+//! subject ids of `kb12i` that one format refuses alone), and one test per error of the run that
+//! no format's check gives (K10's archive bail, K12's `PRE_FETCH_SEQS_LIMIT` reading, TX17's
+//! outfmt 17 of TBLASTX). Each failed on dev, whose calls refused or failed where each format
+//! writes alone; the engines' own calls (`support::search_called`) still refuse there (their
+//! callers' owner runs the formats alone).
 
 use super::lib_child_support;
 use super::support::{search_called_to, search_owned};
@@ -344,4 +346,161 @@ fn an_error_of_the_own_formats_writer_fails_the_call_at_once() {
         "the shared search stopped at the own format's error, before outfmt 6's rows"
     );
     let _ = std::fs::remove_file(&query);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// K3 beside a format whose batches do not prefetch (outfmt 8, 9, 11, 12), before or after it, on
+// the holder's subject of `tests/db_search/hr2dl`: the other format is another throw answer and
+// writes with its own answer's reported subjects, as its command line alone (the kept tests of
+// 497f096fa9 and b260889956, branches -2lk and -2lktx: every format wrote the first format's
+// report, whose subjects are not the other format's; the second format's bytes differed, or the
+// run stopped on the engine identities of a subject's letters).
+#[test]
+fn a_format_beside_one_that_does_not_prefetch_writes_its_own_answers_subjects_k3() {
+    let db = "tests/db_search/hr2dl/dlnA tests/db_search/hr2dl/dlnB tests/db_search/hr2dl/dlnC";
+    for program in ["blastn", "tblastx"] {
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            "tests/db_search/hr2dl/qxh.fna",
+            "-db",
+            db,
+        ];
+        for outfmts in [
+            ["8", "0"],
+            ["8", "15"],
+            ["9", "5"],
+            ["9", "6"],
+            ["11", "16"],
+            ["12", "1"],
+            ["0", "8"],
+            ["5", "9"],
+            ["16", "11"],
+            ["6", "12"],
+            ["18", "8"],
+        ] {
+            assert_owned_as_alone(&argv, &outfmts);
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// K3 of one or two throw answers where one format refuses alone the joined hits of two database
+// sequences whose Seq-align ids it counts as one sequence (`common::database::refuse_joined_hits`): database
+// sequences 1 and 0 of `tests/db_search/ids/njoined` (BLASTN, TBLASTN) and gb|DDD00004| beside
+// gb|DDD00004.1| of `pfound_v5` (BLASTX); outfmt 5 beside outfmt 6 (two answers, both
+// prefetching) and the same columns with and without qcovs (one answer). Each format writes or
+// refuses as its command line alone (the kept tests of a32fa1743a, c8e1c6b55d and 54191c190a,
+// branches -2lk, -2lktn and -2lkbx: a refusal of one format failed the whole call).
+#[test]
+fn formats_of_one_or_two_answers_write_or_refuse_joined_hits_as_alone_k3() {
+    let columns = ["6 qseqid evalue", "6 qseqid evalue qcovs"];
+    let blastn = [
+        "losat",
+        "blastn",
+        "-db",
+        "tests/db_search/ids/njoined",
+        "-query",
+        "tests/seqid/fasta/qnucl.fa",
+    ];
+    assert_owned_as_alone(&blastn, &columns);
+    let tblastn = [
+        "losat",
+        "tblastn",
+        "-db",
+        "tests/db_search/ids/njoined",
+        "-query",
+        "tests/seqid/fasta/qprot.fa",
+        "-max_hsps",
+        "1",
+    ];
+    let blastx = [
+        "losat",
+        "blastx",
+        "-db",
+        "tests/db_search/ids/pfound_v5",
+        "-query",
+        "tests/db_search/ids/pfound_q4.fna",
+        "-evalue",
+        "1e-20",
+    ];
+    for argv in [&tblastn, &blastx] {
+        for outfmts in [["6", "5"], ["5", "6"], columns] {
+            assert_owned_as_alone(argv, &outfmts);
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// K3 where every format of the call fails alone in the checks of its answer (database sequences 1
+// and 0 of `tests/db_search/ids/njoined`, whose Seq-align ids TBLASTX's outfmt 5 and outfmt 0 show
+// as one hit): each format holds its alone error and the bytes that its run alone writes before
+// it, and the call, whose formats all fail alone, succeeds (the kept test of 18f106620a, branch
+// -2lktx).
+#[test]
+fn formats_that_all_fail_alone_write_their_alone_bytes_k3() {
+    let argv = [
+        "losat",
+        "tblastx",
+        "-db",
+        "tests/db_search/ids/njoined",
+        "-query",
+        "tests/seqid/fasta/qnucl.fa",
+        "-max_hsps",
+        "1",
+    ];
+    for outfmts in [["5", "0"], ["0", "5"]] {
+        let alone: Vec<(Option<String>, Vec<u8>)> = outfmts
+            .iter()
+            .map(|&outfmt| {
+                let mut called =
+                    search_called_to(&argv, &[(outfmt, false)], false, None, None, false);
+                (called.result.err(), called.sinks.remove(0))
+            })
+            .collect();
+        assert!(
+            alone.iter().all(|(error, _)| error.is_some()),
+            "{outfmts:?}: every format refuses alone"
+        );
+        let formats: Vec<(&str, bool)> = outfmts.iter().map(|&outfmt| (outfmt, true)).collect();
+        let called = search_owned(&argv, &formats, false, None, None);
+        assert_eq!(called.result, Ok(()), "{outfmts:?}: the call");
+        for (at, (error, bytes)) in alone.iter().enumerate() {
+            let outfmt = outfmts[at];
+            assert_eq!(
+                &called.refused[at], error,
+                "outfmt {outfmt}: its alone error"
+            );
+            assert!(
+                &called.sinks[at] == bytes,
+                "outfmt {outfmt}: the bytes of its run alone"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// A format that fails alone on its subject ids is read by no other (review RV-L2K3TX B1):
+// `tests/db_search/kb12i/pn4` reports pdb|1ABC| after pdb|1ABC|AB, whose subject id LOSAT refuses
+// where a tabular format prints it (line RG-KB item 12i): outfmt "6 qseqid sseqid evalue" refuses
+// alone, "6 qseqid evalue" writes alone, and in one call each does as alone, in both orders (the
+// kept test of 497f096fa9, branch -2lk).
+#[test]
+fn a_format_that_fails_alone_on_its_subject_ids_is_read_by_no_other_k3() {
+    let argv = [
+        "losat",
+        "blastn",
+        "-db",
+        "tests/db_search/kb12i/pn4",
+        "-query",
+        "tests/db_search/kb12i/zq.fna",
+    ];
+    let (reads, plain) = ("6 qseqid sseqid evalue", "6 qseqid evalue");
+    let each = alone(&argv, &[reads, plain]);
+    assert!(each[0].0.is_err(), "{reads} refuses alone");
+    assert!(each[1].0.is_ok(), "{plain} writes alone");
+    for outfmts in [[plain, reads], [reads, plain]] {
+        assert_owned_as_alone(&argv, &outfmts);
+    }
 }

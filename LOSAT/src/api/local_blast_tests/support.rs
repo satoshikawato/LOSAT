@@ -560,20 +560,26 @@ pub(super) fn owned_refusing_posts(
 }
 
 /// [`search_called_to`] (`hits`, `side_files`), through the owner of a format's run alone where
-/// `owner` ([`search_owned`]).
+/// `owner` ([`search_owned`], in the call's searches, [`search_grouped`]).
 fn search_called_by(
     argv: &[&str],
     formats: &[(&str, bool)],
-    (hits, side_files): (bool, bool),
+    hits_files: (bool, bool),
     later: Option<&mut [Vec<u8>]>,
-    mut observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+    observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
     owner: bool,
 ) -> Called {
-    use crate::api::local_blast::FormatRefusal;
-    use crate::cli::Commands;
+    match owner {
+        false => search_group(argv, formats, hits_files, later, observer, None),
+        true => search_grouped(argv, formats, hits_files, later, observer),
+    }
+}
+
+/// The words of the command line `argv`, those under `tests/` (one path, or several apart by a
+/// space, as `-db`'s list) made paths of the crate's.
+fn crate_argv(argv: &[&str]) -> Vec<String> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let argv: Vec<String> = argv
-        .iter()
+    argv.iter()
         .map(|word| match word.starts_with("tests/") {
             true => word
                 .split(' ')
@@ -582,34 +588,140 @@ fn search_called_by(
                 .join(" "),
             false => (*word).to_owned(),
         })
+        .collect()
+}
+
+/// The command of `argv` ([`crate_argv`]'s words) as a call takes it: its search strategy imported,
+/// its file of `-export_search_strategy` made where `files` (as LOSAT Web makes it, on the disk,
+/// with the first format's number `outfmt`), else written by no one (a run alone's, which writes it
+/// nowhere, and the command that the call's searches are grouped by).
+fn call_command(argv: &[String], outfmt: Option<i32>, files: bool) -> crate::cli::Commands {
+    let mut command = crate::cli::try_parse_from(argv).expect("argv").command;
+    if let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) {
+        let bytes = std::fs::read(&path).expect("the imported strategy");
+        command = crate::api::strategy::apply(command, &bytes)
+            .expect("the strategy's import")
+            .command;
+    }
+    let run_files = match files {
+        true => crate::report::run_files::RunFiles::Disk,
+        false => crate::report::run_files::RunFiles::unkept(),
+    };
+    let strategy =
+        crate::web_adapter::open_strategy_file(&command, &run_files).expect("the strategy file");
+    if let Some(file) = strategy {
+        crate::web_adapter::give_strategy(&mut command, file, outfmt);
+    }
+    command
+}
+
+/// [`search_owned`]'s call as the library's `api::run` and LOSAT Web make it: one search through
+/// the owner of a format's run alone per search of the call (`api::run::search_groups`: one per
+/// hit list size, psiblast's formats that cut the lists before each round's PSSM apart), each with
+/// the `-outfmt` values of the others (`ReportOutputs::other_outfmts`), in the order of the
+/// searches, a failing search ending the call (the kept harness of 0af08fe9b3, branch -2lk: one
+/// search of psiblast's [6, 15] is refused before the search, the library's two are not). A later
+/// search's diagnostics repeat the first's and are dropped, and its `-html` posts follow the
+/// first's (`api::run`'s `later_html_posts`); the hit lists, the later formats' receivers and the
+/// observer are the first search's.
+fn search_grouped(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    (hits, side_files): (bool, bool),
+    mut later: Option<&mut [Vec<u8>]>,
+    mut observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+) -> Called {
+    let numbers: Option<Vec<i32>> = formats
+        .iter()
+        .map(|(outfmt, _)| {
+            crate::blastinput::app::parse_formatting_string(outfmt)
+                .ok()
+                .map(|choice| choice.number)
+        })
         .collect();
+    let groups = match numbers {
+        Some(numbers) => {
+            crate::api::run::search_groups(&call_command(&crate_argv(argv), None, false), &numbers)
+        }
+        // A value that does not parse fails the call's one search.
+        None => vec![(0..formats.len()).collect()],
+    };
+    if groups.len() < 2 {
+        return search_group(
+            argv,
+            formats,
+            (hits, side_files),
+            later,
+            observer,
+            Some((&[], false)),
+        );
+    }
+    let mut called = Called {
+        result: Ok(()),
+        sinks: vec![Vec::new(); formats.len()],
+        refused: vec![None; formats.len()],
+        posts: Vec::new(),
+        hit_lists: 0,
+        hit_records: Vec::new(),
+    };
+    for (ordinal, group) in groups.iter().enumerate() {
+        let own: Vec<(&str, bool)> = group.iter().map(|&at| formats[at]).collect();
+        let others: Vec<&str> = (0..formats.len())
+            .filter(|at| !group.contains(at))
+            .map(|at| formats[at].0)
+            .collect();
+        let first = ordinal == 0;
+        let mut searched = search_group(
+            argv,
+            &own,
+            (hits && first, side_files),
+            later.take().filter(|_| first),
+            observer.take().filter(|_| first),
+            Some((&others, !first)),
+        );
+        for (slot, &at) in group.iter().enumerate() {
+            called.sinks[at] = std::mem::take(&mut searched.sinks[slot]);
+            called.refused[at] = searched.refused[slot].take();
+        }
+        match first {
+            true => {
+                called.posts = searched.posts;
+                called.hit_lists = searched.hit_lists;
+                called.hit_records = searched.hit_records;
+            }
+            false => called.posts.extend_from_slice(&searched.posts),
+        }
+        if let Err(error) = searched.result {
+            called.result = Err(error);
+            break;
+        }
+    }
+    called
+}
+
+/// One search of the call of `formats` of `argv` ([`search_called_to`]'s `hits`, `side_files`,
+/// `later`, `observer`): the engines' own call where `owner` is `None`, else one through the owner
+/// of a format's run alone of the formats `others` of the call's other searches and, where
+/// `later_search`, a later search of the call (`ReportOutputs::html_posts`: its posts are its
+/// `-html` posts, its diagnostics, which repeat the first search's, are dropped).
+fn search_group(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    (hits, side_files): (bool, bool),
+    later: Option<&mut [Vec<u8>]>,
+    mut observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+    owner: Option<(&[&str], bool)>,
+) -> Called {
+    use crate::api::local_blast::FormatRefusal;
+    use crate::cli::Commands;
+    let argv = crate_argv(argv);
     let file = |option: &str| match argv.iter().position(|word| word == option) {
         Some(at) => std::fs::read(&argv[at + 1]).expect(option),
         None => Vec::new(),
     };
-    // The argv's command as the call takes it: its search strategy imported, its file of
-    // `-export_search_strategy` made where `files` (as LOSAT Web makes it, on the disk, with the
-    // first format's number), else written by no one (a run alone's, which writes it nowhere).
+    let (others, later_search) = owner.unwrap_or((&[], false));
     let outfmt = formats.first().and_then(|(outfmt, _)| outfmt.parse().ok());
-    let command_of = |files: bool| -> Commands {
-        let mut command = crate::cli::try_parse_from(&argv).expect("argv").command;
-        if let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) {
-            let bytes = std::fs::read(&path).expect("the imported strategy");
-            command = crate::api::strategy::apply(command, &bytes)
-                .expect("the strategy's import")
-                .command;
-        }
-        let run_files = match files {
-            true => crate::report::run_files::RunFiles::Disk,
-            false => crate::report::run_files::RunFiles::unkept(),
-        };
-        let strategy = crate::web_adapter::open_strategy_file(&command, &run_files)
-            .expect("the strategy file");
-        if let Some(file) = strategy {
-            crate::web_adapter::give_strategy(&mut command, file, outfmt);
-        }
-        command
-    };
+    let command_of = |files: bool| call_command(&argv, outfmt, files);
     let mut command = command_of(true);
     let program = match command {
         Commands::Blastp(_) => crate::api::Program::Blastp,
@@ -636,6 +748,8 @@ fn search_called_by(
     crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
     let mut sinks: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
     let mut diagnostics = Vec::new();
+    // A later search's diagnostics, which repeat the first's, and its `-html` posts.
+    let (mut repeated, mut later_posts) = (Vec::new(), Vec::new());
     let mut hit_lists = 0;
     let mut hit_records: Vec<PairwiseHit> = Vec::new();
     let mut on_hits = |list: Arc<Vec<PairwiseHit>>| {
@@ -643,8 +757,8 @@ fn search_called_by(
         hit_records.extend_from_slice(&list);
     };
     let mut outputs = ReportOutputs {
-        other_outfmts: &[],
-        html_posts: None,
+        other_outfmts: others,
+        html_posts: later_search.then_some(&mut later_posts as &mut (dyn Write + Send)),
         formats: formats
             .iter()
             .zip(sinks.iter_mut())
@@ -666,7 +780,10 @@ fn search_called_by(
                 },
             })
             .collect(),
-        diagnostics: &mut diagnostics,
+        diagnostics: match later_search {
+            true => &mut repeated as &mut (dyn Write + Send),
+            false => &mut diagnostics,
+        },
         later_warnings: later,
         hits: match hits {
             true => Some(&mut on_hits),
@@ -679,8 +796,8 @@ fn search_called_by(
     let records = (&query[..], &query_end, &subject[..]);
     let database = !argv.iter().any(|word| word == "-subject");
     let result = match owner {
-        false => search_records(command, records, database, &mut outputs),
-        true => {
+        None => search_records(command, records, database, &mut outputs),
+        Some(_) => {
             let mut command = Some(command);
             outputs.search_formats_alone(&mut |place, outputs| {
                 let command = match place {
@@ -688,7 +805,8 @@ fn search_called_by(
                     Some(place) => {
                         let mut alone = command_of(false);
                         crate::api::input::set_id_scope(&mut alone, id_scope.as_ref());
-                        crate::api::alone::alone_command(alone, place == 0)
+                        // The call's PSSM files are its first search's first format's.
+                        crate::api::alone::alone_command(alone, place == 0 && !later_search)
                     }
                 };
                 search_records(command, records, database, outputs)
@@ -705,7 +823,10 @@ fn search_called_by(
         result: result.map_err(|error| error.to_string()),
         sinks,
         refused,
-        posts: diagnostics,
+        posts: match later_search {
+            true => later_posts,
+            false => diagnostics,
+        },
         hit_lists,
         hit_records,
     }

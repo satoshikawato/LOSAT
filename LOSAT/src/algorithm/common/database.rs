@@ -3213,8 +3213,10 @@ pub(crate) fn batch_loads(
     batch_loads_at(prefetch_seqs_limit(), format, seq_aligns, rows)
 }
 
-/// [`batch_loads`] with the limit `limit` (`prefetch_seqs_limit`).
-fn batch_loads_at(
+/// [`batch_loads`] with the limit `limit`: the run's [`prefetch_seqs_limit`], or a call's own
+/// ([`BatchPrefetch::limit`], 0 for a deltablast domain section with rounds, which NCBI formats
+/// with no prefetch), so that every reader of a call's prefetch takes the call's one limit.
+pub(crate) fn batch_loads_at(
     limit: Option<i32>,
     format: PrefetchFormat,
     seq_aligns: usize,

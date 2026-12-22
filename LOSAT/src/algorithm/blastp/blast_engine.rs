@@ -2298,11 +2298,13 @@ impl BlastpReport {
     /// deltablast's archive 11, `database::prefetches_subjects`): as the call's first
     /// report, the posts of that prefetch go with the query warnings. The archive of the other
     /// applications fetches nothing; the XML2 and JSON `Hit`s write only the texts of their own
-    /// lookups (`database::RowLookups::Taxids`).
-    fn prefetches_subjects(self, archive_after_prefetch: bool) -> bool {
-        crate::algorithm::common::database::prefetches_subjects(Some(
-            self.prefetch_format(archive_after_prefetch),
-        ))
+    /// lookups (`database::RowLookups::Taxids`). At the call's limit `limit`
+    /// (`BlastpReports::prefetch_limit`), which every reader of the call's prefetch takes.
+    fn prefetches_subjects(self, archive_after_prefetch: bool, limit: Option<i32>) -> bool {
+        crate::algorithm::common::database::prefetches_subjects_at(
+            Some(self.prefetch_format(archive_after_prefetch)),
+            limit,
+        )
     }
 
     /// Whether the report reads the sequence that NCBI's formatters find by a subject's Seq-align
@@ -2381,7 +2383,7 @@ impl BlastpReport {
             || formats.iter().any(|format| format.reads_subjects())
             || (formats
                 .first()
-                .is_some_and(|format| format.prefetches_subjects(archive_after_prefetch))
+                .is_some_and(|format| format.prefetches_subjects(archive_after_prefetch, limit))
                 && !crate::algorithm::common::database::prefetch_always_off_at(
                     report_prep::prefetch_format(archive_after_prefetch, formats),
                     limit,
@@ -12277,7 +12279,9 @@ fn live_reports(
 /// same scope, refusing formats where NCBI's scope reads letters of the query Bioseq as a subject.
 /// Each format of the call is judged as its command line alone (`query_bioseq::per_format`, line
 /// RG item X7-2h): `refusals`, 1:1 with `requested_formats`, fail the call or the format alone;
-/// where every format has then failed alone, the call ends (`FormatsAllFailed`).
+/// where every format has then failed alone, the call ends (`FormatsAllFailed`). `prefetch_limit`
+/// is the call's limit, as its prefetch reads it (`prefetch_call`'s, read once for the call): the
+/// run's, or 0 for a domain section with rounds (`BlastpReports::prefetch_limit`).
 fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
     (listed_titles, database): (
         Option<&mut database::ListedTitles<'_>>,
@@ -12287,16 +12291,12 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     query_records: &[FastaRecord],
     args: &ResolvedBlastpArgs,
     (requested_formats, refusals): (&[BlastpReport], &mut R),
-    batch_scopes: report_prep::BatchScopes<'_>,
+    (batch_scopes, prefetch_limit): (report_prep::BatchScopes<'_>, Option<i32>),
     can_show: bool,
 ) -> Result<()> {
     let reports = batch_scopes.reports;
     let query_batches = batch_scopes.query_batches;
     let psi_reads = BlastpReport::psi_reads(args, reports.psi_round);
-    // The call's limit, as its prefetch reads it (`prefetch_call`): the run's, or 0 for a domain
-    // section with rounds (`BlastpReports::prefetch_limit`).
-    let prefetch_limit =
-        reports.prefetch_limit(crate::algorithm::common::database::prefetch_seqs_limit());
     // The formats as their writers read the subjects' Bioseqs (`BlastpReport::read_plans`:
     // PHI-BLAST's archive is its round's outfmt 0 report).
     let (Some(titles), Some(scopes), true) = (
@@ -13843,6 +13843,10 @@ fn pass_subjects(
         query_batches: &searched.query_batches,
         xml,
     };
+    // The call's limit, as its own `prefetch_call` reads it (`BlastpReports::prefetch_limit` of
+    // the run's).
+    let prefetch_limit =
+        reports.prefetch_limit(crate::algorithm::common::database::prefetch_seqs_limit());
     // The refusals of the run's formats as the call's own step reads them (`prefetch_call`): a
     // format that fails the call leaves no subject taken; one that fails alone is left out.
     let mut refusals = crate::report::query_bioseq::HeldRefusals::of(formats);
@@ -13853,7 +13857,7 @@ fn pass_subjects(
             query_records,
             args,
             (&searched.requested_formats, &mut refusals),
-            batch_scopes,
+            (batch_scopes, prefetch_limit),
             ranges.query_input.range_length.is_none(),
         )?;
         report_prep::note_generated_ids(Some(&mut titles), hit_lists, batch_scopes);
@@ -14024,7 +14028,7 @@ fn prefetch_call<'a>(
             query_records,
             &args,
             (&requested_formats, &mut outputs.formats[..]),
-            batch_scopes,
+            (batch_scopes, prefetch_limit),
             ranges.query_input.range_length.is_none(),
         )?;
     }

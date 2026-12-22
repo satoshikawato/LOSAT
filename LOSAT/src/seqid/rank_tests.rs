@@ -5,7 +5,8 @@ use super::super::model::{ObjectId, ParsedSeqId, TextseqId};
 use super::adopt;
 use super::{
     best_rank_score, best_rank_score_with, enter, entered, fasta_aa_score, fasta_na_score,
-    find_best, read, text_score, text_score_with, GiRank, RankError, Ranked, RunRank,
+    find_best, read, text_score, text_score_with, GiRank, RankError, RankSource, Ranked, RunRank,
+    SubjectRank,
 };
 
 /// `score` in a run of its own that starts with the rank of a `gi` `rank`.
@@ -198,6 +199,32 @@ fn an_unreadable_value_fails_the_first_rank_of_a_run_only() {
         assert_eq!(best_rank_score(&gi), Err(RankError(param)));
         assert_eq!(best_rank_score_with(Ranked::Default, &gi), Ok(510));
     }
+}
+
+/// A search's load reads the run's rank once where a `gi` is among a subject's ids, so its first
+/// read of an unreadable value fails there and the subject keeps the rank read after it; a
+/// subject without a `gi` reads nothing and keeps the run's rank (`SubjectRank::Run`), so that a
+/// later rank of a `gi` outside its ids still reads the run.
+#[test]
+fn a_search_subject_keeps_the_rank_read_at_its_load() {
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Last,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let (gi, local) = (ParsedSeqId::Gi(111), ParsedSeqId::Local(ObjectId::Id(1)));
+    let _run = enter(RunRank::new(prefer));
+    assert_eq!(SubjectRank::at_load([&local]), Ok(SubjectRank::Run));
+    assert_eq!(SubjectRank::at_load([&local, &gi]), Err(RankError(param)));
+    let loaded = SubjectRank::at_load([&gi]);
+    assert_eq!(loaded, Ok(SubjectRank::Ranked(Ranked::Last)));
+    assert_eq!(loaded.map(RankSource::read), Ok(Ok(Ranked::Last)));
+    assert_eq!(SubjectRank::Run.read(), Ok(Ranked::Last));
 }
 
 /// NCBI's default where no rank was installed (LOSAT Web, the unit tests).

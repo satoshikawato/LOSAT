@@ -325,7 +325,7 @@ impl Drop for RankGuard {
 /// The rank of the library call that this thread runs (`None`: the command line's), to hand to
 /// the threads that work for the same run (`adopt`). A build without threads makes no such
 /// thread.
-#[cfg(feature = "parallel")]
+#[cfg(any(feature = "parallel", test))]
 pub fn entered() -> Option<RunRank> {
     CURRENT.with(|current| current.borrow().clone())
 }

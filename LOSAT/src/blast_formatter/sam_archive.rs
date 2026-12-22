@@ -127,7 +127,9 @@ pub(super) fn print_object(
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
+    let mut scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
+    // The rows' lookups of the `-subject` Bioseqs read the object's scope.
+    scope.replay_subjects(&aligns, SAM_FORMAT)?;
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).

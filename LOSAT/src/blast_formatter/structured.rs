@@ -943,21 +943,24 @@ impl Document {
         // locations (`object_queries`, the one lookup of the pairwise and tabular formats);
         // query Bioseqs are the request's.
         let located = matches!(request_queries, Queries::SeqLocList(_));
+        // The object's lookups in NCBI's order (`SubjectScope::replay`): of a run of query
+        // locations in `object_queries`, of query Bioseqs in `ScopeBioseqs::replay_subjects`.
+        let aligns = PrefetchAligns {
+            sets,
+            alignments,
+            runs: prefetches(prefetch_limit, sets),
+            locations: true,
+            rows: RowIds::QuerySubject,
+            cut: inputs.hitlist,
+            headers: None,
+        };
         let queries: Vec<QueryEntry<'_>> = if located {
             object_queries(
                 &inputs,
                 request_queries,
                 &subject_bioseqs,
                 STRUCTURED_FORMATS,
-                Some(PrefetchAligns {
-                    sets,
-                    alignments,
-                    runs: prefetches(prefetch_limit, sets),
-                    locations: true,
-                    rows: RowIds::QuerySubject,
-                    cut: inputs.hitlist,
-                    headers: None,
-                }),
+                Some(aligns),
             )?
         } else {
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
@@ -1027,7 +1030,7 @@ impl Document {
         // before the object's first byte where none (`shown_or_refused`), of one ask of each
         // query's ids (`QueryEntry::seq_ids`): object 1's query Bioseqs' as `open` asked them
         // (`Obj1Queries`), else as the scope asks them here.
-        let (scope, shown_by_result) = match obj1 {
+        let (mut scope, shown_by_result) = match obj1 {
             Some(Obj1Queries { ids, shown }) => (
                 ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, inputs.loaders, |at| {
                     ids[at]
@@ -1049,6 +1052,8 @@ impl Document {
                 (scope, shown_or_refused(shown_of(&asked))?)
             }
         };
+        // The rows' lookups of the `-subject` Bioseqs read the object's scope.
+        scope.replay_subjects(&aligns, STRUCTURED_FORMATS)?;
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:481-487
         // XML2/JSON: the bindings of the earlier objects' lookups stay in the one scope.
         if is_xml2 {

@@ -200,7 +200,7 @@ pub(super) fn print_object(
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
+    let mut scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
     let mut subjects = Subjects::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
@@ -208,6 +208,8 @@ pub(super) fn print_object(
     // `PRE_FETCH_SEQS_LIMIT` that is no integer ends the run here, before any byte (format 18 has
     // no prolog); `INT_MAX` prefetches as no value does (rows of18_prefetch_max*).
     prefetch_limit?;
+    // The rows' lookups of the `-subject` Bioseqs read the object's scope.
+    scope.replay_subjects(&aligns, ORGANISM_FORMAT)?;
     let prefetches = aligns.runs;
     let prefetch = prefetches
         .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None, None))

@@ -940,31 +940,34 @@ pub(super) fn print_object(
     let prefetches = prefetch_limit
         .as_ref()
         .is_ok_and(|limit| prefetches(*limit, sets));
+    let aligns = super::tabular::PrefetchAligns {
+        sets,
+        alignments,
+        runs: prefetches,
+        locations: true,
+        rows: super::tabular::RowIds::Pairwise {
+            descriptions: match matrix_only {
+                true => 0,
+                false => formatting.counts.num_descriptions,
+            },
+            alignments: formatting.counts.num_alignments,
+        },
+        cut: inputs.hitlist,
+        headers: None,
+    };
     let queries = super::tabular::object_queries(
         inputs,
         &request.queries,
         &subject_bioseqs,
         PAIRWISE_FORMATS,
-        Some(super::tabular::PrefetchAligns {
-            sets,
-            alignments,
-            runs: prefetches,
-            locations: true,
-            rows: super::tabular::RowIds::Pairwise {
-                descriptions: match matrix_only {
-                    true => 0,
-                    false => formatting.counts.num_descriptions,
-                },
-                alignments: formatting.counts.num_alignments,
-            },
-            cut: inputs.hitlist,
-            headers: None,
-        }),
+        Some(aligns),
     )?;
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
+    let mut scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
+    // The rows' lookups of the `-subject` Bioseqs read the object's scope.
+    scope.replay_subjects(&aligns, PAIRWISE_FORMATS)?;
     let mut subjects = Subjects::default();
     let mut matching = MatchingRuns::default();
 

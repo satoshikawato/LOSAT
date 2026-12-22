@@ -666,7 +666,7 @@ impl<'h> QueryGroup<'h> {
                 let ends = ((s_idxs[previous], previous), (s_idxs[next], next));
                 // No subjects' `joins` (the searches' fallback): only `blast_formatter`'s models
                 // ask, whose planned queries all give their ids under a sort (a Seq-align whose
-                // id does not read ends the query before its plan); `sorted_first_global`, which
+                // id does not read ends the query before its plan); `front_global`, which
                 // gives none, reads only the first HSP, which no hit read again moves.
                 hit_continues(seq_align_ids, before == group, ends.0, ends.1, |_, _| false)
             },

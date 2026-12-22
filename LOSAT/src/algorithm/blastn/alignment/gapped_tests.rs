@@ -602,3 +602,447 @@ fn int4_and_wide_instances_agree_below_the_bound() {
         }
     }
 }
+
+/// What a traceback port returns: (query letters, subject letters, score, matches, mismatches,
+/// gap openings, gap letters, edit script).
+type TracebackOut = (
+    usize,
+    usize,
+    i32,
+    usize,
+    usize,
+    usize,
+    usize,
+    Vec<crate::common::GapEditOp>,
+);
+
+/// BLASTNA codes of a string of A, C, G and T.
+fn nt_codes(text: &str) -> Vec<u8> {
+    text.bytes()
+        .map(|c| match c {
+            b'A' => 0,
+            b'C' => 1,
+            b'G' => 2,
+            _ => 3,
+        })
+        .collect()
+}
+
+/// The bases packed four a byte (NCBI2NA, the first in the high bits).
+fn nt_packed(bases: &[u8]) -> Vec<u8> {
+    let mut packed = vec![0u8; bases.len() / 4 + 1];
+    for (k, &b) in bases.iter().enumerate() {
+        packed[k / 4] |= b << (2 * (3 - k % 4));
+    }
+    packed
+}
+
+/// `f`, a run of a scalar port on `Int4Checked` (NCBI's values), and whether NCBI's C code
+/// defines it: no sum past `Int4` and no traceback step outside its cells.
+fn ncbi_run<R>(f: impl FnOnce() -> R) -> (R, bool) {
+    super::NCBI_UNDEFINED.set(false);
+    let r = f();
+    (r, !super::NCBI_UNDEFINED.get())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:58,423-429,476-489,559-628
+// PD-LOSAT-NCBI-DEFECTS exception #9999 holds only where NCBI's sums leave `Int4`: between 2^30
+// and 2^31 (`2 * (gap_open + gap_extend) + gap_extend`), where they fit, the scalar ports give
+// NCBI's `Int4` results, `MININT`-driven ones included. In this forward traceback (scores 3/-4
+// times 35791394, gap costs 839097848/143165576, X-drop 1081279814) NCBI's `MININT` (-2^30)
+// passes the X-drop test and decides the best cell: score 715827876 at (35, 34), where the 64-bit
+// loops' deeper minus infinity gives 664140700 (line RG-XT's model of ALIGN_EX, 2026-12-22). The
+// same problem as score only on the packed subject (rows the subject) and as the reverse half on
+// the reversed sequences. The vector kernels decline it (scores past `MAX_M`).
+#[test]
+fn band_gap_costs_keep_ncbis_mininit_decisions() {
+    use super::{
+        blast_align_packed_nucl_scalar_as as packed, dp_fits_int4,
+        extend_gapped_one_direction_with_traceback_scalar_as as forward,
+        extend_gapped_reverse_with_traceback_scalar_as as reverse_half, GapAlignScratch,
+        Int4Checked,
+    };
+    let (reward, penalty) = (107_374_182, -143_165_576);
+    let (go, ge, x) = (839_097_848, 143_165_576, 1_081_279_814);
+    assert!(!dp_fits_int4(go, ge));
+    assert!(2 * (i64::from(go) + i64::from(ge)) + i64::from(ge) <= i64::from(i32::MAX));
+    let matrix = super::build_blastna_matrix(reward, penalty);
+    let q = nt_codes("AAAACCACCCCACACCCAAAACCAACCAACACACCA");
+    let s = nt_codes("CAACAACCCCAAACACCAAACCCAACCACACACC");
+    let tb = |run: &dyn Fn(&mut GapAlignScratch) -> TracebackOut| {
+        let mut sc = GapAlignScratch::new();
+        let out = run(&mut sc);
+        let rows: Vec<usize> = sc.trace_rows[..sc.trace_rows_used]
+            .iter()
+            .map(Vec::len)
+            .collect();
+        (out, rows)
+    };
+
+    // forward half
+    let int4 = tb(&|sc| forward::<i32>(&q, &s, reward, penalty, &matrix, go, ge, x, sc));
+    assert_eq!((int4.0 .0, int4.0 .1, int4.0 .2), (35, 34, 715_827_876));
+    let wide = tb(&|sc| forward::<i64>(&q, &s, reward, penalty, &matrix, go, ge, x, sc));
+    assert_eq!((wide.0 .0, wide.0 .1, wide.0 .2), (35, 34, 664_140_700));
+    let (checked, defined) = ncbi_run(|| {
+        tb(&|sc| forward::<Int4Checked>(&q, &s, reward, penalty, &matrix, go, ge, x, sc))
+    });
+    assert!(defined, "NCBI's sums stay in Int4 here");
+    assert_eq!(checked, int4);
+    let got = tb(&|sc| {
+        super::extend_gapped_one_direction_with_traceback_scalar(
+            &q, &s, reward, penalty, &matrix, go, ge, x, sc,
+        )
+    });
+    assert_eq!(got, int4, "forward scalar port");
+    let got = tb(&|sc| {
+        super::extend_gapped_one_direction_with_traceback_with_scratch(
+            &q, &s, reward, penalty, &matrix, go, ge, x, sc,
+        )
+    });
+    assert_eq!(got, int4, "forward dispatch");
+
+    // reverse half of the reversed problem
+    let (qr, sr): (Vec<u8>, Vec<u8>) = (
+        q.iter().rev().copied().collect(),
+        s.iter().rev().copied().collect(),
+    );
+    let (n1, n2) = (q.len(), s.len());
+    let int4_rev = tb(&|sc| reverse_half::<i32>(&qr, &sr, n1, n2, &matrix, go, ge, x, sc));
+    assert_eq!(int4_rev.0 .2, 715_827_876);
+    let got = tb(&|sc| {
+        super::extend_gapped_reverse_with_traceback_scalar(&qr, &sr, n1, n2, &matrix, go, ge, x, sc)
+    });
+    assert_eq!(got, int4_rev, "reverse scalar port");
+    let got = tb(&|sc| {
+        super::extend_gapped_one_direction_with_traceback_ex_with_scratch(
+            &qr, &sr, n1, n2, reward, penalty, &matrix, go, ge, x, true, sc,
+        )
+    });
+    assert_eq!(got, int4_rev, "reverse dispatch");
+
+    // score only, packed subject (rows: the subject, here `q`)
+    let pq = nt_packed(&q);
+    let so = |run: &dyn Fn(&mut GapAlignScratch) -> (usize, usize, i32, usize)| {
+        run(&mut GapAlignScratch::new())
+    };
+    let int4 = so(&|sc| packed::<i32>(&s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, sc));
+    assert_eq!((int4.0, int4.1, int4.2), (34, 35, 715_827_876));
+    let wide = so(&|sc| packed::<i64>(&s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, sc));
+    assert_eq!(wide.2, 664_140_700);
+    let got = so(&|sc| {
+        super::blast_align_packed_nucl_scalar(
+            &s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, sc,
+        )
+    });
+    assert_eq!(got, int4, "score-only scalar port");
+    let got = so(&|sc| {
+        super::blast_align_packed_nucl_with_scratch(
+            &s, &pq, n2, n1, -1, &matrix, go, ge, x, false, -1, sc,
+        )
+    });
+    assert_eq!(got, int4, "score-only dispatch");
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:58,423-429,476-489,559-628
+// No NCBI counterpart: on random problems with gap costs between 2^30 and 2^31 and scores in the
+// hundreds of thousands and beyond (3/-4 and 3/-2 times 100000 to 35791394, the smallest gap costs
+// of their tables or more), with the search's X-drop and with larger ones, each scalar port gives
+// the `Int4` instance's results (NCBI's code, which a debug build would stop at an overflow) where
+// NCBI's run is defined (`Int4Checked`), and the 64-bit instance's where it is not; some of them
+// differ between the two instances (cells, scores or scripts that NCBI's `MININT` decides).
+#[test]
+fn band_gap_costs_give_ncbis_int4_results() {
+    use super::{
+        blast_align_packed_nucl_scalar_as as packed, dp_fits_int4,
+        extend_gapped_one_direction_with_traceback_scalar_as as forward, GapAlignScratch,
+        Int4Checked,
+    };
+    let mut state = 0x6C07_8965u32;
+    let mut next = move |n: u32| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 8) % n
+    };
+    let (mut defined, mut undefined, mut differ) = (0usize, 0usize, 0usize);
+    for case in 0..240 {
+        let unit = [100_000, 300_000, 3_000_000, 35_791_394][case % 4];
+        // (reward, penalty, gap_open_max, gap_extend_max) of the table, times `unit`
+        let (r, p, gom, gem) = [(3, -4, 6, 3), (3, -2, 5, 5)][(case / 4) % 2];
+        let (reward, penalty) = (r * unit, p * unit);
+        let ge = (gem + next(2) as i32) * unit;
+        // goe = 2^30 - d with d below the reward where it can be, so that NCBI's MININT plus a
+        // match can pass the X-drop test
+        let d_min = ge / 2 + 1;
+        let d = d_min + next((reward - d_min).max(1) as u32) as i32;
+        let goe = (1 << 30) - d;
+        let go = goe - ge;
+        if go < gom * unit {
+            continue;
+        }
+        assert!(!dp_fits_int4(go, ge));
+        let x = if case % 3 == 0 {
+            0
+        } else {
+            goe + next(2 * reward as u32) as i32
+        };
+        let matrix = super::build_blastna_matrix(reward, penalty);
+        let (q, s, ps, qs, ss) = port_problem(&mut next);
+        let what = format!("case {case} {reward}/{penalty} {go}/{ge} x {x}");
+
+        let rows = |sc: &GapAlignScratch| -> Vec<usize> {
+            sc.trace_rows[..sc.trace_rows_used]
+                .iter()
+                .map(Vec::len)
+                .collect()
+        };
+        // the forward half from the seed, and from one subject letter past it (the first letters
+        // off the seed's diagonal)
+        for start in [ss, ss + 1] {
+            let (qa, sa) = (&q[qs..], &s[start..]);
+            let mut sc = GapAlignScratch::new();
+            let (checked, ok) = ncbi_run(|| {
+                forward::<Int4Checked>(qa, sa, reward, penalty, &matrix, go, ge, x, &mut sc)
+            });
+            let checked = (checked, rows(&sc));
+            let mut sc = GapAlignScratch::new();
+            let got = super::extend_gapped_one_direction_with_traceback_scalar(
+                qa, sa, reward, penalty, &matrix, go, ge, x, &mut sc,
+            );
+            let got = (got, rows(&sc));
+            let mut sc = GapAlignScratch::new();
+            let wide = forward::<i64>(qa, sa, reward, penalty, &matrix, go, ge, x, &mut sc);
+            let wide = (wide, rows(&sc));
+            if ok {
+                defined += 1;
+                let mut sc = GapAlignScratch::new();
+                let int4 = forward::<i32>(qa, sa, reward, penalty, &matrix, go, ge, x, &mut sc);
+                let int4 = (int4, rows(&sc));
+                assert_eq!(
+                    checked, int4,
+                    "{what} start {start}: NCBI's values in 64 bits"
+                );
+                assert_eq!(got, int4, "{what} start {start}: forward traceback");
+                differ += usize::from(wide != int4);
+            } else {
+                undefined += 1;
+                assert_eq!(
+                    got, wide,
+                    "{what} start {start}: forward traceback past Int4"
+                );
+            }
+        }
+
+        for (query_len, subject_len, query_offset, rev, byte_offset) in packed_calls(&q, &s, qs, ss)
+        {
+            let mut sc = GapAlignScratch::new();
+            let (_, ok) = ncbi_run(|| {
+                packed::<Int4Checked>(
+                    &q,
+                    &ps,
+                    query_len,
+                    subject_len,
+                    query_offset,
+                    &matrix,
+                    go,
+                    ge,
+                    x,
+                    rev,
+                    byte_offset,
+                    &mut sc,
+                )
+            });
+            let mut sc = GapAlignScratch::new();
+            let got = super::blast_align_packed_nucl_scalar(
+                &q,
+                &ps,
+                query_len,
+                subject_len,
+                query_offset,
+                &matrix,
+                go,
+                ge,
+                x,
+                rev,
+                byte_offset,
+                &mut sc,
+            );
+            let mut sc = GapAlignScratch::new();
+            let want = if ok {
+                packed::<i32>(
+                    &q,
+                    &ps,
+                    query_len,
+                    subject_len,
+                    query_offset,
+                    &matrix,
+                    go,
+                    ge,
+                    x,
+                    rev,
+                    byte_offset,
+                    &mut sc,
+                )
+            } else {
+                packed::<i64>(
+                    &q,
+                    &ps,
+                    query_len,
+                    subject_len,
+                    query_offset,
+                    &matrix,
+                    go,
+                    ge,
+                    x,
+                    rev,
+                    byte_offset,
+                    &mut sc,
+                )
+            };
+            assert_eq!(got, want, "{what} reverse {rev}: score only");
+        }
+    }
+    assert!(
+        defined > 60 && undefined > 10,
+        "defined {defined}, undefined {undefined}"
+    );
+    assert!(
+        differ > 0,
+        "no problem where NCBI's MININT decides ({defined} defined)"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:689-726
+// No NCBI counterpart: where NCBI's values leave `Int4` (1073741823/1073741824 and 500000000/
+// 500000000 from the first rows on) or NCBI's traceback walk steps below column 0 (its indices go
+// negative and it reads outside its rows; scores 3/-4 times 35791394, gap costs 867793285/
+// 107374182, X-drop 1117145767, line RG-XT's model of ALIGN_EX), the `Int4Checked` run is
+// undefined and the scalar port gives the 64-bit instance's results, with no panic.
+#[test]
+fn undefined_ncbi_runs_take_the_64_bit_loops() {
+    use super::{
+        extend_gapped_one_direction_with_traceback_scalar_as as forward, GapAlignScratch,
+        Int4Checked,
+    };
+    let matrix = super::build_blastna_matrix(2, -3);
+    let q = nt_codes("ACGTTGCAACGGTACCATGACGTTAGCATGCAAGTC");
+    for (go, ge, defined) in [
+        (100_000_000, 100_000_000, true),
+        (1_073_741_823, 1_073_741_824, false),
+        (500_000_000, 500_000_000, false),
+    ] {
+        let mut sc = GapAlignScratch::new();
+        let (_, ok) =
+            ncbi_run(|| forward::<Int4Checked>(&q, &q, 2, -3, &matrix, go, ge, 30, &mut sc));
+        assert_eq!(ok, defined, "gap costs {go}/{ge}");
+    }
+
+    let (reward, penalty) = (107_374_182, -143_165_576);
+    let (go, ge, x) = (867_793_285, 107_374_182, 1_117_145_767);
+    let matrix = super::build_blastna_matrix(reward, penalty);
+    let q = nt_codes("AACCCACCCCCACCACCACCCAACACCCACCAAAA");
+    let s = nt_codes("CCCCCACAACCCCCCAAAACAACAACACCAAAAA");
+    let mut sc = GapAlignScratch::new();
+    let (_, ok) =
+        ncbi_run(|| forward::<Int4Checked>(&q, &s, reward, penalty, &matrix, go, ge, x, &mut sc));
+    assert!(!ok, "NCBI's walk leaves its rows");
+    let mut sc = GapAlignScratch::new();
+    let want = forward::<i64>(&q, &s, reward, penalty, &matrix, go, ge, x, &mut sc);
+    assert_eq!((want.0, want.1, want.2), (7, 7, 250_539_758));
+    let mut sc = GapAlignScratch::new();
+    let got = super::extend_gapped_one_direction_with_traceback_scalar(
+        &q, &s, reward, penalty, &matrix, go, ge, x, &mut sc,
+    );
+    assert_eq!(got, want);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:58,601-606,3146-3172
+// No NCBI counterpart: an X-drop past 2^30 at gap costs under the bound (350000000/10000000,
+// 2/-3, X-drop 2^30 + 10^6; the X-drop clamp keeps it, the problems being far smaller than the
+// gap costs) lets NCBI's `MININT` plus a match pass the X-drop test, so NCBI keeps cells that the
+// vector kernels' minus infinity drops: the 32-bit lanes decline it (`xdrop_align_past16`), and
+// the dispatch gives NCBI's cells and results, those of the `Int4` port.
+#[test]
+fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
+    use super::{
+        blast_align_packed_nucl_scalar_as as packed,
+        extend_gapped_one_direction_with_traceback_scalar_as as forward, GapAlignScratch,
+    };
+    let matrix = super::build_blastna_matrix(2, -3);
+    let (go, ge, x) = (350_000_000, 10_000_000, (1 << 30) + 1_000_000);
+    assert!(super::dp_fits_int4(go, ge));
+    let mut state = 0x1F12_3BB5u32;
+    let mut next = move |n: u32| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (state >> 8) % n
+    };
+    let mut differ = 0usize;
+    for case in 0..12 {
+        let (q, s, ps, qs, ss) = port_problem(&mut next);
+        for (query_len, subject_len, query_offset, rev, byte_offset) in packed_calls(&q, &s, qs, ss)
+        {
+            let mut sc = GapAlignScratch::new();
+            let got = super::blast_align_packed_nucl_with_scratch(
+                &q,
+                &ps,
+                query_len,
+                subject_len,
+                query_offset,
+                &matrix,
+                go,
+                ge,
+                x,
+                rev,
+                byte_offset,
+                &mut sc,
+            );
+            let mut sc = GapAlignScratch::new();
+            let int4 = packed::<i32>(
+                &q,
+                &ps,
+                query_len,
+                subject_len,
+                query_offset,
+                &matrix,
+                go,
+                ge,
+                x,
+                rev,
+                byte_offset,
+                &mut sc,
+            );
+            let mut sc = GapAlignScratch::new();
+            let wide = packed::<i64>(
+                &q,
+                &ps,
+                query_len,
+                subject_len,
+                query_offset,
+                &matrix,
+                go,
+                ge,
+                x,
+                rev,
+                byte_offset,
+                &mut sc,
+            );
+            assert_eq!(got, int4, "case {case} reverse {rev}: score only");
+            differ += usize::from(wide.3 != int4.3);
+        }
+        let mut sc = GapAlignScratch::new();
+        let got = super::extend_gapped_one_direction_with_traceback_with_scratch(
+            &q[qs..],
+            &s[ss..],
+            2,
+            -3,
+            &matrix,
+            go,
+            ge,
+            x,
+            &mut sc,
+        );
+        let mut sc = GapAlignScratch::new();
+        let int4 = forward::<i32>(&q[qs..], &s[ss..], 2, -3, &matrix, go, ge, x, &mut sc);
+        assert_eq!(got, int4, "case {case}: traceback");
+    }
+    assert!(differ > 0, "NCBI's MININT kept no cell");
+}

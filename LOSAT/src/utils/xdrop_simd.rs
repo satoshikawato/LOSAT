@@ -11,7 +11,11 @@
 //! (the gap states behind a dropped cell, saturated values, `-inf + score`)
 //! is `< thr` in both computations, so it can neither win a `max` of a
 //! surviving cell nor change which cells are dropped, and the traceback only
-//! walks surviving cells.
+//! walks surviving cells. In the scalar loop minus infinity is NCBI's `MININT`
+//! (-2^30), so `-inf + score < thr` (`thr >= -x_dropoff`) holds while
+//! `x_dropoff` plus the largest matrix score stays below 2^30; the 32-bit
+//! lanes, the only ones that take such an X-drop, decline a larger one
+//! (`xdrop_align_past16`), and the scalar port runs the call.
 //!
 //! Representation: stored value = `score - base + bias`, a non-negative
 //! 16-bit number, 0 standing for minus infinity. `bias` is chosen so that
@@ -34,11 +38,12 @@
 //! `score_only` FALSE, which calls `ALIGN_EX` (traceback). blastn uses
 //! `s_BlastAlignPackedNucl` (preliminary score on the packed subject) and `ALIGN_EX` on
 //! one byte per base (traceback). The vector kernels below run for all of these.
-//! (The scalar ports stay for the calls the kernels decline. blastn's ports compute in 64 bits
-//! where `2 * (gap_open + gap_extend) + gap_extend` is above 2^30 (where
-//! `algorithm::blastn::alignment::gapped::dp_fits_int4` is false, PD-LOSAT-NCBI-DEFECTS exception
-//! #9999); NCBI's `Int4` sums overflow from 2^31 on, and the kernels, where they accept such gap
-//! costs, hold the same exact values.)
+//! (The scalar ports stay for the calls the kernels decline. Where `2 * (gap_open + gap_extend)
+//! + gap_extend` is above 2^30 (`algorithm::blastn::alignment::gapped::dp_fits_int4` false),
+//! blastn's ports hold NCBI's `Int4` values in 64 bits and keep them unless a sum leaves `Int4`,
+//! and run the exact 64-bit loops where one does (PD-LOSAT-NCBI-DEFECTS exception #9999); NCBI's
+//! sums overflow from 2^31 on. The kernels, where they accept such gap costs, keep `MININT` plus
+//! a score below every threshold (below) and hold the exact values, NCBI's where its sums fit.)
 //!
 //! How the module relates to that code. Each row of the DP is the same recurrence as the
 //! cited loops. The diagonal term (`next_score`), the column gap (`best_gap`) and the
@@ -4920,6 +4925,14 @@ fn xdrop_align_past16(
             check_fence,
             sc,
         );
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:58,426-429,601
+    // No NCBI counterpart: the lanes hold NCBI's values only while NCBI's `MININT` (-2^30) plus a
+    // matrix score (at most `MAX_M`) stays below every X-drop threshold (head of this file):
+    // an X-drop, as the kernels run it (at least `gap_open + gap_extend`), of `2^30 - MAX_M` or
+    // more is declined, and the scalar port runs the call.
+    if (x_drop as i64).max(gap_open as i64 + gap_extend as i64) + MAX_M as i64 >= 1 << 30 {
+        return None;
     }
     align_32bit(
         q,

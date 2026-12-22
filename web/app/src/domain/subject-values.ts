@@ -1,4 +1,4 @@
-// The values of the subjects in NCBI's description table and their titles (stream 15, docs/web/abi_v2.md §8), as the engine's JSON Lines and where the lines of each query are. The
+// The values of the subjects in NCBI's description table (stream 15, docs/web/abi_v2.md §8), as the engine's JSON Lines and where the lines of each query are. The
 // Data worker finds the queries' lines and transfers the bytes; the results screen reads the lines
 // of the query that it shows, so that a run with many subjects never becomes an array of objects
 // on the UI thread (as its HSP records, hsp-table.ts).
@@ -8,8 +8,6 @@ export interface SubjectValues {
   readonly q_idx: number;
   readonly s_idx: number;
   readonly round?: number;
-  /** The ID and the definition line as outfmt 0 writes them; several definition lines are joined by a line break. */
-  readonly title: string;
   readonly max_score: number | null;
   readonly total_score: number | null;
   readonly query_cover: number | null;

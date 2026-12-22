@@ -10,6 +10,7 @@ import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
 import { recordName, subjectLength } from '../../src/domain/dataset';
+import { headingTitle } from '../../src/domain/outfmt0';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
 import {
   buildResultIndex,
@@ -29,7 +30,6 @@ import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
-import { headingTitle } from './support/heading-title';
 import { archiveLostParts, NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 import AlignmentsView from '../../src/ui/AlignmentsView.vue';
 import ResultsPanel from '../../src/ui/ResultsPanel.vue';
@@ -76,7 +76,7 @@ function subjectLines(specs: readonly Spec[]): Uint8Array {
     const numbers = { max_score: best.bits, total_score: total, query_cover: 10 * (s + 1), e_value: best.e, percent_identity: 90 + s };
     const text = { max_score: `${best.bits} bits`, total_score: `${total} bits`, query_cover: `${10 * (s + 1)}%`, e_value: `${best.e} E`, percent_identity: `${90 + s}.00%` };
     const none = { max_score: null, total_score: null, query_cover: null, e_value: null, percent_identity: null, text: null };
-    return JSON.stringify({ q_idx: q, s_idx: s, ...(round === undefined ? {} : { round }), title: `s${s} subject number ${s}`, ...(noValues ? none : { ...numbers, text }) });
+    return JSON.stringify({ q_idx: q, s_idx: s, ...(round === undefined ? {} : { round }), ...(noValues ? none : { ...numbers, text }) });
   });
   return new TextEncoder().encode(lines.map((line) => `${line}\n`).join(''));
 }
@@ -803,12 +803,6 @@ describe('ResultsBrowser', () => {
       'order', 'description', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length', 'sseqid',
     ]);
     expect(html).not.toContain('HSPs');
-    // Every subject has its title, also the third, which outfmt 0 does not show.
-    expect(results.state.get().subjects.map((s) => [s.inOutfmt0, s.values?.title])).toEqual([
-      [true, 's1 subject number 1'],
-      [true, 's0 subject number 0'],
-      [false, 's2 subject number 2'],
-    ]);
   });
 
   it('sorts the subjects without a row in the table of NCBI last, in both directions', async () => {

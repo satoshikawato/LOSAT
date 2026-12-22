@@ -598,7 +598,6 @@ export class FakeEngine implements EngineGateway, ToolEngine {
             q_idx: qIdx,
             s_idx: sIdx,
             ...(program === 'psiblast' ? { round } : {}),
-            title: subject.id,
             max_score: first,
             total_score: count === 1 ? first : 2 * first - 0.5,
             query_cover: 50,

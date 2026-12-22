@@ -14,6 +14,7 @@
 // smooth; with many subjects the rows scroll inside the figure under the query bar.
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import type { HspId, ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
+import { headingTitle } from '../domain/outfmt0';
 import { placeBox } from '../domain/plot-geometry';
 import { rulerTicks, scoreBin, SCORE_BINS } from '../domain/plot-scale';
 import { runInputRecords } from '../domain/run';
@@ -208,6 +209,7 @@ function onScroll(): void {
   schedule();
 }
 
+let requested = '';
 /** Frames drawn (`data-drawn`). */
 let drawn = 0;
 function render(): void {
@@ -223,6 +225,14 @@ function render(): void {
   // through Vue, so that it is in the page in the frame that drew it.
   if (canvas.value !== undefined) canvas.value.dataset['drawn'] = String(++drawn);
   placePopover();
+  // The outfmt 0 headings (the descriptions of the popover) of the rows in view.
+  const [first, last] = rowsInView();
+  const rows = layout.value.rows.slice(first, last);
+  const key = rows.map((subject) => subject.sIdx).join(',');
+  if (key !== requested) {
+    requested = key;
+    props.results.requestHeadings(rows.map((subject) => subject.sIdx));
+  }
 }
 
 function draw(): void {
@@ -504,11 +514,12 @@ const info = computed(() => {
   if (k < 0 || k >= l.count) return undefined;
   const subject = l.rows[l.rowOf[k]!]!;
   const fields = props.results.row(l.tableRow[k]!);
+  const heading = subject.inOutfmt0 ? props.state.headings.get(subject.sIdx) : undefined;
   return {
     hsp: `${props.state.qIdx}:${l.rank[k]}`,
     number: l.rank[k]! + 1,
     sseqid: fields.sseqid,
-    title: subject.values?.title,
+    title: heading === undefined ? undefined : headingTitle(heading),
     bitscore: fields.bitscore,
     evalue: fields.evalue,
   };

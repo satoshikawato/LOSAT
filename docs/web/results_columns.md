@@ -14,7 +14,7 @@
 |---|---|---|---|---|---|---|
 | # | — | 全部 | エンジンの順（その subject の最初の HSP の `index`） | subject | `index` | 採用 |
 | Subject ID | — | 全部 | outfmt 6 の `sseqid`（2 列目）：その subject の最初の HSP の行 | subject の最初の HSP | — | 採用 |
-| Description | — | 全部 | stream 15 の `title`：outfmt 0 の subject の見出しの題（ID と定義行。`> ` と折り返しの無い形）。outfmt 0 にアラインメントの無い subject にもある。定義行が複数なら改行でつながって届き、欄では 1 行に示す | subject | — | 採用 |
+| Description | — | 全部 | outfmt 0 の subject の見出し（`out0_subject` の範囲。`> ` から `Length=` の前まで、NCBI の折り返しのまま）。outfmt 0 にアラインメントの無い subject（`out0_subject` が null）は「not in outfmt 0」 | subject | — | 採用 |
 | Length | nt / aa | 全部 | Run の subject のレコードの長さ（エンジンの `register` が読んだもの、RunSnapshot） | subject | 原値 | 採用 |
 | Max Score | bits | 全部 | NCBI `CAlignFormatUtil::GetSeqAlignSetCalcParams`（`align_format_util.cpp:4247-4316`）の `highest_bits` を `GetScoreString` で書いたもの | subject の全 HSP | 原値 | 採用 |
 | Total Score | bits | 全部 | 同 `total_bits`（全 HSP の bit score の和）の `total_bit_score_buf`（`showdefline.cpp:1518-1560` の `x_GetScoreInfoForTable`） | subject の全 HSP | 原値 | 採用 |

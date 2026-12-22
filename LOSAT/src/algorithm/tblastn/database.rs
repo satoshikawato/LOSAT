@@ -928,7 +928,11 @@ impl<'a> CallReads<'a> {
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<()> {
         let db = self.database.map(|database| &database.db);
-        if let Some(posts) = self.utf8.failed_post(db, Some(PROGRAM_NAME), range.start) {
+        // tblastn writes its archive without calling the prefetch (`PrefetchFormat::reads_at`).
+        if let Some(posts) = self
+            .utf8
+            .failed_post(db, Some(PROGRAM_NAME), range.start, false)
+        {
             posts.write(diagnostics, archive)?;
         }
         if let Some((_, posts)) = self

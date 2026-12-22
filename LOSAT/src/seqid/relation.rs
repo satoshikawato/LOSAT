@@ -2095,8 +2095,7 @@ impl QueryIndex {
     /// ([`weak_keys`]; its release rule is NCBI's: `sp|P0C000|NAMEA_HUMAN` finds no query
     /// `gb||NAMEA_HUMAN`, whose id has no release), so the readers that act on the answer instead
     /// of refusing ask this one: a subject that NCBI's prefetch then neither looks up nor loads
-    /// (`ParsedSubject::hidden_by_query`, `common::database::batch_prefetch`; review 1 of
-    /// line XT item X7-2a-1, B1).
+    /// (`ParsedSubject::hidden_by_query`, `common::database::batch_prefetch`).
     pub(crate) fn surely_finds(&self, keys: &ReportedKeys) -> bool {
         matches!(
             self.found(keys),

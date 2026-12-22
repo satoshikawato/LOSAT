@@ -1757,10 +1757,9 @@ pub(super) fn prefetch_reported_subjects(
                             Some(ranks) => {
                                 // NCBI's prefetch reads the whole traceback hit lists, also beyond
                                 // `-max_target_seqs`, as BLASTP's reads its reported subjects: its
-                                // map counts them all (review of the merge of line DBID pfoff-9,
-                                // L1), and the load of each Seq-align id reads what the lookup
-                                // gives, another sequence's header too, with NCBI's warning of a
-                                // UTF8String there (`shared::batch_prefetch`).
+                                // map counts them all, and the load of each Seq-align id reads
+                                // what the lookup gives, another sequence's header too, with
+                                // NCBI's warning of a UTF8String there (`shared::batch_prefetch`).
                                 let traceback = ranks[batch.searched.clone()].concat();
                                 titles.check_prefetched_traceback(
                                     database,
@@ -2039,11 +2038,7 @@ pub(super) fn prefetch_reported_subjects(
         subject_reads,
         title_posts,
         posts: prefetch_posts,
-        archive_prefetches: crate::algorithm::common::database::PrefetchFormat::of(
-            crate::blastinput::app::output_format::ARCHIVE_FORMAT,
-            args.archive_after_prefetch(),
-        )
-        .reads_at(batch_prefetch.limit()),
+        archive_prefetches: args.archive_prefetches(batch_prefetch.limit()),
         search_posts: search_posts
             .into_iter()
             .filter(|(_, posts)| !posts.is_empty())
@@ -5200,6 +5195,7 @@ pub(super) fn refuse_prefetch_environment(
             batch.searched.clone(),
             database.seqdb(),
             args.formatter_app().ncbi_name(),
+            args.archive_prefetches(crate::algorithm::common::database::prefetch_seqs_limit()),
         ) {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }

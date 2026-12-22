@@ -8860,10 +8860,15 @@ fn write_failed_batch(
             0..failed_end,
             database.seqdb(),
             args.app.ncbi_name(),
+            args.archive_prefetches(crate::algorithm::common::database::prefetch_seqs_limit()),
         )
     });
+    // Whether the read posted the warning on the diagnostics (not for the archive alone).
+    let posted = utf8
+        .as_ref()
+        .is_some_and(crate::report::diag_log::Posts::has_text);
     let titled = match database {
-        Some(database) => database.failed_title_posts(failure, utf8.is_some())?,
+        Some(database) => database.failed_title_posts(failure, posted)?,
         None => Default::default(),
     };
     for posts in utf8.iter().chain([&titled, &failure.prefetch_posts]) {
@@ -13658,10 +13663,16 @@ fn search_call<'a>(
     // (`posts_as_made`, deltablast's calls), the warning is written here, before the
     // search of the batch's next query, round 1's PSSM files and the batch's prefetch; elsewhere
     // with the reader messages of the batch, before its first query's report (`report_call`).
-    // Its prefetch's posts are written as made too, with the archive's handle (below): the
-    // archive saves them (`CallUtf8::post`'s `archive_prefetches`).
+    // Its prefetch's posts are written as made too (below), saved by the archive where a run of
+    // the archive alone prefetches too (`ResolvedBlastpArgs::archive_prefetches`, multi-round
+    // deltablast's at `INT_MAX`); elsewhere a read here whose warning an earlier call's prefetch
+    // posted posts it for the archive alone (`CallUtf8::post`).
     if posts_as_made(&args) {
-        if let Some((_, posts)) = reads.header_read(args.formatter_app().ncbi_name(), true) {
+        let archive_prefetches =
+            args.archive_prefetches(crate::algorithm::common::database::prefetch_seqs_limit());
+        if let Some((_, posts)) =
+            reads.header_read(args.formatter_app().ncbi_name(), archive_prefetches)
+        {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
     }
@@ -14299,13 +14310,23 @@ fn prefetch_call<'a>(
     // deltablast's prefetch of the batch comes before its reports: its posts are written here
     // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its
     // own prefetch diagnostics before stopping; the others' go with their batch's first report.
+    // The titles' posts are the archive's too; the prefetch's only where a run of the archive
+    // alone prefetches too (`archive_prefetches`, as `query_warnings::query_posts` takes them):
+    // elsewhere the archive does not save them (`ArchiveHandle::unsaved`).
     if posts_as_made(&args) {
-        let title_posts = std::mem::take(&mut prefetched.title_posts);
-        for (_, posts) in title_posts
-            .into_iter()
-            .chain(std::mem::take(&mut prefetched.posts))
-        {
+        for (_, posts) in std::mem::take(&mut prefetched.title_posts) {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
+        for (_, posts) in std::mem::take(&mut prefetched.posts) {
+            match args
+                .archive
+                .as_ref()
+                .filter(|_| !prefetched.archive_prefetches)
+            {
+                Some(handle) => handle
+                    .unsaved(|| posts.write(&mut *outputs.diagnostics, args.archive.as_ref()))?,
+                None => posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?,
+            }
         }
     }
     // The batch whose search throws `subject_start_exception`. A batch after the call's first
@@ -15160,10 +15181,9 @@ fn report_call(
         prefetched.posts,
         prefetched.archive_prefetches,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
-        // deltablast's prefetch posts were written as made, with the archive's handle (above).
         reads.header_read(
             args.formatter_app().ncbi_name(),
-            prefetched.archive_prefetches || posts_as_made(&args),
+            prefetched.archive_prefetches,
         ),
         // The search's first request of the database's OIDs, in the call's first searched batch
         // (NCBI does not search a batch of invalid queries only; none where the call searches

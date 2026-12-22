@@ -873,13 +873,18 @@ fn round_call_error(
     // where its other refusals at a query batch come, after what NCBI writes first.
     let database = subject_source.database();
     let utf8 = database.and_then(|database| {
-        failure
-            .utf8
-            .as_ref()?
-            .post(database.seqdb(), Some(args.formatter_app().ncbi_name()))
+        failure.utf8.as_ref()?.run_post(
+            database.seqdb(),
+            Some(args.formatter_app().ncbi_name()),
+            args.archive_prefetches(crate::algorithm::common::database::prefetch_seqs_limit()),
+        )
     });
+    // Whether the read posted the warning on the diagnostics (not for the archive alone).
+    let posted = utf8
+        .as_ref()
+        .is_some_and(crate::report::diag_log::Posts::has_text);
     let titled = match database {
-        Some(database) => database.failed_title_posts(&failure, utf8.is_some())?,
+        Some(database) => database.failed_title_posts(&failure, posted)?,
         None => Default::default(),
     };
     for posts in utf8.iter().chain([&titled, &failure.prefetch_posts]) {

@@ -3728,10 +3728,14 @@ impl ListedTitles<'_> {
             let aligned = self
                 .listed
                 .seq_align_reads(hit_lists.get(batch.clone()).unwrap_or_default());
+            // Whether the batch posts the call's warning of a UTF8String header on the
+            // diagnostics: its read, where no load of the model posted it before
+            // (`SeqDb::utf8_read_posts`).
             let utf8 = self
                 .utf8
                 .as_ref()
-                .is_some_and(|read| batch.contains(&read.query));
+                .is_some_and(|read| batch.contains(&read.query))
+                && db.utf8_read_posts();
             // Asked after the batches' prefetches: the run's record as the prefetch of the batch
             // (by its number in that record) began; none where the walk does not number it.
             let batch_posts = shared::batch_title_posts(
@@ -3987,7 +3991,7 @@ impl ListedTitles<'_> {
     /// `ParsedSubject::hidden_by_query`) is read by no load, and refused for nothing. One whose
     /// lookup throws on its id (`ParsedSubject::prefetch_fails`: the batch's prefetch fails there,
     /// and its reports load the subjects one by one after it,
-    /// `shared::BatchPrefetch::loads_one_by_one`, line DBID pfoff-7) is refused where the failing
+    /// `shared::BatchPrefetch::loads_one_by_one`) is refused where the failing
     /// prefetch may have loaded another subject that NCBI's places take for its Seq-align id;
     /// one whose load throws NCBI's exception (`ParsedSubject::prefetch_stops`: a lookup that
     /// fails on a file, a Bioseq's build) is not refused: the batch's prefetch stops there

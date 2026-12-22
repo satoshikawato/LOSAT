@@ -13,8 +13,14 @@
 //! archive's own run makes its read at the second query. psiblast searches one query at a time
 //! (`tests/psiblast_archive_join.rs` `UTF8_LATER` holds its cases of rounds). Each environment
 //! runs in a child process of this test binary, as the variables are the process's.
+//!
+//! deltablast writes no archive after another format: the library does not run it and its
+//! command line writes one format. Its archive alone, whose posts its run of two rounds makes at
+//! the prefetch where the prefetch's limit is `INT_MAX`, is checked on the command line
+//! (`deltablast_archive_posts_where_ncbi_does`).
 
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 
 use losat::api::{read_inputs, run, validate, Inputs, Program};
 
@@ -26,32 +32,50 @@ const PROGRAMS: [(Program, &str, [&str; 2]); 6] = [
     (
         Program::Blastp,
         "tests/db_search/t5/pdo_none tests/db_search/t5/pds",
-        ["tests/db_search/t5/hd_q0.faa", "tests/db_search/t5/hd_q1.faa"],
+        [
+            "tests/db_search/t5/hd_q0.faa",
+            "tests/db_search/t5/hd_q1.faa",
+        ],
     ),
     (
         Program::Tblastn,
         "tests/db_search/t5/ndo_none tests/db_search/t5/nds",
-        ["tests/db_search/t5/hd_q0.faa", "tests/db_search/t5/hd_q1.faa"],
+        [
+            "tests/db_search/t5/hd_q0.faa",
+            "tests/db_search/t5/hd_q1.faa",
+        ],
     ),
     (
         Program::Blastn,
         "tests/db_search/t5/ndo_none tests/db_search/t5/nds",
-        ["tests/db_search/t5/hd_q0.fna", "tests/db_search/t5/hd_q1.fna"],
+        [
+            "tests/db_search/t5/hd_q0.fna",
+            "tests/db_search/t5/hd_q1.fna",
+        ],
     ),
     (
         Program::Blastx,
         "tests/db_search/t5/pdo_none tests/db_search/t5/pds",
-        ["tests/db_search/t5/hd_q0.fna", "tests/db_search/t5/hd_q1.fna"],
+        [
+            "tests/db_search/t5/hd_q0.fna",
+            "tests/db_search/t5/hd_q1.fna",
+        ],
     ),
     (
         Program::Tblastx,
         "tests/db_search/t5/ndo_none tests/db_search/t5/nds",
-        ["tests/db_search/t5/hd_q0.fna", "tests/db_search/t5/hd_q1.fna"],
+        [
+            "tests/db_search/t5/hd_q0.fna",
+            "tests/db_search/t5/hd_q1.fna",
+        ],
     ),
     (
         Program::Psiblast,
         "tests/db_search/t5/pdo_none tests/db_search/t5/pds",
-        ["tests/db_search/t5/hd_q0.faa", "tests/db_search/t5/hd_q1.faa"],
+        [
+            "tests/db_search/t5/hd_q0.faa",
+            "tests/db_search/t5/hd_q1.faa",
+        ],
     ),
 ];
 
@@ -60,11 +84,7 @@ const PROGRAMS: [(Program, &str, [&str; 2]); 6] = [
 /// database lists (it writes the record of OID 0 for OID 1's id). The pairwise report (`0`) is
 /// not listed: tblastn, blastn, blastx and tblastx refuse `[0, 11]` with another text than `0`
 /// alone.
-const FIRST_FORMATS: [&str; 3] = [
-    "6 qseqid evalue bitscore",
-    "7 qseqid evalue bitscore",
-    "6",
-];
+const FIRST_FORMATS: [&str; 3] = ["6 qseqid evalue bitscore", "7 qseqid evalue bitscore", "6"];
 
 /// The environments: the reader's defaults, and one query a batch with the prefetch's limit unset,
 /// at 0 (each report reads its subjects one by one) and at `INT_MAX` (psiblast's archive alone
@@ -112,14 +132,16 @@ fn call(
             .collect();
         run(&search, inputs, &mut reports, &mut diagnostics)
     };
-    let error = result.err().map_or_else(String::new, |error| error.to_string());
+    let error = result
+        .err()
+        .map_or_else(String::new, |error| error.to_string());
     (writers, diagnostics, error)
 }
 
-/// The calls of the environment the child runs in: of every program, the archive of each first
-/// format and outfmt 11 is that of outfmt 11 alone (where the first format alone does not fail),
-/// and the diagnostics and the error are those of the first format alone. Without `CHILD` it does
-/// nothing.
+/// The calls of the environment the child runs in: of every program of `PROGRAMS`, the archive of
+/// each first format and outfmt 11 is that of outfmt 11 alone (where the first format alone does
+/// not fail), and the diagnostics and the error are those of the first format alone. Without
+/// `CHILD` it does nothing.
 #[test]
 fn child_calls() {
     let Some(env) = std::env::var_os(CHILD) else {
@@ -161,21 +183,29 @@ fn child_calls() {
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
+/// Removes from `command` the variables that change what the reader prefetches or how it
+/// batches, and LOSAT's and NCBI's switches: it runs with none of them but those its caller sets.
+/// `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
+/// (`cargo test --all-features`, as in CI) needs that file name, and it selects nothing.
+fn without_reader_variables(command: &mut Command) {
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
+            || text.starts_with("NCBI")
+            || matches!(&*text, "PRE_FETCH_SEQS_LIMIT" | "BATCH_SIZE" | "BLASTDB")
+        {
+            command.env_remove(name);
+        }
+    }
+}
+
 /// Every environment of `ENVS` in a child process (`child_calls`), with none of the variables
 /// that change what the reader prefetches or how it batches but its own.
 #[test]
 fn the_archive_after_another_format_posts_where_its_own_run_does() {
     for (label, vars) in ENVS {
         let mut command = Command::new(std::env::current_exe().expect("test binary"));
-        for (name, _) in std::env::vars_os() {
-            let text = name.to_string_lossy();
-            if text.starts_with("LOSAT_")
-                || text.starts_with("NCBI")
-                || matches!(&*text, "PRE_FETCH_SEQS_LIMIT" | "BATCH_SIZE" | "BLASTDB")
-            {
-                command.env_remove(name);
-            }
-        }
+        without_reader_variables(&mut command);
         let test = match module_path!().split_once("::") {
             Some((_, path)) => format!("{path}::child_calls"),
             None => "child_calls".to_string(),
@@ -183,7 +213,13 @@ fn the_archive_after_another_format_posts_where_its_own_run_does() {
         let output = command
             .envs(vars.iter().copied())
             .env(CHILD, label)
-            .args([test.as_str(), "--exact", "--nocapture", "--test-threads", "1"])
+            .args([
+                test.as_str(),
+                "--exact",
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
             .output()
             .expect("run the child");
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -193,4 +229,90 @@ fn the_archive_after_another_format_posts_where_its_own_run_does() {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+/// deltablast's domain database (the deltablast suite's).
+const DELTABLAST_RPSDB: &str = "tests/db_search/delta/deltatest";
+
+/// deltablast's runs of outfmt 11 alone on blastp's database list and queries of `PROGRAMS`:
+/// `-num_iterations`, `PRE_FETCH_SEQS_LIMIT` (unset, or `INT_MAX`), the number of archives the
+/// output holds and the indices of the archives that hold the warning, as NCBI BLAST+ 2.17.0
+/// writes them. One round writes one archive, which holds the warning of its reads. Two rounds
+/// write an archive of each query's each round (q0's two, then q1's two): with the limit unset
+/// the archive alone does not prefetch, and the read of q1's Seq-aligns posts the warning in
+/// q1's first archive; at `INT_MAX` q0's prefetch posts it in q0's first archive.
+const DELTABLAST_RUNS: [(&str, Option<&str>, usize, &[usize]); 4] = [
+    ("1", None, 1, &[0]),
+    ("1", Some("2147483647"), 1, &[0]),
+    ("2", None, 4, &[2]),
+    ("2", Some("2147483647"), 4, &[0]),
+];
+
+/// deltablast's archive on the command line (`DELTABLAST_RUNS`): the warning in the archive where
+/// NCBI's run puts it, once, and once on the diagnostics. The blastp engine writes deltablast's
+/// posts as it makes them (`posts_as_made`), and the archive saves a prefetch's posts only where
+/// a run of the archive alone prefetches too (`ResolvedBlastpArgs::archive_prefetches`).
+#[test]
+fn deltablast_archive_posts_where_ncbi_does() {
+    let (_, database, queries) = PROGRAMS[0];
+    let query: Vec<u8> = queries
+        .iter()
+        .flat_map(|path| std::fs::read(path).unwrap())
+        .collect();
+    let mut differences = Vec::new();
+    for (iterations, limit, count, posted) in DELTABLAST_RUNS {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        without_reader_variables(&mut command);
+        if let Some(limit) = limit {
+            command.env("PRE_FETCH_SEQS_LIMIT", limit);
+        }
+        let mut child = command
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args(["deltablast", "-db", database, "-rpsdb", DELTABLAST_RPSDB])
+            .args([
+                "-evalue",
+                "1e-5",
+                "-num_iterations",
+                iterations,
+                "-outfmt",
+                "11",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run losat deltablast");
+        // The queries on the standard input, which is closed after them.
+        child
+            .stdin
+            .take()
+            .expect("the standard input")
+            .write_all(&query)
+            .expect("write the queries");
+        let output = child.wait_with_output().expect("losat deltablast's output");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let archives: Vec<&str> = stdout.split("Blast4-archive ::= {").skip(1).collect();
+        let found: Vec<usize> = archives
+            .iter()
+            .enumerate()
+            .flat_map(|(index, archive)| {
+                std::iter::repeat_n(index, archive.matches("803.10").count())
+            })
+            .collect();
+        if !output.status.success()
+            || archives.len() != count
+            || found != posted
+            || stderr.matches("803.10").count() != 1
+        {
+            differences.push(format!(
+                "-num_iterations {iterations}, PRE_FETCH_SEQS_LIMIT {limit:?}: rc {:?}, {} \
+                 archives (expected {count}), the warning in archives {found:?} (expected \
+                 {posted:?})\n{stderr}",
+                output.status.code(),
+                archives.len()
+            ));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
 }

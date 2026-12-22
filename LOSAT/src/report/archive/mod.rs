@@ -901,7 +901,7 @@ impl ArchiveHandle {
         self.write_unsaved(diagnostics, text)
     }
 
-    /// Writes `text` to `diagnostics` with the handle muted and holding nothing (`at_query`), so
+    /// Writes `text` to `diagnostics` with the handle muted and holding nothing (`unsaved`), so
     /// that the diagnostics stream saves none of it (also the formatting handler's lines of a
     /// format other than the archive, `HandlerLines::write`).
     pub(crate) fn write_unsaved(
@@ -909,13 +909,20 @@ impl ArchiveHandle {
         diagnostics: &mut dyn Write,
         text: &[u8],
     ) -> std::io::Result<()> {
+        self.unsaved(|| diagnostics.write_all(text))
+    }
+
+    /// Runs `write` with the handle muted and holding nothing (`at_query`): the diagnostics
+    /// stream saves none of what it writes, wherever the formats are (deltablast's posts of a
+    /// prefetch that a run of the archive alone does not make, written as made).
+    pub(crate) fn unsaved<R>(&self, write: impl FnOnce() -> R) -> R {
         let saving = self.with_state(|state| {
             (
                 std::mem::replace(&mut state.muted, true),
                 state.holding.take(),
             )
         });
-        let written = diagnostics.write_all(text);
+        let written = write();
         self.with_state(|state| (state.muted, state.holding) = saving);
         written
     }

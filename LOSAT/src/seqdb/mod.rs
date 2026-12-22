@@ -5066,16 +5066,31 @@ impl SeqDb {
     /// archive written after another format of the same search: the archive is that of a run of
     /// it alone, which makes the read and not that load where the load is a report's, or a
     /// prefetch's whose posts the archive does not save (not `archive_prefetches`: psiblast's
-    /// archive alone prefetches at `INT_MAX`, `report::query_warnings::query_posts`); a PSSM's
-    /// read is the archive's own. True once.
+    /// archive alone prefetches at `INT_MAX`, and multi-round deltablast's,
+    /// `report::query_warnings::query_posts`); a PSSM's read is the archive's own. True once. The
+    /// first such read decides it, whatever the answer: no read after it names the member of
+    /// that warning (`names_utf8_reads`).
     pub fn take_archive_utf8_post(&self, archive_prefetches: bool) -> bool {
         let claimed = self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed);
-        let alone_unmade = claimed == Utf8Load::Report as u8
-            || (claimed == Utf8Load::Prefetch as u8 && !archive_prefetches);
-        alone_unmade
-            && !self
-                .utf8_archive_posted
-                .swap(true, std::sync::atomic::Ordering::Relaxed)
+        if claimed != Utf8Load::Report as u8 && claimed != Utf8Load::Prefetch as u8 {
+            return false;
+        }
+        let alone_unmade = claimed == Utf8Load::Report as u8 || !archive_prefetches;
+        !self
+            .utf8_archive_posted
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+            && alone_unmade
+    }
+
+    /// Whether a read of a header with such a string that a call has named
+    /// (`names_utf8_reads`) posts that warning on the diagnostics where the call writes it: no
+    /// load of the model of the run's loads has posted it (`claim_utf8_post`; else the read
+    /// posts it for the BLAST archive alone at most, `take_archive_utf8_post`). What a batch's
+    /// posts of its titles ask before the call's posts of that read are made (BLASTP's
+    /// `ListedTitles::title_posts`), as the other callers ask the read's posts
+    /// (`Posts::has_text`).
+    pub fn utf8_read_posts(&self) -> bool {
+        self.utf8_claimed.load(std::sync::atomic::Ordering::Relaxed) == 0
     }
 
     /// The batches are searched and their loads modelled again from the start, nothing of the

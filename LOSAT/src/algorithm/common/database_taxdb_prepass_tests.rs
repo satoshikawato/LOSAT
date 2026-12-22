@@ -4399,7 +4399,7 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch()
     }
 }
 
-/// Review of the merge of line DBID pfoff-9, M1 and L1 (`pdbchain/pdbtagdual`: `gnl|BL_ORD_ID|x051`, a packed
+/// The database `pdbchain/pdbtagdual` (`gnl|BL_ORD_ID|x051`, a packed
 /// text tag whose lookup throws on its id, and the dual record, whose Bioseq's build throws, Seq-align id
 /// `pdb|1AB1|A`, unpacked): NCBI's prefetch looks the packed handles up first, so the failure ends its loads before
 /// the dual record's lookup. The batch's prefetch fails and does not stop (`batch_stops`, the one answer of the

@@ -1079,6 +1079,20 @@ impl ResolvedBlastpArgs {
         }
     }
 
+    /// Whether a run of this call's BLAST archive alone prefetches the batches too at the run's
+    /// `PRE_FETCH_SEQS_LIMIT` `limit` (`PrefetchFormat::reads_at` of the archive): psiblast's at
+    /// `INT_MAX`, and deltablast's there where `-num_iterations` is not 1. The posts of a batch's
+    /// prefetch are then the archive's too (`query_warnings::query_posts`), and a header read
+    /// after a prefetch that posted NCBI's warning of a UTF8String header posts nothing for the
+    /// archive alone (`common::database::Utf8Read::run_post`).
+    pub(crate) fn archive_prefetches(&self, limit: Option<i32>) -> bool {
+        crate::algorithm::common::database::PrefetchFormat::of(
+            crate::blastinput::app::output_format::ARCHIVE_FORMAT,
+            self.archive_after_prefetch(),
+        )
+        .reads_at(limit)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:211-229
     /// How psiblast's `-phi_pattern` sets up each query batch (`query_batch::PsiblastPhi`), where
     /// `searches_database` says whether the run searches `-db`: PHI-BLAST's one round

@@ -22,13 +22,13 @@ use crate::common::GapEditOp;
 use crate::core::subject_pos::SubjectPos;
 use crate::ncbi_exception::program_prefix;
 
-pub(crate) fn string_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: &[u8]) {
+pub(crate) fn string_member<E: Encoder>(enc: &mut E, name: &'static str, tag: u8, value: &[u8]) {
     enc.member(name, tag);
     enc.visible_str(value);
     enc.end_member();
 }
 
-pub(crate) fn int_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: i32) {
+pub(crate) fn int_member<E: Encoder>(enc: &mut E, name: &'static str, tag: u8, value: i32) {
     enc.member(name, tag);
     enc.int(value);
     enc.end_member();
@@ -36,13 +36,18 @@ pub(crate) fn int_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: i3
 
 /// A member of a subject's length or position ([`SubjectPos`]: NCBI's `Int4`, written as the real
 /// value past 2^31 - 1; Owner 2026-11-30 Q-LS-OUT=A). Below 2^31 it is `int_member`'s text.
-pub(crate) fn subject_pos_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: SubjectPos) {
+pub(crate) fn subject_pos_member<E: Encoder>(
+    enc: &mut E,
+    name: &'static str,
+    tag: u8,
+    value: SubjectPos,
+) {
     enc.member(name, tag);
     enc.big_int(value);
     enc.end_member();
 }
 
-pub(crate) fn real_member<E: Encoder>(enc: &mut E, name: &str, tag: u8, value: f64) {
+pub(crate) fn real_member<E: Encoder>(enc: &mut E, name: &'static str, tag: u8, value: f64) {
     enc.member(name, tag);
     enc.real(value);
     enc.end_member();

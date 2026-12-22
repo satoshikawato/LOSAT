@@ -5569,19 +5569,25 @@ fn sorted_empty_handle_join<'a>(
 ) -> Option<((u32, &'a crate::report::db_subject::ParsedSubject), u32)> {
     use crate::report::db_subject::joined_in_reports;
     hits.windows(2).find_map(|pair| {
-        pair[0].iter().filter_map(|&key| subject(key)).find_map(|a| {
-            pair[1].iter().filter_map(|&key| subject(key)).find_map(|b| {
-                if !joined_in_reports(a.1.alignment_id(), b.1.alignment_id()) {
-                    None
-                } else if a.1.scope_finds_none_of_other() {
-                    Some((a, b.0))
-                } else if b.1.scope_finds_none_of_other() {
-                    Some((b, a.0))
-                } else {
-                    None
-                }
+        pair[0]
+            .iter()
+            .filter_map(|&key| subject(key))
+            .find_map(|a| {
+                pair[1]
+                    .iter()
+                    .filter_map(|&key| subject(key))
+                    .find_map(|b| {
+                        if !joined_in_reports(a.1.alignment_id(), b.1.alignment_id()) {
+                            None
+                        } else if a.1.scope_finds_none_of_other() {
+                            Some((a, b.0))
+                        } else if b.1.scope_finds_none_of_other() {
+                            Some((b, a.0))
+                        } else {
+                            None
+                        }
+                    })
             })
-        })
     })
 }
 

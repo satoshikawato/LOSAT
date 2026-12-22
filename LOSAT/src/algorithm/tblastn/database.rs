@@ -1933,17 +1933,37 @@ pub(super) fn reported_subjects(
     };
     if shown.joined && !parsed.is_empty() {
         for (query, hitlist) in hitlists.iter().enumerate() {
-            shared::refuse_joined_hits(
-                query,
+            let lists = || {
                 hitlist
                     .lists()
                     .iter()
                     .filter(|list| !list.hsps.hsps.is_empty())
-                    .map(|list| {
-                        let rank = usize::try_from(list.oid).ok()?;
-                        Some((ordinals[rank], parsed[rank].as_deref()?))
-                    }),
-                shown.sorted_pairwise,
+            };
+            // A pairwise report that sorts the hits reads them in the order of its sort
+            // (`pairwise_read_order`, by rank).
+            let sorted = reading
+                .pairwise
+                .filter(|_| shown.sorted_pairwise)
+                .map(|pairwise| {
+                    pairwise_read_order(
+                        lists(),
+                        |rank| Ok(lengths[rank]),
+                        |previous, rank| {
+                            crate::report::db_subject::rank_joins_as_copy(
+                                &parsed,
+                                previous as usize,
+                                rank as usize,
+                            )
+                        },
+                        pairwise,
+                    )
+                })
+                .transpose()?;
+            shared::refuse_joined_hits(
+                query,
+                lists().map(|list| usize::try_from(list.oid).unwrap_or(usize::MAX)),
+                |rank| Some((*ordinals.get(rank)?, parsed.get(rank)?.as_deref()?)),
+                sorted.as_ref(),
                 database.db.oid_map(),
                 PROGRAM,
             )?;

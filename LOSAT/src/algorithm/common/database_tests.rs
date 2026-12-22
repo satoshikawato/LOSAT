@@ -669,10 +669,20 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
         .unwrap(),
         0
     );
-    for sorted in [false, true] {
+    // The same order as a sorted pairwise report reads it: no empty handle to join.
+    let read = crate::report::db_subject::PairwiseReads {
+        hits: order
+            .iter()
+            .map(|&ordinal| vec![ordinal as usize])
+            .collect(),
+        described: Vec::new(),
+        aligned: 0,
+    };
+    for sorted in [None, Some(&read)] {
         refuse_joined_hits(
             0,
-            hits(),
+            order.iter().map(|&ordinal| ordinal as usize),
+            |ordinal| Some((ordinal as u32, s.get(ordinal)?)),
             sorted,
             crate::seqdb::OidMap::unrestricted(),
             "BLASTP",
@@ -702,8 +712,9 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
     assert_eq!(pair.len(), 2);
     let error = refuse_joined_hits(
         1,
-        pair.clone(),
-        false,
+        pair.iter().flatten().map(|&(ordinal, _)| ordinal as usize),
+        |ordinal| Some((ordinal as u32, f.get(ordinal)?)),
+        None,
         crate::seqdb::OidMap::unrestricted(),
         "BLASTP",
     )
@@ -743,13 +754,15 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
-// Review 2 of line DBID item pdbblank, S2 (rows db.kb12i.blastp.pv4.f0s2 and f0s4, and
-// db.id.blastn.nlook.0s2): with -sorthits 1 to 4 an empty Bioseq handle whose lookup gives another
-// sequence first is refused only where another hit of the query has a Seq-align id that matches
-// its own, which NCBI's sort can put next to it and then show with it as one hit; one that no
-// hit's id matches (`lcl|300` beside `bbs|300`) is written in any order.
+// Reviews 2 (S2) and 3 (S-a) of line DBID item pdbblank (rows db.kb12i.blastp.pv4.f0s1 to f0s4,
+// and db.id.blastn.look.all.0s2): with -sorthits 1 to 4 an empty Bioseq handle whose lookup gives
+// another sequence first is refused only where the order of the sort (as the pairwise writer reads
+// the hits, `PairwiseReads::hits`) puts it next to a hit whose Seq-align id matches its own, which
+// NCBI then shows with it as one hit; where the sort keeps the two apart (pv4's -sorthits 1 and 3:
+// pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A) and where no hit's id matches (`lcl|300` beside
+// `bbs|300`), it is written.
 #[test]
-fn a_sorted_report_refuses_an_empty_handle_only_where_a_hit_of_a_matching_id_can_join_it() {
+fn a_sorted_report_refuses_an_empty_handle_only_next_to_a_hit_of_a_matching_id() {
     use crate::report::db_subject::{FoundInstead, GivenBuild, ParsedSubject, ScopeResolution};
     let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/kb12i/pv4");
     let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
@@ -767,39 +780,61 @@ fn a_sorted_report_refuses_an_empty_handle_only_where_a_hit_of_a_matching_id_can
     };
     let (chain, record, blank, unmatched) = (parsed(0), parsed(1), empty(2), empty(1));
     assert!(blank.scope_finds_none_of_other() && unmatched.scope_finds_none_of_other());
-    let refuse = |hits: &[(u32, &ParsedSubject)], sorted: bool| {
+    // The hits of the hit list in its order, each named by its place in `hits`; `sorted`: the
+    // places in the order of the pairwise report's sort, one subject per hit.
+    let refuse = |hits: &[(u32, &ParsedSubject)], sorted: Option<&[usize]>| {
+        let sorted = sorted.map(|order| crate::report::db_subject::PairwiseReads {
+            hits: order.iter().map(|&place| vec![place]).collect(),
+            described: Vec::new(),
+            aligned: 0,
+        });
         refuse_joined_hits(
             0,
-            hits.iter().map(|&hit| Some(hit)),
-            sorted,
+            0..hits.len(),
+            |place| hits.get(place).copied(),
+            sorted.as_ref(),
             crate::seqdb::OidMap::unrestricted(),
             "BLASTP",
         )
         .map_err(|error| error.to_string())
     };
-    // The blank chain two hits after pdb|1ABC|A: no neighbours whose ids match, but the sort can
-    // make them neighbours.
+    // The blank chain two hits after pdb|1ABC|A: no neighbours whose ids match in the hit list.
     let apart = [(0, &chain), (1, &record), (2, &blank)];
-    assert_eq!(refuse(&apart, false), Ok(()));
-    let error = refuse(&apart, true).unwrap_err();
-    assert!(
-        error.starts_with(
-            "database sequence 2 has the Seq-align id pdb|1ABC|, by which NCBI BLAST+'s lookup \
-             gives database sequence 0 first, whose Bioseq NCBI BLAST+'s scope does not get for \
-             that id; with -sorthits 1 to 4, NCBI BLAST+ 2.17.0's outfmt 0 to 4 can sort it next \
-             to database sequence 0, another hit of query 1 whose Seq-align id matches it"
-        ),
-        "{error}"
-    );
-    assert!(
-        error.ends_with("; this is not supported by LOSAT's BLASTP"),
-        "{error}"
-    );
+    assert_eq!(refuse(&apart, None), Ok(()));
+    // NCBI's -sorthits 1 and 3 of pv4 (pdb|1ABC|, gb|JHT00002.1|, pdb|1ABC|A, rows f0s1 and f0s3)
+    // and any other order that keeps the two apart: written.
+    assert_eq!(refuse(&apart, Some(&[2, 1, 0][..])), Ok(()));
+    assert_eq!(refuse(&apart, Some(&[0, 1, 2][..])), Ok(()));
+    // NCBI's -sorthits 2 and 4 (gb|JHT00002.1|, then pdb|1ABC| next to pdb|1ABC|A, rows f0s2 and
+    // f0s4), and the blank chain after pdb|1ABC|A: refused, whichever comes first.
+    for order in [[1, 2, 0], [0, 2, 1]] {
+        let error = refuse(&apart, Some(&order[..])).unwrap_err();
+        assert!(
+            error.starts_with(
+                "database sequence 2 has the Seq-align id pdb|1ABC|, by which NCBI BLAST+'s \
+                 lookup gives database sequence 0 first, whose Bioseq NCBI BLAST+'s scope does not \
+                 get for that id; the -sorthits order of NCBI BLAST+ 2.17.0's outfmt 0 to 4 puts \
+                 it next to database sequence 0, another hit of query 1 whose Seq-align id matches \
+                 it, and the report shows the two as one hit"
+            ),
+            "{order:?}: {error}"
+        );
+        assert!(
+            error.ends_with("; this is not supported by LOSAT's BLASTP"),
+            "{error}"
+        );
+    }
     // No other hit whose id matches the blank chain's: written in any order.
-    assert_eq!(refuse(&[(1, &record), (2, &blank)], true), Ok(()));
+    let alone = [(1, &record), (2, &blank)];
+    for order in [[0, 1], [1, 0]] {
+        assert_eq!(refuse(&alone, Some(&order[..])), Ok(()));
+    }
     // An empty handle whose Seq-align id matches no hit's (gb|JHT00002.1| beside pdb|1ABC|A, as
     // lcl|300 beside bbs|300): written in any order.
-    assert_eq!(refuse(&[(0, &chain), (1, &unmatched)], true), Ok(()));
+    let lone = [(0, &chain), (1, &unmatched)];
+    for order in [[0, 1], [1, 0]] {
+        assert_eq!(refuse(&lone, Some(&order[..])), Ok(()));
+    }
 }
 
 /// The residues between the two sentinel bytes.

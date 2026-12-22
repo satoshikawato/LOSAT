@@ -605,8 +605,8 @@ test('checkWebDist takes one measurement ID of Google Analytics in index.html, a
   });
 });
 
-test('preview JSON parsing and production URL resolution handle domain, workers.dev, and empty stdout', async () => {
-  const { extractCfPreviewUrl, parseCfPreviewJson, resolveProductionUrl, resolveTargetUrlFromCli } = await deployToolPromise;
+test('the URL to check comes from --url or from the JSON of cf previews deploy, and an empty stdout is named', async () => {
+  const { extractCfPreviewUrl, parseCfPreviewJson, resolveTargetUrlFromCli } = await deployToolPromise;
 
   assert.equal(
     extractCfPreviewUrl({
@@ -623,25 +623,17 @@ test('preview JSON parsing and production URL resolution handle domain, workers.
   assert.throws(() => parseCfPreviewJson('   \n'), /cf JSON output is empty/);
   assert.throws(() => parseCfPreviewJson('{bad json'), /not valid JSON/);
 
-  assert.equal(resolveProductionUrl({ domains: 'losat.app' }), 'https://losat.app');
-  assert.equal(resolveProductionUrl({ domains: ' https://losat.app/ , www.losat.app ' }), 'https://losat.app');
-  assert.equal(
-    resolveProductionUrl({ domains: '', workersDevUrl: 'https://losat-web.example.workers.dev/' }),
-    'https://losat-web.example.workers.dev',
-  );
-  assert.throws(() => resolveProductionUrl({ domains: '', workersDevUrl: '' }), /cannot determine production URL/);
+  assert.equal(resolveTargetUrlFromCli({ url: ' https://losat.app/ ' }), 'https://losat.app');
+  assert.throws(() => resolveTargetUrlFromCli({ url: 'losat.app' }), /invalid --url value: "losat\.app"/);
+  assert.throws(() => resolveTargetUrlFromCli({}), /provide --url <url> or --cf-json <preview-json-path>/);
 
   withTempDir((dir) => {
     const emptyJson = join(dir, 'empty.json');
     writeFileSync(emptyJson, '');
-    assert.throws(
-      () => resolveTargetUrlFromCli({ cfJson: emptyJson, target: 'preview' }),
-      /cf JSON output is empty/,
-    );
-    assert.throws(
-      () => resolveTargetUrlFromCli({ cfJson: emptyJson, target: 'production' }),
-      /--cf-json is only supported for preview/,
-    );
+    assert.throws(() => resolveTargetUrlFromCli({ cfJson: emptyJson }), /cf JSON output is empty/);
+    const previewJson = join(dir, 'preview.json');
+    writeFileSync(previewJson, JSON.stringify({ preview_urls: ['https://check-losat-web.example.workers.dev'] }));
+    assert.equal(resolveTargetUrlFromCli({ cfJson: previewJson }), 'https://check-losat-web.example.workers.dev');
 
     const cliEmpty = spawnSync(process.execPath, [DEPLOY_CHECK_SCRIPT, '--cf-json', emptyJson], {
       encoding: 'utf8',
@@ -649,14 +641,6 @@ test('preview JSON parsing and production URL resolution handle domain, workers.
     assert.equal(cliEmpty.status, 1);
     assert.match(cliEmpty.stderr, /cf JSON output is empty/);
     assert.doesNotMatch(cliEmpty.stderr, /SyntaxError/);
-
-    const cliProdCfJson = spawnSync(
-      process.execPath,
-      [DEPLOY_CHECK_SCRIPT, '--cf-json', emptyJson, '--target', 'production', '--domains', 'losat.app'],
-      { encoding: 'utf8' },
-    );
-    assert.equal(cliProdCfJson.status, 1);
-    assert.match(cliProdCfJson.stderr, /--cf-json is only supported for preview/);
   });
 });
 
@@ -1292,62 +1276,27 @@ test('check_deploy_headers CLI refuses a --retries that is not a positive intege
   assert.match(missing.stderr, /--retries wants a positive integer, got undefined/);
 });
 
-test('checkDeployedSite CLI passes in production --url mode without --cf-json', async () => {
+test('check_deploy_headers CLI checks the site of --url and names it', async () => {
   await withMockSite({ sendNoindex: false }, async (url) => {
-    const dir = mkdtempSync(join(tmpdir(), 'losat-web-deploy-cli-'));
-    try {
-      const urlFile = join(dir, 'deploy-url.txt');
-      await execFileAsync(
-        process.execPath,
-        [
-          DEPLOY_CHECK_SCRIPT,
-          '--url',
-          url,
-          '--headers',
-          SOURCE_HEADERS,
-          '--retries',
-          '1',
-          '--write-url-file',
-          urlFile,
-        ],
-        { encoding: 'utf8' },
-      );
-      assert.equal(readFileSync(urlFile, 'utf8').trim(), url);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [DEPLOY_CHECK_SCRIPT, '--url', url, '--headers', SOURCE_HEADERS, '--retries', '1'],
+      { encoding: 'utf8' },
+    );
+    assert.match(stdout, /^Checked \d+ endpoints on /);
+    assert.ok(stdout.includes(`passed on ${url}\n`), stdout);
   });
 });
 
-test('web-deploy.yml follows workflow security and pinning invariants', () => {
+test('web-deploy.yml holds no credentials and no input, and pins its actions', () => {
   const workflow = readFileSync(WORKFLOW_PATH, 'utf8');
-  assert.doesNotMatch(workflow, /^\s*ref:\s*\$\{\{\s*inputs\./m, 'must never check out an input ref');
+  // Cloudflare publishes the site (web/deploy/README.md): without a secret or a variable, nothing here can.
+  assert.doesNotMatch(workflow, /\$\{\{[^}]*\b(?:secrets|vars|inputs)\b/);
   assert.match(workflow, /^permissions:\s*\n\s+contents:\s*read\b/m, 'top-level permissions must be contents: read');
-  for (const match of workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)) {
-    const ref = match[1];
-    if (ref.startsWith('./')) continue;
-    assert.match(ref, /@[0-9a-f]{40}$/, `action must be pinned by full 40-char commit SHA: ${ref}`);
+  assert.doesNotMatch(workflow, /^\s+[a-z-]+:\s*write\b|write-all/m, 'no job may write');
+  const actions = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map((match) => match[1]);
+  assert.ok(actions.length > 0);
+  for (const action of actions) {
+    assert.match(action, /@[0-9a-f]{40}$/, `action must be pinned by full 40-char commit SHA: ${action}`);
   }
-  assert.doesNotMatch(workflow, /\brun:[^\n]*\$\{\{\s*inputs\./, 'inputs must pass via env:, not inline in run:');
-  assert.doesNotMatch(
-    workflow,
-    /deploy\s+\.\.\/app\/dist\s*>/,
-    'production cf deploy writes no JSON to stdout and must not be redirected to a JSON file',
-  );
-  assert.match(workflow, /--url\s+"\$PROD_URL"/, 'production post-deploy check must pass --url directly');
-});
-
-// To stop the counting, the ID (or the line) goes out of the workflow: this test passes then too.
-test('web-deploy.yml never gives a measurement ID of Google Analytics to a preview, and the dry run gets what production gets', async () => {
-  const lines = readFileSync(WORKFLOW_PATH, 'utf8').split('\n').filter((line) => /LOSAT_WEB_GA_MEASUREMENT_ID|G-[A-Z0-9]{4}/.test(line));
-  assert.ok(lines.length <= 1, lines.join('\n'));
-  if (lines.length === 0) return;
-  const [, expression] = /^ {10}LOSAT_WEB_GA_MEASUREMENT_ID: \$\{\{ (.+) \}\}$/.exec(lines[0]);
-  // The expression gives the same in JavaScript as in GitHub Actions.
-  const given = (target, repository = 'satoshikawato/LOSAT') => new Function('inputs', 'github', `return ${expression};`)({ target }, { repository });
-  const { losatAnalytics } = await analyticsToolPromise;
-  assert.equal(given('preview'), '');
-  assert.equal(given('production', 'somebody/LOSAT'), '', 'the site of a fork');
-  assert.equal(given('dry-run'), given('production'));
-  assert.doesNotThrow(() => losatAnalytics(given('production')));
 });

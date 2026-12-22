@@ -680,8 +680,9 @@ pub struct ResolvedBlastpArgs {
     /// `-db_soft_mask` or `-db_hard_mask` as the command line keeps it (`DbMaskArgs::option`;
     /// series NP, M4b).
     pub db_mask: Option<crate::blastinput::db_mask::DbMaskOption>,
-    /// The database masking as the formatter resolved it (`DbMaskOption::resolve_id`, in
-    /// `search`); `None` before, and for a search without it.
+    /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `search`); `None` before, and
+    /// for a search without it.
     pub db_mask_resolved: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// `-dbsize` (`eff_len_options->db_length`; 0 when it is not given).
     pub dbsize: i64,

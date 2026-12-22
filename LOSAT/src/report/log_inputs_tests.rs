@@ -2776,7 +2776,7 @@ fn a_search_that_ends_at_the_xinclude_error_looks_no_taxonomy_name_up() {
     }
 }
 
-// Line WQA D35 item E1 (DESIGN step 2): a search at `-outfmt` 13 or 14 without a file `-out` ends
+// Line WQA D35 item E1: a search at `-outfmt` 13 or 14 without a file `-out` ends
 // at NCBI's XInclude error before it reads its subjects (LOSAT's engines read their headers and
 // OID 0's length where NCBI makes its formatter), so `-logfile` may name their header, sequence
 // and id index files; the index file that its opening reads stays refused.
@@ -2844,7 +2844,7 @@ fn a_search_that_ends_at_the_xinclude_error_refuses_its_opening_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Line WQA D35 item E1 (DESIGN step 3): a search that ends at the XInclude error opens no database
+// Line WQA D35 item E1: a search that ends at the XInclude error opens no database
 // that its search opens inside it (BLASTN's `-filtering_db`, deltablast's `-rpsdb`), so `-logfile`
 // may name their files; the domain database that `-show_domain_hits` opens before the formatter
 // keeps its opening refused, without its RPS files and the reads of its subjects. Its opening

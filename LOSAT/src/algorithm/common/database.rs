@@ -325,10 +325,12 @@ pub(crate) fn restrict_database(
 /// (`write_cerr_lines`), then its error (`database_error`; after a list, the walks of the alias
 /// files' counts that the list skipped fail here, probe P-D35E1-C9), then each name's details of
 /// the mask's id (`DbMaskOption::resolved`), then the program options of the archive and of the
-/// search strategy `strategy` (`note_archive_database_masking`). The one place each search
-/// program reads its names' records, with or without a masking (line D35-E1 step 3b): a path
-/// that asks for them before it fails loudly (`SeqDb::name_records`). The result is the search's
-/// masking (`None`: not masked).
+/// search strategy `strategy` (`note_archive_database_masking`). Where each search program reads
+/// its names' records, with or without a masking (line D35-E1 step 3b): the formatter's opening;
+/// an earlier read of the same value and masks (BLASTN's mixer, `names_total_length`) gives its
+/// records, and deltablast's domain search and shown database read theirs where they open them. A
+/// path that asks for them before they are read fails loudly (`SeqDb::name_records`). The result
+/// is the search's masking (`None`: not masked).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn open_names_at_formatter(
     db: &SeqDb,

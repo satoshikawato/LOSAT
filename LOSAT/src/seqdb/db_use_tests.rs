@@ -262,7 +262,7 @@ fn a_volume_without_an_index_of_the_asked_kinds_yields_no_entries() {
     assert!(yields(use_of("blastn", &[]), false, true, &[]));
 }
 
-// Line WQA D35 item E1 (DESIGN step 2): a search that ends at NCBI's XInclude error (`-outfmt` 13
+// Line WQA D35 item E1: a search that ends at NCBI's XInclude error (`-outfmt` 13
 // or 14 without a file `-out`, `UseXInclude`) reads its opening's files alone: no header, no
 // sequence and no lookup of an id that its subjects hold, as LOSAT's engines read those where
 // NCBI makes its formatter (`FormatterReads`). The lookups of an id list, an option's or an alias
@@ -346,7 +346,7 @@ fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
     }
 }
 
-// Line WQA D35 item E1 (DESIGN step 3): NCBI's opening of a database excludes the OIDs of a
+// Line WQA D35 item E1: NCBI's opening of a database excludes the OIDs of a
 // negative taxid list by the taxids of each OID (`.not`) and looks a positive list's taxids' OIDs
 // up alone (`.ntf`, `.nto`), so a search that ends at the XInclude error reads `.not` for a
 // negative list and for an imported strategy, which may hold one, and not for a positive list.
@@ -385,7 +385,7 @@ fn a_search_that_ends_at_the_xinclude_error_reads_the_oids_taxids_of_a_negative_
     }
 }
 
-// Line WQA D35 item E1 (DESIGN step 3): the databases that the search opens inside it (BLASTN's
+// Line WQA D35 item E1: the databases that the search opens inside it (BLASTN's
 // `-filtering_db` at the repeat search, deltablast's `-rpsdb` at its first round) are not opened
 // by a search that ends at the XInclude error; the domain database that `-show_domain_hits` opens
 // before the formatter is opened there without its RPS files and without the reads of its

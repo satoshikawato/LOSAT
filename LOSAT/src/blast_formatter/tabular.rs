@@ -220,14 +220,14 @@ fn record_family_alternative(
 /// `Blast-def-line-set` (a `-subject` Bioseq, a query Bioseq). `sallseqid` of a database
 /// sequence prints its definition lines' ids as they are, as LOSAT does.
 ///
-/// `order` holds the run's first handles in NCBI's order, each group `(decides, ids)`: the first
-/// group that holds an id of the family gives its alternative where `decides` is set and its ids
-/// of the family have one alternative; else (LOSAT does not model the order inside the group, or
-/// what comes after the last group) the family stays undecided.
+/// `order` holds the run's first handles in NCBI's order, in groups (`HandleGroup`): the first
+/// group that holds an id of the family gives its alternative as its kind says; where it does
+/// not (LOSAT does not model the order inside the group), or where no group holds the family
+/// (what comes after the last group), the family stays undecided.
 fn decide_mixed_alternatives(
     shown_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
     met_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
-    order: &[(bool, Vec<&ParsedSeqId>)],
+    order: &[(HandleGroup, Vec<&ParsedSeqId>)],
 ) -> Result<()> {
     for (&family, &(shown_alt, multi_shown)) in shown_families {
         if met_families.get(&family).is_some_and(|&(_, mixed)| mixed)
@@ -239,12 +239,26 @@ fn decide_mixed_alternatives(
     Ok(())
 }
 
+/// How a group of the run's first handles (`decide_mixed_alternatives`) gives the alternative of
+/// a family that it holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HandleGroup {
+    /// LOSAT does not model the order of the group's handles: the family stays undecided.
+    Unknown,
+    /// The group's ids of the family decide where they have one alternative (LOSAT does not
+    /// model the order inside the group).
+    OneAlternative,
+    /// NCBI makes the group's handles in the order of its ids: the first id of the family
+    /// decides.
+    InOrder,
+}
+
 /// The first alternative of `family` in `order` where its first group decides it.
 fn first_alternative_of(
-    order: &[(bool, Vec<&ParsedSeqId>)],
+    order: &[(HandleGroup, Vec<&ParsedSeqId>)],
     family: PackedGenbankFamily,
 ) -> Option<u8> {
-    let (decides, ids) = order.iter().find(|(_, ids)| {
+    let (group, ids) = order.iter().find(|(_, ids)| {
         ids.iter()
             .any(|id| packed_genbank_family(id) == Some(family))
     })?;
@@ -253,7 +267,11 @@ fn first_alternative_of(
         .filter(|id| packed_genbank_family(id) == Some(family))
         .map(|id| id.alternative());
     let first = alternatives.next()?;
-    (*decides && alternatives.all(|other| other == first)).then_some(first)
+    match group {
+        HandleGroup::Unknown => None,
+        HandleGroup::OneAlternative => alternatives.all(|other| other == first).then_some(first),
+        HandleGroup::InOrder => Some(first),
+    }
 }
 
 /// Calls `visit` on each Seq-id that a subject's sequence brings to the scope (a database
@@ -298,10 +316,21 @@ fn source_ids<'s>(
     out
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:229-246
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:357-358
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:388-391
+// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:300-304
 /// Checks whether any printed `qseqid`, `sseqid` or non-database `sallseqid` shows a packed
 /// GenBank, EMBL or DDBJ family that this run meets under two alternatives without a proven
 /// first-met alternative (`decide_mixed_alternatives`), and records any packed GenBank, EMBL or
-/// DDBJ ids met in this object for later objects (`LoaderRun::note_met_gb`).
+/// DDBJ ids met in this object for later objects (`LoaderRun::note_met_gb`). The `-subject`
+/// Bioseqs come to the scope after the queries (`x_ExtractQueries`, then
+/// `s_ConvertSubjects2TSeqLocVector`), one `AddBioseq` each in the request's order, and each
+/// makes the handles of its ids in their order (`CBioseq_Info::x_SetObject`): where no earlier
+/// handle and no query holds the family, the first `-subject` Bioseq that holds an id of the
+/// family gives its alternative (NCBI BLAST+ 2.17.0 blast_formatter: the subject
+/// `emb|AB000014.1|` of the `-subject` Bioseqs `emb|AB000014.1|` and `gb|AB000011.1|` prints as
+/// `emb|AB000014.1|`, and as `gb|AB000014.1|` in the other order, which LOSAT refuses).
 fn check_mixed_alternatives(
     inputs: &ObjectInputs<'_>,
     spec: &TabularSpec,
@@ -395,16 +424,25 @@ fn check_mixed_alternatives(
         return Ok(());
     }
     // At least one shown family is mixed across alternatives: check whether NCBI's first-met
-    // handle order proves the shown alternative.
-    let mut order: Vec<(bool, Vec<&ParsedSeqId>)> = vec![
-        (false, earlier.iter().collect()),
+    // handle order proves the shown alternative. The request's query Bioseqs come to the scope
+    // before its `-subject` Bioseqs, which `AddBioseq` adds one by one, each making the handles
+    // of its ids in their order; LOSAT does not model the order of the queries' handles.
+    let mut order: Vec<(HandleGroup, Vec<&ParsedSeqId>)> = vec![
+        (HandleGroup::Unknown, earlier.iter().collect()),
         (
-            false,
+            HandleGroup::Unknown,
             queries
                 .iter()
                 .filter(|query| query.bioseq().is_some())
                 .flat_map(QueryEntry::met_ids)
-                .chain(scope.subjects.iter().flat_map(|bioseq| bioseq.ids()))
+                .collect(),
+        ),
+        (
+            HandleGroup::InOrder,
+            scope
+                .subjects
+                .iter()
+                .flat_map(|bioseq| bioseq.ids())
                 .collect(),
         ),
     ];
@@ -413,15 +451,15 @@ fn check_mixed_alternatives(
             .iter()
             .flat_map(|set| &alignments[set.clone()])
             .filter_map(|&align| seq_align_id(align, 1).ok());
-        order.push((true, aligned.collect()));
+        order.push((HandleGroup::OneAlternative, aligned.collect()));
         let loaded = subjects.sources[..prefetched_subjects]
             .iter()
             .flat_map(|source| source_ids(source, scope));
-        order.push((true, loaded.collect()));
+        order.push((HandleGroup::OneAlternative, loaded.collect()));
     }
     if prefetched || !prefetches {
         let location = queries.first().and_then(|query| query.location.as_ref());
-        order.push((true, location.into_iter().collect()));
+        order.push((HandleGroup::OneAlternative, location.into_iter().collect()));
     }
     decide_mixed_alternatives(&shown_families, &met_families, &order)
 }
@@ -1020,9 +1058,10 @@ fn subject_finds(
             return Ok(first_added_finds(
                 index,
                 added,
-                subjects.iter().enumerate().flat_map(|(at, bioseq)| {
-                    bioseq.ids().map(move |id| (at, id))
-                }),
+                subjects
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id))),
                 |at| subjects[at].ids(),
                 own,
                 id,

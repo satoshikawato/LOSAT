@@ -62,7 +62,10 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
         },
         {
           id {
-            genbank { accession "AB000011", version 2 }
+            genbank {
+              accession "AB000011",
+              version 2
+            }
           },
           descr {
             user {
@@ -87,7 +90,10 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
         },
         {
           id {
-            genbank { accession "AB000011", version 3 }
+            genbank {
+              accession "AB000011",
+              version 3
+            }
           },
           descr {
             user {
@@ -112,7 +118,10 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
         },
         {
           id {
-            genbank { accession "AB000011", version 3 }
+            genbank {
+              accession "AB000011",
+              version 3
+            }
           },
           descr {
             user {
@@ -247,7 +256,9 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           numseg 1,
           ids {
             local str "q1",
-            genbank { accession "AB000011" }
+            genbank {
+              accession "AB000011"
+            }
           },
           starts {
             0,
@@ -296,7 +307,9 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           numseg 1,
           ids {
             local str "q1",
-            genbank { accession "AB000011" }
+            genbank {
+              accession "AB000011"
+            }
           },
           starts {
             0,

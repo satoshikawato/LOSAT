@@ -177,6 +177,7 @@ fn the_prefetch_makes_the_maps_up_to_the_first_throw() {
 
 #[test]
 fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
+    use HandleGroup::{InOrder, OneAlternative, Unknown};
     let text = |accession: &[u8], version| crate::seqid::model::TextseqId {
         accession: Some(accession.to_vec()),
         version: Some(version),
@@ -191,24 +192,25 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
     let gi = ParsedSeqId::Gi(5);
     assert!(one_handle(&gb, &emb) && one_handle(&emb, &ddbj));
     assert!(!one_handle(&gb, &gb_2) && !one_handle(&emb, &emb_14));
-    let refuse =
-        |met: &[&ParsedSeqId], order: &[(bool, Vec<&ParsedSeqId>)], shown: &[&ParsedSeqId]| {
-            let mut shown_families = rustc_hash::FxHashMap::default();
-            for id in shown {
-                if let Some(family) = packed_genbank_family(id) {
-                    record_family_alternative(&mut shown_families, family, id.alternative());
+    let refuse = |met: &[&ParsedSeqId],
+                  order: &[(HandleGroup, Vec<&ParsedSeqId>)],
+                  shown: &[&ParsedSeqId]| {
+        let mut shown_families = rustc_hash::FxHashMap::default();
+        for id in shown {
+            if let Some(family) = packed_genbank_family(id) {
+                record_family_alternative(&mut shown_families, family, id.alternative());
+            }
+        }
+        let mut met_families = rustc_hash::FxHashMap::default();
+        for id in met {
+            if let Some(family) = packed_genbank_family(id) {
+                if shown_families.contains_key(&family) {
+                    record_family_alternative(&mut met_families, family, id.alternative());
                 }
             }
-            let mut met_families = rustc_hash::FxHashMap::default();
-            for id in met {
-                if let Some(family) = packed_genbank_family(id) {
-                    if shown_families.contains_key(&family) {
-                        record_family_alternative(&mut met_families, family, id.alternative());
-                    }
-                }
-            }
-            decide_mixed_alternatives(&shown_families, &met_families, order).is_err()
-        };
+        }
+        decide_mixed_alternatives(&shown_families, &met_families, order).is_err()
+    };
     // One alternative of each family: nothing is refused.
     assert!(!refuse(&[&gb, &gb_2, &gi], &[], &[&gb, &gb_2]));
     // Two alternatives and no known first handle.
@@ -219,15 +221,48 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
     assert!(!refuse(&[&gb_2, &emb], &[], &[&emb, &gb_2]));
     assert!(!refuse(&[&gb, &emb, &gb_2], &[], &[&gi, &gb_2]));
     // The first group that holds the family decides where its ids have one alternative.
-    let gb_first = [(true, vec![&gi]), (true, vec![&gb]), (true, vec![&emb])];
+    let gb_first = [
+        (OneAlternative, vec![&gi]),
+        (OneAlternative, vec![&gb]),
+        (OneAlternative, vec![&emb]),
+    ];
     assert!(!refuse(&[&gb, &emb], &gb_first, &[&gb]));
     assert!(refuse(&[&gb, &emb], &gb_first, &[&emb_14]));
     assert!(refuse(&[&gb, &emb], &gb_first, &[&gb, &emb]));
-    assert!(refuse(&[&gb, &emb], &[(true, vec![&gb, &emb])], &[&gb]));
     assert!(refuse(
         &[&gb, &emb],
-        &[(false, vec![&gb]), (true, vec![&gb])],
+        &[(OneAlternative, vec![&gb, &emb])],
         &[&gb]
+    ));
+    assert!(refuse(
+        &[&gb, &emb],
+        &[(Unknown, vec![&gb]), (OneAlternative, vec![&gb])],
+        &[&gb]
+    ));
+    // A group whose handles NCBI makes in the order of its ids (the `-subject` Bioseqs, added
+    // one by one): its first id of the family decides, of any accession of the family; a group
+    // before it that holds the family (the queries') leaves the family undecided, and one that
+    // holds none of it (`gi`) is passed over.
+    let (gb, emb, emb_14, gi) = (&gb, &emb, &emb_14, &gi);
+    let subjects = |ids: Vec<_>| [(Unknown, vec![gi]), (InOrder, ids)];
+    assert!(!refuse(&[gb, emb], &subjects(vec![gi, gb, emb]), &[gb]));
+    assert!(refuse(&[gb, emb], &subjects(vec![gi, gb, emb]), &[emb]));
+    assert!(!refuse(&[emb, gb], &subjects(vec![emb, gb]), &[emb]));
+    assert!(!refuse(
+        &[emb_14, gb],
+        &subjects(vec![emb_14, gb]),
+        &[emb_14]
+    ));
+    assert!(refuse(
+        &[emb_14, gb],
+        &subjects(vec![gb, emb_14]),
+        &[emb_14]
+    ));
+    assert!(refuse(&[gb, emb], &subjects(vec![gb, emb]), &[gb, emb]));
+    assert!(refuse(
+        &[gb, emb],
+        &[(Unknown, vec![emb]), (InOrder, vec![gb, emb])],
+        &[gb]
     ));
 }
 

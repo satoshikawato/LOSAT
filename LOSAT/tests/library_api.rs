@@ -4014,12 +4014,15 @@ const HELD_AND_TABLE_CHILD: &str = "LOSAT_TEST_HELD_AND_TABLE_CHILD";
 // query 1's report until query 2's first result and loads its `Hit` of X there, in query 2's
 // scope, so query 2's PSSM read of U takes X's letters; its table's run loaded X at its row in
 // query 1's scope, which the formatter empties after each query, and loads U at its row, so that
-// read takes U's letters. One search cannot make both PSSMs, and LOSAT does not know the order of
-// such loads: the call is refused, never written. Where U's id is `gb|VV000001|`, which nothing
-// else matches, the call writes what the command line writes for each format. The variable is set
-// in a child process (`HELD_AND_TABLE_CHILD`), not in this one, whose other tests run at once.
+// read takes U's letters. One search cannot make both PSSMs: the call searches the two formats
+// apart, each as its run alone, so the call is what each format's command line gives. The table
+// alone writes; the JSON report alone refuses U and X, whose ids NCBI takes for one sequence,
+// and the call fails with that refusal, the error of its first format that refuses alone. Where
+// U's id is `gb|VV000001|`, which nothing else matches, the call writes what the command line
+// writes for each format. The variable is set in a child process (`HELD_AND_TABLE_CHILD`), not in
+// this one, whose other tests run at once.
 #[test]
-fn a_psiblast_call_of_a_held_report_and_a_table_refuses_a_hit_that_one_handed_on_matches_weakly() {
+fn a_psiblast_call_of_a_held_report_and_a_table_answers_as_each_format_alone() {
     if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
         let name = name.to_string_lossy();
         name.starts_with("NCBI")
@@ -4086,14 +4089,18 @@ fn psiblast_held_and_table_call_without_prefetch() {
         let result = run_collect(&search, inputs, &["15", "6"]);
         if refused {
             let message = result.expect_err("the refusal").to_string();
+            let alone = run_collect(&search, inputs, &["15"])
+                .expect_err("outfmt 15 alone refuses")
+                .to_string();
+            assert_eq!(message, alone, "the call's error is outfmt 15's alone");
             assert!(
                 message.starts_with(
-                    "database sequence 0 has the Seq-align id gb|UU000001|, for which LOSAT cannot \
-                     list whether database sequence 1, which also holds it, is loaded before it (an \
-                     order of NCBI BLAST+'s loads that their Seq-ids do not decide)"
+                    "database sequences 1 and 0 follow each other in the hits of query 1 and have \
+                     Seq-align ids that NCBI BLAST+ takes for one sequence"
                 ),
                 "{message}"
             );
+            run_collect(&search, inputs, &["6"]).expect("outfmt 6 alone writes");
             continue;
         }
         let outcome = result.unwrap_or_else(|error| panic!("{u_id}: {error}"));
@@ -4122,42 +4129,40 @@ fn psiblast_held_and_table_call_without_prefetch() {
 // writes outfmt 15 and 6. NCBI's run of outfmt 15 alone makes the JSON report's `Hit` of that
 // sequence at its epilog, after the formatter emptied the scope: the load there throws and the
 // `Hit` is the catch's (`{"id": "pdb|1AB1|A"}`, its length only); its run of outfmt 6 writes the
-// found query's row. One search cannot make both answers: the call is refused before any byte,
-// with the words of that load and of the mixed formats (it wrote the database record's names in
-// the JSON report before). The command line, one format a run, writes NCBI's bytes.
+// found query's row. One search cannot make both answers: the call searches the two formats
+// apart, each as its run alone, and writes for each format the bytes of its command line, one
+// format a run, which are NCBI's.
 #[test]
-fn a_psiblast_call_of_outfmt_15_and_6_refuses_a_found_query_whose_database_load_throws() {
+fn a_psiblast_call_of_outfmt_15_and_6_writes_each_format_alone_where_a_found_query_load_throws() {
     const LETTERS: &str = "MNQDKEFGQDAYVPTEFFDNGDCRSWSFHGWHTYDTLKGWIYECMPHEKRKEWAFLNAWHTLTYKTGHRSHCDRYCIFFGHAFPIPGMSHMPFCPPGGGEPSARQTIANFNVYKSIVFYCHWMSWCPCTTDYASASPAGTCQHWDCVKFEKCIREVYFLPHTSYAPWDVQRFFFKWDSSMCHMYAMEWMPDMVDDLRKNKQQNGHDCRFVFRALTTEVPM";
     let fasta = format!(">gb|AB999999.1|ABNAME|pdb|1AB1|A query title\n{LETTERS}\n");
     let search = validate(Program::Psiblast, &["-parse_deflines"]).unwrap();
     let (records, none) = read_inputs(&search, fasta.as_bytes(), b"").unwrap();
     assert!(none.is_empty());
     let db = engine_tests("db_search/pdbchain/pdbdual");
-    let message = match run_collect(&search, Inputs::database(&records, &db), &["15", "6"]) {
-        Ok(outcome) => {
-            let json = String::from_utf8_lossy(&outcome.reports[0].bytes);
-            let names: Vec<&str> = json
-                .lines()
-                .filter(|line| line.contains("1AB1") || line.contains("\"title\""))
-                .collect();
-            panic!("the call was written; outfmt 15's names: {names:#?}");
-        }
-        Err(error) => error.to_string(),
-    };
-    assert!(
-        message.starts_with(
-            "database sequence 1 has the Seq-align id pdb|1AB1|A, whose Bioseq load in the \
-             database throws ("
-        ),
-        "{message}"
-    );
-    assert!(
-        message.contains(
-            "LOSAT does not write that in a call of its library whose formats NCBI BLAST+ stops \
-             at different places after it or answers with different standard errors"
-        ),
-        "{message}"
-    );
+    let outcome = run_collect(&search, Inputs::database(&records, &db), &["15", "6"])
+        .unwrap_or_else(|error| panic!("the call: {error}"));
+    let json = String::from_utf8_lossy(&outcome.reports[0].bytes);
+    assert!(json.contains("\"id\": \"pdb|1AB1|A\""), "{json}");
+    let directory = TempPath::keep_on_failure(temp_path("pdb_load_15_6"));
+    std::fs::create_dir_all(&directory).unwrap();
+    let query = directory.join("q.faa");
+    std::fs::write(&query, &fasta).unwrap();
+    for (format, report) in ["15", "6"].into_iter().zip(&outcome.reports) {
+        let cli = command(env!("CARGO_BIN_EXE_losat"))
+            .args(["psiblast", "-parse_deflines", "-db", db.as_str(), "-query"])
+            .arg(&query)
+            .args(["-outfmt", format])
+            .output()
+            .unwrap();
+        assert!(cli.status.success(), "outfmt {format}: {cli:?}");
+        assert!(!cli.stdout.is_empty(), "outfmt {format}");
+        assert_eq!(
+            String::from_utf8_lossy(&report.bytes),
+            String::from_utf8_lossy(&cli.stdout),
+            "outfmt {format}"
+        );
+    }
 }
 
 #[test]

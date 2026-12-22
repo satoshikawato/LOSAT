@@ -1497,4 +1497,3 @@ fn each_archive_of_a_search_ends_as_its_own_run() {
         );
     }
 }
-

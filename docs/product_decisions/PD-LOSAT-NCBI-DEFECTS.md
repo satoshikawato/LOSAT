@@ -3877,7 +3877,11 @@ file would differ, and NCBI's programs still could not open the database).
   unless the report of a query before it ends with NCBI's exception, where NCBI stops first
   (`pairwise::blastx_anchored_stop`; fixture rows `db.x2g.bx.of.p0127.nd0.1`,
   `db.x2g.bx.of.ord.n1a5.1`, `db.x2g.bx.of.ord2.n1a5.3`, `db.x2g.bx.of.r11_001.nd0m.1`,
-  `db.x2g.bx.of.r11_019.nd0m.3`).
+  `db.x2g.bx.of.r11_019.nd0m.3`). blast_formatter refuses a BLASTX archive in the same case, in the
+  search's words, before the archive object's first byte (`validate_object_hits` asks the same
+  `blastx_anchored_stop` through `pairwise::blastx_archive_anchored_stop`), and checks no later
+  query once a query's report ends with NCBI's exception (blast_formatter fixture rows
+  `x2g_p0127_1nd0`, `x2g_p0127_1nd0s3`, `x2g_ord_cut_1n1a5`; line WQA item D64-x5).
 
 - RPSBLAST `-use_sw_tback` with composition-based statistics (version 1.30, 2026-11-15, line PS
   item PS11c-3, Owner-delegated, line PS `DECISIONS.md` 63): a profile with two or more

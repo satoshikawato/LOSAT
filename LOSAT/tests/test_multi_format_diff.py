@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import os
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -641,6 +642,37 @@ class PostsTests(unittest.TestCase):
                              failed(b"s\nerror of 6\n"))
         self.assertEqual([row[9] for row in rows], ["n", "-", "y"])
 
+    def test_an_error_of_line_feeds_only_is_compared_with_them(self):
+        # Line RG-XT U7SELF (2026-12-23): after NCBI's object manager failed the diagnostic stream, the error is its
+        # line feed alone (`cli::catch_all_text`; the psiblast and tblastn -in_pssm cells d3.om). Without its line feeds
+        # it was empty and matched no run alone: ERROR-TEXT where the call's standard error is the run alone's.
+        dump = b"Error: (1204.6) [tblastn] Failed to parse location of \nError: (1204.3) [tblastn] Seq-align ::= {\n}\n"
+        self.assertTrue(diff.same_error(dump + b"\n", b"\n"))
+        self.assertTrue(diff.same_error(b"\n", b"\n"))
+        self.assertTrue(diff.same_error(b"p\n\n\n", b"\n\n"))
+        self.assertFalse(diff.same_error(dump, b"\n"))
+        self.assertFalse(diff.same_error(b"p\nerror E\n", b"\n"))
+        self.assertFalse(diff.same_error(b"s\n", b""))
+        self.assertEqual(diff.before_error(dump + b"\n", b"\n"), dump)
+        call = (W("6", True), W("7", False), W("0", False))
+        alone = {outfmt: result(1, b"", stderr=dump + b"\n") for outfmt in ("6", "7", "0")}
+
+        def failed(diagnostics, error=b"\n"):
+            return diff.WebResult(1, [b""] * 3, [None] * 3, error, diagnostics=diagnostics, posts=[b""] * 3)
+
+        self.assertEqual(self.classes(call, alone, failed(dump + b"\n")), ["BOTH-REFUSE"] * 3)
+        # Its posts are compared as every failed call's: a post lost is POSTS-DIFFER, another error ERROR-TEXT.
+        self.assertEqual(self.classes(call, alone, failed(b"\n"))[0], "POSTS-DIFFER")
+        scaled = b"LOSAT engine error: PSSM has a scaling factor of 2. PSI-BLAST does not accept scaled PSSMs\n"
+        self.assertEqual(self.classes(call, alone, failed(dump + scaled, scaled))[0], "ERROR-TEXT")
+        # A format refused so in a call that completes: its posts before the error against what the call posts for it.
+        refusing = (W("5", True), W("6", False))
+        alone = {"5": result(0, b"a", stderr=b"s\n"), "6": result(1, b"", stderr=b"s\nw\n\n")}
+        completed = diff.WebResult(0, [b"a", b""], [None, b"\n"], b"s\n", diagnostics=b"s\n", posts=[b"", b"w\n"])
+        self.assertEqual(self.classes(refusing, alone, completed), ["EQUAL", "BOTH-REFUSE"])
+        completed.posts = [b"", b""]
+        self.assertEqual(self.classes(refusing, alone, completed), ["EQUAL", "POSTS-DIFFER"])
+
     def test_a_failed_call_of_the_other_search_posts_as_search_all_writes_it(self):
         # Review RV_U7 R2-2: the other search's error (a call without a FailsCall format) does not end LOSAT Web's
         # run where the own format passes alone (own_fails false, the default here; R3-1); search_all writes that
@@ -938,6 +970,35 @@ class MatrixTests(unittest.TestCase):
             self.assertEqual(records["multi"][0], records["queries"][0])
             self.assertEqual(records["multi-dupq"][-1][0].split()[0], records["multi"][0][0].split()[0])
             self.assertIn(b"\xe9", records["subjects-latin1"][0][0])
+
+    def test_the_pssm_inputs_outlive_the_prepare(self):
+        # Line RG-XT U7SELF (2026-12-23): --matrix-prepare inflated the pssm-gz PSSMs into a temporary directory that
+        # its process removed at exit, so --matrix ran the 807 -in_pssm variants of the self-test gate without their
+        # files (every run "File is not accessible", every row BOTH-REFUSE). The prepare keeps them in the data, and
+        # the run stops where an input file that the prepare named is gone.
+        with tempfile.TemporaryDirectory() as work:
+            data = Path(work).resolve() / "data"
+            done = subprocess.run([sys.executable, "-I", diff.__file__, "--matrix-prepare", str(data),
+                                   "--library-example", str(Path(work) / "none"), "--families", "xml",
+                                   "--programs", "tblastn", "--only", "db.xml.tbn.ts1", "--axes", "none"],
+                                  capture_output=True, cwd=diff.ENGINE, env={**os.environ, "TMPDIR": work},
+                                  timeout=600)
+            self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+            variants = matrix.read_variants(data)
+            pssms = [matrix.option(variant.argv, "-in_pssm") for variant in variants]
+            self.assertTrue(pssms)
+            for path in pssms:
+                self.assertTrue(path and Path(path).is_file(), path)
+                self.assertEqual(Path(path).parent, data / "pssm")
+            self.assertEqual(matrix.missing_inputs(variants), [])
+            Path(pssms[0]).unlink()
+            self.assertEqual(matrix.missing_inputs(variants), [pssms[0]])
+            with self.assertRaises(SystemExit):
+                matrix.run(Path("none"), data, Path(work) / "calls.jsonl", None, None, None, 1, {}, Path(work))
+            # The manifest's own inputs are relative to LOSAT/, and some are missing on purpose: not the run's to stop.
+            missing = matrix.Variant("m@base@fix", "m", "base", "fix", "tblastn",
+                                     ["-db", "d", "-in_pssm", "tests/fixtures/pssm/ps7_missing.asn"], {})
+            self.assertEqual(matrix.missing_inputs([missing]), [])
 
 
 if __name__ == "__main__":

@@ -15,7 +15,9 @@ compared_posts`; line RG-XT X7-2h-GATE-STDERR).
 Cells (the data). The cells of `multi_format_diff.manifest_cases` over the families given (every family of the
 manifest by default), its scope cases and `finding_cells` (inputs of review findings that no manifest row has,
 written into the data directory). A cell is a program, its records (`-db` or `-subject`, `-query`), its options and
-its environment. The axes cells (`--axes FILE`, one cell stem per line; by default the cells of the item's families
+its environment. The PSSMs of the `pssm-gz:` cells are inflated into the data directory too (DIR/pssm), as
+`--matrix` runs in a later process; `--matrix` stops where an input file that the prepare named is gone
+(`missing_inputs`). The axes cells (`--axes FILE`, one cell stem per line; by default the cells of the item's families
 `multi_format_diff.FAMILIES`) with the scope and finding cells run every axis; every other cell runs LOSAT Web's
 calls of its base variant only (`plain`). A line `family:NAME` of the axes file names every cell of that family.
 
@@ -678,10 +680,13 @@ def data_set(case: diff.Case) -> tuple[str, str | None, str | None, str | None]:
 def prepare(example: Path, data: Path, env: dict[str, str], programs: set[str], families: tuple[str, ...] | None,
             axes: set[str] | None, plain_owns: str = "cell", only: str = "", limit: int = 0,
             ordinary: bool = False) -> Matrix:
-    """The matrix's variants and data (module docstring): `data`/variants.jsonl, argvs.tsv (`web_calls`' input) and
-    skipped.json (the axis values not applied, with their reasons). `axes`: the axes cells' stems (None: the cells
-    of `multi_format_diff.FAMILIES`)."""
+    """The matrix's variants and data (module docstring): `data`/variants.jsonl, argvs.tsv (`web_calls`' input),
+    skipped.json (the axis values not applied, with their reasons) and the cells' inputs, the `pssm-gz:` PSSMs among
+    them (`data`/pssm, `xinclude_fixtures.keep_pssm_inputs`). `axes`: the axes cells' stems (None: the cells of
+    `multi_format_diff.FAMILIES`)."""
     data.mkdir(parents=True, exist_ok=True)
+    # The PSSMs of the `pssm-gz:` cells go into the data, which `run` reads in a later process (`INPUT_OPTIONS`).
+    fixtures.xinclude.keep_pssm_inputs(data / "pssm")
     tools = Tools(example, data, env)
     matrix = Matrix()
     manifest, not_run = diff.manifest_cases(env, programs, families)
@@ -737,6 +742,20 @@ def prepare(example: Path, data: Path, env: dict[str, str], programs: set[str], 
 
 def read_variants(data: Path) -> list[Variant]:
     return [Variant(**json.loads(line)) for line in (data / "variants.jsonl").read_text().splitlines() if line]
+
+
+# The options of the input files: `prepare` names each file that it writes or inflates by its absolute path; the
+# manifest's own inputs are relative to LOSAT/, and some of them are missing on purpose (the rows of a missing file).
+INPUT_OPTIONS = ("-query", "-subject", "-in_pssm", "-in_msa")
+
+
+def missing_inputs(variants: list[Variant]) -> list[str]:
+    """The absolute paths of input files (`INPUT_OPTIONS`) of `variants` that do not exist: inputs that `prepare`
+    wrote and that are gone (a temporary directory of the prepare's process, or data moved without them). Their
+    every run would fail alone and in the call alike, so their rows would count as BOTH-REFUSE although nothing was
+    searched (line RG-XT U7SELF 2026-12-23: 807 variants of `-in_pssm` in the self-test gate)."""
+    return sorted({word for variant in variants for option, word in zip(variant.argv, variant.argv[1:])
+                   if option in INPUT_OPTIONS and word.startswith("/") and not Path(word).exists()})
 
 
 # --- runs --------------------------------------------------------------------------------------------------
@@ -868,6 +887,10 @@ def run(example: Path, data: Path, calls_file: Path, table: Path | None, fail: P
     variants = [variant for variant in read_variants(data) if only in variant.key]
     if limit:
         variants = variants[:limit]
+    gone = missing_inputs(variants)
+    if gone:
+        raise SystemExit(f"--matrix: {len(gone)} input files of the variants are gone (first {gone[0]}): run "
+                         "--matrix-prepare again")
     skipped = json.loads((data / "skipped.json").read_text())
     calls = diff.read_calls(calls_file.read_text())
     counts = Counts()

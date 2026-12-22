@@ -35,7 +35,8 @@ Classes of a format of a list (alone = `-outfmt F` alone, multi = the list in on
                   error) as its run alone does, but what the call posts for it is not what its run alone posts to
                   standard error; a blocker (the library's `run` of a list gives no receivers: its later formats'
                   posts go nowhere, as the command line's)
-  (a failure that is a timeout is a failure; `note` says so)
+  (a failure that is a timeout is a failure; `note` says so; LOSAT Web's errors are compared without the line feeds
+  at their ends, but an error of line feeds only, `silenced`, with them)
 
 The table has one row per (cell stem, list, format): stem, list, format, class, then program, alone_rc,
 multi_rc, alone_bytes, multi_bytes (a failing call keeps what it wrote before: a prefix), stderr_same (the
@@ -613,9 +614,24 @@ def run_web_call(example: Path, case: Case, own: str, call: Call, work: Path) ->
 
 
 def same_error(alone: bytes, error: bytes) -> bool:
-    """Whether a run alone's standard error ends with `error` (its warnings come before it)."""
+    """Whether a run alone's standard error ends with `error` (its warnings come before it), the line feeds at their
+    ends left out. An error of line feeds only (`silenced`) is compared with them: without them it would be empty and
+    match no run alone."""
+    if silenced(error):
+        return alone == error or alone.endswith(b"\n" + error)
     alone, error = alone.rstrip(b"\n"), error.rstrip(b"\n")
     return bool(error) and (alone == error or alone.endswith(b"\n" + error))
+
+
+def silenced(error: bytes) -> bool:
+    """Whether `error` is line feeds only: what the command line writes for its error after NCBI's object manager
+    failed the diagnostic stream (`cli::catch_all_text`; the `-in_pssm` cells `d3.om`, line RG-XT U7SELF
+    2026-12-23). Such an error matches a run alone whose standard error ends with the same line feeds after a line's
+    end. The bytes cannot tell those line feeds from the end of another error that ends with an empty line (`Error:
+    X` and an empty line): where the posts are compared (`compared_posts`), that run alone's error line is a post the
+    call lacks, POSTS-DIFFER; where they are not (a format refused in a failed call of the own search, which LOSAT
+    Web does not show), its row is BOTH-REFUSE."""
+    return bool(error) and not error.strip(b"\n")
 
 
 def post_lines(text: bytes) -> list[bytes]:
@@ -646,6 +662,8 @@ def added(texts: list[bytes], held: bytes) -> bytes:
 def before_error(text: bytes, error: bytes) -> bytes:
     """`text`, a run's standard error that ends with `error` (`same_error`), without that error: what the run posted
     before it."""
+    if silenced(error):
+        return text[:len(text) - len(error)]
     text, error = text.rstrip(b"\n"), error.rstrip(b"\n")
     return text[:len(text) - len(error)]
 

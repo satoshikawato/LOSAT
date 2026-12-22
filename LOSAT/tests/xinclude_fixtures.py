@@ -83,8 +83,18 @@ FILES_COLUMNS = ["files", "side_sha256"]
 EXTENSIONS = {"13": "json", "14": "xml"}
 
 
-# The directory of the inflated `pssm-gz:` PSSMs of this process (made at the first such cell).
+# The directory of the inflated `pssm-gz:` PSSMs of this process (made at the first such cell, removed at exit), or
+# the one that `keep_pssm_inputs` gave.
 _PSSM_INPUTS: list[Path] = []
+
+
+def keep_pssm_inputs(directory: Path) -> None:
+    """Inflate the `pssm-gz:` PSSMs of the later `query_argv` calls into `directory` and keep them there: for argvs
+    that another process runs after this one ends (the completion matrix's `--matrix-prepare`, whose variants
+    `--matrix` runs: in the temporary directory, removed at this process's exit, their `-in_pssm` files would be
+    gone, line RG-XT U7SELF 2026-12-23)."""
+    directory.mkdir(parents=True, exist_ok=True)
+    _PSSM_INPUTS[:] = [directory]
 
 
 # The options of psiblast's command line that give the query as an alignment: the library API takes
@@ -97,9 +107,9 @@ ALIGNMENT_OPTIONS = ("-in_msa", "-msa_master_idx", "-ignore_msa_master")
 def query_argv(cell: str, root: Path) -> list[str]:
     """The arguments of a query cell (`root`: the directory the runs start in, LOSAT/): `-query
     <cell>`, or for a PSSM query (psiblast, tblastn) `-in_pssm <file>` (`pssm-gz:<path>` inflated into a
-    temporary directory, `pssm:<path>` as it is), or for an alignment query (psiblast) `-in_msa <file>`
-    (`msa:<path>`), or none at all for the cell `none:` (a row that tests the options of an input the
-    command line does not give)."""
+    temporary directory, or the one of `keep_pssm_inputs`; `pssm:<path>` as it is), or for an alignment query
+    (psiblast) `-in_msa <file>` (`msa:<path>`), or none at all for the cell `none:` (a row that tests the
+    options of an input the command line does not give)."""
     if cell == "none:":
         return []
     if cell.startswith("msa:"):

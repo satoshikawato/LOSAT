@@ -511,6 +511,20 @@ input[type='radio'] {
   box-shadow: none;
 }
 
+/* What the site says of itself, under the page (docs/web/analytics.md). */
+.page-footer {
+  margin-top: 24px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.88em;
+}
+
+.page-footer > p {
+  margin: 0;
+  min-width: 0;
+}
+
 /* One column, as NCBI's pages: the search form or the results take the width, and LOSAT's
    notes (leaving the tab, temporary storage) are a row under them (the queue's column went
    with the queue, Owner 2026-11-02). */

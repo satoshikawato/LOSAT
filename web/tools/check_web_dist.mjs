@@ -16,12 +16,15 @@
 //      `/engine/*` for good (`immutable`), and no file whose name carries no digest of its content.
 //   5. No build-machine path leaks into shipped JS, CSS, HTML, Wasm (the decompressed engine
 //      modules), or manifest files.
+//   6. `index.html` holds one measurement ID of Google Analytics, as a build that counts visits writes it
+//      (app/build/analytics.ts), or none.
 
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
+import { analyticsTagError } from '../app/build/analytics.ts';
 import { parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
 
 export { parseHeadersFile, pathHeaders };
@@ -332,6 +335,13 @@ export function checkWebDist(distDir, options = {}) {
         errors.push(`host path pattern leaked into ${file.rel}: ${match[0]}`);
       }
     }
+  }
+
+  // 6. The measurement ID of Google Analytics. A missing index.html is an error of section 1.
+  const page = join(distDir, 'index.html');
+  if (existsSync(page)) {
+    const wrong = analyticsTagError(readFileSync(page, 'utf8'));
+    if (wrong !== undefined) errors.push(`index.html ${wrong}`);
   }
 
   return {

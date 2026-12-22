@@ -418,6 +418,10 @@ test("blastp -db: Format Archive's 0 and 6 with sseq and sscinames of the search
     // The subjects' residues and the taxonomy names of taxdb: read from the database, as by the search.
     if (outfmt !== '0') expect(web.toString('utf8')).toContain('Homo sapiens');
   }
+  // Run details lists the search's files that the run read beside its archive.
+  await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('tool-details-files')).toContainText(`${archive} `);
+  await expect(page.getByTestId('tool-details-files')).toContainText('read by run 1');
 });
 
 test('blastp: a made 1 of a -num_alignments 3 run is the bytes of its Command: line on the CLI', async ({ page }) => {

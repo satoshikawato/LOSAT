@@ -2644,6 +2644,12 @@ pre.range-text > .output-chunk {
     grid-template-columns: var(--mark-column,) 4ch minmax(12ch, 1fr) 9.5ch 9.5ch 8ch 7ch 9.5ch 8.25ch minmax(16ch, 2fr);
   }
 
+  /* With the check boxes (24 px) the key values still fit a 390 px screen: the E value ended
+     5 px past the table's edge with 6 px between the columns, and ends 3 px inside it with 4 px. */
+  .table-scroll.marks .subject-grid {
+    gap: 4px;
+  }
+
   .subject-grid > [data-col='sseqid'],
   .subject-grid > [data-field='sseqid'] {
     padding-left: 0;

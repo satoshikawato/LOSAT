@@ -1202,10 +1202,10 @@ pub(super) fn fill(
 /// (1,024 to a page): 98,304 positions for 4^12 cells.
 ///
 /// The rule stays (#2080, 2026-12-14): without it, under transparent huge pages `always`, the round
-/// touches every page of a sparse first chunk and each touch can map a 2 MiB page. A 300 kb
-/// megablast query of one 60 bp unit repeated 5,000 times at 2 threads rose from 30.6 to 43.8 MiB
-/// max RSS (median of 5, worst 54.8 MiB) and from 0.13 to 0.16 s; with the round off it stayed at
-/// 30.7 MiB.
+/// touches every page of a sparse first chunk and each touch can map a 2 MiB page. Megablast of a
+/// 300 kb query, 5,000 copies of one 60 bp unit with 0-2 mutations each, against LC738869 at 2
+/// threads rose from 30.6 to 43.8 MiB max RSS (median of 5, worst 54.8 MiB) and from 0.13 to
+/// 0.16 s; with the round off it stayed at 30.7 MiB.
 fn prefault_gate(first: usize, cells: usize) -> bool {
     first > 0
         && first >= PREFAULT_MIN_WORDS_PER_PAGE.saturating_mul((cells >> PAGE_ELEMS_SHIFT).max(1))

@@ -10,7 +10,8 @@ import { instantiateSerial, RunDirectory, sha256Hex } from 'losat';
 import { WINDOW_MASKER_FLAG } from 'losat/domain';
 import type { EngineRunRequest } from 'losat/ports';
 import { findReactors } from '../../build/reactors';
-import { Coordinator, isToolRun, type EnqueueAllResult, type SearchRequest } from '../../src/application/coordinator';
+import { Coordinator, type EnqueueAllResult, type SearchRequest } from '../../src/application/coordinator';
+import { isToolRun } from '../../src/application/run-kept';
 import { SearchDraft } from '../../src/application/draft';
 import { buildArgv } from '../../src/domain/argv';
 import { changedFields, formParameters, setField, writtenValue, type EngineOption } from '../../src/domain/parameters';
@@ -36,6 +37,7 @@ import {
   ROLE_SUBJECT,
   type AbiExports,
   type FileInfo,
+  type InputPieces,
 } from '../../../packages/losat/src/infra/reactor/abi';
 
 // --- the form and the argv ---------------------------------------------------------------------
@@ -261,15 +263,16 @@ function fakeAbi(options: { failEnd?: boolean; stopOnBegin?: boolean } = {}) {
     },
     start: () => ({ ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }),
     memoryBytes: () => 1,
-    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: Uint8Array) => {
+    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: InputPieces) => {
       calls.push(`register ${role === ROLE_QUERY ? 'query' : 'subject'}`);
-      return { handle: ++handle, records: role === ROLE_QUERY ? [{ id: 'q', length: bytes.length }] : [{ id: 's', length: bytes.length }] };
+      return { handle: ++handle, records: role === ROLE_QUERY ? [{ id: 'q', length: bytes.size }] : [{ id: 's', length: bytes.size }] };
     },
     release: (h: number) => void calls.push(`release ${h}`),
     // The run says where its messages go (stream 10: the diagnostics, 3), as every run of the engine does.
     run: (_argv: readonly string[], _query: number, _subject: number, sink: (stream: number, bytes: Uint8Array) => void) => {
       calls.push('run');
       sink(MESSAGES_STREAM, new Uint8Array([3, 0, 0, 0]));
+      return [];
     },
     fileBegin: (kind: number, name: string, size: number) => {
       calls.push(`begin ${kind} ${name} ${size}`);
@@ -329,7 +332,7 @@ const counts3 = (name: string, bytes = 3, lastModified = 1): WorkerCounts => {
 const discardSink = { postMessage: () => undefined };
 let runNumber = 0;
 function workerRun(program: string, windowMasker?: WorkerCounts): WorkerRun {
-  const input = (role: string) => ({ bytes: new Uint8Array([62, 10, 65]), records: [{ id: role, length: 3 }], key: `k-${role}` });
+  const input = (role: string) => ({ pieces: [new Uint8Array([62, 10, 65])], records: [{ id: role, length: 3 }], key: `k-${role}` });
   // The fake binding answers with the id of the role.
   return {
     type: 'run',

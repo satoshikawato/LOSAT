@@ -1073,10 +1073,11 @@ impl BatchRecords<'_> {
         keep: &'s [usize],
         keeps_letters: bool,
     ) -> super::x_query_drop::BatchQueries<'s> {
+        if keeps_letters {
+            return super::x_query_drop::BatchQueries::Shared(self.searched());
+        }
         match self {
-            BatchRecords::Taken(records) if !keeps_letters => {
-                super::x_query_drop::BatchQueries::Held(records, keep)
-            }
+            BatchRecords::Taken(records) => super::x_query_drop::BatchQueries::Held(records, keep),
             other => super::x_query_drop::BatchQueries::Shared(other.searched()),
         }
     }

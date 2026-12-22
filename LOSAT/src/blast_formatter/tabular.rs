@@ -5313,7 +5313,7 @@ pub(super) struct SubjectScope {
 /// The Seq-ids of each Seq-align that a format's rows look up, in order ([`PrefetchAligns`]).
 #[derive(Clone, Copy)]
 pub(super) enum RowIds {
-    /// The query's, then the subject's (the pairwise, XML, XML2, JSON and organism reports).
+    /// The query's, then the subject's (the pairwise, XML, XML2 and JSON reports).
     QuerySubject,
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:778-838
     /// The query's where the rows print a field of its block (`query`, [`query_block`]), then
@@ -5324,6 +5324,13 @@ pub(super) enum RowIds {
     /// The reference's, then the target's (SAM): the query is the reference, or with `SR`
     /// (`subject_reference`) the subject.
     RefTarget { subject_reference: bool },
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-900
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
+    /// The subject's alone, of every Seq-align of the result set (the organism report,
+    /// `x_InitTaxInfoMap`, which no `PruneSeqalign` precedes): a subject id that
+    /// `CSeq_id::Match`es the last one whose lookup found a Bioseq is not looked up (line RG-F3
+    /// item WKF-L3, design check C5: cells `Qx_18`, `Q4_18`).
+    TaxSubjects,
 }
 
 impl RowIds {
@@ -5338,6 +5345,7 @@ impl RowIds {
                 subject_reference: true,
             } => [Some(1), Some(0)],
             RowIds::Fields { query, subject } => [query.then_some(0), subject.then_some(1)],
+            RowIds::TaxSubjects => [Some(1), None],
         }
     }
 }
@@ -5515,8 +5523,9 @@ impl SubjectScope {
     ///    exceptions ends its reads, none (where LOSAT refuses them, `prefetch_object` refuses).
     /// 2. For each result set in order: its query location's lookup where the format makes one
     ///    (`plan.locations`; SAM does not), then of each Seq-align of the first `plan.cut`
-    ///    subjects (`PruneSeqalign`) the Seq-ids of the rows that the format looks up
-    ///    (`plan.rows`), up to a Seq-align whose read throws. Without the location lookups, each
+    ///    subjects (`PruneSeqalign`; the organism report: of every Seq-align, skipping a
+    ///    subject id that matches the last found, [`RowIds::TaxSubjects`]) the Seq-ids of the
+    ///    rows that the format looks up (`plan.rows`), up to a Seq-align whose read throws. Without the location lookups, each
     ///    location's answer is the state's after them ([`Self::lookup`]).
     fn replay(
         &mut self,
@@ -5554,15 +5563,28 @@ impl SubjectScope {
                 continue;
             };
             let set = &plan.alignments[set.clone()];
-            let Ok(kept) = super::archive::prune_seqalign_len(set, plan.cut, |_, _| {}) else {
-                stopped = true;
-                continue;
+            let tax = matches!(plan.rows, RowIds::TaxSubjects);
+            let kept = match tax {
+                true => set.len(),
+                false => match super::archive::prune_seqalign_len(set, plan.cut, |_, _| {}) {
+                    Ok(kept) => kept,
+                    Err(_) => {
+                        stopped = true;
+                        continue;
+                    }
+                },
             };
+            // The organism report's last subject id whose lookup found a Bioseq.
+            let mut previous: Option<&ParsedSeqId> = None;
             'aligns: for align in iter_set(&set[..kept], false) {
                 for row in plan.rows.rows().into_iter().flatten() {
                     match align.seq_id(row) {
+                        Ok(id) if previous.is_some_and(|p| compare(id, p) == Sic::Yes) => {}
                         Ok(id) => {
-                            let _ = self.find(subjects, id);
+                            let answer = self.find(subjects, id);
+                            if tax && matches!(answer.or_else(SubjectMiss::taken), Ok(Some(_))) {
+                                previous = Some(id);
+                            }
                         }
                         Err(_) => {
                             stopped = true;

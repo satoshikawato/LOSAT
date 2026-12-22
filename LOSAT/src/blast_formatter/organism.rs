@@ -186,7 +186,7 @@ pub(super) fn print_object(
             .as_ref()
             .is_ok_and(|limit| prefetches(*limit, sets)),
         locations: true,
-        rows: RowIds::QuerySubject,
+        rows: RowIds::TaxSubjects,
         cut: inputs.hitlist,
     };
     let queries = object_queries(

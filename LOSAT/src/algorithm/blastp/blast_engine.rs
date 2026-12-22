@@ -7094,6 +7094,7 @@ fn psiblast_stop_at_invalid_query(
     // (`QueryBatches::stop_batch`; NCBI 2.17.0 `p9.ps.err.x_pol`, `p9.ps.err.nopsq`); a refusal of
     // LOSAT's writes none.
     batches.stop_batch = error.is::<crate::cli::NativeError>().then_some(span);
+    batches.stop_set_up = false;
     batches.stop = Some((warnings, error));
     // The stop of a batch before LOSAT's refusal of a later batch's two queries with one id
     // replaces it (`QueryBatches::scope_refusal`): NCBI 2.17.0 stops at the query without
@@ -7259,6 +7260,7 @@ fn psiblast_stop_at_pssm_query(
             batches.starts.clear();
             batches.input_done = 0;
             batches.searched_done = 0;
+            batches.stop_set_up = false;
             batches.stop = Some((warnings, abort));
             batches.stop_batch = None;
             // The query's ids never join the scope (`PsiSearch::joins_scope`): no refusal of
@@ -7286,6 +7288,7 @@ fn psiblast_stop_at_pssm_query(
     batches.starts.clear();
     batches.input_done = 0;
     batches.searched_done = 0;
+    batches.stop_set_up = false;
     batches.stop = Some((warnings, stop.error()));
     batches.stop_batch = request;
     batches.scope_refusal = false;

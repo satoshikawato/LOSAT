@@ -462,6 +462,25 @@ impl DeltaRun {
         Ok(())
     }
 
+    /// `open_domain_side`, then the domain search's RPS set-up of the query batch `records` whose
+    /// PSSM engine fails (`QueryBatches::stop_set_up`; `scopes`, `start` as
+    /// `rps_hooks::rps_volume_error`'s): NCBI's domain search of the batch sets up its RPS files
+    /// and score block before the engine makes a profile, so a failure there (an `.aux` without a
+    /// matrix name, with each query's error and reader messages) is the batch's error
+    /// (`rps_hooks::rps_set_up`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-130
+    pub(super) fn domain_set_up(
+        &self,
+        records: &[FastaRecord],
+        scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+        start: usize,
+        diagnostics: &mut (dyn std::io::Write + Send),
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+    ) -> Result<()> {
+        let side = self.side(diagnostics, archive)?;
+        super::rps_hooks::rps_set_up(&side.args, &side.database, records, scopes, start)
+    }
+
     /// The domain search's side, opened by the first query. The lines of the open that NCBI
     /// writes to its standard error stream are no messages of the run's BLAST archive
     /// (`archive`, whose handle saves what `diagnostics` writes).

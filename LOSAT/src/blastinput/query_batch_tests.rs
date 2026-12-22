@@ -3171,6 +3171,7 @@ fn scoped_batches(fasta: &[u8], batch: usize) -> super::QueryBatches {
         stop_batch: None,
         query_scopes: Some(scopes),
         scope_refusal: false,
+        stop_set_up: false,
         xml_refusals: Vec::new(),
     }
 }

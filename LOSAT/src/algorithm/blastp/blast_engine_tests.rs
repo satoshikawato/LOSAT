@@ -4264,6 +4264,7 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: false,
         xml_refusals: Vec::new(),
     };
     let own = held_query_id(&searched[1]);
@@ -4311,6 +4312,7 @@ fn scoped_batches(
         stop_batch: None,
         query_scopes: Some(scopes),
         scope_refusal: false,
+        stop_set_up: false,
         xml_refusals: Vec::new(),
     };
     (batches, searched)
@@ -4380,6 +4382,7 @@ fn refused_subject_find_stops_at_its_query_batch() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: false,
         xml_refusals: Vec::new(),
     };
     let mut second = batches();

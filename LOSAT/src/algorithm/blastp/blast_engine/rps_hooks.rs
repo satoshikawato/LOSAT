@@ -270,6 +270,71 @@ pub(super) struct RpsSearched {
     pub(super) unlisted: Vec<usize>,
 }
 
+/// The search's composition-based statistics mode as NCBI's RPS engine numbers it (0 to 3).
+fn cbs_mode(args: &ResolvedBlastpArgs) -> u8 {
+    match args.comp_based_stats.mode {
+        BlastpCompositionMode::NoCompositionBasedStats => 0,
+        BlastpCompositionMode::CompositionBasedStats => 1,
+        BlastpCompositionMode::CompositionMatrixAdjust => 2,
+        BlastpCompositionMode::ForceFullMatrixAdjust => 3,
+    }
+}
+
+/// NCBI's error of a query batch (`records`, the first of them the call's query `start`; their
+/// scopes `scopes`) whose RPS set-up fails at a volume's files (`RpsVolumeError`): NCBI's bytes
+/// of a missing, short or unreadable file, or, for an `.aux` without a matrix name (N2 of review
+/// A, PS12a), blastp's error of a matrix that it cannot load: each query's error, then its
+/// reader's messages (the O warning, `Sequence contains no data`, or the failure of a read past
+/// an earlier record: `unknown_matrix_message`), valid or not.
+fn rps_volume_error(
+    error: RpsVolumeError,
+    records: &[FastaRecord],
+    scopes: Option<QueryScopesFrom<'_>>,
+    start: usize,
+) -> RpsEngineError {
+    match error {
+        RpsVolumeError::Files(text) => RpsEngineError(text),
+        RpsVolumeError::NoMatrix => {
+            RpsEngineError(super::unknown_matrix_message(records, scopes, start).into_bytes())
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:157-182
+/// The RPS set-up of a query batch that the search never reaches (`records`, `scopes`, `start` as
+/// `rps_volume_error`'s): deltablast's batch whose PSSM engine fails (`DeltaRun::domain_set_up`),
+/// after NCBI's domain search of the batch has set up its RPS files and score block. Each volume's
+/// files open as `rps_search` opens them, in the search's order; the first that fails gives NCBI's
+/// error of the batch (`rps_volume_error`), which the run reports as it is (no report of the batch
+/// comes before it).
+pub(super) fn rps_set_up(
+    args: &ResolvedBlastpArgs,
+    database: &database::BlastpDatabase,
+    records: &[FastaRecord],
+    scopes: Option<QueryScopesFrom<'_>>,
+    start: usize,
+) -> Result<()> {
+    let (Some(rps), Some(units)) = (args.rps_search.as_deref(), database.rps_units()) else {
+        return Ok(());
+    };
+    let RpsVolumeSet { volumes, order, .. } =
+        RpsVolumeSet::with_order(database.seqdb(), units.order().to_vec());
+    let mut state = database.rps_state();
+    let setup = state.setup.get_or_insert_with(|| {
+        RpsVolumeSetup::new(rps.program()).with_database(database.name(), volumes.len())
+    });
+    for &index in &order {
+        if let Err(error) =
+            setup.open_in_pool(&volumes[index], cbs_mode(args) > 0, None, rps.domain_search)?
+        {
+            let RpsEngineError(text) = rps_volume_error(error, records, scopes, start);
+            return Err(crate::blastinput::app::engine_error(text));
+        }
+    }
+    Ok(())
+}
+
 /// The RPS search of every query of the run against each volume of the database in turn: the
 /// final hit lists of the volumes merged into `hit_lists` (by query; their subjects named by the
 /// database's ordinal ids, `report_ordinal_ids`; with several volumes longer than
@@ -304,12 +369,7 @@ pub(super) fn rps_search(
         starts,
         order,
     } = RpsVolumeSet::with_order(db, units.order().to_vec());
-    let cbs = match args.comp_based_stats.mode {
-        BlastpCompositionMode::NoCompositionBasedStats => 0u8,
-        BlastpCompositionMode::CompositionBasedStats => 1,
-        BlastpCompositionMode::CompositionMatrixAdjust => 2,
-        BlastpCompositionMode::ForceFullMatrixAdjust => 3,
-    };
+    let cbs = cbs_mode(args);
     let searchsp = args.searchsp.unwrap_or(0);
     // Each query's effective search space in the unit being searched, with the effective lengths
     // of the unit it was computed for (`RpsUnits::eff_lengths`): the set-up's are the first unit's;
@@ -413,20 +473,13 @@ pub(super) fn rps_search(
         };
         let files = match setup.open_in_pool(volume, cbs > 0, Some(pool), rps.domain_search)? {
             Ok(files) => files,
-            Err(RpsVolumeError::Files(text)) => return Err(RpsEngineError(text).into()),
-            // N2 of review A (PS12a): the score block of each query of the first batch fails,
-            // with blastp's error of a matrix that it cannot load: each query's error, then its
-            // reader's messages (the O warning, `Sequence contains no data`, or the failure of a
-            // read past an earlier record, `unknown_matrix_message`), valid or not.
-            Err(RpsVolumeError::NoMatrix) => {
+            Err(error) => {
                 let first = run.batches.first().cloned().unwrap_or_default();
-                return Err(RpsEngineError(
-                    super::unknown_matrix_message(
-                        &run.query_records[first.clone()],
-                        run.query_scopes,
-                        first.start,
-                    )
-                    .into_bytes(),
+                return Err(rps_volume_error(
+                    error,
+                    &run.query_records[first.clone()],
+                    run.query_scopes,
+                    first.start,
                 )
                 .into());
             }

@@ -3689,10 +3689,14 @@ pub(crate) fn run_repeats(
     scopes: Option<&QueryScopes>,
     count: usize,
 ) -> impl Iterator<Item = (usize, RepeatQuery)> + '_ {
-    call_repeats(
-        scopes.map(|scopes| QueryScopesFrom { scopes, first: 0 }),
-        count,
-    )
+    call_repeats(run_scopes(scopes), count)
+}
+
+/// The scopes of a call that holds the run's queries from its first (`scopes`: the run's,
+/// `QueryBatches::query_scopes`), numbered as the run numbers its searched queries: a view that
+/// asks nothing (the lookups made through it count where they are made).
+pub(crate) fn run_scopes(scopes: Option<&QueryScopes>) -> Option<QueryScopesFrom<'_>> {
+    scopes.map(|scopes| QueryScopesFrom { scopes, first: 0 })
 }
 
 /// Calls `fix` for each of `call_repeats(scopes, count)`, out of line: a report makes what every
@@ -3861,6 +3865,11 @@ pub(crate) struct QueryBatches {
     /// round 4, 2026-11-20: psiblast's query without Karlin-Altschul parameters, blastp's
     /// subjects too short for `-searchsp`); the caller's own stops of an earlier batch replace it.
     pub(crate) scope_refusal: bool,
+    /// Whether `stop` is the program's set-up error of its batch's queries (`read_batches`'
+    /// `set_up_error`: deltablast's PSSM engine), which NCBI raises after the batch's domain
+    /// search has set up its RPS files and score block (`DeltaRun::domain_set_up`: an `.aux`
+    /// without a matrix name fails the batch there first). False for every other stop.
+    pub(crate) stop_set_up: bool,
     /// LOSAT's refusals of two queries of one scope with one id that the run's XML failure for its
     /// matrix name may take (`ScopeRefusal::xml_takes`), each with its batch (in `starts`): the
     /// reading went on past them, and the program's set-up of each batch decides whether the run
@@ -3998,6 +4007,7 @@ impl QueryBatches {
         self.searched_done = start.1;
         self.stop_batch = None;
         self.scope_refusal = false;
+        self.stop_set_up = false;
         self.stop = Some((warnings, error));
     }
 
@@ -4054,6 +4064,7 @@ impl QueryBatches {
                 self.searched_done = start.1;
                 self.stop_batch = None;
                 self.scope_refusal = !error.is::<crate::cli::NativeError>();
+                self.stop_set_up = false;
                 self.stop = Some((warnings, error));
                 return;
             }
@@ -4080,6 +4091,7 @@ impl QueryBatches {
         let error = refused_batch_error(refusal, export, |first| setup(start, first))
             .expect_err("a refusal that the XML failure takes does not stop the reading");
         self.scope_refusal = !error.is::<crate::cli::NativeError>();
+        self.stop_set_up = false;
         self.stop = Some((warnings, error));
     }
 
@@ -4505,6 +4517,7 @@ fn read_batches(
                 stop_batch,
                 query_scopes,
                 scope_refusal: false,
+                stop_set_up: false,
                 xml_refusals,
             };
         }
@@ -4538,6 +4551,7 @@ fn read_batches(
                         Some(error) => (error, Some(start..end), false),
                         None => (refusal, None, true),
                     };
+                    let stop_set_up = !scope_refusal;
                     return QueryBatches {
                         warnings,
                         input_done: input_start,
@@ -4547,6 +4561,7 @@ fn read_batches(
                         stop_batch,
                         query_scopes,
                         scope_refusal,
+                        stop_set_up,
                         xml_refusals,
                     };
                 }
@@ -4567,6 +4582,7 @@ fn read_batches(
                 stop_batch: Some(start..end),
                 query_scopes,
                 scope_refusal: false,
+                stop_set_up: true,
                 xml_refusals,
             };
         }
@@ -4583,6 +4599,7 @@ fn read_batches(
         stop_batch: None,
         query_scopes,
         scope_refusal: false,
+        stop_set_up: false,
         xml_refusals,
     }
 }

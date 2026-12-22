@@ -259,4 +259,58 @@ fn the_archive_and_the_three_reports_are_each_as_alone() {
             "{name}: NCBI's archive"
         );
     }
+    let k7 = || row_of("blastn.x7.tsv", "db.x7.s7.bn.v4.f11");
+    // Two searches (format 0's hit list apart: `-num_descriptions 1 -num_alignments 1`): the search
+    // of format 0, refused before it, is not run, and its stream fails alone as in one search.
+    let mut split = k7();
+    split
+        .options
+        .extend(["-num_descriptions", "1", "-num_alignments", "1"].map(String::from));
+    assert_each_format_is_as_alone("db.x7.s7.bn.v4.f11, two searches", &split, archive);
+    formats_refused_before_the_call_read_no_registry(k7());
+}
+
+/// `-html` with `search` (the K7 run of `db.x7.s7.bn.v4.f11`), in a working directory of its own
+/// whose `./.ncbirc` sets an entry twice, which each read of it by an `-html` report posts (review
+/// RV_U5 1): the formats that failed alone before the call are not in it
+/// (`ReportOutputs::run_unrefused`), so no report of format 0 reads the file, as its run alone,
+/// which refuses the subjects first, reads none; nor does the archive's (no `-html` report). The
+/// same run of the first subject record alone writes format 0 and posts it (the control). The
+/// working directory is `LOSAT/` again after it.
+fn formats_refused_before_the_call_read_no_registry(mut search: Search) {
+    let losat = std::env::current_dir().unwrap();
+    let directory = std::env::temp_dir().join(format!("losat-u5-html-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join(".ncbirc"),
+        b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n",
+    )
+    .unwrap();
+    search.options.push("-html".to_string());
+    let subject = &search.subject.1;
+    let second = 1 + subject[1..].iter().position(|&byte| byte == b'>').unwrap();
+    let control = Search {
+        subject: (search.subject.0.clone(), subject[..second].to_vec()),
+        program: search.program.clone(),
+        query: search.query.clone(),
+        options: search.options.clone(),
+        batch_size: None,
+    };
+    std::env::remove_var("FMTCFG");
+    std::env::remove_var("NCBI");
+    std::env::set_current_dir(&directory).unwrap();
+    let post = "Found multiple [BLASTFMTUTIL] PROTOCOL settings";
+    let messages = |search: &Search| {
+        let (result, streams) = search.web();
+        assert_eq!(result, Ok(()), "-html");
+        let bytes = streams.get(&emit::STREAM_DIAGNOSTICS).cloned();
+        String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned()
+    };
+    let written = messages(&control);
+    assert!(written.contains(post), "the control:\n{written}");
+    let refused = messages(&search);
+    assert!(!refused.contains(post), "-html:\n{refused}");
+    assert_each_format_is_as_alone("db.x7.s7.bn.v4.f11 -html", &search, &["11"]);
+    std::env::set_current_dir(losat).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }

@@ -1853,6 +1853,85 @@ impl<'a> ReportOutputs<'a> {
         result
     }
 
+    // No NCBI counterpart: the command line's one format is never refused before its run.
+    /// Runs `run`, the call of a program's entry, with the outputs of the formats that have not
+    /// failed alone before it (`FormatRefusal::Refused`: LOSAT Web's formats that refuse their
+    /// records before the search, `api::input::check_subject_id_families` and
+    /// `archive_records_refusal`), as the run alone of a refused format stops before its search:
+    /// the call reads, writes and posts nothing for it (no outfmt 0 to 4 prolog, no `-html`
+    /// registry read, no archive), and its other formats are searched as a call without it. Each
+    /// format keeps its place: the observer's events and the later formats' queries' warnings of
+    /// the call's formats are those of their places in these outputs (`PlacedObserver`), and the
+    /// call's refusals come back to the formats they were lent from. Outputs without such a format
+    /// are run as they are; `None` where every format has failed alone, which runs nothing. The one
+    /// call of LOSAT Web's adapter and of the library example's model of it.
+    pub fn run_unrefused<R>(&mut self, run: impl FnOnce(&mut ReportOutputs<'_>) -> R) -> Option<R> {
+        if !self.formats.iter().any(|format| format.refusal.refused()) {
+            return Some(run(self));
+        }
+        let places: Vec<usize> = self
+            .formats
+            .iter()
+            .enumerate()
+            .filter(|(_, format)| !format.refusal.refused())
+            .map(|(at, _)| at)
+            .collect();
+        if places.is_empty() {
+            return None;
+        }
+        let ReportOutputs {
+            other_outfmts,
+            formats,
+            diagnostics,
+            later_warnings,
+            hits,
+            observer,
+            html_posts,
+        } = self;
+        let mut warnings: Vec<Vec<u8>> = vec![Vec::new(); places.len()];
+        let (result, refusals) = {
+            let mut placed = observer.as_deref_mut().map(|observer| PlacedObserver {
+                observer,
+                places: &places,
+            });
+            let mut view = ReportOutputs {
+                other_outfmts: *other_outfmts,
+                formats: formats
+                    .iter_mut()
+                    .filter(|format| !format.refusal.refused())
+                    .map(|format| FormatOutput {
+                        outfmt: format.outfmt,
+                        sink: format.sink.reborrow(),
+                        // Moved into the view and back after the call.
+                        refusal: std::mem::take(&mut format.refusal),
+                    })
+                    .collect(),
+                diagnostics: &mut **diagnostics,
+                later_warnings: later_warnings.as_ref().map(|_| warnings.as_mut_slice()),
+                hits: hits.as_mut().map(|hits| &mut **hits as &mut HitsSink<'_>),
+                observer: placed
+                    .as_mut()
+                    .map(|placed| placed as &mut (dyn FormatObserver + Send)),
+                html_posts: html_posts
+                    .as_deref_mut()
+                    .map(|posts| posts as &mut (dyn Write + Send)),
+            };
+            let result = run(&mut view);
+            (result, view.into_refusals())
+        };
+        for (&at, refusal) in places.iter().zip(refusals) {
+            formats[at].refusal = refusal;
+        }
+        if let Some(receivers) = later_warnings.as_deref_mut() {
+            for (&at, text) in places.iter().zip(warnings) {
+                if let Some(receiver) = receivers.get_mut(at) {
+                    receiver.extend_from_slice(&text);
+                }
+            }
+        }
+        Some(result)
+    }
+
     /// The outputs as their formats, their diagnostics stream and the rest (`ViewParts`), for a
     /// view of them that sees the formats through other sinks or the diagnostics through another
     /// stream (`ViewParts::view`).

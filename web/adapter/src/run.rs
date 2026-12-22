@@ -2304,26 +2304,22 @@ fn search(
             )
             .map_err(|error| Failed::new(&error))?;
         }
-        // A call whose every format failed alone before it searches nothing (that archive in a
-        // search of its own, `psiblast`'s, §7, where the CLI's run of the argv's own `-outfmt 11`
-        // ends at the refusal, D-W1a-6b; the formats besides the argv's `-outfmt 11` where they
-        // refuse its subject records): the run's other searches write the argv's outputs.
-        let refused_before = outputs
-            .formats
-            .iter()
-            .all(|output| matches!(output.refusal, FormatRefusal::Refused(_)));
         // A search of `-db` (line WQA D12a): the program's database entry, as the library's
         // `api::run` runs it, with the run's application settings, which find the database (the
         // run's working directory, then `BLASTDB` of a registered `.ncbirc` or `-conffile`, as on
         // the command line). The engine opens its files by name, from the files that the host
-        // gives it (docs/web/abi_v2.md §3); the subject records are none.
-        let result = match command {
-            _ if refused_before => {
+        // gives it (docs/web/abi_v2.md §3); the subject records are none. The call has the formats
+        // that did not fail alone before it (`ReportOutputs::run_unrefused`), as each refused one's
+        // CLI run stops before its search; a call whose every format failed alone before it
+        // searches nothing (D-W1a-6c: that archive in a search of its own, `psiblast`'s, §7; the
+        // formats besides the argv's `-outfmt 11` where they refuse its subject records): the
+        // run's other searches write the argv's outputs.
+        let result = match outputs.run_unrefused(|outputs| run_search(command, outputs)) {
+            None => {
                 ordinals = None;
                 Ok(())
             }
-            command => {
-                let (result, searched) = run_search(command, &mut outputs);
+            Some((result, searched)) => {
                 ordinals = searched;
                 result
             }

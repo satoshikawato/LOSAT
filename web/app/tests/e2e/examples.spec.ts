@@ -15,7 +15,7 @@ import { test } from './support/test';
 import { exampleById, exampleQuery } from '../../src/domain/examples';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { bandBelow, deletes, holdDeletes, narrowUntilBelow, sentenceBelow } from './support/delete-gate';
-import { lineSettled } from './support/download-line';
+import { lineSettled, workEnded } from './support/download-line';
 import { reload } from './support/navigate';
 import { E2E_ORIGIN } from './support/origin';
 import { openSearch, program, settled } from './support/search';
@@ -153,6 +153,7 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   // copy, never that it opens one (dev said "Opening the saved copy…"; round 3 of #2023).
   await page.evaluate(noteRecorder, 'example-refseq-16s-bacteria-note');
   await page.getByTestId('example-refseq-16s-bacteria').click();
+  await lineSettled(note);
   await expect(page.getByTestId('query-input')).toHaveValue(exampleQuery(SIXTEEN_S, 'blastn'));
   await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna', { timeout: 60_000 });
   await settled(page, 'subject');
@@ -161,7 +162,6 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   const pressed = await notesSeen(page);
   expect(pressed, JSON.stringify(pressed)).toContain('Looking for a saved copy…');
   expect(pressed, JSON.stringify(pressed)).not.toContain('Opening the saved copy…');
-  await lineSettled(note);
   if (backend !== 'opfs') {
     // Nothing lasts without OPFS: the sentence stays, and the next load downloads again.
     await expect(note).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
@@ -182,6 +182,7 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   expect(await notesSeen(page)).toEqual(['Looking for a saved copy…', 'Saved in this browser (2026-10-27, 111\u00a0bytes)']);
   // Pressed with the copy known to be saved, the line says that it opens it.
   await page.getByTestId('example-refseq-16s-bacteria').click();
+  await lineSettled(note);
   await settled(page, 'subject');
   await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna', { timeout: 60_000 });
   expect(away).toEqual([SIXTEEN_S.url]);
@@ -216,8 +217,8 @@ for (const where of ['412 px', WIDEST]) {
     const row = page.getByTestId(`example-${id}-row`);
     const set = page.getByTestId(`example-${id}`);
     await set.click();
-    await settled(page, 'subject');
     await lineSettled(note);
+    await settled(page, 'subject');
     await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
     const width = where === WIDEST ? await narrowUntilBelow(page, row) : 412;
     expect(await sentenceBelow(row)).toBe(true);
@@ -286,8 +287,8 @@ for (const width of [412, 600]) {
 
     await page.evaluate(placeRecorder, id);
     await page.getByTestId(`example-${id}`).click();
-    await settled(page, 'subject');
     await lineSettled(note);
+    await settled(page, 'subject');
     await expect(note).toHaveText(backend === 'opfs' ? /^Saved in this browser/ : offer);
     const download = await rowStates(page);
     const waiting = download.slice(0, -1);
@@ -306,6 +307,7 @@ for (const width of [412, 600]) {
     await page.evaluate(placeRecorder, id);
     await page.getByTestId(`example-${id}`).click();
     await expect.poll(async () => (await rowStates(page)).map((state) => state.words)).toContain('Opening the saved copy…');
+    await lineSettled(note);
     await settled(page, 'subject');
     await expect(remove).toHaveCount(1);
     expectStill(await rowStates(page));
@@ -364,11 +366,13 @@ test('Delete in one tab removes the subject source made from the copy in another
   await openSearch(a);
   test.skip((await a.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'nothing is saved without OPFS');
   await a.getByTestId('example-refseq-16s-bacteria').click();
+  await lineSettled(a.getByTestId('example-refseq-16s-bacteria-note'));
   await settled(a, 'subject');
   await openSearch(b);
   await lineSettled(b.getByTestId('example-refseq-16s-bacteria-note'));
   await expect(b.getByTestId('example-refseq-16s-bacteria-note')).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
   await b.getByTestId('example-refseq-16s-bacteria-delete').click();
+  await lineSettled(b.getByTestId('example-refseq-16s-bacteria-note'));
   await expect(a.getByTestId('subject-source-0')).toHaveCount(0);
   await expect(a.getByTestId('example-refseq-16s-bacteria-note')).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
 });
@@ -393,11 +397,14 @@ test("the saved copy goes to a folder that the user picks, or to the browser's d
   const folders = await page.evaluate(() => typeof (window as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function');
   console.log(`the copy goes to ${folders ? 'a folder' : 'the download'}`);
   await page.getByTestId('example-refseq-16s-bacteria').click();
+  await lineSettled(page.getByTestId('example-refseq-16s-bacteria-note'));
   await settled(page, 'subject');
   const save = page.getByTestId('example-refseq-16s-bacteria-save');
   if (folders) {
     await expect(save).toHaveText('Save to folder…');
     await save.click();
+    // The copy is written while Save and Delete are aria-disabled, from the press until the change that draws the note.
+    await workEnded(save.and(page.locator(':not([aria-disabled])')));
     await expect(page.getByTestId('example-note')).toHaveText('Saved bacteria.16SrRNA.fna in picked.');
     const written = await page.evaluate(async () => {
       const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('picked');

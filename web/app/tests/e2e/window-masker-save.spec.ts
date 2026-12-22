@@ -11,7 +11,7 @@ import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
-import { lineSettled } from './support/download-line';
+import { lineSettled, madeCopySaved } from './support/download-line';
 import { REPOSITORY } from './support/harness-server';
 import { expectRunMarks } from './support/marks';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
@@ -214,6 +214,7 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
   await page.getByTestId('tool-tab-file-0').click();
   await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
   await page.getByTestId('tool-save-taxid-button').click();
+  await madeCopySaved(page);
   const dialog = page.getByTestId('replace-counts-dialog');
   await expect(dialog).toBeVisible();
   await expect(page.getByTestId('replace-counts-message')).toHaveText(
@@ -227,6 +228,7 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
 
   // The dialog opens on Cancel, the choice that keeps the saved counts: Enter cancels too.
   await page.getByTestId('tool-save-taxid-button').click();
+  await madeCopySaved(page);
   await expect(dialog).toBeVisible();
   await expect(page.getByTestId('replace-counts-cancel')).toBeFocused();
   await page.keyboard.press('Enter');
@@ -235,8 +237,10 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
 
   // Save again and confirm Replace.
   await page.getByTestId('tool-save-taxid-button').click();
+  await madeCopySaved(page);
   await expect(dialog).toBeVisible();
   await page.getByTestId('replace-counts-confirm').click();
+  await madeCopySaved(page);
   await expect(dialog).not.toBeVisible();
   await expect(page.getByTestId('tool-save-status')).toHaveText(
     /^(?:Saved for taxonomy ID 562\.|Kept in this tab only for taxonomy ID 562\.)$/,
@@ -251,11 +255,13 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
   await page.getByTestId('tool-tab-file-0').click();
   await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
   await page.getByTestId('tool-save-taxid-button').click();
+  await madeCopySaved(page);
   await expect(dialog).toBeVisible();
   await expect(page.getByTestId('replace-counts-message')).toHaveText(
     /^Counts for 562 are saved \(made in this browser by run 1, \d{4}-\d{2}-\d{2}, .+\)\. Replace them with wmasker\.ascii of run 2\?$/,
   );
   await page.getByTestId('replace-counts-confirm').click();
+  await madeCopySaved(page);
   await expect(page.getByTestId('tool-save-status')).toHaveText(
     /^(?:Saved for taxonomy ID 562\.|Kept in this tab only for taxonomy ID 562\.)$/,
   );
@@ -297,6 +303,7 @@ test('a made copy saved for 562 is read after a reload: CountsLine says Made in 
   await page.getByTestId('tool-tab-file-0').click();
   await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
   await page.getByTestId('tool-save-taxid-button').click();
+  await madeCopySaved(page);
   await expect(page.getByTestId('tool-save-status')).toHaveText('Saved for taxonomy ID 562.');
 
   await reload(page);
@@ -380,6 +387,7 @@ test('save is refused while another tab downloads the same ID, and cross-tab cha
     await page2.getByTestId('tool-tab-file-0').click();
     await page2.getByTestId('tool-save-taxid-input').fill(String(TAXID));
     await page2.getByTestId('tool-save-taxid-button').click();
+    await madeCopySaved(page2);
 
     // Refused in place while page 1 holds the download lock.
     await expect(page2.getByTestId('tool-save-error')).toHaveText(
@@ -394,8 +402,10 @@ test('save is refused while another tab downloads the same ID, and cross-tab cha
 
     // Page 2 saves and replaces the download -> page 1 updates via BroadcastChannel "changed".
     await page2.getByTestId('tool-save-taxid-button').click();
+    await madeCopySaved(page2);
     await expect(page2.getByTestId('replace-counts-dialog')).toBeVisible();
     await page2.getByTestId('replace-counts-confirm').click();
+    await madeCopySaved(page2);
     await expect(page2.getByTestId('tool-save-status')).toHaveText('Saved for taxonomy ID 562.');
     await expect(page.getByTestId('counts-note')).toHaveText(/^Made in this browser \(\d{4}-\d{2}-\d{2}, .+\)$/, {
       timeout: 30_000,
@@ -468,9 +478,11 @@ test.describe('real reactors and native CLI parity', () => {
       // Save for taxonomy ID 562 (confirm Replace after first format).
       await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
       await page.getByTestId('tool-save-taxid-button').click();
+      await madeCopySaved(page);
       if (fmt !== 'ascii') {
         await expect(page.getByTestId('replace-counts-dialog')).toBeVisible();
         await page.getByTestId('replace-counts-confirm').click();
+        await madeCopySaved(page);
       }
       await expect(page.getByTestId('tool-save-status')).toHaveText(
         /^(?:Saved for taxonomy ID 562\.|Kept in this tab only for taxonomy ID 562\.)$/,
@@ -552,6 +564,7 @@ test.describe('real reactors and native CLI parity', () => {
     const countsBytes = await downloadToolActiveTab(page);
     await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
     await page.getByTestId('tool-save-taxid-button').click();
+    await madeCopySaved(page);
     await expect(page.getByTestId('tool-save-status')).toHaveText(`Saved for taxonomy ID ${TAXID}.`);
     writeFileSync(join(wmDir, 'wmasker.obinary'), countsBytes);
     const nativeBn = nativeExpectation(
@@ -749,6 +762,7 @@ test.describe('real reactors and native CLI parity', () => {
     const countsBytes = await downloadToolActiveTab(page);
     await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
     await page.getByTestId('tool-save-taxid-button').click();
+    await madeCopySaved(page);
     await expect(page.getByTestId('tool-save-status')).toHaveText(`Saved for taxonomy ID ${TAXID}.`);
 
     // Native expectation for BLASTN -window_masker_taxid 562 using run 1's counts.
@@ -802,6 +816,7 @@ test.describe('real reactors and native CLI parity', () => {
     await page.getByTestId('tool-tab-file-0').click();
     await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
     await page.getByTestId('tool-save-taxid-button').click();
+    await madeCopySaved(page);
     const expectedReplaceRefusal = `Not replaced: a run that reads the counts for ${TAXID} was queued or running. Save again when it has ended.`;
     const expectedDeleteRefusal = `Not removed: a run that reads the counts for ${TAXID} was queued or running. Press Delete again when it has ended.`;
     await expect(page.getByTestId('tool-save-error')).toHaveText(expectedReplaceRefusal);
@@ -830,8 +845,10 @@ test.describe('real reactors and native CLI parity', () => {
     await page.getByTestId('tool-tab-file-0').click();
     await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
     await page.getByTestId('tool-save-taxid-button').click();
+    await madeCopySaved(page);
     await expect(page.getByTestId('replace-counts-dialog')).toBeVisible();
     await page.getByTestId('replace-counts-confirm').click();
+    await madeCopySaved(page);
     await expect(page.getByTestId('tool-save-status')).toHaveText(`Saved for taxonomy ID ${TAXID}.`);
 
     await page.getByTestId('tab-search').click();

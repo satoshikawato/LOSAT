@@ -115,6 +115,9 @@ const note = (page: Page) => page.getByTestId('counts-note');
 /** The line's sentence while the storage looks the typed ID up (true whether a copy is found or not). */
 const LOOKING = 'Looking for saved counts…';
 
+/** The line's sentence while Continue's download is held by the site, after the look-up of the saved part. */
+const HELD = /^Downloading \d+\.\d\u00a0kB of 568\.6\u00a0kB from ftp\.ncbi\.nlm\.nih\.gov…$/;
+
 /** One drawn state of the counts line, as recordLine takes it. */
 interface LineState {
   /** The sentence's words. */
@@ -486,9 +489,8 @@ test('a download that stopped keeps what came; Continue asks for the rest with a
   site.gate = new Promise<void>((resolve) => (open = resolve));
   await page.evaluate(recordLine);
   await page.getByTestId('counts-continue').click();
-  const held = /^Downloading \d+\.\d\u00a0kB of 568\.6\u00a0kB from ftp\.ncbi\.nlm\.nih\.gov…$/;
-  await lineSettled(note(page), held);
-  await expect(note(page)).toHaveText(held);
+  await lineSettled(note(page), HELD);
+  await expect(note(page)).toHaveText(HELD);
   await expect(page.getByTestId('counts-cancel')).toBeVisible();
   await shoot(section, '03b-downloading', browserName);
   open();
@@ -627,6 +629,10 @@ for (const where of ['390 px', '412 px', WIDEST]) {
     let open!: () => void;
     site.gate = new Promise<void>((resolve) => (open = resolve));
     await page.getByTestId('counts-continue').click();
+    // Cancel is pressed on the held download, after the look-up of the saved part: pressed during the look-up, it would
+    // drop the line before any request.
+    await lineSettled(note(page), HELD);
+    await expect(note(page)).toHaveText(HELD);
     await page.getByTestId('counts-cancel').click();
     await page.evaluate(recordLine);
     open();

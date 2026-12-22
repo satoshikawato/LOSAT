@@ -145,12 +145,6 @@ const MORE_TITLES = 'title="Other sequence titles"';
 const tags = /<[^>]*>/g;
 /** WHATWG's latin1 (windows-1252) decodes each byte to one UTF-16 unit: string offsets are byte offsets. */
 const bytesAsText = new TextDecoder('latin1');
-/**
- * The parts in which a piece is decoded: the string of a part is garbage once its lines are read. The string of a
- * whole large piece, alive while the young generation is collected, moves to the old one and stays there until a full
- * collection (review MAIN N3: the heap's peak).
- */
-const PART = 64 * 1024;
 
 interface OpenBlock {
   readonly round: number | undefined;
@@ -184,10 +178,6 @@ export class MadeOutfmt0Indexer {
   constructor(private readonly html: boolean) {}
 
   push(bytes: Uint8Array): void {
-    for (let at = 0; at < bytes.length; at += PART) this.pushPart(bytes.subarray(at, Math.min(bytes.length, at + PART)));
-  }
-
-  private pushPart(bytes: Uint8Array): void {
     const text = this.carry + bytesAsText.decode(bytes);
     const base = this.offset - this.carry.length;
     let lineStart = 0;

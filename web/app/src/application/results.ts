@@ -277,7 +277,8 @@ const decoder = new TextDecoder();
 
 /**
  * The pieces in which the made text is read into its index (`MadeOutfmt0Indexer`): no copy of the whole text is kept,
- * and indexing one piece is a main-thread task far under 50 ms (16 ms at most in Chromium at 5,000 subjects, load 48-61).
+ * and indexing one piece is a main-thread task far under 50 ms (16 ms at most in Chromium at 5,000 subjects, load 48-61;
+ * review MAIN N3).
  */
 const MADE_PIECE = 512 * 1024;
 

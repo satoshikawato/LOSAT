@@ -83,12 +83,12 @@ describe('the made outfmt 0 text: index', () => {
       for (let i = 0; i < all.length; i += size) indexer.push(all.subarray(i, i + size));
       expect(indexer.end()).toEqual(queries);
     }
-    // A text of several 64 KiB parts (`push` decodes a piece in parts): whole, in pieces of 512 KiB as the results read it,
-    // or in small pieces, the same index.
+    // A longer text, whole, in pieces of 512 KiB as the results read it (results.ts `MADE_PIECE`), or in other pieces: the
+    // same index wherever the boundaries fall.
     const many = Array.from({ length: 1200 }, (_, k) => heading(`s${k} subject ${k}`) + section([1, 10 + (k % 40)], [k + 1, k + 10 + (k % 40)]));
     const long = 'BLASTN 2.17.0+\n\n\nQuery= q0\n\nLength=100\n\n\n' + many.join('') + FOOTER;
     const all = bytes(long);
-    expect(all.length).toBeGreaterThan(3 * 64 * 1024);
+    expect(all.length).toBeGreaterThan(3 * 65537);
     const whole = indexMadeOutfmt0(all, false);
     expect(whole[0]!.blocks[0]!.subjects.map((s) => long.slice(s.start, s.end))).toEqual(many.map((_, k) => heading(`s${k} subject ${k}`)));
     expect(whole[0]!.blocks[0]!.subjects.at(-1)!.sections[0]!.query).toEqual([1, 10 + (1199 % 40)]);

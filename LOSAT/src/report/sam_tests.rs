@@ -1494,6 +1494,7 @@ fn a_found_subject_record_is_the_found_bioseqs_reference() {
             title: b"q",
             length: 8,
             letters: b"ACGTACGT",
+            source: None,
         },
         false,
     )

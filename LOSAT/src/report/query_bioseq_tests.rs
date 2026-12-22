@@ -2662,9 +2662,10 @@ fn untitled_pssm_query() -> QuerySource {
 
 /// The reports that write the title of a found query's whole Bioseq, and those that do not
 /// (`FoundWriters::reads_found_title`).
-const TITLE_WRITERS: [FoundWriter<'static>; 4] = [
+const TITLE_WRITERS: [FoundWriter<'static>; 5] = [
     FoundWriter::Pairwise,
     FoundWriter::Anchored,
+    FoundWriter::Xml,
     FoundWriter::Structured,
     FoundWriter::TaxReport,
 ];
@@ -2703,13 +2704,14 @@ fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is
     };
     let check_with = |writer: FoundWriter<'static>| {
         let queries = BatchQueries::Generated(
-            GeneratedQueries::new(&make, None, usize::MAX).with_records(&record, true),
+            GeneratedQueries::new(&make, None, 0..1).with_records(&record, true),
         );
         let writers = FoundWriters {
             program: Program::Blastp,
             writers: vec![writer],
             search_reads: SearchReads::None,
             finds: WrittenFinds::All,
+            alone: false,
         };
         let compare =
             |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
@@ -2728,12 +2730,13 @@ fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is
             loads_found: false,
             load_texts: false,
             found: &compare,
+            other_batches: None,
         };
         let mut seen = FoundShown::default();
         let checked = check(
             &mut seen,
             &found,
-            || crate::seqdb::OidMap::unrestricted().oid(7),
+            Named::Database(&|| crate::seqdb::OidMap::unrestricted().oid(7)),
             (0, 7),
             &hsps,
             &queries,
@@ -2798,6 +2801,7 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
             writers: vec![writer],
             search_reads: SearchReads::None,
             finds: WrittenFinds::All,
+            alone: false,
         });
         let run = SeenRun {
             shows: true,
@@ -2810,12 +2814,13 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
             loads_found: false,
             load_texts: false,
             found: NOT_COMPARED,
+            other_batches: None,
         };
         let mut seen = FoundShown::default();
         let checked = check(
             &mut seen,
             &subject,
-            || crate::seqdb::Oid::of_unrestricted(5),
+            Named::Database(&|| crate::seqdb::Oid::of_unrestricted(5)),
             (0, 1),
             &hsps,
             &BatchQueries::Shown(&scopes),
@@ -6643,10 +6648,11 @@ mod each_format_alone {
         }
     }
 
-    /// The old verdict, `shows_shown` of the call as one set (before line RG item X7-2h).
+    /// The old verdict, `shows_shown` of the call as one set (before line RG item X7-2h), without
+    /// its refusal of a search that reads the found letters for a PSSM, which now reads those of
+    /// the noted find (`WrittenFinds::pssm_reads_found`).
     fn union_shows(writers: &FoundWriters<'_>) -> bool {
         matches!(writers.finds, WrittenFinds::All | WrittenFinds::WithoutRows)
-            && !writers.search_reads.reads()
             && (writers.writes_found()
                 || writers.writers.iter().all(|writer| match *writer {
                     FoundWriter::Annots | FoundWriter::TaxReport | FoundWriter::SubjectArchive => {

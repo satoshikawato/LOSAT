@@ -14,6 +14,7 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { instantiateSerial, RunDirectory } from 'losat';
 import { findReactors } from '../../build/reactors';
+import { DB_FILE_FILTER_FIELDS, DB_TEXT_FILTER_FIELDS } from '../../src/domain/blast-db';
 import { hspTable, type HspSummary } from '../../src/domain/hsp-table';
 import { mapSeqIds, negativeList, SEQIDS_OUTFMT, SeqIdsReader } from '../../src/domain/made-seqids';
 import { buildResultIndex } from '../../src/domain/result-index';
@@ -59,6 +60,17 @@ describe('the Seq-ids of each HSP\'s subject that blast_formatter writes with -o
       expect(negativeList(['blastp', '-db', 'd', flag, 'x'])).toBe(flag);
     }
     expect(negativeList(['blastp', '-db', 'd', '-seqidlist', 'x', '-taxids', '9606'])).toBeUndefined();
+  });
+
+  // I3F2: the negative lists are every one that the search programs take: NCBI BLAST+ 2.17.0's `blastp -help` lists these
+  // five (-negative_ipglist also in blastx and psiblast; LOSAT's db_filter.rs reads it), and the Database options offer
+  // each exclude field among them (blast-db.ts). An IPG list was not probed: makeblastdb 2.17.0 builds no IPG database.
+  it('knows every negative list of the search programs, -negative_ipglist too, and each that the Database options offer', () => {
+    const ncbi = ['-negative_gilist', '-negative_seqidlist', '-negative_taxids', '-negative_taxidlist', '-negative_ipglist'];
+    for (const flag of ncbi) expect(negativeList(['blastx', '-db', 'd', flag, 'x'])).toBe(flag);
+    const offered = [...DB_TEXT_FILTER_FIELDS, ...DB_FILE_FILTER_FIELDS].map((field) => field.flag).filter((flag) => flag.startsWith('-negative_'));
+    expect([...offered].sort()).toEqual([...ncbi].sort());
+    expect(negativeList(['blastp', '-db', 'd', '-ipglist', 'x', '-gilist', 'y', '-taxidlist', 'z'])).toBeUndefined();
   });
 
   it("says, row by row, that an entry has several definition lines where sallseqid is not sseqid (NCBI's bytes), in pieces of any size", () => {

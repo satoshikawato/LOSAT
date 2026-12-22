@@ -12,8 +12,12 @@ import { flagGiven, type ResultIndex } from './result-index';
 /** blast_formatter's -outfmt whose rows give each HSP's subject Seq-ids (`SeqIdsReader`). */
 export const SEQIDS_OUTFMT = '6 sseqid sallseqid';
 
-/** The database lists of a search that leave sequences out, whose made headings may not be the search's. */
-const NEGATIVE_LISTS: readonly string[] = ['-negative_seqidlist', '-negative_gilist', '-negative_taxids', '-negative_taxidlist'];
+/**
+ * The database lists of a search that leave sequences out, whose made headings may not be the search's: every negative
+ * list that NCBI BLAST+ 2.17.0's search programs and LOSAT's take (`blastp -help`; -negative_ipglist in blastp, blastx and
+ * psiblast). The one list of them: the Database options' exclude fields (blast-db.ts) are each one of these.
+ */
+const NEGATIVE_LISTS: readonly string[] = ['-negative_seqidlist', '-negative_gilist', '-negative_taxids', '-negative_taxidlist', '-negative_ipglist'];
 
 /** The negative list that the run's argv gives (-negative_seqidlist, ...), under which its made headings of several definition lines are not shown. */
 export function negativeList(argv: readonly string[]): string | undefined {

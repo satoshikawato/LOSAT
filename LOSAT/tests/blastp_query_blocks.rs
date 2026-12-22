@@ -400,11 +400,14 @@ fn blastp_unified_p(
 
 // Unified P-values (`-comp_based_stats 2u`). LOSAT refuses a query batch in which a query is
 // followed by one without a search space (PD-LOSAT-NCBI-DEFECTS), after the reports of the
-// batches before, which the search of all queries writes: the block plan leaves a search that can
-// meet that refusal (unified P-values without `-searchsp`) to it. With `-searchsp` nothing is
-// refused, and the search runs in blocks. No NCBI counterpart: the block search is LOSAT's.
+// batches before (`ErrorAfterBatchReports`): in the block search the refusal is the block's that
+// holds the batch, after the reports of the blocks before, as the search of all queries writes it.
+// With `-searchsp` or without, the search runs in blocks (the order of this refusal and a later
+// `-use_sw_tback` failure in one block: `tests/blastp_sw_tback.rs`
+// `d_e_x5_a_later_blocks_failure_is_written_as_in_one_search`). No NCBI counterpart: the block
+// search is LOSAT's.
 #[test]
-fn unified_p_values_without_a_search_space_take_the_search_of_all_queries() {
+fn unified_p_values_without_a_search_space_are_refused_in_their_block_as_in_one_search() {
     // `x5/aba2x.faa` in batches of 140 letters: {A, B}, then {A again, 50 X}, which is refused
     // after the rows of the first batch, the same with blocks of one batch (`1`) and without.
     let reference = blastp_unified_p("x5/aba2x.faa", "140", "0", &[]);
@@ -428,10 +431,10 @@ fn unified_p_values_without_a_search_space_take_the_search_of_all_queries() {
     );
     assert_eq!(blocks.2, reference.2);
 
-    // `x5/ab.faa` in batches of 100 letters: {A}, {B}; nothing to refuse. Without `-searchsp`
-    // the search of all queries runs whatever the block size; with it, a search per block.
+    // `x5/ab.faa` in batches of 100 letters: {A}, {B}; nothing to refuse. With `-searchsp` and
+    // without, a search per block.
     for (extra, block_searches) in [
-        (&[][..], 1),
+        (&[][..], 2),
         (&["-searchsp", "100000000", "-evalue", "1000"][..], 2),
     ] {
         let reference = blastp_unified_p("x5/ab.faa", "100", "0", extra);

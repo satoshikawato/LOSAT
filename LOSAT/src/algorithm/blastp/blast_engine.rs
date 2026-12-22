@@ -9059,7 +9059,8 @@ fn x_bp_encode_block_subjects(
 // (`x_block_search_refuses_nothing`): a block search would have written the reports of the
 // blocks before. A failure of a batch after the reports of the batches before
 // (`ErrorAfterBatchReports`: a search space past NCBI's `Int8`, a setup count LOSAT refuses, a
-// definition line that does not read) is the block's, written as the search of all queries
+// definition line that does not read, `-use_sw_tback`'s failed or endless redo, unified P-values
+// refused for a batch) is the block's, written as the search of all queries
 // writes it (`run_one_block`, `XBlockFailure`). Both lookup tables
 // (`AaLookupTable`, and `CompressedAaLookupTable` of blastp-fast) take it.
 // No NCBI counterpart: chooses LOSAT's path; it does not change any value NCBI computes.
@@ -9080,21 +9081,29 @@ fn x_query_block_plan(
 )> {
     use super::x_query_blocks::XBlockReport;
     super::x_query_blocks::x_bp_qblock()?;
-    // psiblast's PSSMs (`psiblast_ascii_pssms`) are written by the search of all queries. So is a
-    // `-use_sw_tback` search: a later batch's Smith-Waterman redo can fail NCBI's traceback
-    // (`redo_run::sw_batch_failed`; NCBI's crash there is LOSAT's refusal) or meet the redo that
-    // NCBI never ends (LOSAT's refusal, `redo_run::sw_endless`), which come after the reports of
-    // the batches before in the search of all queries (`search`). So is a search with unified
-    // P-values without a search space given (`-searchsp`): the redo's set-up may refuse a query
-    // batch (`redo_run::evalue_adjust_contexts`: a query before one without a search space, known
-    // only once the queries are set up), after the reports of the batches before
-    // (`ErrorAfterBatchReports`). An ungapped search plans no blocks (`args.ungapped`). A search
-    // with a negative `-window_size` has its own blocks in the preliminary stage only
-    // (`x_prelim_block_plan`: one batch each, NCBI's diagonal table of each batch). So is a
-    // `-subject` search with records that NCBI's scope finds as queries
-    // (`ResolvedBlastpArgs::subject_finds`, line RG-XT item X7-6): each reported pair is checked
-    // against the scope of the run's queries (`check_subject_finds`), which a block's call, that
-    // knows its own queries alone, would refuse where NCBI writes the found query.
+    // psiblast's PSSMs (`psiblast_ascii_pssms`) are written by the search of all queries. An
+    // ungapped search plans no blocks (`args.ungapped`). A search with a negative `-window_size`
+    // has its own blocks in the preliminary stage only (`x_prelim_block_plan`: one batch each,
+    // NCBI's diagonal table of each batch). So is a `-subject` search with records that NCBI's
+    // scope finds as queries (`ResolvedBlastpArgs::subject_finds`, line RG-XT item X7-6): each
+    // reported pair is checked against the scope of the run's queries (`check_subject_finds`),
+    // which a block's call, that knows its own queries alone, would refuse where NCBI writes the
+    // found query.
+    // A `-use_sw_tback` search and a search with unified P-values without a search space given
+    // (`-searchsp`) run in blocks. Their failures of a batch after the reports of the batches
+    // before are the block's (`ErrorAfterBatchReports` of the call, naming the call's first query
+    // of the batch): a later batch's Smith-Waterman redo that fails NCBI's traceback
+    // (`redo_run::sw_batch_failed`; NCBI's crash there is LOSAT's refusal), the redo that NCBI
+    // never ends (LOSAT's refusal, `redo_run::sw_endless`), and the unified P-values' refusal of a
+    // batch in which a query is followed by one without a search space
+    // (`kappa::evalue_adjust_contexts`, before the batch's redo). Each reads the state of its batch
+    // alone, and a block holds whole batches: the redo's status of a batch starts at 0 at each
+    // batch (`x_redo_par::XSwBatch`, `smith_waterman_match::SwBatchStatus`), an E-value context is
+    // the next query's of the same batch, and the refusal's text names the two queries by their
+    // ids. `run_one_block` writes the failure as the search of all queries does: the block's
+    // batches before the failed one are searched again, and where that search fails at an earlier
+    // batch of the block (the redo's failure, which the first search only meets after the
+    // unified P-values' refusal of a later batch), that batch is the failed one in turn.
     if args.subject_finds.is_some()
         || args.query_range.is_some()
         || args.window_size < 0
@@ -9102,8 +9111,6 @@ fn x_query_block_plan(
         || args.psi_search.is_some()
         || args.rps_search.is_some()
         || args.ungapped
-        || args.use_sw_tback
-        || (args.comp_based_stats.unified_p && args.searchsp.unwrap_or(0) == 0)
         || outputs.formats.is_empty()
         || batches.stop.is_some()
         || batches.searched_done != queries.len()
@@ -9448,8 +9455,8 @@ fn x_cut_in_build(args: &ResolvedBlastpArgs) -> bool {
 // psiblast searches one query per batch (its `-in_pssm`, `-sum_stats` and rounds), and rpsblast
 // scans with the database's table. It stays with the block search of every `-db` plan: the
 // search of all queries still runs the reports and options that `x_query_block_plan` does not
-// take (outfmt 10, 17, 18 and 20, `-query_loc`, a negative `-window_size`, `-use_sw_tback`,
-// unified P-values without `-searchsp`, a `run_local` call of several outputs with `-db`), whose
+// take (outfmt 10, 17, 18 and 20, `-query_loc`, a negative `-window_size`, a `run_local` call
+// of several outputs with `-db`), whose
 // lookup and diagonal tables this bounds to one block; without it their peak would rise.
 // No NCBI counterpart: chooses LOSAT's blocks; it does not change any value NCBI computes.
 fn x_prelim_block_plan(

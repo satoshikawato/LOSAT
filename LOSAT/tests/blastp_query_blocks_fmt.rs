@@ -5,9 +5,12 @@
 //! With it on, a search whose one report is
 //! outfmt 0, 5, 6, 7, 8, 9 or 12 searches its queries block by block and writes each block's report
 //! before it searches the next block: the outfmt 0 prolog and the XML header with the first block,
-//! the epilog, the XML end and outfmt 7's count of the queries with the last. A run that the
-//! block search could not report as the search of all queries does (an XML name NCBI cannot
-//! write, a `-db` definition line that does not read) takes the search of all queries. These tests compare the standard output and the standard
+//! the epilog, the XML end and outfmt 7's count of the queries with the last. A `-subject` run
+//! that the block search could not report as the search of all queries does (an XML name NCBI
+//! cannot write) takes the search of all queries; with `-db` each block's call checks the subjects
+//! it reports before its own first byte (decision X-98-1), and NCBI's failure of a later batch (a
+//! definition line that does not read) is written as the search of all queries writes it. These
+//! tests compare the standard output and the standard
 //! error (without its `[TIMING]` lines) with the search of all queries (`LOSAT_X_BPQBLOCK=0`), and
 //! count the `[TIMING] blastp_total` lines (one per search of a query set) to tell whether the
 //! blocks ran. The tests on the fixture pair (`MeenMJNV.faa` against `MejoMJNV.faa`) search four
@@ -221,6 +224,11 @@ fn os(args: &[OsString]) -> Vec<&OsStr> {
 /// A protein database of the subject proteome, made with `losat makeblastdb` in a directory of the
 /// test (`tag` names it); returns the database name.
 fn subject_database(tag: &str) -> PathBuf {
+    subject_database_with(tag, &[])
+}
+
+/// [`subject_database`] made with the further `makeblastdb` options `options`.
+fn subject_database_with(tag: &str, options: &[&str]) -> PathBuf {
     let dir =
         std::env::temp_dir().join(format!("losat-bpqblockfmt-db-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -230,6 +238,7 @@ fn subject_database(tag: &str) -> PathBuf {
         .arg("-in")
         .arg(fixture("MejoMJNV.faa"))
         .args(["-dbtype", "prot"])
+        .args(options)
         .arg("-out")
         .arg(&name)
         .output()
@@ -2333,6 +2342,114 @@ fn a_later_batch_failure_writes_the_bytes_of_the_search_of_all_queries() {
         );
         assert_eq!(run.code, reference.code, "{what}: the status differs");
         assert_same_outcome(&run, &reference, true, &what);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Line RG-X item BP-MANYQ-MEM: a database with parsed Seq-ids (`makeblastdb -parse_seqids`, whose
+// reports read the subjects' Seq-ids and definition lines) is searched in blocks, each block's
+// call checking the subjects it reports before its own first byte; before, such a `-db` search
+// took the search of all queries (a pass over all headers). The blocks write the bytes of the
+// search of all queries: the queries of `queries` and BDT62581.1 again last, so its subject is
+// reported in the first block and in the last; outfmt 0, 5, 7, 11, 15, 16, a custom tabular
+// report of the definition lines' fields, 13 and 14 (side files and master); one case per path
+// (CI time) in blocks of one batch or in two blocks at one or four threads, and the block search
+// at eight threads writes what it writes at one.
+#[test]
+fn a_database_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
+    let db = subject_database_with("parsed", &["-parse_seqids"]);
+    let dir = db.parent().unwrap().to_path_buf();
+    let mut records = query_records();
+    records.push(records[0].clone());
+    let query = write_file(&dir, "again.faa", &records.concat());
+    let with_db = [OsStr::new("-db"), db.as_os_str()];
+    // (outfmt, threads, block letters)
+    let cases = [
+        ("0", 1, "1"),
+        ("0", 4, TWO_BLOCKS),
+        ("5", 4, "1"),
+        ("7", 1, TWO_BLOCKS),
+        (
+            "6 qseqid sseqid sallseqid sacc sallacc stitle salltitles evalue bitscore",
+            4,
+            "1",
+        ),
+        ("11", 1, TWO_BLOCKS),
+        ("15", 1, "1"),
+        ("16", 4, TWO_BLOCKS),
+    ];
+    for (spec, threads, letters) in cases {
+        let fmt = outfmt(spec);
+        let what = format!("parsed -db outfmt {spec} threads {threads} blocks of {letters}");
+        let reference = blastp(&query, &with_db, threads, &[BATCH, SWITCH_OFF], &os(&fmt));
+        assert!(
+            !reference.stdout.is_empty(),
+            "{what}: the fixture pair has a report"
+        );
+        assert!(
+            reference.stdout.windows(3).any(|bytes| bytes == b"BDT"),
+            "{what}: the report names the parsed Seq-ids"
+        );
+        let run = blastp(&query, &with_db, threads, &block_vars(letters), &os(&fmt));
+        assert_same(&run, &reference, true, &what);
+    }
+    let fmt = outfmt("0");
+    let one = blastp(&query, &with_db, 1, &block_vars("1"), &os(&fmt));
+    let eight = blastp(&query, &with_db, 8, &block_vars("1"), &os(&fmt));
+    assert_same(
+        &eight,
+        &one,
+        false,
+        "parsed -db outfmt 0 in blocks: 8 threads",
+    );
+    for spec in ["13", "14"] {
+        let run = |vars: &[(&str, &str)], at: &str| {
+            let at = dir.join(format!("files{spec}{at}"));
+            files_run(&query, &with_db, 1, vars, spec, &at, &[], NO_PREPARE)
+        };
+        let reference = run(&[BATCH, SWITCH_OFF], "ref");
+        assert!(reference.0.success, "{}", reference.0.stderr);
+        let blocks = run(&block_vars("1"), "blocks");
+        let what = format!("parsed -db outfmt {spec}");
+        assert_same_files(&blocks, &reference, Some(true), &what);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// A `-parse_deflines` self-search of a database with parsed Seq-ids: the queries are the first six
+// records of the database's own FASTA, so each query's parsed Seq-id is a reported subject's (the
+// queries' ids that the reports and their checks read, `refuse_display_ids_of_queries`), in blocks
+// of one batch as in one search; outfmt 0, 5, 6 and a custom outfmt 7 of the query's and the
+// subject's ids, at one and four threads.
+#[test]
+fn a_parse_deflines_self_search_of_a_parsed_database_is_searched_in_blocks_as_in_one_search() {
+    let db = subject_database_with("self", &["-parse_seqids"]);
+    let dir = db.parent().unwrap().to_path_buf();
+    let text = std::fs::read_to_string(fixture("MejoMJNV.faa")).unwrap();
+    let records: String = text
+        .split('>')
+        .filter(|record| !record.is_empty())
+        .take(6)
+        .map(|record| format!(">{record}"))
+        .collect();
+    let query = write_file(&dir, "self.faa", &records);
+    let with_db = [OsStr::new("-db"), db.as_os_str()];
+    for (spec, threads) in [
+        ("0", 1),
+        ("5", 4),
+        ("6", 1),
+        ("7 qseqid qacc sseqid sacc evalue bitscore", 4),
+    ] {
+        let mut args = outfmt(spec).to_vec();
+        args.push(OsString::from("-parse_deflines"));
+        let what = format!("-parse_deflines self-search outfmt {spec} threads {threads}");
+        let reference = blastp(&query, &with_db, threads, &[BATCH, SWITCH_OFF], &os(&args));
+        assert!(
+            !reference.stdout.is_empty(),
+            "{what}: every query hits itself"
+        );
+        let run = blastp(&query, &with_db, threads, &block_vars("1"), &os(&args));
+        assert_same(&run, &reference, true, &what);
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

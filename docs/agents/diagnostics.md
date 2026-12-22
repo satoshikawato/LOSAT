@@ -3253,7 +3253,8 @@ Rebuilding less:
   and the prefetch's lookups) before its own first byte, so a LOSAT refusal in a later block comes after the rows
   of the blocks before (decision X-98-1, the form of Q-F1-REFUSAL = A), and NCBI's failure of a batch after the
   reports of the batches before (a definition line that does not read, a search space past `Int8`, a setup count
-  LOSAT refuses) is written as the search of all queries writes it: the run is taken back to the block's start
+  LOSAT refuses; with `-db` or `-subject`, `-use_sw_tback`'s failed or endless redo and unified P-values refused for
+  a batch) is written as the search of all queries writes it: the run is taken back to the block's start
   (the taxonomy run, the header reads and the load texts) and the block's batches before the failed one are
   searched again as one call. An empty database takes the search of all queries.
   Refusals by format with `-subject`, checked before the first block with the writers' own functions; where one

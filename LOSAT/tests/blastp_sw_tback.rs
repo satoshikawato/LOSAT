@@ -261,6 +261,133 @@ fn e_the_endless_redo_is_refused_after_the_batches_before() {
     }
 }
 
+// Cases d, e and x5 in the block search (`LOSAT_X_BPQBLOCK`), with `-subject` and with a database
+// of the same subjects (`makeblastdb -parse_seqids`), each query file after `x4/sw_ok.faa` (qok1)
+// so that two blocks are written before the failing one: d, the failed redo of batch 3 of 4
+// (`Traceback failed`, exit 3); e, the endless redo of batch 3 of 3 (LOSAT's refusal, exit 1); x5,
+// batches [qok1], [qok1], [tks_W] and [qshort, allx], where in blocks of 100 letters the third
+// block holds the last two batches: its search meets the unified P-values' refusal of batch 4
+// first, and its search again of batch 3 fails in the redo, which NCBI reached first. Every run
+// writes the status, the report and the standard error of the search of all queries
+// (`LOSAT_X_BPQBLOCK=0`), and searches more query sets than it (`[TIMING] blastp_total` lines: the
+// two blocks before, against the search again of the batches before). No NCBI counterpart: the
+// block search is LOSAT's.
+#[test]
+fn d_e_x5_a_later_blocks_failure_is_written_as_in_one_search() {
+    let dir = std::env::temp_dir().join(format!("losat-swtback-blocks-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ok = std::fs::read_to_string(fasta("x4/sw_ok.faa")).unwrap();
+    let after_ok = |name: &str| {
+        let path = dir.join(Path::new(name).file_name().unwrap());
+        let text = ok.clone() + &std::fs::read_to_string(fasta(name)).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let database = |subjects: &str| {
+        let name = dir.join(Path::new(subjects).file_stem().unwrap());
+        let made = losat_command()
+            .arg("makeblastdb")
+            .arg("-in")
+            .arg(fasta(subjects))
+            .args(["-dbtype", "prot", "-parse_seqids", "-out"])
+            .arg(&name)
+            .output()
+            .expect("run LOSAT makeblastdb");
+        let stderr = String::from_utf8_lossy(&made.stderr);
+        assert!(made.status.success(), "makeblastdb {subjects}: {stderr}");
+        name
+    };
+    let sw = ["-use_sw_tback", "-searchsp", "1000", "-evalue", "1e4"];
+    let unified = ["-use_sw_tback", "-evalue", "1e4", "-comp_based_stats", "2u"];
+    // (case, subjects, query, options, BATCH_SIZE, exit status)
+    let cases = [
+        ("d", "x4/sw_subjects.faa", "x4/sw_fail_mid.faa", &sw, "1", 3),
+        (
+            "e",
+            "x4/sw_endless_subjects.faa",
+            "x4/sw_endless_last.faa",
+            &sw,
+            "1",
+            1,
+        ),
+        (
+            "x5",
+            "x4/sw_subjects.faa",
+            "x5/sw_order.faa",
+            &unified,
+            "80",
+            3,
+        ),
+    ];
+    // (case, `-db`, outfmt, threads, block letters)
+    let runs = [
+        ("d", false, "6", 1, "1"),
+        ("d", true, "0", 4, "1"),
+        ("d", true, "7", 1, "1"),
+        ("e", false, "7", 4, "1"),
+        ("e", true, "6", 1, "1"),
+        ("x5", false, "0", 1, "100"),
+        ("x5", true, "7", 4, "100"),
+        ("x5", false, "6", 1, "1"),
+    ];
+    for (case, subjects, query, options, batch, code) in cases {
+        let query = after_ok(query);
+        let db = database(subjects);
+        for &(_, on_db, outfmt, threads, block) in runs.iter().filter(|run| run.0 == case) {
+            let source = if on_db {
+                ["-db".into(), db.clone()]
+            } else {
+                ["-subject".into(), fasta(subjects)]
+            };
+            let what = format!("{case} {source:?} outfmt {outfmt} n{threads} blocks of {block}");
+            // (exit status, stdout, stderr without the `[TIMING]` lines, searches)
+            let run = |block: &str| {
+                let output = losat_command()
+                    .envs([
+                        ("BATCH_SIZE", batch),
+                        ("LOSAT_X_BPQBLOCK", block),
+                        ("LOSAT_TIMING", "1"),
+                    ])
+                    .arg("blastp")
+                    .arg("-query")
+                    .arg(&query)
+                    .args(&source)
+                    .args(options.iter())
+                    .args(["-outfmt", outfmt, "-num_threads", &threads.to_string()])
+                    .output()
+                    .expect("run LOSAT");
+                let all = String::from_utf8_lossy(&output.stderr).into_owned();
+                let searches = all
+                    .lines()
+                    .filter(|line| line.starts_with("[TIMING] blastp_total:"))
+                    .count();
+                let stderr: String = all
+                    .split_inclusive('\n')
+                    .filter(|line| !line.starts_with("[TIMING]"))
+                    .collect();
+                (output.status.code(), output.stdout, stderr, searches)
+            };
+            let reference = run("0");
+            assert_eq!(reference.0, Some(code), "{what}: {}", reference.2);
+            assert!(
+                !reference.1.is_empty(),
+                "{what}: the reports before the failed batch"
+            );
+            let blocks = run(block);
+            assert_eq!(blocks.0, reference.0, "{what}: the status");
+            assert!(blocks.1 == reference.1, "{what}: the report differs");
+            assert_eq!(blocks.2, reference.2, "{what}: standard error");
+            assert!(
+                blocks.3 > reference.3,
+                "{what}: {} searches, the reference {}",
+                blocks.3,
+                reference.3
+            );
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // The batch's first query holds no redone match, so NCBI's clean-up pops an empty heap and the
 // batch ends with NCBI's error, as in case a: f, the first query has no hit (qnohit); g, its only
 // match fails (tks_W, then qok1's redone match, then tks_W2's failed match last). A redone match of

@@ -703,19 +703,48 @@ function withFound(shownIds, run, label) {
   return { query: shownIds.query, subject, subjectLengths };
 }
 
-function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false) {
+// psiblast's PHI-BLAST search (`-phi_pattern`) reports the queries without residues that its reader puts before the next
+// query with residues, and that query, as one batch headed by the batch's first query: the rows of the HSPs of the query
+// with residues show the first's ID (NCBI's `PhiBlastResults2SeqAlign_OMF`; LOSAT's `PhiBatch`), and the HSP records,
+// as the library's (`HspRecord::q_idx`), name the query with residues, whose search found them. By registered query
+// (the *register* response's records, with their `length`), the query whose ID the reports show for its HSPs.
+function phiReportedQueries(records) {
+  let first = 0;
+  return records.map(({ length }, at) => {
+    const reported = first;
+    if (length > 0) first = at + 1;
+    return length > 0 ? reported : at;
+  });
+}
+
+function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false, phi = false) {
   const objects = (stream) => (streams.get(stream) || Buffer.alloc(0)).toString().split("\n").filter(Boolean).map((line) => JSON.parse(line));
   const records = objects(1);
   // Stream 15 (ABI version 21): the values of NCBI's description table, one object for each query, subject and round of the
-  // records, in the order of their first records.
+  // records, in the order of their first records. In psiblast's PHI-BLAST search (`phi`, the argv's `-phi_pattern`), the
+  // records of its first round, PHI-BLAST's (round 1, or no `round` in a search of one round), have none and name the
+  // pattern occurrence of their HSP (`occurrence`); the records of the later rounds, and of every other search, do not
+  // (abi_v2.md §8). `phi` is false, or the query whose ID the reports show by registered query (`phiReportedQueries`).
+  const phiRound = ({ round }) => Boolean(phi) && (round === undefined || round === 1);
+  const reportedQuery = (q_idx) => (phi && phi[q_idx] !== undefined ? phi[q_idx] : q_idx);
+  for (const record of records) {
+    if (phiRound(record)) {
+      assert.ok(Number.isInteger(record.occurrence) && record.occurrence >= 1, `${label}: a record of the PHI round names its occurrence`);
+    } else {
+      assert.equal(record.occurrence, undefined, `${label}: a record outside a PHI round names no occurrence`);
+    }
+  }
   const pairOf = ({ q_idx, s_idx, round = 0 }) => `${q_idx}:${s_idx}:${round}`;
-  assert.deepEqual(objects(15).map(pairOf), [...new Set(records.map(pairOf))], `${label}: the pairs of stream 15`);
-  // A stream without bytes (a search without hits) is never emitted.
+  assert.deepEqual(objects(15).map(pairOf), [...new Set(records.filter((record) => !phiRound(record)).map(pairOf))], `${label}: the pairs of stream 15`);
+  // A stream without bytes (a search without hits) is never emitted. A PHI-BLAST search writes a query's messages in its
+  // report, each after an empty line, where the other searches write them to the standard error: a query without letters
+  // ("Query_1 e1 empty: Sequence contains no data "), or every query where NCBI's PHI-BLAST table has no Karlin block for
+  // the matrix and gap costs ("Query_1 <title> : Matrix PAM250 not allowed in PHI-BLAST", then a line of one space;
+  // `PhiCall::no_statistics`).
   const out6 = streams.get(6) || Buffer.alloc(0), out0 = streams.get(0) || Buffer.alloc(0);
-  const rows = out6
-    .toString()
-    .split("\n")
-    .filter((line) => line.length > 0 && !(program === "psiblast" && line === "Search has CONVERGED!"));
+  const lines = out6.toString().split("\n");
+  const rows = lines.filter((line, at) => line.length > 0 && !(program === "psiblast" && line === "Search has CONVERGED!")
+    && !(Boolean(phi) && (line === " " || (at > 0 && lines[at - 1] === ""))));
   assert.equal(records.length, rows.length, `${label}: one record per outfmt 6 row`);
   const ranks = new Map(), subjectOf = new Map();
   // BLASTN's matrix-only scoring (`-task rmblastn`, reward 0 and penalty 0) opens its report with
@@ -738,9 +767,9 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
     if (queryIds) {
       assert.ok(record.q_idx < queryIds.length, `${label}: q_idx of HSP ${index} within the registered queries`);
       if (index > 0) assert.ok(record.q_idx >= records[index - 1].q_idx, `${label}: q_idx order at HSP ${index}`);
-      const id = queryIds[record.q_idx];
+      const id = queryIds[reportedQuery(record.q_idx)];
       if (/^[A-Za-z_]+[0-9]+(\.[0-9]+)?$/.test(id)) assert.equal(fields[0], id, `${label}: q_idx of HSP ${index}`);
-      if (shownIds) assert.equal(fields[0], shownIds.query[record.q_idx], `${label}: the shown query ID of HSP ${index}`);
+      if (shownIds) assert.equal(fields[0], shownIds.query[reportedQuery(record.q_idx)], `${label}: the shown query ID of HSP ${index}`);
     } else {
       assert.ok(record.query_length > 0, `${label}: query_length of file-query HSP ${index}`);
     }
@@ -2392,7 +2421,7 @@ async function checkBlastdbChange(engine, options, scratch) {
 }
 
 // PSW1: psiblast (-subject, -db, -query, -in_msa, -in_pssm, -num_iterations, -out_pssm,
-// -out_ascii_pssm, -save_pssm_after_last_round, -save_each_pssm) and tblastn -in_pssm (-subject, -db),
+// -out_ascii_pssm, -save_pssm_after_last_round, -save_each_pssm, -export_search_strategy, -phi_pattern) and tblastn -in_pssm (-subject, -db),
 // compared byte-for-byte with native CLI across formats 0, 6, 7, diagnostics, HSP records, and stream 8 PSSM files.
 async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
   const losatDir = path.join(ROOT, "LOSAT");
@@ -2489,6 +2518,29 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       subject: "tests/fasta/psiblast/q1_ref.faa",
       extra: ["-parse_deflines"],
     },
+    // PHI-BLAST (-phi_pattern, its pattern file in the run's directory; line WUX item WUX-WEB-PHI, 2026-12-22): the strategy
+    // file of a PHI round (the db_search rows db.phi.st.*, which v_abi_cases.py's `phi_pattern` leaves to this section) and
+    // the PSSM files of the rounds after it (db.phi.b.it3.each with files to save).
+    ...[
+      ["st.q3.cbs2", "tests/fasta/psiblast/ps8_q3.faa", { db: "tests/db_search/paja" }, "c2c.pat", ["-comp_based_stats", "2"]],
+      ["st.q3.pam", "tests/fasta/psiblast/ps8_q3.faa", { db: "tests/db_search/paja" }, "c2c.pat", ["-matrix", "PAM250"]],
+      ["st.e1q3", "tests/fasta/psiblast/ps8_e1_q3.faa", { db: "tests/db_search/paja" }, "c2c.pat", []],
+      ["st.sub", "tests/fasta/psiblast/ps8_q3.faa", { subject: "tests/fasta/psiblast/ps8_s_lc.faa" }, "c2c.pat", ["-evalue", "1000"]],
+      ["st.ax", "tests/fasta/psiblast/ps8_x10_p30.faa", { subject: "tests/fasta/psiblast/ps8_s_dneq.faa" }, "x3.pat", []],
+    ].map(([id, query, target, pattern, more]) => ({
+      id: `psiblast.phi.${id}`,
+      program: "psiblast",
+      query,
+      ...target,
+      extra: ["-phi_pattern", `tests/fixtures/phi/${pattern}`, "-num_iterations", "1", ...more, "-export_search_strategy", "S"],
+    })),
+    {
+      id: "psiblast.phi.b.it3.each",
+      program: "psiblast",
+      query: "tests/fasta/psiblast/tk.faa",
+      db: "tests/db_search/paja",
+      extra: ["-phi_pattern", "tests/fixtures/phi/ploop.pat", "-num_iterations", "3", "-save_each_pssm", "-out_pssm", "P", "-out_ascii_pssm", "A"],
+    },
     {
       id: "tblastn.subject.in_pssm",
       program: "tblastn",
@@ -2550,11 +2602,12 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         assert.equal(reg.status, 0, `${ctxLabel}: register_inputs: ${reg.error}`);
         return JSON.parse(reg.streams.get(2).toString());
       };
-      let qHandle = 0, qIds, sHandle = 0, shownIds;
+      let qHandle = 0, qIds, qRecords = [], sHandle = 0, shownIds;
       if (start.register_inputs) {
         const parsed = registerPair(argvOf([...baseArgv, "-num_threads", "1"]), c.id);
         qHandle = parsed.query ? parsed.query.handle : 0;
-        qIds = parsed.query ? parsed.query.records.map((r) => r.id) : undefined;
+        qRecords = parsed.query ? parsed.query.records : [];
+        qIds = parsed.query ? qRecords.map((r) => r.id) : undefined;
         sHandle = parsed.subject ? parsed.subject.handle : 0;
         if (parsed.subject) {
           shownIds = {
@@ -2567,7 +2620,8 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
           const regQ = reactor.call("losat_web2_register", c.program, 0, 1, 0, queryBytes);
           assert.ok(regQ.status > 0, `${c.id}: register query: ${regQ.error}`);
           qHandle = regQ.status;
-          qIds = JSON.parse(regQ.streams.get(2).toString()).records.map((r) => r.id);
+          qRecords = JSON.parse(regQ.streams.get(2).toString()).records;
+          qIds = qRecords.map((r) => r.id);
         }
         if (!c.db) {
           const regS = reactor.call("losat_web2_register", c.program, 1, 1, 0, subjectBytes);
@@ -2597,10 +2651,12 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         checkArchive(run, archive.bytes, label);
         const sentFiles = run.streams.has(8) ? storedZipEntries(run.streams.get(8)).sort((a, b) => a[0].localeCompare(b[0])) : [];
         assert.deepEqual(sentFiles.map(([n]) => n), cliPssmFiles.map(([n]) => n), `${label}: stream 8 PSSM files`);
-        // Each file's option, the comment of its entry: the option whose name the file has (`F` or `F.<round>`).
-        const optionOf = (name) => ["-out_ascii_pssm", "-out_pssm"].find((flag) => {
+        // Each file's option, the comment of its entry: the option whose name the file has (`F` or `F.<round>`), and
+        // the strategy file's (`-export_search_strategy F`) when no PSSM file has its name (a PSSM file of that name
+        // replaces it, line WQA D37).
+        const optionOf = (name) => ["-out_ascii_pssm", "-out_pssm", "-export_search_strategy"].find((flag) => {
           const at = c.extra.indexOf(flag);
-          return at >= 0 && (name === c.extra[at + 1] || name.startsWith(`${c.extra[at + 1]}.`));
+          return at >= 0 && (name === c.extra[at + 1] || (flag !== "-export_search_strategy" && name.startsWith(`${c.extra[at + 1]}.`)));
         })?.slice(1);
         assert.deepEqual(sentFiles.map(([, , option]) => option), sentFiles.map(([n]) => optionOf(n)), `${label}: stream 8 PSSM files' options`);
         for (let i = 0; i < sentFiles.length; i++) {
@@ -2609,7 +2665,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         for (const [name, before] of inputs) {
           assert.equal(sha256(fs.readFileSync(path.join(losatDir, name))), before, `${label}: the input ${name}`);
         }
-        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false);
+        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false, c.extra.includes("-phi_pattern") && phiReportedQueries(qRecords));
         if (releasePerThread) {
           if (runQHandle > 0) assert.equal(reactor.call("losat_web2_release", runQHandle).status, 0);
           if (runSHandle > 0) assert.equal(reactor.call("losat_web2_release", runSHandle).status, 0);
@@ -2692,7 +2748,10 @@ async function main() {
       if (inDirectory && !databases.has(search.cwd)) databases.set(search.cwd, await engine.open(search.cwd));
       const instance = inDirectory ? databases.get(search.cwd) : { reactor: own, waitForWorkers };
       const reactor = instance.reactor;
-      const query = inputPath(search, "-query"), subject = search.database ? undefined : inputPath(search, "-subject");
+      // A search of -in_msa or -in_pssm reads its query from that file in the run's directory, as the application runs
+      // it: no query is registered, and the run takes query handle 0 (the PSW1 section's runs; line WUX item WUX-WEB-PHI).
+      const query = search.argv.includes("-query") ? inputPath(search, "-query") : undefined;
+      const subject = search.database ? undefined : inputPath(search, "-subject");
       const expected = nativeOutputs(options.native, search, scratch);
       const started = reactor.call("losat_web2_start", argvOf(search.argv));
       const start = started.status === 0 ? JSON.parse(started.streams.get(2).toString()) : undefined;
@@ -2730,12 +2789,13 @@ async function main() {
         subjects.set(subjectKey, registered.status);
         subjectReactors.set(subjectKey, reactor);
       }
-      const q = together ? undefined : reactor.call("losat_web2_register", program, 0, dataLoaders ? 1 : 0, 0, fs.readFileSync(query));
+      const q = together || query === undefined ? undefined : reactor.call("losat_web2_register", program, 0, dataLoaders ? 1 : 0, 0, fs.readFileSync(query));
       if (q && q.status < 0) {
         refusedInput(q, "query");
         continue;
       }
-      let queryIds = q && JSON.parse(q.streams.get(2).toString()).records.map((record) => record.id);
+      let queryRecords = q ? JSON.parse(q.streams.get(2).toString()).records : [];
+      let queryIds = q && queryRecords.map((record) => record.id);
       const taxid = registerTaxidCounts(reactor, countsOn(reactor), search);
       const named = registerCounts(reactor, countsOn(reactor), search) ?? taxid;
       if (named) named.held === "registered" ? countsRegistered++ : countsKept++;
@@ -2753,9 +2813,9 @@ async function main() {
           }
         }
         const label = `${engine.name} n${threads} ${search.cases.join(",")}`;
-        let handles = [q?.status, search.database ? 0 : subjects.get(subjectKey)], shownIds;
+        let handles = [q?.status ?? 0, search.database ? 0 : subjects.get(subjectKey)], shownIds;
         if (together) {
-          const inputs = reactor.call("losat_web2_register_inputs", argv, fs.readFileSync(query), subject === undefined ? Buffer.alloc(0) : fs.readFileSync(subject));
+          const inputs = reactor.call("losat_web2_register_inputs", argv, query === undefined ? Buffer.alloc(0) : fs.readFileSync(query), subject === undefined ? Buffer.alloc(0) : fs.readFileSync(subject));
           if (inputs.status < 0) {
             // The CLI fails reading the inputs, before any output.
             assert.equal(search.expect, "failure", `${label}: register_inputs: ${inputs.error}`);
@@ -2767,7 +2827,8 @@ async function main() {
           }
           const response = JSON.parse(inputs.streams.get(2).toString());
           handles = [response.query.handle, response.subject === null ? 0 : response.subject.handle];
-          queryIds = response.query.records.map((record) => record.id);
+          queryRecords = response.query.records;
+          queryIds = queryRecords.map((record) => record.id);
           shownIds = { query: response.query.records.map((record) => record.shown_id), subject: (response.subject?.records ?? []).map((record) => record.shown_id) };
         }
         const run = reactor.call("losat_web2_run", argv, ...handles);
@@ -2849,7 +2910,7 @@ async function main() {
           }
         }
         if (messagesPlace === 8) assert.ok(run.streams.has(8), `${label}: the run's messages are in the file of -logfile, which the run did not give`);
-        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label), search.database, search.argv.includes("-html")) : null;
+        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label), search.database, search.argv.includes("-html"), search.argv.includes("-phi_pattern") && phiReportedQueries(queryRecords)) : null;
         if (together) row.inputs = "register_inputs";
         results.push(row);
         console.log(`ok ${label}`);

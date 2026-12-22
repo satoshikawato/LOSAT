@@ -25,7 +25,9 @@ use crate::seqid::defline_set::{
     TabularId,
 };
 use crate::seqid::model::PatentNumber;
-use crate::seqid::rank::{find_best, text_score_with, unmigrated, RankSource, SubjectRank};
+use crate::seqid::rank::{
+    find_best, text_score_with, unmigrated, PrintedRank, RankSource, Ranked, SubjectRank,
+};
 use crate::seqid::{label, BlastDefline, DeflineSet, ParsedSeqId};
 
 use super::blast_xml::HitTaxonomy;
@@ -590,10 +592,12 @@ fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
 /// again ([`ScopeWalk::display`], [`ScopeWalk::display_held`]); `None` where that lookup is the
 /// Seq-align id's own (the same handle, or no display id): the one producer of
 /// [`ParsedSubject::display_other_id`], [`ParsedSubject::display_keys`] and of a holder's
-/// ([`described_line`]).
+/// ([`described_line`]). Made with `rank`, the subject's rank as made before the printing
+/// (`SubjectRank::made`), which reads nothing: LOSAT's lookups before a report.
 fn display_other_id_of<'a>(
     set: &'a crate::seqid::DeflineSet,
     alignment_id: &ParsedSeqId,
+    rank: Ranked,
 ) -> Option<&'a ParsedSeqId> {
     let defline = match set.deflines.as_slice() {
         [] => return None,
@@ -603,7 +607,10 @@ fn display_other_id_of<'a>(
     let display = match defline.ids.as_slice() {
         [] => return None,
         [only] => only,
-        _ => defline.display_id()?,
+        _ => {
+            let Ok(display) = defline.display_id_with(rank);
+            display?
+        }
     };
     if display == alignment_id {
         return None;
@@ -629,8 +636,12 @@ fn display_other_id_of<'a>(
     Some(display)
 }
 
-fn display_keys_of(set: &crate::seqid::DeflineSet, alignment_id: &ParsedSeqId) -> Option<IdKeys> {
-    display_other_id_of(set, alignment_id).map(IdKeys::of)
+fn display_keys_of(
+    set: &crate::seqid::DeflineSet,
+    alignment_id: &ParsedSeqId,
+    rank: Ranked,
+) -> Option<IdKeys> {
+    display_other_id_of(set, alignment_id, rank).map(IdKeys::of)
 }
 
 /// The keys of a sequence with parsed Seq-ids that NCBI loads (`BlobKeys::of_deflines`): all exact
@@ -5574,7 +5585,7 @@ impl ParsedSubject {
     /// `R/hr/bin/hr1open.py` D.ab: two records with other GIs and one accession). `None` where
     /// that lookup is the Seq-align id's own.
     pub fn display_keys(&self) -> Option<IdKeys> {
-        display_keys_of(&self.set, &self.alignment_id)
+        display_keys_of(&self.set, &self.alignment_id, self.rank.made())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
@@ -5582,7 +5593,7 @@ impl ParsedSubject {
     /// as [`ParsedSubject::display_keys`] has it, without the keys (`None` where the second lookup
     /// is the Seq-align id's own).
     pub fn display_other_id(&self) -> Option<&ParsedSeqId> {
-        display_other_id_of(&self.set, &self.alignment_id)
+        display_other_id_of(&self.set, &self.alignment_id, self.rank.made())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451 (cited at
@@ -7196,7 +7207,15 @@ impl ParsedSubject {
     /// definition lines, or the strings of the positive list) hides those after the third in the
     /// "more sequence titles" box (`html_ids::more_titles`, cited there). The id link precedes
     /// the title of each line (`x_FillAlnDispParams`); where the registry throws, `Err` with the
-    /// Seq-id text too (`HtmlHeading::skips`). The outer error is the report's.
+    /// Seq-id text too (`HtmlHeading::skips`). The outer error is the report's, or the failed read
+    /// of the run's rank that a line's printing makes (`RankError::into_io_error`), which NCBI
+    /// catches for this alignment alone (`report::pairwise::write_database_subject_heading`).
+    ///
+    /// The ids are made with the subject's rank as made before the printing
+    /// (`SubjectRank::made`); the printing reads the run's rank where NCBI ranks a `gi`: the
+    /// Bioseq's ids first (`heading_rank`, read by the writer before the definition lines' read),
+    /// then each line's ids before anything else of the line, also of a line that the positive
+    /// list leaves out.
     pub fn heading(
         &self,
         protein: bool,
@@ -7206,6 +7225,7 @@ impl ParsedSubject {
         if self.scope_finds_none {
             return Ok(Err(self.skipped_id().to_vec()));
         }
+        let rank = self.rank.made();
         let mut out = Vec::new();
         let mut generated = None;
         let mut first = true;
@@ -7219,7 +7239,10 @@ impl ParsedSubject {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2195-2198
             // `x_FillAlnDispParams` takes the label of each line's best id first, before its
             // link and title: a line without a Seq-id throws there (its best id is null), with
-            // or without a limit of the lines (`heading_skipped_id`).
+            // or without a limit of the lines (`heading_skipped_id`). Its `FindBestChoice` ranks
+            // the line's ids there, before the positive list's test (`heading_shows`): a failed
+            // read throws to the same `catch`.
+            self.rank.printed(&defline.ids).read_io()?;
             if defline.ids.is_empty() {
                 return Ok(Err(self.skipped_id().to_vec()));
             }
@@ -7230,21 +7253,22 @@ impl ParsedSubject {
             let start = out.len();
             out.push(if first { b'>' } else { b' ' });
             match html {
-                None => alignment_line_id(defline, self.show_gis, self.record, &mut out),
+                None => alignment_line_id(defline, rank, self.show_gis, self.record, &mut out),
                 Some(html) => {
                     if max_lines > html_ids::MAX_SHOWN_LINES && shown == html_ids::SHOWN_LINES + 1 {
                         let hidden = max_lines - html_ids::SHOWN_LINES;
                         html_ids::more_titles(&id_label, hidden, &mut out);
                         hides = true;
                     }
-                    if let Some(display) = defline.display_id() {
+                    let Ok(display) = defline.display_id_with(rank);
+                    if let Some(display) = display {
                         match html.line_id(
                             &defline.ids,
                             display,
                             defline.gi(),
                             defline.taxid.unwrap_or(0),
                             !self.record,
-                            |out| alignment_line_id(defline, self.show_gis, self.record, out),
+                            |out| alignment_line_id(defline, rank, self.show_gis, self.record, out),
                             &mut out,
                         ) {
                             Ok(label) => id_label = label,
@@ -7290,6 +7314,17 @@ impl ParsedSubject {
     /// title is the record's own, as `heading_skipped_id` has it).
     fn heading_generates(&self, title: &[u8]) -> bool {
         title.is_empty() || self.record
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2296-2303
+    /// The read of the run's rank that the outfmt 0 heading's printing makes first:
+    /// `x_PrintDefLine` ranks the Bioseq's ids (`bioseq_defline`'s; a `-subject` record's own)
+    /// before it reads the definition lines (`ExtractBlastDefline`, whose reads post for the bytes
+    /// of their titles that NCBI replaces), and a failed read throws to the `catch` of the
+    /// alignment (`report::pairwise::write_database_subject_heading`). Each line's read follows
+    /// (`heading`).
+    pub fn heading_rank(&self) -> PrintedRank {
+        self.rank.printed(&self.target().ids)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
@@ -7377,7 +7412,8 @@ impl ParsedSubject {
         }
         // `CAlignFormatUtil::GetLabel`: the tag of a `general` id, else `GetSeqIdString` with true.
         let mut label_of_id = Vec::new();
-        match defline.display_id() {
+        let Ok(display) = defline.display_id_with(self.rank.made());
+        match display {
             Some(id @ ParsedSeqId::General(_)) => {
                 label::content_general_db_is_content(id, &mut label_of_id);
             }
@@ -7546,7 +7582,9 @@ impl ParsedSubject {
             .take_while(|defline| !defline.ids.is_empty())
             .filter(|defline| self.heading_shows(defline))
             .map(|defline| TaxDefline {
-                label: label_of(defline.display_id()),
+                label: label_of(unmigrated::infallible(
+                    defline.display_id_with(crate::seqid::rank::Run),
+                )),
                 title: match defline.title.as_deref() {
                     Some(title) if !title.is_empty() => TaxTitle::Text(title.to_vec()),
                     _ => generated(),
@@ -13816,7 +13854,8 @@ fn described_line<'p>(
 ) -> Option<Option<u32>> {
     let (holder, line) = shown.written()?;
     let display = |set: &crate::seqid::DeflineSet| {
-        (line < set.deflines.len()).then(|| display_keys_of(set, &subject.alignment_id))
+        (line < set.deflines.len())
+            .then(|| display_keys_of(set, &subject.alignment_id, subject.rank.made()))
     };
     let display = match holder_record(holder) {
         Some(record) => display(&record.set),

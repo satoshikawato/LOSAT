@@ -115,13 +115,11 @@ impl BlastDefline {
         first_gi(&self.ids)
     }
 
-    /// The id of the definition line that NCBI's displays choose: the first `WorstRank`-best.
-    pub fn display_id(&self) -> Option<&ParsedSeqId> {
-        crate::seqid::rank::unmigrated::infallible(self.display_id_with(Run))
-    }
-
-    /// `display_id` with the rank of a `gi` of `rank` (`seqid::rank::RankSource`): `Err` where
-    /// the run's first read of an unreadable value fails, as NCBI's display throws there.
+    /// The id of the definition line that NCBI's displays choose, the first `WorstRank`-best, with
+    /// the rank of a `gi` of `rank` (`seqid::rank::RankSource`): `Err` where the run's first read
+    /// of an unreadable value fails, as NCBI's display throws there. A report makes it with the
+    /// subject's rank as made before the printing (`seqid::rank::SubjectRank::made`), whose read
+    /// the printing makes.
     pub fn display_id_with<R: RankSource>(
         &self,
         rank: R,
@@ -419,9 +417,17 @@ pub fn seq_id_list<'a>(ids: &'a [ParsedSeqId], title_word: &[u8]) -> Cow<'a, [Pa
 /// `-show_gis` and a GI, else the bare id (a local id as its label). `record`: `defline` is the
 /// one line of a sequence without definition lines (`ParsedSubject::of_record`), whose id NCBI
 /// leaves out where it holds `gnl|BL_ORD_ID` or `lcl|Subject_` (a database sequence's only
-/// where it holds `gnl|BL_ORD_ID` and not `lcl|Subject_`); `gi|N|` stays.
-pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, record: bool, out: &mut Vec<u8>) {
-    let Some(id) = defline.display_id() else {
+/// where it holds `gnl|BL_ORD_ID` and not `lcl|Subject_`); `gi|N|` stays. Made with `rank`, the
+/// subject's rank as made before the printing (`seqid::rank::SubjectRank::made`), whose read the
+/// heading's printing makes (`report::db_subject::ParsedSubject::heading`).
+pub fn alignment_line_id(
+    defline: &BlastDefline,
+    rank: super::rank::Ranked,
+    show_gis: bool,
+    record: bool,
+    out: &mut Vec<u8>,
+) {
+    let Ok(Some(id)) = defline.display_id_with(rank) else {
         return;
     };
     let gi = defline.gi();

@@ -88,7 +88,8 @@ const DATABASES: [(&str, SeqType); 4] = [
 
 /// The fields of blastdbcmd `-outfmt "%o %i %a %g %T %e %t"` for one definition line.
 fn blastdbcmd_fields(oid: u32, defline: &BlastDefline) -> Vec<String> {
-    let best = defline.display_id().expect("an id");
+    let Ok(best) = defline.display_id_with(super::rank::Ranked::Default);
+    let best = best.expect("an id");
     let gi = first_gi(&defline.ids);
     vec![
         oid.to_string(),
@@ -553,7 +554,9 @@ fn block(set: &DeflineSet, protein: bool, show_gis: bool) -> String {
         if title.is_empty() && protein {
             title = b"unnamed protein product".to_vec();
         }
-        let id = with(|out| alignment_line_id(defline, show_gis, false, out));
+        let id = with(|out| {
+            alignment_line_id(defline, super::rank::Ranked::Default, show_gis, false, out)
+        });
         let prefix = if i == 0 { ">" } else { " " };
         lines.push(format!("{prefix}{id} {}", wrap60(&text(&title))));
     }
@@ -584,8 +587,15 @@ fn outfmt0_id_parts_are_ncbis() {
                     let defline = &set.deflines[shown.index];
                     let gi = if shown.found { defline.gi() } else { 0 };
                     let mut start = Vec::new();
-                    let wrote_gi =
-                        description_id(defline.display_id().unwrap(), gi, show_gis, &mut start);
+                    let wrote_gi = description_id(
+                        defline
+                            .display_id_with(super::rank::Ranked::Default)
+                            .unwrap()
+                            .unwrap(),
+                        gi,
+                        show_gis,
+                        &mut start,
+                    );
                     if wrote_gi {
                         start.extend_from_slice(b"  ");
                     }

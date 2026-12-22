@@ -1168,10 +1168,7 @@ fn write_subject_alignments_part<W: Write>(
                 .map(|_| subject_skipped_id(parsed, None, s_idx))
         }
     };
-    let retry = html.map(|html| {
-        let retry = move || -> io::Result<Option<Vec<u8>>> { Ok(attempt(html)?.err()) };
-        (retry, html)
-    });
+    let length = hits[0].subject_length;
     write_hsps_or_skips(
         writer,
         probe,
@@ -1179,7 +1176,10 @@ fn write_subject_alignments_part<W: Write>(
         hsp_indices,
         part,
         skipped,
-        retry,
+        |writer, place| {
+            SubjectHeading::Record(record)
+                .write_heading(writer, protein, length, html, parsed, s_idx, place)
+        },
         place,
         write_hsp,
     )
@@ -1650,8 +1650,8 @@ fn write_heading_lines<W: Write>(
 /// or NCBI's line in place of each where the heading was not made (`skipped`, the Seq-id text of
 /// the line; showalign.cpp:1976-1981, cited at `write_subject_alignments_part`). NCBI sets
 /// `previousId` only after a heading, so each alignment of a skipped subject makes its heading
-/// again: with `-html` the next one's attempt is `retry` with the heading's `-html` data (its id
-/// links, whose reads of the registries `place` writes before the line, `place_heading_posts`).
+/// again (`retry`: the heading's writer, with its posts at `place`), which writes it where it
+/// succeeds (a read of the run's rank that failed at the one before, `ParsedSubject::heading`).
 #[allow(clippy::too_many_arguments)]
 fn write_hsps_or_skips<W: Write>(
     writer: &mut W,
@@ -1660,7 +1660,10 @@ fn write_hsps_or_skips<W: Write>(
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
     mut skipped: Option<Vec<u8>>,
-    mut retry: Option<(impl FnMut() -> io::Result<Option<Vec<u8>>>, HtmlHeading<'_>)>,
+    mut retry: impl FnMut(
+        &mut W,
+        super::query_warnings::ReportHook<'_, '_, W>,
+    ) -> io::Result<Option<Vec<u8>>>,
     place: super::query_warnings::ReportHook<'_, '_, W>,
     mut write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -1674,11 +1677,7 @@ fn write_hsps_or_skips<W: Write>(
             probe.begin(hsp_index);
         }
         if at > 0 && skipped.is_some() {
-            if let Some((retry, html)) = retry.as_mut() {
-                let retried = retry();
-                place_heading_posts(*html, true, writer, &mut *place)?;
-                skipped = retried?;
-            }
+            skipped = retry(writer, &mut *place)?;
         }
         match &skipped {
             None => write_hsp(writer, hit, hsp_index)?,
@@ -1774,7 +1773,7 @@ fn write_database_subject_alignments_part<W: Write>(
         }
         skipped?
     };
-    let retry = html.map(|html| (move || title.skipped_id(protein, Some(html)), html));
+    let length = hits[0].subject_length;
     write_hsps_or_skips(
         writer,
         probe,
@@ -1782,7 +1781,9 @@ fn write_database_subject_alignments_part<W: Write>(
         hsp_indices,
         part,
         skipped,
-        retry,
+        |writer, place| {
+            write_database_subject_heading(writer, title, protein, (s_idx, length), html, place)
+        },
         place,
         write_hsp,
     )
@@ -1876,11 +1877,17 @@ fn write_subject_with_skips<W: Write>(
             heading_skipped = skipped?;
             seen_shown_in_part = true;
         } else if heading_skipped.is_some() {
-            if let Some(html) = html {
-                let retried = heading.skipped_id(protein, Some(html), parsed, s_idx);
-                place_heading_posts(html, true, writer, &mut *place)?;
-                heading_skipped = retried?;
-            }
+            // NCBI makes the heading again for each alignment until it makes it
+            // (`write_hsps_or_skips`).
+            heading_skipped = heading.write_heading(
+                writer,
+                protein,
+                hit.subject_length,
+                html,
+                parsed,
+                s_idx,
+                &mut *place,
+            )?;
         }
         if let Some(probe) = probe.as_mut() {
             writer.flush()?;
@@ -2118,8 +2125,11 @@ pub fn stored_source(
 
 /// The heading `heading` of database sequence `s_idx`'s alignments
 /// (`write_database_subject_alignments_part`): its definition-line lines (`DatabaseHeading::write_lines`), then `Length=` when the length (`length`) is
-/// known, and one blank line; or nothing, and the Seq-id text of NCBI's line in place of each
-/// alignment, where NCBI cannot make the heading's title.
+/// known, and one blank line; or nothing, and the Seq-id text of NCBI's line in place of the
+/// alignment, where NCBI cannot make the heading: its title, or the read of the run's rank that
+/// its printing makes (`ParsedSubject::heading_rank`, `ParsedSubject::heading`), which posts
+/// there. NCBI makes the heading again for each alignment of a subject whose heading it did not
+/// make (`write_hsps_or_skips`), and a read that failed once does not fail again.
 fn write_database_subject_heading<W: Write>(
     writer: &mut W,
     heading: DatabaseHeading<'_>,
@@ -2129,19 +2139,54 @@ fn write_database_subject_heading<W: Write>(
     place: super::query_warnings::ReportHook<'_, '_, W>,
 ) -> io::Result<Option<Vec<u8>>> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2296-2303
-    // The heading of a loaded subject (`x_PrintDefLine`) reads its definition line once, before
-    // its bytes and the reads of its links, posting for the bytes of its title that NCBI replaces
-    // (the formatter reads at `common::database::check_reported_title`).
+    // The heading of a loaded subject (`x_PrintDefLine`) ranks the Bioseq's ids first, then reads
+    // its definition line once, before its bytes and the reads of its links, posting for the
+    // bytes of its title that NCBI replaces (the formatter reads at
+    // `common::database::check_reported_title`).
+    let subject = match heading {
+        DatabaseHeading::Parsed(subject, _) => Some(subject),
+        DatabaseHeading::Title(..) | DatabaseHeading::Skipped(_) => None,
+    };
+    if let Some(subject) = subject {
+        if let Err(error) = subject.heading_rank().read() {
+            return heading_rank_failed(writer, subject, error, place);
+        }
+    }
     if place.takes_titles() && !matches!(heading, DatabaseHeading::Skipped(_)) {
         place.at(super::query_warnings::ReportPlace::Titles(s_idx, 1), writer)?;
     }
-    if let Some(id) = heading.write_lines(writer, protein, html, place)? {
-        return Ok(Some(id));
+    let written = heading.write_lines(writer, protein, html, &mut *place);
+    let failed = written
+        .as_ref()
+        .err()
+        .and_then(|error| crate::seqid::rank::RankError::of_io_error(error).copied());
+    match (subject, failed) {
+        (Some(subject), Some(error)) => return heading_rank_failed(writer, subject, error, place),
+        _ => {
+            if let Some(id) = written? {
+                return Ok(Some(id));
+            }
+        }
     }
     if let Some(length) = length {
         writeln!(writer, "Length={length}")?;
     }
     writeln!(writer).map(|()| None)
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+/// The heading of `subject` whose printing's read of the run's rank failed (`error`, the run's
+/// first read of an unreadable value): NCBI posts inside the read, and its `catch` writes the line
+/// in place of this alignment alone, with the Seq-align id (`ParsedSubject::skipped_id`).
+fn heading_rank_failed<W: Write>(
+    writer: &mut W,
+    subject: &crate::report::db_subject::ParsedSubject,
+    error: crate::seqid::rank::RankError,
+    place: super::query_warnings::ReportHook<'_, '_, W>,
+) -> io::Result<Option<Vec<u8>>> {
+    place.at(super::query_warnings::ReportPlace::Rank(error), writer)?;
+    Ok(Some(subject.skipped_id().to_vec()))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161

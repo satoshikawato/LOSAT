@@ -510,7 +510,8 @@ fn database_footer_has_the_posted_date() {
     );
 }
 
-fn heading_of(title: &[u8]) -> String {
+/// One HSP of database subject 0 (length 142) for the heading tests.
+fn subject_hit() -> PairwiseHit {
     let mut hit = PairwiseHit::from(Hit {
         identity: 100.0,
         length: 10,
@@ -537,6 +538,11 @@ fn heading_of(title: &[u8]) -> String {
         num_positives: 10,
     });
     hit.subject_length = Some(142);
+    hit
+}
+
+fn heading_of(title: &[u8]) -> String {
+    let hit = subject_hit();
     let mut written = Vec::new();
     write_database_subject_alignments_part(
         &mut written,
@@ -558,6 +564,112 @@ fn heading_of(title: &[u8]) -> String {
     )
     .unwrap();
     String::from_utf8(written).unwrap()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981, 2196, 2296-2303
+/// The outfmt 0 heading of a blast_formatter subject (`SubjectRank::Run`) whose printing makes the
+/// run's first read of an unreadable rank: the read posts, NCBI's `catch` writes its line in place
+/// of that one alignment, and the next alignment makes the heading again and writes it with its
+/// own. A `gi` among the Bioseq's ids reads before the definition lines' read (no title read on
+/// the failed one); a `gi` of a later line alone reads after it (line DBID seqrank-junk, hand-over
+/// 14 Left 2a, by source).
+#[test]
+fn a_headings_failed_rank_read_skips_one_alignment_and_the_next_writes_the_heading() {
+    use super::super::query_warnings::{ReportHooks, ReportPlace};
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let gb = crate::seqid::parse::seq_id_from_text(
+        b"gb|A00001.1|",
+        crate::seqid::accguide::parse_flags::ANY_RAW,
+        &mut |_| {},
+    )
+    .expect("a Seq-id");
+    let line = |ids: Vec<ParsedSeqId>, title: &[u8]| BlastDefline {
+        ids,
+        title: Some(title.to_vec()),
+        ..BlastDefline::default()
+    };
+    let (first, second) = (subject_hit(), subject_hit());
+    let write = |subject: &ParsedSubject, hits: &[&PairwiseHit], places: &mut Vec<ReportPlace>| {
+        let mut at = |place: ReportPlace, _: &mut Vec<u8>| -> std::io::Result<()> {
+            places.push(place);
+            Ok(())
+        };
+        let mut written = Vec::new();
+        write_database_subject_alignments_part(
+            &mut written,
+            None,
+            DatabaseHeading::Parsed(subject, false),
+            true,
+            &[],
+            None,
+            0,
+            hits,
+            &[0, 1][..hits.len()],
+            0..hits.len(),
+            None,
+            &mut ReportHooks::new(&mut at, true),
+            |writer: &mut Vec<u8>, _, _| writer.write_all(b"<hsp>\n"),
+        )
+        .unwrap();
+        String::from_utf8(written).unwrap()
+    };
+    for (lines, asked, failed_places) in [
+        (
+            vec![line(vec![ParsedSeqId::Gi(777), gb.clone()], b"subject one")],
+            ParsedSeqId::Gi(777),
+            vec![ReportPlace::Rank(RankError(param))],
+        ),
+        (
+            vec![
+                line(vec![gb.clone()], b"subject one"),
+                line(vec![ParsedSeqId::Gi(778)], b"another line"),
+            ],
+            gb.clone(),
+            vec![
+                ReportPlace::Titles(0, 1),
+                ReportPlace::Rank(RankError(param)),
+            ],
+        ),
+    ] {
+        let set = DeflineSet {
+            deflines: lines,
+            utf8: false,
+        };
+        let subject = ParsedSubject::of_seq_align_id(set, Some(&asked)).unwrap();
+        let heading = {
+            let _run = enter(RunRank::new(GiRank::Default));
+            write(&subject, &[&first], &mut Vec::new())
+        };
+        assert!(
+            heading.starts_with('>') && heading.ends_with("<hsp>\n"),
+            "{heading}"
+        );
+        let _run = enter(RunRank::new(prefer));
+        let mut places = Vec::new();
+        let written = write(&subject, &[&first, &second], &mut places);
+        let skipped = String::from_utf8(subject.skipped_id().to_vec()).unwrap();
+        assert_eq!(
+            written,
+            format!(
+                "Sequence with id {skipped} no longer exists in database...alignment skipped\n{heading}"
+            )
+        );
+        let mut expected = failed_places;
+        expected.push(ReportPlace::Titles(0, 1));
+        assert_eq!(places, expected);
+    }
 }
 
 // NCBI BLAST+ 2.17.0 `blastp -db titles -query hba.faa -num_threads 1` (case

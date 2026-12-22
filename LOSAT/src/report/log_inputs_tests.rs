@@ -2831,6 +2831,98 @@ fn a_search_that_ends_at_the_xinclude_error_refuses_its_opening_alone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Line WQA D35 item E1 (DESIGN step 3): a search that ends at the XInclude error opens no database
+// that its search opens inside it (BLASTN's `-filtering_db`, deltablast's `-rpsdb`), so `-logfile`
+// may name their files; the domain database that `-show_domain_hits` opens before the formatter
+// keeps its opening refused, without its RPS files and the reads of its subjects. Its opening
+// looks up the OIDs of a positive taxid list (`.ptf`, `.pto`) and the taxids of each OID (`.pot`)
+// for a negative list alone.
+#[test]
+fn a_search_that_ends_at_the_xinclude_error_refuses_no_database_of_its_search() {
+    let dir = fresh_dir("d35e1-xinclude-search-dbs");
+    for base in ["v", "f"] {
+        write_volume_files(&dir, base, &["nin", "nhr", "nsq"]);
+    }
+    write_volume_files(&dir, "p", &["pin", "phr", "psq"]);
+    let rps = [
+        "pin", "phr", "psq", "rps", "loo", "aux", "freq", "wcounts", "obsr",
+    ];
+    write_volume_files(&dir, "r", &rps);
+    let path = |name: &str| dir.join(name);
+    let filtering = path("f");
+    let filtering = filtering.to_str().unwrap();
+    let rpsdb = path("r");
+    let rpsdb = rpsdb.to_str().unwrap();
+    for (extra, ends) in [
+        (&["-outfmt", "13"][..], true),
+        (&["-outfmt", "14", "-out", "-"], true),
+        (&["-outfmt", "13", "-out", "x"], false),
+        (&["-outfmt", "6"], false),
+    ] {
+        let what = format!("{extra:?}");
+        let mut words = db_words(&path("v"), &["-query", "q.fa", "-filtering_db", filtering]);
+        words.extend(extra.iter().map(OsString::from));
+        let mut subject: Vec<OsString> = ["-query", "q.fa", "-subject", "s.fa", "-filtering_db"]
+            .iter()
+            .map(OsString::from)
+            .collect();
+        subject.push(filtering.into());
+        subject.extend(extra.iter().map(OsString::from));
+        assert!(refused("blastn", &words, &path("v.nin")), "{what}");
+        for name in ["f.nin", "f.nhr", "f.nsq"] {
+            assert_eq!(
+                refused("blastn", &words, &path(name)),
+                !ends,
+                "{what} {name}"
+            );
+            assert_eq!(
+                refused("blastn", &subject, &path(name)),
+                !ends,
+                "{what} -subject {name}"
+            );
+        }
+
+        let mut words = db_words(&path("p"), &["-query", "q.fa", "-rpsdb", rpsdb]);
+        words.extend(extra.iter().map(OsString::from));
+        assert!(refused("deltablast", &words, &path("p.pin")), "{what}");
+        for ext in rps {
+            let name = path(&format!("r.{ext}"));
+            assert_eq!(refused("deltablast", &words, &name), !ends, "{what} {ext}");
+        }
+        words.push("-show_domain_hits".into());
+        assert!(
+            refused("deltablast", &words, &path("r.pin")),
+            "{what} shown"
+        );
+        for ext in &rps[1..] {
+            let name = path(&format!("r.{ext}"));
+            assert_eq!(
+                refused("deltablast", &words, &name),
+                !ends,
+                "{what} shown {ext}"
+            );
+        }
+
+        let g = idlist_fixtures().join("g");
+        for (list, negative) in [("-taxids", false), ("-negative_taxids", true)] {
+            let mut words = db_words(&g, &["-query", "q.fa", list, "9606"]);
+            words.extend(extra.iter().map(OsString::from));
+            let what = format!("{what} {list}");
+            for ext in ["ptf", "pto"] {
+                let name = idlist_fixtures().join(format!("g.{ext}"));
+                assert!(refused("blastp", &words, &name), "{what} {ext}");
+            }
+            let name = idlist_fixtures().join("g.pot");
+            assert_eq!(
+                refused("blastp", &words, &name),
+                !ends || negative,
+                "{what}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Line WQA D35 (WQA DECISIONS 187, R-D35r1a L1): a search widens its own taxonomy filter with
 // `taxonomy4blast.sqlite3` where NCBI's database arguments make the filter: under `-db`
 // (`CBlastDatabaseArgs::ExtractAlgorithmOptions`), which an imported strategy reads only when the

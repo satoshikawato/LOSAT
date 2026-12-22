@@ -323,3 +323,108 @@ fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
         }
     }
 }
+
+// Line WQA D35 item E1 (DESIGN step 3): NCBI's opening of a database excludes the OIDs of a
+// negative taxid list by the taxids of each OID (`.not`) and looks a positive list's taxids' OIDs
+// up alone (`.ntf`, `.nto`), so a search that ends at the XInclude error reads `.not` for a
+// negative list and for an imported strategy, which may hold one, and not for a positive list.
+#[test]
+fn a_search_that_ends_at_the_xinclude_error_reads_the_oids_taxids_of_a_negative_list_alone() {
+    use crate::seqdb::SeqType;
+    for program in ["blastn", "blastp", "deltablast"] {
+        for (list, negative) in [
+            ("taxids", false),
+            ("taxidlist", false),
+            ("negative_taxids", true),
+            ("negative_taxidlist", true),
+            ("import_search_strategy", true),
+        ] {
+            for (outfmt, out, ends) in [
+                ("13", None, true),
+                ("14", Some("-"), true),
+                ("13", Some("x"), false),
+                ("6", None, false),
+            ] {
+                let mut options = vec![(list, Some("x")), ("outfmt", Some(outfmt))];
+                options.extend(out.map(|out| ("out", Some(out))));
+                let db_use = use_of(program, &options);
+                let what = format!("{program} {options:?}");
+                for seqtype in [SeqType::Nucleotide, SeqType::Protein] {
+                    assert!(db_use.reads_extension("tf", seqtype), "{what}");
+                    assert!(db_use.reads_extension("to", seqtype), "{what}");
+                    assert_eq!(
+                        db_use.reads_extension("ot", seqtype),
+                        !ends || negative,
+                        "{what}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// Line WQA D35 item E1 (DESIGN step 3): the databases that the search opens inside it (BLASTN's
+// `-filtering_db` at the repeat search, deltablast's `-rpsdb` at its first round) are not opened
+// by a search that ends at the XInclude error; the domain database that `-show_domain_hits` opens
+// before the formatter is opened there without its RPS files and without the reads of its
+// subjects. The uses of the databases opened before the search are kept.
+#[test]
+fn a_search_that_ends_at_the_xinclude_error_opens_no_database_of_its_search() {
+    use crate::seqdb::SeqType;
+    use IndexRead::{No, UnlessUnheld};
+    let complete = ["si", "sd", "ni", "nd", "ti", "td"];
+    let run = |program: &str, options: &[(&str, Option<&str>)]| {
+        let mut db_use = DbUse::of_program(program);
+        for (name, value) in options {
+            db_use.note_option(name, value.map(OsStr::new));
+        }
+        db_use
+    };
+    for (options, ends) in [
+        (&[("outfmt", Some("13"))][..], true),
+        (&[("outfmt", Some("14")), ("out", Some("-"))], true),
+        (&[("outfmt", Some("13")), ("out", Some("x"))], false),
+        (&[("outfmt", Some("6"))], false),
+        (&[], false),
+    ] {
+        let what = format!("{options:?}");
+        let blastn = run("blastn", options);
+        let repeats = DbUse::REPEATS.opened_by(blastn);
+        assert_eq!(repeats.opens_database(), !ends, "{what}");
+        let delta = run("deltablast", options);
+        let domain = DbUse::CDD_DELTA_SEARCH.opened_by(delta);
+        assert_eq!(domain.opens_database(), !ends, "{what}");
+        if !ends {
+            assert_eq!(repeats, DbUse::REPEATS, "{what}");
+            assert_eq!(domain, DbUse::CDD_DELTA_SEARCH, "{what}");
+        }
+
+        let mut shown = options.to_vec();
+        shown.push(("show_domain_hits", None));
+        let domain = DbUse::CDD_DELTA_SEARCH.opened_by(run("deltablast", &shown));
+        assert!(domain.opens_database(), "{what}");
+        assert!(domain.reads_extension("in", SeqType::Protein), "{what}");
+        for ext in ["hr", "sq"] {
+            assert_eq!(
+                domain.reads_extension(ext, SeqType::Protein),
+                !ends,
+                "{what}"
+            );
+        }
+        for ext in ["rps", "loo", "aux", "freq"] {
+            assert_eq!(domain.reads_rps_file(ext), !ends, "{what} {ext}");
+        }
+        assert_eq!(domain.reads_cdd_delta(), !ends, "{what}");
+        let held = if ends { No } else { UnlessUnheld };
+        assert_eq!(
+            reads(&id_reads(domain, false, &complete), held),
+            complete,
+            "{what}"
+        );
+
+        for kept in [DbUse::SEQUENCES, DbUse::TOOL, blastn, delta] {
+            assert_eq!(kept.opened_by(blastn), kept, "{what}");
+            assert_eq!(kept.opened_by(delta), kept, "{what}");
+        }
+    }
+}

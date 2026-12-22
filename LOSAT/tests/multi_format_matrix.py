@@ -19,7 +19,7 @@ calls of its base variant only (`plain`). A line `family:NAME` of the axes file 
 Axes (a variant of a cell is its key `<cell>@<place>@<form>`):
   src    `web`: every call that LOSAT Web makes for the variant's argv with each own format of `web_owns` (0 to 18,
          17 for blastn only, and 6 and 7 with the field lists of `WEB_FIELD_LISTS`), as `web/adapter/examples/
-         web_calls` (PR #2072's `search_groups`, the one producer) answers for the lines of `argvs.tsv`; a plain
+         web_calls` (the adapter's `search_groups`, the one producer) answers for the lines of `argvs.tsv`; a plain
          cell takes the own formats of its rows (`--plain-owns cell`, the default) or every one (`all`);
          `lib`: the library's calls (`api::run`, every format failing the call), the ordered pairs of
          `lib_formats` (both orders) at the base variant of an axes cell (`@base@fix`), of `CORE_FORMATS` at its
@@ -56,7 +56,7 @@ Usage (each from LOSAT/, the example built in release):
       [--axes FILE] [--plain-owns cell|all] [--programs ...] [--only S] [--limit N]
   web_calls < DIR/argvs.tsv > DIR/calls.jsonl
   python3 -I tests/multi_format_diff.py --matrix DIR --library-example E --calls DIR/calls.jsonl --table T.gz
-      --fail F --summary S --jobs J [--head-has-2072]
+      --fail F --summary S --jobs J
 """
 
 from __future__ import annotations
@@ -773,7 +773,7 @@ class Counts:
     skipped: collections.Counter = field(default_factory=collections.Counter)
 
 
-def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | None, head_has_2072: bool
+def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | None
                 ) -> tuple[list[list[str]], Counts]:
     """The rows of a variant: each call of LOSAT Web (src web) and each library list (src lib) against each format
     alone (the alone runs shared). `kept_cell`: the cell whose `KEPT_ERROR_TEXT` entries apply (a base variant)."""
@@ -797,8 +797,6 @@ def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | Non
                 counts.skipped[f"{case.program} call ({diff.NOT_RUN_WEB['silent']})"] += 1
                 continue
             for position, row in enumerate(diff.web_rows(case, text, call, results, multi)):
-                if head_has_2072 and row[10].startswith(diff.AFTER_2072):
-                    row[10] = row[10].removeprefix(f"{diff.AFTER_2072}; ")
                 error = multi.refused[position] if multi.refused[position] is not None else (
                     multi.error if multi.rc else None)
                 rows.append(finished(row, "web", results[call[position][0]], multi.streams[position], error))
@@ -822,14 +820,13 @@ def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | Non
 
 
 def summary(failing: list[list[str]], counted: collections.Counter, variants: list[Variant], counts: Counts,
-            skipped: dict[str, int], seconds: float, head_has_2072: bool) -> str:
+            skipped: dict[str, int], seconds: float) -> str:
     """Counts per class, per src, program, place and form (`counted`: every row by (class, src, program, place,
     form)), the rows outside `GOOD_CLASSES` (`failing`), the axis values not applied, and the sizes of the run."""
     owns = sum(len(variant.owns) for variant in variants)
     lists = sum(len(lib_lists(variant.program, variant.lib)) for variant in variants)
     lines = [f"matrix: variants (argvs) {len(variants)}, web argv lines {owns}, library lists {lists}, runs "
-             f"(processes) {counts.runs}, rows {sum(counted.values())}, seconds {seconds:.0f}"
-             + (", head has #2072 (no after-2072 notes)" if head_has_2072 else "")]
+             f"(processes) {counts.runs}, rows {sum(counted.values())}, seconds {seconds:.0f}"]
     for title, at in (("class", None), ("src", 1), ("program", 2), ("place", 3), ("form", 4), ("src and program", 5)):
         per: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
         for key, count in counted.items():
@@ -838,8 +835,6 @@ def summary(failing: list[list[str]], counted: collections.Counter, variants: li
         lines.append(f"per {title}:")
         for name in sorted(per):
             lines.append(f"  {name}: " + ", ".join(f"{cls} {per[name][cls]}" for cls in diff.CLASSES if per[name][cls]))
-    after = sum(1 for row in failing if row[10].startswith(diff.AFTER_2072))
-    lines.append(f"after-2072 rows (G1, outside {'/'.join(GOOD_CLASSES)}): {after}")
     lines.append(f"rows outside {'/'.join(GOOD_CLASSES)}: {len(failing)} (the fail table)")
     lines.append(f"not applied (axis: reason): {sum(count for name, count in skipped.items() if name[0] != '(')}")
     lines += [f"  {count}\t{name}" for name, count in sorted(skipped.items())]
@@ -850,7 +845,7 @@ def summary(failing: list[list[str]], counted: collections.Counter, variants: li
 
 
 def run(example: Path, data: Path, calls_file: Path, table: Path | None, fail: Path | None, summary_file: Path | None,
-        jobs: int, env: dict[str, str], work: Path, head_has_2072: bool, only: str = "", limit: int = 0) -> int:
+        jobs: int, env: dict[str, str], work: Path, only: str = "", limit: int = 0) -> int:
     """Runs the variants of `data` (`prepare`) with LOSAT Web's calls of `calls_file`; writes the table (gzip),
     the rows outside `GOOD_CLASSES` (`fail`) and the summary. Exit status 1 when a row is outside them."""
     start = time.time()
@@ -875,8 +870,8 @@ def run(example: Path, data: Path, calls_file: Path, table: Path | None, fail: P
         # the load near 12).
         with concurrent.futures.ProcessPoolExecutor(max_workers=max(1, jobs)) as pool:
             futures = {pool.submit(run_variant, example, case, work / f"v{number}",
-                                   variant.cell if (variant.place, variant.form) == ("base", "fix") else None,
-                                   head_has_2072): variant for number, (variant, case) in enumerate(cases)}
+                                   variant.cell if (variant.place, variant.form) == ("base", "fix") else None):
+                       variant for number, (variant, case) in enumerate(cases)}
             for future in concurrent.futures.as_completed(futures):
                 variant = futures[future]
                 rows, done = future.result()
@@ -893,7 +888,7 @@ def run(example: Path, data: Path, calls_file: Path, table: Path | None, fail: P
             table_out.close()
     if fail:
         fail.write_text("\t".join(COLUMNS) + "\n" + "".join("\t".join(row) + "\n" for row in sorted(failing)))
-    text = summary(failing, counted, variants, counts, skipped, time.time() - start, head_has_2072)
+    text = summary(failing, counted, variants, counts, skipped, time.time() - start)
     if summary_file:
         summary_file.write_text(text)
     print(text, end="")

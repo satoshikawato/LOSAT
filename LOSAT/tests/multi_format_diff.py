@@ -39,24 +39,20 @@ it failed). The exit status is 1 when a row is BYTES-DIFFER, ERROR-TEXT or MULTI
 list of `KEPT_ERROR_TEXT` ran without its ERROR-TEXT-KEPT row (the kept case is gone: drop it from the list);
 else 0.
 
-LOSAT Web's calls (`--calls FILE`). LOSAT Web (PR #2072's adapter) runs a search as one `run_local` call per group
-of `web/adapter/src/run.rs` `search_groups` (formats 0, 6, 7, the archive 11 and the argv's own format), the own
-format failing the call (`FailsCall`) and every other failing alone (`FailsAlone`). `--dump-web-argvs FILE` writes,
-for each cell and each format the cell's rows have (its own format), the line `<stem> | <own><TAB><program><TAB>
-<word>...` (the cell's argv with `-num_threads 1 -outfmt <own>`), which `web/adapter/examples/web_calls` (on PR
-#2072's branch) reads and answers with the calls as JSON lines, the one producer of the calls; `--calls FILE` reads
-them and runs each call of more than the own format alone with the example's `-outfmt` (FailsCall) and
-`-outfmt_alone` (FailsAlone) words (`-outfmt_own <own>` where the call has no FailsCall format), each format against
-its run alone. Each list is the call, `*` marking its FailsCall format (`[6*,7,11,0]`, or `[0]/own=5`). Classes as
-above, with a format refused in the call (`<out>.<n>.refused`): passing alone, OVER-REFUSAL; failing alone,
-BOTH-REFUSE, or ERROR-TEXT where the refusal is not its alone error; a failing call is COLLATERAL for a format that
-passes alone only where a FailsCall format of the call fails alone. Lead rulings of 2026-12-17 (line RG-XT, X7-2h
-completion test): G1, a row of the archive 11 failing alone under `-parse_deflines`, `-query_loc` or `-subject_loc`
-(`AFTER_2072_OPTIONS`) in a class of `WEB_STOP_CLASSES` (`STOP_CLASSES` and OVER-REFUSAL, the stop classes of
-`--calls`) has the note `after-2072` (PR #2072's archive_records_refusal
-and RecordFiles.unasked_archive are not on this branch) and is counted apart, outside the exit status; G2, what the example does not make as the adapter does is not run,
-counted by reason (`NOT_RUN_WEB`). The table's multi_rc is the call's status, `r` added where the format was refused
-in it.
+LOSAT Web's calls (`--calls FILE`). LOSAT Web's adapter runs a search as one `run_local` call per group of
+`web/adapter/src/run.rs` `search_groups` (formats 0, 6, 7, the archive 11 and the argv's own format), the own format
+failing the call (`FailsCall`) and every other failing alone (`FailsAlone`). `--dump-web-argvs FILE` writes, for each
+cell and each format the cell's rows have (its own format), the line `<stem> | <own><TAB><program><TAB><word>...`
+(the cell's argv with `-num_threads 1 -outfmt <own>`), which `web/adapter/examples/web_calls` reads and answers with
+the calls as JSON lines, the one producer of the calls; `--calls FILE` reads them and runs each call of more than the
+own format alone with the example's `-outfmt` (FailsCall) and `-outfmt_alone` (FailsAlone) words (`-outfmt_own
+<own>` where the call has no FailsCall format), each format against its run alone. Each list is the call, `*`
+marking its FailsCall format (`[6*,7,11,0]`, or `[0]/own=5`). Classes as above, with a format refused in the call
+(`<out>.<n>.refused`): passing alone, OVER-REFUSAL; failing alone, BOTH-REFUSE, or ERROR-TEXT where the refusal is
+not its alone error; a failing call is COLLATERAL for a format that passes alone only where a FailsCall format of
+the call fails alone. Lead ruling G2 of 2026-12-17 (line RG-XT, X7-2h completion test): what the example does not
+make as the adapter does is not run, counted by reason (`NOT_RUN_WEB`). The table's multi_rc is the call's status,
+`r` added where the format was refused in it.
 
 Usage: python3 LOSAT/tests/multi_format_diff.py --library-example PATH [--table FILE] [--summary FILE]
            [--jobs N] [--programs blastp,blastn,...] [--only SUBSTRING] [--limit N] [--calls FILE]
@@ -420,13 +416,6 @@ def run_case(example: Path, case: Case, work: Path) -> tuple[list[list[str]], co
 Call = tuple[tuple[str, bool], ...]
 # The key of a cell's own format in the argv lines and the calls: `<stem> | <own>`.
 WEB_KEY = " | "
-# Lead ruling G1 (2026-12-17): the archive 11 failing alone differs here until PR #2072 is in, where the records are
-# read for it as for the archive (`RecordFiles::unasked_archive`: their deflines and, where a range cuts them, their
-# whole letters; `archive_records_refusal`), which this branch's reader does only for an argv of outfmt 11: under the
-# options that make that reading differ, `-parse_deflines` and a range of the records (probe DRV3 2026-12-17: a
-# `-query_loc 2-120` call [6*,7,11,0] writes the range's 119 letters in its archive, the archive alone the whole 148).
-AFTER_2072 = "after-2072"
-AFTER_2072_OPTIONS = ("-parse_deflines", "-query_loc", "-subject_loc")
 # Why a cell, an own format or a call of LOSAT Web is not run (`--calls`), as the summary counts them; G2 = lead ruling
 # G2 (2026-12-17): what the example does not make as LOSAT Web's adapter does.
 NOT_RUN_WEB = {
@@ -563,21 +552,13 @@ def classify_web(position: int, call: Call, alone: dict[str, Result], multi: Web
     return "ERROR-TEXT" if outfmt == first and not same_error(one.stderr, multi.error) else "BOTH-REFUSE"
 
 
-def after_2072(case: Case, outfmt: str, fails: bool, cls: str) -> bool:
-    """Lead ruling G1: a row of the archive 11 failing alone under an option of `AFTER_2072_OPTIONS` in a class of
-    `WEB_STOP_CLASSES`."""
-    return (cls in WEB_STOP_CLASSES and outfmt.split()[0] == "11" and not fails
-            and any(option in case.argv for option in AFTER_2072_OPTIONS))
-
-
 def web_rows(case: Case, text: str, call: Call, alone: dict[str, Result], multi: WebResult) -> list[list[str]]:
     rows = []
-    for position, (outfmt, fails) in enumerate(call):
+    for position, (outfmt, _) in enumerate(call):
         one, refused = alone[outfmt], multi.refused[position]
         cls = classify_web(position, call, alone, multi)
         error = refused if refused is not None else multi.error if multi.rc else None
-        note = (f"{AFTER_2072}; " if after_2072(case, outfmt, fails, cls) else "") + (
-            "timeout; " if multi.timeout or one.timeout else "") + (first_line(error) if error is not None else "")
+        note = ("timeout; " if multi.timeout or one.timeout else "") + (first_line(error) if error is not None else "")
         same = "-" if one.rc == 0 or error is None else "y" if same_error(one.stderr, error) else "n"
         rows.append([case.stem, text, outfmt, cls, case.program, str(one.rc),
                      f"{multi.rc}{'r' if refused is not None else ''}", str(len(one.streams[0])),
@@ -628,13 +609,6 @@ def summary(rows: list[list[str]], skipped: collections.Counter, cells: int, web
     lines += ["  " + "\t".join(row[:5]) for row in stop[:STOP_SHOWN]]
     if len(stop) > STOP_SHOWN:
         lines.append(f"  ... {len(stop) - STOP_SHOWN} more in the table")
-    after = [row for row in rows if row[index["note"]].startswith(AFTER_2072)]
-    if after:
-        counts = collections.Counter(row[index["class"]] for row in after)
-        lines.append(f"{AFTER_2072} rows (G1: the archive 11 failing alone under {'/'.join(AFTER_2072_OPTIONS)}; not "
-                     f"stop rows, run "
-                     f"again once PR #2072 is in dev and dev in this branch): {len(after)} ("
-                     + ", ".join(f"{name} {count}" for name, count in sorted(counts.items())) + ")")
     over = {row[index["stem"]] for row in rows if row[index["class"]] == "OVER-REFUSAL"}
     lines.append(f"cells with an OVER-REFUSAL: {len(over)}")
     first = collections.Counter(row[index["class"]] for row in first_refused_rows(rows))
@@ -669,10 +643,9 @@ def kept_gone(rows: list[list[str]]) -> list[tuple[str, str]]:
 
 
 def stop_rows(rows: list[list[str]], web: bool = False) -> list[list[str]]:
-    """The rows of `STOP_CLASSES` (`WEB_STOP_CLASSES` for LOSAT Web's calls, `web`) but those of lead ruling G1 (note
-    `after-2072`)."""
+    """The rows of `STOP_CLASSES` (`WEB_STOP_CLASSES` for LOSAT Web's calls, `web`)."""
     classes = WEB_STOP_CLASSES if web else STOP_CLASSES
-    return [row for row in rows if row[3] in classes and not row[10].startswith(AFTER_2072)]
+    return [row for row in rows if row[3] in classes]
 
 
 def exit_status(rows: list[list[str]], web: bool = False) -> int:
@@ -711,8 +684,6 @@ def main() -> int:
     parser.add_argument("--plain-owns", choices=("cell", "all"), default="cell",
                         help="--matrix-prepare: the own formats of a plain cell's Web calls")
     parser.add_argument("--fail", type=Path, help="--matrix: the rows outside EQUAL and BOTH-REFUSE (TSV)")
-    parser.add_argument("--head-has-2072", action="store_true",
-                        help="--matrix: the head has PR #2072 (no after-2072 notes, lead ruling G1)")
     args = parser.parse_args()
     if args.library_example is None and args.dump_web_argvs is None:
         parser.error("--library-example is required (but with --dump-web-argvs)")
@@ -740,7 +711,7 @@ def main() -> int:
             if args.calls is None:
                 parser.error("--matrix needs --calls (web_calls' answer to DIR/argvs.tsv)")
             return matrix.run(example, args.matrix.resolve(), args.calls, args.table, args.fail, args.summary,
-                              args.jobs, env, work, args.head_has_2072, args.only, args.limit)
+                              args.jobs, env, work, args.only, args.limit)
         manifest, skipped = manifest_cases(env, programs, families_of(args.families))
         cases = [*manifest, *scope_cases(env, work, programs)]
         cases = [case for case in cases if args.only in case.stem]

@@ -124,7 +124,7 @@ class ErrorTextTests(unittest.TestCase):
 
 
 class WebCallTests(unittest.TestCase):
-    """LOSAT Web's calls (`--calls`): web_calls' JSON lines, each call once, its classes and lead rulings G1 and G2."""
+    """LOSAT Web's calls (`--calls`): web_calls' JSON lines, each call once, its classes and lead ruling G2."""
 
     CASE = diff.Case("db.x7.bp.c", "blastp", ["-subject", "s.fa", "-query", "q.fa", "-parse_deflines"], {}, [],
                      owns=["6", "0"])
@@ -193,8 +193,9 @@ class WebCallTests(unittest.TestCase):
                          "OVER-REFUSAL")
         rows = diff.web_rows(self.CASE, "[6*,7,11,0]", self.CALL, alone, self.web(1, [b""] * 4))
         self.assertEqual({row[3] for row in rows}, {"OVER-REFUSAL"})
-        # An over-refusal stops LOSAT Web's calls (the completion test), not the lists of one call error.
-        self.assertEqual(len(diff.stop_rows(rows, web=True)), 3)
+        # An over-refusal stops LOSAT Web's calls (the completion test), not the lists of one call error; the archive
+        # under -parse_deflines too (one mode, no G1 exemption).
+        self.assertEqual(len(diff.stop_rows(rows, web=True)), 4)
         self.assertEqual(diff.exit_status(rows), 0)
 
     def test_refusals_of_a_call(self):
@@ -212,25 +213,18 @@ class WebCallTests(unittest.TestCase):
                          "ERROR-TEXT")
         self.assertEqual(self.classes(alone, self.web(0, [b"a", b"b", b"c", b"d"]))[3], "MULTI-ONLY-WRITE")
 
-    def test_g1_the_archive_failing_alone_under_parse_deflines_is_counted_apart(self):
+    def test_one_mode_the_archive_failing_alone_under_parse_deflines_is_a_stop_row(self):
+        # dev has PR #2072's adapter and the example its archive path (RecordFiles::unasked_archive,
+        # archive_records_refusal): the archive 11 is judged as every format, with no note and no count apart
+        # (the pre-#2072 mode of lead ruling G1 is gone, X7-2h-GATE-1MODE).
         alone = {"6": result(0, b"a"), "7": result(0, b"b"), "11": result(1, b"", stderr=b"range\n"), "0": result(0, b"d")}
         rows = diff.web_rows(self.CASE, "[6*,7,11,0]", self.CALL, alone, self.web(0, [b"a", b"b", b"c", b"d"]))
         self.assertEqual(rows[2][3], "MULTI-ONLY-WRITE")
-        self.assertTrue(rows[2][10].startswith(diff.AFTER_2072))
-        self.assertEqual(diff.stop_rows(rows, web=True), [])
-        self.assertEqual(diff.exit_status(rows, web=True), 0)
-        self.assertIn(f"{diff.AFTER_2072} rows", diff.summary(rows, collections.Counter(), 1, web=True))
-        # Without -parse_deflines, or the archive as the own format, it is a stop row.
-        plain = diff.Case("db.x7.bp.d", "blastp", ["-subject", "s.fa", "-query", "q.fa"], {}, [], owns=["6"])
-        rows = diff.web_rows(plain, "[6*,7,11,0]", self.CALL, alone, self.web(0, [b"a", b"b", b"c", b"d"]))
+        self.assertEqual(rows[2][10], "")
+        self.assertEqual(diff.stop_rows(rows, web=True), [rows[2]])
         self.assertEqual(diff.exit_status(rows, web=True), 1)
-        self.assertFalse(diff.after_2072(self.CASE, "11", True, "MULTI-ONLY-WRITE"))
-        self.assertTrue(diff.after_2072(self.CASE, "11", False, "OVER-REFUSAL"))
-        self.assertFalse(diff.after_2072(self.CASE, "11", False, "EQUAL"))
-        self.assertFalse(diff.after_2072(self.CASE, "6", False, "BYTES-DIFFER"))
-        # A range of the query: the archive alone keeps the whole record (probe DRV3 2026-12-17).
-        ranged = diff.Case("db.x7.bp.tail.ql", "blastp", ["-db", "d", "-query", "q", "-query_loc", "2-120"], {}, [])
-        self.assertTrue(diff.after_2072(ranged, "11", False, "BYTES-DIFFER"))
+        self.assertNotIn("after-2072", diff.summary(rows, collections.Counter(), 1, web=True))
+        self.assertFalse(hasattr(diff, "after_2072"))
 
     def test_a_refused_format_is_marked_in_the_table(self):
         alone = {"6": result(0, b"a"), "7": result(0, b"b"), "11": result(0, b"c"), "0": result(1, b"", stderr=b"e\n")}

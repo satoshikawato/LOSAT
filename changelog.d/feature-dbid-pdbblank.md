@@ -3,20 +3,25 @@
   `pdb|1ABC|A`) as NCBI BLAST+ 2.17.0 writes it: NCBI BLAST+ gets no sequence by that ID, so the
   reports show `Unknown`, skip the alignment as no longer in the database and give length 0, and
   `-outfmt 13` to `16` and a table's `slen` without other subject fields give the length of the
-  sequence that the lookup gives. Before, LOSAT refused such a sequence outside `-outfmt 18`.
-  LOSAT still refuses it where NCBI stops: the default `saccver` of `-outfmt 6`, `7` and `10`
-  (after NCBI's rows before the stop). It also still refuses it where NCBI shows it and a hit of a
-  matching ID as one hit (that hit next to it in `-outfmt 0`, `5` and `13` to `16` and in tables
-  of `qcovs` or `qcovus`, or `-sorthits 1` to `4` in `-outfmt 0` to `4`, which can sort it next to
-  that hit), with `-show_gis` in `-outfmt 0` to `4`, in a minus-strand frame of `tblastn` and
-  `tblastx` with an alignment field, and in `losat blast_formatter`, as NCBI's `blast_formatter`
-  then asks NCBI's servers for the ID.
-- The search programs also write, as NCBI BLAST+ 2.17.0 writes it, a `-db` sequence whose
-  Seq-align ID's lookup first gives another sequence that does not hold that ID (`lcl|300` after
-  `bbs|300`, `lcl|CCC00003` after `gb|CCC00003.1|`, `gnl|BL_ORD_ID|4` of another sequence): NCBI
-  BLAST+ gets no sequence for it either and writes it as above, and LOSAT refuses it where NCBI
-  stops, as above. Before, LOSAT refused such a sequence in every format.
-- In `-outfmt 17` (SAM), such a sequence and a pdb ID without a chain get no hard clip for the
-  subject's letters after the alignment, and `SQ` writes `N` for its letters, as NCBI BLAST+ does;
-  `SR` (the subject as the reference) is refused, where NCBI BLAST+ stops with a null pointer
-  exception.
+  sequence that the lookup gives. Before, LOSAT refused such a sequence outside `-outfmt 18`. LOSAT
+  still refuses it where NCBI stops: the default `saccver` of `-outfmt 6`, `7` and `10` (after
+  NCBI's rows before the stop). It also still refuses it where NCBI shows it and another hit of the
+  same query whose ID matches as one hit (that hit next to it in `-outfmt 0`, `5` and `13` to `16`
+  and in tables of `qcovs` or `qcovus`, or anywhere among the query's hits with `-sorthits 1` to `4`
+  in `-outfmt 0` to `4`, which can sort it next to that hit), with `-show_gis` in `-outfmt 0` to
+  `4`, in a minus-strand frame of `tblastn` and `tblastx` with an alignment field, and in `losat
+  blast_formatter`, as NCBI's `blast_formatter` then asks NCBI's servers for the ID.
+- The search programs also write, as NCBI BLAST+ 2.17.0 writes it, a `-db` sequence whose Seq-align
+  ID's lookup first gives another sequence that does not hold that ID (`lcl|300` after `bbs|300`,
+  `lcl|CCC00003` after `gb|CCC00003.1|`, `gnl|BL_ORD_ID|4` of another sequence): NCBI BLAST+ gets no
+  sequence for it either and writes it as above, and LOSAT refuses it where NCBI stops, as above.
+  With `-sorthits` LOSAT also writes it where no other hit of the query has a matching ID (`lcl|300`
+  never matches `bbs|300`). Before, LOSAT refused such a sequence in every format; `losat
+  blast_formatter` still refuses it.
+- In `-outfmt 17` (SAM), such a sequence, a pdb ID without a chain and a sequence whose alignment
+  `pdb` ID is looked up under another chain where no ID on the sequence matches (by which NCBI
+  BLAST+ gets no sequence either) get no hard clip for the subject's letters after the alignment,
+  and `SQ` writes `N` for their letters, as NCBI BLAST+ does; before, LOSAT wrote the letters of the
+  last case. `SR` (the subject as the reference) is refused after the records of the queries before
+  it, where NCBI BLAST+ stops with a null pointer exception; before, LOSAT wrote the last case's
+  document.

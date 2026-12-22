@@ -3779,7 +3779,13 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
 - `s_u.fa` with PSIBLAST `-parse_deflines -max_target_seqs 1 -outfmt '6 qseqid sseqid slen pident'` (query `q.fa`): the
   cut to `-max_target_seqs` counts the following `emb||LOCUSZ` record, whose Seq-align id matches `gb||LOCUSZ`'s, as the
   same subject, so the rows of both records are NCBI's (`db.x7.s7.v.ps.u.mts1`). Line DBID item s7v-mts, probes `ps_u`
-  and `L_ps_u` in `blastdb-ids-20261021/R/ad114/s7v/mts/p/`.
+  and `L_ps_u` in `blastdb-ids-20261021/R/ad114/s7v/mts/p/`. The same cut runs in psiblast's `-num_iterations 2 -outfmt 5`,
+  whose XML cuts each round's hits before its PSSM is made (`db.x7.s7.v.ps.u.it2f5`), and in DELTABLAST's rounds after the
+  first, which search the subjects together (`-rpsdb delta/deltatest -num_iterations 2`, `db.x7.s7.v.dl.u.it2`: round 2
+  writes `gb||LOCUSZ`, then `emb||LOCUSZ` twice). With `PRE_FETCH_SEQS_LIMIT=0` or `=2` (the batch's 3 Seq-aligns are above
+  2; at 3 the prefetch is on and NCBI writes `db.x7.s7.v.ps.u.mts1`'s bytes) NCBI writes `emb||LOCUSZ`'s HSPs under
+  `gb||LOCUSZ`, which LOSAT refuses by name (`db.x7.s7.v.ps.u.pf0.reject`, `db.x7.s7.v.ps.u.pf2.reject`). Review 1 of
+  s7v-mts, probes in `blastdb-ids-20261021/R/ad114/s7v/rv1/work/p/` and `blastdb-ids-20261021/R/ad115/s7v/f1b/p/`.
 
 ## `kb12ic/`: a `pir` accession alone of up to 4 letters then 2 to 12 digits and a line that holds that name alone (line RG-KB item 12i-c)
 

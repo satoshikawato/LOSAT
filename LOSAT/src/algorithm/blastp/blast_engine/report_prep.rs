@@ -5720,39 +5720,27 @@ pub(super) fn format_report_rows(
 /// Seq-align id matches the one before it counts as the same subject (`pruned_kept`, the one count
 /// of that cut), as the reports show the two in one hit (`db_subject::rank_joins_in_hit`). Line
 /// DBID item s7v-mts: `emb||X` after `gb||X`, where NCBI keeps one more record (row
-/// `db.x7.s7.v.ps.u.mts1`). A database's lists: `ListedTitles::joined_cut`.
+/// `db.x7.s7.v.ps.u.mts1`). A database's lists: `ListedTitles::joined_cut`; the frame of both:
+/// `database::lists_kept`.
 fn records_joined_cut(
     hit_lists: &[Option<BlastpHitList>],
     records: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     max_target_seqs: usize,
 ) -> Vec<usize> {
-    hit_lists
-        .iter()
-        .map(|hit_list| {
-            let Some(hit_list) = hit_list else {
-                return max_target_seqs;
-            };
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            if count <= max_target_seqs {
-                return max_target_seqs;
-            }
-            let kept = crate::algorithm::common::database::pruned_kept(
-                max_target_seqs,
-                hit_list.hsplist_array[..count]
-                    .iter()
-                    .map(|hsp_list| Ok::<_, std::convert::Infallible>(hsp_list.oid as usize)),
-                |&earlier, &later| {
-                    Ok(crate::report::db_subject::rank_joins_in_hit(
-                        records, earlier, later,
-                    ))
-                },
-            );
-            match kept {
-                Ok(kept) => kept,
-                Err(never) => match never {},
-            }
-        })
-        .collect()
+    let Ok(kept) = database::lists_kept(hit_lists, max_target_seqs, |_, hsp_lists| {
+        crate::algorithm::common::database::pruned_kept(
+            max_target_seqs,
+            hsp_lists
+                .iter()
+                .map(|hsp_list| Ok::<_, std::convert::Infallible>(hsp_list.oid as usize)),
+            |&earlier, &later| {
+                Ok(crate::report::db_subject::rank_joins_in_hit(
+                    records, earlier, later,
+                ))
+            },
+        )
+    });
+    kept
 }
 
 /// What the reports read of the Seq-aligns of the final hit lists, made from them before any

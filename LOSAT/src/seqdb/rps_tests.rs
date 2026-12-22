@@ -148,11 +148,12 @@ fn a_k_that_does_not_read_is_the_value_of_its_failed_read() {
 }
 
 /// The bytes after the pairs are not read: an `.aux` with a byte that is not UTF-8 there opens.
-/// The K values of the profiles must be positive, and their search's K (1.2 times each) finite;
-/// one that is 0 (a K that does not read, as of a length `2x`) is refused here, where NCBI
-/// writes E-values of 0 (a later item).
+/// The K values of the profiles must be positive; one that is 0 (a K that does not read, as of a
+/// length `2x`) is refused here, where NCBI writes E-values of 0 (a later item). A K whose
+/// search's K (1.2 times it) is infinite opens, as NCBI searches it (rows `db.rps.auxpre.kbig.6`,
+/// `db.rps.auxpre.kover.0`: the profile's hits are dropped).
 #[test]
-fn a_volume_opens_with_any_bytes_after_its_pairs_and_refuses_ks_out_of_range() {
+fn a_volume_opens_with_any_bytes_after_its_pairs_and_refuses_ks_not_positive() {
     let dir = scratch("aux-k");
     let open = |pairs: &[u8]| {
         let mut aux = aux_of_pairs("");
@@ -169,6 +170,8 @@ fn a_volume_opens_with_any_bytes_after_its_pairs_and_refuses_ks_out_of_range() {
         Ok(vec![0.041, 0.039])
     );
     assert_eq!(open(b"3\n4.1e-02\n2\n1.4e308\n"), Ok(vec![0.041, 1.4e308]));
+    assert_eq!(open(b"3\n4.1e-02\n2\n1.6e308\n"), Ok(vec![0.041, 1.6e308]));
+    assert_eq!(open(b"3\n4.1e-02\n2\n1e400\n"), Ok(vec![0.041, f64::MAX]));
     let refused = |pairs: &[u8], what: &str| match open(pairs) {
         Err(RpsOpenError::Refused(text)) => assert!(text.contains(what), "{text}"),
         other => panic!("{:?}: {other:?}", String::from_utf8_lossy(pairs)),
@@ -181,9 +184,6 @@ fn a_volume_opens_with_any_bytes_after_its_pairs_and_refuses_ks_out_of_range() {
     );
     refused(b"3\n4.1e-02\n2\nK\n", not_positive);
     refused(b"3\n4.1e-02\n2\n-1e400\n", not_positive);
-    let infinite = "has a K value of which the search's K (1.2 times it) is not finite";
-    refused(b"3\n4.1e-02\n2\n1e400\n", infinite);
-    refused(b"3\n4.1e-02\n2\n1.6e308\n", infinite);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-191

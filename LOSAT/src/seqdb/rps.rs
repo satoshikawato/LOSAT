@@ -927,19 +927,6 @@ impl RpsVolumeFiles {
         {
             return Err(refused(".aux file has a K value that is not positive").into());
         }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1192-1193
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1234-1235
-        // The search's K of a profile is 1.2 times the file's (`RPS_K_MULT`): infinite for a K
-        // above `f64::MAX / 1.2`, as `f64::MAX`, the K of a number beyond the range of `f64`.
-        if aux.karlin_k[..num_profiles]
-            .iter()
-            .any(|k| !(crate::algorithm::rps_search::RPS_K_MULT * k).is_finite())
-        {
-            return Err(refused(
-                ".aux file has a K value of which the search's K (1.2 times it) is not finite",
-            )
-            .into());
-        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:154-160
         let header = loo
             .i32s(0, LOO_HEADER_BYTES / 4)

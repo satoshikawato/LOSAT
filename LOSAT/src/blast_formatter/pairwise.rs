@@ -4553,8 +4553,9 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// the runs' subjects with parsed Seq-ids, whose hits join as the report's; the HSPs are the
 /// writer's (with the `seq_` scores that `-sorthits 3` compares, `build_query_hits`; those whose
 /// translated query row has neither strand listed in `strandless`, as
-/// `PairwiseConfig::strandless_query_rows`), its query rows of the other molecule `other_rows` marked (review R-L2Q-3a M-1: a protein query row's
-/// self-hit section at width 1 hid NCBI's abort), so a merge that fails on such a row gets the
+/// `PairwiseConfig::strandless_query_rows`), its query rows of the other molecule `other_rows`
+/// marked (review R-L2Q-3a M-1: a protein query row's self-hit section at width 1 hid NCBI's
+/// abort), so a merge that fails on such a row gets the
 /// writer's refusal (`query_anchored::merge_stop`).
 /// `found` tells whether the Bioseq that NCBI's scope finds for each subject is a protein
 /// (`section_found_proteins`), which the section's merge reads as the report does

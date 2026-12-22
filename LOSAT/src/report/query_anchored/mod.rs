@@ -437,7 +437,9 @@ impl Hsps {
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2006-2041
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-450
     /// The query's first Std-seg holds the HSP's first letter on the query's strand: its frame is
-    /// that of the HSP in the query's record (`HspStrands::query_frame`, which the program gives).
+    /// that of the HSP in the query's record (`HspStrands::query_frame`, which the program gives),
+    /// except for a query row of neither strand, which is shown in a plus frame and grouped under
+    /// a minus one (`HspStrands::strandless_query`).
     /// A BLASTX Dense-seg without widths (`HspStrands::no_widths`, an HSP of length 0) is in the
     /// first group (the `else` above).
     fn groups(&self) -> [Vec<usize>; K_NUM_FRAME] {

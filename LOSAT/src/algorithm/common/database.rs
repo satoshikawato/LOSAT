@@ -3062,10 +3062,13 @@ impl PrefetchFormat {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:713-723
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:737-739
     /// Whether the format's reports load no subject: the Seq-annots (8, 9 and 12) and the archive
     /// (11), which `s_IsPrefetchFormat` leaves out and whose writers read no Bioseq of a subject
     /// (`report_rows`), so that blast_formatter builds no definition line class when it formats
-    /// an object in them (its build point after the object).
+    /// an object in them (its build point after the object). At `PRE_FETCH_SEQS_LIMIT=2147483647`
+    /// NCBI's prefetch returns before `s_IsPrefetchFormat` and loads the subjects for 8, 9 and 12
+    /// too, which builds the class; LOSAT's blast_formatter refuses that run (`Refusal::Prefetch`).
     pub(crate) fn reports_load_no_subject(self) -> bool {
         use crate::blastinput::app::output_format::{
             ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN,

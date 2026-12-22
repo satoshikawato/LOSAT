@@ -3944,6 +3944,29 @@ prefetch_0_15_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_lo
 prefetch_0_16_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 16
 prefetch_0_18_unheld_local_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_local_def_line.asn -outfmt 18
 prefetch_on_0_unheld_held_def_line	-archive in/unheld_held_def_line.asn -outfmt 0
+# Rows from prefetch_0_0_self_hit_bdl_def_line on (2026-12-22): whether a report whose hit is the query's own Bioseq (a self-hit) or a -subject Bioseq that carries binary definition lines (a user object ASN1_BlastDefLine, as CSeqDB::GetBioseq makes it) leaves the class of definition lines in NCBI's registry, read back as above, and which hits a pairwise report reads (-num_descriptions, -num_alignments, the sort). NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run twice identical under unshare -cn with BLAST_USAGE_REPORT=false. New inputs: in/self_hit_bdl_def_line.asn (in/self_hit_def_line.asn whose query Bioseq carries that user object, its definition line of the Bioseq's own title and id), in/bl2_bdl_def_line.asn (in/bl2_q2s3.asn whose -subject Bioseqs carry it, each its own, and the closing archive) and in/unheld_held_sorted_def_line.asn (in/unheld_held_def_line.asn with the held hit given the best scores). CSeqDB::ExtractBlastDefline deserializes those lines for any handle (seqdbvol.cpp:1195-1263), so the description table, the alignment display, the tabular sall*, title and taxonomy fields, the XML and organism reports build the class from them (NCBI: 2 posts of 803.7), and not the prefetch, SAM, sseqid nor sstrand (0); the pairwise report reads the first -num_descriptions hits for its table and the first -num_alignments after the sort for its display (review R-D60r5 L1, L2).
+prefetch_0_0_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 0
+prefetch_on_0_self_hit_bdl_def_line	-archive in/self_hit_bdl_def_line.asn -outfmt 0
+prefetch_0_0a_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 0 -num_alignments 0
+prefetch_0_0d_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 0 -num_descriptions 0
+prefetch_0_3_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 3
+prefetch_0_6_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt '6 qseqid sseqid'
+prefetch_0_6st_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt '6 qseqid sstrand'
+prefetch_0_6x_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt '6 qseqid staxid'
+prefetch_on_6x_self_hit_bdl_def_line	-archive in/self_hit_bdl_def_line.asn -outfmt '6 qseqid staxid'
+prefetch_0_5_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 5
+prefetch_0_17_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 17
+prefetch_0_18_self_hit_bdl_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/self_hit_bdl_def_line.asn -outfmt 18
+bl2_0a_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 0 -num_alignments 0
+bl2_3_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 3
+bl2_6_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt '6 qseqid sseqid'
+bl2_6a_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt '6 qseqid sallseqid'
+bl2_17_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 17
+bl2_18_bdl_def_line	-archive in/bl2_bdl_def_line.asn -outfmt 18
+prefetch_0_0a1_unheld_held_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_held_def_line.asn -outfmt 0 -num_descriptions 1 -num_alignments 0
+prefetch_0_0d1_unheld_held_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_held_def_line.asn -outfmt 0 -num_descriptions 0 -num_alignments 1
+prefetch_0_0d1_sorthits_unheld_held_sorted_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_held_sorted_def_line.asn -outfmt 0 -num_descriptions 0 -num_alignments 1 -sorthits 1
+prefetch_0_0a1_sorthsps_unheld_held_sorted_def_line	PRE_FETCH_SEQS_LIMIT=0 -archive in/unheld_held_sorted_def_line.asn -outfmt 0 -num_descriptions 1 -num_alignments 0 -sorthsps 2
 # Rows from bsrc_18_subj_n_srcx on (2026-12-07): archives whose -subject Bioseq, or the query Bioseq that a subject id finds (with or without -db), carries a BioSource or an Org-ref of its own. NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false. New inputs, each the Bioseq that the subject id finds edited (Subject_1 of a -subject archive, else the first query): in/bsrc_subj_n_srcx.asn from in/bn.asn (title removed; a BioSource of genome mitochondrion with strain X1), in/bsrc_subj_p_mag.asn, in/bsrc_subj_p_srcx.asn and in/bsrc_subj_p_org.asn from in/bp_subject.asn (a BioSource with a metagenome-source; title removed and the BioSource of bsrc_subj_n_srcx; an Org-ref descriptor), in/bsrc_qas_n_src.asn and in/bsrc_qas_n_mag.asn from in/self_subj.asn (a BioSource of Homo sapiens; one with a metagenome-source), in/bsrc_qasdb_p_src.asn from in/self_lcl_db.asn (title removed; a BioSource of Homo sapiens). NCBI's organism report reads a taxid only from a Blast-def-line, so it never reads a Bioseq's own BioSource or Org-ref (LOSAT refused those rows); the pairwise, XML and tabular titles are GenerateDefline of the whole Bioseq, which reads its BioSource (LOSAT showed the title descriptor).
 bsrc_18_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 18
 bsrc_18h_subj_n_srcx	-archive in/bsrc_subj_n_srcx.asn -outfmt 18 -html

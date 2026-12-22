@@ -29,8 +29,8 @@ use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
     database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
     read_bioseq_map, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, QueryEntry,
-    QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
-    TitlesRead,
+    QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectRead, SubjectSource,
+    Subjects, TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1640,7 +1640,7 @@ pub(super) fn print_object(
         &planned[..write_end],
         table,
         counts.num_alignments,
-        (&subjects.sources, inputs.loaders),
+        (&subjects.sources, &scope, inputs.loaders),
     );
     // Stream one query at a time (matching NCBI's per-query `PrintOneResultSet` loop), reusing
     // per-query scratch buffers so peak heap stays bounded by a single query's hits.
@@ -1862,19 +1862,24 @@ pub(super) fn print_object(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1551
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1577-1588
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1529
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:396
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2302
 /// Notes the subject reads of the queries that the report writes (`written`): a query's
 /// description table, where it runs (`table_rows`, `sorted_table`: not under matrix-only scoring
 /// nor where its first Seq-align is `type global`), loads the subject of each line it shows
 /// (`described_sources`, `table`: the sort, whether the program is TBLASTX,
 /// `-num_descriptions`), its alignment display that of each of its first `num_alignments` hits
-/// (`-num_alignments`, after the sort: `first_sources`): either reads a subject's Bioseq from
-/// the database where the subject is a database sequence (`sources`,
-/// `LoaderRun::note_subjects_read`).
+/// (`-num_alignments`, after the sort: `first_sources`): either extracts the subject's
+/// definition lines (`sources` in the scope `scope`, `LoaderRun::note_subjects_read`).
 fn note_shown_subjects_read(
     written: &[PlannedQuery<'_>],
     table: (ReportSort, bool, usize),
     num_alignments: usize,
-    (sources, loaders): (&[SubjectSource], &super::tabular::LoaderRun),
+    (sources, scope, loaders): (
+        &[SubjectSource],
+        &ScopeBioseqs<'_, '_>,
+        &super::tabular::LoaderRun,
+    ),
 ) {
     let (sort, tblastx, _) = table;
     for pq in written.iter().filter(|pq| pq.hits > 0) {
@@ -1892,6 +1897,7 @@ fn note_shown_subjects_read(
                 .iter()
                 .chain(&described)
                 .map(|&at| &sources[at as usize]),
+            SubjectRead::Extracts(scope),
         );
     }
 }

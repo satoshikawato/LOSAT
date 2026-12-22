@@ -1505,15 +1505,15 @@ fn the_xml_builds_its_hit_classes_only_after_an_archive_with_hits() {
 
 /// What blast_formatter formatted, as [`Formatted::classes`] reads it: an object whose queries are
 /// of the kind `queries`, in the format `outfmt`, whose results hold a Seq-align or not
-/// (`has_alignments`), with hits from a database whose subjects the report read, the pairwise
-/// reports' default counts, and an archive of the format 11 written from the object's queries.
+/// (`has_alignments`), whose report read a subject in a way that builds its definition lines (a
+/// database sequence), the pairwise reports' default counts, and an archive of the format 11
+/// written from the object's queries.
 fn formatted(queries: QueryKind, outfmt: i32, has_alignments: bool) -> Formatted {
     Formatted {
         queries,
         outfmt,
         has_alignments,
         shown: ReportCounts::default().shown(),
-        database: true,
         report_read: true,
         results_pssm: false,
     }
@@ -1688,19 +1688,19 @@ fn only_the_queries_of_a_bioseq_set_build_the_walk_of_a_seq_entry() {
 // with hits and after 0, 6 and 11 without, not found after 12 with hits nor after 17 without).
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:431-445
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1121-1130
-// Here no hit comes from a database, so only the queries' loads count. The archive of -outfmt 11
-// written from the PSSM of the results (psiblast) calls no `GetBioseqSet` and loads no query
-// (NCBI 2.17.0 after a psiblast Seq-loc-list archive with a PSSM in its results, its query with
-// sequence data or without: `Blast-def-line` not found after -outfmt 11, `Seq-data` found; both
-// found without the PSSM). Before SAM's condition, -outfmt 17 without a Seq-align built them;
-// before the PSSM's, -outfmt 11 built them whatever the results held.
+// Here no subject read builds definition lines (no hit comes from a database), so only the queries'
+// loads count. The archive of -outfmt 11 written from the PSSM of the results (psiblast) calls no
+// `GetBioseqSet` and loads no query (NCBI 2.17.0 after a psiblast Seq-loc-list archive with a PSSM
+// in its results, its query with sequence data or without: `Blast-def-line` not found after -outfmt
+// 11, `Seq-data` found; both found without the PSSM). Before SAM's condition, -outfmt 17 without a
+// Seq-align built them; before the PSSM's, -outfmt 11 built them whatever the results held.
 #[test]
 fn the_queries_of_a_seq_loc_list_build_their_definition_lines_where_the_report_loads_them() {
     for outfmt in 0..=18 {
         for has_alignments in [false, true] {
             for results_pssm in [false, true] {
                 let built = Formatted {
-                    database: false,
+                    report_read: false,
                     results_pssm,
                     ..formatted(QueryKind::SeqLocList, outfmt, has_alignments)
                 }
@@ -1791,7 +1791,7 @@ fn the_archive_of_a_pssm_builds_its_queries_bioseq_set_unless_written_from_the_r
         for has_alignments in [false, true] {
             for results_pssm in [false, true] {
                 let built = Formatted {
-                    database: false,
+                    report_read: false,
                     results_pssm,
                     ..formatted(QueryKind::Pssm, outfmt, has_alignments)
                 }

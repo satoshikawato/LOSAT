@@ -185,11 +185,11 @@ struct Formatted {
     /// The counts of the description lines and the alignments that the pairwise reports (0 to 4)
     /// show of each query (`-num_descriptions`, `-num_alignments`).
     shown: Shown,
-    /// Whether the object's hits are subjects of a database.
-    database: bool,
-    /// Whether the report read a subject's Bioseq from the database: its prefetch, a table's row,
-    /// a pairwise report's description table or alignment display, or another report's hits
-    /// read a database sequence (`tabular::LoaderRun::subjects_read`).
+    /// Whether the report read a subject's Bioseq in a way that builds the classes of its
+    /// definition lines: its prefetch, a table's row, a pairwise report's description table or
+    /// alignment display, or another report's hits read a database sequence, or extracted the
+    /// binary definition lines of a query Bioseq or a `-subject` Bioseq that holds them
+    /// (`tabular::LoaderRun::subjects_read`).
     report_read: bool,
     /// Whether the archive of the format 11 is written from the PSSM of the results
     /// (`archive_out::results_pssm`), not from the object's queries.
@@ -286,17 +286,20 @@ impl Formatted {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-837
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:570-611
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1084-1091
-    /// Whether the formatting read a subject's Bioseq from the database, whose definition lines
-    /// it then built (only where the results hold a Seq-align): none in the Seq-annots and the
-    /// archive (`PrefetchFormat::reports_load_no_subject`); in the other reports, where the
-    /// report itself read one (`report_read`: their prefetch loaded one, a table's row read one,
-    /// a pairwise report's description table or alignment display showed one, another report
-    /// wrote one; without the prefetch, `6 qseqid evalue` reads none, nor a pairwise report that
-    /// shows no description line and no alignment), a subject that is a database sequence
-    /// (`tabular::SubjectSource::read_from_database`).
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:737-739
+    /// Whether the formatting read a subject's Bioseq in a way that built the classes of its
+    /// definition lines (only where the results hold a Seq-align): none in the Seq-annots and the
+    /// archive (`PrefetchFormat::reports_load_no_subject`; at `PRE_FETCH_SEQS_LIMIT=2147483647`
+    /// NCBI's prefetch loads the database sequences for 8, 9 and 12 too, and LOSAT refuses that
+    /// run, `Refusal::Prefetch`); in the other reports, where the report itself read one
+    /// (`report_read`: their prefetch loaded one, a table's row read one, a pairwise report's
+    /// description table or alignment display showed one, another report wrote one; without the
+    /// prefetch, `6 qseqid evalue` reads none, nor a pairwise report that shows no description
+    /// line and no alignment) that is a database sequence, or a query Bioseq or a `-subject`
+    /// Bioseq with binary definition lines where the read extracts them
+    /// (`tabular::SubjectSource::builds_deflines`), with a database or without (bl2seq).
     fn reads_subjects(&self) -> bool {
-        self.database
-            && self.has_alignments
+        self.has_alignments
             && !PrefetchFormat::of(self.outfmt, false).reports_load_no_subject()
             && self.report_read
     }
@@ -942,7 +945,6 @@ impl<'r, 'o> Run<'r, 'o> {
             outfmt: parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number),
             has_alignments,
             shown: self.shown,
-            database: self.database.is_some(),
             report_read: self.loaders.subjects_read(),
             results_pssm,
         }
@@ -1041,7 +1043,6 @@ impl<'r, 'o> Run<'r, 'o> {
             outfmt: parse_formatting_string(&self.options.outfmt).map_or(-1, |c| c.number),
             has_alignments,
             shown: self.shown,
-            database: database.is_some(),
             report_read: self.loaders.subjects_read(),
             results_pssm: false,
         }

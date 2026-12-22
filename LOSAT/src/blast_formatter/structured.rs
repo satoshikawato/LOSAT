@@ -29,7 +29,7 @@ use super::search_program::{formatter_program, program_type};
 use super::tabular::{
     object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, LetterCache,
     LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups, ScopeBioseqs,
-    ScopeInputs, SubjectSource, Subjects,
+    ScopeInputs, SubjectRead, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1082,9 +1082,10 @@ impl Document {
                     } else {
                         // The hit's report reads its subject's Bioseq.
                         let source = subjects.index_of(&inputs, &scope, sid)?;
-                        inputs
-                            .loaders
-                            .note_subjects_read([&subjects.sources[source]]);
+                        inputs.loaders.note_subjects_read(
+                            [&subjects.sources[source]],
+                            SubjectRead::Extracts(&scope),
+                        );
                         Some(source)
                     };
                     let subject = if let Some(source) =

@@ -1826,13 +1826,18 @@ fn earlier_unpacked_holds_the_earlier_objects_registered_ids() {
     assert_eq!(run.earlier_unpacked(u32::MAX).len(), 3);
 }
 
-/// A report notes a read of its database (`LoaderRun::note_subjects_read`), which builds the
-/// classes of definition lines, only for a subject that is a database sequence
-/// (`SubjectSource::read_from_database`): the loader finds no OID for an id that no Bioseq holds,
-/// and the scope gives a query Bioseq or a `-subject` Bioseq without the loader (NCBI 2.17.0
-/// builds no definition-line class from them); the note lasts until the next object.
+/// A report's read of a subject builds the classes of definition lines
+/// (`SubjectSource::builds_deflines`, noted by `LoaderRun::note_subjects_read`) for a database
+/// sequence at any read, and for a query Bioseq or a `-subject` Bioseq only where the read
+/// extracts the binary definition lines that the Bioseq holds (`SubjectRead::Extracts`,
+/// `Bioseq::binary_deflines`: the first user object of type `ASN1_BlastDefLine` whose first field
+/// holds octet strings, as `CSeqDB::ExtractBlastDefline` deserializes them); the loader finds no
+/// OID for an id that no Bioseq holds and builds none for it (NCBI 2.17.0, rows `*_bdl_def_line`
+/// of tests/blast_formatter/cases.tsv); the note lasts until the next object.
 #[test]
-fn a_read_of_the_database_is_noted_for_a_database_sequence_alone() {
+fn a_read_builds_the_definition_lines_of_a_database_sequence_or_of_a_bioseq_that_holds_them() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
     use crate::seqid::accguide::parse_flags;
     use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::parse::seq_id_from_text;
@@ -1854,17 +1859,78 @@ fn a_read_of_the_database_is_noted_for_a_database_sequence_alone() {
     };
     let unheld = SubjectSource::no_bioseq(&ParsedSeqId::Local(ObjectId::Str(b"fill9".to_vec())))
         .expect("a local id, for which NCBI asks no server");
-    let others = [unheld, SubjectSource::Query(0), SubjectSource::Bioseq(0)];
-    assert!(held.read_from_database());
-    assert!(!others.iter().any(SubjectSource::read_from_database));
+    let seq = |id: &str, descr: &str| {
+        format!(
+            "seq {{ id {{ local str \"{id}\" }}, descr {{ {descr} }}, inst {{ repr raw, mol aa, \
+             length 4, seq-data ncbieaa \"MKVL\" }} }}"
+        )
+    };
+    let user =
+        |kind: &str, first: &str| format!("user {{ type str \"{kind}\", data {{ {first} }} }}");
+    let octets = "{ label str \"ASN1_BlastDefLine\", num 1, data oss { '30'H } }";
+    let text = "{ label str \"ASN1_BlastDefLine\", data str \"x\" }";
+    let defline_user = user("ASN1_BlastDefLine", octets);
+    let seqs = [
+        seq("q0", "title \"plain\""),
+        seq("q1", &defline_user),
+        seq("s0", "title \"plain\""),
+        // NCBI walks on past a user object of the type whose first field holds no octets.
+        seq(
+            "s1",
+            &format!("{}, {defline_user}", user("ASN1_BlastDefLine", text)),
+        ),
+        seq("s2", &user("CFastaReader", octets)),
+        seq("s3", &user("ASN1_BlastDefLine", text)),
+    ];
+    let set_text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(set_text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let bioseq = |n: usize| {
+        Bioseq::of(
+            set.field(member::bioseq_set::SEQ_SET)
+                .item(n)
+                .unwrap()
+                .choice()
+                .1,
+        )
+    };
+    let queries = [
+        QueryEntry::new(bioseq(0), true),
+        QueryEntry::new(bioseq(1), true),
+    ];
+    let subjects: Vec<Bioseq<'_>> = (2..seqs.len()).map(bioseq).collect();
+    let scope = ScopeBioseqs::new(&queries, &subjects, &LoaderRun::default());
+    let (loads, extracts) = (SubjectRead::Loads, SubjectRead::Extracts(&scope));
+    let holding = [SubjectSource::Query(1), SubjectSource::Bioseq(1)];
+    let others = [
+        unheld,
+        SubjectSource::Query(0),
+        SubjectSource::Bioseq(0),
+        SubjectSource::Bioseq(2),
+        SubjectSource::Bioseq(3),
+    ];
+    assert!(held.builds_deflines(loads) && held.builds_deflines(extracts));
+    assert!(holding
+        .iter()
+        .all(|source| source.builds_deflines(extracts)));
+    assert!(!holding.iter().any(|source| source.builds_deflines(loads)));
+    for how in [loads, extracts] {
+        assert!(!others.iter().any(|source| source.builds_deflines(how)));
+    }
     let run = LoaderRun::default();
-    run.note_subjects_read(&others);
+    run.note_subjects_read(&others, extracts);
+    run.note_subjects_read(&holding, loads);
     assert!(!run.subjects_read());
-    run.note_subjects_read(others.iter().chain([&held]));
+    run.note_subjects_read(others.iter().chain([&holding[0]]), extracts);
     assert!(run.subjects_read());
     run.next_object();
     assert!(!run.subjects_read());
-    run.note_subjects_read([&held]);
+    run.note_subjects_read([&holding[1]], extracts);
+    assert!(run.subjects_read());
+    run.next_object();
+    run.note_subjects_read([&held], loads);
     assert!(run.subjects_read());
 }
 

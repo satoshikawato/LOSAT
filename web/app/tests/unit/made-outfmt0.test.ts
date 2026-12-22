@@ -1,16 +1,20 @@
 // The index of the outfmt 0 text that blast_formatter makes from a run's archive (domain/made-outfmt0.ts): its
 // subject headings and HSP sections, with the boundaries of the engine's `out0_subject` and `out0` ranges, and their
 // match to the run's records by order, checked by each section's coordinates. With LOSAT_WEB_REACTORS the index of
-// the engine's own outfmt 0 gives the ranges that its HSP records hold.
-import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+// the engine's own outfmt 0 gives the ranges that its HSP records hold, and the text that blast_formatter makes from an
+// engine run's archive gives the rows past its stored outfmt 0 their sections (frames) and their rounds' blocks (PSI-BLAST).
+import { readdirSync, readFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { instantiateSerial } from 'losat';
+import { instantiateSerial, RunDirectory } from 'losat';
+import { ARCHIVE_STREAM, parseToolDescription } from 'losat/domain';
 import type { HspRecord } from 'losat/ports';
 import { findReactors } from '../../build/reactors';
-import { hspTable, type HspSummary } from '../../src/domain/hsp-table';
+import { frame, hspTable, type HspSummary } from '../../src/domain/hsp-table';
 import { indexMadeOutfmt0, largestHitList, mapMadeOutfmt0, MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
 import { buildResultIndex } from '../../src/domain/result-index';
+import { alignmentsFormatterArgv } from '../../src/domain/tool-argv';
+import BLAST_FORMATTER_XMLHELP_DOC from '../../src/infra/fake/blast_formatter-xmlhelp.json';
 import { ROLE_QUERY, ROLE_SUBJECT } from '../../../packages/losat/src/infra/reactor/abi';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -259,4 +263,152 @@ describe.skipIf(reactors === undefined)("the index of the engine's own outfmt 0 
     }
     expect(linked).toBeGreaterThan(0);
   }, 120_000);
+});
+
+const BF_DESC = parseToolDescription(BLAST_FORMATTER_XMLHELP_DOC.xml);
+const latin1 = (bytes: Uint8Array, start: number, end: number) => Buffer.from(bytes.subarray(start, end)).toString('latin1');
+
+/** Where a search of `searchAndMake` finds its subjects: a FASTA file (`-subject s.fa`), or the files of a database (`-db NAME`). */
+type Target = { readonly subject: string } | { readonly db: string };
+
+/**
+ * A search of `words` on the serial engine (`-query q.fa` and `target`), and the outfmt 0 text that blast_formatter makes
+ * from its archive (stream 13) as the results screen asks for it (`alignmentsFormatterArgv` with `largestHitList`), read
+ * into its index and matched to the run's records (`mapMadeOutfmt0`). A database's files are in the run's directory for
+ * the search and for blast_formatter, which reads the subjects from them.
+ */
+async function searchAndMake(words: readonly string[], query: Uint8Array, target: Target) {
+  const blobs = new Map<Blob, Uint8Array>();
+  const fileOf = (name: string, bytes: Uint8Array) => {
+    const file = new Blob([bytes as BlobPart]);
+    blobs.set(file, bytes);
+    return { name, file };
+  };
+  // node has no FileReaderSync: the directory reads each Blob from its bytes.
+  const directory = new RunDirectory(undefined, (blob, start, end) => blobs.get(blob)!.slice(start, end));
+  const { abi } = await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource), directory);
+  const program = words[0]!;
+  const dbFiles =
+    'db' in target
+      ? readdirSync(join(ENGINE, dirname(target.db)))
+          .filter((name) => name.startsWith(`${basename(target.db)}.`))
+          .map((name) => fileOf(name, readFileSync(join(ENGINE, dirname(target.db), name))))
+      : [];
+  const argv = [program, '-query', 'q.fa', ...('db' in target ? ['-db', basename(target.db)] : ['-subject', 's.fa']), ...words.slice(1), '-num_threads', '1'];
+  const q = abi.register(program, ROLE_QUERY, true, false, query);
+  const s = 'subject' in target ? abi.register(program, ROLE_SUBJECT, true, false, readFileSync(join(ENGINE, target.subject))) : undefined;
+  const parts = new Map<number, Uint8Array[]>();
+  directory.open(dbFiles);
+  try {
+    abi.run(argv, q.handle, s?.handle ?? 0, (stream, chunk) => parts.set(stream, [...(parts.get(stream) ?? []), chunk.slice()]));
+  } finally {
+    abi.release(q.handle);
+    if (s !== undefined) abi.release(s.handle);
+    directory.open([]);
+  }
+  const text = (stream: number) => Buffer.concat(parts.get(stream) ?? []);
+  expect(text(9).toString(), 'the run ends without an error').toBe('');
+  const stored = text(0);
+  const records = text(1)
+    .toString()
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => JSON.parse(line) as HspRecord);
+  const table = hspTable(records);
+  const index = buildResultIndex(table);
+  const archive = text(ARCHIVE_STREAM);
+  expect(archive.length, 'the run sends its archive').toBeGreaterThan(0);
+  directory.open([fileOf('run.asn', archive), ...dbFiles], { writable: true });
+  const out: Uint8Array[] = [];
+  const err: Uint8Array[] = [];
+  const toolArgv = alignmentsFormatterArgv(argv, 'run.asn', largestHitList(index), BF_DESC);
+  try {
+    const status = abi.tool(toolArgv, { stdout: (bytes) => out.push(bytes.slice()), stderr: (bytes) => err.push(bytes.slice()), file: () => {} });
+    expect(status, Buffer.concat(err).toString()).toBe(0);
+  } finally {
+    directory.open([]);
+  }
+  const made = Buffer.concat(out);
+  const queries = indexMadeOutfmt0(made, false);
+  return { stored, table, index, made, queries, map: mapMadeOutfmt0(queries, index), toolArgv };
+}
+
+describe.skipIf(reactors === undefined)('the outfmt 0 text made from the archive of an engine run, past its stored outfmt 0', () => {
+  // e2e_many_subject.fna: 300 subjects of one family. The run keeps 500 subjects per query (outfmt 6 and 7) and its
+  // outfmt 0 shows 250 alignments: subjects 251 to 300 have records but no stored text.
+  const many = readFileSync(join(ENGINE, 'tests/fasta/outfmt0/e2e_many_subject.fna'));
+
+  it('tblastx: each section of a row past the stored text shows its frames, under its subject; stored rows have the stored bytes', async () => {
+    const first = many.subarray(0, many.indexOf('>', 1));
+    const run = await searchAndMake(['tblastx'], first, { subject: 'tests/fasta/outfmt0/e2e_many_subject.fna' });
+    const { table, map, stored, made } = run;
+    expect(run.toolArgv).toEqual(['blast_formatter', '-archive', 'run.asn', '-num_descriptions', '0', '-num_alignments', '300']);
+    expect([...map.unmatched]).toEqual([]);
+    // The subjects' IDs by record index: the first word of each title of the subject file.
+    const ids = many
+      .toString('latin1')
+      .split('\n')
+      .filter((line) => line.startsWith('>'))
+      .map((line) => line.slice(1).split(/\s/)[0]!);
+    const sign = (f: number) => (f > 0 ? `+${f}` : String(f));
+    const pastSubjects = new Set<number>();
+    for (let row = 0; row < table.count; row++) {
+      expect(map.sectionStart[row], `row ${row} has a made section`).toBeGreaterThanOrEqual(0);
+      const section = latin1(made, map.sectionStart[row]!, map.sectionEnd[row]!);
+      const heading = latin1(made, map.headingStart[row]!, map.headingEnd[row]!);
+      const frames = [frame(table.queryFrame, row), frame(table.subjectFrame, row)].filter((f) => f !== undefined);
+      expect(frames, `row ${row}: tblastx records both frames`).toHaveLength(2);
+      expect(section.split('\n').find((line) => line.startsWith(' Frame = ')), `row ${row}`).toBe(` Frame = ${frames.map(sign).join('/')}`);
+      expect(heading.split('\n')[0]!.split(' ')[1], `row ${row}: the heading starts with its subject's ID`).toBe(ids[table.sIdx[row]!]);
+      if (table.out0Start[row]! < 0) {
+        pastSubjects.add(table.sIdx[row]!);
+        continue;
+      }
+      expect(section, `row ${row}: the stored section`).toBe(latin1(stored, table.out0Start[row]!, table.out0End[row]!));
+      expect(heading, `row ${row}: the stored heading`).toBe(latin1(stored, table.out0SubjectStart[row]!, table.out0SubjectEnd[row]!));
+    }
+    expect(pastSubjects.size, 'subjects past the stored outfmt 0').toBe(50);
+  }, 60_000);
+
+  // acbs (1,700 proteins) with acbs_q.faa: 350 subjects in each round, of which the stored outfmt 0 shows 250. (With
+  // -num_alignments N, outfmt 6 and 7 keep N subjects per round as outfmt 0 shows, NCBI 2.17.0 as LOSAT: no row past it.)
+  it("psiblast -num_iterations 2: rows past the stored text lie in their round's block of the made text; stored rows have the stored bytes", async () => {
+    const run = await searchAndMake(
+      ['psiblast', '-num_iterations', '2'],
+      readFileSync(join(ENGINE, 'tests/db_search/acbs_q.faa')),
+      { db: 'tests/db_search/acbs' },
+    );
+    const { table, map, stored, made, queries } = run;
+    expect(run.toolArgv).toEqual(['blast_formatter', '-archive', 'run.asn', '-num_descriptions', '0', '-num_alignments', '350']);
+    expect([...map.unmatched]).toEqual([]);
+    expect(queries).toHaveLength(1);
+    expect(queries[0]!.blocks.map((block) => block.round)).toEqual([1, 2]);
+    // Each round's block of the made text: from its "Results from round N" line to the next round's, or the end.
+    const text = latin1(made, 0, made.length);
+    const blockOf = (round: number): readonly [number, number] => {
+      const start = text.indexOf(`Results from round ${round}\n`);
+      expect(start, `round ${round} is in the made text`).toBeGreaterThanOrEqual(0);
+      const next = text.indexOf('Results from round ', start + 1);
+      return [start, next < 0 ? text.length : next];
+    };
+    const pastByRound = new Map<number, number>();
+    for (let row = 0; row < table.count; row++) {
+      const round = table.round[row]!;
+      const [start, end] = blockOf(round);
+      expect(map.headingStart[row], `row ${row} (round ${round}) has a made heading`).toBeGreaterThanOrEqual(start);
+      expect(map.sectionEnd[row], `row ${row} (round ${round})`).toBeLessThanOrEqual(end);
+      expect(map.headingEnd[row]!, `row ${row}`).toBeLessThanOrEqual(map.sectionStart[row]!);
+      if (table.out0Start[row]! < 0) {
+        pastByRound.set(round, (pastByRound.get(round) ?? 0) + 1);
+        continue;
+      }
+      expect(latin1(made, map.sectionStart[row]!, map.sectionEnd[row]!), `row ${row}: the stored section`).toBe(
+        latin1(stored, table.out0Start[row]!, table.out0End[row]!),
+      );
+      expect(latin1(made, map.headingStart[row]!, map.headingEnd[row]!), `row ${row}: the stored heading`).toBe(
+        latin1(stored, table.out0SubjectStart[row]!, table.out0SubjectEnd[row]!),
+      );
+    }
+    expect(Object.fromEntries(pastByRound), 'rows past the stored outfmt 0, by round').toEqual({ 1: 100, 2: 100 });
+  }, 60_000);
 });

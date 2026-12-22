@@ -377,6 +377,7 @@ fn taxonomy_names_get_ncbis_fillers() {
             None,
         );
         let subject = TabularSubject {
+            rank: crate::seqid::rank::PrintedRank::none(),
             id: b"s",
             accession: b"s",
             accession_version: b"s",
@@ -573,6 +574,7 @@ fn protein_rows_frames_and_rounds_are_ncbis() {
     };
     let taxonomy = TabularTaxonomy::default();
     let subject = TabularSubject {
+        rank: crate::seqid::rank::PrintedRank::none(),
         id: b"s",
         accession: b"s",
         accession_version: b"s",
@@ -678,6 +680,7 @@ fn id_columns_are_the_subject_s_own() {
     let taxonomy = TabularTaxonomy::default();
     let titles: [&[u8]; 2] = [b"first title", b""];
     let subject = TabularSubject {
+        rank: crate::seqid::rank::PrintedRank::none(),
         id: b"gb|AE000111.1|",
         accession: b"AE000111",
         accession_version: b"AE000111.1",
@@ -802,6 +805,7 @@ fn failed_rows(fields: &str, subjects: &[TabularSubject<'_>]) -> String {
 fn failed_lookups_write_ncbis_catch_row() {
     let taxonomy = TabularTaxonomy::default();
     let subject = |id: &'static [u8], failed: Option<&'static [u8]>, index| TabularSubject {
+        rank: crate::seqid::rank::PrintedRank::none(),
         id,
         accession: id,
         accession_version: id,
@@ -816,6 +820,7 @@ fn failed_lookups_write_ncbis_catch_row() {
         qcovus: -1,
         lookup: match failed {
             Some(align_id) => SubjectLookup::Failed(FailedLookup {
+                rank: crate::seqid::rank::PrintedRank::none(),
                 full: align_id,
                 accession: align_id,
                 subject_id: true,
@@ -1085,8 +1090,10 @@ fn a_load_that_throws_writes_the_kept_row() {
         gi: 7,
         accession: b"AAA00001".to_vec(),
         lineless: false,
+        rank: crate::seqid::rank::PrintedRank::none(),
     }];
     let found = TabularSubject {
+        rank: crate::seqid::rank::PrintedRank::none(),
         id: b"gb|AAA00001.1|",
         accession: b"AAA00001",
         accession_version: b"AAA00001.1",
@@ -1103,6 +1110,7 @@ fn a_load_that_throws_writes_the_kept_row() {
         index: 0,
     };
     let thrown = TabularSubject {
+        rank: crate::seqid::rank::PrintedRank::none(),
         id: b"",
         accession: b"",
         accession_version: b"",
@@ -1116,6 +1124,7 @@ fn a_load_that_throws_writes_the_kept_row() {
         qcovs: 98,
         qcovus: -1,
         lookup: SubjectLookup::Throws(ThrownLookup {
+            rank: crate::seqid::rank::PrintedRank::none(),
             full: b"gi|5|gb|BBB00002.1|",
             gi: 5,
             accession: b"BBB00002",
@@ -1344,6 +1353,7 @@ fn a_database_lookup_failing_in_x_set_subject_ids_keeps_the_length() {
     let none = TabularTaxonomy::default();
     let titles: [&[u8]; 1] = [b""];
     let subject = |id: &'static [u8], taxonomy, failed: bool, index| TabularSubject {
+        rank: crate::seqid::rank::PrintedRank::none(),
         id,
         accession: id,
         accession_version: id,
@@ -1358,6 +1368,7 @@ fn a_database_lookup_failing_in_x_set_subject_ids_keeps_the_length() {
         qcovus: -1,
         lookup: if failed {
             SubjectLookup::Failed(FailedLookup {
+                rank: crate::seqid::rank::PrintedRank::none(),
                 full: b"gnl|BL_ORD_ID|0",
                 accession: b"BL_ORD_ID:0",
                 subject_id: true,
@@ -1395,8 +1406,10 @@ fn a_lookup_failing_after_the_first_definition_line_keeps_its_ids() {
         gi: 0,
         accession: b"AB000001".to_vec(),
         lineless: false,
+        rank: crate::seqid::rank::PrintedRank::none(),
     }];
     let subject = TabularSubject {
+        rank: crate::seqid::rank::PrintedRank::none(),
         id: b"gb|AB000001.1|",
         accession: b"AB000001",
         accession_version: b"AB000001.1",
@@ -1410,6 +1423,7 @@ fn a_lookup_failing_after_the_first_definition_line_keeps_its_ids() {
         qcovs: 99,
         qcovus: -1,
         lookup: SubjectLookup::Failed(FailedLookup {
+            rank: crate::seqid::rank::PrintedRank::none(),
             full: b"gb|AB000001.1|",
             accession: b"AB000001",
             subject_id: false,
@@ -1537,16 +1551,19 @@ fn the_sallacc_of_a_line_without_a_seq_id_stops_at_every_row() {
             gi: 0,
             accession: b"AAA00001".to_vec(),
             lineless: false,
+            rank: crate::seqid::rank::PrintedRank::none(),
         },
         DeflineIds {
             id: b"Unknown".to_vec(),
             gi: 0,
             accession: Vec::new(),
             lineless: true,
+            rank: crate::seqid::rank::PrintedRank::none(),
         },
     ];
     let none = TabularTaxonomy::default();
     let subject = TabularSubject {
+        rank: crate::seqid::rank::PrintedRank::none(),
         id: b"gb|AAA00001.1|",
         accession: b"AAA00001",
         accession_version: b"AAA00001.1",
@@ -2039,6 +2056,7 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     let writer = TabularWriter::new(&frame_spec, Program::Tblastn, "TBLASTN 2.17.0+", None);
     let none = TabularTaxonomy::default();
     let empty_subject = TabularSubject {
+        rank: crate::seqid::rank::PrintedRank::none(),
         id: b"pdb|1AB3|",
         accession: b"1AB3",
         accession_version: b"1AB3",
@@ -2052,6 +2070,7 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
         qcovs: 100,
         qcovus: -1,
         lookup: SubjectLookup::Failed(FailedLookup {
+            rank: crate::seqid::rank::PrintedRank::none(),
             full: b"pdb|1AB3|",
             accession: b"1AB3",
             subject_id: true,
@@ -2253,6 +2272,7 @@ fn rows_read_the_definition_line_for_their_ids_taxonomy_and_titles() {
 fn a_length_that_throws_writes_the_subject_s_own_ids() {
     let taxonomy = TabularTaxonomy::default();
     let subject = |id: &'static [u8], thrown: bool, index| TabularSubject {
+        rank: crate::seqid::rank::PrintedRank::none(),
         id,
         accession: id,
         accession_version: id,
@@ -2267,6 +2287,7 @@ fn a_length_that_throws_writes_the_subject_s_own_ids() {
         qcovus: -1,
         lookup: if thrown {
             SubjectLookup::MapLength(MapLengthLookup {
+                rank: crate::seqid::rank::PrintedRank::none(),
                 full: b"Subject_1",
                 gi: 0,
                 accession: b"Subject_1",
@@ -2340,6 +2361,7 @@ fn subject_columns_past_int4_are_their_values() {
         );
         for length in [1u64 << 31, (1 << 32) - 1, 1 << 32, (1 << 33) + 5] {
             let subject = TabularSubject {
+                rank: crate::seqid::rank::PrintedRank::none(),
                 id: b"Subject_1",
                 accession: b"Subject_1",
                 accession_version: b"Subject_1",
@@ -2394,4 +2416,170 @@ fn subject_columns_past_int4_are_their_values() {
             }
         }
     }
+}
+
+// Line DBID item seqrank-junk: blast_formatter makes a row's id texts before it prints them
+// (`seqid::rank::settled`), and the printing of each id field reads the run's rank where NCBI's
+// `s_GetSeqIdListString` ranks a `gi` (`PrintedRank`): the run's first read of an unreadable
+// value ends the row there, after the fields and the delimiter (or the `;` of `sall*`) before it
+// (`RowStopKind::Rank`; NCBI's probes s5/fmt q6 `q1\t`, e6 none, s6/fmt q10 `q1,`); a read after
+// it reads nothing, so the next row is whole.
+#[test]
+fn a_row_ends_where_the_printing_of_an_id_fails_to_read_the_rank() {
+    use crate::seqid::rank::{enter, GiRank, PrintedRank, RankError, RunRank};
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let unreadable = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Last,
+    );
+    let GiRank::Unreadable(param) = unreadable else {
+        panic!("an unreadable rank");
+    };
+    let gi = crate::seqid::ParsedSeqId::Gi(111);
+    let (none, ranked) = (PrintedRank::none(), PrintedRank::of([&gi]));
+    let taxonomy = TabularTaxonomy::default();
+    let lines = [
+        DeflineIds {
+            id: b"gb|A1|".to_vec(),
+            gi: 0,
+            accession: b"A1".to_vec(),
+            lineless: false,
+            rank: none,
+        },
+        DeflineIds {
+            id: b"gi|111|".to_vec(),
+            gi: 111,
+            accession: b"111".to_vec(),
+            lineless: false,
+            rank: ranked,
+        },
+    ];
+    let subject = |rank, lookup| TabularSubject {
+        rank,
+        id: b"gi|111|",
+        accession: b"111",
+        accession_version: b"111",
+        gi: 111,
+        all_ids: &lines,
+        length: 10,
+        titles: None,
+        taxonomy: &taxonomy,
+        names: None,
+        nucleotide: false,
+        qcovs: -1,
+        qcovus: -1,
+        lookup,
+        index: 0,
+    };
+    let hsp = TabularHsp {
+        q_start: 1,
+        q_end: 6,
+        s_start: 1,
+        s_end: 6,
+        evalue: 1e-5,
+        bit_score: 20.0,
+        score: 10,
+        length: 6,
+        gap_opens: 0,
+        gaps: 0,
+        num_ident: 6,
+        q_frame: 0,
+        s_frame: 0,
+        rows: None,
+        ops: &[],
+        qcovhsp: 100,
+    };
+    let failed = Some(RowStop {
+        subject: 0,
+        kind: RowStopKind::Rank(RankError(param)),
+        lineless: false,
+    });
+    // The rows of one run (`enter`) of `format` with `fields`: each row's bytes and stop.
+    let rows = |format, number, fields: &str, rows: &[(PrintedRank, TabularSubject<'_>)]| {
+        let _run = enter(RunRank::new(unreadable));
+        let choice = FormatChoice {
+            number,
+            spec: fields.as_bytes().to_vec(),
+            delimiter: Vec::new(),
+        };
+        let spec = blastp_spec(format, &choice).unwrap();
+        let writer = TabularWriter::new(
+            &spec,
+            crate::blastinput::app::Program::Blastp,
+            "BLASTP 2.17.0+",
+            Some(ScoringMatrix::Blosum62),
+        );
+        let mut state = TabularRows::default();
+        let kept = subject(none, SubjectLookup::Found);
+        rows.iter()
+            .map(|(query_rank, subject)| {
+                let query = TabularQuery {
+                    rank: *query_rank,
+                    ..TabularQuery::local(b"q1", 6)
+                };
+                let mut out = Vec::new();
+                let stop = writer.row(&mut out, &mut state, &query, subject, Some(&kept), &hsp);
+                (String::from_utf8(out).unwrap(), stop)
+            })
+            .collect::<Vec<_>>()
+    };
+    let found = |rank| subject(rank, SubjectLookup::Found);
+    let six = rows(
+        ReportFormat::Tabular,
+        6,
+        "qseqid sseqid sgi",
+        &[(none, found(ranked)), (none, found(ranked))],
+    );
+    assert_eq!(six[0], ("q1\t".to_string(), failed));
+    assert_eq!(six[1], ("q1\tgi|111|\t111\n".to_string(), None));
+    let csv = rows(
+        ReportFormat::CommaSeparatedValues,
+        10,
+        "qseqid sacc",
+        &[(none, found(ranked))],
+    );
+    assert_eq!(csv[0], ("q1,".to_string(), failed));
+    // A `gi` query fails at its first field; `sgi` and `sallgi` rank none.
+    let query_first = rows(
+        ReportFormat::Tabular,
+        6,
+        "qseqid sseqid",
+        &[(ranked, found(ranked))],
+    );
+    assert_eq!(query_first[0], (String::new(), failed));
+    let gis = rows(
+        ReportFormat::Tabular,
+        6,
+        "sgi sallgi sallseqid",
+        &[(none, found(ranked))],
+    );
+    assert_eq!(gis[0], ("111\t0;111\tgb|A1|;".to_string(), failed));
+    // A row whose `SetSubjectId` throws prints the kept subject's lists, each after its `;`.
+    let thrown_id = SubjectLookup::Failed(FailedLookup {
+        rank: none,
+        full: b"Subject_1",
+        accession: b"Subject_1",
+        subject_id: true,
+        all_ids: None,
+        empty_handle: false,
+    });
+    let kept_lists = rows(
+        ReportFormat::Tabular,
+        6,
+        "qseqid sgi sallacc sallseqid",
+        &[
+            (none, subject(none, thrown_id)),
+            (none, subject(none, thrown_id)),
+        ],
+    );
+    assert_eq!(kept_lists[0], ("q1\t0\tA1;".to_string(), failed));
+    assert_eq!(
+        kept_lists[1],
+        (
+            "q1\t0\tA1;111;Subject_1;Subject_1\tgb|A1|;gi|111|;Subject_1;Subject_1\n".to_string(),
+            None
+        )
+    );
 }

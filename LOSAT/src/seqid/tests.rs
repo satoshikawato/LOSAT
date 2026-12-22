@@ -280,6 +280,7 @@ fn tabular_row(set: &DeflineSet, protein: bool) -> Option<Vec<String>> {
     )
     .expect("the fields");
     let shown = TabularSubject {
+        rank: crate::seqid::rank::PrintedRank::none(),
         id: &id,
         accession: &accession,
         accession_version: &accession_version,

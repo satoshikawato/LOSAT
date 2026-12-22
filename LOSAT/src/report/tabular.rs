@@ -21,6 +21,7 @@ use crate::report::outfmt6::{
     write_outfmt7_query_line,
 };
 use crate::report::serial::seqalign::{has_any_end_gaps, ops_span_len, row_end_gaps, AlignRow};
+use crate::seqid::rank::{PrintedRank, RankError};
 
 /// NCBI's `ETabularField`: the fields of a tabular report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1321,6 +1322,10 @@ pub enum RowStopKind {
     /// A stop that no program can write (a stack trace with the run's addresses, an
     /// uninitialised number), which LOSAT refuses with what NCBI does there (rule 3).
     Refused(RowRefusal),
+    /// The printing of an id field ranks a `gi` where the run's first read of an unreadable
+    /// rank fails (`seqid::rank::PrintedRank::read`): NCBI's writer throws there, after the
+    /// row's fields before it, and `CATCH_ALL` ends the run (`cli::NativeError::rank`).
+    Rank(crate::seqid::rank::RankError),
 }
 
 /// The stops that LOSAT refuses (`RowStopKind::Refused`), each with its refusal's words
@@ -1406,11 +1411,15 @@ pub fn row_stop_end(
 
 /// LOSAT's refusal at the row `stop` (`row_stop_end`), for a writer that wrote the bytes before
 /// the stop itself (blast_formatter's report sink): it names the row's subject (`describe`) and
-/// the program.
+/// the program. At a failed rank (`RowStopKind::Rank`) it is NCBI's end of the run instead.
 pub fn row_stop_refusal(stop: RowStop, describe: String, program: &str) -> anyhow::Error {
     let reason = match stop.kind {
         RowStopKind::UnresolvedRow => FAILED_LOOKUP_EMPTY_HANDLE_SEQ,
         RowStopKind::Refused(reason) => reason.text(),
+        // NCBI's exception, which no refusal names (`RowStopKind::Rank`).
+        RowStopKind::Rank(error) => {
+            return crate::cli::NativeError::of_writer(error.into_io_error());
+        }
     };
     FailedLookupRefusal(format!(
         "{describe}; {reason}, which is not supported by LOSAT's {program}"
@@ -1571,6 +1580,9 @@ pub struct TabularQuery<'a> {
     pub gi: i64,
     /// `qlen`: the searched length (of the `-query_loc` interval).
     pub length: usize,
+    /// The read of the run's rank that the printing of `id`, `accession` and
+    /// `accession_version` makes (blast_formatter's; a search read its ranks at its loads).
+    pub rank: crate::seqid::rank::PrintedRank,
 }
 
 impl<'a> TabularQuery<'a> {
@@ -1582,6 +1594,7 @@ impl<'a> TabularQuery<'a> {
             accession_version: id,
             gi: 0,
             length,
+            rank: crate::seqid::rank::PrintedRank::none(),
         }
     }
 
@@ -1598,6 +1611,7 @@ impl<'a> TabularQuery<'a> {
                 accession_version: &ids.tabular[2],
                 gi: ids.gi,
                 length,
+                rank: crate::seqid::rank::PrintedRank::none(),
             },
             None => Self::local(shown_id, length),
         }
@@ -1612,6 +1626,8 @@ pub struct DeflineIds {
     pub accession: Vec<u8>,
     /// Whether the definition line has no Seq-id (`x_PrintSubjectAllAccessions` stops there).
     pub lineless: bool,
+    /// The read of the run's rank that the printing of `id` and `accession` makes.
+    pub rank: crate::seqid::rank::PrintedRank,
 }
 
 impl DeflineIds {
@@ -1627,6 +1643,7 @@ impl DeflineIds {
             gi: 0,
             accession: word.to_vec(),
             lineless: false,
+            rank: crate::seqid::rank::PrintedRank::none(),
         }]
     }
 }
@@ -1834,6 +1851,9 @@ pub struct TabularSubject<'a> {
     pub accession: &'a [u8],
     pub accession_version: &'a [u8],
     pub gi: i64,
+    /// The read of the run's rank that the printing of `id`, `accession` and
+    /// `accession_version` makes (blast_formatter's; a search read its ranks at its loads).
+    pub rank: crate::seqid::rank::PrintedRank,
     /// The ids of each definition line; empty for a subject without definition lines (a FASTA
     /// subject or a database sequence without parsed ids), whose `sall*` are its own ids.
     pub all_ids: &'a [DeflineIds],
@@ -1894,6 +1914,8 @@ pub struct FailedLookup<'a> {
     /// and as `sallacc` prints it (`eAccession`: `Subject_1`, `BL_ORD_ID:0`); `sallgi` prints 0.
     pub full: &'a [u8],
     pub accession: &'a [u8],
+    /// The read of the run's rank that the printing of `full` and `accession` makes.
+    pub rank: crate::seqid::rank::PrintedRank,
     /// Whether `SetSubjectId` throws: `GetSeqIdList` of the subject Bioseq's own ids replaces
     /// one (`gnl|BL_ORD_ID`, `lcl|Subject_`) with the first word of a title that
     /// `GenerateDefline` cannot make. A database sequence whose Seq-align id is on a definition
@@ -1938,6 +1960,9 @@ pub struct ThrownLookup<'a> {
     pub full: &'a [u8],
     pub gi: i64,
     pub accession: &'a [u8],
+    /// The read of the run's rank that the printing of `full` and `accession` makes
+    /// (`ParsedSubject::alignment_tabular_rank`).
+    pub rank: crate::seqid::rank::PrintedRank,
     pub exception: &'a crate::ncbi_exception::NcbiException,
     /// Whether only `GetBioseqNoData` throws while `sequence::GetLength` succeeds
     /// (`ParsedSubject::bioseq_load_throws`, line DBID pfoff-9).
@@ -1960,6 +1985,8 @@ pub struct MapLengthLookup<'a> {
     pub full: &'a [u8],
     pub gi: i64,
     pub accession: &'a [u8],
+    /// The read of the run's rank that the printing of `full` and `accession` makes.
+    pub rank: crate::seqid::rank::PrintedRank,
     /// Whether `SetSubjectId` throws first (`FailedLookup::subject_id`).
     pub subject_id: bool,
 }
@@ -2060,6 +2087,89 @@ fn kept_by_failed_row(field: TabularField) -> bool {
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:224-264
+/// `m_SubjectIds` as the rows whose lookups fail print it (`TabularRows::failed_ids`): the texts
+/// of `sallseqid`, `sallgi` and `sallacc` (each id list after a `;`), and for each list whose
+/// printing reads the run's rank, where it starts in the texts of `sallseqid` and `sallacc` with
+/// that read (`PrintedRank`: `x_PrintSubjectAllSeqIds` and `x_PrintSubjectAllAccessions` make
+/// each list's text after its `;`; `sallgi`'s `FindGi` ranks none).
+#[derive(Debug, Default)]
+struct FailedIds {
+    lists: [Vec<u8>; 3],
+    reads: Vec<(usize, usize, PrintedRank)>,
+}
+
+impl FailedIds {
+    /// The lists of `subject` as its row printed them (`push_all_ids`).
+    fn of(subject: &TabularSubject<'_>) -> Self {
+        let mut ids = FailedIds::default();
+        if subject.all_ids.is_empty() {
+            ids.append(
+                [false; 3],
+                subject.id,
+                subject.gi,
+                subject.accession,
+                subject.rank,
+            );
+        }
+        for (n, line) in subject.all_ids.iter().enumerate() {
+            ids.append([n > 0; 3], &line.id, line.gi, &line.accession, line.rank);
+        }
+        ids
+    }
+
+    /// One more list (`full`, `gi`, `accession`, whose printing reads the run's rank as `rank`
+    /// says), after a `;` in each text that holds bytes.
+    fn push(&mut self, full: &[u8], gi: i64, accession: &[u8], rank: PrintedRank) {
+        let separators = self.lists.each_ref().map(|list| !list.is_empty());
+        self.append(separators, full, gi, accession, rank);
+    }
+
+    fn append(
+        &mut self,
+        separators: [bool; 3],
+        full: &[u8],
+        gi: i64,
+        accession: &[u8],
+        rank: PrintedRank,
+    ) {
+        for (list, separator) in self.lists.iter_mut().zip(separators) {
+            if separator {
+                list.push(b';');
+            }
+        }
+        if rank != PrintedRank::none() {
+            self.reads
+                .push((self.lists[0].len(), self.lists[2].len(), rank));
+        }
+        self.lists[0].extend_from_slice(full);
+        push_num(&mut self.lists[1], gi);
+        self.lists[2].extend_from_slice(accession);
+    }
+
+    fn clear(&mut self) {
+        self.lists.iter_mut().for_each(Vec::clear);
+        self.reads.clear();
+    }
+
+    /// The text of `sallseqid` (`n` 0), `sallgi` (1) or `sallacc` (2), each list after the read
+    /// of the run's rank that its printing makes.
+    fn write(&self, out: &mut Vec<u8>, n: usize) -> Result<(), RankError> {
+        let list = &self.lists[n];
+        let mut written = 0;
+        if n != 1 {
+            for &(full, accession, rank) in &self.reads {
+                let at = if n == 0 { full } else { accession };
+                out.extend_from_slice(&list[written..at]);
+                written = at;
+                rank.read()?;
+            }
+        }
+        out.extend_from_slice(&list[written..]);
+        Ok(())
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:780-786
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:101-114
 /// What NCBI's formatter of one result set (a query's report, or a psiblast round's: one
@@ -2075,7 +2185,7 @@ pub struct TabularRows {
     last_found: Option<usize>,
     /// `sallseqid`, `sallgi`, `sallacc` as the rows whose lookup failed since the last row that
     /// found its subject printed them; `None`: that row's own (its subject's ids).
-    failed_ids: Option<[Vec<u8>; 3]>,
+    failed_ids: Option<FailedIds>,
     /// Whether a row since that one emptied `m_SubjectId` (`FailedStage::SubjectId`), which a
     /// row whose load throws (`FailedStage::Bioseq`) then prints as it is.
     subject_id_emptied: bool,
@@ -2619,7 +2729,9 @@ impl<'a> TabularWriter<'a> {
         // The counts inside the query row's aligned range (`TabularHsp::ops`).
         let hsp = &hsp.within_query_range();
         if let Some(stage) = self.spec.failed_stage(subject.lookup) {
-            return self.failed_row(out, rows, query, subject, kept, hsp, stage);
+            return self
+                .failed_row(out, rows, query, subject, kept, hsp, stage)
+                .err();
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878,900-908,1071-1085
         // When no field of the subject block is requested, an empty Bioseq handle enters the
@@ -2639,7 +2751,7 @@ impl<'a> TabularWriter<'a> {
             }
         }
         rows.found(subject.index);
-        self.found_row(out, query, subject, hsp)
+        self.found_row(out, query, subject, hsp).err()
     }
 
     /// The row of a subject whose lookup fails at `stage`: the fields before the catch (the
@@ -2667,8 +2779,13 @@ impl<'a> TabularWriter<'a> {
         kept: Option<&TabularSubject<'_>>,
         hsp: &TabularHsp<'_>,
         stage: FailedStage,
-    ) -> Option<RowStop> {
+    ) -> Result<(), RowStop> {
         let spec = self.spec;
+        let rank_stop = |error| RowStop {
+            subject: subject.index,
+            kind: RowStopKind::Rank(error),
+            lineless: false,
+        };
         let stop = match subject.lookup {
             SubjectLookup::Failed(failed) => Some(failed.failure()),
             SubjectLookup::Throws(_) => Some(LookupFailure::thrown()),
@@ -2679,12 +2796,28 @@ impl<'a> TabularWriter<'a> {
         rows.started = true;
         // The Seq-align id that the catch pushes, and where `x_SetSubjectIds` threw, the lists
         // of the definition lines before the one that throws.
-        let (pushed, pushed_gi, lines): ([&[u8]; 2], i64, _) = match subject.lookup {
-            SubjectLookup::Failed(failed) => ([failed.full, failed.accession], 0, failed.all_ids),
-            SubjectLookup::Throws(thrown) => ([thrown.full, thrown.accession], thrown.gi, None),
-            SubjectLookup::MapLength(thrown) => ([thrown.full, thrown.accession], thrown.gi, None),
-            SubjectLookup::Found => ([&[][..], &[][..]], 0, None),
-        };
+        let (pushed, pushed_gi, pushed_rank, lines): ([&[u8]; 2], i64, PrintedRank, _) =
+            match subject.lookup {
+                SubjectLookup::Failed(failed) => (
+                    [failed.full, failed.accession],
+                    0,
+                    failed.rank,
+                    failed.all_ids,
+                ),
+                SubjectLookup::Throws(thrown) => (
+                    [thrown.full, thrown.accession],
+                    thrown.gi,
+                    thrown.rank,
+                    None,
+                ),
+                SubjectLookup::MapLength(thrown) => (
+                    [thrown.full, thrown.accession],
+                    thrown.gi,
+                    thrown.rank,
+                    None,
+                ),
+                SubjectLookup::Found => ([&[][..], &[][..]], 0, PrintedRank::none(), None),
+            };
         if stage == FailedStage::SubjectId {
             rows.subject_id_emptied = true;
         }
@@ -2694,47 +2827,19 @@ impl<'a> TabularWriter<'a> {
         if all_ids {
             // `m_SubjectIds` as the last row left it: the kept subject's lists, or those of the
             // failed rows since.
-            let lists = rows.failed_ids.get_or_insert_with(|| {
-                let mut lists: [Vec<u8>; 3] = Default::default();
-                if let Some(kept) = kept {
-                    for (list, field) in lists.iter_mut().zip([
-                        SubjectAllSeqIds,
-                        SubjectAllGis,
-                        SubjectAllAccessions,
-                    ]) {
-                        push_all_ids(list, field, kept);
-                    }
-                }
-                lists
-            });
+            let lists = rows
+                .failed_ids
+                .get_or_insert_with(|| kept.map(FailedIds::of).unwrap_or_default());
             // `x_SetSubjectIds` clears the lists and pushes the lists of the definition lines
             // before the one that throws; `SetSubjectId` of `list` in the catch pushes the Seq-align id
             // (tabular.cpp:1374-1378).
             if stage == FailedStage::SubjectIds {
-                lists.iter_mut().for_each(Vec::clear);
+                lists.clear();
                 for line in lines.unwrap_or_default() {
-                    for (list, field) in lists.iter_mut().zip([
-                        SubjectAllSeqIds,
-                        SubjectAllGis,
-                        SubjectAllAccessions,
-                    ]) {
-                        if !list.is_empty() {
-                            list.push(b';');
-                        }
-                        push_defline_id(list, field, line);
-                    }
+                    lists.push(&line.id, line.gi, &line.accession, line.rank);
                 }
             }
-            for (n, list) in lists.iter_mut().enumerate() {
-                if !list.is_empty() {
-                    list.push(b';');
-                }
-                match n {
-                    0 => list.extend_from_slice(pushed[0]),
-                    1 => push_num(list, pushed_gi),
-                    _ => list.extend_from_slice(pushed[1]),
-                }
-            }
+            lists.push(pushed[0], pushed_gi, pushed[1], pushed_rank);
         }
         // The query's block of `SetFields` sets `m_QueryLength` and `qcovhsp`; `qlen`'s own
         // block comes after the catch's `return -1`.
@@ -2754,7 +2859,7 @@ impl<'a> TabularWriter<'a> {
                 out.extend_from_slice(&spec.delimiter);
             }
             if let Some((_, reason)) = stop.filter(|&(at, _)| at == i) {
-                return Some(RowStop {
+                return Err(RowStop {
                     subject: subject.index,
                     kind: RowStopKind::Refused(reason),
                     lineless: false,
@@ -2783,9 +2888,13 @@ impl<'a> TabularWriter<'a> {
             }
             if let Some(kept) = kept_id {
                 match field {
-                    SubjectSeqId => out.extend_from_slice(kept.id),
-                    SubjectAccession => out.extend_from_slice(kept.accession),
-                    SubjectAccessionVersion => out.extend_from_slice(kept.accession_version),
+                    SubjectSeqId => push_ranked(out, kept.rank, kept.id).map_err(rank_stop)?,
+                    SubjectAccession => {
+                        push_ranked(out, kept.rank, kept.accession).map_err(rank_stop)?
+                    }
+                    SubjectAccessionVersion => {
+                        push_ranked(out, kept.rank, kept.accession_version).map_err(rank_stop)?
+                    }
                     SubjectGi => push_num(out, kept.gi),
                     _ => {}
                 }
@@ -2797,24 +2906,35 @@ impl<'a> TabularWriter<'a> {
                 }
             }
             let lists = rows.failed_ids.as_ref();
-            let list = |n: usize| lists.map_or(&[][..], |lists| lists[n].as_slice());
             match field {
-                QuerySeqId => out.extend_from_slice(query.id),
-                QueryAccession => out.extend_from_slice(query.accession),
-                QueryAccessionVersion => out.extend_from_slice(query.accession_version),
+                QuerySeqId => push_ranked(out, query.rank, query.id).map_err(rank_stop)?,
+                QueryAccession => {
+                    push_ranked(out, query.rank, query.accession).map_err(rank_stop)?
+                }
+                QueryAccessionVersion => {
+                    push_ranked(out, query.rank, query.accession_version).map_err(rank_stop)?
+                }
                 QueryGi => push_num(out, query.gi as usize),
                 QueryLength => push_num(out, if query_block { query.length } else { 0 }),
-                SubjectSeqId if own_id => out.extend_from_slice(subject.id),
-                SubjectAccession if own_id => out.extend_from_slice(subject.accession),
+                SubjectSeqId if own_id => {
+                    push_ranked(out, subject.rank, subject.id).map_err(rank_stop)?
+                }
+                SubjectAccession if own_id => {
+                    push_ranked(out, subject.rank, subject.accession).map_err(rank_stop)?
+                }
                 SubjectAccessionVersion if own_id => {
-                    out.extend_from_slice(subject.accession_version)
+                    push_ranked(out, subject.rank, subject.accession_version).map_err(rank_stop)?
                 }
                 SubjectGi if own_id => push_num(out, subject.gi),
                 SubjectSeqId => out.extend_from_slice(b"Unknown"),
                 SubjectGi => push_num(out, 0),
                 SubjectAccession | SubjectAccessionVersion => {}
-                SubjectAllSeqIds => out.extend_from_slice(list(0)),
-                SubjectAllGis => out.extend_from_slice(list(1)),
+                SubjectAllSeqIds => lists
+                    .map_or(Ok(()), |lists| lists.write(out, 0))
+                    .map_err(rank_stop)?,
+                SubjectAllGis => lists
+                    .map_or(Ok(()), |lists| lists.write(out, 1))
+                    .map_err(rank_stop)?,
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
                 // Where `x_SetSubjectIds` pushed a definition line without a Seq-id before the
                 // line that threw, `x_PrintSubjectAllAccessions` stops there with the same null
@@ -2828,16 +2948,18 @@ impl<'a> TabularWriter<'a> {
                             out.push(b';');
                         }
                         if line.lineless {
-                            return Some(RowStop {
+                            return Err(RowStop {
                                 subject: subject.index,
                                 kind: RowStopKind::Refused(RowRefusal::LinelessAccession),
                                 lineless: true,
                             });
                         }
-                        out.extend_from_slice(&line.accession);
+                        push_ranked(out, line.rank, &line.accession).map_err(rank_stop)?;
                     }
                 }
-                SubjectAllAccessions => out.extend_from_slice(list(2)),
+                SubjectAllAccessions => lists
+                    .map_or(Ok(()), |lists| lists.write(out, 2))
+                    .map_err(rank_stop)?,
                 SubjectLength => push_num(out, if subject_set { subject.length } else { 0 }),
                 Evalue => {
                     write_evalue_ncbi_tabular_raw(out, hsp.evalue).expect("a Vec takes every byte")
@@ -2859,7 +2981,7 @@ impl<'a> TabularWriter<'a> {
             }
         }
         out.push(b'\n');
-        None
+        Ok(())
     }
 
     /// The row of a subject whose lookup does not fail. Inline in its one caller (`row`), so that
@@ -2872,7 +2994,7 @@ impl<'a> TabularWriter<'a> {
         query: &TabularQuery<'_>,
         subject: &TabularSubject<'_>,
         hsp: &TabularHsp<'_>,
-    ) -> Option<RowStop> {
+    ) -> Result<(), RowStop> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-1027
         // (the identities and positives counted again from the rows, and the BTOP string). A pair
         // of letters is scored only by the matrix of a writer whose report prints the positives
@@ -2912,19 +3034,34 @@ impl<'a> TabularWriter<'a> {
             }
         };
         let names = RowNames::of(spec, subject);
+        // A printing of an id whose read of the run's rank fails ends the row there
+        // (`RowStopKind::Rank`).
+        let rank_stop = |error| RowStop {
+            subject: subject.index,
+            kind: RowStopKind::Rank(error),
+            lineless: false,
+        };
         for (i, field) in spec.fields.iter().enumerate() {
             if i > 0 {
                 out.extend_from_slice(&spec.delimiter);
             }
             match field {
-                QuerySeqId => out.extend_from_slice(query.id),
-                QueryAccession => out.extend_from_slice(query.accession),
-                QueryAccessionVersion => out.extend_from_slice(query.accession_version),
+                QuerySeqId => push_ranked(out, query.rank, query.id).map_err(rank_stop)?,
+                QueryAccession => {
+                    push_ranked(out, query.rank, query.accession).map_err(rank_stop)?
+                }
+                QueryAccessionVersion => {
+                    push_ranked(out, query.rank, query.accession_version).map_err(rank_stop)?
+                }
                 QueryGi => push_num(out, query.gi as usize),
                 QueryLength => push_num(out, query.length),
-                SubjectSeqId => out.extend_from_slice(subject.id),
-                SubjectAccession => out.extend_from_slice(subject.accession),
-                SubjectAccessionVersion => out.extend_from_slice(subject.accession_version),
+                SubjectSeqId => push_ranked(out, subject.rank, subject.id).map_err(rank_stop)?,
+                SubjectAccession => {
+                    push_ranked(out, subject.rank, subject.accession).map_err(rank_stop)?
+                }
+                SubjectAccessionVersion => {
+                    push_ranked(out, subject.rank, subject.accession_version).map_err(rank_stop)?
+                }
                 SubjectGi => push_num(out, subject.gi),
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:257-264
                 // `x_PrintSubjectAllAccessions`: writes `;` and each earlier line's accession
@@ -2935,20 +3072,20 @@ impl<'a> TabularWriter<'a> {
                             out.push(b';');
                         }
                         if ids.lineless {
-                            return Some(RowStop {
+                            return Err(RowStop {
                                 subject: subject.index,
                                 kind: RowStopKind::Refused(RowRefusal::LinelessAccession),
                                 lineless: true,
                             });
                         }
-                        out.extend_from_slice(&ids.accession);
+                        push_ranked(out, ids.rank, &ids.accession).map_err(rank_stop)?;
                     }
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:224-231
                 // `x_PrintSubjectAllGis` and `x_PrintSubjectAllAccessions` (tabular.cpp:238-264)
                 // are the same loop with `eGi` and `eAccession`.
                 SubjectAllSeqIds | SubjectAllGis | SubjectAllAccessions => {
-                    push_all_ids(out, *field, subject)
+                    push_all_ids(out, *field, subject).map_err(rank_stop)?
                 }
                 SubjectLength => push_num(out, subject.length),
                 QueryStart => push_num(out, hsp.q_start),
@@ -3019,7 +3156,7 @@ impl<'a> TabularWriter<'a> {
             }
         }
         out.push(b'\n');
-        None
+        Ok(())
     }
 
     /// A field of `subject` that a row whose lookup fails keeps from the last row that found its
@@ -3111,32 +3248,42 @@ impl<'a> TabularWriter<'a> {
 }
 
 /// `sallseqid`, `sallgi` or `sallacc` (`field`) of `subject` as its row prints them: the ids of
-/// its definition lines joined by `;`, or a subject's own ids where it has none.
+/// its definition lines joined by `;`, or a subject's own ids where it has none, each after the
+/// read of the run's rank that its printing makes (`sallgi`'s `FindGi` ranks none).
 #[inline(always)]
-fn push_all_ids(out: &mut Vec<u8>, field: TabularField, subject: &TabularSubject<'_>) {
+fn push_all_ids(
+    out: &mut Vec<u8>,
+    field: TabularField,
+    subject: &TabularSubject<'_>,
+) -> Result<(), RankError> {
     if subject.all_ids.is_empty() {
         match field {
-            SubjectAllSeqIds => out.extend_from_slice(subject.id),
+            SubjectAllSeqIds => push_ranked(out, subject.rank, subject.id)?,
             SubjectAllGis => push_num(out, subject.gi),
-            _ => out.extend_from_slice(subject.accession),
+            _ => push_ranked(out, subject.rank, subject.accession)?,
         }
     }
     for (n, ids) in subject.all_ids.iter().enumerate() {
         if n > 0 {
             out.push(b';');
         }
-        push_defline_id(out, field, ids);
+        match field {
+            SubjectAllSeqIds => push_ranked(out, ids.rank, &ids.id)?,
+            SubjectAllGis => push_num(out, ids.gi),
+            _ => push_ranked(out, ids.rank, &ids.accession)?,
+        }
     }
+    Ok(())
 }
 
-/// The id of one definition line that `sallseqid`, `sallgi` or `sallacc` (`field`) prints.
+/// The text `text` of an id field after the read of the run's rank that its printing makes
+/// (`rank`): NCBI's writer makes the text as it prints it, so a read that fails ends the row
+/// before the text, after the delimiter or `;` before it.
 #[inline(always)]
-fn push_defline_id(out: &mut Vec<u8>, field: TabularField, ids: &DeflineIds) {
-    match field {
-        SubjectAllSeqIds => out.extend_from_slice(&ids.id),
-        SubjectAllGis => push_num(out, ids.gi),
-        _ => out.extend_from_slice(&ids.accession),
-    }
+fn push_ranked(out: &mut Vec<u8>, rank: PrintedRank, text: &[u8]) -> Result<(), RankError> {
+    rank.read()?;
+    out.extend_from_slice(text);
+    Ok(())
 }
 
 /// The taxonomy names of one row (`x_SetTaxInfoAll` and `x_SetTaxInfo`, after `x_ResetFields`):

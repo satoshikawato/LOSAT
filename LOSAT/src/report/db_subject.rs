@@ -21,7 +21,8 @@
 
 use crate::seqdb::DbSequence;
 use crate::seqid::defline_set::{
-    alignment_line_id, compare, description_id, seq_id_list, tabular_id, Sic, TabularId,
+    alignment_line_id, compare, description_id, seq_id_list, tabular_id, tabular_id_with, Sic,
+    TabularId,
 };
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{find_best, text_score_with, unmigrated, RankError, SubjectRank};
@@ -6710,15 +6711,18 @@ impl ParsedSubject {
     }
 
     /// The tabular `sseqid`, `sacc` and `saccver` (`tabular_id` of the subject Bioseq's ids after
-    /// `seq_id_list`); `Ok(None)` where `SetSubjectId`'s `GetSeqIdList` throws.
+    /// `seq_id_list`); `Ok(None)` where `SetSubjectId`'s `GetSeqIdList` throws. Made with the
+    /// subject's rank as made before the printing (`SubjectRank::made`), whose read the printing
+    /// makes (`tabular_rank`).
     pub fn tabular_ids(&self, protein: bool) -> Result<Option<[Vec<u8>; 3]>, &'static str> {
         let Some(word) = self.title_word(protein)? else {
             return Ok(None);
         };
         let ids = seq_id_list(&self.target().ids, &word);
+        let rank = self.rank.made();
         let field = |kind| {
             let mut out = Vec::new();
-            tabular_id(&ids, kind, &mut out);
+            let Ok(()) = tabular_id_with(rank, &ids, kind, &mut out);
             out
         };
         Ok(Some([
@@ -6731,14 +6735,27 @@ impl ParsedSubject {
     /// The Seq-align id as `sallseqid` and `sallacc` print it (`tabular_id` of the id alone,
     /// `eFullId` and `eAccession`): what the catch of `SetFields` pushes where a lookup throws
     /// (`report::tabular::FailedLookup::full`, `accession`).
+    /// Made as `tabular_ids` (`alignment_tabular_rank`).
     pub fn alignment_tabular_ids(&self) -> [Vec<u8>; 2] {
         let ids = std::slice::from_ref(&self.alignment_id);
+        let rank = self.rank.made();
         let field = |kind| {
             let mut out = Vec::new();
-            tabular_id(ids, kind, &mut out);
+            let Ok(()) = tabular_id_with(rank, ids, kind, &mut out);
             out
         };
         [field(TabularId::Full), field(TabularId::Accession)]
+    }
+
+    /// The read of the run's rank that the printing of `tabular_ids` makes (`seq_id_list` replaces
+    /// no `gi`, so the target's ids rank alike).
+    pub fn tabular_rank(&self) -> crate::seqid::rank::PrintedRank {
+        self.rank.printed(&self.target().ids)
+    }
+
+    /// The read of the run's rank that the printing of `alignment_tabular_ids` makes.
+    pub fn alignment_tabular_rank(&self) -> crate::seqid::rank::PrintedRank {
+        self.rank.printed([&self.alignment_id])
     }
 
     /// The Seq-align id as `sallgi` prints it (`FindGi` of the id alone): its GI, 0 for an id that
@@ -6803,7 +6820,7 @@ impl ParsedSubject {
                 .deflines
                 .iter()
                 .take_while(|defline| !replaces_an_id(&defline.ids))
-                .map(|defline| defline_tabular_ids(defline, b""))
+                .map(|defline| defline_tabular_ids(defline, b"", self.rank))
                 .collect();
             return Ok(AllTabularIds {
                 ids: before,
@@ -6815,7 +6832,7 @@ impl ParsedSubject {
                 .set
                 .deflines
                 .iter()
-                .map(|defline| defline_tabular_ids(defline, &word))
+                .map(|defline| defline_tabular_ids(defline, &word, self.rank))
                 .collect(),
             failed: false,
         })
@@ -7582,12 +7599,19 @@ pub(crate) fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
     matches!(seq_id_list(ids, b"x"), std::borrow::Cow::Owned(_))
 }
 
-/// The tabular ids of one definition line after `seq_id_list` with `word`.
-fn defline_tabular_ids(defline: &BlastDefline, word: &[u8]) -> super::tabular::DeflineIds {
+/// The tabular ids of one definition line after `seq_id_list` with `word`, made with the rank of
+/// the subject `rank` as made before the printing (`SubjectRank::made`), with the read of the
+/// run's rank that their printing makes (`SubjectRank::printed`).
+fn defline_tabular_ids(
+    defline: &BlastDefline,
+    word: &[u8],
+    rank: SubjectRank,
+) -> super::tabular::DeflineIds {
     let ids = seq_id_list(&defline.ids, word);
+    let made = rank.made();
     let field = |kind| {
         let mut out = Vec::new();
-        tabular_id(&ids, kind, &mut out);
+        let Ok(()) = tabular_id_with(made, &ids, kind, &mut out);
         out
     };
     super::tabular::DeflineIds {
@@ -7595,6 +7619,7 @@ fn defline_tabular_ids(defline: &BlastDefline, word: &[u8]) -> super::tabular::D
         gi: defline.gi(),
         accession: field(TabularId::Accession),
         lineless: defline.ids.is_empty(),
+        rank: rank.printed(&defline.ids),
     }
 }
 

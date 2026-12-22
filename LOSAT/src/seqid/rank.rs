@@ -298,6 +298,27 @@ impl SubjectRank {
     }
 }
 
+impl SubjectRank {
+    /// The rank with which a report makes a text of these ids before it prints it: the rank read
+    /// at the load, else the run's settled rank (`settled`), whose printing reads the run's rank
+    /// (`printed`). Reads nothing.
+    pub fn made(self) -> Ranked {
+        match self {
+            SubjectRank::Ranked(rank) => rank,
+            SubjectRank::Run => settled(),
+        }
+    }
+
+    /// The read of the run's rank that the printing of a text of the ids `ids` made with `made`
+    /// makes: none where the load read it (`SubjectRank::Ranked`), else `PrintedRank::of`.
+    pub fn printed<'a>(self, ids: impl IntoIterator<Item = &'a ParsedSeqId>) -> PrintedRank {
+        match self {
+            SubjectRank::Ranked(_) => PrintedRank::none(),
+            SubjectRank::Run => PrintedRank::of(ids),
+        }
+    }
+}
+
 impl RankSource for SubjectRank {
     type Error = RankError;
     fn read(self) -> Result<Ranked, RankError> {

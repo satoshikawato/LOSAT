@@ -213,6 +213,7 @@ impl SubjectValues<'_> {
         index: usize,
     ) -> TabularSubject<'s> {
         TabularSubject {
+            rank: crate::seqid::rank::PrintedRank::none(),
             id: self.id,
             accession: self.accession,
             accession_version: self.accession_version,
@@ -454,6 +455,7 @@ impl<'a> TabularSubjects<'a> {
                     Some(record) if found.is_none() => {
                         let local = Cow::Borrowed(record.local_id.as_bytes());
                         Some(FailedValues {
+                            align_rank: crate::seqid::rank::PrintedRank::none(),
                             align_id: [local.clone(), local],
                             subject_id: true,
                             all_ids: false,
@@ -564,6 +566,7 @@ impl<'a> TabularSubjects<'a> {
                                     oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
                                 );
                             FailedValues {
+                                align_rank: crate::seqid::rank::PrintedRank::none(),
                                 align_id: [Cow::Owned(full), Cow::Owned(accession)],
                                 subject_id: true,
                                 all_ids: true,

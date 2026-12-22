@@ -21,6 +21,7 @@ use crate::report::tabular::{
     TabularTaxonomy,
 };
 use crate::seqdb::SeqDb;
+use crate::seqid::rank::PrintedRank;
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-908
 /// The fields that enter `SetFields`' block of the coordinates, the rows and the counts
@@ -112,6 +113,9 @@ pub(crate) struct SubjectValues<'a> {
     accession: Cow<'a, [u8]>,
     accession_version: Cow<'a, [u8]>,
     gi: i64,
+    /// The read of the run's rank that the printing of `id`, `accession` and
+    /// `accession_version` makes (`TabularSubject::rank`).
+    rank: PrintedRank,
     all_ids: Vec<DeflineIds>,
     titles: Option<Vec<&'a [u8]>>,
     length: usize,
@@ -127,6 +131,9 @@ pub(crate) struct FailedValues<'a> {
     /// The Seq-align id as `sallseqid` and `sallacc` print it (`FailedLookup::full`,
     /// `accession`).
     pub(crate) align_id: [Cow<'a, [u8]>; 2],
+    /// The read of the run's rank that the printing of `align_id` makes
+    /// (`ParsedSubject::alignment_tabular_rank`; `FailedLookup::rank`).
+    pub(crate) align_rank: PrintedRank,
     /// Whether `SetSubjectId` throws (`FailedLookup::subject_id`).
     pub(crate) subject_id: bool,
     /// Whether `x_SetSubjectIds` throws, after the lines that `SubjectValues::all_ids` then holds
@@ -157,6 +164,7 @@ impl<'a> FailedValues<'a> {
             let [full, accession] = subject.alignment_tabular_ids();
             FailedValues {
                 align_id: [Cow::Owned(full), Cow::Owned(accession)],
+                align_rank: subject.alignment_tabular_rank(),
                 subject_id: subject_id || empty_handle,
                 all_ids: all_ids && !empty_handle,
                 thrown: None,
@@ -174,6 +182,7 @@ impl<'a> FailedValues<'a> {
         let [full, accession] = subject.alignment_tabular_ids();
         FailedValues {
             align_id: [Cow::Owned(full), Cow::Owned(accession)],
+            align_rank: subject.alignment_tabular_rank(),
             subject_id: false,
             all_ids: false,
             thrown: Some((
@@ -197,6 +206,7 @@ impl<'a> FailedValues<'a> {
                     full: &self.align_id[0],
                     gi,
                     accession: &self.align_id[1],
+                    rank: self.align_rank,
                     exception,
                     bioseq_only,
                 },
@@ -205,6 +215,7 @@ impl<'a> FailedValues<'a> {
                 crate::report::tabular::FailedLookup {
                     full: &self.align_id[0],
                     accession: &self.align_id[1],
+                    rank: self.align_rank,
                     subject_id: self.subject_id,
                     all_ids: self.all_ids.then_some(all_ids),
                     empty_handle: self.empty_handle,
@@ -232,6 +243,7 @@ impl<'a> SubjectValues<'a> {
             accession: Cow::Borrowed(&[]),
             accession_version: Cow::Borrowed(&[]),
             gi: 0,
+            rank: PrintedRank::none(),
             all_ids: Vec::new(),
             titles: None,
             length: subject.thrown_length(length),
@@ -277,6 +289,7 @@ impl<'a> SubjectValues<'a> {
             accession: Cow::Owned(accession),
             accession_version: Cow::Owned(accession_version),
             gi: subject.tabular_gi(),
+            rank: subject.tabular_rank(),
             all_ids: all.ids,
             titles: titles.then(|| {
                 subject
@@ -365,6 +378,7 @@ impl<'a> SubjectValues<'a> {
             let [full, accession] = crate::algorithm::common::database::failed_general_lookup(oid);
             FailedValues {
                 align_id: [Cow::Owned(full), Cow::Owned(accession)],
+                align_rank: PrintedRank::none(),
                 subject_id: true,
                 all_ids: true,
                 thrown: None,
@@ -383,6 +397,7 @@ impl<'a> SubjectValues<'a> {
             accession_version: accession.clone(),
             accession,
             gi: 0,
+            rank: PrintedRank::none(),
             all_ids: Vec::new(),
             titles: Some(vec![title]),
             length: if spec.has(TabularField::SubjectLength) {
@@ -411,6 +426,7 @@ impl<'a> SubjectValues<'a> {
             accession: Cow::Borrowed(accession.as_slice()),
             accession_version: Cow::Borrowed(accession_version.as_slice()),
             gi: bioseq.gi(),
+            rank: PrintedRank::none(),
             all_ids: if all_deflines {
                 bioseq.all_ids().to_vec()
             } else {
@@ -440,6 +456,7 @@ impl SubjectValues<'_> {
             accession: &self.accession,
             accession_version: &self.accession_version,
             gi: self.gi,
+            rank: self.rank,
             all_ids: &self.all_ids,
             length: self.length,
             titles: self.titles.as_deref(),
@@ -683,6 +700,7 @@ impl<'a> TabularSubjects<'a> {
                         let local = Cow::Borrowed(record.local_id.as_bytes());
                         Some(FailedValues {
                             align_id: [local.clone(), local],
+                            align_rank: PrintedRank::none(),
                             subject_id: true,
                             all_ids: false,
                             thrown: None,
@@ -696,6 +714,7 @@ impl<'a> TabularSubjects<'a> {
                     accession: Cow::Borrowed(id),
                     accession_version: Cow::Borrowed(id),
                     gi: 0,
+                    rank: PrintedRank::none(),
                     all_ids,
                     titles: None,
                     length,

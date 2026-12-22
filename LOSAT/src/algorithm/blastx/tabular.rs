@@ -169,6 +169,7 @@ impl SubjectValues<'_> {
         oid: usize,
     ) -> TabularSubject<'s> {
         TabularSubject {
+            rank: crate::seqid::rank::PrintedRank::none(),
             id: &self.id,
             accession: if self.accession.is_empty() {
                 &self.id
@@ -297,6 +298,7 @@ fn subject_values<'a>(
                 failed: failed_id.then(|| {
                     let local = std::borrow::Cow::Borrowed(subject.internal_id.as_bytes());
                     FailedValues {
+                        align_rank: crate::seqid::rank::PrintedRank::none(),
                         align_id: [local.clone(), local],
                         subject_id: true,
                         all_ids: false,
@@ -365,6 +367,7 @@ fn subject_values<'a>(
                                 reported.oid(oid),
                             );
                         FailedValues {
+                            align_rank: crate::seqid::rank::PrintedRank::none(),
                             align_id: [
                                 std::borrow::Cow::Owned(full),
                                 std::borrow::Cow::Owned(accession),
@@ -879,6 +882,7 @@ pub(super) fn write_blastx_tabular(
                                 accession_version: &catch_ids.ids[2],
                                 gi: catch_ids.gi,
                                 length: query_length,
+                                rank: crate::seqid::rank::PrintedRank::none(),
                             };
                             catch_subject = TabularSubject {
                                 length: if spec.reads_subject_bioseq() {

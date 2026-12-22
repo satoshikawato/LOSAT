@@ -67,7 +67,7 @@ use crate::report::tabular_seqalign::{
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{
-    compare, compare_ordered, match_keys_hashed, tabular_id, Sic, TabularId,
+    compare, compare_ordered, match_keys_hashed, tabular_id_with, Sic, TabularId,
 };
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
@@ -914,6 +914,7 @@ impl<'r> QueryEntry<'r> {
             accession_version: &self.ids.tabular[2],
             gi: self.ids.gi,
             length: usize::try_from(self.length).unwrap_or(0),
+            rank: PrintedRank::of(&self.ids.ids),
         }
     }
 
@@ -4409,13 +4410,20 @@ pub(super) fn print_object(
                 let id = align
                     .seq_id(1)
                     .map_err(|stop| read_stop(ReadStop::Stop(stop)))?;
+                // Made before its printing, which reads the run's rank (`settled`).
+                let rank = crate::seqid::rank::settled();
                 pushed = [TabularId::Full, TabularId::Accession].map(|kind| {
                     let mut out = Vec::new();
-                    tabular_id(std::slice::from_ref(id), kind, &mut out);
+                    let Ok(()) = tabular_id_with(rank, std::slice::from_ref(id), kind, &mut out);
                     out
                 });
-                subject.lookup =
-                    caught_lookup(subject.lookup, &pushed[0], id.gi().unwrap_or(0), &pushed[1]);
+                subject.lookup = caught_lookup(
+                    subject.lookup,
+                    &pushed[0],
+                    id.gi().unwrap_or(0),
+                    &pushed[1],
+                    PrintedRank::of([id]),
+                );
             }
             let mut query_row = query.query();
             if let Some(length) = row.query_length {
@@ -4445,6 +4453,7 @@ pub(super) fn print_object(
                     gi: caught.gi,
                     // A query without a Bioseq throws before its length is set.
                     length: if query.found() { query_row.length } else { 0 },
+                    rank: PrintedRank::of([id]),
                 }
             } else {
                 query_row
@@ -4866,17 +4875,19 @@ fn subject_header_texts(
 
 /// The lookup of a row's subject whose length throws in its subject block (`GetBioseqLength`):
 /// the catch's (`MapLengthLookup`), which pushes the row's Seq-align id (`full`, `gi`,
-/// `accession`), after the subject's own lookup `own` (whether its `SetSubjectId` throws).
+/// `accession`, whose printing reads the run's rank as `rank` says), after the subject's own lookup `own` (whether its `SetSubjectId` throws).
 fn caught_lookup<'a>(
     own: SubjectLookup<'_>,
     full: &'a [u8],
     gi: i64,
     accession: &'a [u8],
+    rank: PrintedRank,
 ) -> SubjectLookup<'a> {
     SubjectLookup::MapLength(MapLengthLookup {
         full,
         gi,
         accession,
+        rank,
         subject_id: matches!(own, SubjectLookup::Failed(f) if f.subject_id),
     })
 }
@@ -4893,7 +4904,7 @@ fn row_looks_up_names(
 ) -> bool {
     let mut subject = entry.values.subject(None, entry.nucleotide, -1, -1);
     if length_throws {
-        subject.lookup = caught_lookup(subject.lookup, b"", 0, b"");
+        subject.lookup = caught_lookup(subject.lookup, b"", 0, b"", PrintedRank::none());
     }
     writer.sets_subject(&subject) && !TabularNames::row_lookups(spec, subject.taxonomy).is_empty()
 }

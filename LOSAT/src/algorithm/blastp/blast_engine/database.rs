@@ -5348,30 +5348,22 @@ impl ListedTitles<'_> {
         hit_lists: &[Option<BlastpHitList>],
         max_target_seqs: usize,
     ) -> Result<Vec<usize>> {
-        hit_lists
-            .iter()
-            .enumerate()
-            .map(|(query, hit_list)| {
-                let Some(hit_list) = hit_list else {
-                    return Ok(max_target_seqs);
-                };
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                if self.parsed.is_empty() || count <= max_target_seqs {
-                    return Ok(max_target_seqs);
-                }
-                shared::joined_cut(
-                    query,
-                    max_target_seqs,
-                    hit_list.hsplist_array[..count].iter().map(|hsp_list| {
-                        let rank = hsp_list.oid as usize;
-                        self.parsed_subject(rank)
-                            .map(|subject| (self.listed.ordinals[rank], subject))
-                    }),
-                    self.oids,
-                    self.program,
-                )
-            })
-            .collect()
+        lists_kept(hit_lists, max_target_seqs, |query, hsp_lists| {
+            if self.parsed.is_empty() {
+                return Ok(max_target_seqs);
+            }
+            shared::joined_cut(
+                query,
+                max_target_seqs,
+                hsp_lists.iter().map(|hsp_list| {
+                    let rank = hsp_list.oid as usize;
+                    self.parsed_subject(rank)
+                        .map(|subject| (self.listed.ordinals[rank], subject))
+                }),
+                self.oids,
+                self.program,
+            )
+        })
     }
 
     /// The `stitle` text of every listed subject, by rank: the stored title (an empty
@@ -5426,6 +5418,38 @@ impl ListedTitles<'_> {
         }
         Ok(())
     }
+}
+
+/// The frame of psiblast's cut of its traceback hit lists `hit_lists` (in the order of the
+/// reports) to `max_target_seqs` subjects (`PruneSeqalign`, cited at `shared::pruned_kept`): the
+/// number of HSP lists that each list keeps, `max_target_seqs` for a missing list and for one of
+/// at most `max_target_seqs` HSP lists, otherwise `kept(query, hsp_lists)` of its first
+/// `hsplist_count` HSP lists (`query`: the list's index). The one frame of a database's cut
+/// (`ListedTitles::joined_cut`) and of that of `-subject` records read with `-parse_deflines`
+/// (`report_prep::records_joined_cut`); an error of `kept` ends the cut.
+pub(super) fn lists_kept<E>(
+    hit_lists: &[Option<BlastpHitList>],
+    max_target_seqs: usize,
+    mut kept: impl FnMut(
+        usize,
+        &[crate::algorithm::blastp::hsp::BlastpHspList],
+    ) -> std::result::Result<usize, E>,
+) -> std::result::Result<Vec<usize>, E> {
+    hit_lists
+        .iter()
+        .enumerate()
+        .map(|(query, hit_list)| match hit_list {
+            Some(hit_list) => {
+                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                if count <= max_target_seqs {
+                    Ok(max_target_seqs)
+                } else {
+                    kept(query, &hit_list.hsplist_array[..count])
+                }
+            }
+            None => Ok(max_target_seqs),
+        })
+        .collect()
 }
 
 // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search writes a block's rows before the next block is

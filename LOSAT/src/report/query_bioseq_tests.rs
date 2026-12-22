@@ -990,6 +990,7 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
             other_database: None,
         }];
         found_dropped_query(&id(text), None, &databases, 1, "PSIBLAST")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string())
     };
     let mixed = open(&["pP", "pU"]);
@@ -1040,6 +1041,7 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
             1,
             "DELTABLAST",
         )
+        .map(|(load, _)| load)
         .map_err(|error| error.to_string())
     };
     let shown = later("ref|NP_999999.1|").unwrap_err();
@@ -1101,15 +1103,18 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
         found_dropped_query(&id(text), None, &databases, 1, "DELTABLAST")
             .map_err(|error| error.to_string())
     };
+    // With the domain loader's answer, which the run checks at the end of the batch: the
+    // sequence that it gives and the one whose load registers its ids.
+    let ask = |given, loaded| Some(DomainAsk { given, loaded });
     assert_eq!(
         with_domain("lcl|Query_2"),
-        Ok(Some(DroppedLoad::Find(0, 2)))
+        Ok((Some(DroppedLoad::Find(0, 2)), ask(Some(2), Some(2))))
     );
     assert_eq!(
         with_domain("ref|NP_100001.1|"),
-        Ok(Some(DroppedLoad::Find(1, 1)))
+        Ok((Some(DroppedLoad::Find(1, 1)), ask(None, None)))
     );
-    assert_eq!(with_domain("lcl|Query_3"), Ok(None));
+    assert_eq!(with_domain("lcl|Query_3"), Ok((None, ask(None, None))));
 }
 
 /// A dropped query's Seq-id that more than one sequence of the database holds, or holds in another
@@ -1143,6 +1148,7 @@ fn a_dropped_querys_find_is_the_lookups_first_holder_with_that_definition_line()
             other_database: None,
         }];
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string())
     };
     for batches in [1, 2] {
@@ -4681,6 +4687,7 @@ fn a_dropped_query_is_found_in_the_database_by_a_weak_id() {
             other_database: None,
         }];
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string())
     };
     assert_eq!(
@@ -4747,6 +4754,7 @@ fn a_dropped_query_whose_kept_bioseq_the_run_decides_is_refused() {
     }];
     assert_eq!(
         found_dropped_query(&id("pir|AB12|"), None, &databases, 1, "psiblast")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string()),
         Ok(Some(DroppedLoad::Find(0, 0)))
     );
@@ -4780,6 +4788,7 @@ fn a_dropped_query_that_a_case_variant_holds_is_refused_in_a_run_of_several_batc
             other_database: None,
         }];
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string())
     };
     // `lcl|Abc`: held as `lcl|abc` and `lcl|ABC`, neither exactly.
@@ -4813,6 +4822,7 @@ fn a_dropped_query_that_a_case_variant_holds_is_refused_in_a_run_of_several_batc
             other_database: None,
         }];
         found_dropped_query(&id(text), None, &databases, batches, "PSIBLAST")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string())
     };
     assert_eq!(in_list("lcl|Abc", 1), Ok(None));
@@ -5231,7 +5241,9 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
          deltablast"
     );
     assert_eq!(
-        found_dropped_query(&id("lcl|555"), None, &[main()], 1, "deltablast").unwrap(),
+        found_dropped_query(&id("lcl|555"), None, &[main()], 1, "deltablast")
+            .unwrap()
+            .0,
         Some(DroppedLoad::Find(0, 0))
     );
     assert!(
@@ -5283,7 +5295,8 @@ fn a_domain_database_is_unsure_of_another_holder_in_a_run_of_one_batch() {
             1,
             "deltablast"
         )
-        .unwrap(),
+        .unwrap()
+        .0,
         Some(DroppedLoad::Find(1, 3))
     );
 }
@@ -5340,6 +5353,7 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
     }
     let found = |databases: &[ScopeDatabase<'_, '_>], text: &str| {
         found_dropped_query(&id(text), None, databases, 1, "DELTABLAST")
+            .map(|(load, _)| load)
             .map_err(|error| error.to_string())
     };
     assert_eq!(found(std::slice::from_ref(&main), "gb|AB000001|"), Ok(None));
@@ -5363,7 +5377,10 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
         (&b"AB000001.1"[..], &b"dom gb one"[..])
     );
     let report = DroppedReport {
-        domain: Some(&both[0]),
+        domain: Some(ReportDomain {
+            database: &both[0],
+            several_batches: false,
+        }),
         ..DroppedReport::default()
     };
     assert_eq!(report.hit(&subject("lcl|AB000001")), DroppedHit::Database);
@@ -5470,7 +5487,10 @@ fn a_scope_database_is_unsure_where_the_header_read_posts_the_utf8_warning() {
         assert!(refusal.contains(words), "{words}: {refusal}");
     }
     let report = DroppedReport {
-        domain: Some(&utf8),
+        domain: Some(ReportDomain {
+            database: &utf8,
+            several_batches: false,
+        }),
         ..DroppedReport::default()
     };
     let held = subject("lcl|Query_1");
@@ -5512,7 +5532,10 @@ fn a_dropped_report_asks_the_domain_database_only_for_a_sequence_found_as_a_quer
         other_database: None,
     };
     let report = DroppedReport {
-        domain: Some(&domain),
+        domain: Some(ReportDomain {
+            database: &domain,
+            several_batches: false,
+        }),
         ..DroppedReport::default()
     };
     let held = subject("lcl|Query_1");
@@ -5616,7 +5639,10 @@ fn a_dropped_reports_hit_is_the_database_the_catch_or_the_domain_database() {
         other_database: None,
     };
     let with_domain = DroppedReport {
-        domain: Some(&domain),
+        domain: Some(ReportDomain {
+            database: &domain,
+            several_batches: false,
+        }),
         ..DroppedReport::default()
     };
     for text in ["lcl|Query_1", "lcl|QUERY_1", "lcl|MyProf"] {
@@ -5631,7 +5657,10 @@ fn a_dropped_reports_hit_is_the_database_the_catch_or_the_domain_database() {
         DroppedHit::Database
     );
     let both = DroppedReport {
-        domain: Some(&domain),
+        domain: Some(ReportDomain {
+            database: &domain,
+            several_batches: false,
+        }),
         query: Some(&plain),
     };
     assert_eq!(both.hit(&subject("lcl|Query_1")), DroppedHit::Domain);
@@ -5846,10 +5875,16 @@ fn a_dropped_querys_load_that_throws_ends_the_walk_of_the_loaders() {
     ];
     for batches in [1, 2] {
         for databases in [&alone[..], &with_domain[..]] {
+            // The domain loader's answer in a run of one batch: it gives the dual record, whose
+            // load throws before it registers its ids.
+            let ask = (batches == 1 && databases.len() == 2).then_some(DomainAsk {
+                given: Some(1),
+                loaded: None,
+            });
             assert_eq!(
                 found_dropped_query(&query, None, databases, batches, "PSIBLAST")
                     .map_err(|error| error.to_string()),
-                Ok(Some(DroppedLoad::Throws(0, 1))),
+                Ok((Some(DroppedLoad::Throws(0, 1)), ask)),
                 "batches: {batches}, databases: {}",
                 databases.len()
             );
@@ -5903,9 +5938,35 @@ fn a_dropped_reports_hit_whose_domain_load_throws_is_a_catch_where_its_own_load_
     let caught = DroppedQuery::new(&id("pdb|1AB1|A"), None, None);
     let report = DroppedReport {
         query: Some(&caught),
-        domain: Some(&domain),
+        domain: Some(ReportDomain {
+            database: &domain,
+            several_batches: false,
+        }),
     };
     assert_eq!(report.hit(&dual), DroppedHit::Caught);
+    // The domain loader's answer, which the run checks at the end of the batch: it gives the dual
+    // record, whose load throws before it registers its ids; none in a run of several batches.
+    assert_eq!(
+        report.hit_asking(&dual),
+        (
+            DroppedHit::Caught,
+            Some((
+                id("pdb|1AB1|A"),
+                DomainAsk {
+                    given: Some(1),
+                    loaded: None
+                }
+            ))
+        )
+    );
+    let several = DroppedReport {
+        query: Some(&caught),
+        domain: Some(ReportDomain {
+            database: &domain,
+            several_batches: true,
+        }),
+    };
+    assert_eq!(several.hit_asking(&dual), (DroppedHit::Caught, None));
     let found = DroppedQuery::new(
         &id("pdb|1AB1|A"),
         Some(DroppedFind {
@@ -5929,7 +5990,10 @@ fn a_dropped_reports_hit_whose_domain_load_throws_is_a_catch_where_its_own_load_
     for query in [Some(&found), Some(&other_chain), None] {
         let report = DroppedReport {
             query,
-            domain: Some(&domain),
+            domain: Some(ReportDomain {
+                database: &domain,
+                several_batches: false,
+            }),
         };
         let what = query.map(|query| query.find.is_some());
         assert_eq!(report.hit(&dual), DroppedHit::Database, "{what:?}");

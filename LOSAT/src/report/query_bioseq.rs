@@ -3452,6 +3452,10 @@ pub(crate) struct DomainAsk {
     loaded: Option<u32>,
 }
 
+/// The domain loader's answer for the Seq-align id of a domain database sequence that a dropped
+/// query's report shows past that loader ([`DroppedReport::hit_asking`]), with that id.
+pub(crate) type HitAsk = (crate::seqid::ParsedSeqId, DomainAsk);
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:58
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-597
@@ -3873,10 +3877,7 @@ impl DroppedReport<'_> {
     /// serves nothing, or a sequence whose load throws and whose catch the report writes): the
     /// domain loader's loads, which no record holds before the search, may answer the id
     /// otherwise, so the run checks it at the end of the batch ([`DomainAsk`]).
-    pub(crate) fn hit_asking(
-        &self,
-        subject: &ParsedSubject,
-    ) -> (DroppedHit, Option<(crate::seqid::ParsedSeqId, DomainAsk)>) {
+    pub(crate) fn hit_asking(&self, subject: &ParsedSubject) -> (DroppedHit, Option<HitAsk>) {
         let keys = subject.reported_keys();
         let caught = self.query.is_some_and(|query| {
             query.find.is_none() && query.own.is_some_and(|own| keys.own.contains(&own))
@@ -3947,7 +3948,7 @@ pub(crate) struct DroppedQueries {
     /// The domain loader's answers for the Seq-align ids of the domain database sequences that the
     /// reports of the dropped queries show past that loader in a run of one query batch
     /// (`note_hit_asks`), which the run checks at the end of the batch against its loads.
-    hit_asks: std::sync::Mutex<Vec<(crate::seqid::ParsedSeqId, DomainAsk)>>,
+    hit_asks: std::sync::Mutex<Vec<HitAsk>>,
 }
 
 impl DroppedQueries {
@@ -3966,7 +3967,7 @@ impl DroppedQueries {
     /// Records the domain loader's answers `asks` of a call's checks of its dropped queries'
     /// reports (`DroppedReport::hit_asking`, `blast_engine::refuse_dropped_hits`), which the run
     /// checks at the end of the batch against the domain loader's loads ([`DomainAsk`]).
-    pub(crate) fn note_hit_asks(&self, asks: Vec<(crate::seqid::ParsedSeqId, DomainAsk)>) {
+    pub(crate) fn note_hit_asks(&self, asks: Vec<HitAsk>) {
         if asks.is_empty() {
             return;
         }

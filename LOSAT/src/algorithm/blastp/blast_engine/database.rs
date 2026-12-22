@@ -2639,7 +2639,7 @@ impl ListedTitles<'_> {
         &self,
         hit_lists: &[Option<BlastpHitList>],
         report: impl Fn(usize) -> crate::report::query_bioseq::DroppedReport<'r>,
-    ) -> Result<Vec<(crate::seqid::ParsedSeqId, crate::report::query_bioseq::DomainAsk)>> {
+    ) -> Result<Vec<crate::report::query_bioseq::HitAsk>> {
         let mut asks = Vec::new();
         if self.parsed.is_empty() {
             return Ok(asks);

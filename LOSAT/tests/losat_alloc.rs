@@ -220,7 +220,7 @@ fn threads_keep_their_bytes_while_others_allocate() {
                     match draw.next() % 5 {
                         0 | 1 => {
                             let l = layout(draw.size(), 8);
-                            let zero = draw.next() % 2 == 0;
+                            let zero = draw.next().is_multiple_of(2);
                             // SAFETY: a nonzero size.
                             let p = unsafe {
                                 if zero {

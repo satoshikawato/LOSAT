@@ -17,7 +17,7 @@ use crate::report::serial::xml::{XmlEncoder, XmlPost, XmlThrow};
 
 use super::hsp::{mask_query_row, recount, round6, MaskLetter};
 use super::names::NO_DEFINITION_LINE;
-use super::records::{QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
+use super::records::{QueryIdRead, QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::common::GapEditOp;
 use crate::core::subject_pos::SubjectPos;
 use crate::ncbi_exception::program_prefix;
@@ -247,6 +247,7 @@ fn write_header(
     out: &mut Vec<u8>,
     run: &XmlRun<'_>,
     first: &XmlQuery<'_>,
+    (id, title): (&[u8], &[u8]),
     posts: &mut Vec<DocumentPost>,
 ) -> Result<Option<Box<XmlThrow>>> {
     let start = out.len();
@@ -257,8 +258,8 @@ fn write_header(
     string_member(&mut enc, "version", 1, run.version.as_bytes());
     string_member(&mut enc, "reference", 2, run.reference.as_bytes());
     string_member(&mut enc, "db", 3, run.db_name);
-    string_member(&mut enc, "query-ID", 4, first.id);
-    string_member(&mut enc, "query-def", 5, query_def(first.title));
+    string_member(&mut enc, "query-ID", 4, id);
+    string_member(&mut enc, "query-def", 5, query_def(title));
     int_member(&mut enc, "query-len", 6, first.len);
     write_parameters(&mut enc, run);
     enc.raw(b"\n<BlastOutput_iterations>");
@@ -650,6 +651,9 @@ pub struct BlastXmlWriter {
     posts: DocumentPosts,
     /// The caller's output buffer between its calls (`StructuredXml::take_out`).
     out: Vec<u8>,
+    /// The read of the run's rank that the making of the next query's id makes
+    /// (`read_next_query`); none for a search's.
+    query_read: QueryIdRead,
 }
 
 impl BlastXmlWriter {
@@ -661,7 +665,39 @@ impl BlastXmlWriter {
             scratch: Scratch::default(),
             posts: DocumentPosts::default(),
             out: Vec::new(),
+            query_read: QueryIdRead::default(),
         }
+    }
+
+    /// The read of the run's rank that the making of the next query's id makes (blast_formatter's
+    /// query, whose id and title it made before with the run's settled rank): once for the
+    /// header that the first query fills, once for its `Iteration`.
+    pub fn read_next_query(&mut self, read: QueryIdRead) {
+        self.query_read = read;
+    }
+
+    /// The id and title of `query` that the header or `Iteration` made now writes
+    /// (`QueryIdRead::shown`), with the post of a failed read before the `at` bytes of the output.
+    fn shown_query<'q>(
+        &mut self,
+        read: &'q QueryIdRead,
+        query: &XmlQuery<'q>,
+        at: usize,
+        app: &str,
+    ) -> (&'q [u8], &'q [u8]) {
+        let (id, title, failed) = read.shown(query.id, query.title);
+        if let Some(error) = failed {
+            self.posts.posts.push(DocumentPost {
+                at,
+                text: crate::ncbi_exception::error_post_line(
+                    None,
+                    program_prefix(app),
+                    error.post().as_bytes(),
+                ),
+                cerr: false,
+            });
+        }
+        (id, title)
     }
 }
 
@@ -701,10 +737,12 @@ impl StructuredXml for BlastXmlWriter {
                 cerr: true,
             });
         }
+        let read = std::mem::take(&mut self.query_read);
         if self.iterations == 0 {
             // The header is written outside the `try` of the queries (`Site::Report`).
             let header = out.len();
-            if let Some(thrown) = write_header(out, run, query, &mut self.posts.posts)? {
+            let shown = self.shown_query(&read, query, header, run.app);
+            if let Some(thrown) = write_header(out, run, query, shown, &mut self.posts.posts)? {
                 // No `Iteration` and no `Hit` of the query is made: the run ends after the posts.
                 self.posts.ends_run = Some(Box::new(thrown.exception()));
                 return Ok(());
@@ -724,13 +762,14 @@ impl StructuredXml for BlastXmlWriter {
         // it; an exception leaves the whole `Iteration` out (its number still counts) and no
         // hit is made.
         let start = out.len();
+        let (id, title) = self.shown_query(&read, query, start, run.app);
         let mut tail = std::mem::take(&mut self.scratch.tail);
         tail.clear();
         let mut enc = XmlEncoder::object(out);
         enc.begin_sequence("Iteration");
         int_member(&mut enc, "iter-num", 0, self.iterations as i32);
-        string_member(&mut enc, "query-ID", 1, query.id);
-        string_member(&mut enc, "query-def", 2, query_def(query.title));
+        string_member(&mut enc, "query-ID", 1, id);
+        string_member(&mut enc, "query-def", 2, query_def(title));
         int_member(&mut enc, "query-len", 3, query.len);
         let head_end = enc.written();
         write_statistics(&mut enc, run, &query.stats);

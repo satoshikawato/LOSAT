@@ -50,7 +50,7 @@ use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::{unsupported_score_matrix, FormattingMatrix};
 use crate::report::blast_xml::records::{
-    HitTaxonomy, QueryMask, ResultSet, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats,
+    HitTaxonomy, QueryIdRead, QueryMask, ResultSet, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats,
 };
 use crate::report::blast_xml::subjects::SubjectNames;
 use crate::report::blast_xml::writer::{
@@ -74,6 +74,7 @@ use crate::report::tabular_seqalign::GeneticCodes;
 use crate::report::tabular_seqalign::{pair_denseg, row_extent};
 use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
+use crate::seqid::rank::PrintedRank;
 use crate::seqid::ParsedSeqId;
 
 /// Whether `outfmt` is one of the structured XML / JSON formats (5, 13, 14, 15, 16) that span
@@ -155,6 +156,15 @@ enum DocWriter {
 }
 
 impl DocWriter {
+    /// The read of the run's rank that BLAST XML's making of the next query's id makes
+    /// (`BlastXmlWriter::read_next_query`); XML2 and JSON read it before they make the query's
+    /// hits (`StaleQuery::shown`).
+    fn read_next_query(&mut self, read: &QueryIdRead) {
+        if let DocWriter::Xml5(writer) = self {
+            writer.read_next_query(read.clone());
+        }
+    }
+
     fn is_xml2(&self) -> bool {
         matches!(self, DocWriter::Xml2(_))
     }
@@ -232,6 +242,9 @@ struct StaleQuery {
     /// its Bioseq's best id: every reader reads the two alike) or the query has none (`seq_id`
     /// stands for it). Boxed: the field of a query without one is a pointer's width.
     result_id: Option<Box<ParsedSeqId>>,
+    /// The read of the run's rank that each making of the query's XML id makes, and the
+    /// `catch`'s id where it fails (`located_identity`).
+    read: QueryIdRead,
 }
 
 impl StaleQuery {
@@ -249,7 +262,29 @@ impl StaleQuery {
             len,
             seq_id: seq_id.cloned(),
             result_id,
+            read: QueryIdRead::default(),
         }
+    }
+
+    /// The summary with the read `read` of its XML id's making (`located_identity`).
+    fn with_read(mut self, read: QueryIdRead) -> Self {
+        self.read = read;
+        self
+    }
+
+    /// The id and title that an XML2/JSON `Search` made now shows for the query: the read of
+    /// its id's making (`QueryIdRead::shown`), whose failure NCBI's `catch` takes after the read's
+    /// post; none where the query's Bioseq handle conflicts (`conflicted`: `GetBioseqHandle`
+    /// throws before the id is made, and the `Search` shows `fasta_id`).
+    fn shown(&self, conflicted: bool, diag: &mut Diag) -> (Vec<u8>, Vec<u8>) {
+        if conflicted {
+            return (self.id.clone(), self.title.clone());
+        }
+        let (id, title, failed) = self.read.shown(&self.id, &self.title);
+        if let Some(error) = failed {
+            diag.err_post(&error.post());
+        }
+        (id.to_vec(), title.to_vec())
     }
 
     /// The results' query id (`ends_held`).
@@ -540,9 +575,12 @@ fn xml2_subject_names(subject: &Subject) -> Arc<[String]> {
 /// `CAlignFormatUtil::GetSeqIdString` believing local ids of a Bioseq with the ids `ids`:
 /// `WorstRank` best id as `GetBareId`.
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:623-666
+/// Made before the report prints it, with the run's settled rank (`seqid::rank::settled`): the
+/// printing reads the run's rank (`QueryIdRead`).
 fn seq_id_string<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>) -> String {
     let mut out = Vec::new();
-    crate::seqid::label::seq_id_string(ids, &mut out);
+    let Ok(()) =
+        crate::seqid::label::seq_id_string_with(crate::seqid::rank::settled(), ids, &mut out);
     String::from_utf8_lossy(&out).into_owned()
 }
 
@@ -575,6 +613,15 @@ fn xml_query_identity(bioseq: Bioseq<'_>) -> Result<(Vec<u8>, Vec<u8>)> {
 /// A query's XML id, title, the FASTA form of its best id and that id (`located_identity`).
 type QueryIdentity<'q> = (Vec<u8>, Vec<u8>, Vec<u8>, Option<&'q ParsedSeqId>);
 
+/// The FASTA form of the id `id`, or nothing.
+fn fasta_of(id: Option<&ParsedSeqId>) -> Vec<u8> {
+    let mut fasta_id = Vec::new();
+    if let Some(id) = id {
+        crate::seqid::label::fasta(id, &mut fasta_id);
+    }
+    fasta_id
+}
+
 /// The XML query id and title (`xml_query_identity`), the FASTA form of the best id and that id
 /// of the query `query`: of its Bioseq (a query Bioseq, the `-subject` Bioseq of a location), of
 /// the Bioseq that the database's loader makes for a location (the ids and title of its
@@ -584,41 +631,56 @@ type QueryIdentity<'q> = (Vec<u8>, Vec<u8>, Vec<u8>, Option<&'q ParsedSeqId>);
 /// of line RG-F3 item 5L).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-566
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:585-596
-fn located_identity<'q>(query: &'q QueryEntry<'_>, protein: bool) -> Result<QueryIdentity<'q>> {
-    let fasta_of = |best: Option<&ParsedSeqId>| {
-        let mut fasta_id = Vec::new();
-        if let Some(best) = best {
-            crate::seqid::label::fasta(best, &mut fasta_id);
-        }
-        fasta_id
-    };
+///
+/// With it the read of the run's rank that NCBI's `GetSeqIdString` of the Bioseq makes, which
+/// the report makes where it writes the id (`QueryIdRead`; the id and title are made here with the
+/// run's settled rank): of the query Bioseq's ids, or of the definition line's ids of a location's
+/// database sequence; none for a location that no place holds (`GetBioseqCore` of its null handle
+/// throws first). Its `catch` writes the location's Seq-id (probe of line DBID seqrank-junk
+/// s6/fmt x13-x16 of NCBI BLAST+ 2.17.0: `gi|9`, no title).
+fn located_identity<'q>(
+    query: &'q QueryEntry<'_>,
+    protein: bool,
+) -> Result<(QueryIdentity<'q>, QueryIdRead)> {
     if let Some(bioseq) = query.bioseq() {
         let (id, title) = xml_query_identity(bioseq)?;
         let best = bioseq.best_id();
-        return Ok((id, title, fasta_of(best), best));
+        let read = QueryIdRead {
+            rank: PrintedRank::of(bioseq.ids()),
+            caught_id: fasta_of(best),
+        };
+        return Ok(((id, title, fasta_of(best), best), read));
     }
-    let best = crate::seqid::rank::unmigrated::find_best(
-        query.scope_ids(),
-        crate::seqid::rank::unmigrated::text_score,
-    );
+    let rank = crate::seqid::rank::settled();
+    let Ok(best) = crate::seqid::rank::find_best(query.scope_ids(), |id| {
+        crate::seqid::rank::text_score_with(rank, id)
+    });
     let fasta_id = fasta_of(best);
     let seq_id = best;
     let Some((_, subject)) = query.database_sequence() else {
-        return Ok((fasta_id.clone(), Vec::new(), fasta_id, seq_id));
+        let read = QueryIdRead::default();
+        return Ok(((fasta_id.clone(), Vec::new(), fasta_id, seq_id), read));
     };
-    match subject.bioseq_title(protein, false) {
+    let read = QueryIdRead {
+        rank: PrintedRank::of(query.scope_ids()),
+        caught_id: query
+            .location()
+            .map_or_else(|| fasta_id.clone(), |at| fasta_of(Some(at))),
+    };
+    let identity = match subject.bioseq_title(protein, false) {
         Ok(defline) if defline.reads_past_end => {
-            Err(crate::report::blast_xml::names::Refusal::ReadsPastEnd
-                .error(PROGRAM, "a query title"))
+            return Err(crate::report::blast_xml::names::Refusal::ReadsPastEnd
+                .error(PROGRAM, "a query title"));
         }
-        Ok(defline) => Ok((
+        Ok(defline) => (
             seq_id_string(query.scope_ids()).into_bytes(),
             defline.text,
             fasta_id,
             seq_id,
-        )),
-        Err(_) => Ok((fasta_id.clone(), Vec::new(), fasta_id, seq_id)),
-    }
+        ),
+        Err(_) => (fasta_id.clone(), Vec::new(), fasta_id, seq_id),
+    };
+    Ok((identity, read))
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
@@ -1219,7 +1281,7 @@ impl Document {
                 .map_or(&queries[scope.shown_bioseq(shown)], |&at| {
                     lookups.entry(&queries, at)
                 });
-            let identity = located_identity(block, query_protein)?;
+            let (identity, read) = located_identity(block, query_protein)?;
             let len = match locs.get(shown) {
                 Some(&loc) => location_length(loc, block),
                 None => block.length as i32,
@@ -1229,7 +1291,7 @@ impl Document {
             // The results' query id, which NCBI's held XML2/JSON report compares: a location's
             // Seq-id, a query Bioseq's best id (`q`'s own, not the shown query's), kept where it is
             // not the shown query's best id (`StaleQuery::result_id`).
-            stale.push(StaleQuery::new(identity, len, query.result_id()));
+            stale.push(StaleQuery::new(identity, len, query.result_id()).with_read(read));
         }
         self.stale_queries = stale;
 
@@ -1292,6 +1354,9 @@ impl Document {
                             diag,
                         )?;
                     }
+                    // The `Search`'s id is made before its hits (blastxml2_format.cpp:585-594).
+                    let conflicted = query_scope.conflicted(q_stale.seq_id.as_ref());
+                    let (id, title) = q_stale.shown(conflicted, diag);
                     let mut data = HitData::default();
                     let hits = maker.fill_hits(
                         groups,
@@ -1304,8 +1369,8 @@ impl Document {
                     self.held_iters.push(HeldIter {
                         seq_id: q_stale.seq_id.clone().map(Cow::Owned),
                         result_id: q_stale.result_id().cloned().map(Cow::Owned),
-                        id: Cow::Owned(q_stale.id.clone()),
-                        title: Cow::Owned(q_stale.title.clone()),
+                        id: Cow::Owned(id),
+                        title: Cow::Owned(title),
                         fasta_id: Cow::Owned(q_stale.fasta_id.clone()),
                         len: q_stale.len,
                         stats: obj_stats,
@@ -1318,6 +1383,8 @@ impl Document {
                 }
                 let conflicted = query_scope.conflicted(q_stale.seq_id.as_ref());
                 self.head.report_data()?;
+                // The `Search`'s id is made before its hits (blastxml2_format.cpp:585-594).
+                let (id, title) = q_stale.shown(conflicted, diag);
                 let mut data = std::mem::take(&mut self.hit_data);
                 let hits = maker.fill_hits(
                     groups,
@@ -1330,8 +1397,8 @@ impl Document {
                 let iter = HeldIter {
                     seq_id: q_stale.seq_id.as_ref().map(Cow::Borrowed),
                     result_id: q_stale.result_id().map(Cow::Borrowed),
-                    id: Cow::Borrowed(&q_stale.id),
-                    title: Cow::Borrowed(&q_stale.title),
+                    id: Cow::Owned(id),
+                    title: Cow::Owned(title),
                     fasta_id: Cow::Borrowed(&q_stale.fasta_id),
                     len: q_stale.len,
                     stats: obj_stats,
@@ -1372,6 +1439,7 @@ impl Document {
             };
 
             self.head.report_data()?;
+            self.writer.read_next_query(&q_stale.read);
             let mut hit_posts = HitPosts::default();
             // The parts of the report written so far (`HitSink::drain`).
             let mut carry = PartCarry::default();
@@ -1492,11 +1560,13 @@ impl Document {
                     )?;
                 }
                 let q_stale = &self.stale_queries[q_idx];
+                let conflicted = query_scope.conflicted(q_stale.seq_id.as_ref());
+                let (id, title) = q_stale.shown(conflicted, diag);
                 self.held_iters.push(HeldIter {
                     seq_id: q_stale.seq_id.clone().map(Cow::Owned),
                     result_id: q_stale.result_id().cloned().map(Cow::Owned),
-                    id: Cow::Owned(q_stale.id.clone()),
-                    title: Cow::Owned(q_stale.title.clone()),
+                    id: Cow::Owned(id),
+                    title: Cow::Owned(title),
                     fasta_id: Cow::Owned(q_stale.fasta_id.clone()),
                     len: q_stale.len,
                     stats: obj_stats,
@@ -1510,13 +1580,17 @@ impl Document {
             }
             let q_stale = &self.stale_queries[q_idx];
             let conflicted = is_xml2 && query_scope.conflicted(q_stale.seq_id.as_ref());
+            self.head.report_data()?;
+            // The read of the id's making: XML2's before the `Search`, BLAST XML's in the writer.
+            let (id, title) = if is_xml2 {
+                q_stale.shown(conflicted, diag)
+            } else {
+                self.writer.read_next_query(&q_stale.read);
+                (q_stale.id.clone(), q_stale.title.clone())
+            };
             let xml_query = XmlQuery {
-                id: if conflicted {
-                    &q_stale.fasta_id
-                } else {
-                    &q_stale.id
-                },
-                title: if conflicted { &[] } else { &q_stale.title },
+                id: if conflicted { &q_stale.fasta_id } else { &id },
+                title: if conflicted { &[] } else { &title },
                 len: q_stale.len,
                 stats: obj_stats,
                 message: Some(b"No hits found"),
@@ -1526,7 +1600,6 @@ impl Document {
                 joins_held: false,
                 found: false,
             };
-            self.head.report_data()?;
             self.buf.clear();
             let run = self.head.xml_run();
             let written = self

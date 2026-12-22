@@ -1106,3 +1106,65 @@ fn a_report_handed_on_in_parts_of_any_size_gives_the_document_of_the_report_writ
         );
     }
 }
+
+#[test]
+fn a_failed_read_of_the_query_ids_rank_shows_the_caught_id_in_the_header_alone() {
+    // blast_formatter's database query `gi|9` (probe of line DBID seqrank-junk s5/fmt x5, NCBI
+    // BLAST+ 2.17.0 with SEQ_ID_PREFER_ACCESSION_OVER_GI=junk): the header's `GetSeqIdString`
+    // makes the run's first read, whose `catch` writes the location's Seq-id and no title after
+    // the read's post; the `Iteration`'s read gives the rank that every later read gives.
+    use crate::seqid::rank::{enter, GiRank, PrintedRank, RunRank};
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let unreadable = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let gi = crate::seqid::ParsedSeqId::Gi(9);
+    let matrix = FormattingMatrix::new("BLOSUM62").unwrap();
+    // blast_formatter's posts have no program's name.
+    let mut run = run(&matrix);
+    run.app = "";
+    let query = XmlQuery {
+        id: b"X68321.1",
+        title: b"B.taurus mRNA for cyclin A",
+        len: 45,
+        stats: STATS,
+        message: None,
+        result: ResultSet::Searched,
+        masks: &[],
+        joins_held: false,
+        found: false,
+    };
+    let read = QueryIdRead {
+        rank: PrintedRank::of([&gi]),
+        caught_id: b"gi|9".to_vec(),
+    };
+    let write = |read: &QueryIdRead| {
+        let mut out = Vec::new();
+        let mut writer = BlastXmlWriter::new(0);
+        writer.read_next_query(read.clone());
+        writer.query(&run, &query, &mut out, |_| Ok(())).unwrap();
+        (String::from_utf8(out).unwrap(), writer.take_posts().posts)
+    };
+    let (text, posts) = {
+        let _run = enter(RunRank::new(unreadable));
+        write(&read)
+    };
+    assert!(text.contains(
+        "  <BlastOutput_query-ID>gi|9</BlastOutput_query-ID>\n  <BlastOutput_query-def>No definition line</BlastOutput_query-def>\n"
+    ));
+    assert!(text.contains(
+        "  <Iteration_query-ID>X68321.1</Iteration_query-ID>\n  <Iteration_query-def>B.taurus mRNA for cyclin A</Iteration_query-def>\n"
+    ));
+    assert_eq!(posts.len(), 1);
+    assert_eq!(
+        posts[0].text,
+        b"Error: Error reading the environment variable SEQ_ID_PREFER_ACCESSION_OVER_GI as the boolean SeqId/PreferAccessionOverGi\n"
+    );
+    // A readable run's header shows the made id and title, and nothing is posted.
+    let (text, posts) = write(&read);
+    assert!(text.contains("  <BlastOutput_query-ID>X68321.1</BlastOutput_query-ID>\n"));
+    assert!(posts.is_empty());
+}

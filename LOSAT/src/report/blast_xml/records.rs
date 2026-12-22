@@ -179,6 +179,39 @@ impl ResultSet {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:552-561
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:699-707
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:585-594
+/// The read of the run's rank of a `gi` that NCBI's making of a query's XML id makes
+/// (`CBlastFormatUtil::GetSeqIdString` of its Bioseq, inside the `try` of the header,
+/// `s_BlastXMLAddIteration` and `s_SetBlastXMLSearch`), whose id and title blast_formatter made
+/// before with the run's settled rank (`seqid::rank::settled`), and the id that the `catch` writes
+/// where that read fails (`kSeqId.AsFastaString()`, no title). A search's reports read nothing
+/// here (`Default`: their ranks were read at their loads).
+#[derive(Clone, Debug, Default)]
+pub struct QueryIdRead {
+    /// The read (`PrintedRank::of` the query Bioseq's ids; none where no Bioseq is reached).
+    pub rank: crate::seqid::rank::PrintedRank,
+    /// The `catch`'s id: the FASTA form of the query location's Seq-id.
+    pub caught_id: Vec<u8>,
+}
+
+impl QueryIdRead {
+    /// The id and title that the report writes for a query whose made id and title are `id` and
+    /// `title`: those where the read succeeds, else the `catch`'s id and no title, with the
+    /// failure whose post NCBI's read made (`RankError::post`).
+    pub fn shown<'a>(
+        &'a self,
+        id: &'a [u8],
+        title: &'a [u8],
+    ) -> (&'a [u8], &'a [u8], Option<crate::seqid::rank::RankError>) {
+        match self.rank.read() {
+            Ok(()) => (id, title, None),
+            Err(error) => (self.caught_id.as_slice(), &[][..], Some(error)),
+        }
+    }
+}
+
 /// A query of the search (an `Iteration`).
 #[derive(Clone, Copy)]
 pub struct XmlQuery<'a> {

@@ -546,4 +546,8 @@ schedule (or of a workflow one of them calls); a release workflow that runs only
 does not count. `python/tests/`, pylosat's pytest suite, runs as a directory in `python.yml`;
 web/app's vitest and Playwright files (`*.test.ts`, `*.spec.ts`) run as suites in `web.yml` and are
 not read. Add the step that runs a new test file in the same pull request, and delete a test
-together with the tool it tests.
+together with the tool it tests. `check_github_yaml.py` (tested by `test_check_github_yaml.py`)
+fails `rust lint` when a YAML file under `.github/` does not parse with PyYAML's safe loader, gives
+a key twice in one mapping, or holds a plain scalar that loses text to a YAML comment (a `run:`
+line followed by a comment, or another value followed by `#text`); CI installs PyYAML from
+`requirements-github-yaml.txt`, by version and wheel hash.

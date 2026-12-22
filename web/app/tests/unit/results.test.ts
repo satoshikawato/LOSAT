@@ -664,28 +664,32 @@ describe('ResultsBrowser', () => {
     expect(detail!.section).toBe(' Score = 70 bits\n\nQuery  5  ACGT  45\n');
   });
 
-  it('filters by the E value and bit score that the lists show: 0.0 is 0, 123 is 123 (WA-RS-01)', async () => {
-    // NCBI writes an E value below 1e-180 as 0.0, and a bit score of 100 or more without decimals.
+  it('filters by the E value and bit score that the lists show: 0.0 is 0, 122 is 122 (WA-RS-01)', async () => {
+    // NCBI's outfmt 6 writes an E value below 1e-180 as 0.0, one below 0.0009 with two decimals, and a
+    // bit score above 99.9 with its fraction cut off (122.6 as 122).
     const specs: readonly Spec[] = [
       { q: 0, s: 0, bits: 400.4, e: 3e-200, coords: [1, 50, 1, 50], text: { e: '0.0', bits: '400' } },
-      { q: 0, s: 1, bits: 122.6, e: 2.4e-50, coords: [1, 50, 1, 50], text: { e: '2e-50', bits: '123' } },
-      { q: 0, s: 2, bits: 40.2, e: 1e-5, coords: [1, 50, 1, 50], text: { e: '1e-05', bits: '40.2' } },
+      { q: 0, s: 1, bits: 122.6, e: 2.443e-50, coords: [1, 50, 1, 50], text: { e: '2.44e-50', bits: '122' } },
+      { q: 0, s: 2, bits: 40.2, e: 1e-5, coords: [1, 50, 1, 50], text: { e: '1.00e-05', bits: '40.2' } },
     ];
     const { results } = setup({ specs });
     await results.open('r1');
     const shown = () => results.state.get().subjects.map((s) => [s.sIdx, s.first.evalue, s.first.bitscore]);
     results.setFilters({ maxEValue: 0 });
     expect(shown()).toEqual([[0, '0.0', '400']]);
-    results.setFilters({ maxEValue: 2e-50 });
+    results.setFilters({ maxEValue: 2.44e-50 });
     expect(shown()).toEqual([
       [0, '0.0', '400'],
-      [1, '2e-50', '123'],
+      [1, '2.44e-50', '122'],
     ]);
-    results.setFilters({ minBitScore: 123 });
+    results.setFilters({ minBitScore: 122 });
     expect(shown()).toEqual([
       [0, '0.0', '400'],
-      [1, '2e-50', '123'],
+      [1, '2.44e-50', '122'],
     ]);
+    // 122.6 is above the bound, the 122 that the list shows is not.
+    results.setFilters({ minBitScore: 122.5 });
+    expect(shown()).toEqual([[0, '0.0', '400']]);
     results.setFilters({ minBitScore: 400.4 });
     expect(shown()).toEqual([]);
     expect(results.state.get().hidden).toEqual({ subjects: 3, hsps: 3 });

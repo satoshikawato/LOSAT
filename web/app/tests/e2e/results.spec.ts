@@ -176,8 +176,8 @@ function nativeTables(cli: string, args: readonly string[], cwd?: string): Map<s
 
 /** The cells of the Descriptions in the order of the columns of `descriptionTables`. */
 const TABLE_CELLS = ['maxscore', 'totalscore', 'querycover', 'evalue'] as const;
-/** A bit score as NCBI's table writes it (`%4.1lf` up to 99.9, a whole number above), trimmed. */
-const TABLE_BITS = /^\d+(\.\d)?$/;
+/** A bit score as NCBI's table writes it (`%4.1lf` up to 99.9, the whole number cut off up to 99999, `%5.3le` above), trimmed. */
+const TABLE_BITS = /^(\d+(\.\d)?|\d\.\d{3}e\+\d{2,3})$/;
 /** An E value as NCBI's table writes it (`0.0`; below 0.0009 `de-XX`; else 3, 2, 1 or no decimals), trimmed. */
 const TABLE_EVALUE = /^(\d+(\.\d{1,3})?|\de-\d{2,3})$/;
 

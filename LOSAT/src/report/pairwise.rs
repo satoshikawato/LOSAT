@@ -6233,7 +6233,9 @@ fn write_blastn_description_table<W: Write>(
         &super::html_ids::HtmlReport,
         crate::report::db_subject::AfterThrow,
     )>,
-    loads: &crate::report::db_subject::HitLoads,
+    // The reports' loads, and the call's query whose report this is: a description reads the
+    // loads of that query batch's scope (`HitLoads::describes_thrown_in`, line DBID hlb).
+    (loads, report): (&crate::report::db_subject::HitLoads, usize),
     // Where the rows' ranges throw (`write_description_table`; TBLASTN's, `described_row_range`).
     rows_throw: Option<EmptyRowsStop>,
 ) -> io::Result<()> {
@@ -6250,7 +6252,7 @@ fn write_blastn_description_table<W: Write>(
             // The description keeps the prefixes (`fLeavePrefixSuffix`, `defline.rs`).
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1579-1592
             // A subject whose load throws where the report reads it (`loads`,
-            // `HitLoads::describes_thrown`, `thrown_description`) takes the `catch` of that line
+            // `HitLoads::describes_thrown_in`, `thrown_description`) takes the `catch` of that line
             // too: its description is the Seq-align id and `Unknown`.
             let title = subject_titles.get(&s_idx).map_or(&[][..], Vec::as_slice);
             subject_description_label(
@@ -6259,7 +6261,7 @@ fn write_blastn_description_table<W: Write>(
                 parsed,
                 s_idx,
                 protein,
-                loads.describes_thrown(s_idx as usize),
+                loads.describes_thrown_in(report, s_idx as usize),
             )
         },
         place,
@@ -6720,7 +6722,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             self.config.sort_columns(query.query_length),
             place,
             self.config.html_rows(),
-            self.loads,
+            (self.loads, q_idx),
             None,
         )?;
         writeln!(writer)
@@ -7464,7 +7466,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             self.config.sort_columns(query.query_length),
             place,
             self.config.html_rows(),
-            self.loads,
+            (self.loads, q_idx),
             None,
         )?;
         writeln!(writer)
@@ -7866,7 +7868,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             self.config.sort_columns(query.query_length),
             place,
             self.config.html_rows(),
-            self.loads,
+            (self.loads, q_idx),
             rows_throw,
         )?;
         writeln!(writer)

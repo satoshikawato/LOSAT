@@ -287,9 +287,10 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
 // with the version, after a searched record without it (NCBI writes a warning of its scope, cells
 // `a_u1d`, `sB.p_u_1d`: in one batch or across the batches of the run's one scope, `-subject` and
 // outfmt 5), or before a searched one in its batch (NCBI reads the other record's letters, `a_1ud`).
-// Both are searched with `-dust no` (`a_u1d_nd`), where DUST masks only the record without the
+// Neither is refused with `-dust no` (`a_u1d_nd`), where DUST masks only the record without the
 // version (`a_u1Ad`) or nothing (`u1`, `1u`), where a `-query_loc` range skips either record
-// (`sL.p_us_1d`, `sL.p_1d_us`: the skipped record is never set up), and where the masked record
+// (`sL.p_us_1d`, `sL.p_1d_us`: the skipped record is never set up, and the masked record binds its
+// id, as the next test shows), and where the masked record
 // with the version is in an earlier batch than the one without it (`sB.p_1d_u`, `dS5B.p_1d_u`:
 // no handle of the id exists at its set-up). Each batch gives its own records alone, as the
 // LOSAT_X_BNQPACK store holds them (decision KB-60-BNQ). Before round 1 of the review of b5-2w
@@ -385,6 +386,161 @@ fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() 
             apart(&records, &skips).unwrap();
         }
     }
+}
+
+// Item b5-2w of line RG-KB (review rvb5w3 H1; NCBI BLAST+ 2.17.0, probes `rvb5w3` `disp.*` and
+// `fxb5w13` run 1, `-query_loc 200-500`): a lone record without the version that the range skips is
+// never set up, and the synonym of its batch's first record with the version whose interval DUST
+// masks binds its id, before or after it in the batch (`DustBound`, rows `db.x73.bn.wsev2.dsp.*`):
+// the binding reaches every query of the batch's scope, and a later batch of a scope of its own
+// binds nothing. A second masked record of another version meets the bound id (NCBI warns
+// `CScope::GetSynonyms: Bioseq[gb|KCW91004.2|]: id gb|KCW91004| is resolved to another Bioseq`), a
+// repeat of the masked record shares its binding (no message), and a searched record of the bound
+// id reads the masked one's letters: LOSAT refuses the first and the last.
+#[test]
+fn blastn_binds_a_skipped_record_without_the_version_to_the_masked_one() {
+    use super::{DustBound, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::seq_range::SequenceRange;
+    let low: &str = &"A".repeat(560);
+    let records_of = |records: &[(&str, &str)]| {
+        let mut fasta = String::new();
+        for (at, (id, letters)) in records.iter().enumerate() {
+            fasta.push_str(&format!(">{id} r{at}\n{letters}\n"));
+        }
+        parsed_records(fasta.as_bytes())
+    };
+    let (u, v1, v2, w) = ("gb|KCW91004|", "gb|KCW91004.1|", "gb|KCW91004.2|", "lcl|w1");
+    let short = "ACGTTGCA".repeat(12);
+    let short = short.as_str();
+    let range = Some(SequenceRange { from: 199, to: 499 });
+    let scopes = |span| {
+        QueryScopes::new(span, "BLASTN")
+            .with_query_range(range)
+            .with_dust(Some((20, 64, 1)))
+    };
+    // The records (a short one without the version is skipped), and the searched query of the
+    // masked record that binds its id, or `None` where the batch is refused.
+    let cases: [(&[(&str, &str)], Option<usize>); 8] = [
+        (&[(u, short), (v1, low)], Some(0)),
+        (&[(v1, low), (u, short)], Some(0)),
+        (&[(u, short), (w, low), (v1, low)], Some(1)),
+        (&[(u, short), (v1, low), (v1, low)], Some(0)),
+        (&[(u, short), (v1, low), (v2, low)], None),
+        (&[(v1, low), (v2, low), (u, short)], None),
+        (&[(v1, low), (u, short), (v2, low)], None),
+        // A searched record of the bound id.
+        (&[(u, short), (v1, low), (u, low)], None),
+    ];
+    for (ids, bound) in cases {
+        let records = records_of(ids);
+        let skipped: Vec<bool> = records
+            .iter()
+            .map(|record| record.seq().len() < 200)
+            .collect();
+        let mut batch = scopes(QueryScopeSpan::Batch);
+        let added = batch.add_batch(&records, &skipped, 0);
+        let searched = skipped.iter().filter(|&&skip| !skip).count();
+        match bound {
+            Some(query) => {
+                added.unwrap();
+                for at in 0..searched {
+                    let held: Vec<usize> =
+                        batch.dust_bound(at).iter().map(DustBound::query).collect();
+                    assert_eq!(held, [query], "{ids:?} {at}");
+                }
+            }
+            None => {
+                let error = added.unwrap_err().to_string();
+                assert!(
+                    error.contains("DUST masks letters of the one with"),
+                    "{error}"
+                );
+            }
+        }
+        // `-dust no`: nothing is bound.
+        let mut plain = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN").with_query_range(range);
+        plain.add_batch(&records, &skipped, 0).unwrap();
+        assert!(plain.dust_bound(0).is_empty());
+    }
+    // A scope for each batch: the masked record of a later batch binds nothing.
+    let records = records_of(&[(u, short), (v1, low)]);
+    let mut batch = scopes(QueryScopeSpan::Batch);
+    batch.add_batch(&records[..1], &[true], 0).unwrap();
+    batch.add_batch(&records[1..], &[false], 0).unwrap();
+    assert!(batch.dust_bound(0).is_empty());
+    // The run's one scope (`-subject`, outfmt 5): the later batch's masked record binds the id for
+    // its batch's queries and those after them, and a searched record of the id is refused.
+    let records = records_of(&[(w, low), (u, short), (v1, low), (u, low)]);
+    let mut run = scopes(QueryScopeSpan::Run);
+    run.add_batch(&records[..1], &[false], 0).unwrap();
+    run.add_batch(&records[1..2], &[true], 1).unwrap();
+    run.add_batch(&records[2..3], &[false], 1).unwrap();
+    assert!(run.dust_bound(0).is_empty());
+    assert_eq!(
+        run.dust_bound(1)
+            .iter()
+            .map(DustBound::query)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    let error = run
+        .add_batch(&records[3..], &[false], 2)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("DUST masks letters of the one with"),
+        "{error}"
+    );
+}
+
+/// Item b5-2w of line RG-KB (review rvb5w3 H1): the lookup of a database sequence's display id in a
+/// scope with a bound id (`DustBound::holder`) finds the masked record where the display id is the
+/// bound id itself and the scope finds its skipped record by it; it is refused where the display id
+/// is another form of the key (a name, another type) or finds it weakly, or where it finds the
+/// skipped record by another id, and is left as found otherwise.
+#[test]
+fn a_lookup_of_a_bound_id_finds_the_masked_record() {
+    use super::{DustBound, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::seq_range::SequenceRange;
+    let fasta = format!(
+        ">gb|KCW91004| r0\n{}\n>gb|KCW91004.1| r1\n{}\n",
+        "ACGT".repeat(25),
+        "A".repeat(560)
+    );
+    let records = parsed_records(fasta.as_bytes());
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN")
+        .with_query_range(Some(SequenceRange { from: 199, to: 499 }))
+        .with_dust(Some((20, 64, 1)));
+    scopes.add_batch(&records, &[true, false], 0).unwrap();
+    let bound = scopes.dust_bound(0);
+    let id = |text: &str| {
+        parsed_records(format!(">{text} t\nACGT\n").as_bytes())[0]
+            .believed()
+            .expect("believed ids")
+            .ids[0]
+            .clone()
+    };
+    let skipped = usize::MAX / 2;
+    let found = |display: &str, (holder, weak, is_skipped), holds: bool| {
+        DustBound::holder(bound, &id(display), (holder, weak, is_skipped), |_| holds)
+    };
+    assert_eq!(
+        found("gb|KCW91004|", (skipped, false, true), true),
+        Some((0, false))
+    );
+    assert_eq!(found("gb|KCW91004|", (skipped, true, true), true), None);
+    assert_eq!(found("gb|KCW91004|", (3, false, false), true), None);
+    assert_eq!(
+        found("gb|KCW91004|KCNAME", (skipped, false, true), true),
+        None
+    );
+    assert_eq!(found("emb|KCW91004|", (skipped, false, true), true), None);
+    assert_eq!(found("lcl|r0", (skipped, false, true), true), None);
+    assert_eq!(
+        found("gb|KCW91004.1|", (0, false, false), false),
+        Some((0, false))
+    );
+    assert_eq!(found("lcl|other", (5, true, false), false), Some((5, true)));
 }
 
 // Item b5-2w of line RG-KB (review round 1, L4): DUST tests the letters that NCBI's set-up reads of

@@ -359,7 +359,9 @@ impl FoundShown {
     /// (`ParsedSubject::display_other_id`), where the scope finds the Seq-align id itself (the
     /// found query is then written whole, [`FoundShown::of`]), nor where it does not note a
     /// Seq-align id's find ([`NotNoted`]: several queries, a weak find that NCBI's exact rule
-    /// does not surely take).
+    /// does not surely take). In BLASTN's scope of a skipped record whose id the set-up binds to a
+    /// masked record (`bound`, `QueryScopes::dust_bound`), a lookup of that id finds the masked
+    /// record, and LOSAT refuses the others that meet it (`query_batch::DustBound::holder`).
     pub(crate) fn note_described<'r>(
         &mut self,
         (query, ordinal): (usize, u32),
@@ -369,6 +371,7 @@ impl FoundShown {
             impl Fn(usize) -> Option<QueryRecordRef<'r>>,
             &SkippedOf<'_, 'r>,
         ),
+        bound: &[crate::blastinput::query_batch::DustBound],
         protein: bool,
     ) -> Result<(), NotNoted> {
         let Some(display) = subject.display_other_id() else {
@@ -378,10 +381,31 @@ impl FoundShown {
             return Err(NotNoted::NoHolder);
         }
         let first = span.start;
-        let holder = self.span_holder(span, known, (&record, skipped), |holders| {
+        let (holder, weak) = self.span_holder(span, known, (&record, skipped), |holders| {
             (holders.display_found(keys), display)
         })?;
         let record = |holder| holder_record(holder, first, &record, skipped);
+        let holder = if bound.is_empty() {
+            (holder, weak)
+        } else {
+            let holds = |key| {
+                record(holder).is_some_and(|found| {
+                    found
+                        .believed
+                        .iter()
+                        .flat_map(|believed| &believed.ids)
+                        .any(|id| crate::seqid::id_scope::version_key(id, true) == Some(key))
+                })
+            };
+            let skipped = holder >= SKIPPED_HOLDER;
+            crate::blastinput::query_batch::DustBound::holder(
+                bound,
+                display,
+                (holder, weak, skipped),
+                holds,
+            )
+            .ok_or(NotNoted::NoHolder)?
+        };
         let made = self.holder_bioseq(holder, display, &record, protein)?;
         self.described.insert((query, ordinal), made);
         Ok(())
@@ -2023,6 +2047,7 @@ pub(crate) fn check(
                 (subject, keys),
                 (scopes.span_of(query), run.known.clone()),
                 (run.record, run.skipped),
+                scopes.dust_bound(query),
                 run.protein,
             );
         }

@@ -116,6 +116,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         (&disp, disp.reported_keys()),
         span.clone(),
         (records(&queries), &no_skipped),
+        &[],
         true,
     )
     .unwrap();
@@ -142,6 +143,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         (&several, several.reported_keys()),
         span.clone(),
         (records(&queries), &no_skipped),
+        &[],
         true,
     )
     .unwrap();
@@ -158,6 +160,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             (&own, own.reported_keys()),
             span.clone(),
             (records(&queries), &no_skipped),
+            &[],
             true,
         )
         .is_err());
@@ -178,6 +181,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             (&disp, disp.reported_keys()),
             span,
             (records(&queries), &no_skipped),
+            &[],
             true,
         )
         .is_err());
@@ -229,6 +233,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         (&disp, disp.reported_keys()),
         span.clone(),
         (records(&queries), &skipped),
+        &[],
         false,
     )
     .unwrap();
@@ -242,6 +247,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         (&again, again.reported_keys()),
         span.clone(),
         (records(&queries), &skipped),
+        &[],
         false,
     )
     .unwrap();
@@ -256,6 +262,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         (&searched, searched.reported_keys()),
         span.clone(),
         (records(&queries), &skipped),
+        &[],
         false,
     )
     .unwrap();
@@ -271,6 +278,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
             (&disp, disp.reported_keys()),
             span.clone(),
             (records(&queries), &no_skipped),
+            &[],
             false,
         ),
         Err(NotNoted::NoHolder)
@@ -281,6 +289,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
             (&disp, disp.reported_keys()),
             (1..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped),
+            &[],
             false,
         ),
         Err(NotNoted::NoHolder)
@@ -326,6 +335,7 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
             (&disp, disp.reported_keys()),
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped_after(after, covers)),
+            &[],
             false,
         )
         .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
@@ -375,6 +385,7 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
             (&disp, disp.reported_keys()),
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped(covers)),
+            &[],
             false,
         )
         .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
@@ -388,6 +399,7 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
         (&disp, disp.reported_keys()),
         (0..usize::MAX, 0..usize::MAX),
         (records(&queries), &no_skipped),
+        &[],
         false,
     )
     .unwrap();
@@ -468,6 +480,7 @@ fn a_run_that_skips_no_record_bounds_no_searched_query_of_a_span() {
             (&disp, disp.reported_keys()),
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped(run_skipped)),
+            &[],
             false,
         )
         .map(|()| seen.described_query(1, 4).map(FoundBioseq::length))
@@ -1922,6 +1935,7 @@ fn the_pairwise_report_writes_blastn_finds() {
         (&disp, disp.reported_keys()),
         span,
         (records(&queries), &no_skipped),
+        &[],
         false,
     )
     .unwrap();

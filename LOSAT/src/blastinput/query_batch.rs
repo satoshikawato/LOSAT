@@ -1174,8 +1174,8 @@ pub(crate) struct QueryScopes {
     /// `with_query_masks`).
     query_masks: QueryMasks,
     /// BLASTN's DUST (`-dust`; `with_dust`), whose test of the record with the version of an
-    /// accession pair decides LOSAT's refusal (`DustPairs`): `None` with `-dust no`, and in the
-    /// other programs.
+    /// accession pair decides LOSAT's refusal and the ids that NCBI's set-up binds (`DustPairs`):
+    /// `None` with `-dust no`, and in the other programs.
     dust: Option<DustPairs>,
     /// The Seq-ids of the run's searched queries as NCBI's formatter meets them where it holds a
     /// query's report (`HeldIds`, `xml_failing_query`).
@@ -1658,24 +1658,30 @@ enum SetUpRead {
 /// BLASTN's test of a pair of an accession with and without a version in one query scope (item
 /// b5-2w of line RG-KB). NCBI's set-up of a batch masks each searched query with DUST, and only
 /// where DUST finds an interval maps the masks with a `CSeq_loc_Mapper`, which asks the scope for
-/// the synonyms of the query's Bioseq (`GetSynonyms`): the reverse match of `gb|X.1|` is `gb|X|`
-/// where a Seq-id handle of it exists (`FindReverseMatch` searches only existing accessions),
-/// that is where the reader has added another record of the scope with it. Where that record was
-/// set up before (it comes first and is searched, in this batch or an earlier one of the run's one
-/// scope), NCBI writes `CScope::GetSynonyms: Bioseq[gb|X.1|]: id gb|X| is resolved to another
-/// Bioseq[gb|X|]` and exits 0; where the record with the version comes first in the batch, its
-/// synonym binds `gb|X|`, and the other record's set-up reads its letters (`CSeqVector_CI: cannot
-/// locate segment`, exit 3, where they are fewer; where they are not, it writes the record with
-/// the other's id and letters). A record with the version in an earlier batch binds nothing: no
-/// handle of `gb|X|` exists at its set-up, and the later record is read by its own (probe
-/// `rvb5w`: `sB.p_1d_u`, `dS5B.p_1d_u`). A record without the version that a `-query_loc` range
-/// skips is added but never set up: the synonym binds its id without a message, and only a lookup
-/// of the id meets that, which LOSAT refuses (`common::database::refuse_id_of_a_query`; probe
-/// `rvb5w`: `sL.p_us_1d`, `sL.p_1d_us`, `dL.*`). Without such an interval (`-dust no`, or letters
-/// that DUST leaves) each record is read by its own handle, as in every other program (probe
-/// `b5w`: cells `u1`, `1u`, `a_u1Ad`, `a_u1d_nd` exit 0 without a message; `a_u1d`, `a_1ud` the
-/// warning and the failure). WindowMasker and the repeat search make no mapper. A record is tested
-/// as its batch is added, with that batch's records: nothing of the letters is kept (decision
+/// the synonyms of the query's Bioseq (`GetSynonyms`, once per Bioseq): the reverse match of
+/// `gb|X.1|` is `gb|X|` where a Seq-id handle of it exists (`FindReverseMatch` searches only
+/// existing accessions), that is where the reader has added another record of the scope with it.
+/// Where that record was set up before (it comes first and is searched, in this batch or an
+/// earlier one of the run's one scope), NCBI writes `CScope::GetSynonyms: Bioseq[gb|X.1|]: id
+/// gb|X| is resolved to another Bioseq[gb|X|]` and exits 0; where the record with the version
+/// comes first in the batch, its synonym binds `gb|X|`, and the other record's set-up reads its
+/// letters (`CSeqVector_CI: cannot locate segment`, exit 3, where they are fewer; where they are
+/// not, it writes the record with the other's id and letters). A record with the version in an
+/// earlier batch binds nothing where no subject has the id (one that does meets LOSAT's refusal
+/// of a query id that a subject has, probe `rvb5w3`: `sdisp.1d_u.b100`): no handle of `gb|X|`
+/// exists at its set-up, and the later record is read by its own (probe `rvb5w`: `sB.p_1d_u`,
+/// `dS5B.p_1d_u`). A lone record without the version that a `-query_loc` range skips is added
+/// but never set up: the synonym of the batch's first masked record with the version binds its
+/// id without a message, before or after it in the batch ([`DustBound`]), and every later lookup
+/// of the id finds the masked record: the description line of a database sequence with that
+/// display id writes the masked record's title (probe `rvb5w3`: `disp.us_1d.f0`, `disp.1d_us.f0`,
+/// `l1disp.us_w_1d.ql.f0`), and a masked record of another version meets the bound id with the
+/// warning (probe `fxb5w13`: `u_1d_2d`, `1d_2d_u`, `1d_u_2d`), as a searched record with the id
+/// reads the masked one's letters: LOSAT refuses both. Without such an interval (`-dust no`, or
+/// letters that DUST leaves) each record is read by its own handle, as in every other program
+/// (probe `b5w`: cells `u1`, `1u`, `a_u1Ad`, `a_u1d_nd` exit 0 without a message; `a_u1d`,
+/// `a_1ud` the warning and the failure). WindowMasker and the repeat search make no mapper. DUST
+/// tests only the letters of the batch's records: nothing of the letters is kept (decision
 /// KB-60-BNQ).
 #[derive(Debug)]
 struct DustPairs {
@@ -1684,65 +1690,272 @@ struct DustPairs {
     /// The records of the scope being added (by their number in it, ascending) that a `-query_loc`
     /// range skips and that have an accession without a version: empty in a run without them.
     skipped: Vec<usize>,
+    /// The ids that the batches' set-ups bind ([`DustBound`]), in the order of the batches: empty
+    /// in a run without a skipped record of an accession pair.
+    bound: Vec<DustBound>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3135-3195
+/// An id that NCBI's set-up of a BLASTN batch binds to a masked record (`DustPairs`): the id
+/// without the version of a lone record that a `-query_loc` range skips (added to the scope, never
+/// set up), which the DUST mapper of the batch's first masked record with the version takes as
+/// that record's synonym (`x_AddSynonym` binds a handle that no Bioseq holds yet). Every later
+/// lookup of the id in the scope finds the masked record. Its one reader is the description line
+/// of a database sequence whose display id it is (`report::query_bioseq::FoundShown::
+/// note_described`, [`DustBound::holder`]).
+#[derive(Clone, Debug)]
+pub(crate) struct DustBound {
+    /// The first searched query of the batch whose set-up binds the id.
+    batch: usize,
+    /// The key of the id without the version (`relation::version_key` of its own kind).
+    key: u64,
+    /// The masked record: its number in the scope, and its number among the run's searched
+    /// queries.
+    masked: (usize, usize),
+    /// The id without the version where LOSAT follows a lookup of it: the masked record's id of
+    /// the same type and accession, neither with a name or a release (`None`: a lookup of the key
+    /// is refused).
+    exact: Option<crate::seqid::ParsedSeqId>,
+}
+
+impl DustBound {
+    /// The searched query that NCBI's lookup by the display id `display` finds, where LOSAT's
+    /// scope finds the query `holder` (a searched query; `skipped`: a record that a range skips)
+    /// in a scope with the bindings `bound` (`QueryScopes::dust_bound`), `weak`: weakly, and
+    /// `holds(key)` tells whether the holder's record has an id of that key: the masked record,
+    /// not weakly, where `display` is a bound id itself and the holder the skipped record of it;
+    /// `None` where the lookup is of a bound key otherwise, or finds a record of one by another id
+    /// (LOSAT does not follow those); else `holder` as found.
+    pub(crate) fn holder(
+        bound: &[DustBound],
+        display: &crate::seqid::ParsedSeqId,
+        (holder, weak, skipped): (usize, bool, bool),
+        holds: impl Fn(u64) -> bool,
+    ) -> Option<(usize, bool)> {
+        let key = crate::seqid::id_scope::version_key(display, true);
+        for bound in bound {
+            if key == Some(bound.key) {
+                let exact = bound.exact.as_ref() == Some(display);
+                return (exact && skipped && !weak && holds(bound.key))
+                    .then_some((bound.masked.1, false));
+            }
+            if holds(bound.key) {
+                return None;
+            }
+        }
+        Some((holder, weak))
+    }
+
+    /// The searched query of the masked record.
+    #[cfg(test)]
+    pub(crate) fn query(&self) -> usize {
+        self.masked.1
+    }
+
+    /// `exact` of the id without the version `without` of a skipped record and the id with it
+    /// `with` of the masked record.
+    fn exact_of(
+        without: &crate::seqid::ParsedSeqId,
+        with: &crate::seqid::ParsedSeqId,
+    ) -> Option<crate::seqid::ParsedSeqId> {
+        let (bare, text) = (without.textseq()?, with.textseq()?);
+        let plain =
+            |text: &crate::seqid::model::TextseqId| text.name.is_none() && text.release.is_none();
+        (std::mem::discriminant(without) == std::mem::discriminant(with)
+            && bare.accession.is_some()
+            && bare.accession == text.accession
+            && plain(bare)
+            && plain(text))
+        .then(|| without.clone())
+    }
+}
+
+/// A record of the batch being added as `DustPairs::refusal` reads it: `input`, its input record;
+/// `record`, its number in the scope; `query`, its number among the run's searched queries where
+/// it is searched; `repeat`, where its ids repeat those of earlier records (`Meets::Repeat`), the
+/// earlier record where they find one.
+#[derive(Clone, Copy, Debug)]
+struct PairRecord {
+    input: usize,
+    record: usize,
+    query: Option<usize>,
+    repeat: Option<Option<usize>>,
+}
+
+/// The batch of a `PairRecord` as `DustPairs::refusal` reads it: the number in the scope of its
+/// first record (`start`), its first searched query (`first_searched`), and the scope's
+/// (`scope`, `QueryScopes::starts`).
+#[derive(Clone, Copy, Debug)]
+struct PairBatch {
+    start: usize,
+    first_searched: usize,
+    scope: usize,
 }
 
 impl DustPairs {
-    /// Of the ids `ids` of the input record `input` (`record`, its number in `scope`, which holds
-    /// it; `searched`, whether it is searched), one of an accession whose other form (with or
-    /// without a version) another record of the scope has, where NCBI's set-up does not read the
-    /// record as the others: a record with the version that DUST masks after a searched one
-    /// without it (`record_of`), or a searched record without the version after one with it of
-    /// its batch that DUST masks (`batch`: the number in `scope` of the batch's first record, and
-    /// the ids of the batch's records before this one). `None` for a record of no such pair.
+    /// Of the ids `ids` of the record `at`, one of an accession whose other form (with or without
+    /// a version) another record of the scope has, where NCBI's set-up does not read the record
+    /// as the others: a record with the version that DUST masks after a searched one without it
+    /// (`record_of`) or after a skipped one whose id another masked record binds, a searched
+    /// record without the version after one with it of its batch that DUST masks or with a bound
+    /// id, or a skipped one after two masked records of other versions of its batch (`batch`:
+    /// the batch's numbers, and the ids of its records before this one, with whether they are
+    /// searched). Notes the ids that the batch's set-up binds (`bound`). `None` for a record of
+    /// no such pair.
     fn refusal<'i, 'b, 'f>(
-        &self,
+        &mut self,
         scope: &QueryScope,
         ids: &'i [crate::seqid::ParsedSeqId],
-        (input, record, searched): (usize, usize, bool),
-        (batch_start, batch): (usize, impl Iterator<Item = Option<&'b BelievedIds>> + Clone),
+        at: PairRecord,
+        (numbers, batch): (
+            PairBatch,
+            impl Iterator<Item = (Option<&'b BelievedIds>, bool)> + Clone,
+        ),
         reading: SetUpReading,
         record_of: &impl Fn(usize) -> Option<(&'f FastaRecord, bool)>,
     ) -> Option<&'i crate::seqid::ParsedSeqId> {
         use crate::seqid::id_scope::version_key;
         // The input record of the scope's record `held`.
-        let input_of = |held: usize| input - record + held;
-        ids.iter().find(|id| {
+        let input_of = |held: usize| at.input - at.record + held;
+        // The batch's records with an id of the key `other` (with the version) from the first
+        // of them in the batch (`from`), with their searched query where searched.
+        let holders_of = |other: u64, from: usize| {
+            let mut searched = numbers.first_searched;
+            batch
+                .clone()
+                .enumerate()
+                .map(move |(place, (believed, is_searched))| {
+                    let query = is_searched.then_some(searched);
+                    searched += usize::from(is_searched);
+                    (place, believed, query)
+                })
+                .skip(from)
+                .filter_map(move |(place, believed, query)| {
+                    let held = believed?.ids.iter().find(|held| {
+                        held.textseq().is_some_and(|text| text.version.is_some())
+                            && version_key(held, true) == Some(other)
+                    })?;
+                    Some((place, believed?, held, query))
+                })
+        };
+        for id in ids {
             let Some(other) = version_key(id, false) else {
-                return false;
+                continue;
             };
             // Another record of the scope has the other form (every holder is before this one).
             let Some((first, several)) = scope.index.first_holder_and_several(other) else {
-                return false;
+                continue;
             };
-            if first == record {
-                return false;
+            if first == at.record {
+                continue;
             }
-            if id.textseq().is_some_and(|text| text.version.is_some()) {
-                // One record without the version, which a range skips: never set up.
-                let unresolved = !several && self.skipped.binary_search(&first).is_ok();
-                !unresolved && self.masks(input, reading, record_of)
-            } else if !searched {
-                false
-            } else if !several {
-                first >= batch_start && self.masks(input_of(first), reading, record_of)
-            } else {
-                // The batch's records with the version from the first of them in the batch.
-                let from = first.saturating_sub(batch_start);
-                batch
-                    .clone()
-                    .enumerate()
-                    .skip(from)
-                    .filter(|(_, believed)| {
-                        believed.is_some_and(|believed| {
+            let refused = if id.textseq().is_some_and(|text| text.version.is_some()) {
+                if !self.masks(at.input, reading, record_of) {
+                    false
+                } else if several || self.skipped.binary_search(&first).is_err() {
+                    true
+                } else {
+                    // One record without the version, which a range skips: never set up, so
+                    // that this record's synonym binds its id, or meets another's binding.
+                    let without = (first >= numbers.start)
+                        .then(|| batch.clone().nth(first - numbers.start))
+                        .flatten()
+                        .and_then(|(believed, _)| believed)
+                        .and_then(|believed| {
                             believed
                                 .ids
                                 .iter()
-                                .any(|held| version_key(held, true) == Some(other))
-                        })
-                    })
-                    .any(|(place, _)| self.masks(input_of(batch_start + place), reading, record_of))
+                                .find(|held| version_key(held, true) == Some(other))
+                        });
+                    let bound = at.query.map(|query| DustBound {
+                        batch: numbers.first_searched,
+                        key: other,
+                        masked: (at.repeat.flatten().unwrap_or(at.record), query),
+                        exact: without.and_then(|without| DustBound::exact_of(without, id)),
+                    });
+                    !bound.is_some_and(|bound| self.bind(bound, at.repeat.is_none(), numbers.scope))
+                }
+            } else if at.query.is_none() {
+                // A skipped record without the version: the batch's first masked record with the
+                // version before it binds its id at its set-up (one after it, as that record is
+                // added), where it is the lone record of the id.
+                let key = version_key(id, true).expect("an accession");
+                let mut masked = holders_of(other, first.saturating_sub(numbers.start)).filter(
+                    |&(place, ..)| self.masks(input_of(numbers.start + place), reading, record_of),
+                );
+                match masked.next() {
+                    None => false,
+                    Some((place, believed, held, query)) => {
+                        let record = numbers.start + place;
+                        // Another masked record of another version, or a binder that may repeat
+                        // an earlier record (which would hold the synonyms it made before).
+                        let others = masked.any(|(_, later, ..)| later.ids != believed.ids);
+                        let repeats = first < numbers.start
+                            || holders_of(other, 0)
+                                .take_while(|&(earlier, ..)| earlier < place)
+                                .any(|(_, earlier, ..)| earlier.ids == believed.ids);
+                        let lone =
+                            scope.index.first_holder_and_several(key) == Some((at.record, false));
+                        others
+                            || repeats
+                            || !lone
+                            || !query.is_some_and(|query| {
+                                self.bind(
+                                    DustBound {
+                                        batch: numbers.first_searched,
+                                        key,
+                                        masked: (record, query),
+                                        exact: DustBound::exact_of(id, held),
+                                    },
+                                    true,
+                                    numbers.scope,
+                                )
+                            })
+                    }
+                }
+            } else if version_key(id, true).is_some_and(|key| self.bound_in(key, numbers.scope)) {
+                // A searched record of a bound id: NCBI reads the masked record's letters.
+                true
+            } else if !several {
+                first >= numbers.start && self.masks(input_of(first), reading, record_of)
+            } else {
+                // The batch's records with the version from the first of them in the batch.
+                holders_of(other, first.saturating_sub(numbers.start)).any(|(place, ..)| {
+                    self.masks(input_of(numbers.start + place), reading, record_of)
+                })
+            };
+            if refused {
+                return Some(id);
             }
-        })
+        }
+        None
+    }
+
+    /// Whether the scope from the batch whose first searched query is `scope` binds an id of the
+    /// key `key`.
+    fn bound_in(&self, key: u64, scope: usize) -> bool {
+        self.bound
+            .iter()
+            .any(|bound| bound.batch >= scope && bound.key == key)
+    }
+
+    /// Notes the binding `bound` of a record that DUST masks (`own`: not a repeat of an earlier
+    /// record) in the scope from the batch whose first searched query is `scope`: `false` where
+    /// the scope's id is bound to another record (NCBI's warning), or where a repeat is the first
+    /// to bind it (LOSAT does not follow which synonyms its earlier record made).
+    fn bind(&mut self, bound: DustBound, own: bool, scope: usize) -> bool {
+        match self
+            .bound
+            .iter()
+            .find(|earlier| earlier.batch >= scope && earlier.key == bound.key)
+        {
+            Some(earlier) => earlier.masked.0 == bound.masked.0,
+            None if own => {
+                self.bound.push(bound);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Whether DUST finds an interval in the input record `input` where it is searched, as NCBI's
@@ -2533,11 +2746,13 @@ impl QueryScopes {
     }
 
     /// With `dust`, BLASTN's DUST (`DustSpec::params`: `None` with `-dust no`), whose test of the
-    /// letters of a record decides LOSAT's refusal of an accession pair (`DustPairs`).
+    /// letters of a record decides LOSAT's refusal of an accession pair and the ids that NCBI's
+    /// set-up binds (`DustPairs`, `dust_bound`).
     pub(crate) fn with_dust(mut self, dust: Option<(u32, usize, usize)>) -> Self {
         self.dust = dust.map(|dust| DustPairs {
             dust,
             skipped: Vec::new(),
+            bound: Vec::new(),
         });
         self
     }
@@ -2914,16 +3129,29 @@ impl QueryScopes {
                     pairs.skipped.push(record);
                 }
                 let refusal = if other_form && !unexplained {
-                    let at = (self.scope_input + record, record, is_searched);
+                    let at = PairRecord {
+                        input: self.scope_input + record,
+                        record,
+                        query: is_searched.then_some(first_searched + searched),
+                        repeat: match meets {
+                            Some(Meets::Repeat { first }) => Some(first.map(|(first, _)| first)),
+                            _ => None,
+                        },
+                    };
+                    let numbers = PairBatch {
+                        start: before,
+                        first_searched,
+                        scope: self.starts.last().copied().unwrap_or(first_searched),
+                    };
                     let earlier = batch_records
                         .clone()
                         .take(place)
-                        .map(|(believed, _, _)| believed);
+                        .map(|(believed, _, searched)| (believed, searched));
                     pairs.refusal(
                         scope,
                         &believed.ids,
                         at,
-                        (before, earlier),
+                        (numbers, earlier),
                         reading,
                         &record_of,
                     )
@@ -3099,6 +3327,22 @@ impl QueryScopes {
             .copied()
             .unwrap_or(0);
         start..self.starts.get(after).copied().unwrap_or(usize::MAX)
+    }
+
+    /// The ids that BLASTN's set-ups bind to a masked record ([`DustBound`]) in the scope of the
+    /// searched query `query` by the time its batch is searched (`span_of`): those of the batches
+    /// of its scope up to its own, every one with `whole_run`. Empty in a run without them.
+    pub(crate) fn dust_bound(&self, query: usize) -> &[DustBound] {
+        let Some(bound) = self.dust.as_ref().map(|pairs| pairs.bound.as_slice()) else {
+            return &[];
+        };
+        if bound.is_empty() || self.whole_run.is_some() {
+            return bound;
+        }
+        let start = self.span_of(query).start;
+        let from = bound.partition_point(|bound| bound.batch < start);
+        let to = bound.partition_point(|bound| bound.batch <= query);
+        bound.get(from..to.max(from)).unwrap_or(&[])
     }
 
     /// The scopes of the searched queries from `first`, as one call that searches them numbers

@@ -2900,10 +2900,12 @@ fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
     let generated_subject = subject("lcl|myprot");
     let own_subject = db_record(&[("gb|AAQ00001.1|", "subject", None)]);
     for generated in [true, false] {
-        let record: &dyn Fn(usize) -> Option<QueryRecordRef<'_>> = if generated {
-            &generated_record
-        } else {
-            &own_record
+        let record = |item: usize| {
+            if generated {
+                generated_record(item)
+            } else {
+                own_record(item)
+            }
         };
         let (found, hsps, length) = if generated {
             (&generated_subject, &generated_hsps, 5)
@@ -2928,7 +2930,7 @@ fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
                 let run = SeenRun {
                     shows: true,
                     known: 0..usize::MAX,
-                    record,
+                    record: &record,
                     skipped: &no_skipped,
                     protein: true,
                     writers: Some(writers),

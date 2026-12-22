@@ -865,3 +865,249 @@ fn tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1() {
     ));
     assert_alike(unlike);
 }
+
+/// The `-db` value of `ldo_qc.faa`'s stop: `lda`, which has no accession table, before `ldp`.
+const LD_STOP_DB: &str = "tests/db_search/multidb/lda tests/db_search/multidb/ldp";
+
+/// LOSAT's text of NCBI's error of a prefetch that stops at a lookup in a list with a database that
+/// has no accession table (`BLAST Database error: DB contains no accession info.`, exit status 2).
+const NO_ACCESSIONS: &str = "LOSAT database error: DB contains no accession info.";
+
+/// The calls of [`the_first_formats_stop_ends_the_shared_search_and_each_format_is_alone`] (blastp's
+/// [6, 11], [6, 8] and [0, 6, 7, 11], psiblast's [6, 8] and [0, 6, 7, 8] of `ldo_qc.faa` on
+/// `lda ldp`), each with its stopping formats failing alone and its later format failing the call,
+/// in LOSAT Web's form and in the library's: what each does unlike its formats alone. In the
+/// library's form the archive holds a start of its alone bytes, what the shared search wrote of it.
+fn first_stop_unlike() -> Vec<String> {
+    let mut unlike = Vec::new();
+    for program in ["blastp", "psiblast"] {
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            "tests/db_search/multidb/ldo_qc.faa",
+            "-db",
+            LD_STOP_DB,
+        ];
+        let six = alone(&argv, &["6"]).remove(0).0;
+        assert_eq!(
+            six.as_ref().err().map(|error| error.trim_end()),
+            Some(NO_ACCESSIONS),
+            "{program}: outfmt 6 alone stops at its prefetch"
+        );
+        let lists: &[&[&str]] = match program {
+            "blastp" => &[&["6", "11"], &["6", "8"], &["0", "6", "7", "11"]],
+            _ => &[&["6", "8"], &["0", "6", "7", "8"]],
+        };
+        for &outfmts in lists {
+            let each = alone(&argv, outfmts);
+            let last = outfmts.len() - 1;
+            let stops_alone: Vec<(&str, bool)> = outfmts
+                .iter()
+                .enumerate()
+                .map(|(at, &outfmt)| (outfmt, at < last))
+                .collect();
+            let label = format!("{program} {stops_alone:?}");
+            unlike.extend(formats_unlike_alone(&argv, &stops_alone, &each, &label));
+            unlike.extend(owned_unlike_alone(&argv, outfmts, &[true, false]));
+            if let (Ok(archive), "11") = (&each[last].0, outfmts[last]) {
+                let fails_call: Vec<(&str, bool)> =
+                    outfmts.iter().map(|&outfmt| (outfmt, false)).collect();
+                let called = search_owned(&argv, &fails_call, false, None, None);
+                if !archive.starts_with(&called.sinks[last]) {
+                    unlike.push(format!(
+                        "{program} {fails_call:?}: the archive of the failed call is not a start of \
+                         its alone bytes ({})",
+                        first_difference(&called.sinks[last], archive)
+                    ));
+                }
+            }
+        }
+    }
+    unlike
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// The call's first format, whose batches' prefetch stops at the lookup of `ref|NP_000002.1|` in a
+// list with a database that has no accession table (`ldo_qc.faa` on `lda ldp`; NCBI BLAST+ 2.17.0
+// alone, blastp and psiblast: `BLAST Database error: DB contains no accession info.`, exit status
+// 2), ends the call's shared search, an error of the run: each format is then its run alone, so the
+// formats that never prefetch (outfmt 8, 11) write their alone bytes and the stopping formats fail
+// with their alone errors (the kept test of 423ca96756, branch -2ll4: the first format's stop
+// failed the call in every format, and LOSAT Web lost the archive that the command line writes,
+// WUX W2b). Where every format fails the call (the library's form), the call fails with the first
+// format's alone error, and the archive holds what the shared search wrote of it, a start of its
+// alone bytes: no error archive of an error that is not its run's.
+#[test]
+fn the_first_formats_stop_ends_the_shared_search_and_each_format_is_alone() {
+    assert_alike(first_stop_unlike());
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// `the_first_formats_stop_ends_the_shared_search_and_each_format_is_alone` with `taxdb.bti` on the
+// search path (`BLASTDB=tests/seqdb/taxdb/good`), whose run alone of the first format writes texts
+// before its stop (NCBI BLAST+ 2.17.0 alone: the same error): the same (the kept test of
+// 423ca96756). In a child with the variable.
+#[test]
+fn the_first_formats_stop_after_texts_ends_the_shared_search_and_each_format_is_alone() {
+    let test = "the_first_formats_stop_after_texts_ends_the_shared_search_and_each_format_is_alone";
+    let taxdb = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/good");
+    let taxdb = taxdb.display().to_string();
+    if !lib_child_support::in_child(module_path!(), test, &[("BLASTDB", taxdb.as_str())]) {
+        return;
+    }
+    assert_alike(first_stop_unlike());
+}
+
+/// The checks of the reads after the first format's stop
+/// ([`the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp`]) for `program`
+/// with the words `more`: `BATCH_SIZE=1` (the caller's child), the queries ldo_c (of `ldo_qc.faa`)
+/// and a second query (blastp: `tchar/tc_qv5.faa`'s letters on `lda ldp tchar/tc_v5_p`; psiblast:
+/// `lda`'s own letters, its unparsed record at OID 0, on `lda ldp`, as LOSAT's PSIBLAST refuses
+/// `tc_v5_p`'s stored title). Outfmt 0, 6 and 7 alone stop at the first batch's prefetch and post
+/// nothing; the later formats (8, and blastp's 11) alone write, reading the second batch's
+/// subjects (blastp: the title with 0xE9, NCBI's post 803.7). Each call of the stopping formats
+/// before a later one, in the form where they fail alone and the later fails the call, writes and
+/// refuses as each format alone, posts as its first format alone (nothing), and gives each later
+/// format's receiver (`ReportOutputs::later_warnings`, as LOSAT Web's calls do) its alone posts:
+/// none of the stopped formats' reads of the later batch shows. In LOSAT Web's form and the
+/// library's the call fails with the first format's alone error, and in the library's it posts
+/// what that run alone posts.
+fn reads_after_first_stop_unlike(program: &str, more: &[&str]) -> Vec<String> {
+    use super::blastp::db_search_letters;
+    let (second, database) = match program {
+        "blastp" => (
+            db_search_letters("tchar/tc_qv5.faa", "qv5 "),
+            format!("{LD_STOP_DB} tests/db_search/tchar/tc_v5_p"),
+        ),
+        _ => (
+            db_search_letters("multidb/lda.fa", "loadord "),
+            LD_STOP_DB.to_owned(),
+        ),
+    };
+    let query = super::support::TempFasta::new(
+        "reads_after_first_stop.faa",
+        &[
+            ("ldo_c", &db_search_letters("multidb/ldo_qc.faa", "ldo_c ")),
+            ("second", &second),
+        ],
+    );
+    let query = query.0.display().to_string();
+    let mut argv = vec![
+        "losat",
+        program,
+        "-query",
+        query.as_str(),
+        "-db",
+        database.as_str(),
+    ];
+    argv.extend_from_slice(more);
+    let lossy = |posts: &[u8]| String::from_utf8_lossy(posts).into_owned();
+    for (stops, (result, posts)) in ["0", "6", "7"].iter().zip(alone(&argv, &["0", "6", "7"])) {
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|error| error.contains(NO_ACCESSIONS)),
+            "{program} {more:?}: outfmt {stops} alone stops at its prefetch: {result:?}"
+        );
+        assert!(
+            posts.is_empty(),
+            "{program} {more:?}: outfmt {stops} alone posts {}",
+            lossy(&posts)
+        );
+    }
+    let laters: &[&str] = match program {
+        "blastp" => &["8", "11"],
+        _ => &["8"],
+    };
+    let mut unlike = Vec::new();
+    for &later in laters {
+        for stopping in [&["0"][..], &["6"], &["0", "6", "7"]] {
+            let outfmts: Vec<&str> = stopping.iter().copied().chain([later]).collect();
+            let each = alone(&argv, &outfmts);
+            assert!(
+                each[outfmts.len() - 1].0.is_ok(),
+                "{program} {more:?}: outfmt {later} alone writes"
+            );
+            let formats: Vec<(&str, bool)> = outfmts
+                .iter()
+                .enumerate()
+                .map(|(at, &outfmt)| (outfmt, at < stopping.len()))
+                .collect();
+            let label = format!("{program} {more:?} {formats:?}");
+            unlike.extend(formats_unlike_alone(&argv, &formats, &each, &label));
+            let mut receivers: Vec<Vec<u8>> = vec![Vec::new(); outfmts.len()];
+            let called = search_owned(&argv, &formats, false, Some(receivers.as_mut_slice()), None);
+            if !called.posts.is_empty() {
+                unlike.push(format!(
+                    "{label}: the call posts {} where its first format alone posts nothing",
+                    lossy(&called.posts)
+                ));
+            }
+            for (at, (receiver, (_, posts))) in receivers.iter().zip(&each).enumerate().skip(1) {
+                if receiver != posts {
+                    unlike.push(format!(
+                        "{label}: outfmt {}'s receiver holds {} where it posts {} alone",
+                        outfmts[at],
+                        lossy(receiver),
+                        lossy(posts)
+                    ));
+                }
+            }
+            unlike.extend(owned_unlike_alone(&argv, &outfmts, &[true, false]));
+            let fails_call: Vec<(&str, bool)> =
+                outfmts.iter().map(|&outfmt| (outfmt, false)).collect();
+            let called = search_owned(&argv, &fails_call, false, None, None);
+            if called.posts != each[0].1 {
+                unlike.push(format!(
+                    "{program} {more:?} {fails_call:?}: the failed call posts {} where its first \
+                     format alone posts {}",
+                    lossy(&called.posts),
+                    lossy(&each[0].1)
+                ));
+            }
+        }
+    }
+    unlike
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// The reads of the batches after the stop of the call's first format's batches are those of the
+// later formats' runs alone, which go on (the kept tests of c071ad2937, 0b01e8dfc9 and 1eac1fa5ab,
+// branch -2ll4, lead item L2L4): `BATCH_SIZE=1`, blastp ([`reads_after_first_stop_unlike`]). In a
+// child with the variable.
+#[test]
+fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp() {
+    let test = "the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp";
+    if lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        assert_alike(reads_after_first_stop_unlike("blastp", &[]));
+    }
+}
+
+// `the_reads_after_the_first_formats_stop_are_the_later_formats_alone_blastp` with psiblast: one
+// round, three rounds (the later format's PSSM reads and run records of the rounds after the
+// stop), and two rounds with a PSSM file (the posts of the PSSM's reads after the call's last
+// query are the later format's alone, not the stopped first format's epilog's; the run alone that
+// writes the call's PSSM file is the first format's, `alone::alone_command`). In a child with
+// `BATCH_SIZE=1`.
+#[test]
+fn the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast() {
+    let test = "the_reads_after_the_first_formats_stop_are_the_later_formats_alone_psiblast";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let pssm = super::support::temp_path("reads_after_first_stop.pssm");
+    let pssm = pssm.display().to_string();
+    let mut unlike = Vec::new();
+    let rounds: [&[&str]; 3] = [
+        &[],
+        &["-num_iterations", "3"],
+        &["-num_iterations", "2", "-out_pssm", pssm.as_str()],
+    ];
+    for more in rounds {
+        unlike.extend(reads_after_first_stop_unlike("psiblast", more));
+    }
+    let _ = std::fs::remove_file(&pssm);
+    assert_alike(unlike);
+}

@@ -126,6 +126,15 @@ fn codons(protein: &[u8]) -> Vec<u8> {
     protein.iter().flat_map(codon).copied().collect()
 }
 
+/// The 120 letters of `drawn_protein`'s protein of `seed`, or its codons (`codons`) where
+/// `nucleotide`.
+fn drawn(nucleotide: bool, seed: u64) -> Vec<u8> {
+    match nucleotide {
+        true => codons(&drawn_protein(seed, 120)),
+        false => drawn_protein(seed, 120),
+    }
+}
+
 impl DisplayIdSearch {
     /// Gives `judge` the command line of the search, with the options `options`, of the queries
     /// `queries` against a database of the one sequence `gi|91|<display_id>`. A query is its id,
@@ -150,16 +159,12 @@ impl DisplayIdSearch {
         options: &[&str],
         judge: impl FnOnce(&[&str]),
     ) {
-        let of = |nucleotide: bool, seed: u64| match nucleotide {
-            true => codons(&drawn_protein(seed, 120)),
-            false => drawn_protein(seed, 120),
-        };
-        let (query_nucleotide, subject_nucleotide) = self.nucleotide;
+        let query_nucleotide = self.nucleotide.0;
         let records: Vec<(&str, Vec<u8>)> = queries
             .iter()
             .zip(41..)
             .map(|(&(id, hits, ends_batch), other)| {
-                let mut sequence = of(query_nucleotide, if hits { 11 } else { other });
+                let mut sequence = drawn(query_nucleotide, if hits { 11 } else { other });
                 let (letter, pad) = self.pad;
                 sequence.extend(std::iter::repeat_n(
                     letter,
@@ -168,6 +173,18 @@ impl DisplayIdSearch {
                 (id, sequence)
             })
             .collect();
+        self.judged_of_records(subject_id, &records, options, judge);
+    }
+
+    /// [`Self::judged_with`] of the queries `records` (id and title, letters) as given.
+    fn judged_of_records(
+        &self,
+        subject_id: &str,
+        records: &[(&str, Vec<u8>)],
+        options: &[&str],
+        judge: impl FnOnce(&[&str]),
+    ) {
+        let subject_nucleotide = self.nucleotide.1;
         let records: Vec<(&str, &[u8])> = records
             .iter()
             .map(|(id, sequence)| (*id, &sequence[..]))
@@ -177,7 +194,7 @@ impl DisplayIdSearch {
             "display_id_subject.fa",
             &[(
                 &format!("{subject_id} database sequence"),
-                &of(subject_nucleotide, 11),
+                &drawn(subject_nucleotide, 11),
             )],
         );
         let folder = temp_path("display_id_db");
@@ -545,13 +562,58 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
                 if matches!(search.program, "blastp" | "blastn") {
                     assert!(!xml.1, "outfmt 5 alone writes the first added");
                 }
-                let table = ("6", refuses("6"));
-                for formats in [[table, xml], [xml, table]] {
-                    assert_formats_as_alone(argv, &formats);
+                // Beside the table (one batch's scope) and the pairwise report (one batch's scope,
+                // its own walk's verdict: review rv2011b H1 and M2).
+                for other in [("6", refuses("6")), ("0", refuses("0"))] {
+                    for formats in [[other, xml], [xml, other]] {
+                        assert_formats_as_alone(argv, &formats);
+                    }
                 }
             });
         }
     }
+}
+
+// TBLASTX's rows of a found query that ends inside a plus-strand HSP's subject row
+// (`query_bioseq::tblastx_rows_throw`, review rv2011b M1): the queries `gb|AAQ00001.1|` and
+// `gb|AAQ00001.2|` of 200 nucleotides (an earlier batch, finding nothing) and `lcl|qh` (the
+// database sequence's letters, a later batch) against the one sequence `gb|AAQ00001|` of 360
+// nucleotides. Outfmt 5 alone keeps the run's scope, which finds the first added of the two
+// versions, shorter than the HSP's subject row: its rows throw and LOSAT refuses the sequence.
+// Outfmt 6 alone keeps the reporting batch's scope, which finds none, and writes. A call of both,
+// in either order, checks each format's rows in the finds of its own scope (the call keeps the two
+// scopes' finds apart, decision KB-65-PERFMT): it refuses outfmt 5 and writes outfmt 6 as each
+// command line alone.
+#[test]
+fn tblastx_checks_each_formats_rows_in_the_finds_of_its_own_scope() {
+    let search = &DISPLAY_ID_SEARCHES[4];
+    assert_eq!(search.program, "tblastx");
+    let short = |seed: u64| {
+        let mut letters = codons(&drawn_protein(seed, 66));
+        letters.extend(b"AC");
+        letters
+    };
+    let mut reporting_end = short(42);
+    reporting_end.extend(std::iter::repeat_n(search.pad.0, search.pad.1));
+    let records = [
+        ("gb|AAQ00001.1| one", short(41)),
+        ("gb|AAQ00001.2| two", reporting_end),
+        ("lcl|qh", codons(&drawn_protein(11, 120))),
+    ];
+    search.judged_of_records("gb|AAQ00001|", &records, &["-parse_deflines"], |argv| {
+        let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
+        assert!(
+            refuses("5"),
+            "outfmt 5 alone: the run's find ends inside the HSP"
+        );
+        assert!(
+            !refuses("6"),
+            "outfmt 6 alone: the batch's scope finds none"
+        );
+        for formats in [[("5", true), ("6", false)], [("6", false), ("5", true)]] {
+            assert_formats_as_alone(argv, &formats);
+        }
+    });
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:707-740, 2295-2314
@@ -634,4 +696,59 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
         "{refusal}"
     );
     assert_formats_as_alone_with(&argv, &web(true, false), true);
+}
+
+// EVIDENCE ONLY (fx2011c, never merged): each program, case and pairing of
+// `a_seq_align_id_of_several_queries_beside_outfmt_5` apart, so that every failing pairing of the
+// commit under test shows.
+#[test]
+fn evidence_rv2011b_each_pairing() {
+    const CASES: [&[(&str, bool, bool)]; 3] = [
+        &[
+            ("gb|AAQ00001.1| one", true, false),
+            ("gb|AAQ00001.2| two", false, true),
+            ("lcl|qz later", false, false),
+        ],
+        &[
+            ("gb|AAQ00001.1| earlier", false, true),
+            ("gb|AAQ00001.2| reporting", true, false),
+        ],
+        &[
+            ("gb|AAQ00001.1| one", false, false),
+            ("gb|AAQ00001.2| two", false, true),
+            ("lcl|qh", true, false),
+        ],
+    ];
+    let mut failed = Vec::new();
+    for search in &DISPLAY_ID_SEARCHES {
+        for (case, queries) in CASES.iter().enumerate() {
+            for other in ["6", "0"] {
+                for xml_first in [false, true] {
+                    let label = match xml_first {
+                        true => format!("{} case {case} [5,{other}]", search.program),
+                        false => format!("{} case {case} [{other},5]", search.program),
+                    };
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        search.judged_with("gb|AAQ00001|", queries, &["-parse_deflines"], |argv| {
+                            let refuses =
+                                |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
+                            let xml = ("5", refuses("5"));
+                            let other = (other, refuses(other));
+                            let formats = match xml_first {
+                                true => [xml, other],
+                                false => [other, xml],
+                            };
+                            assert_formats_as_alone(argv, &formats);
+                        })
+                    }));
+                    eprintln!("EVIDENCE {label}: {}", if outcome.is_ok() { "pass" } else { "FAIL" });
+                    if outcome.is_err() {
+                        failed.push(label);
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("EVIDENCE failed: {failed:?}");
+    assert!(failed.is_empty(), "{failed:?}");
 }

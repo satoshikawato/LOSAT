@@ -11,7 +11,6 @@ import {
   interval,
   intervalLength,
   intervalText,
-  isClipped,
   NO_FLANKS,
   spanning,
   spanOn,
@@ -95,8 +94,7 @@ describe('flanks, the ends of a record and spanning', () => {
   it('cuts at both ends and keeps the requested interval', () => {
     const clipped = flanked({ from: 5, to: 95 }, { left: 20, right: 20 }, 100);
     expect(clipped).toEqual({ requested: { from: -15, to: 115 }, actual: { from: 1, to: 100 }, clippedLeft: true, clippedRight: true });
-    expect(isClipped(clipped)).toBe(true);
-    expect(isClipped(clipToRecord({ from: 1, to: 100 }, 100))).toBe(false);
+    expect(clipToRecord({ from: 1, to: 100 }, 100)).toMatchObject({ clippedLeft: false, clippedRight: false });
     expect(clipToRecord({ from: 0, to: 3 }, 100)).toMatchObject({ actual: { from: 1, to: 3 }, clippedLeft: true, clippedRight: false });
   });
 

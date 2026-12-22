@@ -74,8 +74,6 @@ export interface ClippedInterval {
   readonly clippedRight: boolean;
 }
 
-export const isClipped = (clipped: ClippedInterval): boolean => clipped.clippedLeft || clipped.clippedRight;
-
 /** Whether an interval is whole positions within a record of `length` letters. */
 export function withinRecord(interval: Interval, length: number): boolean {
   const { from, to } = interval;

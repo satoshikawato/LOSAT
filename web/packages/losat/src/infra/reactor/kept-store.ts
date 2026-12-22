@@ -28,25 +28,32 @@
 //
 // Each thread is charged its own pieces (their exact bytes) and the shared pieces that it read (their whole blocks), at
 // most KEEP_BYTES in KEEP_PIECES pieces, and lets go of those it used longest ago, of either kind, as each thread did
-// before WW4m. An own piece of which a read asks again for bytes (it begins before where the last read that took bytes
-// of the piece ended) goes among the thread's pieces asked again, at most AGAIN_BYTES besides, which the pieces used
-// once never make go, as Linux keeps the pages used twice on a list of their own (mm/swap.c `folio_mark_accessed`): a
-// file read in order, in passes too, asks nothing again and keeps what it kept before, and the places that a run reads
-// again and again stay however much it reads once meanwhile (M1B's logs replayed: 213-294 reads of the Blobs, where
-// KEEP_BYTES of whole blocks alone read 372-2,590 and 32 MiB of them by last use 213-252 but kept 32 MiB of a file read
-// in order too). The shared pieces are at most KEEP_BYTES in KEEP_PIECES pieces for the whole run: past that, the
-// shared piece used longest ago goes, whichever thread read it (its charge falls). A piece of more than KEEP_BYTES is
-// not kept. A shared piece's bytes lie in whole blocks of BLOCK_BYTES, 64 KiB, not always the next ones, its last block
-// in part: a read-ahead takes 64 KiB times a power of 2, so only a read cut at a file's end leaves part of a block. A
-// block is written only when a piece first takes it (never filled before), and stays written when its piece goes. The
-// run's memory for kept bytes, its own pieces' bytes and the blocks that it ever wrote, is at most its number of
-// threads times KEEP_BYTES, the bound of its threads before WW4m (review of R3, should-fix 2), and AGAIN_BYTES per
-// thread for the pieces asked again: where an own piece would pass it, the reading thread's own pieces used once
-// longest ago go, and where none of those is left, the read is not kept. A shared piece never passes it: it writes a
-// block for the first time only where no written block is free, and the run's memory is then its threads' charges. The
-// blocks that the run never wrote are counted as the browser counts them (one that gives a buffer all of its pages at
-// once gives it the KEEP_BYTES of blocks). The serial instance's store has no blocks: its one thread keeps at most
-// KEEP_BYTES, as before WW4m.
+// before WW4m. An own piece of which a read asks again for bytes goes among the thread's pieces asked again, at most
+// AGAIN_BYTES besides, which the pieces used once never make go, as Linux keeps the pages used twice on a list of their
+// own (mm/swap.c `folio_mark_accessed`). A read asks again for bytes of a piece not asked again yet (`asksAgain`) when it
+// does not go on from where the last read that took bytes of the piece ended (it takes them from more than a byte before
+// that end, or takes none past it), so that each place of a file read in several places in turn (a database's index)
+// goes on, and when the thread's previous read of the file ended in another piece: a read's use of the piece where that
+// read ended does not count, as Linux does not count a read's use of the page where the file's previous read ended
+// (mm/filemap.c `filemap_read`, `pos_same_folio`), so that the reads of one fetch of a subject (its last byte, its
+// sequence, its last byte again) ask nothing again. A file read in order asks nothing again, nor a file of more than
+// KEEP_BYTES read in passes (its first pieces are gone when a pass comes back to them), and keeps what it kept before;
+// the places that a run reads again and again stay however much it reads once meanwhile (a model of the two lists on
+// M1B's logs: 213-294 reads of the Blobs, where KEEP_BYTES of whole blocks alone read 372-2,590 and 32 MiB of them by
+// last use 213-252 but kept 32 MiB of a file read in order too). The shared pieces are at most KEEP_BYTES in
+// KEEP_PIECES pieces for the whole run: past that, the shared piece used longest ago goes, whichever thread read it
+// (its charge falls). A piece of more than KEEP_BYTES is not kept. A shared piece's bytes lie in whole blocks of
+// BLOCK_BYTES, 64 KiB, not always the next ones, its last block in part: a read-ahead takes 64 KiB times a power of 2,
+// so only a read cut at a file's end leaves part of a block. A block is written only when a piece first takes it (never
+// filled before), and stays written when its piece goes. The run's memory for kept bytes, its own pieces' bytes and the
+// blocks that it ever wrote, is at most its number of threads times KEEP_BYTES, the bound of its threads before WW4m
+// (review of R3, should-fix 2), and AGAIN_BYTES per thread for the pieces asked again: where an own piece would pass
+// it, the reading thread's own pieces used once longest ago go, and where none of those is left, the read is not kept.
+// A shared piece never passes it: it writes a block for the first time only where no written block is free, and the
+// run's memory is then its threads' charges. The blocks that the run never wrote are counted as the browser counts them
+// (one that gives a buffer all of its pages at once gives it the KEEP_BYTES of blocks). The serial instance's store has
+// no blocks: its one thread keeps at most KEEP_BYTES of pieces used once, as before WW4m, and AGAIN_BYTES of pieces
+// asked again.
 //
 // One lock word (Atomics) guards the table of pieces and the free blocks, and the bytes are copied into and out of the
 // blocks under it. A read of bytes that the thread's own pieces keep takes no lock: they are its own arrays, which no
@@ -84,7 +91,8 @@ export const FIRST_AHEAD_BYTES = 64 * 1024;
  * read-ahead in each of the 8 places that a search's reads in OID order take at once (LOSAT/src/seqdb/file.rs
  * `IN_ORDER_WINDOWS`), and in one store the threads' places form one stream per place. It was each reading thread's bound
  * before line NP WW4m, and it is again. KEEP_PIECES lets the bytes decide: a piece holds a block at least (a read
- * elsewhere takes its whole blocks) but in a file of less than a block.
+ * elsewhere takes its whole blocks, a read ahead FIRST_AHEAD_BYTES at least from where it begins) but where a file's end
+ * cuts it.
  */
 export const KEEP_BYTES = 8 * AHEAD_BYTES;
 /**
@@ -100,10 +108,11 @@ export const KEEP_PIECES = KEEP_BYTES / BLOCK_BYTES;
  * many pieces: those it used last. A run that reads at random asks again for bytes that it read before, far apart: the
  * subjects' sequences that blast_formatter of a -db archive fetches in the order of their scores, each in several reads
  * and passes, and the index offsets and sequences that a search fetches again (M1B: 62-82 % of 3,749-51,762 reads, with a
- * median of 572-4,156 reads between). 24 MiB holds all that the logged runs asked again (6-15 MiB of the 16S database's
- * 14.2 MiB, which their replay read in 213-294 reads where KEEP_BYTES alone read 372-2,590; 56 MiB read no fewer): a
- * database of up to about that much is read once in such a run, a larger one keeps its places asked again last. A run that
- * asks nothing again (a file read in order, in passes too) keeps nothing more than KEEP_BYTES.
+ * median of 572-4,156 reads between). 24 MiB holds all that the logged runs asked again (their replay through the store
+ * read 213-292 times and held at most 13.6-14.5 MiB asked again, of the 16S database's 14.2 MiB and the archive's file; a
+ * model of the two lists read 213-294 times, where KEEP_BYTES alone read 372-2,590 times and 56 MiB no fewer): a database
+ * of up to about that much is read once in such a run, a larger one keeps its places asked again last. A run that asks
+ * nothing again (a file read in order, or one of more than KEEP_BYTES read in passes) keeps nothing more than KEEP_BYTES.
  */
 export const AGAIN_BYTES = 3 * KEEP_BYTES;
 const AGAIN_PIECES = AGAIN_BYTES / BLOCK_BYTES;
@@ -284,9 +293,10 @@ export class KeptStore {
    * Takes a place in the run's store for this thread, the first that no thread of the run holds. A thread more than the
    * run's (all of its places are held: the experiment LOSAT_X_TBNOWNPOOLS starts more threads than the run's, which
    * thread workers left from an earlier run of more threads run) keeps its reads in a store of its own, as the serial
-   * instance's one thread keeps them: its own pieces, at most KEEP_BYTES, as each thread kept them before WW4m (review
-   * of R3, nit 5). Another thread's `forget` does not reach them; the file's number names no other file of the run, so
-   * they are not read again and go with the thread's store at the run's end.
+   * instance's one thread keeps them: its own pieces, at most KEEP_BYTES of those used once, as each thread kept them
+   * before WW4m (review of R3, nit 5), and AGAIN_BYTES of those asked again. Another thread's `forget` does not reach
+   * them; the file's number names no other file of the run, so they are not read again and go with the thread's store
+   * at the run's end.
    * @param buffer the run's store (`makeStore`): a SharedArrayBuffer that every thread of the run of the threaded instance
    *   gets with its start, or an ArrayBuffer of the serial instance's run
    */
@@ -414,12 +424,11 @@ export class KeptStore {
    * of the sequences that it found, blast_formatter's of a -db archive's subjects in the order of their scores) find the
    * bytes around them kept; a read that goes on from there reads ahead from FIRST_AHEAD_BYTES. What a read took is kept
    * (unless it is more than KEEP_BYTES): as a shared piece where it read ahead and the run has other threads, else as
-   * the thread's own; the pieces used longest ago go. A thread's own piece of which a read asks again for bytes (the
-   * read begins before where the last read that took bytes of the piece ended, less one byte: a read in order, also one
-   * that begins at the NUL before a block of protein letters, asks nothing again, as Linux counts a page's second use)
-   * goes among its pieces asked again (at most AGAIN_BYTES, those used last), which the pieces used once (at most
-   * KEEP_BYTES) never make go: a file read in order keeps what it kept before, and the places that a run reads again
-   * stay however much it reads once meanwhile.
+   * the thread's own; the pieces used longest ago go. A thread's own piece of which a read asks again for bytes
+   * (`asksAgain`: the read does not go on from where the last read that took bytes of the piece ended, and the thread's
+   * previous read of the file ended in another piece) goes among its pieces asked again (at most AGAIN_BYTES, those used
+   * last), which the pieces used once (at most KEEP_BYTES) never make go: a file read in order asks nothing again and
+   * keeps what it kept before, and the places that a run reads again stay however much it reads once meanwhile.
    */
   read(file: number, size: number, start: number, end: number, read: PieceRead, put: PiecePut): void {
     if (end <= start) return;

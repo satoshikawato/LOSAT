@@ -203,14 +203,15 @@ about a millisecond whatever its size, so a file read in small pieces is read in
 run's threads keep what their reads took, as an OS cache keeps it. A read that neither goes on from kept bytes nor
 begins at a file's start takes the whole 64 KiB blocks of the file that hold its bytes, which cost no more to read.
 Each thread keeps the last 8 MiB of what it read once (at most 128 pieces), as before, and up to 24 MiB besides of what
-a later read of the thread asked for again (not a read that begins where the thread's previous read of the file ended,
-as one subject's reads do), which what it reads once does not push out: blast_formatter of a `-db` search's archive
-fetches its subjects in the order of their scores, again and again. In a threaded search, the reads that went ahead are
-copied into one store that the run makes when it opens its files, that every thread of the run takes bytes from, and
-that is freed with the run (at most 8 MiB in 64 KiB blocks for the run, counted against the thread that read them). A
-read that does not go ahead stays its thread's own, which no other thread's reads push out. The run's memory for them
-stays within 8 MiB per thread for its threads' own reads used once and every block of the store that a read has
-written, as before, and 24 MiB per thread for what its threads asked for again: where a thread's own read would pass
+a later read of the thread asked for again (not a read that goes on in order, nor one that takes bytes of the piece
+where the thread's previous read of the file ended, as one subject's reads do), which what it reads once does not push
+out: blast_formatter of a `-db` search's archive fetches its subjects in the order of their scores, again and again.
+In a threaded search, the reads that went ahead are copied into one store that the run makes when it opens its files,
+that every thread of the run takes bytes from, and that is freed with the run (at most 8 MiB in 64 KiB blocks for the
+run, counted against the thread that read them). A read that does not go ahead stays its thread's own, which no other
+thread's reads push out. The run's memory for them stays within 8 MiB per thread for its threads' own reads used once
+and every block of the store that a read has written, as before, and 24 MiB per thread for what its threads asked for
+again: where a thread's own read would pass
 that, the thread's own reads used longest ago go, or, with none left, the read is not kept. Bytes read again come from there, and each place of a file that is read in order (a database's index is read in two places in turn; the
 blocks of a database that the threads take in turn) is read ahead from where its last read ended, whichever thread
 read it. A database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.

@@ -450,6 +450,13 @@ pub(super) struct Document {
     /// clears only unresolved ones), so a query Bioseq of a later object with one of these
     /// Seq-ids (a PSI-BLAST round's PSSM) is that sequence and never conflicts.
     obj1_located: Vec<ParsedSeqId>,
+    /// The `-subject` Bioseqs (positions in `head.subjects`) that the row lookups of the objects
+    /// before noted (`ScopeBioseqs::untitled_ties`), XML2/JSON only: NCBI formats every object in
+    /// one scope there, which keeps the Seq-id that a lookup bound to an earlier added Bioseq, so
+    /// a later object that makes the title of one of these warns about it, which LOSAT does not
+    /// write (`ScopeBioseqs::carry_untitled_ties`; at `-outfmt 5` each object has a scope of its
+    /// own, and NCBI does not warn).
+    subject_ties: Vec<usize>,
     /// Number of objects 2..N whose `AddScope` added a query Bioseq with each Seq-id at
     /// priority 9 (XML2/JSON only): a count >= 2 for an id absent from object 1 triggers
     /// `CObjMgrException::eFindConflict`.
@@ -800,6 +807,7 @@ impl Document {
                 stale_queries: Vec::new(),
                 obj1_queries: None,
                 obj1_located: Vec::new(),
+                subject_ties: Vec::new(),
                 added_query_counts: Vec::new(),
                 held_iters: Vec::new(),
                 buf,
@@ -977,6 +985,11 @@ impl Document {
                 (scope, shown_or_refused(shown_of(&asked))?)
             }
         };
+        // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:481-487
+        // XML2/JSON: the bindings of the earlier objects' lookups stay in the one scope.
+        if is_xml2 {
+            scope.carry_untitled_ties(&self.subject_ties);
+        }
 
         let mut subjects = Subjects::default();
         // The sequence maps that NCBI's scope has made where a `Hit` reads its subject's length
@@ -1446,6 +1459,9 @@ impl Document {
             flush_report_end(
                 &self.buf, &hit_posts, q_idx, serial_end, &mut carry, output, diag,
             )?;
+        }
+        if is_xml2 {
+            self.subject_ties = scope.untitled_ties();
         }
         if is_xml2 && located && self.obj1_queries.is_none() {
             // Object 1 (`remember_obj1_queries` follows it): the Seq-ids whose handles its

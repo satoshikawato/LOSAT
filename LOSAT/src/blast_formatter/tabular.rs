@@ -994,6 +994,8 @@ fn repeated_bioseq(
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:178-225
 /// The `-subject` Bioseq or Bioseqs of `subjects` that NCBI's scope finds for `id`, whose own keys
 /// are `own` ([`OwnKeys::of`], made once by the caller for its lookups of `id`; `ScopeIndex::finds`
 /// of `index`, their `scope_index`, each key looked up once), in a lookup whose handles' unpacked
@@ -1022,8 +1024,10 @@ fn repeated_bioseq(
 /// finds, the first added ([`first_added`]: each `-subject` Bioseq is a TSE of its own whose
 /// blob order is below the one added before, and the scope and the data source both keep the
 /// best blob order, inside and outside the Bioseqs found before; line RG-F3 item WKF-L3 review 3
-/// M-3, cells `La3` to `La6` and `M3i_b`, NCBI BLAST+ 2.17.0 rc 0, each twice). `Finds::Several`
-/// is the walk's pick that LOSAT does not follow.
+/// M-3, cells `La3` to `La6` and `M3i_b`, NCBI BLAST+ 2.17.0 rc 0, each twice), where every
+/// Bioseq that holds the id's own key holds its own handle; `Finds::Several` where one holds the
+/// key by another handle alone (review 4 M-j, cells `N1` to `N3`), and where the walk's pick is
+/// one that LOSAT does not follow.
 fn subject_finds<'h>(
     index: &ScopeIndex,
     among: Option<&[bool]>,
@@ -1036,16 +1040,36 @@ fn subject_finds<'h>(
     let skipped = |at: usize| among.is_some_and(|among| !among[at]);
     let found = match index.finds_itself(own) {
         Some(Finds::Several) => {
-            // The keys of several hold the id: the first added that holds its own handle, else
-            // (the keys of other handles alone: another name or release) the walk of those.
+            // The keys of several hold the id: the first added that holds its own handle where
+            // each of the others that is not equal to it holds that handle too. Where one holds
+            // the key by another handle alone (another name or release of an accession.version,
+            // `id 7` and `str "7"`), or none holds the id's own handle, several, as dev: NCBI's
+            // prefetch keys the ids of a family that `CSeq_id::CompareOrdered` takes as one by
+            // the first aligned, and a later lookup of another id of it gets that one's Bioseq
+            // (cells `N2` and `N3` of review 4 M-j, line RG-F3 item WKF-L3).
             let handle = handle_key(id);
-            let mut holders = (0..subjects.len()).filter(|&at| {
-                !skipped(at) && subjects[at].ids().any(|held| handle_key(held) == handle)
+            let holds_handle =
+                |at: usize| subjects[at].ids().any(|held| handle_key(held) == handle);
+            let mut holders = (0..subjects.len()).filter(|&at| !skipped(at) && holds_handle(at));
+            let Some(first) = holders.next() else {
+                return Ok(Some(Finds::Several));
+            };
+            let value = subjects[first].value().value;
+            let holds_key = |at: usize| {
+                subjects[at].ids().any(|held| {
+                    (OwnKeys::of(held).keys().iter()).any(|key| own.keys().contains(key))
+                })
+            };
+            let other_handle = (0..subjects.len()).any(|at| {
+                !skipped(at)
+                    && !holds_handle(at)
+                    && subjects[at].value().value != value
+                    && holds_key(at)
             });
-            if let Some(first) = holders.next() {
-                return first_added(subjects, first, holders);
+            if other_handle {
+                return Ok(Some(Finds::Several));
             }
-            Some(Finds::Several)
+            return first_added(subjects, first, holders);
         }
         Some(found) => return Ok(Some(found)),
         None => index.found_weakly(id, blockers),
@@ -1308,7 +1332,8 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     handles: Option<RefCell<UnpackedAccessions>>,
     /// The `-subject` Bioseqs (positions) without a title descriptor that a row's subject lookup
     /// found a Seq-id of in an earlier added `-subject` Bioseq not equal to them
-    /// (`row_subjects_holding`), whose titles are refused where they are made (`made_titles`).
+    /// (`row_subjects_holding`; at `-outfmt 13` to `16` also those of the objects before,
+    /// `carry_untitled_ties`), whose titles are refused where they are made (`made_titles`).
     untitled_ties: RefCell<Vec<usize>>,
     /// For each query Bioseq of the request, the query Bioseq that the scope finds for its
     /// Seq-id in NCBI's query vector and for its result's (`QueryEntry::seq_ids`:
@@ -1870,12 +1895,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
         match self.subjects_holding(own, id) {
             Err(SubjectMiss::UntitledTie { first, untitled }) => {
-                let mut ties = self.untitled_ties.borrow_mut();
-                for at in untitled {
-                    if !ties.contains(&at) {
-                        ties.push(at);
-                    }
-                }
+                self.carry_untitled_ties(&untitled);
                 Ok(Some(Finds::One(first)))
             }
             found => found,
@@ -1885,8 +1905,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3136-3157
     /// The titles that NCBI makes of the Bioseq `bioseq` of the request ([`bioseq_titles`]), the
     /// `-subject` Bioseq at `subject` where it is one: refused ([`UNTITLED_TIE_TITLE`]) for a
-    /// `-subject` Bioseq that lost a row's subject lookup to an earlier added one
-    /// (`untitled_ties`, [`Self::row_subjects_holding`]), whose title NCBI makes of its
+    /// `-subject` Bioseq that lost a row's subject lookup to an earlier added one, of this object
+    /// or of an earlier one of an XML2/JSON document (`untitled_ties`,
+    /// [`Self::row_subjects_holding`], [`Self::carry_untitled_ties`]), whose title NCBI makes of its
     /// annotations with a warning that a Seq-id of it is resolved to another Bioseq.
     pub(super) fn made_titles(
         &self,
@@ -1898,6 +1919,29 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             return Err(UNTITLED_TIE_TITLE);
         }
         bioseq_titles(bioseq, ids)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:481-487
+    /// Notes the `-subject` Bioseqs (positions) `earlier`, whose titles [`Self::made_titles`] then
+    /// refuses: those that a row's lookup lost ([`Self::row_subjects_holding`]), and those that the
+    /// row lookups of an earlier object noted ([`Self::untitled_ties`]), where NCBI formats every
+    /// object in one scope, which
+    /// keeps the bindings of their lookups (`-outfmt 13` to `16`; cell `Lk` at 15 of review 4 L-k
+    /// of line RG-F3 item WKF-L3: NCBI warns as object 2 makes the title; at 5, where NCBI makes a
+    /// scope for each object, it does not).
+    pub(super) fn carry_untitled_ties(&self, earlier: &[usize]) {
+        let mut ties = self.untitled_ties.borrow_mut();
+        for &at in earlier {
+            if !ties.contains(&at) {
+                ties.push(at);
+            }
+        }
+    }
+
+    /// The `-subject` Bioseqs (positions) noted so far ([`Self::row_subjects_holding`],
+    /// [`Self::carry_untitled_ties`]).
+    pub(super) fn untitled_ties(&self) -> Vec<usize> {
+        self.untitled_ties.borrow().clone()
     }
 
     /// `subjects_holding` of a lookup whose handles' unpacked accessions are `blockers`

@@ -12,6 +12,10 @@
   later object of the archive NCBI's records come from memory that the object before freed, so its
   choice follows memory addresses: LOSAT refuses such an archive with that case named. Where two
   `-subject` sequences that are not equal hold one id, LOSAT now takes the one given first, as
-  NCBI does, where it refused before; where the later one has no title of its own, it refuses
-  that one's title where a row needs it (NCBI then warns about the id), and writes the rows
-  that do not need it.
+  NCBI does, where it refused before (an id that the other sequence holds under another name or
+  release of its accession.version is still refused); where the later one has no title of its
+  own, it refuses that one's title where a row needs it (at `-outfmt 13` to `16`, also a row of a
+  later archive object), as NCBI then warns about the id, and writes the rows that do not need
+  it. As before, it makes that title without NCBI's warning where a query location holds the id
+  or NCBI's prefetch stops early, and it refuses an `-outfmt 7` header (`BL2SEQ_LEGACY=1`) that
+  looks the id up.

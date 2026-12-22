@@ -1186,6 +1186,96 @@ fn two_subjects_of_one_id_give_the_first_added() {
     assert_eq!(tie().or_else(SubjectMiss::taken), one(0));
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:178-225
+/// Review 4 M-j of line RG-F3 item WKF-L3 (cells `N1` to `N3`, `N2t`, `N3t`, NCBI BLAST+ 2.17.0
+/// rc 0, each twice; the dev build refused each): where `-subject` Bioseqs that are not equal hold
+/// one own key of a Seq-id, the first added holder of its own handle is taken only where every
+/// one of them holds that handle; where one holds the key by another handle alone (another name
+/// of an accession.version, `id 7` beside `str "7"`) or none holds the handle, several, as dev
+/// (NCBI takes the Bioseq of the family's first aligned Seq-id there, which LOSAT does not
+/// model). Ids of other accessions stay one each.
+#[test]
+fn an_own_key_held_by_another_handle_stays_several() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let gb = |acc: &str, name: &str| {
+        let name = if name.is_empty() {
+            String::new()
+        } else {
+            format!("name \"{name}\", ")
+        };
+        format!("genbank {{ {name}accession \"{acc}\", version 1 }}")
+    };
+    let seq = |ids: String, descr: &str| {
+        format!(
+            "seq {{ id {{ {ids} }}, descr {{ {descr} }}, inst {{ repr raw, mol aa, length 4, \
+             seq-data ncbieaa \"MKVL\" }} }}"
+        )
+    };
+    let seqs = [
+        seq(gb("AB000001", ""), "title \"s1\""),
+        seq(gb("AB000001", "NAMEX"), "comment \"no title\""),
+        seq(gb("AB000002", ""), "comment \"no title\""),
+        seq(gb("AB000001", "NAMEX"), "title \"s3\""),
+        seq("local id 7".to_string(), "title \"s4\""),
+        seq("local str \"7\"".to_string(), "comment \"no title\""),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let item = |n: usize| {
+        Bioseq::of(
+            set.field(member::bioseq_set::SEQ_SET)
+                .item(n)
+                .unwrap()
+                .choice()
+                .1,
+        )
+    };
+    let ranks = HandleRanks::default();
+    // The lookup of the first id of the Bioseq `of` among `subjects`.
+    let finds = |subjects: &[usize], of: usize| {
+        let bioseqs: Vec<Bioseq<'_>> = subjects.iter().map(|&at| item(at)).collect();
+        let id = item(of).ids().next().unwrap().clone();
+        subject_finds(
+            &scope_index(&bioseqs),
+            None,
+            &bioseqs,
+            &OwnKeys::of(&id),
+            &id,
+            NameBlockers::Unknown,
+            || &ranks,
+        )
+    };
+    let one = |at| Ok(Some(Finds::One(at)));
+    let several = Ok(Some(Finds::Several));
+    // `N1`: `gb|AB000001.1|` and `gb|AB000001.1|NAMEX`, whichever is looked up or added first.
+    assert_eq!(finds(&[0, 1], 0), several);
+    assert_eq!(finds(&[0, 1], 1), several);
+    assert_eq!(finds(&[1, 0], 0), several);
+    // `N1c`: another accession.
+    assert_eq!(finds(&[0, 2], 0), one(0));
+    assert_eq!(finds(&[0, 2], 2), one(1));
+    // Two holders of the handle alone: the first added (`La3`), a later untitled one noted.
+    assert_eq!(finds(&[1, 3], 1), one(0));
+    assert_eq!(
+        finds(&[3, 1], 1),
+        Err(SubjectMiss::UntitledTie {
+            first: 0,
+            untitled: vec![1],
+        })
+    );
+    // ... and none holds the handle of `gb|AB000001.1|`; with it, one holds another handle.
+    assert_eq!(finds(&[1, 3], 0), several);
+    assert_eq!(finds(&[0, 1, 3], 1), several);
+    // `id 7` and `str "7"`.
+    assert_eq!(finds(&[4, 5], 4), several);
+    assert_eq!(finds(&[4, 5], 5), several);
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3136-3157
 /// Review 3 L-f of line RG-F3 item WKF-L3 (cells `c2_n` at `-max_target_seqs 1` and `T1`, NCBI
 /// BLAST+ 2.17.0 rc 0, each twice): a row's subject lookup of a Seq-id that two `-subject` Bioseqs
@@ -1254,6 +1344,17 @@ fn a_later_untitled_holder_is_refused_where_its_title_is_made() {
     assert_eq!(made(1, Some(1)), Some(UNTITLED_TIE_TITLE));
     assert_eq!(made(1, None), as_made);
     assert_eq!(made(0, Some(0)), None);
+    // Review 4 L-k (cell `Lk`): the scope of a later XML2/JSON object carries the note
+    // (`Document::subject_ties`), where NCBI warns as it makes the title; a new one alone does not
+    // (`-outfmt 5`, a scope for each object: no warning).
+    assert_eq!(scope.untitled_ties(), vec![1]);
+    let later = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let later_made = || later.made_titles(subjects[1], Some(1), &ids(1)).err();
+    assert_eq!(later_made(), as_made);
+    later.carry_untitled_ties(&scope.untitled_ties());
+    later.carry_untitled_ties(&[1]);
+    assert_eq!(later_made(), Some(UNTITLED_TIE_TITLE));
+    assert_eq!(later.untitled_ties(), vec![1]);
     let records_of = |at: usize| {
         BioseqRecords::of(
             &[SubjectSource::Bioseq(at)],

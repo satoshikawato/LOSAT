@@ -4502,6 +4502,10 @@ wkfl3_T1c_6	-archive in/wkfl3_T1c.asn -outfmt "6 qseqid sseqid sallseqid stitle"
 wkfl3_c2_n_m1	-archive in/wkfl3_c2_n.asn -outfmt 6 -max_target_seqs 1
 wkfl3_c2_n_m1_7	-archive in/wkfl3_c2_n.asn -outfmt 7 -max_target_seqs 1
 wkfl3_c2_n_m1_L7	BL2SEQ_LEGACY=1 -archive in/wkfl3_c2_n.asn -outfmt 7 -max_target_seqs 1
+# Rows wkfl3_Lk_5, wkfl3_N2c_5 and wkfl3_N2c_0 (agent WKFL3-12b) of review 4 L-k and M-j of item WKF-L3 (line RG-F3, ad-RG-F3-85, 2026-12-22): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes, rc 0, stderr empty (remaining-gaps-20261112/F/f3/tmp/wkfl3/i12/tools/run_cells.sh, run_cells2.sh; archives by tools/mk_i12.py). in/wkfl3_Lk.asn: two objects, each in/wkfl3_c2_n.asn's with S2 {lcl|Subject_2, lcl|A} given descr { source { org { taxname "Escherichia coli" } } } alone (a title made of it); object 1 aligns Query_1 x Subject_1 and Query_1 x A (the lookup of A takes S1, the first added), object 2 Query_1 x Subject_2. At -outfmt 5 each object has a scope of its own, so object 2 makes S2's title with no warning (at -outfmt 15 NCBI warns there about A, which LOSAT refuses). in/wkfl3_N2c.asn: -subject S1 {gb|AB000001.1|} titled s1 subject one, S2 {gb|AB000002.1|NAMEX} with that source descr, S3 {gb|AB000003.1|} titled s3 subject three; Seq-aligns Query_1 x each, S3 between: three accessions, so each lookup finds its own Bioseq (the control of the cells N2 and N2t, where S2's accession is AB000001's).
+wkfl3_Lk_5	-archive in/wkfl3_Lk.asn -outfmt 5
+wkfl3_N2c_5	-archive in/wkfl3_N2c.asn -outfmt 5
+wkfl3_N2c_0	-archive in/wkfl3_N2c.asn -outfmt 0
 wkfl3_M1_0	-archive in/wkfl3_M1.asn -outfmt 0
 wkfl3_M2_c	-archive in/wkfl3_M2.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
 wkfl3_M8_c	-archive in/wkfl3_M8.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"

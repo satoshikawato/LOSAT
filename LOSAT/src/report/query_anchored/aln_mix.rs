@@ -1037,16 +1037,18 @@ impl Mix {
             if self.seqs[seq].positive_strand == plus1 {
                 let at = tmp_start + span(len1, width);
                 self.seqs[seq].starts.insert(at, seg as u32);
-                let after = next(&self.seqs[seq].starts, Some(tmp_start))
-                    .ok_or(MixError::Internal("a cut of 0 letters at a row's last start"))?;
+                let after = next(&self.seqs[seq].starts, Some(tmp_start)).ok_or(
+                    MixError::Internal("a cut of 0 letters at a row's last start"),
+                )?;
                 self.set_start_iterator(seg, seq, after);
             } else {
                 let at = tmp_start + span(len2, width);
                 self.seqs[seq].starts.insert(at, prev_seg as u32);
                 self.seqs[seq].starts.insert(tmp_start, seg as u32);
                 self.set_start_iterator(seg, seq, tmp_start);
-                let after = next(&self.seqs[seq].starts, Some(tmp_start))
-                    .ok_or(MixError::Internal("a cut of 0 letters at a row's last start"))?;
+                let after = next(&self.seqs[seq].starts, Some(tmp_start)).ok_or(
+                    MixError::Internal("a cut of 0 letters at a row's last start"),
+                )?;
                 self.set_start_iterator(prev_seg, seq, after);
             }
         }
@@ -1058,7 +1060,10 @@ impl Mix {
     /// (`MixError::NcbiFreesSegment`); a row of the other strand keeps one.
     fn one_strand(&self, seg: SegIx, seq1: SeqIx) -> bool {
         let plus1 = self.seqs[seq1].positive_strand;
-        self.segs[seg].start_its.values().all(|&(seq, _)| self.seqs[seq].positive_strand == plus1)
+        self.segs[seg]
+            .start_its
+            .values()
+            .all(|&(seq, _)| self.seqs[seq].positive_strand == plus1)
     }
 
     /// `x_Merge` for these flags, then `BuildRows`, `Build` with false, true and false,

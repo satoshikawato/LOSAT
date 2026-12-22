@@ -4470,3 +4470,14 @@ xsub_bp_rA_15	-archive in/xsub_bp_rA.asn -outfmt 15
 xsub_bp_rA_16	-archive in/xsub_bp_rA.asn -outfmt 16
 xsub_bp_gL_15	-archive in/xsub_bp_gL.asn -outfmt 15
 xsub_bp_gL_16	-archive in/xsub_bp_gL.asn -outfmt 16
+# Rows from alnmix_p106_1 on (line RG-KB item aln-mix, agents alnmix2 to alnmix4 of ad-RG-KB-66, 2026-12-22): NCBI BLAST+ 2.17.0, the official release build on the local machine (ws closed to new bookings), by remaining-gaps-20261112/K/kb/m66/alnmix2/freeze.py, every NCBI run three times with identical bytes under unshare -rn with BLAST_USAGE_REPORT=false. Hand-made archives of one section whose rows mix the widths 3 and 1 (remaining-gaps-20261112/K/kb/m65/prb63b/c_wrap/mkarch2.py): in/alnmix_p106.asn, in/alnmix_p129.asn, in/alnmix_p19.asn and in/alnmix_p167.asn (BLASTP archives whose query Bioseq is a nucleotide one, from c_wrap/gen/real.asn, each reduced by c_wrap/reduce_local.py to one HSP): NCBI's inserts between the merged rows, where LOSAT wrote others before; in/alnmix_n458.asn (a BLASTN archive whose query Bioseq is a protein, from c_wrap/gen/realn.asn, seed 2, case 458) and in/alnmix_n209.asn (case 209 of the same, reduced to two HSPs): NCBI crashes (exit 139), where LOSAT panicked or ran on without end before; LOSAT refuses before its first byte (refused rows, REFUSED_ROWS, kind MergeQueryRow); in/alnmix_nend.asn (two HSPs built from the same template and seed by remaining-gaps-20261112/K/kb/m66/alnmix3/mk_arch.py): NCBI runs without end (stopped after 60 s at constant memory, no record: WITHOUT_END), LOSAT refuses (refused row).
+alnmix_p106_1	-archive in/alnmix_p106.asn -outfmt 1
+alnmix_p106_2	-archive in/alnmix_p106.asn -outfmt 2
+alnmix_p106_3	-archive in/alnmix_p106.asn -outfmt 3
+alnmix_p106_4	-archive in/alnmix_p106.asn -outfmt 4
+alnmix_p129_1	-archive in/alnmix_p129.asn -outfmt 1
+alnmix_p19_1	-archive in/alnmix_p19.asn -outfmt 1
+alnmix_p167_1	-archive in/alnmix_p167.asn -outfmt 1
+alnmix_n458_1	-archive in/alnmix_n458.asn -outfmt 1
+alnmix_n209_1	-archive in/alnmix_n209.asn -outfmt 1
+alnmix_nend_1	-archive in/alnmix_nend.asn -outfmt 1

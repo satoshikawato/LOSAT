@@ -777,7 +777,10 @@ fn a_cut_after_no_letters_that_frees_a_segment_is_refused() {
         );
         let (failure, text) = other_row_refusal(&hsps);
         assert_eq!(failure, MergeFailure::Freed, "{rows:?}");
-        assert!(text.ends_with(", and reads memory that it has freed)"), "{text}");
+        assert!(
+            text.ends_with(", and reads memory that it has freed)"),
+            "{text}"
+        );
     }
 }
 

@@ -11,7 +11,11 @@
   query and refused several. `deltablast -rpsdb` with a database without a `.wcounts` file now gets
   NCBI's error for the missing file (exit status 3) also when a query of `X` only is read with other
   queries, where LOSAT refused the run. When a `deltablast` batch holds a query without letters (or
-  such a repeated query) after other queries, LOSAT now does first what NCBI does before that error:
-  it reports a `-rpsdb` without a `.wcounts` file or a `-db` without its sequence file, refuses a
-  query of `X` only read before it (NCBI BLAST+ crashes there), and reads only the first volume of
-  `-rpsdb` for the batch.
+  such a repeated query), LOSAT now first runs what NCBI BLAST+ runs before that error: the batch's
+  domain search and the queries before it. It writes what NCBI writes there (the lines that a domain
+  database alias writes, the errors of a `-rpsdb` without a `.wcounts` file or of a `-db` without
+  its sequence file), refuses a query of `X` only read before it (NCBI BLAST+ crashes there) and
+  refuses a `-rpsdb` of several volumes, as for any batch. With `-parse_deflines`, a `deltablast`
+  batch with a query whose ids partly match an earlier query's is now refused also where NCBI BLAST+
+  fails that batch at a query without letters, as `rpsblast` refuses it: NCBI's domain search reads
+  letters there that LOSAT cannot know, and what it writes depends on them.

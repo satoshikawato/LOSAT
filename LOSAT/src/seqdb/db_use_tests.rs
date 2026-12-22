@@ -261,3 +261,65 @@ fn a_volume_without_an_index_of_the_asked_kinds_yields_no_entries() {
     assert!(yields(all, false, true, &[]));
     assert!(yields(use_of("blastn", &[]), false, true, &[]));
 }
+
+// Line WQA D35 item E1 (DESIGN step 2): a search that ends at NCBI's XInclude error (`-outfmt` 13
+// or 14 without a file `-out`, `UseXInclude`) reads its opening's files alone: no header, no
+// sequence and no lookup of an id that its subjects hold, as LOSAT's engines read those where
+// NCBI makes its formatter (`FormatterReads`). The lookups of an id list, an option's or an alias
+// file's (noted after the options, as `SeqDb::found_files` does), stay: NCBI's database makes
+// them where it is opened, before the error.
+#[test]
+fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
+    use crate::seqdb::SeqType;
+    use IndexRead::{No, UnlessUnheld, Yes};
+    let complete = ["si", "sd", "ni", "nd", "ti", "td"];
+    for program in [
+        "blastn",
+        "blastp",
+        "blastx",
+        "tblastn",
+        "tblastx",
+        "psiblast",
+        "rpsblast",
+        "rpstblastn",
+        "deltablast",
+    ] {
+        for (options, ends) in [
+            (&[("outfmt", Some("13"))][..], true),
+            (&[("outfmt", Some("14"))], true),
+            (&[("outfmt", Some("13")), ("out", Some("-"))], true),
+            (&[("out", Some("x")), ("outfmt", Some("14"))], false),
+            (&[("outfmt", Some("13")), ("out", Some("x"))], false),
+            (&[("outfmt", Some("6"))], false),
+            (&[], false),
+        ] {
+            let what = format!("{program} {options:?}");
+            let db_use = use_of(program, options);
+            for seqtype in [SeqType::Nucleotide, SeqType::Protein] {
+                assert!(db_use.reads_extension("in", seqtype), "{what}");
+                assert_eq!(db_use.reads_extension("hr", seqtype), !ends, "{what}");
+                assert_eq!(db_use.reads_extension("sq", seqtype), !ends, "{what}");
+            }
+            let held = if ends { No } else { UnlessUnheld };
+            let rows = id_reads(db_use, false, &complete);
+            assert_eq!(reads(&rows, held), complete, "{what}");
+
+            let mut listed = options.to_vec();
+            listed.push(("seqidlist", Some("ids.txt")));
+            let listed = use_of(program, &listed);
+            assert_eq!(listed.reads_extension("hr", SeqType::Protein), !ends);
+            let rows = id_reads(listed, false, &complete);
+            assert_eq!(reads(&rows, Yes), complete, "{what} -seqidlist");
+
+            let mut alias_list = db_use;
+            alias_list.note_list(IdListKind::Gi);
+            let rows = id_reads(alias_list, false, &complete);
+            assert_eq!(reads(&rows, Yes), ["ni", "nd"], "{what} GILIST");
+            assert_eq!(
+                reads(&rows, held),
+                ["si", "sd", "ti", "td"],
+                "{what} GILIST"
+            );
+        }
+    }
+}

@@ -2776,6 +2776,61 @@ fn a_search_that_ends_at_the_xinclude_error_looks_no_taxonomy_name_up() {
     }
 }
 
+// Line WQA D35 item E1 (DESIGN step 2): a search at `-outfmt` 13 or 14 without a file `-out` ends
+// at NCBI's XInclude error before it reads its subjects (LOSAT's engines read their headers and
+// OID 0's length where NCBI makes its formatter), so `-logfile` may name their header, sequence
+// and id index files; the index file that its opening reads stays refused.
+#[test]
+fn a_search_that_ends_at_the_xinclude_error_refuses_its_opening_alone() {
+    let dir = fresh_dir("d35e1-xinclude-reads");
+    write_volume_files(
+        &dir,
+        "n",
+        &["nin", "nhr", "nsq", "nsi", "nsd", "nni", "nnd"],
+    );
+    write_volume_files(
+        &dir,
+        "p",
+        &["pin", "phr", "psq", "psi", "psd", "pni", "pnd"],
+    );
+    for (program, db) in [
+        ("blastn", "n"),
+        ("tblastn", "n"),
+        ("tblastx", "n"),
+        ("blastp", "p"),
+        ("blastx", "p"),
+        ("psiblast", "p"),
+        ("rpsblast", "p"),
+        ("rpstblastn", "p"),
+        ("deltablast", "p"),
+    ] {
+        for (extra, ends) in [
+            (&["-outfmt", "13"][..], true),
+            (&["-outfmt", "14", "-out", "-"], true),
+            (&["-outfmt", "14", "-out", "x"], false),
+            (&["-outfmt", "6"], false),
+        ] {
+            let words = db_words(&dir.join(db), extra);
+            let what = format!("{program} {extra:?}");
+            assert!(
+                refused(program, &words, &dir.join(format!("{db}.{db}in"))),
+                "{what}"
+            );
+            for ext in ["hr", "sq"] {
+                let name = dir.join(format!("{db}.{db}{ext}"));
+                assert_eq!(refused(program, &words, &name), !ends, "{what} {ext}");
+            }
+            if ends {
+                for ext in ["si", "sd", "ni", "nd"] {
+                    let name = dir.join(format!("{db}.{db}{ext}"));
+                    assert!(!refused(program, &words, &name), "{what} {ext}");
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Line WQA D35 (WQA DECISIONS 187, R-D35r1a L1): a search widens its own taxonomy filter with
 // `taxonomy4blast.sqlite3` where NCBI's database arguments make the filter: under `-db`
 // (`CBlastDatabaseArgs::ExtractAlgorithmOptions`), which an imported strategy reads only when the

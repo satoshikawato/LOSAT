@@ -103,6 +103,9 @@ def write_inputs(root: Path) -> None:
         "ids5.txt": "x:n3\n",
         "gis.txt": "1\n2\n",
         "fa.list": "n.fa\n",
+        # An alias whose total length is 0: the statistics read OID 0's length from n4.nsq, where
+        # the search makes its formatter (line D35-E1, row blastn-l0-13).
+        "n0.nal": "TITLE n0\nDBLIST n4\nLENGTH 0\n",
         ".ncbirc": "[BLAST]\n",
     }
     (root / "dbs").mkdir()

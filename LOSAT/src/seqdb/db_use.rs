@@ -49,14 +49,16 @@
 //! files that the native open trace shows the run checking or opening, as NCBI BLAST+ 2.17.0's
 //! trace does).
 //!
-//! Two reads of a search follow LOSAT's engines where NCBI's run opens less (WQA DECISIONS 190): a
-//! search at `-outfmt` 13 or 14 without a file `-out` counts its databases' files as a search that
-//! runs does (LOSAT's engines open the subjects' headers before their XInclude check, where NCBI's
-//! ends at `UseXInclude` after the alias, index and `.Xin` files), and a `-db` search at `-outfmt`
-//! 8, 9, 11 and 12 looks for the taxonomy name database (LOSAT's engines look for it there; NCBI's
-//! report looks no name up). A refusal narrower than the run's own opens would let the run read
-//! its own log, so each narrows in the change that makes the engines open what NCBI opens (line
-//! WQA D35, items E1 and E2).
+//! A search at `-outfmt` 13 or 14 without a file `-out` ends at NCBI's XInclude error
+//! (`UseXInclude`) and reads what its opening reads: the alias files, each volume's index file and
+//! LMDB file, and what its lists and masks ask for; no header, sequence or length of its subjects
+//! and no lookup of the ids they hold ([`DbUse::resolved`]), and no taxonomy name
+//! ([`DbUse::taxonomy_names`]). LOSAT's engines read those where NCBI makes its formatter, after
+//! the XInclude check (line WQA D35, item E1). One read of a search follows LOSAT's engines where
+//! NCBI's run opens less (WQA DECISIONS 190): a `-db` search at `-outfmt` 8, 9, 11 and 12 looks for
+//! the taxonomy name database (LOSAT's engines look for it there; NCBI's report looks no name up).
+//! A refusal narrower than the run's own opens would let the run read its own log, so it narrows in
+//! the change that makes the engines open what NCBI opens (line WQA D35, item E2).
 
 use std::ffi::OsStr;
 
@@ -843,11 +845,14 @@ impl DbUse {
     /// names up, then the retrieval of what `-entry`, `-entry_batch`, `-ipg`, `-ipg_batch`,
     /// `-taxids` or `-taxidlist` asks, which reads what its `-outfmt` and `-mask_sequence_with`
     /// ask of each sequence, the taxonomy's names among them, and widens `-taxids` and
-    /// `-taxidlist` with `taxonomy4blast.sqlite3` (`x_InitBlastDB_TaxIdList`); traced); this use
-    /// for any other program.
+    /// `-taxidlist` with `taxonomy4blast.sqlite3` (`x_InitBlastDB_TaxIdList`); traced); a search
+    /// that ends at NCBI's XInclude error ([`DbUse::ending_at_xinclude`]); this use for any other
+    /// program.
     pub(super) fn resolved(self) -> Self {
-        let Reader::BlastDbCmd(request) = self.reader else {
-            return self;
+        let request = match self.reader {
+            Reader::BlastDbCmd(request) => request,
+            Reader::Search(report) if !report.reads() => return self.ending_at_xinclude(),
+            _ => return self,
         };
         if request.discovery {
             return Self {
@@ -921,6 +926,33 @@ impl DbUse {
                 TaxonomyRead::None
             },
             taxid_filter: request.taxids,
+            ..self
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:255-258
+    /// The use of a search that ends at NCBI's XInclude error before it runs (`-outfmt` 13 or 14
+    /// without a file `-out`, `UseXInclude`): the opening's files alone. It reads no header, no
+    /// sequence and no length of its subjects, and looks up no id that they hold
+    /// ([`IdLookups::Held`]); the lookups of its id lists ([`IdLookups::Asked`]) are made where
+    /// NCBI's database is opened, before the error, and are kept. LOSAT's engines make the reads of
+    /// the subjects' headers and of OID 0's length where NCBI makes its formatter
+    /// (`algorithm::common::database::FormatterReads`, after the XInclude check; line D35-E1).
+    fn ending_at_xinclude(self) -> Self {
+        let asked = |lookups: IdLookups| {
+            if lookups == IdLookups::Asked {
+                IdLookups::Asked
+            } else {
+                IdLookups::None
+            }
+        };
+        Self {
+            headers: false,
+            letters: false,
+            lengths: false,
+            string_index: asked(self.string_index),
+            gi_index: asked(self.gi_index),
+            trace_index: asked(self.trace_index),
             ..self
         }
     }

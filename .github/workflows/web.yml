@@ -111,7 +111,7 @@ jobs:
           # test would outgrow; a change there runs this one job, not the whole set.
           adapter_inputs='^LOSAT/tests/.*$'
           # The files that the tests of `deploy-tools` read: a change of the engine alone does not run them.
-          deploy_tools_inputs='^(web/.*|LOSAT/tests/wasi_[^/]*\.js|\.github/workflows/web\.yml)$'
+          deploy_tools_inputs='^(web/.*|LOSAT/tests/wasi_[^/]*\.js|\.github/workflows/(web|dev-head)\.yml)$'
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" -q '.[].filename')
           echo "Changed files:"
           printf '%s\n' "$files"

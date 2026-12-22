@@ -29,9 +29,14 @@ engine files only, not a LOSAT release; without it no build of the site works.
 
 It holds one archive for each version of the engine's source files (`engine.mjs` lists them and names
 the archive after their Git object IDs). A push to `main` that brings the engine files of `dev` therefore
-finds the archive that was made on `dev`, once the Web workflow's run for that push to `dev` has finished.
-No open pull request may have `dev` itself as its head: the workflow then skips the pushes to `dev`, and no
-archive is made. Old archives are deleted; that of `main` and the newest 500 stay.
+finds the archive that was made on `dev`, once the Web workflow's run on `dev` has finished. No open pull
+request may have `dev` itself as its head: the workflow then skips the pushes to `dev`, and no archive is
+made. Old archives are deleted; that of `main` and the newest 500 stay.
+
+GitHub starts no run for a merge that Auto-merge made. Dev head (`.github/workflows/dev-head.yml`, job
+`engine`) therefore looks every four hours, and starts the Web workflow on `dev` when the engine of its
+newest commit has no archive. It fails when a run on that commit has ended without one. An engine that came
+and went between two looks has none.
 
 The release was made by hand, once; the job only adds to it and fails when it is missing. To make it again
 (its text says that it is not a LOSAT release), then fill it with a run of the Web workflow on `main` with
@@ -50,7 +55,16 @@ stays as it is.
 2. In the Cloudflare dashboard, open the newest failed build of the Worker `losat-web` and press Retry
    build.
 
-To have the engine ready before a merge, start that run on the branch that goes into `main`.
+### Before a merge into `main`
+
+The first line prints the name of the archive that a commit needs; the second prints it again if the release
+has it:
+
+    name=engine-$(node web/deploy/engine.mjs key <commit> | cut -c1-32).tar.gz; echo "$name"
+    gh release view web-engine --json assets --jq '.assets[].name' | grep -Fx "$name"
+
+If it is missing, start the Web workflow on the branch that goes into `main`, with the input
+`engine_archive` ticked, and merge when its job `engine-archive` has passed.
 
 ## A deploy by hand
 

@@ -5358,8 +5358,8 @@ Scheduling (each value computed by one thread with the original function; order 
   was still slower than the default slots of that date at 16-32 threads (31,168 cDNAs, blastn 7.70 against 5.89 s at 16 threads,
   megablast 1.23 against 0.96 s), at 121-250 instead of 287-1,484 MiB.
 - `LOSAT_X_BNQGANY=1` (BLASTN, every task, 2+ threads, `-db`, `-subject` with several records and subjects above 5 Mb;
-  speed; in the strict set from the pull request that added it (perf/paud-d1b-bnqgany, #2078), its workstation timing
-  pending (the workstation is off until 2026-12-14): on unless it is `0`)
+  speed; in the strict set from the pull request that added it (perf/paud-d1b-bnqgany, #2078, evidence at the end of
+  this entry): on unless it is `0`)
   extends `LOSAT_X_QGROUPPAR`'s per-query gapped stages to every subject: also to the subjects that the pool searches in
   parallel (`use_parallel`: a `-db` search, `-subject` with several records) and to the chunk tasks of a subject above
   5 Mb (`reuse_prelim_hits` false), whose per-query claim jobs the threads that are idle or wait in a join take
@@ -5386,6 +5386,17 @@ Scheduling (each value computed by one thread with the original function; order 
   `database_tests.rs` (the traceback by weight against the parallel iterator and the serial loop, the scratch bound,
   the first error in listed order), `LOSAT/tests/blastn_qgroup_par.rs` and `LOSAT/tests/blastn_db_stream.rs` (the
   default, `=0` and `LOSAT_X_QGROUPPAR=0` equal to one thread at 2, 4 and 16 threads, with the reach and the counters).
+  Evidence (workstation ws, node 1, 16 physical cores on a timed booking, 2026-12-22; dev 5ef9078c45 against the
+  branch's ce9cafdf9e, m3.py, three rounds with the arm order rotated, wall and max RSS medians; every output equal per
+  case and equal to NCBI's): SISTR's megablast (SIS_full: its whole cgMLST query set against its 80-subject database) at
+  16 threads 2.915 -> 2.518 s (-13.6 %), max RSS 172.2 -> 166.1 MiB (-3.5 %), at 4 threads 3.730 -> 3.481 s (-6.7 %); a
+  pyani-style genome pair (PYA_14100v2696) at 16 threads 10.810 -> 9.320 s (-13.8 %), 68.9 -> 74.8 MiB (+8.6 %);
+  KAP_n_exact_w7 at 16 threads 53.87 -> 53.47 s (-0.7 %), 58.3 -> 43.8 MiB (-24.9 %); ABR_vfdb (many small subjects)
+  at 16 threads unchanged (9 more rounds: 0.225 s in both arms, 38.1 / 37.3 MiB, rounds 37.0-44.3 / 36.2-44.3 MiB).
+  One thread is unchanged (SIS_full 6.604 -> 6.579 s, 122.3 MiB in both): QGROUPPAR's gate keeps `num_threads > 1`,
+  since one thread without it (measured 2026-12-14 on node 1, dev 0037756958 against the probe c58be7c1ec on
+  `origin/wip/paud-d1b-m0`) gained at most 1.3 % of the time (PYA_14100v2696) and rose more in max RSS on every row
+  (+0.8 to +8 %).
 - `LOSAT_X_DIAGLV=1` (in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`)
   blastn, every task, `-subject` and `-db`, with the diagonal hash (query block over 8000 letters): the
   table keeps per bucket an upper bound of the levels of its cells (the largest level an insert wrote since

@@ -2075,7 +2075,8 @@ pub(crate) const NO_ROW: Option<LocRow<'static, fn(usize) -> bool>> = None;
 /// `PairwiseHit::query_stored_gaps`, `subject_stored_gaps`, `row_letters::shown_gap_columns`).
 /// `x_FillLocList` places a mask by the Seq-align's map (`GetAlnPosFromSeqPos`, from the
 /// Dense-seg's starts and lengths), where those columns are residues of the row whatever the
-/// Bioseq read for it holds. The one rule of a shown row's residues.
+/// Bioseq read for it holds. This is the rule for a row whose `-` can be a residue; a row builder
+/// with no stored columns tests `letters[column] != b'-'`, which is this with `stored` empty.
 #[inline(always)]
 pub(crate) fn shown_residue<'a>(
     letters: &'a [u8],

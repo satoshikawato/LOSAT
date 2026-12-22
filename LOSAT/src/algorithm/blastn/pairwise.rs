@@ -895,10 +895,12 @@ fn merged(masks: &[MaskedInterval]) -> Vec<MaskedInterval> {
 /// The columns (in order) where the rows `query_row` and `subject_row` of `hsp` show a residue as
 /// the gap character (`row_letters::shown_gap_columns`): a `-` in a segment of the HSP's
 /// Dense-seg where the row has letters (`RowSide::letter_segments` of its edit script, the last
-/// operation's columns first on the minus strand, where the rows are reversed). Such a `-` lies
-/// past the end of the letters read for the row: a found query's (`found_rows_into`), a shorter
-/// holder's (`row_letters::shown_subject_row`), or the query record's for an HSP outside its
-/// context (`context_letters`). `PairwiseHit::query_stored_gaps`, `subject_stored_gaps`.
+/// operation's columns first on the minus strand, where the rows are reversed). Such a `-` stands
+/// where the letters read for the row are not: past their end, or, on the minus strand, in every
+/// column of a segment that reaches past it (`row_letters::shown_subject_row`). The letters are a
+/// found query's (`found_rows_into`), a shorter holder's (`row_letters::shown_subject_row`), or
+/// the query record's for an HSP outside its context (`context_letters`).
+/// `PairwiseHit::query_stored_gaps`, `subject_stored_gaps`.
 fn shown_rows_gaps(hsp: &BlastnHsp, query_row: &[u8], subject_row: &[u8]) -> (Vec<u32>, Vec<u32>) {
     let ungapped = [GapEditOp::Sub(query_row.len() as u32)];
     let ops = hsp.gap_info.as_deref().unwrap_or(&ungapped);

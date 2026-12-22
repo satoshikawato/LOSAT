@@ -1,5 +1,7 @@
-- `losat blastn -db` with `-db_soft_mask` and `-html`: when the query has the sequence id of a
-  database record, so that the subject row shows the query's letters and then `-` past their end,
-  a stored database mask in that stretch is now drawn on those `-` columns as in NCBI BLAST+
-  2.17.0; previously, LOSAT drew no font tag for a mask lying wholly past the query's letters and
-  closed the tag of a mask straddling their end at the row's last letter.
+- `losat blastn` pairwise HTML (`-outfmt 0 -html`): a subject mask that meets a subject row only on
+  its `-` columns is now drawn there as in NCBI BLAST+ 2.17.0, on both strands. This concerns a
+  subject row that shows fewer letters than the alignment spans, for example when (with
+  `-parse_deflines`) the query has the sequence id of a database record, so that the row shows the
+  query's letters and `-` where they do not reach. Previously, LOSAT drew no font tag for a mask
+  lying wholly on those columns and closed the tag of a mask straddling them at the row's last
+  letter. On a gapped row of the minus strand, plain `-outfmt 0` lower case follows the same rule.

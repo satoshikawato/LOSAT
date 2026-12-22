@@ -7,10 +7,14 @@
 //! a set of sequences without ambiguity codes the tabular rows of `-db` are those of
 //! `-subject` with the same records (NCBI scans a subject set as a database; the two differ
 //! only where makeblastdb has replaced an ambiguity code by a random base). That the bytes
-//! equal NCBI BLAST+ `blastn -db` is the business of the campaign's comparison runs.
+//! equal NCBI BLAST+ `blastn -db` is the business of the campaign's comparison runs; the
+//! exception is the NCBI-frozen rows `db.x73.bn.dbsm.*`, which one test here reads.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+mod temp_support;
+use temp_support::empty_home;
 
 fn fasta(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -167,6 +171,7 @@ fn a_found_rows_database_masks_past_its_letters_are_ncbis() {
         column("rc"),
     );
     let frozen = root.join("tests/fixtures/db_search");
+    let home = temp_dir("dbsm");
     let mut rows = 0;
     for line in lines.filter(|line| line.starts_with("db.x73.bn.dbsm.")) {
         let cells: Vec<&str> = line.split('\t').collect();
@@ -176,8 +181,11 @@ fn a_found_rows_database_masks_past_its_letters_are_ncbis() {
         let frozen_out = std::fs::read(frozen.join(format!("{row}.out"))).unwrap();
         let expected = losat::wording::losat_output_bytes(&frozen_out);
         for threads in [1, 4] {
-            let output = losat()
+            let mut command = losat();
+            empty_home(&mut command, &home);
+            let output = command
                 .current_dir(root)
+                .env_remove("BLASTDB")
                 .arg("blastn")
                 .args(["-db", cells[db], "-query", cells[query]])
                 .args(cells[extra].split_whitespace())
@@ -199,7 +207,8 @@ fn a_found_rows_database_masks_past_its_letters_are_ncbis() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 4);
+    assert_eq!(rows, 6);
+    let _ = std::fs::remove_dir_all(home);
 }
 
 // LOSAT_X_BNDECODE (`src/seqdb/volume.rs` `x_blastna_by_byte`): a database sequence's BLASTNA

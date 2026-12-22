@@ -174,7 +174,9 @@ impl RowSide {
 /// `subject_stored_gaps`). That is a PSSM query's gap residue, a database protein's stored gap,
 /// or a position that the Bioseq read for the row does not hold: `GetWholeAlnSeqString` fills
 /// the rest of a segment past the Bioseq's end with the gap character (a found record shorter
-/// than the Seq-align's row, a shorter holder, a BLASTN HSP past its query's end).
+/// than the Seq-align's row, a shorter holder, a BLASTN HSP past its query's end; on the minus
+/// strand a segment that reaches past the end is `-` in every column, so also at positions before
+/// the end, [`seq_string_range`]).
 /// `x_FillLocList` places a mask by the Seq-align's map, where these columns are residues of the
 /// row (`query_anchored::shown_residue`). The segments are those of the map (blast_formatter's
 /// `stored_gap_columns`) or of the HSP's edit script (`RowSide::letter_segments`, BLASTN's

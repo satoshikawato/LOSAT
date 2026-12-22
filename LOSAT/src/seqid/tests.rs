@@ -2860,3 +2860,28 @@ fn a_record_mark_takes_a_gap_as_its_run() {
         mark(true, b"MKXX", &[])
     );
 }
+
+// Line RG-XT item X7-6e (#2183 review C1): a reader takes the marks of its records through one
+// piece that it keeps (`RecordMark::new_in`). The mark writes each byte of the piece before it
+// reads it, so a piece of other bytes, and one that a longer record's letters and runs filled
+// before, give the marks of `RecordMark::new`.
+#[test]
+fn a_record_mark_through_a_kept_piece_is_its_mark() {
+    use super::id_scope::RecordMark;
+    let long: Vec<u8> = (0..9_000).map(|at| b"acgu"[at % 4]).collect();
+    let records: [(&[u8], &[(u32, u32)]); 4] = [
+        (&long, &[(3, 5_000), (4_500, 2)]),
+        (b"ACGT", &[(2, 3)]),
+        (b"AC", &[]),
+        (b"", &[(0, 4)]),
+    ];
+    let mut piece = [b'?'; 4096];
+    for protein in [false, true] {
+        for (letters, gaps) in records {
+            let kept =
+                RecordMark::new_in(&mut piece, b">x", protein, letters, gaps.iter().copied());
+            let own = RecordMark::new(b">x", protein, letters, gaps.iter().copied());
+            assert_eq!(kept, own, "protein {protein}, {} letters", letters.len());
+        }
+    }
+}

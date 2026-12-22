@@ -331,8 +331,12 @@ pub(crate) struct FastaReader<R: Read> {
     believed_molecule: Option<bool>,
     /// The keys of the ids of the subjects read so far (`believed::duplicate_id`).
     believed_keys: super::believed::SeenIdSet,
-    /// The ids of the other role's records of the search (`set_id_scope`).
-    id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// The ids of the other role's records of the search (`set_id_scope`), with the piece that the
+    /// marks of this reader's records take their letters through (`RecordMark::new_in`).
+    id_scope: Option<(
+        std::sync::Arc<crate::seqid::id_scope::IdScope>,
+        Box<crate::seqid::id_scope::MarkPiece>,
+    )>,
     /// The defline of the record, as written, when its ids are too, for the mark of a query record
     /// and of a record of the search's `IdScope` (`add_to_id_scope`; records without a mark have
     /// generated ids).
@@ -394,12 +398,13 @@ impl<R: Read> FastaReader<R> {
         self.id_counter = next_id;
     }
 
-    /// The search whose records this reader reads under `-parse_deflines`.
+    /// The search whose records this reader reads under `-parse_deflines`, and the piece of the
+    /// marks of its records, made once here (`RecordMark::new_in`).
     pub(crate) fn set_id_scope(
         &mut self,
         id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     ) {
-        self.id_scope = id_scope;
+        self.id_scope = id_scope.map(|scope| (scope, Box::new([0; 4096])));
     }
 
     /// EXPERIMENT (LOSAT_X_BNQPACK): pack the letters of the nucleotide records read from now on.
@@ -1050,17 +1055,19 @@ impl<R: Read> FastaReader<R> {
 
     /// `-parse_deflines` (`IdScope::add_record`): the record's letters are complete and its letters
     /// in `seq_data` are in upper case, whether or not they are packed next; its mark takes each
-    /// gap as the run that the record gets for it next (`RecordMark::new`). Cold: no reader without
-    /// the option has an id scope. A record that the scope finds as another record of the other
-    /// role is read as a record of its own (`Collision::Differs`; the search resolves it,
-    /// `query_batch::SubjectFinds::resolve`).
+    /// gap as the run that the record gets for it next (`RecordMark::new_in`, through the reader's
+    /// piece). Cold: no reader without the option has an id scope. A record that the scope finds
+    /// as another record of the other role is read as a record of its own (`Collision::Differs`;
+    /// the search resolves it, `query_batch::SubjectFinds::resolve`).
     fn add_to_id_scope(&mut self) {
         use crate::seqid::id_scope::{Collision, RecordMark};
-        let (Some(scope), Some(believed)) = (&self.id_scope, &mut self.believed) else {
+        let (Some((scope, piece)), Some(believed)) = (&mut self.id_scope, &mut self.believed)
+        else {
             return;
         };
         let mark = (believed.written_ids && !self.believed_written.is_empty()).then(|| {
-            RecordMark::new(
+            RecordMark::new_in(
+                piece,
                 &self.believed_written,
                 self.config.protein,
                 &self.seq_data,

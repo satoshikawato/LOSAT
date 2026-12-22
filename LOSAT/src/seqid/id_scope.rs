@@ -26,6 +26,10 @@ pub(crate) use super::relation::{
     weak_keys, weak_match_choice, Finds, ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
 };
 
+/// The piece through which a record's mark takes its letters and runs into its stream
+/// (`RecordMark::new_in`): 4 KiB at a time.
+pub type MarkPiece = [u8; 4096];
+
 /// What tells a record from another of the same ids, taken while it is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordMark {
@@ -67,29 +71,41 @@ impl RecordMark {
         letters: &[u8],
         gaps: impl Iterator<Item = (u32, u32)>,
     ) -> Self {
+        Self::new_in(&mut [0; 4096], defline, protein, letters, gaps)
+    }
+
+    /// [`RecordMark::new`] through `piece`, whose bytes may be any: the mark writes each byte of
+    /// it before it reads it. A reader makes its piece once, with its id scope
+    /// (`FastaReader::set_id_scope`), so the end of a record (`FastaReader::assemble_seq`), which
+    /// every record runs with or without `-parse_deflines`, holds no 4 KiB of it in its frame (a
+    /// stack probe per record) and no record fills it with zeros first.
+    pub fn new_in(
+        piece: &mut MarkPiece,
+        defline: &[u8],
+        protein: bool,
+        letters: &[u8],
+        mut gaps: impl Iterator<Item = (u32, u32)>,
+    ) -> Self {
         let mut hasher = DefaultHasher::new();
         protein.hash(&mut hasher);
         defline.hash(&mut hasher);
         // `write` takes the bytes as one stream, in any pieces: the letters up to each gap, then
-        // its run, both through one piece. One: the reader inlines the mark into the end of every
-        // record (`FastaReader::assemble_seq`), whose frame every record enters with or without
-        // `-parse_deflines`, and a second 4 KiB piece there is a second stack probe per record.
-        let mut piece = [0u8; 4096];
+        // its run, both through `piece`; the letters after the last gap end the record.
         let mut from = 0;
-        for (position, length) in gaps {
+        loop {
+            let gap = gaps.next();
             // The reader's gaps are in order and within the letters; another caller's are
             // clamped there.
-            let position = (position as usize).clamp(from, letters.len());
-            Self::write_letters(&mut hasher, &mut piece, &letters[from..position], protein);
-            Self::write_run(
-                &mut hasher,
-                &mut piece,
-                gap_letter(protein),
-                length as usize,
-            );
-            from = position;
+            let to = gap.map_or(letters.len(), |(position, _)| {
+                (position as usize).clamp(from, letters.len())
+            });
+            Self::write_letters(&mut hasher, piece, &letters[from..to], protein);
+            let Some((_, length)) = gap else {
+                break;
+            };
+            Self::write_run(&mut hasher, piece, gap_letter(protein), length as usize);
+            from = to;
         }
-        Self::write_letters(&mut hasher, &mut piece, &letters[from..], protein);
         Self::finish(hasher)
     }
 
@@ -97,7 +113,7 @@ impl RecordMark {
     /// `piece`.
     fn write_letters(
         hasher: &mut DefaultHasher,
-        piece: &mut [u8; 4096],
+        piece: &mut MarkPiece,
         letters: &[u8],
         protein: bool,
     ) {
@@ -118,7 +134,7 @@ impl RecordMark {
     /// `length` bytes (at most all of it) it fills with `letter`: no more than the run's own
     /// letters, which the hash reads after it.
     #[cold]
-    fn write_run(hasher: &mut DefaultHasher, piece: &mut [u8; 4096], letter: u8, length: usize) {
+    fn write_run(hasher: &mut DefaultHasher, piece: &mut MarkPiece, letter: u8, length: usize) {
         let filled = length.min(piece.len());
         piece[..filled].fill(letter);
         let mut left = length;

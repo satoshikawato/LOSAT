@@ -1200,7 +1200,7 @@ impl ZstdFrames {
                                 requested,
                                 max,
                             }),
-                            Some(mut frame),
+                            Some(frame),
                         ) => {
                             // The frame from its start, its header first: `unit` holds no
                             // byte after the header that ruzstd read (`ZstdFrames::unit`).

@@ -497,7 +497,7 @@ impl Stream {
         Ok(())
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258-280
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258-282
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
     /// Writes the posts that a batch after the first makes before its search (`posts`: its
     /// reader's messages, and its search strategy request's mark, which releases the request with

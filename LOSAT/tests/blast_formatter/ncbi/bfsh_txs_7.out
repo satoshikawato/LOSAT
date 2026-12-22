@@ -1,0 +1,52 @@
+# TBLASTX 2.17.0+
+# Query: q1 query one
+# Database: User specified sequence set (Input: )
+# Fields: query id, subject id, q. start, q. end, s. start, s. end, query frame, sbjct frame, query/sbjct frames, subject strand
+# 23 hits found
+q1	s1	119	63	163	219	-2	0	-2/0	plus
+Query_1	s1	0	0	0	0	0	0	0/0	N/A
+q1	s1	62	6	103	159	-2	0	-2/0	plus
+q1	s1	2	118	102	218	2	3	2/3	plus
+q1	s1	3	119	103	219	3	1	3/1	plus
+q1	s1	118	2	218	102	-3	-3	-3/-3	minus
+q1	s1	120	1	220	101	-1	-1	-1/-1	minus
+q1	s1	1	120	101	220	1	2	1/2	plus
+q1	s1	79	35	388	344	-3	-1	-3/-1	minus
+q1	s2	2	118	102	218	2	3	2/3	plus
+q1	s2	3	119	103	219	3	1	3/1	plus
+q1	s2	118	2	218	102	-3	-3	-3/-3	minus
+q1	s2	119	3	219	103	-2	-2	-2/-2	minus
+q1	s2	120	1	220	101	-1	-1	-1/-1	minus
+q1	s2	4	120	104	220	1	2	1/2	plus
+q1	s2	79	35	388	344	-3	-1	-3/-1	minus
+q1	s3	102	119	2	19	3	2	3/2	plus
+q1	s3	119	102	19	2	-2	-2	-2/-2	minus
+q1	s3	118	101	18	1	-3	-3	-3/-3	minus
+q1	s3	103	120	3	20	1	3	1/3	plus
+q1	s3	120	103	20	3	-1	-1	-1/-1	minus
+q1	s3	101	118	1	18	2	1	2/1	plus
+q1	s3	79	35	188	144	-3	-1	-3/-1	minus
+# TBLASTX 2.17.0+
+# Query: q2 query two
+# Database: User specified sequence set (Input: )
+# Fields: query id, subject id, q. start, q. end, s. start, s. end, query frame, sbjct frame, query/sbjct frames, subject strand
+# 18 hits found
+q2	s3	2	100	32	130	2	2	2/2	plus
+q2	s3	98	3	128	33	-3	-1	-3/-1	minus
+q2	s3	99	1	129	31	-2	-3	-2/-3	minus
+q2	s3	3	98	33	128	3	3	3/3	plus
+q2	s3	1	99	31	129	1	1	1/1	plus
+q2	s3	100	2	130	32	-1	-2	-1/-2	minus
+q2	s1	2	100	232	330	2	1	2/1	plus
+q2	s1	98	3	328	233	-3	-1	-3/-1	minus
+q2	s1	99	1	329	231	-2	-3	-2/-3	minus
+q2	s1	3	98	233	328	3	2	3/2	plus
+q2	s1	1	99	231	329	1	3	1/3	plus
+q2	s1	100	2	330	232	-1	-2	-1/-2	minus
+q2	s2	2	100	232	330	2	1	2/1	plus
+q2	s2	99	1	329	231	-2	-3	-2/-3	minus
+q2	s2	1	99	231	329	1	3	1/3	plus
+q2	s2	98	3	328	233	-3	-1	-3/-1	minus
+q2	s2	3	98	233	328	3	2	3/2	plus
+q2	s2	100	2	330	232	-1	-2	-1/-2	minus
+# BLAST processed 2 queries

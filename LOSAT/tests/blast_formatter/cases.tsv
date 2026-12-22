@@ -4676,3 +4676,52 @@ bfstr_bxg_mix_1	-archive in/bfstr_bxg_mix.asn -outfmt 1
 bfstr_tx_mix_1	-archive in/bfstr_tx_mix.asn -outfmt 1
 bfstr_tng_0	-archive in/bfstr_tng.asn
 bfstr_tng_1	-archive in/bfstr_tng.asn -outfmt 1
+# Rows bfsh_* (line RG-KB item bf-strandless-gapped-high, agents bfsh1-bfsh2 of ad-RG-KB-75, 2026-12-23): gapped translated rows of strand unknown whose segments run from the high end (the order of a minus-strand HSP). in/bfsh_bx.asn is in/bx.asn with the query row of its alignment 3 (Query_2) made three Std-segs (nucleotides 11-91, a gap, 2-10) of strand unknown; in/bfsh_bxm.asn adds query masks in frames 3, 2 and -2; in/bfsh_tn.asn is in/tn_subj.asn with its Std-segs 4 and 0 split three ways, the subject row's strand minus set unknown; in/bfsh_txq.asn and in/bfsh_txs.asn are in/tx_subj.asn with the first Std-seg of a Dense-diag Seq-align whose query (resp. subject) row is minus made its own Seq-align, split three ways, that row set unknown (remaining-gaps-20261112/K/kb/m75/bfsh1/mk/mk.py split, mktx.py). NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false. NCBI shows such a row in -outfmt 0 (CAlnMap's GetSeqStart and GetSeqStop are its first segment's start and its last segment's stop), stops -outfmt 1 to 4 in CAlnMixSegments::Build (exit 255), shows no XML or JSON mask on it (its GetSeqStart is past its GetSeqStop: bfsh_bxm_5, 15, 16), and splits a TBLASTX Seq-align per Std-seg, so the gap Std-seg is an HSP with an empty row (-outfmt 0 to 4: exit 255, Row is empty). LOSAT refused the BLASTX and TBLASTN archives in -outfmt 0 to 4 before. TBLASTX's XML and JSON of these archives (and txq's tabular), which LOSAT still refuses, are not here.
+bfsh_bx_0	-archive in/bfsh_bx.asn
+bfsh_bx_0h	-archive in/bfsh_bx.asn -html
+bfsh_bx_1	-archive in/bfsh_bx.asn -outfmt 1
+bfsh_bx_2	-archive in/bfsh_bx.asn -outfmt 2
+bfsh_bx_3	-archive in/bfsh_bx.asn -outfmt 3
+bfsh_bx_4	-archive in/bfsh_bx.asn -outfmt 4
+bfsh_bx_5	-archive in/bfsh_bx.asn -outfmt 5
+bfsh_bx_6	-archive in/bfsh_bx.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_bx_7	-archive in/bfsh_bx.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+bfsh_bx_9	-archive in/bfsh_bx.asn -outfmt 9
+bfsh_bx_15	-archive in/bfsh_bx.asn -outfmt 15
+bfsh_bx_16	-archive in/bfsh_bx.asn -outfmt 16
+bfsh_tn_0	-archive in/bfsh_tn.asn
+bfsh_tn_0h	-archive in/bfsh_tn.asn -html
+bfsh_tn_1	-archive in/bfsh_tn.asn -outfmt 1
+bfsh_tn_2	-archive in/bfsh_tn.asn -outfmt 2
+bfsh_tn_3	-archive in/bfsh_tn.asn -outfmt 3
+bfsh_tn_4	-archive in/bfsh_tn.asn -outfmt 4
+bfsh_tn_5	-archive in/bfsh_tn.asn -outfmt 5
+bfsh_tn_6	-archive in/bfsh_tn.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_tn_7	-archive in/bfsh_tn.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+bfsh_tn_9	-archive in/bfsh_tn.asn -outfmt 9
+bfsh_tn_15	-archive in/bfsh_tn.asn -outfmt 15
+bfsh_tn_16	-archive in/bfsh_tn.asn -outfmt 16
+bfsh_txq_0	-archive in/bfsh_txq.asn
+bfsh_txq_0h	-archive in/bfsh_txq.asn -html
+bfsh_txq_1	-archive in/bfsh_txq.asn -outfmt 1
+bfsh_txq_2	-archive in/bfsh_txq.asn -outfmt 2
+bfsh_txq_3	-archive in/bfsh_txq.asn -outfmt 3
+bfsh_txq_4	-archive in/bfsh_txq.asn -outfmt 4
+bfsh_txq_9	-archive in/bfsh_txq.asn -outfmt 9
+bfsh_txs_0	-archive in/bfsh_txs.asn
+bfsh_txs_0h	-archive in/bfsh_txs.asn -html
+bfsh_txs_1	-archive in/bfsh_txs.asn -outfmt 1
+bfsh_txs_2	-archive in/bfsh_txs.asn -outfmt 2
+bfsh_txs_3	-archive in/bfsh_txs.asn -outfmt 3
+bfsh_txs_4	-archive in/bfsh_txs.asn -outfmt 4
+bfsh_txs_6	-archive in/bfsh_txs.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_txs_7	-archive in/bfsh_txs.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+bfsh_txs_9	-archive in/bfsh_txs.asn -outfmt 9
+bfsh_bxm_0	-archive in/bfsh_bxm.asn
+bfsh_bxm_0h	-archive in/bfsh_bxm.asn -html
+bfsh_bxm_1	-archive in/bfsh_bxm.asn -outfmt 1
+bfsh_bxm_5	-archive in/bfsh_bxm.asn -outfmt 5
+bfsh_bxm_6	-archive in/bfsh_bxm.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_bxm_9	-archive in/bfsh_bxm.asn -outfmt 9
+bfsh_bxm_15	-archive in/bfsh_bxm.asn -outfmt 15
+bfsh_bxm_16	-archive in/bfsh_bxm.asn -outfmt 16

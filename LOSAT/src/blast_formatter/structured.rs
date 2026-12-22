@@ -2465,6 +2465,17 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         if translated {
             hsp.set_translated(na, ds.strands, ds.widths[0], lengths);
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:410-412
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:433-435
+        // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-681
+        // The masks map their positions through the query row's range in the Dense-seg
+        // (`GetSeqStart` of its first segment with letters, `GetSeqStop` of its last, both
+        // compared as signed positions): a row whose segments run from its high end without a
+        // minus strand (a hand-made BLASTX archive) starts past its stop, so no position lies in
+        // it and no mask is shown (`XmlHsp::query_step` 0).
+        if aln.seq_start(0) as i64 > aln.seq_stop(0) as i64 {
+            hsp.query_step = 0;
+        }
         Ok(hsp)
     }
 }

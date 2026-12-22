@@ -208,12 +208,6 @@ impl TblastnDatabase {
         self.db.filtered_empty()
     }
 
-    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
-    /// archive's database length reads them too.
-    pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.statistics
-    }
-
     /// The taxids of the search's list (`SeqDb::list_taxids`).
     pub(super) fn list_taxids(&self) -> &[i32] {
         self.db.list_taxids()

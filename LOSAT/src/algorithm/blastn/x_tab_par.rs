@@ -19,6 +19,12 @@
 //! the serial writer's own function of a query's lines (`TabularLines::write_query_lines`), called
 //! for a part of the query (`QueryPart`) into a sink of the piece (`PieceSink`).
 //!
+//! The choices of line PAUD-D1B (Owner-delegated 2026-12-13, rows of
+//! `docs/decisions/OWNER_DECISIONS.d/2079.md`): the one switch `LOSAT_X_BNTABPAR` covers every
+//! BLASTN tabular report, the default fields or any field list; one cut by estimated bytes serves
+//! both; the serial writer runs only where the pool's bytes could differ (the correctness
+//! fallbacks below), with no rule on sizes, threads or options.
+//!
 //! What the switch changes (read once per process, `mode`), when the caller gives a pool of two
 //! threads or more (`pool`: the search's pool; the existing path condition), and no correctness
 //! fallback below holds: the report's rows are cut into pieces (`Piece`) of one query (the first
@@ -55,7 +61,9 @@
 //! Field lists: the fields `qcovs` and `qcovus` of a row read the coverage of its query's subjects
 //! (`query_coverage`); before each window the coverages of the queries whose rows are in more than
 //! one piece are made on the pool, once for each query, and kept for the pieces of the query in
-//! the next window (`coverages`). Before the report, `finds_every_lookup` asks, for each query's
+//! the next window (`coverages`). Where `InsertSubjectScores` throws, the query's coverage is the
+//! exception, with which each of its pieces ends before any row (the calling thread writes only
+//! the first piece's end: the run ends there). Before the report, `finds_every_lookup` asks, for each query's
 //! subjects on the pool, whether every lookup of their rows finds what it asks
 //! (`SubjectValues::finds_every_lookup`).
 //!
@@ -113,8 +121,7 @@ use crate::api::local_blast::FormatProbe;
 use crate::report::ostream::{CutBuffer, ReportWrite};
 use crate::report::query_warnings::{QueryWarnings, TitleDecodes};
 use crate::report::tabular::{
-    RowStop, StoppedSubject, SubjectCoverage, TabularField, TabularKind, TabularNames, TabularSpec,
-    TabularTaxonomy,
+    RowStop, StoppedSubject, TabularField, TabularKind, TabularNames, TabularSpec, TabularTaxonomy,
 };
 use crate::report::OutputConfig;
 use crate::utils::threading::SearchPool;
@@ -125,7 +132,7 @@ use super::hsp::{
 };
 use super::tabular::{
     check_refusals, query_coverage, report_version, write_blastn_tabular, BlastnTabular, LineSink,
-    QueryPart, SerialLines, TabularLines,
+    QueryCoverage, QueryPart, SerialLines, TabularLines,
 };
 
 #[cfg(all(
@@ -836,7 +843,7 @@ fn write_lines_on_pool(
     let warns = warnings.is_some();
     // The coverages of the queries whose rows are in more than one piece (`query_coverage`),
     // made once for each query, before its first piece.
-    let mut coverages: Vec<(usize, Vec<SubjectCoverage>)> = Vec::new();
+    let mut coverages: Vec<(usize, QueryCoverage)> = Vec::new();
     loop {
         let window = pieces.window(budget);
         let Some(first) = window.first() else {
@@ -854,8 +861,10 @@ fn write_lines_on_pool(
                 .filter(|&q_idx| !matches!(&carried, Some((kept, _)) if *kept == q_idx))
                 .collect();
             spanning.dedup();
-            let made = map(pool, &spanning, &|&q_idx: &usize| {
-                query_coverage(tab, lists_of(hit_lists, q_idx))
+            let made = map(pool, &spanning, &|&q_idx: &usize| match &hit_lists[q_idx] {
+                Some(hit_list) => query_coverage(tab, q_idx, hit_list),
+                // No hit list: the query's one piece makes no coverage.
+                None => Ok(Vec::new()),
             });
             coverages = carried
                 .into_iter()
@@ -877,7 +886,7 @@ fn write_lines_on_pool(
             let coverage = coverages
                 .iter()
                 .find(|(q_idx, _)| *q_idx == piece.q_idx)
-                .map(|(_, coverage)| &coverage[..]);
+                .map(|(_, coverage)| coverage);
             if let Err(error) = lines.write_query_lines(
                 piece.q_idx,
                 hit_lists[piece.q_idx].as_ref(),

@@ -690,8 +690,8 @@ fn field_case(rng: &mut Rng, queries: usize, max_rows: u64) -> FieldCase {
         })
         .collect();
     let mut decodes = TitleDecodes::default();
-    decodes.insert(1, b"D1\n".to_vec());
-    decodes.insert(2, b"D2\n".to_vec());
+    decodes.insert(1, title_posts("D1"));
+    decodes.insert(2, title_posts("D2"));
     FieldCase {
         query_ids: ids("Query_", queries),
         query_titles: ids("Query_ query ", queries),
@@ -708,6 +708,22 @@ fn field_case(rng: &mut Rng, queries: usize, max_rows: u64) -> FieldCase {
     }
 }
 
+/// The posts of one read of a title, which name `name` (`TitleDecodes`; as
+/// `report::query_warnings`' tests make them).
+fn title_posts(name: &str) -> crate::report::serial::encoder::ReplacedPosts {
+    use crate::report::serial::encoder::{ReplacedChar, ReplacedPosts, StreamPosition};
+    ReplacedPosts::new(
+        "blastn",
+        vec![ReplacedChar {
+            trace: name.to_string(),
+            byte: 1,
+            position: StreamPosition::Byte(0),
+            string: std::sync::Arc::from(&[][..]),
+            fixed: 0,
+        }],
+    )
+}
+
 /// A writer of a field list's report (`field_run`): the serial writer or the pool's.
 type FieldWriter<'w> = dyn Fn(
         &BlastnTabular<'_>,
@@ -715,6 +731,9 @@ type FieldWriter<'w> = dyn Fn(
         Option<&mut QueryWarnings<'_>>,
     ) -> anyhow::Result<()>
     + 'w;
+
+/// Outfmt 7's `# Database:` text of a field list's report (`field_run_with`).
+const FIELD_DATABASE: &[u8] = b"User specified sequence set (Input: subjects.fa)";
 
 /// What `write` did with the report of `spec` over `case` (`BlastnTabular`; `ungapped`, outfmt
 /// 7's last line where `epilog`): the log of its writer and of its warnings, and the text of its
@@ -782,12 +801,13 @@ fn field_run_with(
         range_length: None,
         shown_lengths: &case.query_lengths,
         ungapped,
-        database: b"User specified sequence set (Input: subjects.fa)",
+        database: FIELD_DATABASE,
         subjects: crate::algorithm::common::tabular::TabularSubjects::Records {
             ids: &case.subject_ids,
             length: &length,
             parsed: &[],
             records: &case.subjects,
+            seen: Default::default(),
         },
         letters: super::super::x_subject_store::SubjectLetters::new(&case.subjects, None),
         unsearched: &case.unsearched,
@@ -1077,31 +1097,53 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
         crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             for cut in cuts {
                 let good = field_case(&mut Rng(SEED), 20, 12);
-                // The windows as `write_lines_on_pool` takes them: the pieces with rows that are
-                // neither their window's first nor its last.
-                let mut pieces = Pieces::new(
-                    &good.hit_lists,
-                    &good.query_ids,
-                    &good.subject_ids,
-                    0,
-                    RowBytes::of_spec(&spec),
-                    cut.piece,
-                );
-                let mut inside = Vec::new();
-                loop {
-                    let window = pieces.window(cut.window.saturating_mul(pool.threads().max(1)));
-                    let n = window.len();
-                    if n == 0 {
-                        break;
+                // The windows of a case as `write_lines_on_pool` takes them.
+                let windows = |case: &FieldCase| {
+                    let mut pieces = Pieces::new(
+                        &case.hit_lists,
+                        &case.query_ids,
+                        &case.subject_ids,
+                        0,
+                        RowBytes::of_spec(&spec),
+                        cut.piece,
+                    );
+                    let mut windows = Vec::new();
+                    loop {
+                        let window =
+                            pieces.window(cut.window.saturating_mul(pool.threads().max(1)));
+                        if window.is_empty() {
+                            return windows;
+                        }
+                        windows.push(window);
                     }
-                    inside.extend(
+                };
+                // Whether the piece of `case` with the row `row` (`rows_before`) of the query
+                // `q_idx` is neither its window's first nor its last.
+                let inside_at = |case: &FieldCase, q_idx: usize, row: usize| {
+                    windows(case).iter().any(|window| {
+                        window.iter().enumerate().any(|(at, piece)| {
+                            let start = (piece.q_idx == q_idx && piece.rows > 0).then(|| {
+                                rows_before(&case.hit_lists, q_idx, piece.list, piece.hsp)
+                            });
+                            start.is_some_and(|start| (start..start + piece.rows).contains(&row))
+                                && at > 0
+                                && at + 1 < window.len()
+                        })
+                    })
+                };
+                // The pieces of `good` with rows that are neither their window's first nor its
+                // last.
+                let inside: Vec<Piece> = windows(&good)
+                    .into_iter()
+                    .flat_map(|window| {
+                        let n = window.len();
                         window
                             .into_iter()
                             .enumerate()
-                            .filter(|(at, piece)| *at > 0 && *at + 1 < n && piece.rows > 0)
-                            .map(|(_, piece)| piece),
-                    );
-                }
+                            .filter(move |(at, piece)| *at > 0 && *at + 1 < n && piece.rows > 0)
+                            .map(|(_, piece)| piece)
+                    })
+                    .collect();
                 assert!(!inside.is_empty(), "threads {threads} {cut:?}");
                 let serial = |case: &FieldCase, fail: Option<&[u8]>| {
                     field_run_with(case, &spec, true, None, fail, &|tab, out, warn| {
@@ -1141,6 +1183,12 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
                         .hsplist_array[list]
                         .hsps[hsp]
                         .s_idx = 7;
+                    // The premise on the input that runs: the cut of `broken` (whose row of
+                    // subject 7 has another estimate) keeps the row in the middle of a window.
+                    let row = rows_before(&broken.hit_lists, piece.q_idx, list, hsp);
+                    if !inside_at(&broken, piece.q_idx, row) {
+                        continue;
+                    }
                     let what = format!(
                         "threads {threads} {cut:?} query {} list {list} hsp {hsp}",
                         piece.q_idx
@@ -1151,9 +1199,8 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
                         error.contains("BLASTN HSP of an unknown subject"),
                         "{what}: {error}"
                     );
-                    let before = rows_before(&broken.hit_lists, piece.q_idx, list, hsp);
-                    assert_eq!(lines(&expected.0), before, "{what}");
-                    assert!(before < lines(&whole.0), "{what}");
+                    assert_eq!(lines(&expected.0), row, "{what}");
+                    assert!(row < lines(&whole.0), "{what}");
                     assert_eq!(pooled(&broken, None), expected, "{what}");
                     ends += 1;
                 }
@@ -1186,4 +1233,130 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
     }
     assert!(ends >= 4, "{ends} ends of the run");
     assert!(posts >= 4, "{posts} failed posts");
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:632-658
+// A query whose `InsertSubjectScores` throws (`qcovus` of a gapped search's list headed by an
+// HSP outside its query context, left of its record: `CDense_seg::GetSeqStop(): Row is empty`)
+// ends the run after its header and before any of its rows, whatever its pieces: on the pool
+// each of its pieces ends with the exception before any coverage is made (none reaches
+// `uniq_seq_coverage`'s throw), and the calling thread writes only the first piece's end. The
+// pool's log is the serial writer's (the queries before it, the header, the exception's text),
+// with the throwing list after the query's first, pieces of one row and small windows that hold
+// the query's first piece and the piece of that list's first row, outfmt 6 and 7, at 2 and 3
+// threads.
+#[test]
+fn a_query_whose_coverage_throws_ends_the_run_in_each_of_its_pieces() {
+    const SEED: u64 = 0xc0_5e;
+    for (kind, window) in [(TabularKind::Tabular, 100), (TabularKind::Commented, 600)] {
+        let spec = TabularSpec {
+            kind,
+            fields: crate::report::tabular::parse_fields("qseqid sseqid qcovus evalue"),
+            delimiter: b"\t".to_vec(),
+        };
+        let cut = Cut { piece: 1, window };
+        let header_bytes = match kind {
+            TabularKind::Commented => HEADER_BYTES + FIELD_DATABASE.len(),
+            _ => 0,
+        };
+        for threads in [2usize, 3] {
+            let mut ends = 0;
+            crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+                // The windows of a case as `write_lines_on_pool` takes them.
+                let windows = |case: &FieldCase| {
+                    let mut pieces = Pieces::new(
+                        &case.hit_lists,
+                        &case.query_ids,
+                        &case.subject_ids,
+                        header_bytes,
+                        RowBytes::of_spec(&spec),
+                        cut.piece,
+                    );
+                    let mut windows = Vec::new();
+                    loop {
+                        let window =
+                            pieces.window(cut.window.saturating_mul(pool.threads().max(1)));
+                        if window.is_empty() {
+                            return windows;
+                        }
+                        windows.push(window);
+                    }
+                };
+                let run = |case: &FieldCase, pooled: bool| {
+                    field_run(case, &spec, false, None, &|tab, out, warn| {
+                        if pooled {
+                            write_lines_on_pool(
+                                pool,
+                                cut,
+                                tab,
+                                &case.hit_lists,
+                                &case.subject_ids,
+                                out,
+                                warn,
+                            )
+                        } else {
+                            write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
+                        }
+                    })
+                };
+                let good = field_case(&mut Rng(SEED), 20, 4);
+                for q_idx in 0..good.hit_lists.len() {
+                    // The query's second list with rows, whose first HSP becomes one outside the
+                    // query context.
+                    let Some(list) = lists_of(&good.hit_lists, q_idx)
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, list)| !list.hsps.is_empty())
+                        .map(|(at, _)| at)
+                        .nth(1)
+                    else {
+                        continue;
+                    };
+                    let mut broken = field_case(&mut Rng(SEED), 20, 4);
+                    let hsp =
+                        &mut broken.hit_lists[q_idx].as_mut().unwrap().hsplist_array[list].hsps[0];
+                    (hsp.internal_q_offset_0, hsp.internal_q_end_0) = (-500, -400);
+                    assert!(hsp.starts_left_of_record(0, false));
+                    // The premise: one window holds the query's first piece and the piece of the
+                    // list's first row.
+                    let row = rows_before(&broken.hit_lists, q_idx, list, 0);
+                    let together = windows(&broken).iter().any(|window| {
+                        let of_query = || window.iter().filter(|piece| piece.q_idx == q_idx);
+                        of_query().any(|piece| piece.header)
+                            && of_query().any(|piece| {
+                                !piece.header && {
+                                    let start = rows_before(
+                                        &broken.hit_lists,
+                                        q_idx,
+                                        piece.list,
+                                        piece.hsp,
+                                    );
+                                    (start..start + piece.rows).contains(&row)
+                                }
+                            })
+                    });
+                    if !together {
+                        continue;
+                    }
+                    let what = format!("{kind:?} threads {threads} query {q_idx} list {list}");
+                    let expected = run(&broken, false);
+                    let error = expected.1.clone().unwrap_or_default();
+                    assert!(error.contains("Row is empty"), "{what}: {error}");
+                    let report = String::from_utf8(report_bytes(&expected.0)).unwrap();
+                    assert!(
+                        !format!("\n{report}").contains(&format!("\nQuery_{q_idx}\t")),
+                        "{what}: {report}"
+                    );
+                    assert_eq!(run(&broken, true), expected, "{what}");
+                    ends += 1;
+                }
+                Ok(())
+            })
+            .unwrap();
+            assert!(
+                ends >= 1,
+                "{kind:?} threads {threads}: {ends} ends of the run"
+            );
+        }
+    }
 }

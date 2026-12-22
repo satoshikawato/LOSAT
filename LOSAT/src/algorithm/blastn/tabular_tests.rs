@@ -187,13 +187,31 @@ impl crate::report::ostream::ReportWrite for Side {
     }
 }
 
+/// The posts of one read of a title, which name `name`, and their text (`TitleDecodes`; as
+/// `report::query_warnings`' tests make them).
+fn title_posts(name: &str) -> (crate::report::serial::encoder::ReplacedPosts, String) {
+    use crate::report::serial::encoder::{ReplacedChar, ReplacedPosts, StreamPosition};
+    let posts = ReplacedPosts::new(
+        "blastn",
+        vec![ReplacedChar {
+            trace: name.to_string(),
+            byte: 1,
+            position: StreamPosition::Byte(0),
+            string: std::sync::Arc::from(&[][..]),
+            fixed: 0,
+        }],
+    );
+    let text = String::from_utf8(posts.text()).unwrap();
+    (posts, text)
+}
+
 /// The events of `parts` of the report of query 0 of `tab` with the hit list `hit_list`, its
 /// lists' coverages `coverage` (`None`: the query's own), after the query's warnings, where the
 /// reads of subjects 1 and 2 have texts and those of the title of subject 0 post.
 fn part_events(
     tab: &BlastnTabular<'_>,
     hit_list: &BlastnHitList,
-    coverage: Option<&[SubjectCoverage]>,
+    coverage: Option<&QueryCoverage>,
     parts: &[QueryPart],
 ) -> Vec<Event> {
     let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -204,7 +222,7 @@ fn part_events(
         crate::report::query_warnings::SubjectRead::of_text(2, b"T2\n"),
     ]];
     let mut decodes = crate::report::query_warnings::TitleDecodes::default();
-    decodes.insert(0, b"D0\n".to_vec());
+    decodes.insert(0, title_posts("D0").0);
     let mut warnings = QueryWarnings::of_posts(&before, None, &mut sink)
         .with_subject_reads(&reads)
         .with_title_decodes(Some(&decodes));
@@ -299,6 +317,7 @@ fn a_query_written_in_parts_makes_the_writes_of_the_whole_query() {
             length: &length,
             parsed: &[],
             records: &subjects,
+            seen: Default::default(),
         },
         letters: SubjectLetters::new(&subjects, None),
         unsearched: &[false],
@@ -348,12 +367,13 @@ fn a_query_written_in_parts_makes_the_writes_of_the_whole_query() {
     };
     // The query's own coverages (one group per list), and lists 0 and 1 as one group whose
     // second list keeps the first's coverages.
-    let joined = [
+    let joined: QueryCoverage = Ok(vec![
         SubjectCoverage::Group(0..2),
         SubjectCoverage::Kept,
         SubjectCoverage::Group(2..3),
-    ];
-    for coverage in [None, Some(&joined[..])] {
+    ]);
+    let d0 = title_posts("D0").1;
+    for coverage in [None, Some(&joined)] {
         let whole = part_events(&tab, &hit_list, coverage, &[QueryPart::WHOLE]);
         let report: Vec<u8> = whole
             .iter()
@@ -368,13 +388,13 @@ fn a_query_written_in_parts_makes_the_writes_of_the_whole_query() {
         // The warnings, the header, the posts and the 6 rows, then the query's last flush.
         assert!(report.starts_with("W0\n# BLASTN 2.17.0+\n"), "{report}");
         assert_eq!(
-            report.matches("\ns0\t").count() + report.matches("D0\nQuery_1\ts0").count(),
+            report.matches("\ns0\t").count() + report.matches(&format!("{d0}Query_1\ts0")).count(),
             2
         );
         assert_eq!(report.matches("Query_1\t").count(), 6, "{report}");
         assert!(report.contains("T1\nQuery_1\ts1\t"), "{report}");
         assert!(report.contains("T2\nQuery_1\ts2\t"), "{report}");
-        assert_eq!(report.matches("D0\n").count(), 2, "{report}");
+        assert_eq!(report.matches(&d0).count(), 2, "{report}");
         assert_eq!(whole.last(), Some(&Event::NcbiFlush('r')));
         let mut cuts_seen = 0;
         for cuts in [

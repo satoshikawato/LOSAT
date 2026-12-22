@@ -71,6 +71,22 @@ pub(crate) struct BlastnTabular<'a> {
     pub names: Option<&'a TabularNames>,
 }
 
+impl BlastnTabular<'_> {
+    /// The length of the query `q_idx` that its rows and coverages read: the `-query_loc`
+    /// range's, else the shown length.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
+    fn query_length(&self, q_idx: usize) -> usize {
+        self.range_length
+            .unwrap_or(self.shown_lengths.get(q_idx).copied().unwrap_or_default())
+    }
+
+    /// Where the record of the query `q_idx` starts in the searched letters (0 without one).
+    fn query_offset(&self, q_idx: usize) -> usize {
+        self.query_records.record(q_idx).map_or(0, |r| r.offset)
+    }
+}
+
 /// Writes the warning of the formatter that NCBI makes for outfmt 20's header line, which it
 /// writes before it reads the first query batch (`PrintProlog`, blastn_app.cpp:258): the
 /// taxonomy database's warning when the field list checks it and `taxdb.bti` is not found
@@ -150,32 +166,53 @@ pub(crate) fn check_refusals(
     Ok(())
 }
 
-/// What the rows of each list of a query's hit list `lists` show for `qcovs` and `qcovus`
-/// (`report::tabular::subject_coverage`; empty where no field shows them), made once per query
-/// before its first row.
+/// A query's `query_coverage`: its rows' coverages, or the exception that ends the run before
+/// its first row.
+pub(crate) type QueryCoverage =
+    std::result::Result<Vec<SubjectCoverage>, crate::ncbi_exception::NcbiException>;
+
+/// What the rows of each list of the query `q_idx`'s hit list `hit_list` show for `qcovs` and
+/// `qcovus` (`report::tabular::subject_coverage`; empty where no field shows them), made once
+/// per query before its first row; the exception where `InsertSubjectScores` throws, which ends
+/// the run before the query's first row (every part of the query's report ends there).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
 /// The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a subject
 /// once), with those of the subjects that follow it in its hit
 /// (`report::tabular::subject_coverage`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-825
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:632-658
+/// `InsertSubjectScores` computes `qcovs` / `qcovus` over the query's pruned hits after the
+/// query header and before any row is formatted; a gapped (`Dense-seg`) class N HSP throws
+/// `CDense_seg::GetSeqStop(): Row is empty`.
 pub(crate) fn query_coverage(
     tab: &BlastnTabular<'_>,
-    lists: &[super::hsp::BlastnHspList],
-) -> Vec<SubjectCoverage> {
+    q_idx: usize,
+    hit_list: &BlastnHitList,
+) -> QueryCoverage {
     let needs = tab.spec.needs();
-    if needs.qcovs || needs.qcovus {
-        let parsed = tab.subjects.parsed();
-        crate::report::tabular::subject_coverage(
-            lists,
-            |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
-            |previous, s_idx| crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx),
-            |previous, s_idx| {
-                crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx)
-            },
-        )
-    } else {
-        Vec::new()
+    if !needs.qcovs && !needs.qcovus {
+        return Ok(Vec::new());
     }
+    if !tab.ungapped {
+        if let Some(exception) = super::left_of_query::gapped_insert_subject_scores_throw(
+            hit_list,
+            tab.query_offset(q_idx),
+            tab.query_length(q_idx),
+            needs.qcovs,
+            needs.qcovus,
+        ) {
+            return Err(exception);
+        }
+    }
+    let parsed = tab.subjects.parsed();
+    Ok(crate::report::tabular::subject_coverage(
+        &hit_list.hsplist_array,
+        |list| list.hsps.first().map(|hsp| hsp.s_idx as usize),
+        |previous, s_idx| crate::report::db_subject::rank_joins_in_hit(parsed, previous, s_idx),
+        |previous, s_idx| crate::report::db_subject::rank_joins_as_copy(parsed, previous, s_idx),
+    ))
 }
 
 /// The rows of one query that a call of `TabularLines::write_query_lines` writes: from the HSP
@@ -440,31 +477,29 @@ impl<'t, 'a> TabularLines<'t, 'a> {
     }
 
     /// Writes to `sink` the part `part` of the report of the query `q_idx`, whose final hit list
-    /// is `hit_list`: its header where `part.header` (with the end of the run where
-    /// `InsertSubjectScores` throws), then its rows from `part.list` and `part.hsp`, `part.rows`
-    /// at most, and the query's last flush where the part reaches its end (where no row is
-    /// left). `coverage` is the query's `query_coverage` (`None`: made here, before the first
-    /// row). Each posts where the whole query's writer would: the read of a subject at its
-    /// list's first row (none for a part that starts after it), the read of a title and the
-    /// lookups at each row. A part that starts in a group of lists after its first takes the
-    /// group's `qcovs` and `qcovus` from its first list, as the rows before it left them. A part
-    /// that starts after the query's first row starts the query's formatter afresh
-    /// (`TabularRows`), which only the rows of a subject whose lookups fail read
-    /// (`TabularRows::last_found`): the report of a query with such a subject is one part.
+    /// is `hit_list`: its header where `part.header`, then the end of the run where
+    /// `InsertSubjectScores` throws (in every part), else its rows from `part.list` and
+    /// `part.hsp`, `part.rows` at most, and the query's last flush where the part reaches its end
+    /// (where no row is left). `coverage` is the query's `query_coverage` (`None`: made here,
+    /// after the header and before the first row). Each posts where the whole query's writer
+    /// would: the read of a subject at its list's first row (none for a part that starts after
+    /// it), the read of a title and the lookups at each row. A part that starts in a group of
+    /// lists after its first takes the group's `qcovs` and `qcovus` from its first list, as the
+    /// rows before it left them. A part that starts after the query's first row starts the
+    /// query's formatter afresh (`TabularRows`), which only the rows of a subject whose lookups
+    /// fail read (`TabularRows::last_found`): the report of a query with such a subject is one
+    /// part.
     pub(crate) fn write_query_lines<S: LineSink>(
         &mut self,
         q_idx: usize,
         hit_list: Option<&BlastnHitList>,
         part: QueryPart,
-        coverage: Option<&[SubjectCoverage]>,
+        coverage: Option<&QueryCoverage>,
         sink: &mut S,
     ) -> Result<()> {
         let (tab, needs) = (self.tab, self.needs);
         let spec = tab.spec;
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:787-790,880-887
-        let query_length = tab
-            .range_length
-            .unwrap_or(tab.shown_lengths.get(q_idx).copied().unwrap_or_default());
+        let query_length = tab.query_length(q_idx);
         let query = TabularQuery::of_ids(
             tab.queries.get(q_idx).and_then(FastaRecord::believed),
             tab.query_ids
@@ -500,32 +535,24 @@ impl<'t, 'a> TabularLines<'t, 'a> {
         let searched_length = tab.searched_lengths.get(q_idx).copied().unwrap_or_default();
         // The query's formatter (`TabularRows`).
         let mut rows = TabularRows::default();
-        let q_offset = tab.query_records.record(q_idx).map_or(0, |r| r.offset);
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-825
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:632-658
-        // `InsertSubjectScores` computes `qcovs` / `qcovus` over the query's pruned hits after the
-        // query header and before any row is formatted; a gapped (`Dense-seg`) class N HSP throws
-        // `CDense_seg::GetSeqStop(): Row is empty`.
-        if part.header && !tab.ungapped && (needs.qcovs || needs.qcovus) {
-            if let Some(exception) = super::left_of_query::gapped_insert_subject_scores_throw(
-                hit_list,
-                q_offset,
-                query_length,
-                needs.qcovs,
-                needs.qcovus,
-            ) {
-                return Err(sink.run_end(&exception));
-            }
-        }
-        let lists = &hit_list.hsplist_array[..];
+        let q_offset = tab.query_offset(q_idx);
+        // The query's coverages, made after its header and before its first row as
+        // `InsertSubjectScores` makes them; where it throws, every part of the query's report
+        // ends the run here, before any row or coverage of the part is made (only the first
+        // part's end is written: the run ends there).
         let made;
         let coverage = match coverage {
             Some(coverage) => coverage,
             None => {
-                made = query_coverage(tab, lists);
-                &made[..]
+                made = query_coverage(tab, q_idx, hit_list);
+                &made
             }
         };
+        let coverage = match coverage {
+            Ok(coverage) => &coverage[..],
+            Err(exception) => return Err(sink.run_end(exception)),
+        };
+        let lists = &hit_list.hsplist_array[..];
         let (mut group_qcovs, mut group_qcovus) = (-1, -1);
         // The rows left to write, and whether a list has been visited.
         let mut left = part.rows;
@@ -808,8 +835,8 @@ fn uniq_subject_coverage(
     if query_length == 0 {
         return -1;
     }
-    // `uniq_coverage`, an `int`, of the `TSeqPos` length. Any gapped class N throw was already
-    // raised by `gapped_insert_subject_scores_throw` before the subject loop.
+    // `uniq_coverage`, an `int`, of the `TSeqPos` length. A gapped class N throw ends every part
+    // of the query's report before its first row (`query_coverage`), so none reaches here.
     let covered = uniq_seq_coverage(hsps, q_offset, ungapped)
         .expect("gapped qcovus throw handled before subject loop") as usize;
     coverage_percent(covered, query_length)

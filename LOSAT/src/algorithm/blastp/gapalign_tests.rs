@@ -1094,9 +1094,16 @@ fn x_drops_past_the_32_bit_lanes_run_ncbis_scalar_code() {
     for case in 0..3 {
         let len1 = 150;
         let query: Vec<u8> = (0..=len1).map(|_| 1 + below(24) as u8).collect();
-        // the subject: the query with substitutions, insertions and deletions
+        // the subject: the query with substitutions, insertions and deletions, its first and last
+        // 8 letters copied, so that both directions start in register (the forward call pairs
+        // query[1] with subject[1], the reverse call query[len1 - 1] with subject[len2 - 1]); no
+        // gap can pay at these gap costs, so a call that starts out of register may score 0
         let mut subject = vec![1 + below(24) as u8];
-        for &r in &query[1..] {
+        for (i, &r) in query.iter().enumerate().skip(1) {
+            if i <= 8 || i + 8 > len1 {
+                subject.push(r);
+                continue;
+            }
             match below(20) {
                 0 => {}
                 1 => subject.extend([r, 1 + below(24) as u8]),

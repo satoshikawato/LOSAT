@@ -1198,8 +1198,19 @@ impl Mix {
                 self.seqs[seq].width = if self.seqs[seq].is_aa { 1 } else { 3 };
             }
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:177-226
+        // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:203-237
         let Some(&first_seq) = self.order.first().filter(|_| !order.is_empty()) else {
-            // (Every HSP of a section has a segment.)
+            // (A mix without matches, whose first pass NCBI's merge would start by taking a match
+            // from its empty list. Not because every HSP has a segment: `add` makes no match of a
+            // segment gapped on both rows, yet adds the HSP. A mix has a match once one of its
+            // HSPs has a start in a row, as every HSP that reaches it has: a search's HSPs align
+            // letters, and for these formats blast_formatter refuses first a Dense-seg without
+            // segments (`report::serial::seqalign_read::check_counts`), one with a row without
+            // letters (`seqalign_read::check_pair`) and a segment gapped on both rows
+            // (`blast_formatter::pairwise::hsp_core`). NCBI BLAST+ does not merge the first two
+            // either: its `GetSeqStop` of their empty row throws before the query's description
+            // table.)
             return Err(MixError::Internal("a mix without matches"));
         };
         let mut refseq = first_seq;

@@ -1,5 +1,6 @@
 use super::for_each_subject;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use crate::utils::thread_wait_tests::Signal;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 fn pool(threads: usize) -> rayon::ThreadPool {
@@ -106,15 +107,14 @@ fn the_first_subjects_are_searched_at_once_on_different_threads() {
 // nothing on the pool), so the release runs after the panicking loop has unwound and set the
 // stop; the release orders the stop before each held thread's next look at it, and those threads
 // take nothing more: exactly the first `threads` subjects are searched, however the threads are
-// scheduled. A loop that does not stop takes all `N`. The wait for the release gives up only
-// after a minute (a loop that does not hand the first subjects to different threads would wait
-// for ever), and the test then fails.
+// scheduled. A loop that does not stop takes all `N`. The wait for the release (`Signal`) gives
+// up only after a minute (a loop that does not hand the first subjects to different threads would
+// wait for ever), and the test then fails.
 #[test]
 fn a_panic_reaches_the_caller_and_stops_the_other_threads() {
     const N: usize = 1000;
     for threads in [2, 4, 8] {
-        let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
-        let gave_up = AtomicBool::new(false);
+        let release = Arc::new(Signal::<bool>::default());
         let searched = Mutex::new(Vec::new());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             pool(threads).install(|| {
@@ -124,25 +124,10 @@ fn a_panic_reaches_the_caller_and_stops_the_other_threads() {
                     &|_: &mut (), i| {
                         searched.lock().unwrap().push(i);
                         if i + 1 < threads {
-                            let (released, wake) = &*release;
-                            let (guard, wait) = wake
-                                .wait_timeout_while(
-                                    released.lock().unwrap(),
-                                    std::time::Duration::from_secs(60),
-                                    |open| !*open,
-                                )
-                                .unwrap();
-                            drop(guard);
-                            if wait.timed_out() {
-                                gave_up.store(true, Ordering::SeqCst);
-                            }
+                            release.wait_until(|&open| open);
                         } else if i + 1 == threads {
                             let release = Arc::clone(&release);
-                            rayon::spawn(move || {
-                                let (released, wake) = &*release;
-                                *released.lock().unwrap() = true;
-                                wake.notify_all();
-                            });
+                            rayon::spawn(move || release.update(|open| *open = true));
                             panic!("subject {i}");
                         }
                     },
@@ -151,7 +136,7 @@ fn a_panic_reaches_the_caller_and_stops_the_other_threads() {
             })
         }));
         assert!(
-            !gave_up.into_inner(),
+            !release.gave_up(),
             "threads {threads}: the held subjects were not released"
         );
         let panic = result.expect_err("the panic reaches the caller");

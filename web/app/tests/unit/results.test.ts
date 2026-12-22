@@ -297,10 +297,13 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     expect(second).toContain('data-occurrence="2"');
     expect(second.replace(/<!--.*?-->/g, '')).toMatch(/data-testid="subject-occurrence"[^>]*>for pattern occurrence 2 at position 209</);
     expect(second).not.toContain('subject-none');
+    // Each table's grid has a name of its own.
+    expect(second).toContain('aria-label="Subjects, pattern occurrence 2"');
     const third = await renderHtml(SubjectTable, { results, state, occurrence: state.occurrences[2]! });
     expect(third).toContain('No hits found for this pattern occurrence.');
     const round = await renderHtml(SubjectTable, { results, state });
     expect(round).not.toContain('subject-occurrence');
+    expect(round).toContain('aria-label="Subjects"');
   });
 });
 

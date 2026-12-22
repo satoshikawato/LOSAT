@@ -104,7 +104,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
       ref="scroller"
       class="table-scroll"
       role="grid"
-      aria-label="Subjects"
+      :aria-label="occurrence === undefined ? 'Subjects' : `Subjects, pattern occurrence ${occurrence.occurrence}`"
       :aria-rowcount="subjects.length + 1"
       :style="{ '--row-gutter': `${gutter}px`, '--id-width': idWidth }"
     >

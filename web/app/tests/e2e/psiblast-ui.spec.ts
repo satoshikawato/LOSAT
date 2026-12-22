@@ -13,6 +13,10 @@ const PSSM_FIXTURE = 'LOSAT/tests/fixtures/pssm/q1b_gi.asn';
 const TBLASTN_SUBJECT_FIXTURE = 'LOSAT/tests/fasta/psiblast/q1b_gi_nt.fna';
 const PSIBLAST_QUERY_FIXTURE = 'LOSAT/tests/fasta/psiblast/q1b_gi.faa';
 const PSIBLAST_SUBJ_IDS_FIXTURE = 'LOSAT/tests/fasta/psiblast/q1_subj_ids.faa';
+// PHI-BLAST: the P-loop pattern occurs twice in the query (positions 20 and 209), and each occurrence has its result.
+const PHI_QUERY_FIXTURE = 'LOSAT/tests/fasta/psiblast/tk.faa';
+const PHI_SUBJECT_FIXTURE = 'LOSAT/tests/fasta/psiblast/ps5_subj_two.faa';
+const PHI_PATTERN_FIXTURE = 'LOSAT/tests/fixtures/phi/ploop.pat';
 
 const PSIBLAST_SUBJECT_FASTA = [
   '>s1',
@@ -149,6 +153,57 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
     } else {
       await roundSelect.selectOption('1');
       await expect(roundSelect).toHaveValue('1');
+    }
+  });
+
+  test('takes a PHI pattern file and shows a description table per pattern occurrence, as outfmt 0 writes them', async ({ page }) => {
+    await openSearch(page);
+    await program(page, 'psiblast');
+    await paste(page, 'query', readFileSync(join(REPOSITORY, PHI_QUERY_FIXTURE), 'utf8'));
+    await paste(page, 'subject', readFileSync(join(REPOSITORY, PHI_SUBJECT_FIXTURE), 'utf8'));
+    // Task Selection: the box asks for the file beside it, and the run waits for it.
+    await page.getByTestId('param-phi_pattern').check();
+    await expect(page.getByTestId('param-phi_pattern-missing')).toHaveText('Choose the PHI pattern file.');
+    await page.getByTestId('param-phi_pattern-file').setInputFiles({
+      name: 'ploop.pat',
+      mimeType: 'text/plain',
+      buffer: readFileSync(join(REPOSITORY, PHI_PATTERN_FIXTURE)),
+    });
+    await expect(page.getByTestId('param-phi_pattern-name')).toContainText('PHI pattern file: ploop.pat');
+
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await pickRun(page, 1);
+
+    if (BUILD_HAS_ENGINE) {
+      // The CLI's `psiblast -query tk.faa -subject ps5_subj_two.faa -phi_pattern ploop.pat`: outfmt 0's two description
+      // tables ("Significant alignments for pattern occurrence N at position P"), outfmt 6's values of each subject's
+      // first HSP in the occurrence, and its HSPs there.
+      await expect(page.getByTestId('subject-table')).toHaveCount(2);
+      const expectTable = async (occurrence: number, position: number, rows: readonly (readonly [string, string, string, string])[]) => {
+        const table = page.locator(`[data-testid="subject-table"][data-occurrence="${occurrence}"]`);
+        await expect(table.getByTestId('subject-occurrence')).toHaveText(`for pattern occurrence ${occurrence} at position ${position}`);
+        await expect(table.getByTestId('subject-count')).toHaveText(`${rows.length} shown`);
+        await expect(table.getByRole('grid')).toHaveAccessibleName(`Subjects, pattern occurrence ${occurrence}`);
+        const shown = table.locator('[role="row"][data-order]');
+        await expect(shown).toHaveCount(rows.length);
+        for (const [at, [sseqid, bitscore, evalue, hsps]] of rows.entries()) {
+          const row = shown.nth(at);
+          await expect(row).toHaveAttribute('data-order', String(at + 1));
+          await expect(row.locator('[data-field="sseqid"]')).toHaveText(sseqid);
+          await expect(row.locator('[data-field="bitscore"]')).toHaveText(bitscore);
+          await expect(row.locator('[data-field="evalue"]')).toHaveText(evalue);
+          await expect(row.locator('[data-field="hsps"]')).toHaveText(hsps);
+        }
+      };
+      await expectTable(1, 20, [
+        ['BDT63550.1', '116', '6.65e-35', '1'],
+        ['BDT63556.1', '3.6', '0.50', '2'],
+      ]);
+      await expectTable(2, 209, [
+        ['BDT63556.1', '5.8', '0.11', '2'],
+        ['BDT63550.1', '3.9', '0.40', '1'],
+      ]);
     }
   });
 

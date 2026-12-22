@@ -1,28 +1,54 @@
-// What the Descriptions measure to make a column as wide as its texts (SubjectTable's
-// measureColumns): the texts of a column that can be its widest, and the pieces of a header that
-// stay whole.
+// What the results tables measure to make a column as wide as its texts (useColumnWidths, for
+// the Descriptions and the HSPs): the texts of a column that can be its widest, and the pieces of a
+// header that stay whole.
+
+/** The texts of one letter count that widestTexts keeps, and their keys. */
+interface Kept {
+  readonly texts: string[];
+  readonly keys: Set<string>;
+}
 
 /**
  * The texts of a column that can be its widest: its longest by their count of letters, down to
  * `slack` letters shorter (a shorter text in wider letters can be wider), the longest first, at most
- * `limit`. One pass over the items; `text` gives an item's text, or undefined for an empty cell.
+ * `limit`; of the texts of one `key` (as wide as each other: by default the same text), the first.
+ * One pass over the items; `text` gives an item's text, or undefined for an empty cell.
  */
-export function widestTexts<T>(items: Iterable<T>, text: (item: T) => string | undefined, limit = 64, slack = 4): string[] {
+export function widestTexts<T>(
+  items: Iterable<T>,
+  text: (item: T) => string | undefined,
+  limit = 64,
+  slack = 4,
+  key: (value: string) => string = (value) => value,
+): string[] {
   let longest = -1;
-  /** byLength[k]: the first `limit` texts of `longest - k` letters. */
-  let byLength: string[][] = [];
+  /** byLength[k]: the first `limit` texts of `longest - k` letters, one of each key, and their keys. */
+  let byLength: Kept[] = [];
+  const none = (): Kept => ({ texts: [], keys: new Set() });
   for (const item of items) {
     const value = text(item);
     if (value === undefined) continue;
     if (value.length > longest) {
       const longer = Math.min(value.length - longest, slack + 1);
-      byLength = [...Array.from({ length: longer }, (): string[] => []), ...byLength].slice(0, slack + 1);
+      byLength = [...Array.from({ length: longer }, none), ...byLength].slice(0, slack + 1);
       longest = value.length;
     }
     const kept = byLength[longest - value.length];
-    if (kept !== undefined && kept.length < limit) kept.push(value);
+    if (kept === undefined || kept.texts.length >= limit) continue;
+    const shape = key(value);
+    if (kept.keys.has(shape)) continue;
+    kept.keys.add(shape);
+    kept.texts.push(value);
   }
-  return byLength.flat().slice(0, limit);
+  return byLength.flatMap((kept) => kept.texts).slice(0, limit);
+}
+
+/**
+ * A text's digit shape: each digit as 0. In tabular digits ('.num' cells) the texts of one shape are
+ * as wide as each other ("1000" and "9999", "1.02e-129" and "9.99e-199"), so one of them is measured.
+ */
+export function digitShape(value: string): string {
+  return value.replace(/[0-9]/g, '0');
 }
 
 /**

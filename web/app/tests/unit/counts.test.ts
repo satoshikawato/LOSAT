@@ -28,6 +28,7 @@ import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { COUNTS_BUSY, COUNTS_CHANGED, COUNTS_EXISTS, COUNTS_IN_USE, type CountsCopy, type CountsStore, type SavedCountsEntry } from '../../src/ports/counts';
 import type { DownloadProgress } from '../../src/ports/example';
 import { MemoryOpfs } from './support/memory-opfs';
+import { settle, until } from './support/wait';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
 
@@ -1730,15 +1731,12 @@ describe('CountsLoader', () => {
       deleteCounts: (taxid) => memory.deleteCounts(taxid),
     };
     const loader = new CountsLoader({ downloader: new FakeCountsDownloader(memory, {}), store, draft: { setCounts: () => undefined } });
-    const settle = async () => {
-      for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
-    };
-    return { loader, reads, settle, listRead: () => loader.state.get().listRead };
+    return { loader, reads, listRead: () => loader.state.get().listRead };
   }
 
   it('says that the list is read until a read gives it, why it could not be, and lets no earlier read decide (WUX-WMF-USTAT)', async () => {
     const memory = new MemoryCountsStore({ persistent: true, now: () => Date.UTC(2026, 10, 12) });
-    const { loader, reads, settle, listRead } = heldListReads(memory);
+    const { loader, reads, listRead } = heldListReads(memory);
     // Before the tab reads the list, and while its read has not ended, the list is not known: a read that never ends
     // leaves it so (the e2e test that waits for it then fails at its own time).
     expect(listRead()).toEqual({ state: 'reading' });
@@ -1753,7 +1751,7 @@ describe('CountsLoader', () => {
     await settle();
     expect(listRead()).toEqual({ state: 'reading' });
     reads[1]!.give();
-    await settle();
+    await until(() => listRead().state !== 'reading');
     expect(listRead()).toEqual({ state: 'ready' });
     expect(loader.state.get().list).toEqual([]);
 
@@ -1765,7 +1763,7 @@ describe('CountsLoader', () => {
     // A read while the list is known keeps it known until it ends.
     expect(listRead()).toEqual({ state: 'ready' });
     reads[2]!.fail('the storage is gone');
-    await settle();
+    await until(() => listRead().state !== 'ready');
     expect(listRead()).toEqual({ state: 'failed', message: 'The saved counts could not be read: the storage is gone' });
     expect(loader.state.get().list).toEqual([]);
 
@@ -1775,7 +1773,7 @@ describe('CountsLoader', () => {
     expect(listRead()).toEqual({ state: 'reading' });
     loader.refreshList();
     reads[4]!.give();
-    await settle();
+    await until(() => listRead().state !== 'reading');
     expect(listRead()).toEqual({ state: 'ready' });
     expect(loader.state.get().list).toMatchObject([{ taxid: 562, size: 300, origin: 'made' }]);
     reads[3]!.fail('too late');
@@ -1786,9 +1784,9 @@ describe('CountsLoader', () => {
 
   it('still lists the file that this tab keeps itself when the read of the saved copies fails (WUX-WMF-USTAT)', async () => {
     const memory = new MemoryCountsStore({ persistent: false, now: () => Date.UTC(2026, 10, 12) });
-    const { loader, reads, settle, listRead } = heldListReads(memory);
+    const { loader, reads, listRead } = heldListReads(memory);
     const saving = loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1));
-    await settle();
+    await until(() => reads.length === 1);
     reads[0]!.fail('the storage is gone');
     expect(await saving).toMatchObject({ ok: true, kept: false });
     expect(listRead()).toEqual({ state: 'failed', message: 'The saved counts could not be read: the storage is gone' });

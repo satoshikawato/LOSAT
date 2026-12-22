@@ -176,7 +176,7 @@ impl RowSide {
 /// the rest of a segment past the Bioseq's end with the gap character (a found record shorter
 /// than the Seq-align's row, a shorter holder, a BLASTN HSP past its query's end).
 /// `x_FillLocList` places a mask by the Seq-align's map, where these columns are residues of the
-/// row (`query_anchored::shown_loc_row`). The segments are those of the map (blast_formatter's
+/// row (`query_anchored::shown_residue`). The segments are those of the map (blast_formatter's
 /// `stored_gap_columns`) or of the HSP's edit script (`RowSide::letter_segments`, BLASTN's
 /// search); a segment is cut at the row's end.
 pub(crate) fn shown_gap_columns(

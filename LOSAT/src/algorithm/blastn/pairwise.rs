@@ -929,9 +929,10 @@ fn loc_row<'a>(
 }
 
 /// Sets the query's row `own` of `masks` (`HspMasks::set_row`, `loc_row`) to the masks of `shown`
-/// that meet it or the subject's row `subject` (given where the rows' Seq-ids match). The query's `shown` are disjoint and in
-/// order (`merged`), so the masks that can meet a row's span are found by binary search; those
-/// between the two rows' spans meet neither row and stay off the list (`fill_row_loc_list`).
+/// that meet it or the subject's row `subject` (given where the rows' Seq-ids match). The query's
+/// `shown` are disjoint and in order (`merged`), so the masks that can meet a row's span are found
+/// by binary search; those between the two rows' spans meet neither row and stay off the list
+/// (`fill_row_loc_list`).
 fn set_query_row_masks<O: Fn(usize) -> bool, R: Fn(usize) -> bool>(
     masks: &mut crate::report::query_anchored::HspMasks,
     own: LocRow<'_, O>,

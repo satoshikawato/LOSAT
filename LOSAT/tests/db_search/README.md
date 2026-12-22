@@ -3580,11 +3580,19 @@ version (`x_GetSeqMatch` skips a match that the current one is better than); LOS
   NCBI reads the other record's letters and fails (exit 3) where they are fewer, else writes the record under the
   other's id and letters. The default query store and
   `LOSAT_X_BNQPACK=0` (Records mode) give that one answer. Where the masked record with the version is in an earlier
-  batch (its set-up meets no handle of the id without the version), or where `-query_loc` skips the one record without
-  the version (NCBI never sets it up), NCBI writes each searched record with its own letters, and LOSAT writes them.
+  batch and no subject has the id without the version (its set-up meets no handle of that id; where a subject has it,
+  NCBI fails, and LOSAT refuses a query id that a subject has), NCBI writes each searched record with its own letters,
+  and LOSAT writes them. Where `-query_loc` skips the one record without the version, NCBI never sets it up and writes
+  each searched record with its own letters, and the DUST mapper of the batch's first masked record with the version
+  binds the skipped record's id as its synonym, before or after it in the batch: the description line of a database
+  sequence with that display id writes the masked record's title, and LOSAT writes it. LOSAT refuses where a masked
+  record of another version meets the bound id (NCBI's `GetSynonyms` warning), where a searched record has it (NCBI
+  reads the masked record's letters), and where the binding depends on records LOSAT does not follow (the binder repeats
+  an earlier record, or another record has the skipped id).
 - Rows `db.x73.bn.wsev2.*` (22; review rvb5w M2 and L1 of item b5-2w, 2026-12-22, frozen from the local NCBI BLAST+
   2.17.0 oracle, three runs alike, one without network; queries `qnn_wsev2_<cell>.fna`, the subject `snn_wsev2.fna` of
-  local ids): `1c_u`, `u_1c` (`gb|KCW91004.1|` and `gb|KCW91004|`, in either order, DUST masking neither) and `1c_uA`,
+  local ids): `1c_u`, `u_1c` (`gb|KCW91004.1|` and `gb|KCW91004|`, in either order, DUST masking neither: the record
+  without the version is 957 letters, re-frozen in review rvb5w3 M1') and `1c_uA`,
   `uA_1c` (DUST masking only the record without the version) against `kcn` (formats `0`, `5`, `f6t`): two records, each
   with its own letters. Against `-subject`: `s.1c_u.b100`, `s.1c_uA.b100` and `s.1d_u.b100` (a batch for each record,
   `BATCH_SIZE=100`; in `1d_u` DUST masks the record with the version, which comes first), `s.n_na` and `s.n_an` (a name
@@ -3592,6 +3600,16 @@ version (`x_GetSeqMatch` skips a match that the current one is better than); LOS
   record without the version) and `s.us_w_1d.ql.b100` (that record in an earlier batch): NCBI writes each searched
   record with its own letters, and LOSAT writes them. The `losat-rejection` rows `s.u_1d.reject` (NCBI's warning) and
   `s.1d_u.reject` (NCBI exit 3) hold the masked pair in one batch: LOSAT refuses.
+- Rows `db.x73.bn.wsev2.dsp.*` (10; review rvb5w3 H1 of item b5-2w, 2026-12-22, frozen from the local NCBI BLAST+
+  2.17.0 oracle, three runs alike, one without network; `-query_loc 200-500`, which skips the 100 letters of
+  `gb|KCW91004|`) against `kcd`, whose `gi|990001|gb|KCW91004|` has the display id `gb|KCW91004|`: `us_1d` (formats `0`
+  and `3`), `1d_us`, `us_w_1d` (`lcl|w1` between the two) and `u_1d_1d` (the masked `gb|KCW91004.1|` twice): the
+  description line writes the masked record's title over the database's; `us_w_1d.b100` (`BATCH_SIZE=100`): the
+  description line of `lcl|w1`'s batch writes the skipped record's title, and that of the later batch the masked
+  record's; `us_1d.nd` (`-dust no`,
+  no mapper): the skipped record's title. LOSAT writes them. The `losat-rejection` rows `u_1d_2d.reject`,
+  `1d_2d_u.reject` and `1d_u_2d.reject` add a masked `gb|KCW91004.2|`, which meets the bound id (NCBI exits 0 with the
+  `GetSynonyms` warning): LOSAT refuses.
 - Rows `db.x73.bp.wsevs.na.*` and `wsevs.an.*` (fix `b5w8` of item b5-2w, 2026-12-22, frozen from the local NCBI
   BLAST+ 2.17.0 oracle, three runs alike, one without network; formats `0` and `f6t`): the same query files against
   `-subject spp_wsevs_name.faa` (the letters of `kcp`'s `gb|KCW91005.1|` and `kcb4` under the local ids `kcs4s` and

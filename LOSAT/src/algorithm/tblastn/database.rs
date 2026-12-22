@@ -1132,17 +1132,20 @@ impl ScopedSubject {
 /// LOSAT's refusal of a record that the reports of some query batches only write for a subject
 /// (`held`, of the subject `ordinal`; `ReportedSubjects::scoped`) where a format of `formats`
 /// (`stage_e_report::found_formats`) reads a subject's record by rank for the whole call, which
-/// would write one record for every batch: every one but the tables (outfmt 6, 7, 10 and the
-/// custom ones) whose fields read no taxonomy (`TabularNeeds::taxonomy`: its taxids and names are
-/// the rank's, `ReportedSubjects::parsed`). Those read the record, letters and length by the pair
-/// of a query and a rank (`ReportedSubjects::scoped_at`). The one place that line DBID hlb's later
-/// steps narrow as each other format reads a subject's record by query.
+/// would write one record for every batch: every one but the pairwise report (outfmt 0) and the
+/// tables (outfmt 6, 7, 10 and the custom ones) whose fields read no taxonomy
+/// (`TabularNeeds::taxonomy`: its taxids and names are the rank's, `ReportedSubjects::parsed`).
+/// Those read the record, letters and length by the pair of a query and a rank
+/// (`ReportedSubjects::scoped_at`). The one place that line DBID hlb's later steps narrow as each
+/// other format reads a subject's record by query.
 fn refuse_scoped_records(
     database: &TblastnDatabase,
     (ordinal, held): (u32, &ScopedSubject),
     formats: &[(i32, Option<crate::report::tabular::TabularSpec>)],
 ) -> Result<()> {
     let by_rank = formats.iter().any(|(number, spec)| match number {
+        // Its description lines and headings read the records by query (`pairwise::FoundRecords`).
+        0 => false,
         // The default 6 and 7 have no spec (`tabular::tabular_spec`).
         6 | 7 | 10 => spec.as_ref().is_some_and(|spec| spec.needs().taxonomy),
         _ => true,

@@ -1427,28 +1427,29 @@ impl SubjectHeading<'_> {
     }
 }
 
-/// The heading of hit `key` of `group` (its subject's) in a report whose subjects' parsed
-/// Seq-ids are `parsed` (by subject index): the definition lines of one with them (`DatabaseHeading::loaded`
-/// with `gapped`, `Skipped` where its load throws: `thrown`, `QuerySections::thrown`), else a
-/// database sequence's stored title (`database`, the sources `sources`) or a `-subject` record's
-/// title; a record shown as one (`titled_record`: a found query's, under `-subject` or `-db`) by
-/// its own title.
+/// The heading of hit `key` of `group` (that of the subject of its first shown HSP,
+/// `QueryGroup::heading_subject`, and its title, `QueryGroup::heading_title`) in a report whose
+/// subjects' parsed Seq-ids are `parsed` (by subject index): the definition lines of one with them
+/// (`DatabaseHeading::loaded` with `gapped`, `Skipped` where its load throws: `thrown` of the
+/// subject, `QuerySections::thrown`), else a database sequence's stored title (`database`, the
+/// sources `sources`) or a `-subject` record's title; a record shown as one (`titled_record`: a
+/// found query's, under `-subject` or `-db`) by its own title.
 fn group_heading<'g>(
     group: &'g super::x_pairwise_par::QueryGroup<'_>,
     parsed: &'g [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     sources: &'g [super::defline::SourceTaxname],
     database: bool,
     gapped: bool,
-    thrown: bool,
+    thrown: impl FnOnce(u32) -> bool,
     key: HitKey,
 ) -> SubjectHeading<'g> {
-    let (title, s_idx) = (&group.subject_titles[&key], group.subject(key));
+    let (title, s_idx) = (group.heading_title(key), group.heading_subject(key));
     match parsed_subject(parsed, s_idx) {
         Some(subject) => SubjectHeading::Database(DatabaseHeading::loaded(
             subject,
             gapped,
             group.own_hsps(key),
-            thrown,
+            thrown(s_idx),
         )),
         None => match titled_record(parsed, s_idx) {
             Some(record) => {
@@ -1464,7 +1465,8 @@ fn group_heading<'g>(
 }
 
 /// The alignments of the HSPs `part` of hit `key` of `group` (its heading with the first): the
-/// heading of the hit's subject is `heading_of(key)` (a database heading or a `-subject` record's,
+/// heading, that of the subject of the hit's first shown HSP (`QueryGroup::heading_subject`), is
+/// `heading_of(key)` (a database heading or a `-subject` record's,
 /// `write_database_subject_alignments_part`, `write_subject_alignments_part`; `records`: the
 /// `-subject` records' parsed Seq-ids), each HSP by `write_hsp`. With `-html` (`config.html`, the
 /// report's links) the heading's rank counts the headings of the subjects before it
@@ -1504,7 +1506,7 @@ fn write_subject_part<'h, W: Write>(
     let (hits, indices, s_idx) = (
         &group.subject_hits[&key],
         &group.subject_hit_indices[&key],
-        group.subject(key),
+        group.heading_subject(key),
     );
     if !config.seq_align_ids.is_empty() && heading(key).continued {
         let skip_id = heading_of(key).skip_id(records, oids, s_idx);
@@ -1596,7 +1598,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
     place: super::query_warnings::ReportHook<'_, '_, W>,
     decoration: &D,
 ) -> io::Result<()> {
-    let s_idx = group.subject(key);
+    let s_idx = group.heading_subject(key);
     if let Some(id) = config.unreadable_query_id(parsed_subjects, s_idx) {
         return write_database_subject_alignments_part(
             writer,
@@ -1625,14 +1627,13 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
         parsed_subjects,
         None,
         |key| {
-            let subject = group.subject(key);
             group_heading(
                 group,
                 parsed_subjects,
                 subject_sources,
                 database,
                 true,
-                thrown_load(loads, parsed_subjects, subject).is_some(),
+                |subject| thrown_load(loads, parsed_subjects, subject).is_some(),
                 key,
             )
         },
@@ -5105,7 +5106,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let s_idx = group.subject(key);
+        let s_idx = group.heading_subject(key);
         let parsed = self
             .found
             .parsed_at(self.parsed_subjects, || group_query(group), s_idx);
@@ -6788,7 +6789,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let (config, s_idx) = (self.config, group.subject(key));
+        let (config, s_idx) = (self.config, group.heading_subject(key));
         // The HSP header: the raw score alone under matrix-only scoring
         // (`write_hsp_info_raw_score`), chosen once for the subject.
         let hsp_info = if self.report.intro.matrix_only {
@@ -6823,7 +6824,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
                     sources,
                     database,
                     gapped,
-                    self.thrown(group.subject(key)).is_some(),
+                    |subject| self.thrown(subject).is_some(),
                     key,
                 )
             },
@@ -7574,7 +7575,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
                     sources,
                     database,
                     false,
-                    self.thrown(group.subject(key)).is_some(),
+                    |subject| self.thrown(subject).is_some(),
                     key,
                 )
             },
@@ -7936,7 +7937,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let (config, s_idx) = (self.config, group.subject(key));
+        let (config, s_idx) = (self.config, group.heading_subject(key));
         // A PSSM query whose letters the display cannot read (`UnreadableQuery`): NCBI's line in
         // place of each alignment.
         if let Some(id) = config.unreadable_query_id(self.parsed_subjects, s_idx) {
@@ -7980,7 +7981,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 sources,
                 database,
                 self.report.gapped,
-                self.thrown(group.subject(key)).is_some(),
+                |subject| self.thrown(subject).is_some(),
                 key,
             )
         };
@@ -8434,7 +8435,7 @@ impl BlastxSections<'_> {
             writeln!(writer)
         };
         let heading_of = |key: HitKey| {
-            let s_idx = group.subject(key);
+            let s_idx = group.heading_subject(key);
             let parsed = match self.database {
                 Some((_, _, parsed, _)) => parsed_subject(parsed, s_idx),
                 None => parsed_subject(self.records_parsed, s_idx),

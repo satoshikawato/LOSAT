@@ -1562,10 +1562,11 @@ static REFUSED_ROWS: [RefusedRow; 195] = [
         ncbi_err: "",
         losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
     },
-    // Under -sorthsps 2, a hit whose first HSP after the sort is that of a -subject Bioseq shown in
-    // the hit of another whose ids match (gb||LOCUSZ one in the hit of emb||LOCUSZ two): NCBI titles
-    // the hit with that Bioseq's title, LOSAT's writer with the run's (line WQA D63-sh1, WQA
-    // DECISIONS 215 P2; line DBID's bfmix item (2) lifts it).
+    // Under -sorthsps 2, a hit in the description table whose first HSP after the sort is that of a
+    // -subject Bioseq shown in the hit of another whose ids match (gb||LOCUSZ one in the hit of
+    // emb||LOCUSZ two): NCBI's description line shows that Bioseq's title, LOSAT's table the run's
+    // (line WQA D63-sh1, WQA DECISIONS 215 and 231 P2; the alignment heading is that of the first
+    // shown HSP's Bioseq, as NCBI's; line DBID's bfmix item (2) lifts it).
     RefusedRow {
         program: "blast_formatter",
         name: "lk_s7own_sp2",

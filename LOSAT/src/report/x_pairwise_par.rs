@@ -279,9 +279,7 @@ impl<'h> QueryGroup<'h> {
         if s_idx == self.subject(key) {
             return &self.subject_titles[&key];
         }
-        self.other_titles
-            .get(&s_idx)
-            .map_or(&[][..], Vec::as_slice)
+        self.other_titles.get(&s_idx).map_or(&[][..], Vec::as_slice)
     }
 
     /// The HSPs of a hit that are not its subject's after the sort's reread (`regroup`) keep their
@@ -344,7 +342,7 @@ impl<'h> QueryGroup<'h> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1929, 1941-1984, 2307
-    /// Hit `key`'s alignment heading in NCBI's display (its subject's, `subject`). `rank`:
+    /// Hit `key`'s alignment heading in NCBI's display (`heading_subject`'s). `rank`:
     /// NCBI's `m_cur_align`, the `blast_rank` of its `-html` links, from 1 for each query:
     /// `x_PrintDefLine` counts each
     /// heading it starts (`starts`): once for a subject, once for each alignment of a subject

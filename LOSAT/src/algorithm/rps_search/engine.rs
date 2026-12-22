@@ -724,6 +724,7 @@ impl RpsRun<'_> {
                     self.hitlist_size,
                     self.sorts_results,
                 );
+                seqalign_scores_of_list(hit_list);
             }
             Ok(traced)
         };
@@ -1044,6 +1045,24 @@ fn finish_volume_list(
         hit_list.sort_by_evalue();
     }
     hit_list.prune_by_size(hitlist_size);
+}
+
+/// A volume's final list of a query with the E-values and bit scores that the Seq-aligns NCBI
+/// makes of it carry (`seqalign_scores`): every E-value below 1e-180 (0, or the negative one of a
+/// profile whose `.aux` K is below 0) is 0, and a bit score below 0 or a NaN (that K's) is the
+/// readers' -1. The volume merge, the domain search of deltablast and every report read these;
+/// the sort and the cut before it read the E-values as the search made them.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1197
+fn seqalign_scores_of_list(hit_list: &mut crate::algorithm::blastp::hsp::BlastpHitList) {
+    for hsp in hit_list
+        .hsplist_array
+        .iter_mut()
+        .flat_map(|hsp_list| hsp_list.hsps.iter_mut())
+    {
+        (hsp.e_value, hsp.bit_score) =
+            crate::report::serial::seqalign::seqalign_scores(hsp.e_value, hsp.bit_score);
+    }
 }
 
 #[cfg(test)]

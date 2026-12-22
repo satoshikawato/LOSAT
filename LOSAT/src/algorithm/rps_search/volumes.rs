@@ -1261,19 +1261,9 @@ pub(crate) fn merge_volume(
     }
 }
 
-/// The E-value of a Seq-align's score list: 0 below `SMALLEST_EVALUE` (what `s_MergeAlignSet`
-/// reads with `GetNamedScore`).
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1131 (and `:62`)
-fn seqalign_evalue(e_value: f64) -> f64 {
-    if e_value < 1.0e-180 {
-        0.0
-    } else {
-        e_value
-    }
-}
-
 /// `s_MergeAlignSet` of one query's lists (see [`merge_volume`]).
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:580-591
 fn merge_align_set(final_list: &mut BlastpHitList, mut input: BlastpHitList) {
     final_list.hsplist_array.truncate(final_list.hsplist_count);
     input.hsplist_array.truncate(input.hsplist_count);
@@ -1283,13 +1273,19 @@ fn merge_align_set(final_list: &mut BlastpHitList, mut input: BlastpHitList) {
         let (final_first, input_first) = (&final_list.hsplist_array[at].hsps[0], &group.hsps[0]);
         // The Seq-align carries 0 for an E-value below `SMALLEST_EVALUE`, so those compare equal.
         let (mut final_value, mut input_value) = (
-            seqalign_evalue(final_first.e_value),
-            seqalign_evalue(input_first.e_value),
+            crate::report::serial::seqalign::seqalign_evalue(final_first.e_value),
+            crate::report::serial::seqalign::seqalign_evalue(input_first.e_value),
         );
         if input_value == final_value {
-            // The trick of NCBI's loop: the bit scores take the e-values' places.
-            input_value = final_first.bit_score;
-            final_value = input_first.bit_score;
+            // The trick of NCBI's loop: the bit scores take the e-values' places; a Seq-align
+            // without a bit score (one below 0, the readers' -1 of `seqalign_scores`) leaves the
+            // e-value in its place (`GetNamedScore` does not write when the score is absent).
+            if final_first.bit_score >= 0.0 {
+                input_value = final_first.bit_score;
+            }
+            if input_first.bit_score >= 0.0 {
+                final_value = input_first.bit_score;
+            }
         }
         if input_value < final_value {
             let group = incoming.next().expect("peeked");

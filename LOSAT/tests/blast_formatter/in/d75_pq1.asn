@@ -150,8 +150,8 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           numseg 1,
           ids {
             genbank {
-                name "LOCUSY"
-              },
+              name "LOCUSY"
+            },
             genbank {
               name "OTHER"
             }
@@ -203,8 +203,8 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           numseg 1,
           ids {
             genbank {
-                name "LOCUSY"
-              },
+              name "LOCUSY"
+            },
             genbank {
               name "LOCUSY"
             }
@@ -256,8 +256,8 @@ F2DBA67A4543E9BEF4757019A012375D1156C500D3856F46D86DB56C59A9E127542439B0B9'H
           numseg 1,
           ids {
             genbank {
-                name "LOCUSY"
-              },
+              name "LOCUSY"
+            },
             embl {
               name "LOCUSY"
             }

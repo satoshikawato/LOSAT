@@ -12960,7 +12960,11 @@ impl HitLoads {
         self.found.has_in(reports, key)
     }
 
-    /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`).
+    /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`) in the reports
+    /// that load it: the call's answer, which is each report's ([`HitLoads::thrown_in`]) where the
+    /// call's reports are of one batch's scope (the scope finds the subject in every report of it
+    /// that shows it, or in none: the walk records no throw for a found subject). The writers of a
+    /// call over several batches (BLASTP's, psiblast's and deltablast's) read `thrown_in`.
     pub fn thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
         if self.shown.contains_key(&key) {
             return None;
@@ -12968,11 +12972,37 @@ impl HitLoads {
         self.throws.get(&key)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+    // `ParsedSubject::hidden_by_query`)
+    /// [`HitLoads::thrown`] in the report `report` (of those given): `None` where the scope of
+    /// its batch finds the subject as a query ([`HitLoads::found`]), whose Bioseq NCBI's scope
+    /// gives before its data loader is asked, so that no lookup there throws, though a report of
+    /// another batch of the call threw at it (review 1 of line DBID dlz-thr-f0, B1). The one
+    /// answer of each report's throw ([`HitLoads::stops_report_in`],
+    /// [`HitLoads::describes_thrown_in`], [`ScopeLoads::thrown`]).
+    pub fn thrown_in(
+        &self,
+        report: usize,
+        key: usize,
+    ) -> Option<&crate::ncbi_exception::NcbiException> {
+        if self.found(report, key) {
+            return None;
+        }
+        self.thrown(key)
+    }
+
     /// Whether the throw at subject `key` ends the query's report or the run
     /// (`AfterThrow::EndsReport` or `EndsRun` in `HitLoads::after`; `false` for
-    /// `bioseq_load_throws` in XML2 and JSON, which write the caught `Hit` and go on).
+    /// `bioseq_load_throws` in XML2 and JSON, which write the caught `Hit` and go on): the call's
+    /// answer, as [`HitLoads::thrown`].
     pub fn stops_report(&self, key: usize) -> bool {
         !self.shown.contains_key(&key) && self.stops_report.contains(&key)
+    }
+
+    /// [`HitLoads::stops_report`] in the report `report`: never where the scope of its batch finds
+    /// the subject as a query ([`HitLoads::thrown_in`]).
+    pub fn stops_report_in(&self, report: usize, key: usize) -> bool {
+        !self.found(report, key) && self.stops_report(key)
     }
 
     /// Whether the load of some subject throws (`HitLoad::Throws`).
@@ -13497,9 +13527,10 @@ impl HitLoads {
         }
     }
 
-    /// [`HitLoads::describes_thrown`] in the scope of report `report`.
+    /// [`HitLoads::describes_thrown`] in the scope of report `report` (its throw,
+    /// [`HitLoads::thrown_in`]).
     pub fn describes_thrown_in(&self, report: usize, key: usize) -> bool {
-        self.thrown(key).is_some()
+        self.thrown_in(report, key).is_some()
             || self.described_line_in(report, key) == Some(Some(Described::Thrown))
     }
 
@@ -13605,6 +13636,22 @@ impl<'l> ScopeLoads<'l> {
         match self.report {
             Some(report) => self.loads.load_in(report, key),
             None => self.loads.load(key),
+        }
+    }
+
+    /// [`HitLoads::thrown`] (or [`HitLoads::thrown_in`]).
+    pub fn thrown(&self, key: usize) -> Option<&'l crate::ncbi_exception::NcbiException> {
+        match self.report {
+            Some(report) => self.loads.thrown_in(report, key),
+            None => self.loads.thrown(key),
+        }
+    }
+
+    /// [`HitLoads::stops_report`] (or [`HitLoads::stops_report_in`]).
+    pub fn stops_report(&self, key: usize) -> bool {
+        match self.report {
+            Some(report) => self.loads.stops_report_in(report, key),
+            None => self.loads.stops_report(key),
         }
     }
 

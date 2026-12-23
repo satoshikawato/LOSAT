@@ -574,8 +574,17 @@ impl QuerySections for RoundSections<'_> {
     }
 
     /// `BlastpSections::thrown`.
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        super::thrown_load(self.loads, self.parsed_subjects, s_idx)
+    // In the scope of the query's batch (`HitLoads::thrown_in`).
+    fn thrown(
+        &self,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+        super::thrown_load(
+            self.loads.in_report(super::group_query(group)),
+            self.parsed_subjects,
+            s_idx,
+        )
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {

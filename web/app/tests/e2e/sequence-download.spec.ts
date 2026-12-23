@@ -221,32 +221,57 @@ function ncbi(command: string): string {
   return outputs.get(command)!;
 }
 
-/** The records of a blastdbcmd output by the ID that the results show (`>s3`, also after a range: `>:39-120 s3`). */
-const byId = (output: string) => new Map(output.split(/^(?=>)/m).map((text) => [/^>(?::\S+ )?(\S+)/.exec(text)![1]!, text]));
+/**
+ * The records of a blastdbcmd output by the ID that the results show: the first word of the line after the spaces before it
+ * (`>s3`, `> s1 first subject`), also after a range (`>:39-120 s3`); a record without a word is that of `none`, the ID that
+ * the results show for an empty line (`BL_ORD_ID:1`, `unnamed`).
+ */
+const byId = (output: string, none?: string) =>
+  new Map(output.split(/^(?=>)/m).map((text) => [/^>(?::\S+ )?[ \t]*(\S*)/.exec(text)![1]! || none, text]));
 
 /**
- * The rows and the Download's files of a search of db-search.subjects made with -parse_seqids (`ps`) or without (`np`)
- * are NCBI's: the complete sequences those of `blastdbcmd -entry`, the aligned ones those of `-range` of each hit in the
- * direction of its record (not of `-strand minus`), from the Descriptions with "select all" and from the band of the
- * second subject. blastdbcmd finds no sequence of an `np` database by an ID: its records are those of `-entry all`, and
- * -range writes the range before the ID (`>:39-120 s3`), where NCBI's Download has it after (DECISIONS 69: `>s3:39-120`).
+ * The aligned sequence of a database made without -parse_seqids, of the record of blastdbcmd's `-range` (`>:{from}-{to} {line}`):
+ * `>{id}:{from}-{to} {title}` (DECISIONS 69) with the ID that the results show, and as the title the line after the spaces it
+ * begins with, without that ID and the one space after it where it begins with the ID (`>s4:31-100  two spaces`), whole
+ * where it does not; no space after the range where the title is empty (`>BL_ORD_ID:1:71-190`).
+ */
+const npAligned = (record: string, id: string, range: string) => {
+  const header = record.slice(0, record.indexOf('\n'));
+  const line = header.slice(`>:${range} `.length).replace(/^[ \t]+/, '');
+  const title = /^\S*/.exec(line)![0] === id ? line.slice(id.length + 1) : line;
+  return `>${id}:${range}${title === '' ? '' : ` ${title}`}${record.slice(header.length)}`;
+};
+
+/**
+ * The rows and the Download's files of a search of a database made with -parse_seqids (`ps`) or without (`np`, of
+ * db-search.subjects unless `db` names another: `nucl_titles`) are NCBI's: the complete sequences those of
+ * `blastdbcmd -entry`, the aligned ones those of `-range` of each hit in the direction of its record (not of
+ * `-strand minus`), from the Descriptions with "select all" and from the band of the second subject. blastdbcmd finds no
+ * sequence of an `np` database by an ID: its records are those of `-entry all`, each `>` and the definition line as the
+ * database keeps it, and -range writes the range before that line (`>:39-120 s3`), where NCBI's Download has it after
+ * the ID that the results show (`npAligned`); `none` is that ID of an empty line.
  */
 async function expectDatabaseFiles(
   page: Page,
-  { run, blast, dbtype, end, made }: { run: number; blast: 'blastn' | 'blastp'; dbtype: 'nucl' | 'prot'; end: 'fna' | 'faa'; made: 'ps' | 'np' },
+  {
+    run,
+    blast,
+    dbtype,
+    end,
+    made,
+    db = `${dbtype}_${made}`,
+    none,
+  }: { run: number; blast: 'blastn' | 'blastp'; dbtype: 'nucl' | 'prot'; end: 'fna' | 'faa'; made: 'ps' | 'np'; db?: string; none?: string },
 ): Promise<void> {
-  const db = `${dbtype}_${made}`;
   const rows = await outfmt6(page, run);
   expect(rows.map((row) => `${row.join('\t')}\n`).join('')).toBe(ncbi(`${blast} -query db-search.query.${end} -db ${db} -outfmt 6`));
   const hits = rows.map((row) => ({ id: row[1]!, range: rowInterval(row).slice(row[1]!.length + 1), minus: Number(row[8]) > Number(row[9]) }));
   const entries = ncbi(made === 'ps' ? `blastdbcmd -db ${db} -entry ${hits.map(({ id }) => id).join(',')}` : `blastdbcmd -db ${db} -entry all`);
-  const complete = (id: string) => byId(entries).get(id)!;
+  const complete = (id: string) => byId(entries, none).get(id)!;
   const aligned = ({ id, range }: { id: string; range: string }) =>
     made === 'ps'
       ? ncbi(`blastdbcmd -db ${db} -entry ${id} -range ${range}`)
-      : byId(ncbi(`blastdbcmd -db ${db} -entry all -range ${range}`))
-          .get(id)!
-          .replace(`>:${range} ${id}`, `>${id}:${range}`);
+      : npAligned(byId(ncbi(`blastdbcmd -db ${db} -entry all -range ${range}`), none).get(id)!, id, range);
   const prefix = String.raw`^losat-run${run}-${blast}(?:-[a-z0-9-]+)?-${RUN_TIME}`;
 
   await page.getByTestId('subject-mark-all').check();
@@ -475,6 +500,21 @@ test.describe('engine build', () => {
       await waitStatus(page, 4, 'completed');
       await chooseRun(page, 4);
       await expectDatabaseFiles(page, { run: 4, blast, dbtype, end, made: 'np' });
+
+      // Of a definition line that begins with a space (`> s1 first subject`, shown as `s1`) and an empty one (`>`, shown as
+      // `BL_ORD_ID:1` by BLASTN and `unnamed` by BLASTP): the complete file is blastdbcmd -entry's bytes, the aligned one
+      // the ID that the results show, the range and the line after the ID.
+      const titles = { name: `db-search.titles.${end}`, text: dbData(`db-search.titles.${end}`) };
+      await page.getByTestId('tab-search').click();
+      await page.getByTestId('subject-source-fasta').check();
+      await page.getByTestId('subject-source-0-remove').click();
+      await openFiles(page, 'subject', [titles]);
+      await page.getByTestId('subject-source-0-make-db-button').click();
+      await expect(page.getByTestId('subject-db-selected')).toContainText(`run5/${titles.name}`, { timeout: 60_000 });
+      await submit(page);
+      await waitStatus(page, 6, 'completed');
+      await chooseRun(page, 6);
+      await expectDatabaseFiles(page, { run: 6, blast, dbtype, end, made: 'np', db: `${dbtype}_titles`, none: dbtype === 'prot' ? 'unnamed' : 'BL_ORD_ID:1' });
     });
   }
 

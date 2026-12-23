@@ -116,6 +116,39 @@ pub(crate) fn x_advise_no_huge_pages(base: *const u8, bytes: usize) {
     let _ = (base, bytes);
 }
 
+/// No NCBI counterpart: `x_advise_no_huge_pages` on a whole block of `bytes` bytes at `base` that
+/// glibc maps (`x_is_mapped`; the caller checks), and on the rest of its mapping: from the page
+/// that holds glibc's header just before `base` to the page that holds the block's last byte,
+/// which is the mapping's end where `bytes` is a whole number of pages (every block given it).
+/// Advice on a range inside the mapping would split it in two, and glibc's `realloc` grows a
+/// mapped block by `mremap` only where its mapping is one: on a split one it maps a new block,
+/// copies the old into it and unmaps the old, so each growth would fault and write the block's
+/// bytes again (BLASTX's bucket fill arenas, `x_clut_direct.rs` `x_no_huge_pages`). A mapping moved
+/// or grown by `mremap` keeps the advice.
+pub(crate) fn x_advise_block_no_huge_pages(base: *const u8, bytes: usize) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let page = rustix::param::page_size();
+        let start = base.addr() / page * page;
+        let end = (base.addr() + bytes).next_multiple_of(page);
+        if bytes > 0 {
+            // SAFETY: the range lies inside the mapping of the caller's block, an allocation of
+            // this process that glibc maps alone (its header and the block, up to the mapping's
+            // page end); the advice only stops the system from backing its pages with huge pages,
+            // and changes no value.
+            let _ = unsafe {
+                rustix::mm::madvise(
+                    base.with_addr(start).cast_mut().cast(),
+                    end - start,
+                    rustix::mm::Advice::LinuxNoHugepage,
+                )
+            };
+        }
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = (base, bytes);
+}
+
 /// No NCBI counterpart: returns to the system the pages that lie whole inside the `bytes` bytes at
 /// `base`, part of a block glibc maps (`x_is_mapped`; the caller checks) that is never read or
 /// written there again, and keeps them off transparent huge pages (`x_advise_no_huge_pages`).

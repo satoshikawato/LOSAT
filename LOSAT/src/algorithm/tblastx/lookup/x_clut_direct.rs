@@ -2657,9 +2657,11 @@ thread_local! {
 }
 
 // No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
-/// Asks the system (`x_mapped::x_advise_no_huge_pages`) to fault the pages that lie whole inside
-/// `buffer`, a record block glibc maps (`x_is_mapped`), one by one and not as transparent huge
-/// pages of 2 MiB; elsewhere (another allocator, a smaller block) nothing is asked. A worker fills
+/// Asks the system (`x_mapped::x_advise_block_no_huge_pages`) to fault the pages of `buffer`, a
+/// record block or a bucket fill arena glibc maps (`x_is_mapped`), one by one and not as
+/// transparent huge pages of 2 MiB; elsewhere (another allocator, a smaller block) nothing is
+/// asked. The advice covers the block's whole mapping, so that a growth of the block
+/// (`XRecord::grow`, `XBucketChunks::open`) stays glibc's `mremap` and not a copy. A worker fills
 /// its last record block only in part and the partition returns a block's pages as it reads them
 /// (`x_release_pages`): with huge pages, each block would hold up to 2 MiB that no entry uses (at
 /// 16 threads some 50 worker records, up to ~90 MiB beside the table the records are written into)
@@ -2677,7 +2679,7 @@ fn x_no_huge_pages<T>(buffer: &Vec<T>) {
     });
     let bytes = buffer.capacity() * std::mem::size_of::<T>();
     if crate::utils::x_mapped::x_is_mapped(bytes) {
-        crate::utils::x_mapped::x_advise_no_huge_pages(buffer.as_ptr().cast(), bytes);
+        crate::utils::x_mapped::x_advise_block_no_huge_pages(buffer.as_ptr().cast(), bytes);
     }
 }
 

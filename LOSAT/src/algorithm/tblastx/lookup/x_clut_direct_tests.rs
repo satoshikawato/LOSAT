@@ -4187,6 +4187,39 @@ fn a_bucket_fill_arena_takes_no_huge_pages_made_or_grown() {
     );
 }
 
+// Line RG-X item M8-FIX-W6HSAP (its A/B of 2026-12-24): the advice covers a block's whole mapping,
+// so that a growth of the block is glibc's `mremap` and its written pages are not faulted again.
+// Advice on the pages whole inside the block split the mapping at glibc's header page, and glibc's
+// `realloc` then copied the arena at each growth (minflt x1.8 and wall +10-15 % on the A/B's large
+// BLASTX builds).
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn a_block_kept_off_huge_pages_grows_without_a_copy() {
+    use crate::utils::x_mapped::{x_is_mapped, X_MAPPED_BYTES};
+    // The thread's minor faults: field 10 of its stat line, the 8th after the command's ")".
+    let faults = || -> u64 {
+        let stat = std::fs::read_to_string("/proc/thread-self/stat").expect("the thread's stat");
+        let after_command = stat.rsplit_once(')').expect("a stat line").1;
+        let minflt = after_command.split_whitespace().nth(7).expect("its minflt");
+        minflt.parse().expect("a count")
+    };
+    let n = X_MAPPED_BYTES / std::mem::size_of::<u32>();
+    let mut block = x_try_with_capacity::<std::mem::MaybeUninit<u32>>(n).expect("a block");
+    assert!(x_is_mapped(block.capacity() * std::mem::size_of::<u32>()));
+    block.resize(n, std::mem::MaybeUninit::new(7));
+    x_no_huge_pages(&block);
+    let before = faults();
+    block.reserve(n + 1);
+    let grown = faults() - before;
+    assert!(
+        grown < 64,
+        "the growth faulted {grown} pages: the block was copied"
+    );
+    assert!(block
+        .iter()
+        .all(|entry| unsafe { entry.assume_init() } == 7));
+}
+
 // Line RG-X item M8-FIX-W6HSAP: `XPool::x_give_touched` keeps a buffer by the bytes it is told it
 // may hold resident, not its length (`give`): a buffer whose length passes the pool's bound is
 // freed by `give` and kept by `x_give_touched` with fewer bytes.

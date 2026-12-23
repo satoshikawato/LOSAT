@@ -23,15 +23,16 @@ heap check.
 | `qxydql66_0` | `qxyd.faa` with `-query_loc 66-130`, the rest as `qxydself_0` | exit status 0, empty stderr | exit status 0, NCBI's bytes in LOSAT's words |
 
 Line 1 of each stdout is the version line, `PHIBLASTP 2.17.0+` in NCBI's and `PHIBLASTP (LOSAT 0.2.0)` in LOSAT's.
-`results.txt` holds `cmp3.py`'s lines of the runs above (and of `qxydql66` in outfmt 1 to 4 and 0 with `-html`, all
-SAME); `rerun.log` holds `rerun.py`'s lines: `losat-hlbpx3` writes `losat-hlbpx2`'s bytes in `qxydself` (outfmt 0, 1
-and 3) and `qxydql66`. LOSAT's runs are those of `losat-hlbpx2` (`runs/<run>/losat.stdout`).
+`results.txt` holds `cmp3.py`'s lines of the runs above except `qxydself_0` (and of `qxydql66` in outfmt 1 to 4 and 0
+with `-html`, all SAME); `rerun.log` holds `rerun.py`'s lines: `losat-hlbpx3` writes `losat-hlbpx2`'s bytes in
+`qxydself` (outfmt 0, 1 and 3) and `qxydql66`. LOSAT's runs are those of `losat-hlbpx2` (`runs/<run>/losat.stdout`).
 
 LOSAT's output where NCBI aborts: occurrence 2's HSP of the query's 66-130 with the subject's 1-65 has the pattern row
 above its query row and none below its subject row (`runs/qxydself_0/losat.stdout` lines 99-106: `Query    66` at
 100, `Sbjct    1` at 102; `runs/qrep_1/losat.stdout` lines 56-67: that subject row, `qrep     1` at line 63 and
-`qrep     56` at 67, has none, where the other subject row has one at 62). That is what NCBI writes where it
-completes:
+`qrep     56` at 67, has none, where the other subject row has one at 62). LOSAT's result for these inputs, no
+pattern row for that row, is NCBI's output for the nearest configuration that completes, (a) below (the valid result
+of rule 1 of PD-LOSAT-NCBI-DEFECTS); (b) checks the same HSP shape where NCBI completes:
 
 - (a) In the same run, occurrence 1's HSP of the query's 1-65 with the subject's 66-130, whose subject row starts
   right of the pattern's positions 31-35: NCBI writes no pattern row below it (`runs/qxydself_0/ncbi.stdout` lines
@@ -40,15 +41,15 @@ completes:
   `LOSAT/tests/db_search_manifest/psiblast.hlb.tsv` (`-query_loc 1-65`, outfmt 1) holds NCBI's bytes of that shape.
 - (b) The same HSP of the query's 66-130 with the subject's 1-65 with the pattern's positions on the subject row:
   under `-query_loc 66-130` NCBI takes the occurrence's offsets as positions 31-35 of the record, which lie on the
-  subject row 1-65, and writes that row's pattern row (`runs/qxydql66_0/ncbi.stdout` line 41, below `Sbjct    1`);
-  no pattern row is written above `Query    66`, whose row starts right of positions 31-35. LOSAT writes the same
-  bytes.
+  subject row 1-65, and writes the subject row's pattern row and none above `Query    66`, whose row starts right of
+  positions 31-35 (`runs/qxydql66_0/ncbi.stdout` lines 37-41: the pattern row at 41, below `Sbjct    1`). LOSAT writes
+  NCBI's bytes in outfmt 0 to 4 and 0 with `-html`.
 
 By NCBI's source, every row of the query's Seq-id that ends before the pattern's first position reaches the write
 before the string, so no run of NCBI defines a result there. The outcome was observed only for the strings above, which
 lie on the heap; for an alignment of at most 15 columns the byte lies inside the string object and the outcome is not
 established (not run). The same write is reached, by the source, where the pattern's first letter lies in an insertion
-of the query-anchored map (outfmt 1 to 4; not run). Without `-parse_deflines` the query's and the subject's ids differ,
+of the query-anchored map (outfmt 1 and 2; not run). Without `-parse_deflines` the query's and the subject's ids differ,
 so a subject's row has no pattern row and does not reach it.
 
 ## Files

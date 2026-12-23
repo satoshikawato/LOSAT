@@ -62,3 +62,7 @@ then `qserp`, 364 letters, then the three CDD records; made by reading `multi.fa
 `-num_iterations 0 -show_domain_hits` the first batch's last domain section (`qserp`, three domain Hits) is the report
 that the first query's round 1 makes (rows `db.dl15b6.hm.it0.b2sw.*`); `multi.faa` itself gives the batches `qserp
 YP_009220615.1` and the CDD records (rows `db.dl15b6.hm.it0.b2.*`).
+
+`pd_ord_sp_o7.faa` (2026-12-24): the first record of `subj_serpin.faa` (`s1 serpin variant a`, 369 letters) named
+`gnl|BL_ORD_ID|7 s1 serpin variant a`, a `-subject` record that `-parse_deflines` reads as its own sequence (rows
+`db.pd.ord.dl.*` of `tests/db_search_manifest/deltablast.tsv`).

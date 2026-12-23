@@ -231,14 +231,16 @@ pub(crate) fn parse_believed_defline(
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:220-246
 // `ReadSequencesToBlast` reads `-subject` into a scope of its own without a data loader, so a
 // subject record with letters is found as itself whatever its ids say; the id lists of its
-// formatters show a `gnl|BL_ORD_ID|n` id as a local id `Subject_N` (`seq_id_list`), and n names no
-// sequence of the subject set (probe of 2026-12-23: NCBI BLAST+ 2.17.0 shows `s1` for the record
-// `gnl|BL_ORD_ID|1 s1` ahead of the record `s2`).
-/// LOSAT's refusal of an id of a record, or `None`: a `gnl|BL_ORD_ID|n` id of a query (with `-db`,
-/// NCBI's database loader finds it as the database's sequence n) and a Geninfo import id. A
-/// subject record keeps its `gnl|BL_ORD_ID|n` id. `origin` names
-/// where the id comes from (`-parse_deflines`, the PSSM of `-in_pssm`, or the master sequence of
-/// psiblast's `-in_msa` alignment).
+// formatters show a `gnl|BL_ORD_ID|n` id as they show a local id `Subject_N`: the title's first
+// word in its place (`seq_id_list`), and n names no sequence of the subject set (probe of
+// 2026-12-23: NCBI BLAST+ 2.17.0 shows `s1` for the record `gnl|BL_ORD_ID|1 s1` ahead of the
+// record `s2`).
+/// LOSAT's refusal of an id of a record, or `None`: a `gnl|BL_ORD_ID|n` id of a query and a Geninfo
+/// import id. A subject record keeps its `gnl|BL_ORD_ID|n` id. The query refusal stands for every
+/// run (`-db`, `-subject`, `-in_pssm`, `-in_msa`): with `-db` NCBI's database loader finds such a
+/// query as the database's sequence n; NCBI's reading of one in the other runs is not compared.
+/// `origin` names where the id comes from (`-parse_deflines`, the PSSM of `-in_pssm`, or the master
+/// sequence of psiblast's `-in_msa` alignment).
 pub(crate) fn refused_id(
     ids: &[ParsedSeqId],
     role: &str,
@@ -250,13 +252,16 @@ pub(crate) fn refused_id(
         label::fasta(id, &mut out);
         String::from_utf8_lossy(&out).into_owned()
     };
-    for id in ids.iter().filter(|_| role != "subject") {
-        if matches!(id, ParsedSeqId::General(Dbtag { db, .. }) if db.as_slice() == b"BL_ORD_ID") {
-            return Some(anyhow::anyhow!(
-                "the {role} Seq-id {} of {origin} names a database ordinal; this is not \
-                 supported by LOSAT's {program}",
-                fasta(id)
-            ));
+    if role != "subject" {
+        for id in ids {
+            if matches!(id, ParsedSeqId::General(Dbtag { db, .. }) if db.as_slice() == b"BL_ORD_ID")
+            {
+                return Some(anyhow::anyhow!(
+                    "the {role} Seq-id {} of {origin} names a database ordinal; this is not \
+                     supported by LOSAT's {program}",
+                    fasta(id)
+                ));
+            }
         }
     }
     for id in ids {

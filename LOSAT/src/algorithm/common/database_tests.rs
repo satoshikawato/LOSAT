@@ -2410,7 +2410,8 @@ fn a_check_by_oid_answers_as_each_read_of_the_header() {
 // (`LineCheck::read_in_file_order`) take ids that the hit lists name again and again (one item
 // per query and list): each id is read once, in ascending order, an id whose read fails once
 // too (its error is not kept), and the ids are those that sorting every item and dropping the
-// repeats gives (`ascending_distinct`, which holds each id once).
+// repeats gives (`ascending_distinct`, which holds each id once, in a set whose room grows with
+// the distinct ids, not with the items, whatever length the iterator reports).
 #[cfg(unix)]
 #[test]
 fn file_order_reads_take_each_listed_id_once_in_ascending_order() {
@@ -2469,7 +2470,13 @@ fn file_order_reads_take_each_listed_id_once_in_ascending_order() {
     let mut sorted = many.clone();
     sorted.sort_unstable();
     sorted.dedup();
-    assert!(sorted.len() * 4 < many.len());
+    assert!(sorted.len() * 6 < many.len());
+    // The set grows with the distinct ids even from an iterator that reports every item as its
+    // length (room for all 200,004 would be 229,376 slots, over 7 per distinct id).
+    let distinct = super::distinct_ids(many.iter().copied());
+    assert_eq!(distinct.len(), sorted.len());
+    let room = distinct.capacity();
+    assert!(room <= sorted.len() * 4, "{room}");
     assert_eq!(super::ascending_distinct(many), sorted);
     assert!(super::ascending_distinct(std::iter::empty()).is_empty());
 }

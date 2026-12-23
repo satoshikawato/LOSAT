@@ -2190,10 +2190,20 @@ impl<'a, A: Copy> LineCheck<'a, A> {
 /// blastp), so the ids are gathered in a set, which holds each subject once: what this holds
 /// grows with the batch's distinct subjects, not with its items, and only those are sorted.
 fn ascending_distinct(ids: impl IntoIterator<Item = u32>) -> Vec<u32> {
-    let distinct: rustc_hash::FxHashSet<u32> = ids.into_iter().collect();
-    let mut ascending: Vec<u32> = distinct.into_iter().collect();
+    let mut ascending: Vec<u32> = distinct_ids(ids).into_iter().collect();
     ascending.sort_unstable();
     ascending
+}
+
+/// The set of `ids`, inserted one at a time, so that its table grows with the distinct ids
+/// only: `collect` (`extend` on an empty set) would first make room for the iterator's length
+/// hint, which counts every item where the length is known.
+fn distinct_ids(ids: impl IntoIterator<Item = u32>) -> rustc_hash::FxHashSet<u32> {
+    let mut distinct = rustc_hash::FxHashSet::default();
+    for id in ids {
+        distinct.insert(id);
+    }
+    distinct
 }
 
 /// A subject of the items of `FetchExcluded::retain` whose header holds a UTF8String where a

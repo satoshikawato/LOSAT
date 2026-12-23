@@ -443,7 +443,7 @@ where
 /// (`SeenRecord::Holder`), as the report shows them (`ParsedSubject::tax_deflines`), made once
 /// per holder record (keyed by its address), and whether the walk of one meets a line without a
 /// Seq-id (`SeenRecords::may_have_lineless_holder`). The program's walk of the reported pairs
-/// adds them (blastp: `algorithm::blastp::tabular::TaxScopes`).
+/// adds them (blastp: `algorithm::blastp::tabular::holder_tax_lines`).
 #[derive(Default)]
 pub(crate) struct HolderTaxLines {
     lines:

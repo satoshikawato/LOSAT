@@ -1155,3 +1155,107 @@ fn a_read_error_of_a_query_named_database_subject_keeps_the_reader_s_refusal() {
         assert_eq!(got, other, "outfmt {outfmt}");
     }
 }
+
+// Item bf-nobioseq-shape of line RG-KB (agents nbs2-nbs3 of ad-RG-KB-80, 2026-12-23): NCBI's HSP
+// sorts and its query coverage read the ranges of a Seq-align as stored (`row_ranges`,
+// `GetSeqRange`); of a Std-seg, the least and greatest position of its intervals, not the ends
+// of the Dense-seg that it converts to, whose columns alone they read (`HspScratch::columns`).
+// The shapes of tests/blast_formatter/in/nbs_bx1.asn to nbs_bx4.asn, whose subject no Bioseq
+// holds, so that no rebuild of the row's segments refuses them.
+#[test]
+fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::read_document;
+    use crate::report::serial::asn_types::table::named;
+    use crate::report::serial::asn_types::view::V;
+    use crate::report::serial::seqalign_read::read_set;
+    type Segs = [(Option<(u32, u32)>, Option<(u32, u32)>)];
+    let value = |text: &str| {
+        let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.expect("a Seq-align")
+    };
+    let std_align = |strand: &str, segs: &Segs| {
+        let loc = |range: Option<(u32, u32)>, strand: &str, id: &str| match range {
+            Some((from, to)) => {
+                format!("int {{ from {from}, to {to}, {strand}id local str \"{id}\" }}")
+            }
+            None => format!("empty local str \"{id}\""),
+        };
+        let segs: Vec<String> = segs
+            .iter()
+            .map(|&(q, s)| {
+                format!(
+                    "{{ dim 2, loc {{ {}, {} }} }}",
+                    loc(q, strand, "q1"),
+                    loc(s, "", "s1")
+                )
+            })
+            .collect();
+        value(&format!(
+            "Seq-align ::= {{ type partial, dim 2, segs std {{ {} }} }}",
+            segs.join(", ")
+        ))
+    };
+    let jump: &Segs = &[
+        (Some((41, 91)), Some((758, 774))),
+        (None, Some((775, 776))),
+        (Some((2, 10)), Some((777, 779))),
+    ];
+    let cases: [(&str, &Segs, [(usize, usize); 2], usize); 5] = [
+        // A row of strand unknown (nbs_bx1) or plus (nbs_bx1p) whose segments descend with a
+        // jump: the ends of its Dense-seg's `AlnMap` (42 and 11) gave (33, 92) before.
+        ("strand unknown, ", jump, [(3, 92), (759, 780)], 22),
+        ("strand plus, ", jump, [(3, 92), (759, 780)], 22),
+        // A minus row whose segments ascend (nbs_bx2): (11, 42) before.
+        (
+            "strand minus, ",
+            &[
+                (Some((2, 10)), Some((758, 760))),
+                (None, Some((761, 762))),
+                (Some((41, 91)), Some((763, 779))),
+            ],
+            [(3, 92), (759, 780)],
+            22,
+        ),
+        // A last segment with letters that faces a gap and whose 17 letters are not whole codons
+        // (nbs_bx3): its Dense-seg keeps 5 codons of them, (1, 96) before.
+        (
+            "strand plus, ",
+            &[(Some((0, 80)), Some((758, 784))), (Some((81, 97)), None)],
+            [(1, 98), (759, 785)],
+            32,
+        ),
+        // A protein row that descends with a jump (nbs_bx4): (1372, 1401) before.
+        (
+            "strand plus, ",
+            &[
+                (Some((2, 61)), Some((1400, 1419))),
+                (Some((62, 91)), Some((1362, 1371))),
+            ],
+            [(3, 92), (1363, 1420)],
+            30,
+        ),
+    ];
+    let mut scratch = HspScratch::new();
+    for (strand, segs, ranges, columns) in cases {
+        let align = std_align(strand, segs);
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+        assert_eq!(row_ranges(&read[0], None), ranges, "{strand}{segs:?}");
+        let ds = read[0].dense_seg(false).expect("a Dense-seg");
+        // (The Dense-seg that a Std-seg converts to is not read for its ranges.)
+        assert_eq!(row_ranges(&read[0], Some(&ds)), ranges, "{strand}{segs:?}");
+        assert_eq!(scratch.columns(&ds), Ok(columns), "{strand}{segs:?}");
+    }
+    // A Dense-seg's rows: from its first segment with letters to its last (a minus row from its
+    // last segment's start), as its `AlnMap`'s ends.
+    let align = value(
+        "Seq-align ::= { type partial, dim 2, segs denseg { dim 2, numseg 3, ids { local str \
+         \"q1\", local str \"s1\" }, starts { 0, 15, 5, -1, 7, 10 }, lens { 5, 2, 3 }, strands { \
+         plus, minus, plus, minus, plus, minus } } }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    assert_eq!(row_ranges(&read[0], None), [(1, 10), (11, 20)]);
+    let ds = read[0].dense_seg(false).expect("a Dense-seg");
+    assert_eq!(row_ranges(&read[0], Some(&ds)), [(1, 10), (11, 20)]);
+}

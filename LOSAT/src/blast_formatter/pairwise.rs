@@ -5150,16 +5150,10 @@ impl HspScratch {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4306
-    /// The columns of the `AlnMap` of `ds` and the 1-based ranges of its rows (query, subject):
-    /// what NCBI's sorts and `-sorthits` columns read of a Seq-align (`GetAlignmentLength`,
-    /// `GetSeqRange`), without its sequences. A row's range is `seqalign::row_seq_range` of its
-    /// `AlnMap` ends, as `HspScores::of` reads the ends of its `Hit`: the Std-seg's least and
-    /// greatest nucleotide for a translated row (width 3) of a strand other than minus that runs
-    /// from its high end, which `hsp_core` shows from its first segment's start.
-    fn columns(
-        &mut self,
-        ds: &PairDenseg,
-    ) -> std::result::Result<(usize, (usize, usize), (usize, usize)), &'static str> {
+    /// The columns of the `AlnMap` of `ds`: what NCBI's sorts and `-sorthits` columns read of a
+    /// Seq-align's length (`GetAlignmentLength`, which converts a Std-seg), without its
+    /// sequences. The ranges of its rows they read of the Seq-align as stored (`row_ranges`).
+    fn columns(&mut self, ds: &PairDenseg) -> std::result::Result<usize, &'static str> {
         self.denseg.set_pair(
             ds.stored_starts(),
             ds.lens().iter().copied(),
@@ -5167,26 +5161,30 @@ impl HspScratch {
             ds.widths,
             ds.first_minus,
         );
-        let aln = AlnMap::new_in(&self.denseg, &mut self.map)?;
-        let range = |row: usize| {
-            let residues = ds.lens().iter().enumerate().map(move |(seg, &n)| {
-                if ds.has_letters(2 * seg + row) {
-                    n as usize
-                } else {
-                    0
-                }
-            });
-            crate::report::serial::seqalign::row_seq_range(
-                (
-                    aln.seq_start(row) as usize + 1,
-                    aln.seq_stop(row) as usize + 1,
-                ),
-                ds.widths[row] == 3 && ds.strands[row] != Strand::Minus,
-                residues,
-            )
-        };
-        Ok((alignment_length(&aln), range(0), range(1)))
+        Ok(alignment_length(&AlnMap::new_in(
+            &self.denseg,
+            &mut self.map,
+        )?))
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1460
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2992
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
+/// The 1-based ranges (from, to) of the rows (query, subject) of `align` that NCBI's HSP sorts
+/// and its query coverage read (`GetSeqStart`, `GetSeqStop`, `GetSeqRange` of the Seq-align as
+/// stored, `ReadAlign::row_range`; of a Std-seg, the least and greatest position of its
+/// intervals, whatever the order of its segments and whether they are whole codons, not the
+/// ends of the Dense-seg that it converts to), `(0, 0)` for a row whose range does not read
+/// (which `SortValues::unread_rows` marks, or which nothing reads); `ds` is the Seq-align's
+/// Dense-seg where the caller has read it (`ReadAlign::row_range_of`). The one reader of these
+/// ranges for the report's Seq-aligns (`sort_values`, `no_bioseq_hit`).
+fn row_ranges(align: &ReadAlign<'_>, ds: Option<&PairDenseg>) -> [(usize, usize); 2] {
+    [0, 1].map(|row| {
+        align
+            .row_range_of(row, ds)
+            .map_or((0, 0), |(from, to)| (from as usize + 1, to as usize + 1))
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4306
@@ -5639,11 +5637,10 @@ fn hsp_core<'s>(
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:813-848
 /// The values of a Seq-align that the sorts of `-sorthits` and `-sorthsps` read
-/// (`hit_sort::HspScores::of_values`): those of its row (`pairwise_hit`: the bit score, the
-/// E-value, the Seq-align's identities, the columns and the 1-based ranges of the rows of its
-/// `AlnMap`, `HspScratch::columns`, which `HspScores::of` reads of the row's `Hit`), or, for a
-/// Std-seg that does not convert (`unconverted`), the ends of its rows' `GetSeqRange`, which its
-/// placeholder carries (`unconverted_hit`).
+/// (`hit_sort::HspScores::of_values`): the bit score, the E-value and the identities of the
+/// Seq-align, the columns of its `AlnMap` (`HspScratch::columns`), and the 1-based ranges of its
+/// rows as stored (`row_ranges`); for a Std-seg that does not convert (`unconverted`), which its
+/// placeholder carries (`unconverted_hit`), the length that NCBI reads in place of the columns.
 #[derive(Clone, Copy, Debug, Default)]
 struct SortValues {
     bits: f64,
@@ -5764,14 +5761,9 @@ fn sort_values(
             .map_or([false; 2], |(_, stops)| {
                 stops.each_ref().map(Option::is_some)
             });
-        let (length, query, subject, unconverted, untranslated) =
+        // The ends of a row that does not read are never read (`unread_rows`).
+        let (length, [query, subject], unconverted, untranslated) =
             if failed.next_if_eq(&i).is_some() | not_written.next_if_eq(&i).is_some() {
-                // The ends of a row that does not read are never read (`unread_rows`).
-                let range = |row: usize| {
-                    align
-                        .row_range(row)
-                        .map_or((0, 0), |(from, to)| (from as usize + 1, to as usize + 1))
-                };
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
                 // TBLASTX: where only the translation of the Dense-seg throws, `GetAlignmentLength`
                 // without `kTranslation` reads the Dense-seg's columns (NCBI BLAST+ 2.17.0, a
@@ -5782,17 +5774,16 @@ fn sort_values(
                 let plain = tblastx.then(|| align.std_alignment_length().ok()).flatten();
                 (
                     plain.unwrap_or(0),
-                    range(0),
-                    range(1),
+                    row_ranges(align, None),
                     true,
                     plain.is_some(),
                 )
             } else {
                 let ds = align.dense_seg(tblastx).map_err(read_stop)?;
-                let (length, query, subject) = scratch
+                let length = scratch
                     .columns(&ds)
                     .map_err(|what| read_stop(ReadStop::Unsupported(what)))?;
-                (length, query, subject, false, false)
+                (length, row_ranges(align, Some(&ds)), false, false)
             };
         values.push(SortValues {
             bits: scores.bit_score,
@@ -6290,10 +6281,10 @@ fn unconverted_hit(
 /// (`report::pairwise::DatabaseHeading::loaded`) and its query-anchored display leaves them out
 /// (`report::pairwise::finds_no_bioseq`), so the report reads its Seq-align scores alone (the
 /// description line), not its rows. Its length and the ends of its rows are the Seq-align's
-/// columns and its rows' ranges (`HspScratch::columns`), which NCBI's `-sorthits` columns and its
-/// HSP sorts read (`GetAlignmentLength`, `GetSeqRange` need no Bioseq); a Seq-align that does not
-/// convert keeps 0 there: without a sort NCBI never converts it, and under one
-/// `sorted_conversions` stops at it.
+/// columns (`HspScratch::columns`) and its rows' ranges as stored (`row_ranges`), which NCBI's
+/// `-sorthits` columns, its HSP sorts and its query coverage read (`GetAlignmentLength`,
+/// `GetSeqRange` need no Bioseq); a Seq-align that does not convert keeps 0 there: without a
+/// sort NCBI never converts it, and under one `sorted_conversions` stops at it.
 fn no_bioseq_hit(
     align: &ReadAlign<'_>,
     q_idx: u32,
@@ -6304,10 +6295,13 @@ fn no_bioseq_hit(
     // `validate_object_hits` refused the scores that a part of the report other than the
     // alignment display reads (which reads none of this subject's).
     let (scores, raw_score, sum_n, _) = hsp_scores(align, context.table, None)?;
-    let (length, (q_start, q_end), (s_start, s_end)) = align
+    let (length, [(q_start, q_end), (s_start, s_end)]) = align
         .dense_seg(context.translated == Some(Translated::Tblastx))
         .ok()
-        .and_then(|ds| scratch.columns(&ds).ok())
+        .and_then(|ds| {
+            let length = scratch.columns(&ds).ok()?;
+            Some((length, row_ranges(align, Some(&ds))))
+        })
         .unwrap_or_default();
     let mut hit = PairwiseHit::from(Hit {
         identity: 0.0,

@@ -1543,13 +1543,25 @@ impl<'a> ReadAlign<'a> {
     /// Seq-align's (`std_range`), that of discontinuous segments (`disc_range`), else that of its
     /// Dense-seg (`seq_range`).
     pub(crate) fn row_range(&self, row: usize) -> Result<(u64, u64), ReadStop> {
+        self.row_range_of(row, None)
+    }
+
+    /// `row_range` of `row`, where `ds` is this Seq-align's Dense-seg (`dense_seg`) when a reader
+    /// has it already, so that a Dense-seg or Dense-diag Seq-align is not read twice; the range of
+    /// a Std-seg or of discontinuous segments reads the Seq-align as stored, not `ds`.
+    pub(crate) fn row_range_of(
+        &self,
+        row: usize,
+        ds: Option<&PairDenseg>,
+    ) -> Result<(u64, u64), ReadStop> {
         match self.segs_variant {
-            SegsVariant::Std => return self.std_range(row),
-            SegsVariant::Disc => return self.disc_range(row),
-            _ => {}
+            SegsVariant::Std => self.std_range(row),
+            SegsVariant::Disc => self.disc_range(row),
+            _ => Ok(match ds {
+                Some(ds) => self.seq_range(ds, row),
+                None => self.seq_range(&self.dense_seg(false)?, row),
+            }),
         }
-        let ds = self.dense_seg(false)?;
-        Ok(self.seq_range(&ds, row))
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:233-240

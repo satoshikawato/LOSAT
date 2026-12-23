@@ -2,6 +2,7 @@
 // same response headers as the deployed site (one source of truth).
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { headersOf, matchesPattern, type HeaderRule } from '../src/domain/release.ts';
 
 export const HEADERS_FILE = fileURLToPath(new URL('../public/_headers', import.meta.url));
 
@@ -24,9 +25,38 @@ export function parseHeadersFile(text: string): Map<string, Record<string, strin
     if (current === undefined || separator < 0) {
       throw new Error(`malformed _headers line: ${line}`);
     }
-    current[line.slice(0, separator).trim()] = line.slice(separator + 1).trim();
+    const name = line.slice(0, separator).trim();
+    if (Object.keys(current).some((other) => sameHeader(other, name))) throw new Error(`duplicate _headers header in one rule: ${name}`);
+    current[name] = line.slice(separator + 1).trim();
   }
   return rules;
+}
+
+function sameHeader(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/** Whether some path matches both patterns: one of them then matches how the other starts. */
+function overlap(a: string, b: string): boolean {
+  return matchesPattern(a, b.replace(/\*$/, '')) || matchesPattern(b, a.replace(/\*$/, ''));
+}
+
+/**
+ * What of `rules` Cloudflare reads in another way than `headersOf` (nothing: []): a host, a ":placeholder" or a "*"
+ * before the end of a pattern, and a header that two rules give one path, whose values Cloudflare joins. A page that a
+ * browser keeps reads the rules of every later release with the `headersOf` that it has, so `headersOf` cannot learn them.
+ */
+export function headerRuleErrors(rules: readonly HeaderRule[]): string[] {
+  const errors = rules
+    .filter(([pattern]) => !/^\/[^:*]*\*?$/.test(pattern))
+    .map(([pattern]) => `_headers has the rule ${pattern}, but a kept page reads only a path, or the start of one before a final "*"`);
+  rules.forEach(([pattern, headers], i) => {
+    for (const [other, others] of rules.slice(i + 1).filter(([each]) => overlap(pattern, each))) {
+      const twice = Object.keys(headers).filter((name) => Object.keys(others).some((each) => sameHeader(name, each)));
+      errors.push(...twice.map((name) => `_headers gives ${name} in the rules ${pattern} and ${other}, which match the same paths`));
+    }
+  });
+  return errors;
 }
 
 /** Headers that apply to every path (`/*`). */
@@ -36,18 +66,10 @@ export function siteHeaders(): Record<string, string> {
   return headers;
 }
 
-/**
- * The headers of one site path: those of every rule that matches it, in file order. A rule
- * matches its exact path, or every path that starts with it before a final `*`.
- */
+/** The headers of one site path (`headersOf`), by `rules` or else by public/_headers. */
 export function pathHeaders(
   path: string,
   rules: Map<string, Record<string, string>> = parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8')),
 ): Record<string, string> {
-  const headers: Record<string, string> = {};
-  for (const [pattern, values] of rules) {
-    const matches = pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern;
-    if (matches) Object.assign(headers, values);
-  }
-  return headers;
+  return headersOf(rules, path);
 }

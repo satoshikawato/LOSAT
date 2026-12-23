@@ -3,8 +3,9 @@
 //! command line arms match NCBI BLAST+ 2.17.0: probes `log_warn`, `conf_ok`, `conf_bad`,
 //! `conf_missing` of line RG `E/SURVEY_E1.md`).
 
+use super::psiblast_xml2_tests::{database_run, losat_dir, read};
 use super::*;
-use crate::emit::{PLACE_NOWHERE, STREAM_MESSAGES};
+use crate::emit::{PLACE_NOWHERE, STREAM_ARCHIVE, STREAM_MESSAGES};
 use std::collections::BTreeMap;
 
 /// The inputs of each program (`LOSAT/tests/fasta/outfmt11`, as the command line's tests).
@@ -61,7 +62,7 @@ fn run_on(
         subject,
         words,
         Some(true),
-        |queries, end, subjects| run(words, queries, end, subjects),
+        |queries, end, subjects, ids| run_with_ids(words, queries, end, subjects, ids),
     );
     crate::store::release(query).unwrap();
     crate::store::release(subject).unwrap();
@@ -74,6 +75,7 @@ fn run_on(
                 .extend_from_slice(bytes);
         }
     });
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
     (result.unwrap(), streams)
 }
 
@@ -93,7 +95,7 @@ fn run_db_of(words: &[&str]) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
         0,
         words,
         Some(true),
-        |queries, end, subjects| run(words, queries, end, subjects),
+        |queries, end, subjects, ids| run_with_ids(words, queries, end, subjects, ids),
     );
     crate::store::release(query).unwrap();
     let mut streams = BTreeMap::new();
@@ -105,6 +107,7 @@ fn run_db_of(words: &[&str]) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
                 .extend_from_slice(bytes);
         }
     });
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
     (result.unwrap(), streams)
 }
 
@@ -122,6 +125,11 @@ fn argv<'a>(program: &'a str, words: &[&'a str]) -> Vec<&'a str> {
 /// The text of `stream` (empty when it was not emitted).
 fn stream_text(streams: &BTreeMap<u32, Vec<u8>>, stream: u32) -> String {
     String::from_utf8(streams.get(&stream).cloned().unwrap_or_default()).unwrap()
+}
+
+/// Bytes as text, so that a failed comparison prints readable text.
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 /// The files of the run (`STREAM_RUN_FILES`), by name, or `None` when the run gave none.
@@ -152,7 +160,16 @@ fn messages_place(streams: &BTreeMap<u32, Vec<u8>>) -> Option<u32> {
 /// Where `text` is in the run's `streams`: on stream 3, in the file of `-logfile` (stream 8), or
 /// nowhere (`PLACE_NOWHERE`); never in both.
 fn place_of(streams: &BTreeMap<u32, Vec<u8>>, text: &str) -> u32 {
-    let on_3 = stream_text(streams, STREAM_DIAGNOSTICS).contains(text);
+    let holds = |bytes: &[u8]| {
+        bytes
+            .windows(text.len())
+            .any(|piece| piece == text.as_bytes())
+    };
+    // Stream 3 as bytes: it may hold the bytes of a title that are not UTF-8 (NCBI's post of the
+    // archive's `Bad char`).
+    let on_3 = streams
+        .get(&STREAM_DIAGNOSTICS)
+        .is_some_and(|bytes| holds(bytes));
     let in_file =
         run_files(streams).is_some_and(|files| files.iter().any(|(_, bytes)| bytes.contains(text)));
     match (on_3, in_file) {
@@ -183,10 +200,10 @@ fn signals(streams: &BTreeMap<u32, Vec<u8>>) -> Vec<(u32, u32)> {
 
 /// Registers the registry file `name` (kind 2) with `bytes`, for one test: names are unique per
 /// test, since the registrations are the process's and the tests run at once.
-struct Registered(u32);
+pub(super) struct Registered(u32);
 
 impl Registered {
-    fn new(name: &str, bytes: &[u8]) -> Self {
+    pub(super) fn new(name: &str, bytes: &[u8]) -> Self {
         let file = crate::files::begin(crate::files::KIND_REGISTRY, name, bytes.len()).unwrap();
         crate::files::chunk(file, bytes).unwrap();
         let response = crate::files::end(file).unwrap();
@@ -1148,6 +1165,10 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             "taxdb.bti",
             true,
         ),
+        // The Web writes outfmt 13 and 14 as the files of `-out results`, which its shown
+        // command carries: that command reads the taxonomy name database and is refused, as on the
+        // command line (`blastp -outfmt 13 -out results -logfile taxdb.bti`), where one without a
+        // file `-out` ends at NCBI's XInclude error first (line WQA D35, WQA DECISIONS 187).
         (
             "db -outfmt 13 -logfile taxdb.bti",
             "blastp",
@@ -1215,32 +1236,20 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         };
         assert_eq!(run_err, want, "{label}: run");
     }
-    // Finding 1: formats that do not read `taxdb.bti` when absent (`-outfmt 6`, `0`, `5`,
-    // `6 ... staxids`, `6 ... ssciname`, `18`) pass `validate` and `run` with `-logfile taxdb.bti`
-    // and return the exact same hits as `-logfile run.log`.
-    let prot_ctrl = [
-        "blastp",
-        "-query",
-        "q.fa",
-        "-db",
-        prot_db,
-        "-outfmt",
-        "6",
-        "-num_threads",
-        "1",
-        "-logfile",
-        "run.log",
-    ];
-    let (ctrl_res, ctrl_streams) = run_db_of(&prot_ctrl);
-    ctrl_res.unwrap();
-    let prot_ctrl_hits = stream_text(&ctrl_streams, 6);
-    assert!(!prot_ctrl_hits.is_empty(), "prot db control returns hits");
+    // Line WQA D35 (WQA DECISIONS 62): a search of a database looks for `taxdb.bti` along its
+    // search path whatever its report (the native open trace), so `-logfile taxdb.bti` is refused
+    // with every format, as on the command line; a `-subject` search looks for it only where its
+    // report looks every taxid up (the plural names above, the organism report), so the other
+    // formats run with `-logfile taxdb.bti` and give the hits of `-logfile run.log`.
     for fmt in [
         "6",
         "0",
         "5",
         "6 qseqid sseqid staxids",
         "6 qseqid sseqid ssciname",
+        "6 qseqid pident",
+        "8",
+        "11",
         "18",
     ] {
         let words = [
@@ -1256,13 +1265,70 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             "-logfile",
             "taxdb.bti",
         ];
-        validate(&words).unwrap_or_else(|e| panic!("outfmt {fmt} validate: {e}"));
-        let (res, streams) = run_db_of(&words);
-        res.unwrap_or_else(|e| panic!("outfmt {fmt} run: {e}"));
+        let want = refusal("blastp", "taxdb.bti");
+        assert_eq!(
+            validate(&words).unwrap_err(),
+            want,
+            "db outfmt {fmt}: validate"
+        );
+        assert_eq!(
+            run_db_of(&words).0.unwrap_err(),
+            want,
+            "db outfmt {fmt}: run"
+        );
+    }
+    let subject_18 = [
+        "blastp",
+        "-query",
+        "q.fa",
+        "-subject",
+        "s.fa",
+        "-outfmt",
+        "18",
+        "-num_threads",
+        "1",
+        "-logfile",
+        "taxdb.bti",
+    ];
+    let want = refusal("blastp", "taxdb.bti");
+    assert_eq!(
+        validate(&subject_18).unwrap_err(),
+        want,
+        "subject 18: validate"
+    );
+    assert_eq!(run_of(&subject_18).0.unwrap_err(), want, "subject 18: run");
+    let subject_with = |fmt: &'static str, log: &'static str| {
+        vec![
+            "blastp",
+            "-query",
+            "q.fa",
+            "-subject",
+            "s.fa",
+            "-outfmt",
+            fmt,
+            "-num_threads",
+            "1",
+            "-logfile",
+            log,
+        ]
+    };
+    for fmt in [
+        "6",
+        "0",
+        "5",
+        "6 qseqid sseqid staxids",
+        "6 qseqid sseqid ssciname",
+    ] {
+        let (ctrl, ctrl_streams) = run_of(&subject_with(fmt, "run.log"));
+        ctrl.unwrap();
+        let words = subject_with(fmt, "taxdb.bti");
+        validate(&words).unwrap_or_else(|e| panic!("subject outfmt {fmt} validate: {e}"));
+        let (res, streams) = run_of(&words);
+        res.unwrap_or_else(|e| panic!("subject outfmt {fmt} run: {e}"));
         assert_eq!(
             stream_text(&streams, 6),
-            prot_ctrl_hits,
-            "outfmt {fmt} with -logfile taxdb.bti returns the same hits as CLI"
+            stream_text(&ctrl_streams, 6),
+            "subject outfmt {fmt} with -logfile taxdb.bti returns the hits of -logfile run.log"
         );
     }
     // Control: `-db` with `-logfile run.log` succeeds and returns hits.
@@ -1292,9 +1358,42 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         run_files(&streams),
         Some(vec![("run.log".to_string(), String::new())])
     );
-    // Controls that CLI does NOT read back when the companion file is absent:
-    // `-logfile taxdb.btd` without `taxdb.bti`, and `-logfile taxonomy4blast.sqlite3` without one
-    // on the search path.
+    // Controls that the command line does not read: `-logfile taxdb.btd` without a `taxdb.bti`
+    // on the search path (the data file is looked for only beside the index found), and
+    // `-logfile taxonomy4blast.sqlite3` of a search that does not widen a taxonomy filter
+    // (`-no_taxid_expansion`; line WQA D35: with the widening the run looks for the file along
+    // its search path even when there is none, and finds its own log there).
+    let sqlite_absent = [
+        "blastp",
+        "-query",
+        "q.fa",
+        "-db",
+        prot_db,
+        "-taxids",
+        "9606",
+        "-outfmt",
+        "6",
+        "-num_threads",
+        "1",
+        "-logfile",
+        "taxonomy4blast.sqlite3",
+    ];
+    let want = refusal("blastp", "taxonomy4blast.sqlite3");
+    assert_eq!(
+        validate(&sqlite_absent).unwrap_err(),
+        want,
+        "sqlite absent: validate"
+    );
+    assert_eq!(
+        run_db_of(&sqlite_absent).0.unwrap_err(),
+        want,
+        "sqlite absent: run"
+    );
+    // A version 5 database with taxids: a version 4 one refuses `-taxids` itself.
+    let taxid_db = format!(
+        "{}/../../LOSAT/tests/db_search/taxfilter/tfp",
+        env!("CARGO_MANIFEST_DIR")
+    );
     for (label, words) in [
         (
             "taxdb.btd without taxdb.bti",
@@ -1313,15 +1412,16 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             ],
         ),
         (
-            "taxonomy4blast.sqlite3 when absent",
+            "taxonomy4blast.sqlite3 with -no_taxid_expansion",
             vec![
                 "blastp",
                 "-query",
                 "q.fa",
                 "-db",
-                prot_db,
+                taxid_db.as_str(),
                 "-taxids",
                 "9606",
+                "-no_taxid_expansion",
                 "-outfmt",
                 "6",
                 "-num_threads",
@@ -1443,12 +1543,10 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         refusal("blastp", "taxonomy4blast.sqlite3"),
         "taxonomy4blast.sqlite3 shadowing BLASTDB: validate"
     );
-    // When `taxdb.bti` exists in BLASTDB, `-outfmt 18`, singular `-outfmt "6 ... ssciname"`, and
-    // default `-outfmt 6` (whose `saccver` column uses `GenerateDefline` on databases without
-    // `-parse_seqids`) refuse `-logfile taxdb.bti` (which would shadow BLASTDB's file), while a
-    // tabular format without subject id or taxonomy-name columns (`-outfmt "6 qseqid pident"`)
-    // passes.
-    for fmt in ["18", "6 qseqid sseqid ssciname", "6"] {
+    // When `taxdb.bti` exists in BLASTDB, every format of a search of a database refuses
+    // `-logfile taxdb.bti`, which the run would find first, in place of BLASTDB's file (line WQA
+    // D35).
+    for fmt in ["18", "6 qseqid sseqid ssciname", "6", "6 qseqid pident"] {
         let shadow_bti = [
             "blastp",
             "-conffile",
@@ -1475,7 +1573,9 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
             "shadow taxdb.bti under BLASTDB for outfmt {fmt}: run"
         );
     }
-    let no_tax_under_blastdb = [
+    // A `-logfile` named like BLASTDB's own data file is that file: refused; one named like a
+    // data file beside no index found is not read (above).
+    let blastdb_btd = [
         "blastp",
         "-conffile",
         "d19b_tax_conf.ini",
@@ -1488,12 +1588,13 @@ fn the_search_receiver_reads_logfile_against_registered_files() {
         "-num_threads",
         "1",
         "-logfile",
-        "taxdb.bti",
+        btd_str,
     ];
-    validate(&no_tax_under_blastdb).unwrap();
-    run_db_of(&no_tax_under_blastdb)
-        .0
-        .expect("outfmt without subject id or tax names passes with taxdb in BLASTDB");
+    assert_eq!(
+        validate(&blastdb_btd).unwrap_err(),
+        refusal("blastp", btd_str),
+        "BLASTDB's taxdb.btd with outfmt 6 qseqid pident: validate"
+    );
 
     // Finding 2 (GXR R1 cases B and C):
     // - Case B: alias in BLASTDB (`B/dbs/a.pal` with `DBLIST v1`, volume `B/dbs/v1.pin`),
@@ -2093,6 +2194,23 @@ fn a_dry_run_ends_after_the_start_and_the_arguments() {
     }
 }
 
+// A run that searches nothing writes no archive (stream 13, line WUX's WUX-3 W1): its help, its
+// version and its dry run print or end before any search, while a search of the same argv writes
+// one.
+#[test]
+fn a_run_that_searches_nothing_writes_no_archive() {
+    for (program, _, _) in SEARCHES {
+        let (result, streams) = run_of(&argv(program, &[]));
+        result.unwrap();
+        assert!(streams.contains_key(&STREAM_ARCHIVE), "{program}: a search");
+        for word in ["-h", "-help", "-version", "-dryrun"] {
+            let (result, streams) = run_of(&argv(program, &[word]));
+            result.unwrap();
+            assert!(!streams.contains_key(&STREAM_ARCHIVE), "{program} {word}");
+        }
+    }
+}
+
 // The *start* JSON (docs/web/abi_v2.md §9): what NCBI's application reads before the arguments.
 #[test]
 fn the_start_json_tells_the_files_and_the_dry_run() {
@@ -2294,6 +2412,16 @@ fn the_start_json_of_a_tool_tells_what_it_prints() {
             "{tool}"
         );
     }
+    for (word, prints) in [("-help", r#""help""#), ("-version", r#""version""#)] {
+        assert_eq!(
+            start_json(&["blastdbcmd", "-db", "x", word]).unwrap(),
+            tool_start("null", false, prints)
+        );
+    }
+    assert_eq!(
+        start_json(&["blastdbcmd", "-db", "x", "-entry", "all"]).unwrap(),
+        tool_start("null", false, "null")
+    );
     assert_eq!(
         start_json(&["makeblastdb", "-dbtype", "nucl", "-help-full"]).unwrap(),
         tool_start("null", false, r#""help""#)
@@ -2328,6 +2456,52 @@ fn tblastx_writes_its_run_and_its_error_to_the_logfile() {
     );
 }
 
+// NCBI BLAST+ 2.17.0 and LOSAT's command line (review 4 of line WPUB's strategy errors, S-a; review
+// 5, nit d): an error that ends TBLASTX's run before its search is in the file of `-logfile` too,
+// with nothing on the standard error: `-outfmt 99` (exit status 255), and with exit status 1 a file
+// of `-export_search_strategy` that cannot be made, an argv without `-subject` and `-db`
+// (`missing_subject_error`, which `read_outfmt` gives) and a format that the formatting handler
+// refuses without an import (`-outfmt 19`; after an import, an error of `-query_loc` comes first:
+// `tblastxs_logfile_holds_an_error_of_the_query_range_after_an_import`). The last two are NCBI's
+// files, in LOSAT's words. In LOSAT Web the file was empty.
+#[test]
+fn tblastx_writes_an_error_before_its_search_to_the_logfile() {
+    let missing = "Command line argument error: Argument \"export_search_strategy\". File is not accessible:  `/nosuch/dir/x'\n";
+    let no_subjects = losat::web_adapter::losat_text(
+        "BLAST query/options error: Either a BLAST database or subject sequence(s) must be specified\nPlease refer to the BLAST+ user manual.\n",
+    )
+    .into_owned();
+    let airr = losat::web_adapter::losat_text(
+        "BLAST query/options error: AIRR rearrangement format is only applicable to igblastn\nPlease refer to the BLAST+ user manual.\n",
+    )
+    .into_owned();
+    for (words, error) in [
+        (
+            argv("tblastx", &["-outfmt", "99"]),
+            "Error: Formatting choice is out of range\n",
+        ),
+        (
+            argv("tblastx", &["-export_search_strategy", "/nosuch/dir/x"]),
+            missing,
+        ),
+        (
+            vec!["tblastx", "-query", "arch_tbx_q.fna"],
+            no_subjects.as_str(),
+        ),
+        (argv("tblastx", &["-outfmt", "19"]), airr.as_str()),
+    ] {
+        let failed = [&words[..], &["-logfile", "run.log"][..]].concat();
+        let (result, streams) = run_of(&failed);
+        assert_eq!(result.unwrap_err(), error, "{words:?}");
+        assert_eq!(stream_text(&streams, STREAM_DIAGNOSTICS), "", "{words:?}");
+        assert_eq!(
+            run_files(&streams),
+            Some(vec![("run.log".to_string(), error.to_string())]),
+            "{words:?}"
+        );
+    }
+}
+
 // Line WQA's sweep, D7 (2026-11-20): each output that a run could not write is signalled with the
 // place where its error is (stream 9), which is where the sink wrote it (`CallerSink::error`), for
 // each `-logfile`. The tabular formats' hit list size of 0 fails them alone with NCBI's message.
@@ -2357,6 +2531,26 @@ fn the_error_of_an_output_that_fails_alone_is_where_its_signal_says() {
         result.unwrap();
         let stderr = stream_text(&plain, STREAM_DIAGNOSTICS);
         assert!(stderr.contains(saved), "{program}: {stderr}");
+        // NCBI's archive posts its `Bad char` of the title: the first part of the standard error
+        // of the CLI's `-outfmt 11` of the argv without `-logfile`, before the tabular formats'
+        // refusal (LOSAT's own, below).
+        let (result, own_11) = run_on(
+            &[program, "-query", "q", "-subject", "s", "-outfmt", "11"],
+            &query,
+            &bad,
+        );
+        result.unwrap();
+        let own_11 = own_11.get(&STREAM_DIAGNOSTICS).cloned().unwrap_or_default();
+        let cut = own_11
+            .windows(refusal.len())
+            .position(|piece| piece == refusal.as_bytes())
+            .unwrap();
+        let post = &own_11[..cut - "Error: ".len()];
+        assert!(
+            post.starts_with(b"Error: (803.7) ["),
+            "{program}: {}",
+            text(post)
+        );
         for logfile in [
             None,
             Some("-"),
@@ -2385,8 +2579,13 @@ fn the_error_of_an_output_that_fails_alone_is_where_its_signal_says() {
             // The error is where what the tabular formats add goes: stream 3, as without -logfile,
             // also where the run's messages go to the file, which holds the CLI's file of the argv
             // (empty), and nowhere where they go nowhere (line WQA's sweep, D3 review r2 and r3).
+            // The archive of their search (stream 13) fails with them (line WUX's WUX-3 W1).
             let place = place_of(&streams, saved);
-            assert_eq!(signals(&streams), [(6, place), (7, place)], "{label}");
+            assert_eq!(
+                signals(&streams),
+                [(6, place), (7, place), (STREAM_ARCHIVE, place)],
+                "{label}"
+            );
             let nowhere = messages == PLACE_NOWHERE;
             assert_eq!(
                 place,
@@ -2424,7 +2623,47 @@ fn the_error_of_an_output_that_fails_alone_is_where_its_signal_says() {
                 [(6, STREAM_DIAGNOSTICS), (7, STREAM_DIAGNOSTICS)],
                 "{label}"
             );
-            let on_3 = stream_text(&streams, STREAM_DIAGNOSTICS);
+            // The archive (stream 13) of the title: NCBI's archive writes it and posts its
+            // `Bad char` (`post`), which is what the archive adds to the standard error of the
+            // run: after the rest of stream 3, as what 6 and 7 add, also where the run's messages
+            // go to the file of `-logfile`, and nowhere where they go nowhere (line WUX's WUX-3
+            // W1a, D-42-1 and D-42-2, 2026-12-15).
+            // The CLI's `-outfmt 11` of the argv writes the post where its messages go: first on
+            // its standard error, in TBLASTX's file of `-logfile run.log` (LOSAT Web's file stays
+            // the CLI's file of the argv, empty, below), nowhere for `""` and `/dev/null`.
+            let (result, own_11) = run_on(&[&words[..], &["-outfmt", "11"]].concat(), &query, &bad);
+            result.unwrap();
+            let posted = |bytes: &[u8]| bytes.windows(post.len()).any(|piece| piece == post);
+            let own_3 = own_11.get(&STREAM_DIAGNOSTICS).cloned().unwrap_or_default();
+            match messages {
+                STREAM_RUN_FILES => {
+                    let files = crate::zip::read(&own_11[&STREAM_RUN_FILES]);
+                    assert!(
+                        files
+                            .iter()
+                            .any(|(name, bytes)| name == b"run.log" && posted(bytes)),
+                        "{label}"
+                    );
+                    assert!(!posted(&own_3), "{label}");
+                }
+                PLACE_NOWHERE => assert!(!posted(&own_3), "{label}"),
+                _ => assert!(own_3.starts_with(post), "{label}: {}", text(&own_3)),
+            }
+            assert!(streams
+                .get(&STREAM_ARCHIVE)
+                .is_some_and(|archive| !archive.is_empty()));
+            let mut on_3 = streams
+                .get(&STREAM_DIAGNOSTICS)
+                .cloned()
+                .unwrap_or_default();
+            match messages {
+                PLACE_NOWHERE => assert!(!on_3.ends_with(post), "{label}"),
+                _ => {
+                    assert!(on_3.ends_with(post), "{label}: {}", text(&on_3));
+                    on_3.truncate(on_3.len() - post.len());
+                }
+            }
+            let on_3 = String::from_utf8(on_3).unwrap();
             assert_eq!(on_3.matches(refusal).count(), 1, "{label}");
             // Where the run's messages go elsewhere, stream 3 holds the refusal alone.
             if messages_place(&streams) != Some(STREAM_DIAGNOSTICS) {
@@ -2652,5 +2891,582 @@ fn range_recorder_faults_when_hit_list_count_mismatches_parts() {
     assert_eq!(
         extra.fault.as_deref(),
         Some("3 hit lists for 1 parts of the search")
+    );
+}
+
+/// The streams of `words` on `query` and `subject`, and those of the same argv with its own
+/// `-outfmt 11` (the CLI's `losat <argv> -outfmt 11`, whose archive is stream 4).
+type Pair = (BTreeMap<u32, Vec<u8>>, BTreeMap<u32, Vec<u8>>);
+fn with_own_11(words: &[&str], query: &[u8], subject: &[u8]) -> (Pair, Result<(), String>) {
+    let (result, streams) = run_on(words, query, subject);
+    result.unwrap();
+    let own_11 = [words, &["-outfmt", "11"][..]].concat();
+    let (result, cli) = run_on(&own_11, query, subject);
+    assert!(
+        !cli.contains_key(&STREAM_ARCHIVE),
+        "{own_11:?}: its archive is stream 4"
+    );
+    ((streams, cli), result)
+}
+
+/// Asserts that the archive of `words` (stream 13) is the CLI's `-outfmt 11` of the argv, byte
+/// for byte, and returns both runs' streams.
+fn archive_is_the_cli_s(words: &[&str], query: &[u8], subject: &[u8]) -> Pair {
+    let ((streams, cli), result) = with_own_11(words, query, subject);
+    result.unwrap();
+    let archive = streams.get(&STREAM_ARCHIVE).cloned().unwrap_or_default();
+    assert!(archive.starts_with(b"Blast4-archive ::= {"), "{words:?}");
+    assert!(
+        cli.get(&4) == Some(&archive),
+        "{words:?}\n{}",
+        text(&archive)
+    );
+    (streams, cli)
+}
+
+// Line WUX's WUX-3 W1a (DESIGN §7 Adapter): every run that searches writes one archive (stream 13),
+// the CLI's `losat <argv> -outfmt 11`: the same argv's stream 4 with its own `-outfmt 11`, byte for
+// byte, for each program, with `-num_alignments 3` (blastp: the archive in the search of 6 and 7,
+// no search of its own), with the options of format 0 whose warnings the archive saves among its
+// messages (`-line_length`, `-sorthits`, `-sorthsps`), and for psiblast's rounds.
+#[test]
+fn the_archive_of_a_run_is_the_cli_s_outfmt_11_of_its_argv() {
+    for (program, query, subject) in SEARCHES {
+        archive_is_the_cli_s(&argv(program, &[]), &input(query), &input(subject));
+    }
+    let (query, subject) = (input("arch_bp_q.faa"), input("arch_bp_s.faa"));
+    let searches = |words: &[&str]| {
+        let (program, command, requested) = parse_run(words).unwrap();
+        search_groups(&outputs(program, &requested), &command).len()
+    };
+    let three = argv("blastp", &["-num_alignments", "3"]);
+    assert_eq!(
+        searches(&three),
+        2,
+        "{three:?}: 0, then 6, 7 and the archive"
+    );
+    archive_is_the_cli_s(&three, &query, &subject);
+    for option in [
+        ["-line_length", "80"],
+        ["-sorthits", "1"],
+        ["-sorthsps", "1"],
+    ] {
+        let words = argv("blastp", &option);
+        let (_, cli) = archive_is_the_cli_s(&words, &query, &subject);
+        // The archive's messages hold the run's warnings of the option (NCBI's saved posts).
+        let archive = text(&cli[&4]);
+        assert!(archive.contains("messages {"), "{words:?}: {archive}");
+    }
+    let one_round = [
+        "psiblast",
+        "-query",
+        "q",
+        "-subject",
+        "s",
+        "-num_iterations",
+        "1",
+    ];
+    archive_is_the_cli_s(&one_round, &query, &subject);
+}
+
+/// The subjects of a psiblast run of the library (`library_pssm`): records, or the BLAST database
+/// of `-db`.
+enum Target<'a> {
+    Subject(&'a [u8]),
+    Database(&'a str),
+}
+
+/// The file of `-out_pssm` that the library's run of psiblast's `options` (outfmt 0, `-out_pssm`
+/// added) writes for `query` against `target`: the CLI's PSSM file of the argv, of a run without
+/// the archive (the adapter's runs before line WUX's WUX-3 W1a).
+fn library_pssm(options: &[&str], query: &[u8], target: Target) -> String {
+    use losat::api::{read_fasta, validate, Inputs, Program, Role};
+    let folder = std::env::temp_dir().join(format!("wux3-library-pssm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("r.pssm");
+    let argv = [options, &["-out_pssm", file.to_str().unwrap()][..]].concat();
+    let search = validate(Program::Psiblast, &argv).unwrap();
+    let queries = read_fasta(Program::Psiblast, Role::Query, query).unwrap();
+    let subjects = match target {
+        Target::Subject(bytes) => read_fasta(Program::Psiblast, Role::Subject, bytes).unwrap(),
+        Target::Database(_) => Vec::new(),
+    };
+    let inputs = match target {
+        Target::Subject(_) => Inputs::new(&queries, &subjects),
+        Target::Database(name) => Inputs::database(&queries, name),
+    };
+    let mut report = Vec::new();
+    losat::api::run(
+        &search,
+        inputs,
+        &mut [("0", &mut report)],
+        &mut std::io::sink(),
+    )
+    .unwrap();
+    let bytes = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(bytes.starts_with("PssmWithParameters ::= {"), "{bytes}");
+    bytes
+}
+
+// psiblast's rounds (line WUX's WUX-3 W1a, D-42-1): the run's own search writes the PSSM file of
+// `-out_pssm`, the one the CLI's run of the argv writes, whatever the archive does (the archive's
+// search writes no file of the run), as the adapter's runs without the archive did
+// (`library_pssm`). On `-db` (the database and query of rows `db.ps15b4.f.tk.it3.*`), NCBI's
+// archive of the rounds is written, the CLI's `-outfmt 11` of the argv (stream 13 == its stream 4),
+// and that run's PSSM file is the same. With `-subject`, NCBI's archive of round 2, a PSSM search,
+// ends with its error (`ARCHIVE_ROUND_2_ERR` of `run::tests`), so the archive is discarded and its
+// error is the CLI's `-outfmt 11` error of the argv; the CLI's run of `-outfmt 11` ends there with
+// the PSSM of the first round (NCBI's own end), so it is no reference of the run's PSSM file.
+#[test]
+fn psiblast_rounds_write_the_cli_s_pssm_and_the_archive_s_error() {
+    let rounds = ["-num_iterations", "3"];
+    let pssm = |streams: &BTreeMap<u32, Vec<u8>>| run_files(streams).unwrap_or_default();
+    let query = "tests/fasta/psiblast/tk.faa";
+    let database = "tests/db_search/paja";
+    let words = [
+        &["psiblast", "-db", database, "-query", "q"][..],
+        &rounds,
+        &["-out_pssm", "r.pssm"],
+    ]
+    .concat();
+    let (result, streams) = database_run(&words, query);
+    result.unwrap();
+    let own_11 = [&words[..], &["-outfmt", "11"]].concat();
+    let (result, cli) = database_run(&own_11, query);
+    result.unwrap();
+    assert_eq!(signals(&streams), []);
+    let archive = streams.get(&STREAM_ARCHIVE).cloned().unwrap_or_default();
+    assert!(archive.starts_with(b"Blast4-archive ::= {"));
+    assert!(cli.get(&4) == Some(&archive), "{}", text(&archive));
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let file = library_pssm(&rounds, &read(query), Target::Database(&absolute));
+    assert_eq!(pssm(&streams), [("r.pssm".to_string(), file)], "-db");
+    assert_eq!(pssm(&streams), pssm(&cli), "the PSSM file of -outfmt 11");
+
+    let (query, subject) = (input("arch_bp_q.faa"), input("arch_bp_s.faa"));
+    let words = [
+        &["psiblast", "-query", "q", "-subject", "s"][..],
+        &rounds,
+        &["-out_pssm", "r.pssm"],
+    ]
+    .concat();
+    let ((streams, _), result) = with_own_11(&words, &query, &subject);
+    let error = result.unwrap_err();
+    assert_eq!(signals(&streams), [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)]);
+    let on_3 = text(&streams[&STREAM_DIAGNOSTICS]);
+    assert!(on_3.ends_with(&error), "{on_3}\n{error}");
+    let file = library_pssm(&rounds, &query, Target::Subject(&subject));
+    assert_eq!(pssm(&streams), [("r.pssm".to_string(), file)], "-subject");
+}
+
+/// `words` with its `-outfmt` value `number` (added where it has none).
+fn with_outfmt<'w>(words: &[&'w str], number: &'w str) -> Vec<&'w str> {
+    match words.iter().position(|word| *word == "-outfmt") {
+        Some(at) => {
+            let mut words = words.to_vec();
+            words[at + 1] = number;
+            words
+        }
+        None => [words, &["-outfmt", number][..]].concat(),
+    }
+}
+
+/// Asserts that the `-db` run `words` (`database_run` of the query file `query`), whose archive
+/// shares a psiblast search of rounds with the formats before it, writes the CLI's archive of the
+/// argv (stream 13 == stream 4 of its own `-outfmt 11`), discards nothing, and writes 0, 6, 7 and
+/// the standard error (stream 3) as that run does, whose archive, first in its search, shares none
+/// of theirs.
+fn joined_archive_is_the_cli_s(words: &[&str], query: &str) {
+    let (result, streams) = database_run(words, query);
+    result.unwrap();
+    let (result, cli) = database_run(&with_outfmt(words, "11"), query);
+    result.unwrap();
+    assert_eq!(signals(&streams), [], "{words:?}");
+    let archive = streams.get(&STREAM_ARCHIVE).cloned().unwrap_or_default();
+    assert!(archive.starts_with(b"Blast4-archive ::= {"), "{words:?}");
+    assert!(
+        cli.get(&4) == Some(&archive),
+        "{words:?}\n{}",
+        text(&archive)
+    );
+    for stream in [0, 6, 7] {
+        assert!(streams.contains_key(&stream), "{words:?}: stream {stream}");
+        assert!(
+            streams.get(&stream) == cli.get(&stream),
+            "{words:?}: stream {stream}\n{}",
+            text(&streams[&stream])
+        );
+    }
+    // The archive's run alone adds to stream 3 only what the CLI's run of its `-outfmt 11` posts
+    // (D-M2097-3).
+    assert_eq!(
+        streams.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
+        cli.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
+        "{words:?}: stream 3"
+    );
+}
+
+// Line WUX's merge of #2097 (line PSIR, D-M2097-2): the Web's archive (stream 13) that shares a
+// psiblast search of rounds with 0, 6 and 7, or with the argv's organism report, ends as the
+// library's joined archive does (`archive_end`): whole where its reads are those of its own run
+// (the database and query of `psiblast_archive_join.rs`'s joined case N1a); where the round driver
+// stops it (`ArchiveDiverged`: the PSSM of round 2 reads OID 6 through the first format's prefetch,
+// `WEAK` there), and where the rule refuses it the search (`ArchiveShare::Alone`: the organism
+// report with `-out_pssm`, stopped before round 1), its run alone writes the rest; each is the
+// CLI's `-outfmt 11` of the argv, and 0, 6 and 7 are as without the archive in their search.
+#[test]
+fn psiblast_joined_archive_is_the_cli_s_where_it_stays_whole_or_runs_alone() {
+    let whole = [
+        "psiblast",
+        "-db",
+        "tests/db_search/paja",
+        "-query",
+        "q",
+        "-num_iterations",
+        "2",
+        "-inclusion_ethresh",
+        "5",
+        "-max_target_seqs",
+        "2",
+    ];
+    joined_archive_is_the_cli_s(&whole, "tests/fasta/psiblast/ps5_pk.faa");
+    let weak = [
+        "psiblast",
+        "-db",
+        "tests/db_search/ids/pweak_r_v5",
+        "-query",
+        "q",
+        "-num_iterations",
+        "2",
+        "-max_target_seqs",
+        "1",
+    ];
+    let query = "tests/db_search/ids/pweak_r_q3.faa";
+    joined_archive_is_the_cli_s(&weak, query);
+    let alone = [&weak[..], &["-out_pssm", "r.pssm", "-outfmt", "18"]].concat();
+    joined_archive_is_the_cli_s(&alone, query);
+}
+
+// Line WUX's merge of #2097 (D-M2097-2, D-42-1): the Web's archive that shares the psiblast search
+// of `-subject` at rounds fails alone at round 2 (`ArchiveEnd::Failed`, row
+// `db.ps15b.subj.tk.it2.11`): discarded, with the CLI's `-outfmt 11` error of the argv on stream 3,
+// and 0, 6 and 7 as in the run whose archive has a search of its own (`-out_pssm`).
+#[test]
+fn psiblast_joined_archive_of_a_subject_fails_alone_at_round_2() {
+    let query = read("tests/fasta/psiblast/tk.faa");
+    let subject = read("tests/fasta/psiblast/ps5_subj_two.faa");
+    let words = [
+        "psiblast",
+        "-query",
+        "q",
+        "-subject",
+        "s",
+        "-num_iterations",
+        "2",
+    ];
+    let ((streams, _), result) = with_own_11(&words, &query, &subject);
+    let error = result.unwrap_err();
+    assert_eq!(signals(&streams), [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)]);
+    let on_3 = text(&streams[&STREAM_DIAGNOSTICS]);
+    assert!(on_3.ends_with(&error), "{on_3}\n{error}");
+    let apart = [&words[..], &["-out_pssm", "r.pssm"]].concat();
+    let (result, own) = run_on(&apart, &query, &subject);
+    result.unwrap();
+    for stream in [0, 6, 7] {
+        assert!(streams.contains_key(&stream), "stream {stream}");
+        assert!(
+            streams.get(&stream) == own.get(&stream),
+            "stream {stream}\n{}",
+            text(&streams[&stream])
+        );
+    }
+}
+
+/// The result of `run` of the `-in_pssm` search `words` (query handle 0), whose words starting with
+/// `tests/` name files of `LOSAT/`, on the subject records of `subject` (`-subject`; subject handle
+/// 0 for `-db`), and the bytes emitted on each stream.
+fn pssm_run(
+    words: &[&str],
+    subject: Option<&[u8]>,
+) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
+    let dir = losat_dir();
+    let words: Vec<String> = words
+        .iter()
+        .map(|word| match word.starts_with("tests/") {
+            true => dir.join(word).to_string_lossy().into_owned(),
+            false => word.to_string(),
+        })
+        .collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let program = Program::parse(words[0]).unwrap();
+    let loaders = data_loaders(&words).unwrap();
+    let subject = subject.map_or(0, |bytes| {
+        crate::store::register(words[0], 1, loaders, false, bytes)
+            .unwrap()
+            .0
+    });
+    crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+    let result = crate::store::with_inputs(
+        program,
+        0,
+        subject,
+        &words,
+        Some(loaders),
+        |queries, end, subjects, ids| run_with_ids(&words, queries, end, subjects, ids),
+    );
+    if subject != 0 {
+        crate::store::release(subject).unwrap();
+    }
+    let mut streams = BTreeMap::new();
+    crate::emit::EMITTED.with(|emitted| {
+        for (stream, bytes) in emitted.borrow().iter() {
+            streams
+                .entry(*stream)
+                .or_insert_with(Vec::new)
+                .extend_from_slice(bytes);
+        }
+    });
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
+    (result.unwrap(), streams)
+}
+
+/// The report and the standard error of the library's run (`losat::api::run`) of the `-in_pssm`
+/// search of `program` with the PSSM file `pssm` (of `LOSAT/`) against `target`, in the format
+/// `outfmt` alone: the CLI's run of the argv with that `-outfmt` (a `-subject` named `s`).
+fn library_pssm_search(
+    program: losat::api::Program,
+    pssm: &std::path::Path,
+    target: Target,
+    outfmt: &str,
+) -> (Vec<u8>, Vec<u8>) {
+    use losat::api::{read_fasta, validate, Inputs, Role};
+    let search = validate(program, &[] as &[&str]).unwrap();
+    let subjects = match target {
+        Target::Subject(bytes) => read_fasta(program, Role::Subject, bytes).unwrap(),
+        Target::Database(_) => Vec::new(),
+    };
+    let inputs = match target {
+        Target::Subject(_) => Inputs::pssm(pssm, &subjects).named("q", "s"),
+        Target::Database(name) => Inputs::pssm_database(pssm, name),
+    };
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    losat::api::run(
+        &search,
+        inputs,
+        &mut [(outfmt, &mut report)],
+        &mut diagnostics,
+    )
+    .unwrap();
+    (report, diagnostics)
+}
+
+/// Asserts that the default run of the `-in_pssm` search `words` (`pssm_run`), whose archive LOSAT
+/// refuses for the argv, is the CLI's run of the argv, with its archive discarded and the error of
+/// the argv's own `-outfmt 11` on stream 3 (D-W1a-6), and returns that error. `library` gives the
+/// CLI's report and standard error of the argv for a format number (`library_pssm_search`).
+fn archive_refused_alone(
+    words: &[&str],
+    subject: Option<&[u8]>,
+    library: impl Fn(&str) -> (Vec<u8>, Vec<u8>),
+) -> String {
+    let (result, streams) = pssm_run(words, subject);
+    result.unwrap();
+    let own_11 = [words, &["-outfmt", "11"][..]].concat();
+    let (result, cli) = pssm_run(&own_11, subject);
+    let error = result.unwrap_err();
+    assert!(
+        !cli.contains_key(&4) && !cli.contains_key(&STREAM_ARCHIVE),
+        "{own_11:?}"
+    );
+    assert!(
+        !streams.contains_key(&STREAM_ARCHIVE),
+        "{words:?}: stream 13"
+    );
+    assert_eq!(
+        signals(&streams),
+        [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)],
+        "{words:?}"
+    );
+    for format in ["0", "6", "7"] {
+        let (report, _) = library(format);
+        assert!(!report.is_empty(), "{words:?}: outfmt {format}");
+        let stream: u32 = format.parse().unwrap();
+        assert!(
+            streams.get(&stream) == Some(&report),
+            "{words:?}: stream {format}\n{}",
+            text(streams.get(&stream).map_or(&[][..], Vec::as_slice))
+        );
+    }
+    let (_, stderr) = library("0");
+    assert_eq!(
+        text(&streams[&STREAM_DIAGNOSTICS]),
+        format!("{}Error: {error}\n", text(&stderr)),
+        "{words:?}: stream 3"
+    );
+    error
+}
+
+// Line WUX's WUX-3 W1a-6 (D-W1a-6): an archive that LOSAT refuses for the argv before the search
+// fails alone, as an archive whose report fails in its middle does (D-42-1): tblastn's `-in_pssm`
+// (`check_limits`, item PS15b of line PS: NCBI's tblastn crashes), whose default run is the CLI's
+// run of the argv (outfmt 0, 6 and 7; status 0), with the archive discarded and its error on
+// stream 3; the argv's own `-outfmt 11` still fails with the refusal, as the CLI does (v-abi
+// psiblast.test.ts, browser psiblast-ui.spec.ts: the run failed as a whole).
+#[test]
+fn tblastn_in_pssm_runs_without_its_refused_archive() {
+    let pssm = "tests/fixtures/pssm/q1b_gi.asn";
+    let subject = read("tests/fasta/psiblast/q1b_gi_nt.fna");
+    let words = ["tblastn", "-in_pssm", pssm, "-subject", "s"];
+    let path = losat_dir().join(pssm);
+    let error = archive_refused_alone(&words, Some(&subject), |outfmt| {
+        library_pssm_search(
+            losat::api::Program::Tblastn,
+            &path,
+            Target::Subject(&subject),
+            outfmt,
+        )
+    });
+    assert!(
+        error.contains("output format 11 with -in_pssm is not supported by LOSAT's TBLASTN"),
+        "{error}"
+    );
+}
+
+// psiblast's `-in_pssm` with `-db` and a PSSM of frequency ratios only without its rpsdbparams
+// (`check_in_pssm_options`; rows `db.ps15b.rej.ratio.noparams.*`: NCBI's archive stops at the
+// matrix name): the default run is the CLI's run of the argv, without its archive (D-W1a-6).
+#[test]
+fn psiblast_in_pssm_runs_without_its_refused_archive() {
+    use std::io::Read as _;
+    let folder = std::env::temp_dir().join(format!("wux3-w1a6-pssm-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let pssm = folder.join("ratio_noparams.asn");
+    let mut bytes = Vec::new();
+    flate2::read::GzDecoder::new(&read("tests/fixtures/pssm/ps5_ratio30_noparams.asn.gz")[..])
+        .read_to_end(&mut bytes)
+        .unwrap();
+    std::fs::write(&pssm, bytes).unwrap();
+    let database = "tests/db_search/paja";
+    let pssm_word = pssm.to_str().unwrap();
+    let words = ["psiblast", "-in_pssm", pssm_word, "-db", database];
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let error = archive_refused_alone(&words, None, |outfmt| {
+        library_pssm_search(
+            losat::api::Program::Psiblast,
+            &pssm,
+            Target::Database(&absolute),
+            outfmt,
+        )
+    });
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(
+        error.contains("rpsdbparams in the archive of -outfmt 11"),
+        "{error}"
+    );
+}
+
+// A record with a range in its first word under `-parse_deflines` (`>rs:3-20`), as the subject, the
+// query or both: the CLI's reader of the argv's own `-outfmt 11` refuses it as it reads, the reader
+// of the argv's `-outfmt 6` reads it, so the default run is the CLI's run of the argv (status 0,
+// outfmt 6) with its archive discarded (stream 9 (13, 3), no stream 13) and the error of the argv's
+// own `-outfmt 11` on stream 3: LOSAT's refusal of the records (`archive_records_refusal`), as for
+// an archive that LOSAT refuses before the search (D-W1a-6). The argv's own `-outfmt 11` fails the
+// run with that refusal, as the CLI does.
+#[test]
+fn a_ranged_seq_id_runs_without_its_refused_archive() {
+    use super::tests::{registered_streams, try_registered_streams};
+    let words = |outfmt: &'static str| {
+        [
+            "blastn",
+            "-query",
+            "q",
+            "-subject",
+            "s",
+            "-parse_deflines",
+            "-outfmt",
+            outfmt,
+        ]
+    };
+    let good: &[u8] = b">s1 x\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
+    let ranged: &[u8] = b">rs:3-20 ranged\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
+    for (query, subject, role) in [
+        (good, ranged, "subject"),
+        (ranged, good, "query"),
+        (ranged, ranged, "subject"),
+    ] {
+        let error = try_registered_streams(&words("11"), query, subject).unwrap_err();
+        assert_eq!(
+            error,
+            format!(
+                "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not \
+                 supported by LOSAT's BLASTN"
+            )
+        );
+        let streams = registered_streams(&words("6"), query, subject);
+        assert!(!streams.contains_key(&STREAM_ARCHIVE), "{role}: stream 13");
+        assert_eq!(
+            signals(&streams),
+            [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)],
+            "{role}"
+        );
+        assert_eq!(
+            text(&streams[&STREAM_DIAGNOSTICS]),
+            format!("Error: {error}\n"),
+            "{role}: stream 3"
+        );
+        assert!(
+            streams.get(&6).is_some_and(|rows| !rows.is_empty()),
+            "{role}: stream 6"
+        );
+    }
+    // psiblast's archive of two rounds, in a search of its own (§7), searches nothing: its error is
+    // the refusal of the argv's own `-outfmt 11`, not that of its search (NCBI's `Empty reference
+    // for CSearchDatabase` of a `-subject` run of two rounds).
+    let words = |outfmt: &'static str| {
+        [
+            "psiblast",
+            "-query",
+            "q",
+            "-subject",
+            "s",
+            "-parse_deflines",
+            "-num_iterations",
+            "2",
+            "-outfmt",
+            outfmt,
+        ]
+    };
+    let letters = "MKVLAAGIVGLLLAAGCSSSKEETPAAEKTEAPAAEAPKAEAPKAEAPKA";
+    let good = format!(">s1 x\n{letters}\n");
+    let ranged = format!(">rs:3-20 ranged\n{letters}\n");
+    let error =
+        try_registered_streams(&words("11"), ranged.as_bytes(), good.as_bytes()).unwrap_err();
+    assert_eq!(
+        error,
+        "a query Seq-id with a range under -parse_deflines in the BLAST archive is not supported \
+         by LOSAT's PSIBLAST"
+    );
+    let streams = registered_streams(&words("6"), ranged.as_bytes(), good.as_bytes());
+    assert!(
+        !streams.contains_key(&STREAM_ARCHIVE),
+        "psiblast: stream 13"
+    );
+    assert_eq!(
+        signals(&streams),
+        [(STREAM_ARCHIVE, STREAM_DIAGNOSTICS)],
+        "psiblast"
+    );
+    let diagnostics = text(&streams[&STREAM_DIAGNOSTICS]);
+    assert!(
+        diagnostics.ends_with(&format!("Error: {error}\n"))
+            && !diagnostics.contains("CSearchDatabase"),
+        "psiblast: stream 3\n{diagnostics}"
+    );
+    assert!(
+        streams.get(&6).is_some_and(|rows| !rows.is_empty()),
+        "psiblast: stream 6"
     );
 }

@@ -379,6 +379,93 @@ fn blastp_ungapped_length_zero_hsp_at_subject_start_ends_with_ncbi_exception() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637,1855-1860
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:459-463
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:1403-1437
+// The search above with `-parse_deflines` and a subject that the scope finds weakly as the query
+// (`gb|KCW1|` for `gb|KCW1.1|`): NCBI remaps every `-subject` pair, also without `-subject_loc`
+// or with an interval from the first letter, and its mapper keeps this pair at the searched
+// coordinates, so the HSP of length 0 at the subject's first letter throws nothing (line WUX
+// items D-59-3, D-59-11; review 7 Medium-1). The official NCBI BLAST+ 2.17.0 binary exits 0 with
+// the same 701 rows (fixture `bp.len0.kept.6.out`) with no `-subject_loc`, with `1-134`, and
+// with one letter put before the subject and `2-135`; a subject that the remap moves (`lcl|other`)
+// still throws (exit 255, nothing on stdout).
+#[test]
+fn blastp_ungapped_length_zero_hsp_of_a_kept_pair_at_subject_start_throws_nothing() {
+    let rows = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outfmt0/bp.len0.kept.6.out"),
+    )
+    .expect("read NCBI's rows");
+    let query = temp_path("ungapped_len0_kept_query", "faa");
+    std::fs::write(
+        &query,
+        ">gb|KCW1.1| q\nNNYYFHDQPAKTWDMITVPYRPVIRQYEFCFLETFCAQWWAASFSGSHEYFIRCNKFWVP\nHTVFVADAGGSMRWCLEAWLNDSKNLECVEGDMETSDGF\n",
+    )
+    .unwrap();
+    let letters = "TLFYTYTTNWAVREVYEGEKANDINDQPATYRSVNSFCQLDGSTNFARNLMCHMTEFWCC\nYKKTSQRKEVGQQNLQVMCGPPVVKIDIWYNTEGCMIWCNFCPNPMRNCLHMHYNVSNFS\nTCLDVVKERDELPQ\n";
+    let subject = |stem: &str, header: &str, lead: &str| {
+        let path = temp_path(stem, "faa");
+        std::fs::write(&path, format!(">{header} s\n{lead}{letters}")).unwrap();
+        path
+    };
+    let kept = subject("ungapped_len0_kept_subject", "gb|KCW1|", "");
+    let kept_m = subject("ungapped_len0_kept_m_subject", "gb|KCW1|", "M");
+    let other_m = subject("ungapped_len0_other_m_subject", "lcl|other", "M");
+    let run = |subject: &PathBuf, location: Option<&str>, threads: &str| {
+        let mut command = clean_losat_command();
+        command
+            .args(["blastp", "-query"])
+            .arg(&query)
+            .arg("-subject")
+            .arg(subject)
+            .args([
+                "-window_size",
+                "0",
+                "-word_size",
+                "3",
+                "-threshold",
+                "1",
+                "-matrix",
+                "BLOSUM62",
+                "-evalue",
+                "1e5",
+                "-seg",
+                "no",
+                "-ungapped",
+                "-comp_based_stats",
+                "0",
+                "-parse_deflines",
+                "-outfmt",
+                "6",
+                "-num_threads",
+                threads,
+            ]);
+        if let Some(location) = location {
+            command.args(["-subject_loc", location]);
+        }
+        command
+            .output()
+            .expect("run blastp -ungapped -parse_deflines")
+    };
+    let outputs = [
+        ("no -subject_loc", run(&kept, None, "1")),
+        ("no -subject_loc, 4 threads", run(&kept, None, "4")),
+        ("1-134", run(&kept, Some("1-134"), "1")),
+        ("2-135 past a letter", run(&kept_m, Some("2-135"), "1")),
+    ];
+    let moved = run(&other_m, Some("2-135"), "1");
+    for path in [&query, &kept, &kept_m, &other_m] {
+        let _ = std::fs::remove_file(path);
+    }
+    for (case, output) in outputs {
+        assert_eq!(output.status.code(), Some(0), "{case}: {output:?}");
+        assert!(output.stderr.is_empty(), "{case}: {output:?}");
+        assert!(output.stdout == rows, "{case}: the rows differ from NCBI's");
+    }
+    assert_eq!(moved.status.code(), Some(255), "{moved:?}");
+    assert!(moved.stdout.is_empty(), "{moved:?}");
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:242-246
 #[test]
 fn missing_input_file_reports_ncbi_error() {
@@ -794,6 +881,61 @@ fn makeblastdb_reads_compressed_inputs_as_makeblastdb_does() {
                 }
             }
         }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// NCBI reference (598d8ae6): c++/include/util/compress/zstd.hpp:693-697
+// NCBI reference (598d8ae6): c++/src/util/compress/api/zstd.cpp:937-941
+// makeblastdb gives libzstd the file's first 16 KiB and room for 16 KiB of output; a first frame
+// that declares its content size, at most that room, and ends within those bytes is read in one
+// pass whatever window it declares (makeblastdb 2.17.0, probe of 2026-12-22, line RL4 item
+// zstd-single-pass-window: a window of 256 MiB, exit 0, "added 1 sequences"). LOSAT reads it so
+// (`blastinput::compressed`, `ZSTD_ONE_PASS_LIMIT`): the database is the plain file's.
+#[test]
+fn makeblastdb_reads_a_large_window_zstd_frame_in_one_pass_as_makeblastdb_does() {
+    let dir = temp_path("makedb_zstd_one_pass", "dir");
+    fs::create_dir_all(&dir).unwrap();
+    let content = GZ_SUBJECT.as_bytes();
+    let size = u32::try_from(content.len()).unwrap();
+    // The magic number; a Frame_Header_Descriptor of a 4-byte Frame_Content_Size, without the
+    // Single_Segment_Flag; the Window_Descriptor of window log 28 (256 MiB, over the 128 MiB that
+    // libzstd allows a frame it does not read in one pass); the content size; one raw block, the
+    // last; no checksum.
+    let mut frame = 0xFD2F_B528u32.to_le_bytes().to_vec();
+    frame.extend_from_slice(&[0x80, 18 << 3]);
+    frame.extend_from_slice(&size.to_le_bytes());
+    frame.extend_from_slice(&(1 | (size << 3)).to_le_bytes()[..3]);
+    frame.extend_from_slice(content);
+    fs::write(dir.join("a.fna"), content).unwrap();
+    fs::write(dir.join("a.fna.zst"), &frame).unwrap();
+    let build = |input: &str, out: &str| {
+        clean_losat_command()
+            .current_dir(&dir)
+            .args(["makeblastdb", "-dbtype", "nucl", "-in", input, "-out", out])
+            .output()
+            .expect("run makeblastdb")
+    };
+    let from_plain = build("a.fna", "db_plain");
+    let from_zst = build("a.fna.zst", "db_zst");
+    for (name, run) in [("plain", &from_plain), ("zst", &from_zst)] {
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+    assert_eq!(from_zst.stderr, from_plain.stderr);
+    let log = String::from_utf8_lossy(&from_zst.stdout).into_owned();
+    assert!(log.contains("New DB title:  a.fna.zst\n"), "{log}");
+    assert!(log.contains("added 1 sequences in"), "{log}");
+    for extension in ["nsq", "nhr"] {
+        assert_eq!(
+            fs::read(dir.join(format!("db_zst.{extension}"))).unwrap(),
+            fs::read(dir.join(format!("db_plain.{extension}"))).unwrap(),
+            "{extension}"
+        );
     }
     let _ = fs::remove_dir_all(&dir);
 }

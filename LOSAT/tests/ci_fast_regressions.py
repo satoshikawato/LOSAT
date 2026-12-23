@@ -119,6 +119,8 @@ def select_programs(paths: list[str]) -> set[str]:
     dependents = program_dependents()
     selected: set[str] = set()
     for path in paths:
+        if path.endswith(".md"):  # no build and no fixture script reads one (LOSAT/README.md: #2230)
+            continue
         match = PROGRAM_DIR.match(path)
         if match:
             selected |= dependents[match.group(1)]
@@ -126,7 +128,7 @@ def select_programs(paths: list[str]) -> set[str]:
             return set(PROGRAMS)
         elif path.startswith(("LOSAT/", "docs/evidence/losat_web_e1a/", "docs/evidence/losat_web_e2a/",
                               "docs/evidence/tlosan_stage_g/", "docs/evidence/tlosan_stage_d/")) \
-                or path == ".github/workflows/ci.yml":
+                or path in (".github/workflows/ci.yml", "rust-toolchain.toml"):
             return set(PROGRAMS)
     return selected
 

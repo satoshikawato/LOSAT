@@ -1,7 +1,7 @@
 // Data worker side of the run output channel (ports/run-output.ts).
-import type { RunOutput } from '../../domain/output-format.js';
+import type { StoredOutput } from '../../domain/output-format.js';
 import { isOutputPlace, type OutputPlace } from '../../domain/run-files.js';
-import { isRunOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputMessage, type RunOutputSink } from '../../ports/run-output.js';
+import { isStoredOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputMessage, type RunOutputSink } from '../../ports/run-output.js';
 
 export type RunOutputResult =
   /** `end` arrived and its totals agree with what arrived. */
@@ -28,7 +28,7 @@ export class RunOutputReceiver implements RunOutputSink {
    */
   constructor(
     private readonly onChunk: (stream: OutputStream, bytes: Uint8Array) => void,
-    private readonly onDiscard: (stream: RunOutput, error: OutputPlace) => void,
+    private readonly onDiscard: (stream: StoredOutput, error: OutputPlace) => void,
   ) {
     this.finished = new Promise((resolve) => {
       this.settle = resolve;
@@ -48,7 +48,7 @@ export class RunOutputReceiver implements RunOutputSink {
   private receive(
     message: unknown,
     onChunk: (stream: OutputStream, bytes: Uint8Array) => void,
-    onDiscard: (stream: RunOutput, error: OutputPlace) => void,
+    onDiscard: (stream: StoredOutput, error: OutputPlace) => void,
   ): void {
     if (this.done) return;
     const data = message as Partial<RunOutputMessage> | null;
@@ -58,7 +58,7 @@ export class RunOutputReceiver implements RunOutputSink {
       onChunk(data.stream as OutputStream, data.bytes);
       return;
     }
-    if (data?.type === 'discard' && isRunOutput(data.stream) && isOutputPlace(data.error)) {
+    if (data?.type === 'discard' && isStoredOutput(data.stream) && isOutputPlace(data.error)) {
       onDiscard(data.stream, data.error);
       return;
     }

@@ -252,9 +252,13 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     let mut sink = log.clone();
     report.write_all(b"{0}\n").unwrap();
     let mut posts = HitPosts::new(false);
-    posts.mark(2, 1, |texts| texts.write_all(b"T1\n")).unwrap();
-    posts.mark(2, 2, |_| Ok(())).unwrap();
-    posts.mark(2, 3, |texts| texts.write_all(b"T3\n")).unwrap();
+    posts
+        .mark(2, 1, None, |texts| texts.write_all(b"T1\n"))
+        .unwrap();
+    posts.mark(2, 2, None, |_| Ok(())).unwrap();
+    posts
+        .mark(2, 3, None, |texts| texts.write_all(b"T3\n"))
+        .unwrap();
     posts
         .write(
             b",\n{1}\n",
@@ -275,8 +279,12 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink).with_subject_reads(&reads);
     let mut posts = HitPosts::new(warnings.reads_with_texts(0));
-    posts.mark(0, 5, |texts| texts.write_all(b"P5\n")).unwrap();
-    posts.mark(4, 6, |texts| texts.write_all(b"P6\n")).unwrap();
+    posts
+        .mark(0, 5, None, |texts| texts.write_all(b"P5\n"))
+        .unwrap();
+    posts
+        .mark(4, 6, None, |texts| texts.write_all(b"P6\n"))
+        .unwrap();
     write_hit_posts(b"<H5><H6>", &posts, 0, &mut report, Some(&mut warnings)).unwrap();
     drop(warnings);
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
@@ -290,7 +298,7 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
         "{lost}"
     );
     let mut marks = HitPosts::new(true);
-    marks.mark(0, 5, |_| Ok(())).unwrap();
+    marks.mark(0, 5, None, |_| Ok(())).unwrap();
     let mut alone = Vec::new();
     write_hit_posts(b"<H5><H6>", &marks, 0, &mut alone, None).unwrap();
     assert_eq!(alone, b"<H5><H6>");
@@ -305,8 +313,9 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
 fn a_hits_title_read_posts_after_its_load_and_before_its_lookups() {
     let reads: Vec<QueryReads> = vec![vec![SubjectRead::of_text(5, b"A\n")]];
     let mut decodes = TitleDecodes::default();
-    decodes.insert(5, b"T5\n".to_vec());
-    decodes.insert(7, b"T7\n".to_vec());
+    let ((p5, t5), (p7, t7)) = (title_posts(&["T5"]), title_posts(&["T7"]));
+    decodes.insert(5, p5);
+    decodes.insert(7, p7);
     let log = Log::default();
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink)
@@ -351,7 +360,74 @@ fn a_hits_title_read_posts_after_its_load_and_before_its_lookups() {
     .unwrap();
     drop(warnings);
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert_eq!(text, "A\nT5\nP5\n<H5><H6><H7>T7\n<H7>");
+    assert_eq!(text, format!("A\n{t5}P5\n<H5><H6><H7>{t7}<H7>"));
+}
+
+// Line RL4 item xml-hitposts-stream (review 2 of #2056, finding N1): the marks of a query's `Hit`s
+// hold no text of their reads' posts, which a long title with k bytes that NCBI replaces makes k
+// of, each as long as the title; each is made where it is written, one at a time and in its own
+// write, as the other formats write a read's posts (`TitleDecodes::write_read`) and as NCBI posts
+// each (objistr.cpp:1884). The writer's own texts stay where it made them.
+#[test]
+fn a_hits_title_posts_are_made_one_at_a_time_where_they_are_written() {
+    use crate::report::serial::encoder::{ReplacedChar, ReplacedPosts, StreamPosition};
+    let title: std::sync::Arc<[u8]> = std::sync::Arc::from(&[b'a'; 4096][..]);
+    let posts = ReplacedPosts::new(
+        "blastn",
+        (20..28)
+            .map(|byte| ReplacedChar {
+                trace: "Blast-def-line-set.E.title".to_string(),
+                byte: 0xE9,
+                position: StreamPosition::Byte(byte),
+                string: title.clone(),
+                fixed: 0,
+            })
+            .collect(),
+    );
+    let texts: Vec<Vec<u8>> = posts.texts().collect();
+    assert!(texts.iter().all(|text| text.len() > 4096));
+    let mut decodes = TitleDecodes::default();
+    decodes.insert(3, posts);
+    let hit = crate::report::blast_xml::XmlHit {
+        id: b"gnl|BL_ORD_ID|3",
+        title: b"t",
+        accession: b"3",
+        len: 10,
+        taxid: 0,
+        taxonomy: crate::report::blast_xml::records::UNNAMED,
+        descriptions: &[],
+        defline_thrown: false,
+        unloaded: false,
+        lookup_throws: None,
+    };
+    let mut marks = HitPosts::new(false);
+    marks.hit(0, &hit, 3, Some(&decodes), |_| Ok(())).unwrap();
+    marks
+        .hit(4, &hit, 4, Some(&decodes), |texts| texts.write_all(b"L4\n"))
+        .unwrap();
+    marks.hit(8, &hit, 5, Some(&decodes), |_| Ok(())).unwrap();
+    assert_eq!(
+        marks.texts, b"L4\n",
+        "the marks hold no text of a read's posts"
+    );
+    /// Each write that the diagnostics take.
+    #[derive(Default)]
+    struct Writes(Vec<Vec<u8>>);
+    impl Write for Writes {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let (mut report, mut sink) = (Vec::new(), Writes::default());
+    write_posts_to(b"<H3><H4><H5>", &marks, 0, &mut report, &mut sink, None).unwrap();
+    assert_eq!(report, b"<H3><H4><H5>");
+    let mut want = texts;
+    want.push(b"L4\n".to_vec());
+    assert_eq!(sink.0, want, "one write for each text, in order");
 }
 
 /// A JSON report that raised an exception its report function catches (line DBID pfoff-1: the
@@ -369,7 +445,9 @@ fn the_post_of_a_caught_exception_follows_the_loads_before_it() {
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink).with_subject_reads(&reads);
     let mut posts = HitPosts::new(warnings.reads_with_texts(0));
-    posts.mark(2, 1, |texts| texts.write_all(b"T1\n")).unwrap();
+    posts
+        .mark(2, 1, None, |texts| texts.write_all(b"T1\n"))
+        .unwrap();
     posts.document(crate::report::blast_xml::DocumentPosts {
         cut: true,
         ..Default::default()
@@ -538,6 +616,7 @@ fn a_prefetch_takes_the_texts_that_a_cut_report_before_it_left() {
         vec![(1, request)],
         Vec::new(),
         vec![(1, prefetch)],
+        false,
         |query| [0, 3][query],
         None,
         None,
@@ -605,6 +684,7 @@ fn the_texts_left_before_a_batch_are_those_the_writers_leave() {
         Vec::new(),
         Vec::new(),
         vec![(1, prefetch.clone())],
+        false,
         |_| 0,
         None,
         None,
@@ -668,6 +748,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(0, post(b"P0\n")), (2, post(b"P2a\n")), (2, post(b"P2b\n"))],
         Vec::new(),
         Vec::new(),
+        false,
         |query| reader[query],
         None,
         None,
@@ -693,6 +774,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(1, post(b"P1\n"))],
         Vec::new(),
         Vec::new(),
+        false,
         |_| 0,
         None,
         None,
@@ -707,6 +789,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
         Vec::new(),
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
+        false,
         |q| reader[q],
         header(),
         None,
@@ -720,6 +803,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
         vec![(2, Posts::of_lines(b"S2\n".to_vec()))],
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
+        false,
         |q| reader[q],
         header(),
         None,
@@ -729,6 +813,23 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
     whole.lines(b"U2\nS2\n");
     whole.first_format_lines(b"F2\nT2\n");
     assert_eq!(titled[2], whole);
+    // Where a run of the archive alone prefetches too (psiblast's at `INT_MAX`), the prefetch's
+    // posts are the archive's too, at the same place: only the rest is the first format's own.
+    let held = query_posts(
+        lines(),
+        vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
+        vec![(2, Posts::of_lines(b"S2\n".to_vec()))],
+        vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
+        true,
+        |q| reader[q],
+        header(),
+        None,
+    );
+    let mut whole = Posts::of_lines(b"R2\n".to_vec());
+    whole.append(&post(b"P2\n"));
+    whole.lines(b"U2\nS2\nF2\n");
+    whole.first_format_lines(b"T2\n");
+    assert_eq!(held[2], whole);
     // NCBI's lines of the alias files' id lists at the search's first request of OIDs (item O-4
     // of line RG-F3): after the batch's reader messages and its request's posts, before the rest.
     let started = query_posts(
@@ -736,6 +837,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
         Vec::new(),
         Vec::new(),
+        false,
         |q| reader[q],
         header(),
         Some((0, Posts::cerr(vec![b"C0\n".to_vec()]))),
@@ -750,6 +852,7 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         Vec::new(),
         Vec::new(),
         Vec::new(),
+        false,
         |q| reader[q],
         header(),
         None,
@@ -941,6 +1044,7 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
         queries: RequestQueries::Bioseqs(&query),
         subjects: &[],
         listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+        found_subjects: &[],
         required: None,
         lcase_masks: &[],
     };
@@ -1006,8 +1110,9 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
 fn each_formatter_read_of_a_title_posts_after_the_report_so_far() {
     let mut titles = TitleDecodes::default();
     assert!(titles.is_empty());
-    titles.insert(4, b"T4\n".to_vec());
-    titles.insert(9, b"T9a\nT9b\n".to_vec());
+    let ((p4, t4), (p9, t9)) = (title_posts(&["T4"]), title_posts(&["T9a", "T9b"]));
+    titles.insert(4, p4);
+    titles.insert(9, p9);
     let before: Vec<Posts> = vec![Posts::of_lines(b"W0\n".to_vec())];
     let log = Log::default();
     let (mut report, mut sink) = (log.clone(), log.clone());
@@ -1016,7 +1121,7 @@ fn each_formatter_read_of_a_title_posts_after_the_report_so_far() {
     let posts = |key| {
         warnings
             .title_decodes()
-            .is_some_and(|titles| !titles.of(key).is_empty())
+            .is_some_and(|titles| titles.of(key).is_some())
     };
     assert!(posts(4) && posts(9) && !posts(5));
     warnings.before_query(0, &mut report).unwrap();
@@ -1030,10 +1135,31 @@ fn each_formatter_read_of_a_title_posts_after_the_report_so_far() {
     report.write_all(b"R9\n").unwrap();
     drop(warnings);
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert_eq!(text, "W0\nT4\nR4\nR5\nT4\nR4\nT9a\nT9b\nR9\n");
+    assert_eq!(text, format!("W0\n{t4}R4\nR5\n{t4}R4\n{t9}R9\n"));
     // No table, or an empty one: no read posts.
     let empty = TitleDecodes::default();
     let mut sink = Vec::new();
     let warnings = QueryWarnings::of_posts(&[], None, &mut sink).with_title_decodes(Some(&empty));
     assert!(warnings.title_decodes().is_none());
+}
+
+/// The posts of one read of a title (`TitleDecodes` holds posts, whose texts are made where they
+/// are written), one for each of `names`, which each text names, and those texts.
+fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts, String) {
+    use crate::report::serial::encoder::{ReplacedChar, ReplacedPosts, StreamPosition};
+    let posts = ReplacedPosts::new(
+        "blastp",
+        names
+            .iter()
+            .map(|name| ReplacedChar {
+                trace: name.to_string(),
+                byte: 1,
+                position: StreamPosition::Byte(0),
+                string: std::sync::Arc::from(&[][..]),
+                fixed: 0,
+            })
+            .collect(),
+    );
+    let text = String::from_utf8(posts.text()).unwrap();
+    (posts, text)
 }

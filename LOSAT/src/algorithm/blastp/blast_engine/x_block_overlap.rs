@@ -2,7 +2,10 @@
 //! parts: its search through the redo (the head, `search_head`) and its final stage, prefetch and
 //! reports (the tail, `call_tail`). A block's tail runs on another thread of the search's pool,
 //! the same one for every block, while the next block's head runs on the block loop's thread
-//! (`SearchPool::x_beside`).
+//! (`SearchPool::x_beside`). Beside a head, the tail's stages run on that thread alone, one after
+//! the other (`SearchPool::x_serial`), so that all of a tail's allocations are in that one thread's
+//! allocator arena, not mixed into the arenas of the threads that run the next head; the last
+//! block's tail, after the block loop, has the whole pool.
 //!
 //! No NCBI counterpart: scheduling only. NCBI searches and reports its query batches one after the
 //! other; the output is that order's. A head reads none of the run's state that a tail changes (the
@@ -110,7 +113,7 @@ pub(super) fn x_block_step<'r>(
     let (tail_result, found, head, searched) =
         x_with_block_call(run, (index, &block, is_last), true, |call| {
             let ((tail_result, found), head) = run.pool.x_beside(
-                || x_tail_run(run, on_run, tail),
+                || x_tail_run(run, on_run, tail, true),
                 || {
                     search_head(
                         run.args.clone(),
@@ -160,7 +163,7 @@ pub(super) fn x_last_tail<'r>(
         &mut *state.scores,
         *state.hsps_before,
     );
-    let (result, found) = x_tail_run(run, on_run, tail);
+    let (result, found) = x_tail_run(run, on_run, tail, false);
     x_tail_done(run, state, (index, &block), result, found)
 }
 
@@ -309,11 +312,13 @@ fn x_head_on_run<'r>(
 }
 
 /// The tail of a block's call (`tail`) on the run's outputs `on_run`: its result and the hit
-/// records it handed over.
+/// records it handed over. Beside the next block's head (`beside`) its stages run on this thread
+/// alone (`SearchPool::x_serial`); after the block loop they have the block's pool.
 fn x_tail_run<'r>(
     run: &XBlockRun<'r>,
     on_run: XOnRun<'_, '_, '_, '_>,
     tail: XPendingTail<'r>,
+    beside: bool,
 ) -> (Result<()>, Vec<std::sync::Arc<Vec<PairwiseHit>>>) {
     let XPendingTail {
         index,
@@ -322,10 +327,12 @@ fn x_tail_run<'r>(
         redone,
         searched,
     } = tail;
+    let serial = SearchPool::x_serial();
     x_with_block_call(run, (index, &block, is_last), false, |call| {
         if let (Some(requests), Some(searched)) = (call.requests, searched) {
             requests.x_put_searched(searched);
         }
+        let pool = if beside { &serial } else { call.pool };
         let (result, found) = x_on_run_outputs(run, on_run, block.start, |outputs| {
             call_tail(
                 redone,
@@ -333,7 +340,7 @@ fn x_tail_run<'r>(
                 run.subject_source,
                 run.subject_label,
                 outputs,
-                call.pool,
+                pool,
                 call.ranges,
                 call.reports,
             )

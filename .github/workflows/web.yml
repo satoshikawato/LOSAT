@@ -681,7 +681,7 @@ jobs:
           retention-days: 7
 
   # The full random walk (web-walk.yml, which has the reasons) in a pull request that is ready for
-  # review and changes the walk or web-walk.yml (`changes`; a draft runs no job, see the header): the
+  # review and changes the walk or web-walk.yml (`changes`; a draft skips it, see the header): the
   # full walk is the only test of the steps that only the full plan draws, and `web result` needs this
   # job, so such a pull request does not merge on a red walk (line WQA's DECISIONS 237). It walks the
   # pull-request seed and builds its own reactors and native CLI, beside this workflow's (web-walk.yml's

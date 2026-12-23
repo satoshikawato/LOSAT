@@ -8,9 +8,9 @@
 // opened page. `planWalk` builds it greedily from a seed until every target of its level is
 // covered:
 //
-// - level `pr` (web.yml, every pull request): every kind of PR_KINDS, and every ordered pair of
-//   them (A, B), A = B included, with A before B in one walk and no barrier step (a reload, which
-//   starts the page again) strictly between them;
+// - level `pr` (web.yml's jobs `app` and `browser-engine`, in a ready pull request that changes their
+//   files): every kind of PR_KINDS, and every ordered pair of them (A, B), A = B included, with A
+//   before B in one walk and no barrier step (a reload, which starts the page again) strictly between them;
 // - level `full` (web-walk.yml: nightly.yml, and web.yml where a ready pull request changes the walk):
 //   the same targets over every kind (PR_KINDS and FULL_ONLY_KINDS), and every ordered pair (A, B)
 //   as adjacent steps.

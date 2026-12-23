@@ -12,7 +12,7 @@
 //! `-task blastn` of 50 kb against 2 Mb has a packed table of 4^11 cells, whose scan tests each
 //! word once (`LOSAT_X_BNPVONCE`); the report does not depend on that either.
 //! The scan of a packed table takes each word's run from the rank its ring handed over (the CSR
-//! scans' one form; `LOSAT_X_BNRANKONCE` before 2026-12-13), so the switch's `=0` (the chains) is
+//! scans' one form; `LOSAT_X_BNRANKONCE` before 2026-12-24), so the switch's `=0` (the chains) is
 //! the other side of that form too.
 //! The packed heads count their presence bits with x86-64's popcnt where the CPU has it
 //! (`LOSAT_X_BNPOPCNT`); its `=0` (`count_ones`) gives the same report.

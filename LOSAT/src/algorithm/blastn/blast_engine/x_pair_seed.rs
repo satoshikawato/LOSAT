@@ -693,7 +693,7 @@ fn scan_strip_csr<
     let s_range = job.s_range;
     let cut = Cut::new(&from);
     // A word's run is the one of the head's element the ring hands over with it (a packed head's
-    // word is ranked once, where it enters the ring; LOSAT_X_BNRANKONCE before 2026-12-13).
+    // word is ranked once, where it enters the ring; LOSAT_X_BNRANKONCE before 2026-12-24).
     let mut emit = |(kmer_start, _index): (usize, u64), e: usize| {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nascan.c:1406-1418
         let mut run = csr.run_at(e);

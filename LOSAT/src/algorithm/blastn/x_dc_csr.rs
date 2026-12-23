@@ -323,7 +323,7 @@ pub(crate) trait XHead {
 
 /// EXPERIMENT (LOSAT_X_BNCSRPACK): `Ring`'s `push` and `flush`, for a scan generic over `XHead`.
 /// `emit` gets each word with its run's element of the head (`XHead::run_at`), so a packed head's
-/// word is ranked once, where it enters (LOSAT_X_BNRANKONCE before 2026-12-13, now the scans' one
+/// word is ranked once, where it enters (LOSAT_X_BNRANKONCE before 2026-12-24, now the scans' one
 /// form).
 pub(crate) trait XRing<T> {
     /// `Ring::push`: whether a word left through `emit`.

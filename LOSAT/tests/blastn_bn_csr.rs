@@ -10,7 +10,7 @@
 //! The packed head of a newest-first table (`LOSAT_X_BNCSRPACK`, strict set) is on in the default
 //! too: its `=0` gives the same report, and the reading-order table never takes it.
 //! The scans of either head take each word's run from the element the ring hands over with it (a
-//! packed head's word ranked once; `LOSAT_X_BNRANKONCE` before 2026-12-13, now the scans' one
+//! packed head's word ranked once; `LOSAT_X_BNRANKONCE` before 2026-12-24, now the scans' one
 //! form), so the switch's `=0` (the chains) is the other side of that form too.
 //! The packed heads count their presence bits with x86-64's popcnt where the CPU has it
 //! (`LOSAT_X_BNPOPCNT`, strict set, a platform switch: `LOSAT_TIMING`'s `popcnt=` says which form

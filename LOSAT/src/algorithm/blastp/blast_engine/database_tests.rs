@@ -3128,7 +3128,7 @@ fn the_domain_loaders_take_the_answers_of_the_one_x_get_oid_front_end() {
     });
     let mut hit_lists = vec![Some(first)];
     let listed = ListedSubjects::read(&main, &mut hit_lists, &mut []).unwrap();
-    let titles = listed.read_titles(&main, &hit_lists, &[0]).unwrap();
+    let titles = listed.read_titles(&main, &hit_lists, &[0], None).unwrap();
     let refuse = |rank: usize, reason: &str| anyhow::anyhow!("rank {rank} {reason}");
     let loader_db = |path: String| {
         BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
@@ -3307,7 +3307,7 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
     });
     let mut hit_lists = vec![Some(first)];
     let listed = ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
-    let titles = listed.read_titles(&db, &hit_lists, &[0]).unwrap();
+    let titles = listed.read_titles(&db, &hit_lists, &[0], None).unwrap();
     let subject = ParsedSubject::new(db.seqdb().defline_set(0).unwrap()).unwrap();
     let holder = crate::report::shown_bioseq::ShownBioseq {
         record: Arc::new(ParsedSubject::new(db.seqdb().defline_set(1).unwrap()).unwrap()),

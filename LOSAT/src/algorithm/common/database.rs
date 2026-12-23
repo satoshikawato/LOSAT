@@ -3619,21 +3619,26 @@ impl BatchPrefetch {
     // `prefetched_subjects`)
     /// Whether the prefetch of a batch whose reported subjects are `subjects` (each its ordinal id
     /// and, with parsed Seq-ids, its parsed subject) fails at one whose lookup throws on the id
-    /// (`ParsedSubject::prefetch_fails`) that the batch's scope does not find as a query (`finds`,
-    /// [`PrefetchQueries::finds`]'s predicate, `FoundFrom::in_batch` of the batch's searched
-    /// queries): NCBI's scope gives the query's Bioseq for such an id before its data loader is
-    /// asked, so the lookup neither throws nor fails the prefetch. The one answer of the batch's
+    /// (`ParsedSubject::prefetch_fails`) that the batch's scope does not find as a query (`seen`,
+    /// the finds of the call's queries, of the batch's queries `queries` in the call's numbering:
+    /// `FoundFrom::in_batch`, as [`PrefetchQueries::finding`] asks them): NCBI's scope gives the
+    /// query's Bioseq for such an id before its data loader is asked, so the lookup neither throws
+    /// nor fails the prefetch. The one answer of the batch's
     /// failure for its loads (the `fails` of [`BatchPrefetch::of`] of BLASTP, PSIBLAST,
     /// DELTABLAST, BLASTN and TBLASTX: [`BatchPrefetch::loads_one_by_one`],
     /// `ReportRead::prefetch_fails`) and for its warning ([`BatchPrefetch::warns_among`], whose
     /// selection leaves the same subjects out, `hidden_by_query` never holding for a lookup that
     /// throws on the id): line DBID dlz-thr-f0, where the failure without the finds had made the
-    /// reports load one by one and throw where NCBI writes the query's record. `finds` is asked
+    /// reports load one by one and throw where NCBI writes the query's record. The finds are asked
     /// only of a subject whose lookup throws on the id: none on an ordinary run.
     pub(crate) fn prefetch_fails_in<'s>(
         subjects: impl IntoIterator<Item = (u32, Option<&'s crate::report::db_subject::ParsedSubject>)>,
-        finds: impl Fn(u32) -> bool,
+        (seen, queries): (
+            crate::report::query_bioseq::FoundFrom<'_>,
+            std::ops::Range<usize>,
+        ),
     ) -> bool {
+        let finds = seen.in_batch(queries);
         subjects.into_iter().any(|(ordinal, parsed)| {
             parsed.is_some_and(crate::report::db_subject::ParsedSubject::prefetch_fails)
                 && !finds(ordinal)

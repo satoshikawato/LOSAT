@@ -1285,7 +1285,7 @@ pub(crate) fn batches_prefetch(
                 query_hits(ordered, span.clone())
                     .iter()
                     .map(|hsp| (hsp.hit.s_idx, titled_parsed(titles, hsp.hit.s_idx as usize))),
-                seen.in_batch(span),
+                (seen, span),
             )
         },
     )

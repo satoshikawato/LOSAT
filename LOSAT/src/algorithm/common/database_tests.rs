@@ -441,8 +441,7 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
 
 // Line DBID dlz-thr-f0: a batch's prefetch fails at a reported subject whose lookup throws on its
 // id only where the batch's scope does not find it as a query (NCBI's scope gives the query's
-// Bioseq before its data loader is asked, so nothing throws); the finds are asked only of a
-// subject whose lookup throws on its id.
+// Bioseq before its data loader is asked, so nothing throws).
 #[test]
 fn a_prefetch_fails_only_at_a_throwing_subject_that_the_scope_does_not_find() {
     use crate::report::db_subject::{FoundInstead, ParsedSubject};
@@ -479,14 +478,8 @@ fn a_prefetch_fails_only_at_a_throwing_subject_that_the_scope_does_not_find() {
     // finds it, that of query 0 does not.
     let mut seen = crate::report::query_bioseq::FoundShown::default();
     seen.note_generated((1, 4), None, true);
-    let asked = std::cell::Cell::new(0);
     let fails = |subjects: &[(u32, Option<&ParsedSubject>)], batch: std::ops::Range<usize>| {
-        let from = seen.numbered_from(0);
-        let finds = from.in_batch(batch);
-        BatchPrefetch::prefetch_fails_in(subjects.iter().copied(), |ordinal| {
-            asked.set(asked.get() + 1);
-            finds(ordinal)
-        })
+        BatchPrefetch::prefetch_fails_in(subjects.iter().copied(), (seen.numbered_from(0), batch))
     };
     // 4 throws on its id, 5 does not, 6 has no parsed Seq-ids.
     let reported = [(4, Some(&throwing)), (5, Some(&plain)), (6, None)];
@@ -495,14 +488,15 @@ fn a_prefetch_fails_only_at_a_throwing_subject_that_the_scope_does_not_find() {
     // Another subject that throws on its id, unfound, fails it.
     assert!(fails(&[(4, Some(&throwing)), (7, Some(&other))], 1..3));
     // Without finds, as before them (`prefetch_fails_among`).
-    assert!(BatchPrefetch::prefetch_fails_in(reported, |_| false));
+    assert!(BatchPrefetch::prefetch_fails_in(
+        reported,
+        (Default::default(), 0..3)
+    ));
     assert!(BatchPrefetch::prefetch_fails_among(
         reported.map(|(_, parsed)| parsed)
     ));
-    // No subject throws on its id: the finds are not asked.
-    asked.set(0);
+    // No subject throws on its id.
     assert!(!fails(&[(5, Some(&plain)), (6, None)], 0..3));
-    assert_eq!(asked.get(), 0);
 }
 
 // Review 3 of line DBID loadord, H2 (kit cases `P.off.*`): NCBI's data loader holds what a

@@ -2225,7 +2225,7 @@ pub(super) fn batches_prefetch(
                             titles.and_then(|titles| titled_parsed(titles, hsp_list.oid as usize)),
                         )
                     }),
-                seen.in_batch(span),
+                (seen, span),
             )
         },
     )

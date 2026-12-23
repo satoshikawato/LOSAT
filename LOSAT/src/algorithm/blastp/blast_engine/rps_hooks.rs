@@ -621,8 +621,9 @@ pub(super) fn rps_search(
         }
         if position == 0 {
             // The K of the footers: volume 0's marks and `.aux` Ks (`thread_results[0]`), of every
-            // batch (a failed run reports none of them here: its batches before are searched
-            // again alone).
+            // batch (a failed run reports none of them here: at NCBI's error its batches before
+            // are searched again alone; a LOSAT refusal of a batch's search ends the run as it
+            // is, with no batch searched again or reported).
             if failed.is_none() {
                 gapped_k = batch_gapped_k(
                     &run.batches,

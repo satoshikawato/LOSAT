@@ -1533,6 +1533,110 @@ fn the_reads_of_a_location_nested_to_any_depth_are_those_of_one_level() {
     }
 }
 
+/// `loc_reads_both` reads a location and its reverse complement in one walk: on random nests of
+/// `mix` and `equiv` over every kind of leaf, its reads are those of a walk of each direction
+/// alone (the parts in their order, or in the reverse order for the reverse complement), each
+/// folding its parts' reads (`PartReads`) as the location closes.
+#[test]
+fn one_walk_reads_a_location_and_its_reverse_complement_as_two_walks() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    const STRANDS: [&str; 6] = ["", "plus", "minus", "both", "both-rev", "unknown"];
+    // One direction alone, recursing (the nests here are shallow).
+    fn walk(loc: &Value, rev: bool) -> LocReads {
+        let (mix, equiv) = (member::seq_loc::MIX.index(), member::seq_loc::EQUIV.index());
+        match as_choice(loc) {
+            Some((choice, inner)) if choice == mix || choice == equiv => {
+                let parts = as_list(inner).unwrap_or_default();
+                let mut reads = PartReads::default();
+                let mut add = |part: &Value| {
+                    reads.add(as_choice(part).map(|(c, _)| c), &walk(part, rev));
+                };
+                if rev {
+                    parts.iter().rev().for_each(&mut add);
+                } else {
+                    parts.iter().for_each(&mut add);
+                }
+                reads.close(choice == equiv, parts.is_empty(), rev)
+            }
+            node => leaf_reads(node)[usize::from(rev)],
+        }
+    }
+    // The text of a random location nested at most `depth` levels.
+    fn gen(depth: u32, next: &mut dyn FnMut(u64) -> u64) -> String {
+        let strand = |next: &mut dyn FnMut(u64) -> u64| match STRANDS[next(6) as usize] {
+            "" => String::new(),
+            s => format!(" strand {s},"),
+        };
+        // Half of the locations above the deepest level nest.
+        let kind = if depth > 0 && next(2) == 0 {
+            next(2)
+        } else {
+            2 + next(9)
+        };
+        match kind {
+            0 | 1 => {
+                let parts: Vec<String> = (0..next(4)).map(|_| gen(depth - 1, next)).collect();
+                let name = if kind == 0 { "mix" } else { "equiv" };
+                format!("{name} {{ {} }}", parts.join(", "))
+            }
+            2 => "null NULL".to_string(),
+            3 => r#"empty local str "E""#.to_string(),
+            4 => r#"whole local str "W""#.to_string(),
+            5 => {
+                let from = next(20) as u32;
+                x_int(from, from + next(5) as u32, "A", STRANDS[next(6) as usize])
+            }
+            6 => format!(
+                r#"pnt {{ point {},{} id local str "P" }}"#,
+                next(20),
+                strand(next)
+            ),
+            7 => {
+                let ivs: Vec<String> = (0..next(4))
+                    .map(|_| {
+                        let from = next(20) as u32;
+                        x_int(from, from + next(5) as u32, "A", STRANDS[next(6) as usize])[4..]
+                            .to_string()
+                    })
+                    .collect();
+                format!("packed-int {{ {} }}", ivs.join(", "))
+            }
+            8 => {
+                let strand = strand(next);
+                let points: Vec<String> = (0..next(4)).map(|_| next(20).to_string()).collect();
+                format!(
+                    r#"packed-pnt {{{strand} id local str "Q", points {{ {} }} }}"#,
+                    points.join(", ")
+                )
+            }
+            9 => r#"bond { a { point 2, id local str "B" } }"#.to_string(),
+            _ => "feat local id 3".to_string(),
+        }
+    }
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let mut nested = 0;
+    for _ in 0..3000 {
+        let text = format!("Seq-loc ::= {}", gen(3, &mut next));
+        let (loc, posts) = read_document(text.as_bytes(), named::SEQ_LOC, Names::STRATEGY);
+        assert!(posts.is_empty(), "{text}: {posts:?}");
+        let loc = loc.unwrap();
+        nested += usize::from(text.matches("mix {").count() + text.matches("equiv {").count() > 1);
+        assert_eq!(
+            loc_reads_both(&loc),
+            [walk(&loc, false), walk(&loc, true)],
+            "{text}"
+        );
+    }
+    assert!(nested > 600, "{nested}");
+}
+
 /// The handles that `CHandleRangeMap::AddLocation` makes of the Seq-loc text `text`: per
 /// handle the union of its ranges and its flags (before, after, single, first minus, circular),
 /// or `None` for a location under one handle that is not circular.

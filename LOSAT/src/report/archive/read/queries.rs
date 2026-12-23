@@ -33,7 +33,8 @@ use crate::sequence::FastaLines;
 use super::request::{self, Bioseq};
 use crate::report::serial::asn_types::table::member;
 use crate::writedb::asn_defline::{
-    make_asn_bioseq_title, BioseqDescrs, BioseqShape, RefChainEnd, TitleFlags, TseFeatureIndex,
+    make_asn_bioseq_title, BioseqDescrs, BioseqShape, RefChainEnd, TitleBioseq, TitleFlags,
+    TseFeatureIndex,
 };
 use crate::writedb::asn_source::query_entry_index;
 
@@ -589,17 +590,19 @@ fn query_title(
     let mut quiet = |_: &[u8]| {};
     let made = make_asn_bioseq_title(
         at,
-        ids,
-        descriptors(query.bioseq.value().get(member::bioseq::DESCR)),
-        &query.parents,
-        inst.value,
-        shape,
-        &refs,
-        index,
-        TitleFlags {
-            leave_prefix_suffix: false,
-            fasta_format: true,
+        &TitleBioseq {
+            ids,
+            bio_descr: descriptors(query.bioseq.value().get(member::bioseq::DESCR)),
+            ancestors: &query.parents,
+            inst: inst.value,
+            shape,
+            refs: &refs,
+            flags: TitleFlags {
+                leave_prefix_suffix: false,
+                fasta_format: true,
+            },
         },
+        index,
         &mut quiet,
     )
     .map_err(|_| {

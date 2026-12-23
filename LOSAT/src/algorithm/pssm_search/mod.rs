@@ -96,6 +96,13 @@ pub struct PsiSearch {
     /// `None` otherwise. The query source is fixed for the run: a PSSM query's later rounds keep
     /// it (`blast_engine::psi_round`); a FASTA query's rounds have none but deltablast's range.
     pub(crate) bioseq_letters: Option<BioseqLetters>,
+    /// What the PSSM's query Bioseq of `-in_pssm` gives beyond its letters and titles to the
+    /// reports of a database sequence that NCBI's scope finds it for and to the reports' titles
+    /// of the query (its taxids and the titles of the whole Bioseq,
+    /// [`crate::report::query_bioseq::QuerySource`], `in_pssm::query_source`), `None` where it
+    /// gives nothing (a FASTA query's rounds). Fixed for the run as `bioseq_letters`: a PSSM
+    /// query's later rounds keep it (`blast_engine::psi_round`).
+    pub(crate) query_source: Option<std::sync::Arc<crate::report::query_bioseq::QuerySource>>,
     /// The Seq-ids of the PSSM's query Bioseq of `-in_pssm` (at least one), the one owner of them:
     /// the first is the id of the query's Seq-loc (psiblast_app.cpp:540, `GetFirstId()`), which
     /// its Seq-aligns, the later rounds' PSSMs and the warnings take; the reports show them as
@@ -115,8 +122,8 @@ pub struct PsiSearch {
     /// (`PssmQueryStop::Setup`): NCBI's error of that set-up (`SetupQueries_OMF`: the query's
     /// invalid residues, `in_pssm::query_residues`), or LOSAT's refusal of a value that only the
     /// search or its reports read (`StopError::Refused`: the query's Seq-ids and titles, the
-    /// query's definition that the XML and JSON reports read from its annotations
-    /// (`in_pssm::refuse_annot_defline`), the scores' range and sums, and for a PSSM with scores
+    /// query's definition that the XML and JSON reports write where LOSAT does not make it
+    /// (`in_pssm::refuse_unmade_pssm_title`), the scores' range and sums, and for a PSSM with scores
     /// the query's coding, letters, sizes and Seq-inst, which `CPsiBlastImpl`'s constructor does
     /// not read; psiblast's ASCII PSSM of round 1 may read them first,
     /// `in_pssm::InPssmFile::ascii_refusal`). A PSSM of frequency ratios only meets that set-up
@@ -157,9 +164,6 @@ pub struct PsiSearch {
     /// leaves failed and its exception, which the run writes where NCBI posts them
     /// (`annot_posts`, `annot_abort`); empty without annotations and for a FASTA query's rounds.
     pub(crate) annot: annot_index::AnnotOutcome,
-    /// Whether NCBI's definition line of the query, which its XML and JSON reports make, reads
-    /// the query's annotations (`in_pssm::defline_reads_annot`).
-    pub(crate) defline_reads_annot: bool,
     /// The query that a later round of psiblast searches (`blast_engine::psi_round::RoundQuery`):
     /// the letters that the rounds before masked (X), filtered again without the lower-case mask
     /// that round 1 took; round 1's query for a query that NCBI splits into chunks
@@ -407,6 +411,14 @@ impl PsiSearch {
         &self.query
     }
 
+    /// The query record made from the PSSM's Bioseq with what the Bioseq gives beyond its letters
+    /// and titles (`query_source`), as the reports write it for a database sequence that NCBI's
+    /// scope finds it for (`report::query_bioseq::FoundShown`).
+    pub(crate) fn query_ref(&self) -> crate::report::query_bioseq::QueryRecordRef<'_> {
+        crate::report::query_bioseq::QueryRecordRef::of(&self.query)
+            .with_source(self.query_source.as_deref())
+    }
+
     /// The query record of the PSSM search of `-in_pssm` as the reports show it (psiblast's,
     /// tblastn's PSI-TBLASTN): the record of the PSSM's Bioseq (`in_pssm::psi_search_and_object`),
     /// whose one local id `-parse_deflines` shows as it shows a FASTA query's ids (NCBI's formatter
@@ -570,6 +582,7 @@ impl PsiSearch {
             },
             query,
             bioseq_letters: None,
+            query_source: None,
             query_ids: Vec::new(),
             validation_error: None,
             scores_error: None,
@@ -581,7 +594,6 @@ impl PsiSearch {
             archive_pssm: None,
             archive_matrix_name_unwritable: false,
             annot: annot_index::AnnotOutcome::default(),
-            defline_reads_annot: false,
             round_query: None,
             split_setup: None,
             from_msa: false,

@@ -189,20 +189,123 @@ fn rows_and_comment_lines_are_ncbis() {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
 // A domain section of deltablast's `-show_domain_hits` is rpsblast's call that deltablast's
 // formatter writes, in deltablast's run: NCBI's messages of the section name deltablast (NCBI
 // BLAST+ 2.17.0, row `db.fqb.o3.dl.dsec.rc_rep.it1.18`: the organism report's posts of a
 // `./.ncbirc` that repeats an entry, `[deltablast] Found multiple ...` in the domain section and
-// in the `-db` report). The taxonomy database's warning here and those posts
-// (`write_blastp_tax_report`) take the name from one place (`BlastpTabular::post_name`);
-// rpsblast's own report names rpsblast.
+// in the `-db` report). The organism report's posts (`write_blastp_tax_report`, which named the
+// call's rpsblast before: here the error that a lookup in the taxonomy database
+// `offset_last_past_end` posts with the prefix of the `./.ncbirc` posts) and the taxonomy
+// database's warning of the other tabular reports take the name from one place
+// (`BlastpTabular::post_name`); rpsblast's own report names rpsblast.
 #[test]
 fn a_domain_sections_messages_name_deltablast() {
+    use crate::report::tabular::{TabularNames, TabularTaxonomy};
     let counts = crate::algorithm::blastp::seqalign::EngineCounts::of_call(false);
-    for (formatter_app, name) in [
-        (BlastpApp::Deltablast, "deltablast"),
-        (BlastpApp::Rpsblast, "rpsblast"),
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/seqdb/taxdb/offset_last_past_end");
+    let names = TabularNames::for_report(
+        crate::report::tax_report::TaxNamesDb::new(
+            Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(
+                crate::seqdb::SearchPath::new(&dir, Some(dir.as_os_str()), None),
+            )),
+            None,
+            |error: crate::seqdb::SeqDbError, _: &str| anyhow::anyhow!("{error}"),
+        ),
+        Some("deltablast"),
+    );
+    let spec = custom_tabular_spec("6 qseqid", BlastpApp::Rpsblast).unwrap();
+    let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
+        vec![Some(Arc::from(&b"BL_ORD_ID:0"[..]))];
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"b_title"[..])];
+    // The subject's taxid, whose lookup in that database posts the offset error.
+    let taxonomy = [TabularTaxonomy {
+        taxid: 99990,
+        taxids: vec![99990],
+    }];
+    let parsed: Vec<Option<Arc<ParsedSubject>>> = vec![None];
+    let loads = crate::report::db_subject::HitLoads::default();
+    let caught = crate::report::query_bioseq::CaughtLength::of(None);
+    let length = |_: usize| 300_usize;
+    let lists = [Some(hit_list(vec![vec![hit((1, 40), (1, 40), 0)]], 1))];
+    // The standard error of the organism report of the section's call (rpsblast's) that the
+    // formatter of `formatter_app` writes.
+    let organism_report_posts = |formatter_app: BlastpApp| {
+        let tab = BlastpTabular {
+            spec,
+            app: BlastpApp::Rpsblast,
+            program: formatter_app.name(),
+            formatter_app,
+            program_version: "DELTABLAST 2.17.0+",
+            iteration: None,
+            matrix: ScoringMatrix::Blosum62,
+            query_ids: &[Arc::from(&b"q1"[..])],
+            query_records: &[],
+            query_titles: &[Arc::from(&b"q1 first"[..])],
+            searched_lengths: &[100],
+            range_length: None,
+            repeat_lengths: None,
+            ungapped: false,
+            database: b"dg",
+            subjects: TabularSubjects::Database {
+                ids: &ids,
+                accessions: &[],
+                ordinals: &[0],
+                oids: crate::seqdb::OidMap::unrestricted(),
+                titles: &titles,
+                parsed: &parsed,
+                sources: &[],
+                length: &length,
+                taxonomy: &taxonomy,
+                loads: &loads,
+                caught: &caught,
+                pssm_read: &[],
+                before: crate::report::query_bioseq::PrefetchBefore::None,
+                domain_loads: None,
+                seen: Default::default(),
+            },
+            unsearched: &[false],
+            hits_found: None,
+            epilog: None,
+            taxdb_found: true,
+            names: Some(&names),
+            engine_counts: &counts,
+            query_other_coding: None,
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let before = [crate::report::diag_log::Posts::of_lines(
+            b"Warning: q1\n".to_vec(),
+        )];
+        let mut warnings = QueryWarnings::of_posts(&before, None, &mut err);
+        let mut sink = crate::api::local_blast::OutputSink::Writer(&mut out);
+        let mut writer = crate::cli::NcbiOstream::sink(&mut sink).unwrap();
+        write_blastp_tax_report(
+            &tab,
+            &[100],
+            &lists,
+            &mut writer,
+            Some(&mut warnings),
+            false,
+        )
+        .unwrap();
+        drop(writer);
+        drop(warnings);
+        String::from_utf8(err).unwrap()
+    };
+    for (formatter_app, name, other) in [
+        (BlastpApp::Deltablast, "deltablast", "rpsblast"),
+        (BlastpApp::Rpsblast, "rpsblast", "deltablast"),
     ] {
+        let err = organism_report_posts(formatter_app);
+        assert!(
+            err.starts_with("Warning: q1\n")
+                && err.contains(&format!(
+                    "Error: [{name}] Error: Offset error at end of taxdb file.\n"
+                ))
+                && !err.contains(&format!("[{other}]")),
+            "{formatter_app:?}: {err}"
+        );
         let (out, err) = report_as(
             6,
             "qseqid sscinames",

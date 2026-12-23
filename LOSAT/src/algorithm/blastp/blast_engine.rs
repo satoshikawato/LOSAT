@@ -5461,10 +5461,7 @@ fn open_search_database(
             let (keeps_scope, separate_xml2) = crate::report::db_subject::FormatThrow::scope_flags(
                 outputs.formats.first().map(|format| format.outfmt),
             );
-            let program = resolved
-                .rps_search
-                .as_deref()
-                .map_or_else(|| args.app.name(), |rps| rps.program());
+            let program = resolved.program_name();
             let database = database::BlastpDatabase::open_restricted(
                 name,
                 settings,

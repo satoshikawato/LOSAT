@@ -208,8 +208,9 @@ pub(crate) struct IterationState {
     previous: InclusionSet,
     current: InclusionSet,
     /// The union of every set that `Advance` took (`ever_found`), which NCBI's state does not
-    /// keep.
-    ever: InclusionSet,
+    /// keep: shared by the state's copies (each round's `PsiRoundIo` holds one), so that a copy
+    /// does not copy its keys, and grown by the keys that a set adds alone.
+    ever: std::sync::Arc<InclusionSet>,
 }
 
 impl IterationState {
@@ -221,17 +222,27 @@ impl IterationState {
     }
 
     pub(crate) fn has_more_iterations(&self) -> bool {
-        self.total == 0 || self.done < self.total
+        Self::more(self.total, self.done)
     }
 
     pub(crate) fn has_converged(&self) -> bool {
-        if self.done <= 1 {
+        Self::converged(self.done, &self.previous, &self.current)
+    }
+
+    /// `HasMoreIterations` of a plan of `total` rounds with `done` done.
+    fn more(total: u32, done: u32) -> bool {
+        total == 0 || done < total
+    }
+
+    /// `HasConverged` with `done` rounds done, the last two sets being `previous` and `current`.
+    fn converged(done: u32, previous: &InclusionSet, current: &InclusionSet) -> bool {
+        if done <= 1 {
             return false;
         }
-        if !self.previous.is_empty() && self.current.is_empty() {
+        if !previous.is_empty() && current.is_empty() {
             return true;
         }
-        self.current.is_subset(&self.previous)
+        current.is_subset(previous)
     }
 
     /// `operator bool`: another round follows.
@@ -239,11 +250,25 @@ impl IterationState {
         self.has_more_iterations() && !self.has_converged()
     }
 
+    /// Whether another round follows the `Advance` of `set` ([`Self::go`] of the state that
+    /// [`Self::advance`] makes of it), read without making that state.
+    pub(crate) fn goes_after(&self, set: &InclusionSet) -> bool {
+        let done = self.done + 1;
+        Self::more(self.total, done) && !Self::converged(done, &self.current, set)
+    }
+
     /// `Advance` (`x_ThrowExceptionOnLogicError` is never reached: the driver advances only
     /// while `go`).
     pub(crate) fn advance(&mut self, set: InclusionSet) {
         debug_assert!(self.go());
-        self.ever.extend(set.iter().cloned());
+        let added: Vec<SetKey> = set
+            .iter()
+            .filter(|key| !self.ever.contains(*key))
+            .cloned()
+            .collect();
+        if !added.is_empty() {
+            std::sync::Arc::make_mut(&mut self.ever).extend(added);
+        }
         self.previous = std::mem::replace(&mut self.current, set);
         self.done += 1;
     }

@@ -4065,6 +4065,11 @@ pub trait CaughtLengthRead {
         program: &str,
     ) -> anyhow::Result<Option<usize>>;
 
+    /// Whether the scope has a domain database whose loader is asked: without one,
+    /// [`Self::domain_length`] gives `None` for every id, so a reader that would build the id for
+    /// it alone builds none ([`Self::light`]).
+    fn has_domain(&self) -> bool;
+
     /// The length other than `subject`'s own that NCBI's scope reads by its Seq-align id without
     /// its Bioseq (`ParsedSubject::caught_length` of [`Self::domain_length`]).
     fn given(&self, subject: &ParsedSubject, program: &str) -> anyhow::Result<Option<usize>> {
@@ -4085,8 +4090,9 @@ pub trait CaughtLengthRead {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
-    /// The tabular `slen` of the database sequence of the Seq-align id `id` (its parsed one, else
-    /// `gnl|BL_ORD_ID|<OID>`), whose load does not throw, in a row that reads nothing else of it
+    /// The tabular `slen` of the database sequence of the Seq-align id that `id` gives (its parsed
+    /// one, else `gnl|BL_ORD_ID|<OID>`; built only where the scope has a domain database,
+    /// [`Self::has_domain`]), whose load does not throw, in a row that reads nothing else of it
     /// (`TabularSpec::light_length`), `read` being the length that the report reads of it without
     /// the domain database (its own record's, or its holder's where the report reads a holder's
     /// record, `HeldLetters::length`, as `ParsedSubject::read_length` gives it for a sequence with
@@ -4097,23 +4103,27 @@ pub trait CaughtLengthRead {
     /// asked only then): the Bioseq that a prefetch of the batch or an earlier round's PSSM loaded
     /// from `-db`, `read`; nothing, the domain database's length; refused in `program`'s words
     /// where LOSAT does not tell which.
-    fn light(
+    fn light<'i>(
         &self,
-        id: &crate::seqid::ParsedSeqId,
+        id: &dyn Fn() -> std::borrow::Cow<'i, crate::seqid::ParsedSeqId>,
         read: usize,
         held: &dyn Fn(&crate::seqid::ParsedSeqId) -> HeldBioseq,
         program: &str,
     ) -> anyhow::Result<usize> {
-        let domain = match self.domain_length(id, program)? {
+        if !self.has_domain() {
+            return Ok(read);
+        }
+        let id = id();
+        let domain = match self.domain_length(&id, program)? {
             Some(domain) if domain != read => domain,
             _ => return Ok(read),
         };
-        match held(id) {
+        match held(&id) {
             HeldBioseq::Loaded => Ok(read),
             HeldBioseq::Nothing => Ok(domain),
             HeldBioseq::Untold(why) => {
                 let mut label = Vec::new();
-                crate::seqid::label::fasta(id, &mut label);
+                crate::seqid::label::fasta(&id, &mut label);
                 let label = String::from_utf8_lossy(&label);
                 let sequence = DOMAIN_DATABASE_SEQUENCE;
                 Err(anyhow::anyhow!(
@@ -4334,6 +4344,10 @@ impl HeldBioseq {
 }
 
 impl CaughtLengthRead for CaughtLength<'_> {
+    fn has_domain(&self) -> bool {
+        self.domain.is_some()
+    }
+
     fn domain_length(
         &self,
         id: &crate::seqid::ParsedSeqId,

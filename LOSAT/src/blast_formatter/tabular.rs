@@ -1766,13 +1766,6 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.query_of.get(&bioseq).map(|&query| Finds::One(query))
     }
 
-    /// Whether a query of the scope is a location (`query_of`), whose lookups the `-subject`
-    /// Bioseqs' data source answers (`locations_holding`): an outfmt 7 header of such a run
-    /// reads the answer that the locations' replay kept for it (`subject_header_texts`).
-    pub(super) fn has_locations(&self) -> bool {
-        !self.query_of.is_empty()
-    }
-
     /// The queries given as Bioseqs (`query_ids`, NCBI's query data source) that `id`, whose own
     /// keys are `own`, finds with the handles' unpacked accessions `blockers` (`bioseqs_holding`).
     fn query_bioseqs_holding(
@@ -6463,7 +6456,10 @@ fn subject_header_texts(
         };
         let own = OwnKeys::of(id);
         let refuse = |miss: SubjectMiss| refused(&miss.words());
-        if let Some(located) = (scope.subject_scope.as_ref()).filter(|_| scope.has_locations()) {
+        // A run of query locations (`query_of`): the answer that the locations' replay kept for
+        // the header.
+        let has_locations = !scope.query_of.is_empty();
+        if let Some(located) = scope.subject_scope.as_ref().filter(|_| has_locations) {
             let answer = located
                 .header(n)
                 .expect("the replay looks up the subject of each header")

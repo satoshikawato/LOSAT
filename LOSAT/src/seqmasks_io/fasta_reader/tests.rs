@@ -88,25 +88,17 @@ struct Case {
     warnings: bool,
 }
 
-/// The cases of the table in `dir` (`cases.tsv`, then each `cases.d/*.tsv`:
-/// `case_table_support::tables`) that run a masking program with only the options the reader
-/// decides.
+/// The cases of the table in `dir` (`cases.tsv`, then each `cases.d/*.tsv`, each row with a name
+/// of its own: `case_table_support::rows`) that run a masking program with only the options the
+/// reader decides.
 fn cases(dir: &Path) -> Vec<Case> {
-    let text = case_table_support::tables(dir)
-        .into_iter()
-        .map(|(_, text)| text)
-        .collect::<Vec<_>>()
-        .join("\n");
     let mut out = Vec::new();
-    for line in text.lines() {
-        if line.starts_with('#') || line.trim().is_empty() {
-            continue;
-        }
-        let fields: Vec<&str> = line.split('\t').collect();
-        let (name, program, args) = match fields[..] {
-            [name, args] => (name, "dustmasker", args),
-            [name, program, args] => (name, program, args),
-            _ => panic!("{line}"),
+    for (name, rest) in case_table_support::rows(dir) {
+        let fields: Vec<&str> = rest.split('\t').collect();
+        let (program, args) = match fields[..] {
+            [args] => ("dustmasker", args),
+            [program, args] => (program, args),
+            _ => panic!("{name}\t{rest}"),
         };
         let mut words = args.split_whitespace().peekable();
         let mut warnings = false;
@@ -146,7 +138,7 @@ fn cases(dir: &Path) -> Vec<Case> {
             continue;
         }
         out.push(Case {
-            name: name.to_string(),
+            name,
             dir: dir.to_path_buf(),
             segmasker: program == "segmasker",
             input,

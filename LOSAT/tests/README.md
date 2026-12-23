@@ -528,8 +528,8 @@ the table of the mask FASTA reader's unit test, `dustmasker/reader/`, is made of
 name the program too). Add new rows in a file of your own,
 `<program>/cases.d/<item or branch>.tsv`, not at the end of `cases.tsv`: rows that every pull request
 added at the end of `cases.tsv` made the other open ones conflict there whenever one merged. Give each
-row a name no other row has: in `masker_fixtures.rs` a name given again replaces the earlier row, in
-`cases.d/` as in `cases.tsv`. `cases.d/` holds only `.tsv` files; another file there fails the tests, so that no row is
+row a name no other row has, the name of its outputs: a name that an earlier row has, in `cases.tsv` or in
+`cases.d/`, fails the tests and names both rows (a row whose name a later row took ran never). `cases.d/` holds only `.tsv` files; another file there fails the tests, so that no row is
 left out unread. `case_table_support/mod.rs` lists the files for both tests, and
 `windowmasker/make_fixtures.py` freezes the rows of the same files.
 

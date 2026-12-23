@@ -61,24 +61,39 @@ def table_files():
 
 
 def cases():
+    """The rows of table_files(), each with a name of its own (the name of its output ncbi/<name>.*):
+    a name that an earlier row has is an error naming both rows, as in tests/case_table_support/mod.rs."""
     rows = []
-    for line in (line for file in table_files() for line in open(file)):
-        line = line.rstrip("\n")
-        if not line or line.startswith("#"):
-            continue
-        name, arguments = line.split("\t", 1)
-        words = shlex.split(arguments)
-        variables = {}
-        while words and re.fullmatch(r"[A-Z_]+=.*", words[0], re.S):
-            name_, value = words.pop(0).split("=", 1)
-            variables[name_] = value
-        stdin = None
-        if "<" in words:
-            at = words.index("<")
-            stdin = words[at + 1]
-            del words[at:at + 2]
-        rows.append((name, words, stdin, variables))
+    places = {}
+    for file in table_files():
+        for at, line in enumerate(open(file), 1):
+            line = line.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            place = f"{file}:{at}"
+            if "\t" not in line:
+                sys.exit(f"{place}: a row is <name><TAB><arguments>")
+            name, arguments = line.split("\t", 1)
+            if name in places:
+                sys.exit(f"{place}: the row {name} has the name of the row at {places[name]}; give each row a name of its own")
+            places[name] = place
+            rows.append(row(name, arguments))
     return rows
+
+
+def row(name, arguments):
+    """A row as cases() gives it: its name, its words, its standard input, its variables."""
+    words = shlex.split(arguments)
+    variables = {}
+    while words and re.fullmatch(r"[A-Z_]+=.*", words[0], re.S):
+        name_, value = words.pop(0).split("=", 1)
+        variables[name_] = value
+    stdin = None
+    if "<" in words:
+        at = words.index("<")
+        stdin = words[at + 1]
+        del words[at:at + 2]
+    return (name, words, stdin, variables)
 
 
 def make_counts(windowmasker, env):

@@ -8,8 +8,8 @@
 //! `tests/<program>/ncbi/<name>.{out,err,rc}` (probes of line RG, items K1, K2 and K3, 2026-11-12
 //! and 11-13, on ws and the local official release; windowmasker's of line NP item M5a, 2026-11-20
 //! on ws, `tests/windowmasker/make_fixtures.py`; blast_formatter's of line RG item F3, 2026-11-20
-//! on ws and 2026-11-23 on the local official release). A name the rows repeat is compared on its
-//! last row, whose output the probe kept. NCBI is not run here. Every row runs through the library
+//! on ws and 2026-11-23 on the local official release). Each row has a name of its own; a name
+//! given again fails the test (`case_table_support`). NCBI is not run here. Every row runs through the library
 //! API too (`losat::api::run_dustmasker`, `run_segmasker`, `run_windowmasker`,
 //! `run_convert2blastmask`, `run_blast_formatter`, by `examples/library_command_line`), with the
 //! same bytes.
@@ -112,33 +112,21 @@ fn cases(program: &str) -> Vec<Case> {
 }
 
 /// The rows of the table in `dir`: those of `cases.tsv`, then those of each `cases.d/*.tsv` in the
-/// byte order of the file names (`case_table_support::tables`), the last of each name.
+/// byte order of the file names, each with a name of its own (`case_table_support::rows`).
 fn cases_in(dir: &Path) -> Vec<Case> {
-    let mut cases: Vec<Case> = Vec::new();
-    for (file, table) in case_table_support::tables(dir) {
-        for (at, line) in table.lines().enumerate() {
-            if line.starts_with('#') || line.is_empty() {
-                continue;
-            }
-            let (name, arguments) = line.split_once('\t').unwrap_or_else(|| {
-                panic!(
-                    "{}:{}: a row is <name><TAB><arguments>",
-                    file.display(),
-                    at + 1
-                )
-            });
-            let (mut words, stdin) = shell_words(arguments);
+    case_table_support::rows(dir)
+        .into_iter()
+        .map(|(name, arguments)| {
+            let (mut words, stdin) = shell_words(&arguments);
             let variables = take_variables(&mut words);
-            cases.retain(|case| case.name != name);
-            cases.push(Case {
-                name: name.to_string(),
+            Case {
+                name,
                 words,
                 stdin,
                 variables,
-            });
-        }
-    }
-    cases
+            }
+        })
+        .collect()
 }
 
 /// Stdout, stderr and exit status of a run.
@@ -3925,16 +3913,15 @@ fn table_directory(test: &str) -> PathBuf {
 }
 
 /// The rows of a table are those of `cases.tsv`, then those of each `cases.d/*.tsv` in the byte
-/// order of the file names (`10.tsv` before `9.tsv`), of one form, a name given again replacing
-/// the earlier row; a file of `cases.d/` that is not `<name>.tsv` fails the test (its rows would be
-/// left out).
+/// order of the file names (`10.tsv` before `9.tsv`), of one form; a file of `cases.d/` that is not
+/// `<name>.tsv` fails the test (its rows would be left out).
 #[test]
 fn the_rows_of_cases_d_follow_cases_tsv_in_the_byte_order_of_the_file_names() {
     let dir = table_directory("order");
     let write = |file: &str, text: &str| fs::write(dir.join(file), text).unwrap();
     write(
         "cases.tsv",
-        "# rows\nkept\t-in in/basic.fa\nreplaced\t-in in/basic.fa\n",
+        "# rows\nkept\t-in in/basic.fa\nsecond\t-in in/basic.fa\n",
     );
     write("cases.d/9.tsv", "from_9\t-in - < in/basic.fa\n");
     write(
@@ -3944,23 +3931,61 @@ fn the_rows_of_cases_d_follow_cases_tsv_in_the_byte_order_of_the_file_names() {
     // The last line without a line feed.
     write(
         "cases.d/a.tsv",
-        "replaced\t-in in/gaps.fa\nfrom_a\tDIAG_POST_LEVEL=Warning -in in/basic.fa",
+        "from_a\t-in in/gaps.fa\nwarned\tDIAG_POST_LEVEL=Warning -in in/basic.fa",
     );
     let rows = cases_in(&dir);
     let names: Vec<&str> = rows.iter().map(|case| case.name.as_str()).collect();
-    assert_eq!(names, ["kept", "from_10", "from_9", "replaced", "from_a"]);
+    assert_eq!(
+        names,
+        ["kept", "second", "from_10", "from_9", "from_a", "warned"]
+    );
     let row = |name: &str| rows.iter().find(|case| case.name == name).unwrap();
-    assert_eq!(row("replaced").words, ["-in", "in/gaps.fa"]);
+    assert_eq!(row("from_a").words, ["-in", "in/gaps.fa"]);
     assert_eq!(row("from_9").words, ["-in", "-"]);
     assert_eq!(row("from_9").stdin.as_deref(), Some("in/basic.fa"));
     assert_eq!(
-        row("from_a").variables,
+        row("warned").variables,
         [("DIAG_POST_LEVEL".to_string(), "Warning".to_string())]
     );
     write("cases.d/b.tvs", "lost\t-in in/basic.fa\n");
-    let refused = std::panic::catch_unwind(|| case_table_support::tables(&dir));
+    let refused = std::panic::catch_unwind(|| cases_in(&dir));
     fs::remove_dir_all(&dir).unwrap();
     assert!(refused.is_err(), "cases.d/b.tvs was read or left out");
+}
+
+/// A name that an earlier row has, in `cases.tsv` or in a file of `cases.d/`, fails the test and
+/// names both rows: a row whose name another row has would run never, its NCBI output
+/// `ncbi/<name>.*` being the other row's (dustmasker's `-window " 5"` until 2026-12-23).
+#[test]
+fn a_name_given_again_fails_the_test_and_names_both_rows() {
+    let dir = table_directory("again");
+    fs::write(
+        dir.join("cases.tsv"),
+        "# rows\none\t-in in/basic.fa\ntwice\t-in in/basic.fa -window \" 5\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("cases.d/a.tsv"),
+        "twice\t-in in/basic.fa -window \"5 \"\n",
+    )
+    .unwrap();
+    let refused = std::panic::catch_unwind(|| cases_in(&dir));
+    let places = [
+        format!("{}:3", dir.join("cases.tsv").display()),
+        format!("{}:1", dir.join("cases.d").join("a.tsv").display()),
+    ];
+    fs::remove_dir_all(&dir).unwrap();
+    let Err(payload) = refused else {
+        panic!("a name given again was run");
+    };
+    let message = *payload.downcast::<String>().unwrap();
+    for place in places {
+        assert!(
+            message.contains(&place),
+            "{message:?} does not name {place}"
+        );
+    }
+    assert!(message.contains("twice"), "{message:?}");
 }
 
 /// A row in a file of `cases.d/` runs as a row of `cases.tsv` does: two rows of dustmasker's

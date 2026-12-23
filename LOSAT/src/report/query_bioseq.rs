@@ -2818,8 +2818,8 @@ pub(crate) fn check(
 ) -> anyhow::Result<()> {
     use crate::blastinput::query_batch::BatchQueries;
     // A found query whose whole Bioseq's titles LOSAT does not make is noted only where no
-    // report of the run writes them (`QueryRecordRef::titles_read`).
-    let titles_read = run.writers.is_none_or(FoundWriters::reads_found_title);
+    // report of the run writes them (`QueryRecordRef::titles_read`); asked only after a find.
+    let titles_read = || run.writers.is_none_or(FoundWriters::reads_found_title);
     let scopes = match queries {
         BatchQueries::Shown(scopes) => scopes,
         BatchQueries::Generated(generated) => {
@@ -2978,7 +2978,7 @@ pub(crate) fn check(
     // query's letters and length count as apart, as LOSAT compares none for such a find). A
     // pair noted before that refusal is one that the call's outfmt 5 alone notes too
     // (`per_format`).
-    let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read));
+    let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
     let noted = (run.shows
         && !matches!(found, crate::seqid::relation::Found::Several { .. })
         && found_load_effect(run, subject).is_none())
@@ -4522,7 +4522,7 @@ pub(crate) fn note_generated_find(
     (query, ordinal): (usize, u32),
     generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
 ) -> bool {
-    note_generated_titled(seen, subject, (query, ordinal), generated, true).is_some()
+    note_generated_titled(seen, subject, (query, ordinal), generated, || true).is_some()
 }
 
 /// [`note_generated_find`] in a run whose reports write the title of the found query's whole
@@ -4537,14 +4537,14 @@ fn note_generated_titled(
     subject: &ParsedSubject,
     (query, ordinal): (usize, u32),
     generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
-    titles_read: bool,
+    titles_read: impl FnOnce() -> bool,
 ) -> Option<Option<&'static str>> {
     let found = generated.found(subject)?;
     if !generated.held_at_prefetch(subject) {
         return Some(None);
     }
     let record = generated.found_record(found);
-    let record = record.map(|(record, protein)| (record.titles_read(titles_read), protein));
+    let record = record.map(|(record, protein)| (record.titles_read(titles_read()), protein));
     let noted = seen.note_generated(
         (query, ordinal),
         record.map(|(record, _)| record),

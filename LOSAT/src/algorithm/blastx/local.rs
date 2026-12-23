@@ -26,6 +26,7 @@ use crate::api::QueryEnd;
 use crate::blastinput::app::{self, Program};
 use crate::blastinput::fasta_reader;
 use crate::blastinput::seq_range::{parse_optional_range, record_cut, RangeRole, SequenceRange};
+use crate::report::subject_scores::{RowReads, SubjectScores, TableReport};
 use anyhow::{bail, ensure, Result};
 use std::io::{self, Write};
 
@@ -58,6 +59,11 @@ pub fn run_local(
     subject_records: &[fasta_reader::FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // The warnings of an imported strategy, as the command line's import posts them before its run.
+    crate::report::archive::read::import::ImportRun::post_warnings(
+        args.import.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
     // parser has checked it, a caller of `run_local` has not.
     super::args::BLASTX_TASK.check(&mut args.task)?;
@@ -79,13 +85,14 @@ pub fn run_local(
         &crate::report::archive::strategy::options_of(args.strategy.as_ref()),
     )
     .map(|handle| outputs.with_archive_outfmt(handle));
+    let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input();
     outputs.run_records(
-        args.import.as_ref(),
-        args.strategy.as_ref(),
+        args,
+        strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |outputs| {
+        |args, outputs| {
             search_records(
                 &args,
                 query_records,
@@ -702,7 +709,12 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
         (Some(hold), Err(error)) => hold.end_document_with(error, &refused)?,
         (None, _) => {}
     }
-    let (run_hits, run_subjects, run_found) = written?;
+    let RunHits {
+        hits: run_hits,
+        subjects: run_subjects,
+        found: run_found,
+        scores: run_scores,
+    } = written?;
     if let Some(sink) = hits_sink {
         sink(std::sync::Arc::new(run_hits));
         if let (true, Some(observer)) = (database.is_some(), observer.as_deref_mut()) {
@@ -710,6 +722,9 @@ fn report_batches(mut run: RunReports<'_>, outputs: &mut ReportOutputs<'_>) -> R
             if !run_found.is_empty() {
                 observer.found_subjects(run_found);
             }
+        }
+        if let (Some(scores), Some(observer)) = (run_scores, observer.as_deref_mut()) {
+            observer.subject_scores(scores);
         }
     }
     Ok(())
@@ -738,6 +753,17 @@ impl Write for SharedWarnings<'_> {
     }
 }
 
+/// What `write_run` hands over of the run's hit list.
+struct RunHits {
+    hits: Vec<crate::report::pairwise::PairwiseHit>,
+    /// The database sequences that the hit list names (`FormatObserver::database_subjects`).
+    subjects: Vec<ReportedSubject>,
+    /// The pairs whose sequence the scope finds as a query (`FormatObserver::found_subjects`).
+    found: Vec<FoundSubject>,
+    /// `FormatObserver::subject_scores`, `None` where the observer does not read them.
+    scores: Option<Vec<SubjectScores>>,
+}
+
 /// `report_batches` from the prologs to the epilogs, into `writers` (each format's, behind the
 /// hold of a run that holds its formats) and `documents` (the writer of each XML2 or JSON
 /// document): whatever ends it, `report_batches` then ends the hold. `refusals` say what a
@@ -750,8 +776,7 @@ impl Write for SharedWarnings<'_> {
 /// as the command line's run of it writes them to standard error, and the BLAST archive after the
 /// first format its writer's posts.
 /// `html_posts`: where the `-html` reports' posts go apart from `diagnostics`
-/// (`ReportOutputs::html_posts`). Returns the run's hit list (`wants_hits`) and the database
-/// sequences it names.
+/// (`ReportOutputs::html_posts`). Returns the run's hit list (`wants_hits`) and what goes with it.
 #[allow(clippy::too_many_arguments)]
 fn write_run(
     run: &RunReports<'_>,
@@ -767,11 +792,7 @@ fn write_run(
     later: &mut Option<&mut [Vec<u8>]>,
     observer: &mut Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
     other_outfmts: &[&str],
-) -> Result<(
-    Vec<crate::report::pairwise::PairwiseHit>,
-    Vec<ReportedSubject>,
-    Vec<FoundSubject>,
-)> {
+) -> Result<RunHits> {
     let &RunReports {
         lowercase,
         query_records,
@@ -953,6 +974,9 @@ fn write_run(
     let mut subject_places = std::collections::HashMap::new();
     // The pairs of the run's hit list whose sequence the scope finds as a query.
     let mut run_found: Vec<FoundSubject> = Vec::new();
+    let mut run_scores =
+        crate::api::local_blast::wants_subject_scores(wants_hits, observer.as_deref())
+            .then(Vec::new);
     let mut first_hsp = 0;
     let asks = ReportedAsks::of_all(resolved, other_outfmts);
     // Each format as line RG item X7 sorts its report: the checks of the batches' finds judge each
@@ -1301,6 +1325,23 @@ fn write_run(
             let finds = reported
                 .as_ref()
                 .is_some_and(ReportedSubjects::finds_queries);
+            // The values of the batch's subjects, by the batch's queries and ranks; numbered as
+            // the run's hit list below.
+            let scores = run_scores.is_some().then(|| {
+                SubjectScores::of_hits(
+                    hits.as_deref().unwrap_or_default(),
+                    &TableReport {
+                        sort: search_options.report_sort(),
+                        tblastx: false,
+                        reads: RowReads::StdSegs {
+                            remaps: database.is_none(),
+                        },
+                        parsed: batch_shown(database.as_ref(), reported.as_ref(), shown)
+                            .parsed_subjects(),
+                    },
+                    |q_idx| queries[q_idx].bioseq_length(),
+                )
+            });
             for mut hit in hits.into_iter().flatten() {
                 let q_idx = hit.hit.q_idx as usize;
                 hit.hit.q_idx = u32::try_from(queries_before + q_idx)?;
@@ -1337,6 +1378,14 @@ fn write_run(
                     }
                 }
                 run_hits.push(hit);
+            }
+            for mut scores in scores.into_iter().flatten() {
+                scores.q_idx = u32::try_from(queries_before + scores.q_idx as usize)?;
+                if let Some(reported) = reported.as_ref() {
+                    let place = subject_places[&reported.ordinal(scores.s_idx as usize)];
+                    scores.s_idx = u32::try_from(place)?;
+                }
+                run_scores.get_or_insert_default().push(scores);
             }
         }
         Ok(())
@@ -1406,7 +1455,12 @@ fn write_run(
     }
     run_found.sort_by_key(|subject| subject.pair);
     run_found.dedup_by_key(|subject| subject.pair);
-    Ok((run_hits, run_subjects, run_found))
+    Ok(RunHits {
+        hits: run_hits,
+        subjects: run_subjects,
+        found: run_found,
+        scores: run_scores,
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:195-200
@@ -1463,6 +1517,11 @@ fn search_formats_database(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // The warnings of an imported strategy, as the command line's import posts them before its run.
+    crate::report::archive::read::import::ImportRun::post_warnings(
+        args.import.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
     // parser has checked it, a caller of `run_local` has not.
     super::args::BLASTX_TASK.check(&mut args.task)?;
@@ -1480,13 +1539,14 @@ fn search_formats_database(
     )
     .map(|handle| outputs.with_archive_outfmt(handle));
     crate::utils::threading::validate_threads(args.num_threads as usize)?;
+    let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input();
     outputs.run_records(
-        args.import.as_ref(),
-        args.strategy.as_ref(),
+        args,
+        strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |outputs| {
+        |args, outputs| {
             search_database(
                 &args,
                 query_records,
@@ -1821,10 +1881,14 @@ type ReadOptions = (Vec<app::EarlyFormat>, Vec<Result<ResolvedOptions>>);
 fn read_format_options(args: &BlastxArgs, outfmts: &[&[u8]]) -> Result<ReadOptions> {
     // NCBI parses -outfmt before its option handlers read the subjects (`native::run_inner`);
     // where the argv names a search strategy file a value that does not parse is left to the
-    // formatting handler (`app::early_format_choice`, `check_resolutions`).
+    // formatting handler (`app::early_format_choice`, `check_resolutions`; an import's:
+    // `import::handlers_before_database`).
     let mut choices = Vec::with_capacity(outfmts.len());
     for &outfmt in outfmts {
-        let choice = app::early_format_choice(outfmt, args.export_search_strategy.is_some())?;
+        let choice = app::early_format_choice(
+            outfmt,
+            args.export_search_strategy.is_some() || args.import.is_some(),
+        )?;
         choice.report_format(Program::Blastx, args.out.as_deref())?;
         choices.push(choice);
     }

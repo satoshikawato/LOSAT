@@ -4,7 +4,7 @@ import type { LettersRequest, RecordLetterReader, RecordLetters } from '../../po
 import type { ReactorAbi } from './abi.js';
 
 export class ReactorLetterReader implements RecordLetterReader {
-  /** `reactor` gives the session's shared instance (`reopening`), as the scanner takes it. */
+  /** `reactor` gives the session's shared instance (`reopening`, instance.ts). */
   constructor(private readonly reactor: () => Promise<ReactorAbi>) {}
 
   async *letters({ reader, records }: LettersRequest, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<RecordLetters, void, void> {

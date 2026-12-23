@@ -59,8 +59,9 @@ thread_local! {
 fn import_once(command: Commands, file: &[u8]) -> Result<(Commands, Texts), String> {
     #[cfg(test)]
     IMPORTS.with(|count| count.set(count.get() + 1));
-    let applied =
-        losat::web_adapter::import_strategy(command, file).map_err(|error| error.to_string())?;
+    // The command line's standard error of the failed import, NCBI's message with its line end.
+    let applied = losat::web_adapter::import_strategy(command, file)
+        .map_err(|error| String::from_utf8_lossy(&error.text()).into_owned())?;
     Ok((
         applied.command,
         Texts {

@@ -13,6 +13,7 @@ use std::path::Path;
 
 use crate::record::FastaRecord;
 use crate::report::blast_xml::XmlStats;
+use crate::report::subject_scores::SubjectScores;
 use crate::report::PairwiseHit;
 
 /// What every program's `run_local` returns when its arguments name `-db` (no NCBI counterpart:
@@ -403,7 +404,7 @@ impl OutFile {
 
     /// Makes the file as the command line makes `-out` (`cli::create_out_file`), once, behind the
     /// command line's `-out` stream of the format (`ReportStream::of_library_file`).
-    fn make(&mut self) -> anyhow::Result<()> {
+    pub(crate) fn make(&mut self) -> anyhow::Result<()> {
         match self.state {
             OutState::Unmade => match crate::cli::create_out_file(&self.path) {
                 Ok(file) => {
@@ -426,7 +427,10 @@ impl OutFile {
                 }
             },
             OutState::Made { .. } => Ok(()),
-            OutState::Failed => Err(anyhow::anyhow!("the -out file could not be made")),
+            // A call that goes on after a first attempt failed (`run::refusal_end`'s probe) meets
+            // the same error again where its run makes the file: `create_out_file`'s, which is the
+            // same for every failure of it.
+            OutState::Failed => Err(crate::cli::inaccessible("out", &self.path)),
         }
     }
 
@@ -1116,6 +1120,19 @@ pub trait FormatObserver {
     /// `ReportOutputs::hits` only, and only from a search with such subjects.
     fn found_subjects(&mut self, _subjects: Vec<FoundSubject>) {}
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546
+    /// Whether the observer reads `subject_scores`: the program does not make them otherwise.
+    fn wants_subject_scores(&self) -> bool {
+        false
+    }
+
+    /// The values of NCBI's description table (`-sorthits`) of each subject of the final hit list
+    /// (`ReportOutputs::hits`), in the order of the subjects' first HSPs, whatever the formats and
+    /// `-num_descriptions` are. The call comes once for a hit list, after it, with
+    /// `ReportOutputs::hits` and `wants_subject_scores` only, and not in a PHI-BLAST call, whose
+    /// queries have a table per pattern occurrence.
+    fn subject_scores(&mut self, _scores: Vec<SubjectScores>) {}
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:537-543
     // A PSSM search's query is the PSSM's Bioseq, which the inputs do not hold
     // (`api::Inputs::pssm`): the search reads it with the options.
@@ -1431,6 +1448,14 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.found_subjects(subjects);
     }
 
+    fn wants_subject_scores(&self) -> bool {
+        self.observer.wants_subject_scores()
+    }
+
+    fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
+        self.observer.subject_scores(scores);
+    }
+
     fn pssm_query(&mut self, query: &FastaRecord) {
         self.observer.pssm_query(query);
     }
@@ -1446,6 +1471,15 @@ impl FormatObserver for PlacedObserver<'_> {
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
         self.observer.phi_occurrences(occurrences);
     }
+}
+
+/// Whether a call hands `FormatObserver::subject_scores` over: `hits`: whether it hands the final
+/// hit list over (`ReportOutputs::hits`).
+pub(crate) fn wants_subject_scores(
+    hits: bool,
+    observer: Option<&(dyn FormatObserver + Send + '_)>,
+) -> bool {
+    hits && observer.is_some_and(FormatObserver::wants_subject_scores)
 }
 
 /// The receiver of the final hit list (`ReportOutputs::hits`).
@@ -1588,7 +1622,9 @@ impl<'a> ReportOutputs<'a> {
 
     /// Makes the `-out` file of `run_to_file` (`OutputSink::Out`) where the command line opens its
     /// `-out`: each program's entry calls it after reading the subjects (or the taxid or seqid list
-    /// of `-db`) and before processing the options. The other sinks are not opened here.
+    /// of `-db`) and before processing the options; with an imported strategy, before the database
+    /// arguments, after `-query_loc` and before the `-outfmt` value and the subjects
+    /// (`import::before_database_of_records`). The other sinks are not opened here.
     pub(crate) fn open_out(&mut self) -> anyhow::Result<()> {
         open_out(&mut self.formats)
     }
@@ -1863,9 +1899,10 @@ impl<'a> ReportOutputs<'a> {
     /// A run of records (each program's `run_local` and `run_local_database`) as the command
     /// line's run of the argv starts and ends: `run` searches and reports, with the BLAST archive
     /// (outfmt 11) of `archive`, whose diagnostics stream saves the messages
-    /// (`with_archive_diagnostics`). The warnings of an imported search strategy (`import`,
-    /// `RecoverSearchStrategy`'s: `ImportRun::warning_lines`) are the first of them, before the
-    /// program's own, so the archive holds them too. The run ends with the search strategy file of
+    /// (`with_archive_diagnostics`). The run of an imported search strategy (the import of `args`)
+    /// first takes the arguments that NCBI takes before the database arguments
+    /// (`import::before_database_of_records`), and its archive holds the import's warnings too,
+    /// which the entry posted (`ImportRun::post_warnings`). The run ends with the search strategy file of
     /// the arguments (`strategy`, `strategy::end_run`, LOSAT Web's:
     /// `strategy::open_strategy_file_in`), and then the archive's error archive (`finish_archive`;
     /// `no_query`: the run has no query, NCBI's `Query is Empty!`). Each format's writer takes the
@@ -1874,19 +1911,22 @@ impl<'a> ReportOutputs<'a> {
     /// before that point (NCBI's prolog) stays before the refusal, and a run that NCBI ends before
     /// it keeps what each format was written. The run sees each `File` sink as its file, kept from
     /// the run's first write to its end (`with_kept_files`).
-    pub(crate) fn run_records(
+    pub(crate) fn run_records<A: crate::report::archive::read::import::StrategyArgs>(
         &mut self,
-        import: Option<&crate::report::archive::read::import::ImportRun>,
+        args: A,
         strategy: Option<&crate::report::archive::strategy::StrategyExport>,
         archive: Option<&crate::report::archive::ArchiveHandle>,
         no_query: bool,
-        run: impl FnOnce(&mut ReportOutputs<'_>) -> anyhow::Result<()>,
+        run: impl FnOnce(A, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let run = |outputs: &mut ReportOutputs<'_>| {
-            if let Some(import) = import {
-                outputs.diagnostics.write_all(&import.warning_lines())?;
-            }
-            run(outputs)
+            crate::report::archive::read::import::before_database_of_records(
+                &args,
+                &mut outputs.formats,
+                &mut *outputs.diagnostics,
+                archive,
+            )?;
+            run(args, outputs)
         };
         self.with_kept_files(|outputs| {
             let result = match archive {

@@ -1096,7 +1096,7 @@ fn each_tool_reads_what_its_options_ask_for() {
         } else {
             SeqType::Nucleotide
         };
-        let db_use = crate::report::log_inputs::db_use(program, &words);
+        let (db_use, _) = crate::report::log_inputs::db_use(program, &words);
         files(name.as_bytes(), seqtype, db_use)
     };
     let check = |program: &str, words: &str, name: &str, read: &[&str], unread: &[&str]| {
@@ -1326,10 +1326,27 @@ fn each_tool_reads_what_its_options_ask_for() {
         &[&ids[..], &columns].concat(),
     );
 
-    // blast_formatter: the sequences and their lookups for the formats that show them, and what
-    // the archive's options ask (a taxid list, the filtering algorithm's descriptions).
+    // blast_formatter: the sequences and their lookups for the formats that show them (every
+    // report but 8, 9, 11 and 12, JSON and XML2 only to a file; WQA DECISIONS 186; SAM and the
+    // organism report as an archive of any program reads them until the archive's program is
+    // read, below), and what the archive's options ask (a taxid list, the filtering algorithm's
+    // descriptions).
     let sequences = [&ids[..], &["v.nhr", "v.nsq"]].concat();
-    for outfmt in ["0", "4", "6", "7 qseqid", "10", "20"] {
+    for outfmt in [
+        "0",
+        "4",
+        "5",
+        "6",
+        "7 qseqid",
+        "10",
+        "13 -out x",
+        "14 -out x",
+        "15",
+        "16",
+        "17",
+        "18",
+        "20",
+    ] {
         check(
             "blast_formatter",
             &format!("-outfmt {outfmt}"),
@@ -1338,7 +1355,7 @@ fn each_tool_reads_what_its_options_ask_for() {
             &columns,
         );
     }
-    for outfmt in ["5", "8", "11", "12", "15"] {
+    for outfmt in ["8", "9", "11", "12", "13", "14 -out -"] {
         check(
             "blast_formatter",
             &format!("-outfmt {outfmt}"),
@@ -1347,6 +1364,14 @@ fn each_tool_reads_what_its_options_ask_for() {
             &sequences,
         );
     }
+    // `-out` before `-outfmt` counts as after it.
+    check(
+        "blast_formatter",
+        "-out x -outfmt 14",
+        "v",
+        &sequences,
+        &columns,
+    );
     // A format of another program (`-outfmt 19`, igblastn's AIRR format) ends the run before the
     // database opens (`formats_before_database`).
     check(
@@ -1358,10 +1383,53 @@ fn each_tool_reads_what_its_options_ask_for() {
     );
     check("blast_formatter", "", "v", &sequences, &columns);
     let archived = |name: &str, taxid_list: bool, filtering: bool| {
-        let mut db_use = crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", "8"]);
-        db_use.note_archive_options(taxid_list, filtering);
+        let (mut db_use, _) =
+            crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", "8"]);
+        db_use.note_archive_options(taxid_list, filtering, None);
         files(name.as_bytes(), SeqType::Nucleotide, db_use)
     };
+    // SAM and the organism report read by the archive's program (WQA DECISIONS 187, the native
+    // open trace): SAM of an archive that is not blastn's ends the run before the database
+    // opens; the organism report reads the letters of nucleotide subjects alone.
+    let of_program = |outfmt: &str, name: &'static str, nucleotide: bool| {
+        let (mut db_use, _) =
+            crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", outfmt]);
+        let program = crate::blast_formatter::ProgramType {
+            name,
+            subject_nucleotide: nucleotide,
+            blastn: name == "blastn",
+        };
+        db_use.note_archive_options(false, false, Some(program));
+        files(b"v", SeqType::Nucleotide, db_use)
+    };
+    let headers = [&ids[..], &["v.nhr"]].concat();
+    for (outfmt, name, nucleotide, read) in [
+        ("17", "blastn", true, &sequences[..]),
+        ("17", "tblastx", true, &[][..]),
+        ("17", "blastx", false, &[][..]),
+        ("18", "tblastx", true, &sequences[..]),
+        ("18", "blastx", false, &headers[..]),
+    ] {
+        let got = of_program(outfmt, name, nucleotide);
+        let mut want: Vec<&str> = read.to_vec();
+        if !read.is_empty() {
+            want.push("v.nin");
+        }
+        for file in &want {
+            assert!(
+                got.iter().any(|f| f == file),
+                "{outfmt} {name}: {file} not in {got:?}"
+            );
+        }
+        for file in sequences.iter().chain(&["v.nin"]) {
+            if !want.contains(file) {
+                assert!(
+                    !got.iter().any(|f| f == file),
+                    "{outfmt} {name}: {file} in {got:?}"
+                );
+            }
+        }
+    }
     let plain = archived("m", false, false);
     let filtered = archived("m", false, true);
     let restricted = archived("v", true, false);
@@ -1782,7 +1850,7 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         };
         let before = state();
         assert_ne!(
-            before.0 & super::UF_COMPRESSED,
+            before.0 & crate::report::run_files::UF_COMPRESSED,
             0,
             "{}: the copy of /bin/sh is not compressed (flags {:#x})",
             compressed.display(),
@@ -1802,6 +1870,17 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
         rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, mode).unwrap();
         assert!(super::run_creates(&fifo));
+    }
+    // RL4 item access-one-form (review 1, finding 5): the question is the `-logfile` check's one
+    // form of whether `File::create` opens (`report::run_files::disk_can_create`), whose opening
+    // without emptying tells what the right to write does not: a socket that the process may
+    // write by its mode does not open (Linux `ENXIO`, macOS `EOPNOTSUPP`), and its alias file is
+    // not written (NCBI 2.17.0 then ends in its error of the alias file, exit 2).
+    #[cfg(unix)]
+    {
+        let socket = dir.join("socket.nal");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert!(!super::run_creates(&socket));
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

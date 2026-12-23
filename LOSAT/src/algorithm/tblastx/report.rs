@@ -12,7 +12,7 @@ use crate::config::ScoringMatrix;
 use crate::core::blast_hits::trim_by_max_hsps;
 use crate::core::subject_pos::SubjectPos;
 use crate::report::outfmt6::{write_hit_fields_bytes, OutputConfig};
-use crate::report::pairwise::PairwiseHit;
+use crate::report::pairwise::{PairwiseHit, SumN};
 use crate::report::shown_bioseq::FoundBioseq;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::genetic_code::GeneticCode;
@@ -1093,7 +1093,9 @@ pub(crate) fn pairwise_hits(
 /// which `hits` hold until `set_displayed_identities` replaces them by the display counts (the
 /// first value of `engine_counts`, without counting again). Made before that, when outfmt 0's
 /// rows or the hit records are made and the report reads them (`-sorthits`, or a `-sorthsps`
-/// above 0: `ReportSort::reads_hsp_scores`); a default report reads none and copies none.
+/// above 0: `ReportSort::reads_hsp_scores`), or the caller wants the values of the description table
+/// (`FormatObserver::subject_scores`); a default report of the command line reads none and copies
+/// none.
 pub(crate) fn seqalign_identities(hits: &[TblastxHsp]) -> Vec<u32> {
     hits.iter().map(|hsp| hsp.hit.num_ident as u32).collect()
 }
@@ -1389,7 +1391,7 @@ impl<'a> PairwiseRows<'a> {
             subject_length: Some(subject_length),
             subject_title: crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
             comp_adjust_method: None,
-            sum_n: Some(hsp.num),
+            sum_n: Some(SumN::Linked(hsp.num)),
             subject_stored_gaps: Vec::new(),
             query_stored_gaps: Vec::new(),
             query_case: Default::default(),

@@ -4034,21 +4034,28 @@ Scheduling (each value computed by one thread with the original function; order 
 - `LOSAT_X_MBLUTPREFAULT=1` (BLASTN wherever the read-once fill of `LOSAT_X_MBLUTONCE` builds the contiguous
   megablast lookup table; in the strict set since 2026-10-19 (perf/mb-fill-prefault, evidence at the end of this
   entry): on unless it is `0`) a prefault
-  round before the fill's first update (`blastn/x_mb_lookup_once.rs`, the form of `LOSAT_X_DISCLUTPAR`'s round below,
-  page by page): when the first chunk of the processing order has at least 8 positions per 1,024 cells of the table
-  (131,072 for 4^12 cells, the first chunk of 4 threads), its readers mark the 4 KiB page of each word's cell, and the
-  fill's threads write 0 to the middle element of each marked page (one thread per page, the owner of that element's
-  block) before any cell is updated. The update reads a cell before it writes it, so without the round a fresh page is
+  round before the fill's first update (`blastn/x_mb_lookup_once.rs`, the form and the 2 MiB regions of
+  `LOSAT_X_DISCLUTPAR`'s round below, on the marks of the whole fill): the readers mark the 4 KiB page of each word's
+  cell in the first chunk of the processing order, then, while a 2 MiB region (512 pages by address) within the table
+  has a page not marked and a chunk is left, in the next chunk (its positions read a second time, without the fill's
+  writes); then the fill's threads write 0 to the middle element of each page of the regions within the table whose
+  pages are all marked (one thread per page, the owner of that element's block) before any cell is updated. A region
+  the fill writes in part is not touched: under transparent huge pages a first write can map its whole 2 MiB. The update reads a cell before it writes it, so without the round a fresh page is
   first mapped to the kernel's zero page and then copied on write, which flushes its entry from the TLBs of every other
   CPU running the search; written first, it takes one fault and no flush. Each element written holds the 0 it was
   allocated with (the table is zeroed, NCBI's `calloc`), and only pages the fill writes are marked, so every array
-  and every report is what it is without the round, and at 4 KiB pages it maps no page the fill does not map (no
-  `next_pos` page: the links are written without a read). The saving rests on Linux's zero page and copy-on-write;
+  and every report is what it is without the round, and it maps no page the fill does not map, at 4 KiB pages or
+  huge ones (no `next_pos` page: the links are written without a read). The saving rests on Linux's zero page and copy-on-write;
   the timing evidence is Linux only. Memory: the readers' marks, one bit per page per reader on whole cache lines
   (2,112 bytes per reader for a 4^12 table, 33 KiB at 16 threads), and their OR, freed with the fill. With
   `LOSAT_TIMING` `[TIMING] x_mb_lookup_once` adds `prefault_wall= prefault_max= prefault_sum= prefault_late=` (the
-  round, as the other phases) and `prefault_rounds= prefault_touches=` (fills that ran it, zeros written). (Until
-  2026-10-22 the shadow of `LOSAT_X_PAIRPARSHADOW` built its read-once table with the round and compared every element.)
+  marking of the later chunks and the round, as the other phases) and `prefault_rounds= prefault_touches=` (fills that
+  ran it, zeros written). (Until 2026-10-22 the shadow of `LOSAT_X_PAIRPARSHADOW` built its read-once table with the
+  round and compared every element.) The first form (2026-10-19 to 2026-12-23) ran only when the first chunk had at
+  least 8 positions per 1,024 cells (131,072 for 4^12 cells) and touched every page of that chunk's words: on 300 kb
+  of a 60 bp unit at 4 threads under THP `always` (the fill writes 4,690 of the 12,289 pages of the 3-byte table) it
+  raised max RSS from 33.3 to 65.0 MiB (WSL, 6 of 6 rounds; line PAUD, D1b); the evidence below was measured with
+  that form.
   Evidence. Line R's R5 (workstation, Linux 6.8, THP `madvise`, `v4-R/REPORT_R5.md`): the fills of three E. coli
   genomes (65 records) against LC738868 at 64 threads made 102,000 such copies-on-write, 6.4 million TLB shootdowns
   to the search's CPUs; a probe that wrote every page before the fill removed them (2) and took whole runs to
@@ -4102,8 +4109,7 @@ Scheduling (each value computed by one thread with the original function; order 
   the next cell's byte, and write a link as one 4-byte store whose fourth byte, the next element's first, is not written
   yet (the words come in increasing order of offset); the pool fills (PAIRPAR's and `LOSAT_X_MBLUTONCE`'s) read and write
   every element as exactly its 3 bytes, since the next cell or offset may be another worker's; the prefault round of
-  `LOSAT_X_MBLUTPREFAULT` marks the pages of a cell's first and last byte (12,289 pages of a 4^12 table, at least 98,304
-  positions in the first chunk). The heads are the batch loop's kept table (`LOSAT_X_MBLUTKEEP`) read as bytes: a build
+  `LOSAT_X_MBLUTPREFAULT` marks the pages of a cell's first and last byte (12,289 pages of a 4^12 table). The heads are the batch loop's kept table (`LOSAT_X_MBLUTKEEP`) read as bytes: a build
   takes its first 12,582,913 words; after a 4-byte 4^12 build in the same loop the keep holds the 64 MiB table, and the
   3-byte builds use its start. The readers (`for_each_hit`, `contains_hit`, `count_hits`) find a 3-byte table behind the
   bounds check of the head that already sends the CSR tables of `LOSAT_X_BNCSR` elsewhere, so the scans of 4-byte tables

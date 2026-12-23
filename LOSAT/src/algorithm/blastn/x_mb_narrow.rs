@@ -210,7 +210,7 @@ impl Narrow {
     }
 }
 
-/// Tests only (`x_mb_lookup_once`'s `OnceStats::first_pages`): the pages of `words` (at its address)
+/// Tests only (`x_mb_lookup_once_tests`'s `check_prefault`): the pages of `words` (at its address)
 /// of the words that hold the first or the last byte of a cell other than 0 among the first `cells`:
 /// the pages the read-once fill's marks give for the cells it wrote.
 #[cfg(test)]

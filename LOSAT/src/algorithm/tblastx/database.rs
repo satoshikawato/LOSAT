@@ -986,6 +986,29 @@ pub(crate) struct ReportedSubjects {
     pub(crate) loads: HitLoads,
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
+// `db_subject::RunLoads`)
+/// Whether a batch that NCBI's run reaches reports each of `ranks` ranks: the ranks of the hits
+/// `ordered` (subjects named by rank) of the queries before `reached_end`, the first query of the
+/// first batch whose prefetch the run does not reach (`HitLoads::reached_end`). NCBI's application
+/// ends at the report whose load throws, so no title of a subject that only the batches after it
+/// report is read (line RG-XT item X7-2h-U12: `shared::check_reported_title` refused such a title
+/// with the prefetch off, `shared::TitleReads::Reports`). Asked only where a reported title holds
+/// a byte outside ' ' to '~'.
+#[cold]
+#[inline(never)]
+fn reached_ranks(ordered: &[TblastxHsp], reached_end: usize, ranks: usize) -> Vec<bool> {
+    let mut reached = vec![false; ranks];
+    for hsp in ordered {
+        if (hsp.hit.q_idx as usize) < reached_end {
+            if let Some(by_rank) = reached.get_mut(hsp.hit.s_idx as usize) {
+                *by_rank = true;
+            }
+        }
+    }
+    reached
+}
+
 /// What the XML2 and JSON reports of the reported hits `ordered` (in report order, subjects named
 /// by ordinal id) do at each subject's `Hit` (`HitLoads::of_call`, the one answer, by ordinal id):
 /// `prefetch` tells by the hits' query index whether its batch loads one by one
@@ -1552,6 +1575,9 @@ pub(crate) fn reported_subjects(
     // subjects, by rank, that the reports read of their holders.
     let strings = writers.reads_aligned_rows();
     let mut ranked_parts: Option<Vec<shared::LoadedParts>> = None;
+    // Whether a batch that NCBI's run reaches reports each rank (`reached_ranks`), made once where a
+    // stored title asks.
+    let mut reached = None;
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1563,10 +1589,16 @@ pub(crate) fn reported_subjects(
         })?;
         let title = match header {
             ReportedHeader::Stored(stored) => {
+                // NCBI reads no title of a subject that only the batches after the report whose
+                // load ended the run report (line RG-XT item X7-2h-U12, the twin of TBLASTN's K-N).
+                let read = stored.replaced_bytes
+                    && reached.get_or_insert_with(|| {
+                        reached_ranks(ordered, loads.reached_end(spans, queries), ordinals.len())
+                    })[rank];
                 shared::check_reported_title(
                     &database.db,
                     ordinal,
-                    stored.replaced_bytes,
+                    read,
                     shown.titles,
                     database.program,
                 )?;

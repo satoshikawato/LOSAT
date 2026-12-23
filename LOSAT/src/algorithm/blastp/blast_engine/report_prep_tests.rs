@@ -344,3 +344,22 @@ fn psiblast_cut_counts_following_matching_subject_records_as_one() {
         [1]
     );
 }
+
+// Line RG-XT item X7-2h-U12 (K-B): the end of a call's reports where LOSAT refused a read of a later
+// batch's titles (`held_title_end`): the stop of a batch's prefetch before the refused batch comes
+// first; one at that batch or after it is never reached (the refusal, or the run's end before it,
+// comes first), and the reports end at the refused batch.
+#[test]
+fn the_reports_end_at_the_first_of_a_prefetch_stop_and_a_refused_batch() {
+    // No refusal: the stop's batch, else every list.
+    assert_eq!(held_title_end(None, Some(2..3), 5), (Some(2..3), 2));
+    assert_eq!(held_title_end(None, None, 5), (None, 5));
+    // A stop before the refused batch.
+    assert_eq!(held_title_end(Some(3), Some(1..2), 5), (Some(1..2), 1));
+    // A stop at the refused batch or after it: dropped.
+    assert_eq!(held_title_end(Some(3), Some(3..4), 5), (None, 3));
+    assert_eq!(held_title_end(Some(3), Some(4..5), 5), (None, 3));
+    assert_eq!(held_title_end(Some(3), None, 5), (None, 3));
+    // Never past the lists.
+    assert_eq!(held_title_end(Some(7), None, 5), (None, 5));
+}

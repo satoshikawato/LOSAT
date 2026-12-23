@@ -285,3 +285,32 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         }
     }
 }
+
+// Line RG-XT item X7-2h-U12 (the twin of TBLASTN's K-N): the ranks that a batch NCBI's run reaches
+// reports (`reached_ranks`), the hits of the queries before the first query of the first batch
+// whose prefetch the run does not reach (`HitLoads::reached_end`): no title of a rank that only the
+// later batches report is checked (`reported_subjects`).
+#[test]
+fn the_reached_ranks_are_those_of_the_queries_before_the_reached_end() {
+    let hit = |query: u32, rank: u32| {
+        let mut hsp = hit_on(rank);
+        hsp.hit.q_idx = query;
+        hsp
+    };
+    // Queries 0 to 3 report ranks 0, 1 and 2, 0, and 3; rank 4 none.
+    let ordered = [hit(0, 0), hit(1, 1), hit(2, 2), hit(2, 0), hit(3, 3)];
+    assert_eq!(
+        reached_ranks(&ordered, 2, 5),
+        [true, true, false, false, false]
+    );
+    // Query 2's batch reached: rank 0 is reported by it too.
+    assert_eq!(
+        reached_ranks(&ordered, 3, 5),
+        [true, true, true, false, false]
+    );
+    assert_eq!(
+        reached_ranks(&ordered, 4, 5),
+        [true, true, true, true, false]
+    );
+    assert_eq!(reached_ranks(&ordered, 0, 5), [false; 5]);
+}

@@ -4029,16 +4029,20 @@ impl<'a> HeaderReader<'a> {
         let _ = self.batches.set(starts);
     }
 
-    /// The place in NCBI's order of a read of `phase` by `query`: its batch's (`batches`), then
-    /// its phase's, then its query's.
-    fn order(&self, phase: Utf8Phase, query: usize) -> u128 {
-        let batch = self.batches.get().map_or(0, |starts| {
+    /// The first query of the batch of the reader's query `query` (`batches`; 0 without them).
+    pub(crate) fn batch_start(&self, query: usize) -> usize {
+        self.batches.get().map_or(0, |starts| {
             starts[..starts.partition_point(|&start| start <= query)]
                 .last()
                 .copied()
                 .unwrap_or(0)
-        });
-        phase.order(batch, query)
+        })
+    }
+
+    /// The place in NCBI's order of a read of `phase` by `query`: its batch's (`batch_start`),
+    /// then its phase's, then its query's.
+    fn order(&self, phase: Utf8Phase, query: usize) -> u128 {
+        phase.order(self.batch_start(query), query)
     }
 
     /// Notes the reads of the batches' fetches and Seq-aligns that come before those of the

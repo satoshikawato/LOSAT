@@ -12942,6 +12942,25 @@ impl HitLoads {
         self.reached.is_some()
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
+    // `RunLoads`)
+    /// The first report of the first of the query batches `batches` (each batch's reports, in
+    /// order) whose prefetch NCBI's run does not reach ([`HitLoads::prefetches`] of its first
+    /// report), or `end` where it reaches every one: NCBI's application ends at the report whose
+    /// load throws, so no batch from there on is read, prefetched or checked. The one answer of a
+    /// call's checks of the batches that its run reaches (line RG-XT item X7-2h-U12: BLASTP's and
+    /// TBLASTX's checks of the reported titles), as of a batch whose reads LOSAT refuses
+    /// ([`HitLoads::prefetches`] of its first report).
+    pub fn reached_end(&self, batches: &[std::ops::Range<usize>], end: usize) -> usize {
+        if !self.run_ended() {
+            return end;
+        }
+        batches
+            .iter()
+            .find(|batch| !batch.is_empty() && !self.prefetches(batch.start))
+            .map_or(end, |batch| batch.start.min(end))
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp (`SeqidToOid`,
     // cited at `common::database::HeaderReader::resolution`): the lookup of a Seq-align id reads
     // the headers of its candidates (the version check) before it throws on a volume's file.

@@ -1770,6 +1770,14 @@ impl<'a> CallTitles<'a> {
             listed.read_titles(database, hit_lists, &starts)
         }
         .map_err(|error| self.after_seq_aligns(error, listed, hit_lists))?;
+        // LOSAT's refusal of a read of the call's first batch: the run reaches that batch (the calls
+        // before passed their reports), so it comes now; a later batch's waits for the run's end
+        // (`ListedTitles::title_refusal`).
+        if titles.refused_batch() == starts.first().copied() {
+            if let Some(refusal) = titles.take_title_refusal() {
+                return Err(refusal);
+            }
+        }
         if let Some(read) = &titles.utf8 {
             let batch = self
                 .batches
@@ -2014,7 +2022,8 @@ impl ListedSubjects {
     /// Reads the definition lines of the subjects of the final hit lists (`hit_lists`,
     /// after the redo and before anything is dropped from them), in NCBI's order. A reader
     /// error of NCBI's own is an `ErrorAfterBatchReports` that names the query whose hit list
-    /// reached it; LOSAT's refusals are errors of their own.
+    /// reached it; LOSAT's refusal of a read ends the reads and is held with its batch
+    /// (`ParsedSubjects::read_or_hold`, `ListedTitles::title_refusal`).
     pub(super) fn read_titles<'a>(
         &'a self,
         database: &'a BlastpDatabase,
@@ -2024,7 +2033,7 @@ impl ListedSubjects {
         let mut titles: Vec<Option<shared::StoredTitle>> = vec![None; self.ordinals.len()];
         let mut parsed = ParsedSubjects::default();
         let headers = self.header_reader(database, batch_starts);
-        for (query, hit_list) in hit_lists.iter().enumerate() {
+        'reads: for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
@@ -2035,14 +2044,18 @@ impl ListedSubjects {
                     continue;
                 }
                 let ordinal = self.ordinals[rank];
-                titles[rank] = Some(parsed.read(
+                let Some(stored) = parsed.read_or_hold(
                     database,
                     &headers,
                     rank,
                     ordinal,
                     query,
                     self.ordinals.len(),
-                )?);
+                )?
+                else {
+                    break 'reads;
+                };
+                titles[rank] = Some(stored);
             }
         }
         let mut records = Vec::with_capacity(self.ordinals.len());
@@ -2079,6 +2092,7 @@ impl ListedSubjects {
             replaced_title_bytes,
             sources,
             parsed: parsed.by_rank,
+            title_refusal: parsed.refused,
             program: database.program,
             utf8: headers.first_utf8(),
             seen: Default::default(),
@@ -2351,6 +2365,9 @@ pub(super) struct ListedTitles<'a> {
     /// The subjects with parsed Seq-ids, by rank (empty when no reported subject has them;
     /// their entry of `shown` is the title of their first definition line).
     pub(super) parsed: Vec<Option<Arc<ParsedSubject>>>,
+    /// LOSAT's refusal of a read above, which ended the reads (`ParsedSubjects::read_or_hold`):
+    /// raised where NCBI's run reaches its batch (`report_prep::prefetch_reported_subjects`).
+    title_refusal: Option<HeldTitleRefusal>,
     /// The program that LOSAT's refusals name (`BlastpDatabase::program`).
     program: &'static str,
     /// The first read of the reads above, in NCBI's order, of a record that holds a UTF8String
@@ -2380,6 +2397,7 @@ pub(super) struct HeldTitles {
     replaced_title_bytes: Vec<bool>,
     sources: Vec<crate::report::defline::SourceTaxname>,
     parsed: Vec<Option<Arc<ParsedSubject>>>,
+    title_refusal: Option<HeldTitleRefusal>,
     program: &'static str,
     utf8: Option<shared::Utf8Read>,
     seen: crate::report::query_bioseq::FoundShown,
@@ -2389,6 +2407,16 @@ pub(super) struct HeldTitles {
 }
 
 impl ListedTitles<'_> {
+    /// The first query of the batch whose read LOSAT refused (`title_refusal`), where one did.
+    pub(super) fn refused_batch(&self) -> Option<usize> {
+        self.title_refusal.as_ref().map(|held| held.batch)
+    }
+
+    /// LOSAT's refusal of a read of the batch `refused_batch`, where the run reaches it: taken once.
+    pub(super) fn take_title_refusal(&self) -> Option<anyhow::Error> {
+        self.title_refusal.as_ref().and_then(HeldTitleRefusal::take)
+    }
+
     /// The titles without their borrows (`HeldTitles`).
     pub(super) fn held(self) -> HeldTitles {
         HeldTitles {
@@ -2396,6 +2424,7 @@ impl ListedTitles<'_> {
             replaced_title_bytes: self.replaced_title_bytes,
             sources: self.sources,
             parsed: self.parsed,
+            title_refusal: self.title_refusal,
             program: self.program,
             utf8: self.utf8,
             seen: self.seen,
@@ -2427,6 +2456,8 @@ impl HeldTitles {
             replaced_title_bytes: self.replaced_title_bytes.clone(),
             sources: self.sources.clone(),
             parsed,
+            // Made after the call's prefetch, which raised or dropped it.
+            title_refusal: None,
             program: self.program,
             utf8: self.utf8.clone(),
             seen: self.seen.clone(),
@@ -2449,6 +2480,7 @@ impl HeldTitles {
             replaced_title_bytes: self.replaced_title_bytes,
             sources: self.sources,
             parsed: self.parsed,
+            title_refusal: self.title_refusal,
             program: self.program,
             utf8: self.utf8,
             seen: self.seen,
@@ -2459,13 +2491,71 @@ impl HeldTitles {
     }
 }
 
-/// The reported subjects with parsed Seq-ids of `ListedSubjects::read_titles`, by rank.
+/// LOSAT's refusal of a read of a call's reported subjects' titles (`ParsedSubjects::read_or_hold`),
+/// held with the first query of the batch whose Seq-aligns make the read (`batch`, in the call's
+/// numbering): raised once, where NCBI's run reaches that batch
+/// (`report_prep::prefetch_reported_subjects`); a run that ends before it never makes the read.
+pub(super) struct HeldTitleRefusal {
+    batch: usize,
+    refusal: std::sync::Mutex<Option<anyhow::Error>>,
+}
+
+impl HeldTitleRefusal {
+    fn of(batch: usize, refusal: anyhow::Error) -> Self {
+        Self {
+            batch,
+            refusal: std::sync::Mutex::new(Some(refusal)),
+        }
+    }
+
+    /// The refusal, taken (the call that raises it ends).
+    fn take(&self) -> Option<anyhow::Error> {
+        self.refusal
+            .lock()
+            .expect("the held refusal is not poisoned")
+            .take()
+    }
+}
+
+/// The reported subjects with parsed Seq-ids of `ListedSubjects::read_titles`, by rank, and
+/// LOSAT's refusal of a read that ended the reads (`read_or_hold`).
 #[derive(Default)]
 pub(super) struct ParsedSubjects {
     pub(super) by_rank: Vec<Option<Arc<ParsedSubject>>>,
+    pub(super) refused: Option<HeldTitleRefusal>,
 }
 
 impl ParsedSubjects {
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
+    // `db_subject::RunLoads`)
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-288
+    /// [`Self::read`] in the reads of a call's titles, which BLASTP makes for every batch of the
+    /// call at once (`ListedSubjects::read_titles`): NCBI makes a batch's reads where it makes the
+    /// batch's Seq-aligns, after the reports of the batches before, and its run ends where a batch
+    /// before stops at its prefetch or a report's load throws. So LOSAT's refusal of a read is held
+    /// with the first query of its batch (`HeaderReader::batch_start`) and ends the reads (`None`):
+    /// the run raises it where it reaches that batch (`report_prep::prefetch_reported_subjects`,
+    /// line RG-XT item X7-2h-U12, K-B). NCBI's reader error (`ErrorAfterBatchReports`) is
+    /// returned, as the failure of its batch.
+    pub(super) fn read_or_hold(
+        &mut self,
+        database: &BlastpDatabase,
+        headers: &shared::HeaderReader<'_>,
+        rank: usize,
+        ordinal: u32,
+        query: usize,
+        ranks: usize,
+    ) -> Result<Option<shared::StoredTitle>> {
+        match self.read(database, headers, rank, ordinal, query, ranks) {
+            Ok(stored) => Ok(Some(stored)),
+            Err(error) if error.is::<ErrorAfterBatchReports>() => Err(error),
+            Err(refusal) => {
+                self.refused = Some(HeldTitleRefusal::of(headers.batch_start(query), refusal));
+                Ok(None)
+            }
+        }
+    }
+
     /// Reads the header of the subject `ordinal` of rank `rank` (of `ranks`) of `database` with
     /// `headers` (its reader), where the hit list of query `query` reaches it
     /// (`shared::read_header`): its stored title (`shared::StoredTitle`), or for a sequence with

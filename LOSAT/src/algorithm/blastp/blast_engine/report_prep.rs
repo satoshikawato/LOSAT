@@ -1200,9 +1200,13 @@ pub(super) fn prefetch_reported_subjects(
                 &batch_scope,
             )
         });
-    let reported_lists = &hit_lists[..prefetch_stop
+    // The batch whose read of the titles LOSAT refused (`held_title_end`) ends the reports too.
+    let refused_batch = listed_titles
         .as_ref()
-        .map_or(hit_lists.len(), |span| span.start)];
+        .and_then(database::ListedTitles::refused_batch);
+    let (prefetch_stop, reported_end) =
+        held_title_end(refused_batch, prefetch_stop, hit_lists.len());
+    let reported_lists = &hit_lists[..reported_end];
     // psiblast's XML2 and JSON documents hold each query's report until the next query's first
     // result (`Xml2Run::holds_back`; a database search, so not a `-subject` one).
     let iterative = holds_reports(args);
@@ -1426,6 +1430,8 @@ pub(super) fn prefetch_reported_subjects(
     // (`HitLoads::reaches`; review 3 of line DBID pfoff-3, N1). The writer ends the run at that
     // report with its error.
     let prefetch_stop = prefetch_stop.filter(|span| hit_loads.prefetches(span.start));
+    // So is the held refusal of a later batch's read (`raise_reached_title_refusal`).
+    raise_reached_title_refusal(listed_titles.as_ref(), refused_batch, &walks)?;
     let title_reads = call_title_reads(args, live, batch_prefetch.limit());
     // The walks' `m_Ids` (`HitLoads::of_noted`), kept only for the records of psiblast's and
     // deltablast's call, below.
@@ -2073,6 +2079,50 @@ pub(super) fn prefetch_reported_subjects(
         dropped_loads,
         answers,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-288
+/// The end of a call's reports (`prefetch_reported_subjects`, of its `lists` final hit lists) where
+/// LOSAT refused a read of a later batch's titles, held (`ListedTitles::title_refusal`, the
+/// batch's first query `refused_batch`): NCBI makes that batch's reads with its Seq-aligns, before
+/// its prefetch, so no stop of its prefetch or of a later batch's (`prefetch_stop`,
+/// `ListedTitles::prefetch_stop`) comes first, and the reports end before that batch; the refusal
+/// is raised where NCBI's run reaches it (`raise_reached_title_refusal`; line RG-XT item
+/// X7-2h-U12, K-B). Returned: the stop that comes first and the end of the reported lists.
+fn held_title_end(
+    refused_batch: Option<usize>,
+    prefetch_stop: Option<Range<usize>>,
+    lists: usize,
+) -> (Option<Range<usize>>, usize) {
+    let prefetch_stop =
+        prefetch_stop.filter(|span| refused_batch.is_none_or(|batch| span.start < batch));
+    let end = prefetch_stop
+        .as_ref()
+        .map(|span| span.start)
+        .or(refused_batch)
+        .map_or(lists, |end| end.min(lists));
+    (prefetch_stop, end)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
+// `db_subject::RunLoads`)
+/// LOSAT's held refusal of a read of the batch of the first query `refused_batch`
+/// (`held_title_end`), where the run of a format of the call reaches that batch (`walks`, each
+/// answer's: `HitLoads::prefetches` of its first query, numbered after the reports): before any
+/// byte, as a refusal of the reads of the call's first batch (`CallTitles::titles`). A run whose
+/// every walk ends before it (a report's load that throws) never makes the read: the writers end
+/// at that report.
+fn raise_reached_title_refusal(
+    titles: Option<&database::ListedTitles<'_>>,
+    refused_batch: Option<usize>,
+    walks: &[crate::report::db_subject::HitLoads],
+) -> Result<()> {
+    if refused_batch.is_some_and(|batch| walks.iter().any(|walk| walk.prefetches(batch))) {
+        if let Some(refusal) = titles.and_then(database::ListedTitles::take_title_refusal) {
+            return Err(refusal);
+        }
+    }
+    Ok(())
 }
 
 /// The call's answers where a subject's lookup throws where its batch's prefetch is off
@@ -3412,14 +3462,21 @@ fn check_answer_reports(
     } = *prep;
     let titles = listed_titles.as_ref().expect("the checks of listed titles");
     let db = database.expect("listed titles are a database's");
-    titles.check_reported_titles(db, reported_lists, title_reads)?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
+    // `db_subject::RunLoads`)
+    // The titles that the reports read are those of the batches that the run reaches
+    // (`HitLoads::reached_end`): NCBI's application ends at the report whose load throws and reads
+    // no title of a later batch (line RG-XT item X7-2h-U12, the twin of TBLASTN's K-N).
+    let read_lists =
+        &reported_lists[..hit_loads.reached_end(prep.batch_ranges, reported_lists.len())];
+    titles.check_reported_titles(db, read_lists, title_reads)?;
     // For psiblast and rpsblast (`prunes_after_traceback`), Seq-aligns read subjects beyond
     // `-max_target_seqs` before `PruneSeqalign`: refuse any replaced title read before the cut
     // in the batches before the prefetch's stop too, so no round silently reads a bad title into
     // NCBI's header cache.
     for &rank in pre_prune_replaced_titles
         .iter()
-        .take(reported_lists.len())
+        .take(read_lists.len())
         .flatten()
     {
         titles.check_rank_title(db, rank, title_reads)?;

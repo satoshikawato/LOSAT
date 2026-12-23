@@ -190,35 +190,35 @@ F2DB267A4543E9BEF47570192012375D1156C500D3852F46D86DB56C59A9E127142439B0B9'H
         type partial,
         dim 2,
         score {
-              {
-                id str "score",
-                value int 198
-              },
-              {
-                id str "blast_score",
-                value int 198
-              },
-              {
-                id str "e_value",
-                value real { 100064350032439, 10, -38 }
-              },
-              {
-                id str "bit_score",
-                value real { 93625458264124, 10, -12 }
-              },
-              {
-                id str "num_ident",
-                value int 38
-              },
-              {
-                id str "num_positives",
-                value int 38
-              },
-              {
-                id str "hsp_percent_coverage",
-                value real { 33, 10, 0 }
-              }
-            },
+          {
+            id str "score",
+            value int 198
+          },
+          {
+            id str "blast_score",
+            value int 198
+          },
+          {
+            id str "e_value",
+            value real { 100064350032439, 10, -38 }
+          },
+          {
+            id str "bit_score",
+            value real { 93625458264124, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 38
+          },
+          {
+            id str "num_positives",
+            value int 38
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 33, 10, 0 }
+          }
+        },
         segs std {
           {
             dim 2,

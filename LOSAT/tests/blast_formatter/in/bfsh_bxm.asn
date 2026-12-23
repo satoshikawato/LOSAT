@@ -1555,14 +1555,57 @@ D8F317A00FD40073F5EC16146771D0'H
           }
         }
       }
-    
     },
     masks {
-      { locations { packed-int { { from 20, to 40, id local str "Query_2" } } }, frame plus3 },
-      { locations { packed-int { { from 3, to 8, id local str "Query_2" } } }, frame plus3 },
-      { locations { packed-int { { from 30, to 60, id local str "Query_2" } } }, frame plus2 },
-      { locations { packed-int { { from 0, to 60, id local str "Query_2" } } }, frame minus2 },
+      {
+        locations {
+          packed-int {
             {
+              from 20,
+              to 40,
+              id local str "Query_2"
+            }
+          }
+        },
+        frame plus3
+      },
+      {
+        locations {
+          packed-int {
+            {
+              from 3,
+              to 8,
+              id local str "Query_2"
+            }
+          }
+        },
+        frame plus3
+      },
+      {
+        locations {
+          packed-int {
+            {
+              from 30,
+              to 60,
+              id local str "Query_2"
+            }
+          }
+        },
+        frame plus2
+      },
+      {
+        locations {
+          packed-int {
+            {
+              from 0,
+              to 60,
+              id local str "Query_2"
+            }
+          }
+        },
+        frame minus2
+      },
+      {
         locations {
           packed-int {
             {

@@ -43,6 +43,7 @@
 //! statement-for-statement copy of the two-hit diagonal-array branch of
 //! `extend_offset_pairs` (`run_array`, `seed_stage_array`).
 
+use super::super::x_bnunits::{self, ScanPoint};
 use super::super::x_ctx_o1::{XCtxGet, XNone, XView};
 use super::super::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, mask_lookup_index,
@@ -1798,6 +1799,8 @@ fn seed_stage_latest(
     lean: bool,
     lists: bool,
 ) -> StageStats {
+    // the maps start at `bound0`, the chunk's first position: a stage from its start only
+    debug_assert_eq!(x.from, ScanPoint::START);
     let (fold_part, owner) = match parts {
         Some(parts) => (
             Some(part::FoldPart {
@@ -1848,6 +1851,7 @@ fn seed_stage_of<const LEAN: bool, const MEMO: bool, const MAP: bool>(
         1,
         x.subject_masked,
         STRIPS_PER_THREAD * threads.max(4),
+        x.from,
     );
     let produce = |i: usize, out: &mut Vec<Seed>| scan_strip_disc(x, disc, &jobs[i], out);
     if let Some(fold_part) = fold_part {
@@ -2098,9 +2102,16 @@ pub(super) fn run(
     reach_lean(true);
     // EXPERIMENT (LOSAT_X_DCLATEST): the folds keep maps of the latest inserts (every chunk of
     // the stage has the bounds, `latest_bound`), unless the chunk's scan ranges step back
-    // (`latest_ranges_ascend`: those go to the chains).
+    // (`latest_ranges_ascend`: those go to the chains). EXPERIMENT (LOSAT_X_BNUNITS): a stage
+    // from a later point than the chunk's start (`x.from`) goes to the chains too, the exact path
+    // on the table its reference prefix left (the maps start empty at the chunk's first
+    // position), counted as `x_bnunits::count_chains_fallback`.
     let latest = if latest_on() {
         latest_bound(x).filter(|_| {
+            if x.from != ScanPoint::START {
+                x_bnunits::count_chains_fallback();
+                return false;
+            }
             let ascend = latest_ranges_ascend(x, disc.template_length);
             latest::count_stage(ascend);
             ascend
@@ -2510,6 +2521,7 @@ fn seed_stage_array_of<const LEAN: bool>(
         1,
         x.subject_masked,
         STRIPS_PER_THREAD * threads.max(4),
+        x.from,
     );
     let produce = |i: usize, out: &mut Vec<Seed>| scan_strip_disc(x, disc, &jobs[i], out);
     let mut stats = StageStats {

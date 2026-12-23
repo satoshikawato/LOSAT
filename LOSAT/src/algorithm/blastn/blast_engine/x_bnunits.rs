@@ -21,6 +21,35 @@
 //! the steps of a pair (`pair_extend::extend_offset_pairs`), so the state is the reference's after
 //! the words before the stop. A walk from that point (`ScanHook::from`) visits the rest: the ranges
 //! before it are skipped, its range starts at the point, the later ranges whole.
+//!
+//! Stage entries from a point. The seed stages of the strips (`x_pair_seed::run`, `na::run`,
+//! `disc::run` and `disc::run_array`) take the point in their inputs (`Inputs::from`,
+//! `NaInputs::from`; `ScanPoint::START` at every caller): `plan_strips` cuts only the walk from
+//! the point (`ScanPoint::clip` again, ranges by ordinal), with the strips on the grid of their
+//! ranges, and the stages fold those strips on the table and after the hits the reference prefix
+//! left (the partitioned folds copy the table and append after the hits there). A disc stage from
+//! a later point takes the chains, not the maps of LOSAT_X_DCLATEST (`count_chains_fallback`). So
+//! the reference walk stopped at a point, then a stage from it, leaves the table and hits of the
+//! stage from `START`, which is the reference's (the strips' exactness).
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// The disc stages (`x_pair_seed_disc::run`) from a point after the chunk's start that took the
+/// chains where LOSAT_X_DCLATEST would have taken its maps (`count_chains_fallback`).
+static CHAINS_FALLBACK: AtomicU64 = AtomicU64::new(0);
+
+/// Count a disc stage from a point after the chunk's start that goes to the chains (the maps of
+/// LOSAT_X_DCLATEST start empty at the chunk's first position, so they do not take over the table
+/// the reference prefix left).
+pub(super) fn count_chains_fallback() {
+    CHAINS_FALLBACK.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The count of `count_chains_fallback` (the tests read it; stage C reports it).
+#[cfg(test)]
+pub(super) fn chains_fallback() -> u64 {
+    CHAINS_FALLBACK.load(Ordering::Relaxed)
+}
 
 /// A point of a chunk's walk: the ordinal of a scan range (the count of the ranges that
 /// `scan_subject_kmers_with_offsets` hands to its closure before it, the count `plan_strips`'

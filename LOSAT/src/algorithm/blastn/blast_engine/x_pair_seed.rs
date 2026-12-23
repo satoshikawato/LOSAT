@@ -42,6 +42,7 @@
 //! 8, `-task blastn-short`) goes to the child module `na` (`x_pair_seed_na.rs`,
 //! LOSAT_X_PAIRPARNA, called by `run.rs` as `run_na`).
 
+use super::x_bnunits::ScanPoint;
 use super::DiagStruct;
 use super::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, first_scan_range,
@@ -124,6 +125,11 @@ pub(super) struct Inputs<'a> {
     pub(super) diagnostics: bool,
     pub(super) one_subject_owner: bool,
     pub(super) timing: Option<&'a BlastnTiming>,
+    /// The point of the chunk's scan where the stage starts: `ScanPoint::START` (every caller),
+    /// the whole chunk. EXPERIMENT (LOSAT_X_BNUNITS): a later point takes the rest of a chunk
+    /// whose reference scan (`scan_two_stage_lookup` with a hook) stopped there, on the table and
+    /// hits that scan left (`plan_strips` cuts only what remains).
+    pub(super) from: ScanPoint,
 }
 
 /// The diagonal array of `prelim_subject::prelim_chunk_hits` (a query block of at most 8000
@@ -528,6 +534,15 @@ pub(super) fn takes_owner_chunks(
 /// subject when it is unmasked, else its `seq_ranges` one by one), each cut into strips of at
 /// most `per` grid points; the last strip of a range ends at the range's end. `s_range` is the
 /// range's `scan_range[2] + lut_word_length`.
+///
+/// `from` (EXPERIMENT LOSAT_X_BNUNITS; `ScanPoint::START` everywhere else): the plan covers the
+/// walk from that point only, as `ScanPoint::clip` cuts it (the ranges before the point's range
+/// skipped by their ordinal, which keeps a soft range that steps back below the point; the point's
+/// range from the point; the later ranges whole), and `per` is set from what remains. Each range
+/// part is cut from where it starts, on its range's grid (the point is a grid point of its range).
+/// From `START` every range is kept from its start (the walk yields only `start <= end`), so the
+/// plan is the one before the parameter, bit for bit.
+#[allow(clippy::too_many_arguments)]
 fn plan_strips(
     seq_ranges: &[(i32, i32)],
     s_len: usize,
@@ -536,6 +551,7 @@ fn plan_strips(
     scan_step: usize,
     subject_masked: bool,
     target_strips: usize,
+    from: ScanPoint,
 ) -> Vec<StripJob> {
     if seq_ranges.is_empty() || scan_step == 0 {
         return Vec::new();
@@ -547,10 +563,16 @@ fn plan_strips(
         lut_word_length,
         subject_masked,
     );
-    // the reference's loop over the ranges, walked again for each pass (no list of them)
+    // the reference's loop over the ranges, walked again for each pass (no list of them), from
+    // `from`: a range is identified by its ordinal in the walk, not by its offsets
     let ranges = |f: &mut dyn FnMut(usize, usize)| {
+        let mut ordinal = 0usize;
         scan_subject_kmers_with_offsets(seq_ranges, word_length, lut_word_length, first, |s, e| {
-            f(s, e)
+            let range = ordinal;
+            ordinal += 1;
+            if let Some(s) = from.clip(range, s, e) {
+                f(s, e)
+            }
         })
     };
     let grid_points = |start: usize, end: usize| {
@@ -1572,6 +1594,7 @@ fn seed_stage_of(
         x.scan_step,
         x.subject_masked,
         strips_per_thread * threads.max(4),
+        x.from,
     );
     let produce = |i: usize, out: &mut Vec<Seed>| scan_strip(x, &jobs[i], out);
     if let Some(fold_part) = fold_part {

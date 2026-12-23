@@ -183,6 +183,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             diagnostics: false,
             one_subject_owner: true,
             timing: None,
+            from: ScanPoint::START,
         };
         let new_hash = || {
             let mut h = DiagHashTable::new(0);

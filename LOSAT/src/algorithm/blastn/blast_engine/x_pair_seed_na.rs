@@ -42,6 +42,7 @@
 //! threads on and 1,465 offsets (about 2.3 MB) at 4 threads; the seeds in flight stay at about
 //! (`AHEAD_PER_THREAD` + 1) x threads strips.
 
+use super::super::x_bnunits::ScanPoint;
 use super::super::x_diag_lv;
 use super::super::{
     extend_hit_ungapped_approx_ncbi, extend_hit_ungapped_exact_ncbi, BlastnTiming, DiagHashTable,
@@ -108,6 +109,11 @@ pub(in super::super) struct NaInputs<'a> {
     pub(in super::super) diagnostics: bool,
     pub(in super::super) one_subject_owner: bool,
     pub(in super::super) timing: Option<&'a BlastnTiming>,
+    /// The point of the chunk's scan where the stage starts: `ScanPoint::START` (every caller),
+    /// the whole chunk. EXPERIMENT (LOSAT_X_BNUNITS): a later point takes the rest of a chunk
+    /// whose reference scan (`scan_na_lookup` with a hook) stopped there, on the table and hits
+    /// that scan left (`plan_strips` cuts only what remains).
+    pub(in super::super) from: ScanPoint,
 }
 
 impl NaInputs<'_> {
@@ -536,6 +542,7 @@ fn seed_stage_of(
         x.scan_step,
         x.subject_masked,
         target_strips,
+        x.from,
     );
     let produce = |i: usize, out: &mut Vec<Seed>| scan_strip_na(x, &jobs[i], out);
     if let Some(fold_part) = fold_part {

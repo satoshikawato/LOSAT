@@ -296,6 +296,7 @@ fn inputs<'a>(
         diagnostics: false,
         one_subject_owner: true,
         timing: None,
+        from: ScanPoint::START,
     }
 }
 
@@ -2662,6 +2663,7 @@ fn the_hoisted_csr_scan_gives_the_seeds_and_stops_of_the_csr_scan() {
                         1,
                         masked,
                         strips,
+                        ScanPoint::START,
                     );
                     assert!(!jobs.is_empty());
                     for (j, job) in jobs.iter().enumerate() {
@@ -2868,7 +2870,16 @@ fn the_csr_scan_in_blocks_gives_the_seeds_and_stops_of_the_scan_per_word() {
             subject_seq_ranges: &whole,
             ..inputs(&c, &lookup, 0, 40)
         };
-        let full = plan_strips(&whole, s_len, template_length, template_length, 1, false, 1);
+        let full = plan_strips(
+            &whole,
+            s_len,
+            template_length,
+            template_length,
+            1,
+            false,
+            1,
+            ScanPoint::START,
+        );
         assert_eq!(full.len(), 1);
         let full = full[0];
         let hits = csr_hit_words(&x, disc, full.start, full.end);

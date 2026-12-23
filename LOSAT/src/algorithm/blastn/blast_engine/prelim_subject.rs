@@ -709,6 +709,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     diagnostics: scan.diagnostics,
                     one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
                     timing: scan.timing_ref,
+                    from: super::x_bnunits::ScanPoint::START,
                 },
                 diag_hash,
                 x_pair_seed::DiagArray {
@@ -805,6 +806,7 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
                     diagnostics: scan.diagnostics,
                     one_subject_owner: !batch.use_parallel && reuse_prelim_hits,
                     timing: scan.timing_ref,
+                    from: super::x_bnunits::ScanPoint::START,
                 },
                 diag_hash,
                 ungapped_hits,

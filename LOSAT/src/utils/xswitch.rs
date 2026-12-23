@@ -198,7 +198,7 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_BXCHUNKFLOW` (BLASTX's chunks of a split query searched one after another, each chunk's
 /// subjects as the subject flow on the whole pool, where each chunk has enough tasks for the pool,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
-/// verified and timed with it on and off; since 2026-12-24 its chunks run as one flow of tasks
+/// verified and timed with it on and off; since #2077 its chunks run as one flow of tasks
 /// across the chunks (`LOSAT_X_BXCHUNKCROSS` folded into it).
 /// `LOSAT_X_BXDIAGKEEP`, `LOSAT_X_BXLUTPOOL` and `LOSAT_X_BXUNITCAP` (BLASTX's memory at many
 /// threads: the workers' diagonal tables kept one per thread, the lookup tables' neighbour lists
@@ -238,7 +238,7 @@ use std::ops::RangeInclusive;
 /// subject flow run as one flow of tasks across the chunks, each chunk's setup made once by the
 /// first thread that needs it or ahead by a helper, `blastx/x_subject_flow.rs`) joined the set in
 /// the pull request that added it, after it was verified and timed with it on and off; it left the
-/// set on 2026-12-24, folded into `LOSAT_X_BXCHUNKFLOW` (line SPD-S3: the flow across chunks is
+/// set with #2077, folded into `LOSAT_X_BXCHUNKFLOW` (line SPD-S3: the flow across chunks is
 /// that switch's own path; the chunks' flows one after another are gone).
 /// `LOSAT_X_BXTASKRES` (BLASTX's subject flow cutting its tasks by residues as well as by subjects,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was

@@ -7746,7 +7746,7 @@ Scheduling (each value computed by one thread with the original function; order 
   19,410 letters, `blastx/split.rs`), `-db` and `-subject` alike, where `LOSAT_X_BXSUBJFLOW` would run (above) and
   there are at least 256 subjects per thread and 2,048 subjects in all): the chunks are searched one after another
   with the subject flow on the whole pool, as one flow of tasks across the chunks (`x_subject_flow::run_chunks`;
-  since 2026-12-24, when `LOSAT_X_BXCHUNKCROSS` was folded in, the only form of the in-order case; entry below),
+  since #2077, when `LOSAT_X_BXCHUNKCROSS` was folded in, the only form of the in-order case; entry below),
   instead of side by side, one chunk per thread (BXPAR's rule; `=0`). A query of five chunks used five threads of
   sixteen. Exactness: the switch only chooses between two schedules of the same chunk loop; the chunk waves hand
   the sink every chunk, subject and chunk end in the order of the serial loop, and the flow is checked by
@@ -7774,7 +7774,7 @@ Scheduling (each value computed by one thread with the original function; order 
   and 16 threads, 1,000 short reads against Swiss-Prot at 16) x0.996-1.000; the `-subject` case above x0.988-1.002
   (kept on the waves).
 - `LOSAT_X_BXCHUNKCROSS` (BLASTX, speed at 2+ threads; in the strict set from the pull request that added it,
-  2026-10-27) was folded into `LOSAT_X_BXCHUNKFLOW` on 2026-12-24 (Owner 2026-12-09, Q-S3=A: the conditional speed
+  2026-10-27) was folded into `LOSAT_X_BXCHUNKFLOW` with #2077 (Owner 2026-12-09, Q-S3=A: the conditional speed
   switches folded into one form; `docs/decisions/SWITCH_APPROVALS.md`). A run ignores the variable. The chunks
   `LOSAT_X_BXCHUNKFLOW` keeps in order run as one flow of tasks across the chunks (`x_subject_flow::run_chunks`);
   the in-order loop with one subject flow per chunk, which it replaced, was beaten or tied at every thread count
@@ -7821,7 +7821,7 @@ Scheduling (each value computed by one thread with the original function; order 
   stored sequences, or with `-db` read in blocks the index, 16,384 lengths per read); with `-db` read in blocks they
   are made once per run for each `k` and shared (`XStreamDb::x_task_starts`). Where the lengths cannot be read (an
   index read error) the grid of `k` subjects is kept, so the reader's error comes where it did before: an error path,
-  not a second form (class always since 2026-12-24; `LOSAT_X_REACH` records nothing for it). Exactness:
+  not a second form (class always since #2077; `LOSAT_X_REACH` records nothing for it). Exactness:
   only which thread computes which subjects changes; a task's value depends on its chunk and subjects alone and the
   loop's thread makes the sink calls in subject order (`x_subject_flow.rs` header); `LOSAT_X_BXSUBJFLOWSHADOW`
   compares every task (`tests/blastx_subject_flow.rs`: task counts of the cut and, with `=0`, of the grid; a unit
@@ -7843,7 +7843,7 @@ Scheduling (each value computed by one thread with the original function; order 
   per-round spread (`k` is 1 on the 2 and 8 protein rows, so the cut changes no task there).
 - `LOSAT_X_BXKAPPAFIT=1` (BLASTX, memory at many threads; in the strict set from the pull request that added it: on
   unless `=0`; acts on every batch end at 2+ threads that redoes composition, one formula with no cut-off, class
-  always since 2026-12-24; with as many matches as threads or more it gives one worker per thread, as `=0`): the
+  always since #2077; with as many matches as threads or more it gives one worker per thread, as `=0`): the
   batch end makes `min(threads, matches)` composition-redo workers (`runtime.rs`, `x_kappa_workers`)
   instead of one per pool thread; with fewer matches than threads one speculative batch holds every match and each
   match takes the worker of its position (with as many matches or more, the thread's own, as before). Why: each
@@ -7971,7 +7971,7 @@ Scheduling (each value computed by one thread with the original function; order 
   (geo x0.9986, CPU geo x0.9993, `cycles:u` x1.0008).
 - `LOSAT_X_BXDIAGKEEP=1` (BLASTX, memory; in the strict set from the pull request that added it, 2026-10-24: on
   unless `=0`; acts wherever `LOSAT_X_BXSUBJFLOW` searches a chunk's subjects, and on the
-  chunk subject tasks of `LOSAT_X_BXUNITCAP` below; no rule of its own, class always since 2026-12-24: both places
+  chunk subject tasks of `LOSAT_X_BXUNITCAP` below; no rule of its own, class always since #2077: both places
   already require `-window_size` plus twice the longest subject at most 2^28):
   each helper of the subject flow runs on the diagonal table its thread keeps (one of the chunk's length and window,
   else a new one, `search/x_bx_mem.rs` `XDiagSlot`) and gives it back when it ends, instead of one table per pool
@@ -8811,7 +8811,7 @@ Scheduling (each value computed by one thread with the original function; order 
   `OnceLock` (`parameters.rs`; BLOSUM62's, a constant; another matrix's searches compute theirs in
   `score_block_of`, item SC6), which acts on every BLASTX search with BLOSUM62.
   Where: every batch that is not split (one chunk, which always runs through the serial chunk loop, at any thread
-  count); class always since 2026-12-24, no reach record. A split query's chunks have letters of their own and
+  count); class always since #2077, no reach record. A split query's chunks have letters of their own and
   compute their blocks (`score_block`, the computation itself, as NCBI), in the chunk loop, the chunk waves
   (`x_compute_chunk`) and the flow across chunks alike; the kept blocks are dropped where the batch is split.
   Exactness: a unit test (`kept_blocks_equal_score_block_of_the_unsplit_chunk`) compares the kept blocks with

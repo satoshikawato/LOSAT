@@ -233,7 +233,7 @@ pub(super) fn chunks_in_order(
 /// (`chunks_in_order`; the chunk waves take the other split queries of a pool before this is
 /// asked), whose chunks run as one flow of tasks across the chunks (`run_chunks`). No condition of
 /// its own (the switch `LOSAT_X_BXCHUNKCROSS`, which could run each chunk's flow by itself instead,
-/// was folded into `LOSAT_X_BXCHUNKFLOW` on 2026-12-24). A batch of several chunks is one query
+/// was folded into `LOSAT_X_BXCHUNKFLOW` with #2077). A batch of several chunks is one query
 /// (NCBI splits no batch of several queries), never a reader batch of several places
 /// (`x_bx_mem::whole_batch_threads`).
 pub(super) fn crosses_chunks(

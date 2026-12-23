@@ -46,9 +46,10 @@ export function useKeepFocus<Held>(
 
 /**
  * Gives the focus to `element`, which stays as its button leaves and is no control (a notice, the place of a subject's
- * text), without scrolling: Tab goes on from it. It can take the focus (tabindex -1) only while it holds this one, so a
- * mouse click on its text focuses nothing, as on any text, and Shift+Tab after the click goes to the control before it
- * (Firefox went to the page's body from a clicked element of tabindex -1). An element with a tabindex of its own keeps it.
+ * text), without scrolling: Tab goes on from it. It can take the focus (tabindex -1) only while it holds this one, until
+ * the focus moves on or a press in it, so a mouse click on its text focuses nothing, as on any text, and Shift+Tab after
+ * the click goes to the control before it (Firefox went to the page's body from a clicked element of tabindex -1). An
+ * element with a tabindex of its own keeps it.
  */
 export function holdFocus(element: HTMLElement): void {
   if (element.hasAttribute('tabindex')) {
@@ -57,6 +58,7 @@ export function holdFocus(element: HTMLElement): void {
   }
   const release = () => {
     element.removeEventListener('blur', moved);
+    element.removeEventListener('pointerdown', release);
     element.removeAttribute('tabindex');
   };
   function moved(): void {
@@ -65,6 +67,8 @@ export function holdFocus(element: HTMLElement): void {
   }
   element.setAttribute('tabindex', '-1');
   element.addEventListener('blur', moved);
+  // A press comes before the focus that it gives: the press, not the element, decides where the focus goes.
+  element.addEventListener('pointerdown', release);
   element.focus({ preventScroll: true });
   if (document.activeElement !== element) release();
 }

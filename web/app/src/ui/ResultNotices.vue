@@ -3,7 +3,7 @@
 // hidden by the view filters, a hit list that reached its limit (more subjects may match;
 // it is not said that they do), and which subjects' alignments the run's outfmt 0 holds, the others' being shown from
 // the text that blast_formatter makes from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22).
-import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { negativeList, noHspReason, sentence, type ResultsState } from '../application/results';
 import { archiveOf } from '../application/run-kept';
 import { flagGiven } from '../domain/result-index';
@@ -13,6 +13,7 @@ import { placeParts } from './message-place-text';
 import OptionName from './OptionName.vue';
 import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
+import { holdFocus, useKeepFocus } from './useKeepFocus';
 
 /**
  * `waiting`: what the job that makes the text from the run's archive waits for while it is in the queue (`alignmentsWaiting`);
@@ -106,24 +107,19 @@ const withheldBy = computed(() => negativeList(props.state.loaded?.run.snapshot.
  * A button of the notices that leaves with the focus on it does not drop the focus to the page's body (WA2-AX-04). The
  * Cancel and Try again of the text made from the run's archive leave as its job goes on (pressed, or Cancel as the job
  * ends), and their notice stays with the job's next words: it takes the focus, as a source card does when its buttons go
- * (SourceCard's rewrite), and Tab goes on from it to the button that came in their place. A notice that leaves with its
- * button ("Clear the filters") hands the focus to the panel, which moves it to the next control (`focus-lost`).
+ * (SourceCard's rewrite), and Tab goes on from it to the button that came in their place; it can take the focus only
+ * while it holds it (holdFocus). A notice that leaves with its button ("Clear the filters") hands the focus to the panel,
+ * which moves it to the next control (`focus-lost`).
  */
 const root = ref<HTMLElement>();
 const madeNotice = ref<HTMLElement>();
-let focusIn: 'made' | 'other' | undefined;
-onBeforeUpdate(() => {
-  const active = document.activeElement;
-  focusIn = madeNotice.value?.contains(active) === true ? 'made' : root.value?.contains(active) === true ? 'other' : undefined;
-});
-onUpdated(() => {
-  const active = document.activeElement;
-  const was = focusIn;
-  focusIn = undefined;
-  if (was === undefined || (active !== null && active !== document.body)) return;
-  if (was === 'made' && madeNotice.value?.isConnected === true) madeNotice.value.focus({ preventScroll: true });
-  else emit('focus-lost');
-});
+useKeepFocus(
+  (focus) => (madeNotice.value?.contains(focus) === true ? 'made' : root.value?.contains(focus) === true ? 'other' : undefined),
+  (was) => {
+    if (was === 'made' && madeNotice.value?.isConnected === true) holdFocus(madeNotice.value);
+    else emit('focus-lost');
+  },
+);
 </script>
 
 <template>
@@ -170,7 +166,6 @@ onUpdated(() => {
         v-if="totals.subjects > 0 && state.outfmt0Subjects < totals.subjects"
         ref="madeNotice"
         class="notice"
-        tabindex="-1"
         data-testid="results-notice"
         :data-kind="outfmt0Error === undefined ? 'outfmt0-partial' : 'outfmt0-failed'"
         :data-made="state.made?.phase ?? 'none'"

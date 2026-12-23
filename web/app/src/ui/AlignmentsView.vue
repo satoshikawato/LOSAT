@@ -12,7 +12,7 @@
 // A pair may have thousands of HSPs: the blocks are the selected Range and up to 25 on each side
 // (more on request), and a block reads its section only when it comes into view. Sections that
 // arrive in the same frame are shown together, so that the page is measured once a frame.
-import { computed, nextTick, onBeforeUpdate, onMounted, onUnmounted, onUpdated, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
 import { offersSequenceFiles } from '../application/sequence-files';
 import { windowAround } from '../domain/result-index';
@@ -26,6 +26,7 @@ import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
 import { subjectPlace } from './subject-marks';
+import { holdFocus, useKeepFocus } from './useKeepFocus';
 
 /**
  * `waiting`: what the job that makes the text from the run's archive waits for while it is in the queue (`alignmentsWaiting`);
@@ -334,14 +335,11 @@ function retryMade(): void {
  * making fills. Their Try again and Cancel leave as the job goes on (pressed, or Cancel as the job ends): the focus on one
  * of them stays in this place, which then holds the job's next words, and not on the page's body (WA2-AX-04), as a source
  * card keeps it when its buttons go (SourceCard's rewrite). Tab goes on from it to the button that came in their place.
+ * The place can take the focus only while it holds it (holdFocus): a click on its text focuses nothing.
  */
 const madePlace = ref<HTMLElement>();
-let focusInMade = false;
-onBeforeUpdate(() => (focusInMade = madePlace.value?.contains(document.activeElement) === true));
-onUpdated(() => {
-  const active = document.activeElement;
-  if (focusInMade && (active === null || active === document.body)) madePlace.value?.focus({ preventScroll: true });
-  focusInMade = false;
+useKeepFocus(madePlace, () => {
+  if (madePlace.value !== undefined) holdFocus(madePlace.value);
 });
 /** The name of a Range's section for a screen reader: of the run's outfmt 0, or of the text made from its archive. */
 const sectionLabel = (range: RangeEntry) => (range.text === 'stored' ? `Range ${range.n} in outfmt 0` : `Range ${range.n} from the run's archive`);
@@ -383,7 +381,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
         </div>
       </div>
       <FastaFileStatus v-if="offers" :files="files" :place="place" @focus-lost="download?.focus()" />
-      <div ref="madePlace" tabindex="-1" data-testid="alignments-made">
+      <div ref="madePlace" data-testid="alignments-made">
         <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
         <p v-if="subject.noHeading !== undefined" class="notice" data-testid="alignments-not-shown">
           {{ subject.noHeading }}

@@ -106,26 +106,40 @@ describe('useKeepFocus', () => {
   });
 });
 
-/** An element with attributes and blur listeners; `focus` makes it the page's focus unless `focusable` is false. */
+/**
+ * An element with attributes and event listeners (`listeners`: their number); `focus` makes it the page's focus unless
+ * `focusable` is false and it has no tabindex.
+ */
 function holder(focusable = true, tabindex?: string) {
   const attributes = new Map<string, string>(tabindex === undefined ? [] : [['tabindex', tabindex]]);
-  const listeners = new Set<() => void>();
+  const listening = new Set<string>();
+  const listeners = new Map<string, () => void>();
   const self = {
     hasAttribute: (name: string) => attributes.has(name),
     getAttribute: (name: string) => attributes.get(name) ?? null,
     setAttribute: (name: string, value: string) => attributes.set(name, value),
     removeAttribute: (name: string) => attributes.delete(name),
-    addEventListener: (type: string, listener: () => void) => type === 'blur' && listeners.add(listener),
-    removeEventListener: (type: string, listener: () => void) => type === 'blur' && listeners.delete(listener),
+    addEventListener: (type: string, listener: () => void) => {
+      listening.add(type);
+      listeners.set(type, listener);
+    },
+    removeEventListener: (type: string, listener: () => void) => {
+      if (listeners.get(type) === listener) listeners.delete(type);
+    },
     focus: vi.fn(() => {
       if (focusable || attributes.has('tabindex')) page.activeElement = self;
     }),
     /** The focus leaves it: to `to`, or, with the window, nowhere in the page (it stays the page's focus). */
     blur: (to: unknown) => {
       page.activeElement = to;
-      for (const listener of [...listeners]) listener();
+      listeners.get('blur')?.();
     },
-    listeners,
+    /** A mouse button or a finger pressed on it. */
+    press: () => listeners.get('pointerdown')?.(),
+    get listeners() {
+      return listeners.size;
+    },
+    listening,
   };
   return self;
 }
@@ -140,7 +154,16 @@ describe('holdFocus', () => {
     expect(page.activeElement).toBe(made);
     made.blur(other);
     expect(made.hasAttribute('tabindex')).toBe(false);
-    expect(made.listeners.size).toBe(0);
+    expect(made.listeners).toBe(0);
+  });
+
+  it('makes it text again as a press in it comes, before the press gives the focus', () => {
+    const made = holder(false);
+    holdFocus(asElement(made));
+    expect(made.listening).toEqual(new Set(['blur', 'pointerdown']));
+    made.press();
+    expect(made.hasAttribute('tabindex')).toBe(false);
+    expect(made.listeners).toBe(0);
   });
 
   it('keeps it while the window has lost the focus: the element has it again on return', () => {
@@ -157,7 +180,7 @@ describe('holdFocus', () => {
     hidden.focus.mockImplementation(() => {});
     holdFocus(asElement(hidden));
     expect(hidden.hasAttribute('tabindex')).toBe(false);
-    expect(hidden.listeners.size).toBe(0);
+    expect(hidden.listeners).toBe(0);
   });
 
   it("leaves an element's own tabindex as it is", () => {
@@ -166,6 +189,6 @@ describe('holdFocus', () => {
     expect(page.activeElement).toBe(region);
     region.blur(other);
     expect(region.getAttribute('tabindex')).toBe('0');
-    expect(region.listeners.size).toBe(0);
+    expect(region.listeners).toBe(0);
   });
 });

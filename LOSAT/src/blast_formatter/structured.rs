@@ -1097,15 +1097,6 @@ impl Document {
             self.bindings.bind(binds);
         }
         let rebound = self.rebind_held();
-        // The handles kept for the `-subject` Bioseqs are this object's prefetch's too: the
-        // scope's rule is given them after the prefetch (`QueryScope::subject_kept`).
-        let mut query_scope = QueryScope::new(
-            self.obj1_queries.as_ref(),
-            &self.obj1_located,
-            &self.added_query_counts,
-            &self.bindings.queries,
-            None,
-        );
         let is_xml2 = self.writer.is_xml2();
         let subject_bioseqs = self
             .head
@@ -1157,7 +1148,16 @@ impl Document {
             EarlierFound::default()
         };
         let earlier = earlier_found.queries(&obj1_bioseqs);
-        self.held_identities(&rebound, &earlier)?;
+        Self::held_identities(&mut self.held_iters, &self.head, &rebound, &earlier)?;
+        // The handles kept for the `-subject` Bioseqs are this object's prefetch's too: the
+        // scope's rule is given them after the prefetch (`QueryScope::subject_kept`).
+        let mut query_scope = QueryScope::new(
+            self.obj1_queries.as_ref(),
+            &self.obj1_located,
+            &self.added_query_counts,
+            &self.bindings.queries,
+            None,
+        );
         let mut aligns = PrefetchAligns {
             sets,
             alignments,
@@ -1928,11 +1928,17 @@ impl Document {
     }
 
     /// The query id, title and length of the held reports `rebound` ([`Self::rebind_held`]): of
-    /// the bound query Bioseq, found among the earlier objects' (`earlier`).
-    fn held_identities(&mut self, rebound: &[usize], earlier: &EarlierQueries<'_>) -> Result<()> {
-        let protein = !self.head.nucleotide;
+    /// the bound query Bioseq, found among the earlier objects' (`earlier`). Of the document's
+    /// held reports `held` and its `head`: `earlier` borrows the document's other fields.
+    fn held_identities(
+        held: &mut [HeldReport],
+        head: &DocHead,
+        rebound: &[usize],
+        earlier: &EarlierQueries<'_>,
+    ) -> Result<()> {
+        let protein = !head.nucleotide;
         for &at in rebound {
-            let report = &mut self.held_iters[at];
+            let report = &mut held[at];
             let HeldSet::Kept {
                 query: HeldQuery::Earlier(p),
                 ..
@@ -1943,7 +1949,7 @@ impl Document {
             let Some(bioseq) = earlier.get(p) else {
                 continue;
             };
-            let entry = QueryEntry::new(bioseq, self.head.believe);
+            let entry = QueryEntry::new(bioseq, head.believe);
             let (id, title, fasta_id, _) = located_identity(&entry, None, protein)?;
             (report.id, report.title, report.fasta_id) = (id, title, fasta_id);
             report.len = entry.length as i32;
@@ -2283,8 +2289,9 @@ struct QueryScope<'a, 'k> {
     /// `Document::obj1_located`: Seq-ids whose handles object 1's query locations resolved.
     obj1_located: &'a [ParsedSeqId],
     added_counts: &'a [(ParsedSeqId, usize)],
-    /// The query data sources' bindings (`ScopeBindings::queries`).
-    bound: &'a FxHashMap<FoundKey, usize>,
+    /// The query data sources' bindings (`ScopeBindings::queries`). Lifetime `'k`: the
+    /// document binds more handles after the object's lookups, while its queries borrow `'a`.
+    bound: &'k FxHashMap<FoundKey, usize>,
     /// The handles that the scope keeps for the `-subject` Bioseqs once they were added again
     /// (`ScopeBindings::kept`); `None` before. Its own lifetime: an object sets it after its
     /// prefetch, while its query Bioseqs borrow `'a`.
@@ -2296,7 +2303,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
         obj1_queries: Option<&'a Queries>,
         obj1_located: &'a [ParsedSeqId],
         added_counts: &'a [(ParsedSeqId, usize)],
-        bound: &'a FxHashMap<FoundKey, usize>,
+        bound: &'k FxHashMap<FoundKey, usize>,
         subject_kept: Option<&'k KeptAnswers>,
     ) -> Self {
         QueryScope {

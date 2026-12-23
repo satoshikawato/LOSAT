@@ -5,3 +5,6 @@
   group at `-outfmt` 1 to 4, the masks shown under `-html`). The "Sequence with id ... no longer exists in
   database...alignment skipped" line of a tblastx alignment names the database sequence as NCBI does
   (`BL_ORD_ID:<number>` for a database made without `-parse_seqids`).
+- `blast_formatter -archive`: a blastx archive whose query's Bioseq is found as a protein record of the archive's
+  database (a protein record that carries the nucleotide query's Seq-id) no longer stops the run with "a translated
+  query row past the end of the query's sequence"; LOSAT writes NCBI BLAST+ 2.17.0's bytes at `-outfmt` 0 to 4.

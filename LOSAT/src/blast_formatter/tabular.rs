@@ -1011,29 +1011,6 @@ fn acknowledged_text<'i>(
     title
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-938
-/// The Bioseq of `index` that NCBI's scope finds for the first id of a Bioseq, whose own keys are
-/// `first_own` ([`OwnKeys::of`]), where that Bioseq is equal to it (`equal` of its position): a
-/// Bioseq added to the scope after an equal one of its ids. The scope takes one of the two for
-/// those ids (the one it resolved first, else the first added), whose names and letters are the
-/// same, so the later adds no ids to `index`. The one test of the `-subject` Bioseqs' adds
-/// (`scope_index`) and the query Bioseqs' (`ScopeBioseqs::add_query_bioseq`), each with the keys
-/// that its add makes. It asks the own keys alone (`ScopeIndex::finds_itself`), which is
-/// `ScopeIndex::finds` wherever an equal Bioseq is found: an index holds a Bioseq only by the ids
-/// of its add, so an equal one holds the id itself under each of its own keys, and an id with no
-/// own key has no weak key (a text Seq-id with neither accession nor name, or none of a text
-/// tree: `relation::weak_keys`); where the own keys find nothing, the weak keys are not made.
-fn repeated_bioseq(
-    index: &ScopeIndex,
-    first_own: &OwnKeys,
-    equal: impl Fn(usize) -> bool,
-) -> Option<usize> {
-    match index.finds_itself(first_own) {
-        Some(Finds::One(earlier)) if equal(earlier) => Some(earlier),
-        _ => None,
-    }
-}
-
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
 /// The `-subject` Bioseq or Bioseqs of `subjects` that NCBI's scope finds for `id`, whose own keys
@@ -1184,7 +1161,7 @@ pub(super) type BestIds<'b> = Vec<(Option<&'b ParsedSeqId>, Option<OwnKeys>)>;
 /// lookup of them: the query locations' (`located_queries`), the scope's (`located_loads`) and the
 /// places' (`archived_subjects`). The own keys of a best id are those that the index made for it,
 /// else made at its lookup (a best id other than the first of a Bioseq that the index does not
-/// add, `repeated_bioseq`).
+/// add, `ScopeIndex::add_first_unless_repeated`).
 pub(super) fn archive_subject_index<'b>(subjects: &[Bioseq<'b>]) -> (ScopeIndex, BestIds<'b>) {
     let mut best: BestIds<'b> = subjects
         .iter()
@@ -1234,9 +1211,10 @@ fn start_handles(
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-246
 /// The scope index (`id_scope::ScopeIndex`) of the ids of the `-subject` Bioseqs `subjects`, by
 /// position, which NCBI's blast_formatter adds to its scope one by one: a Bioseq equal to an
-/// earlier one that the scope finds for its first id adds none (`repeated_bioseq`), as the copy
-/// of an earlier record that NCBI's archive lists in the place of a record whose id finds it
-/// (`report::db_subject::archive_listed`, line DBID item s7wk-a11); any other two Bioseqs of one
+/// earlier one that the scope finds for its first id adds none
+/// (`ScopeIndex::add_first_unless_repeated`), as the copy of an earlier record that NCBI's archive
+/// lists in the place of a record whose id finds it (`report::db_subject::archive_listed`, line
+/// DBID item s7wk-a11); any other two Bioseqs of one
 /// id are both added, and the scope finds the first added of them that holds the id's own handle
 /// (`subject_holding_own_handle`).
 /// Each id's own keys are made once, for the test and the add, and given to `keep` with the
@@ -1259,13 +1237,13 @@ pub(super) fn scope_index(
         let first_own = OwnKeys::of(first);
         keep(at, first, &first_own);
         let equal = |earlier: usize| subjects[earlier].value().value == bioseq.value().value;
-        if repeated_bioseq(&index, &first_own, equal).is_none() {
-            let rest = ids.map(|id| {
+        if index
+            .add_first_unless_repeated(at, &first_own, first, equal)
+            .is_none()
+        {
+            for id in ids {
                 let own = OwnKeys::of(id);
                 keep(at, id, &own);
-                (id, own)
-            });
-            for (id, own) in std::iter::once((first, first_own)).chain(rest) {
                 index.add_keys(at, own.keys(), id);
             }
         }
@@ -1365,8 +1343,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                     .bioseq()
                     .is_some_and(|added| added.value().value == bioseq.value().value)
             };
-            if repeated_bioseq(query_ids, &first_own, equal).is_none() {
-                query_ids.add_keys(at, first_own.keys(), first);
+            if query_ids
+                .add_first_unless_repeated(at, &first_own, first, equal)
+                .is_none()
+            {
                 for id in ids {
                     let own = OwnKeys::of(id);
                     keep(id, own);

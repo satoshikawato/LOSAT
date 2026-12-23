@@ -995,7 +995,8 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
         finds(&bioseqs[..4], "gb|LOCUSV.2|"),
         Ok(Some(Finds::One(2)))
     );
-    // The copy of v3 is the Bioseq v3 again (`repeated_bioseq`): its own key finds v3 alone.
+    // The copy of v3 is the Bioseq v3 again (`ScopeIndex::add_first_unless_repeated`): its own
+    // key finds v3 alone.
     assert_eq!(
         finds(&bioseqs[..4], "gb|LOCUSV.3|"),
         Ok(Some(Finds::One(1)))

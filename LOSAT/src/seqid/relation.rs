@@ -24,6 +24,7 @@
 //! remap of their alignments; line RG-X item X7-1w), a question other than [`matches()`]'s, come
 //! here too.
 
+use std::collections::hash_map::Entry;
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -696,9 +697,10 @@ fn found_in(held: impl IntoIterator<Item = Held>) -> Option<Finds> {
     found.map(Finds::One)
 }
 
-/// The own keys of an id (`defline_set::scope_keys`: at most one key, room for two), made once
-/// for each lookup and add of the id that a caller asks ([`ScopeIndex::finds_itself`],
-/// [`ScopeIndex::finds_first_added_own`], [`ScopeIndex::add_keys`]).
+/// The own keys of an id (`defline_set::scope_keys`: at most one key, room for two; each once),
+/// made once for each lookup and add of the id that a caller asks ([`ScopeIndex::finds_itself`],
+/// [`ScopeIndex::finds_first_added_own`], [`ScopeIndex::add_keys`],
+/// [`ScopeIndex::add_first_unless_repeated`]).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct OwnKeys {
     keys: [u64; 2],
@@ -710,8 +712,11 @@ impl OwnKeys {
     pub(crate) fn of(id: &ParsedSeqId) -> Self {
         let mut own = OwnKeys::default();
         scope_keys_with(id, |key| {
-            own.keys[usize::from(own.len)] = key;
-            own.len += 1;
+            // A key that the id has twice is one key: an index finds and adds it once.
+            if !own.keys().contains(&key) {
+                own.keys[usize::from(own.len)] = key;
+                own.len += 1;
+            }
         });
         own
     }
@@ -763,9 +768,21 @@ impl ScopeIndex {
         Held::from_le_bytes(bytes)
     }
 
+    /// Writes `held` for the key at `at` of the sorted part (a number that fits its width).
+    fn put_at(&mut self, at: usize, held: Held) {
+        let width = usize::from(self.width);
+        self.held[at * width..][..width].copy_from_slice(&held.to_le_bytes()[..width]);
+    }
+
     /// Notes `held` (another index's, or [`held_by`] of a Bioseq not below one added before) for
     /// `key`: a key that another first Bioseq has, or another index's several, holds several.
     fn insert(&mut self, key: u64, held: Held) {
+        self.note(key, held);
+    }
+
+    /// [`ScopeIndex::insert`] that gives what the key held before (`None`: no Bioseq had it),
+    /// with the key looked up once.
+    fn note(&mut self, key: u64, held: Held) -> Option<Held> {
         let joined = |before: Held| {
             if before >> 1 != held >> 1 || held & 1 == 1 {
                 before | 1
@@ -775,15 +792,38 @@ impl ScopeIndex {
         };
         if let Ok(at) = self.sorted.binary_search(&key) {
             // The low bit of a held number that fits the width fits it too.
-            let width = usize::from(self.width);
-            let joined = joined(self.held_at(at)).to_le_bytes();
-            self.held[at * width..][..width].copy_from_slice(&joined[..width]);
-            return;
+            let before = self.held_at(at);
+            self.put_at(at, joined(before));
+            return Some(before);
         }
-        self.open
-            .entry(key)
-            .and_modify(|before| *before = joined(*before))
-            .or_insert(held);
+        match self.open.entry(key) {
+            Entry::Occupied(mut entry) => {
+                let before = *entry.get();
+                entry.insert(joined(before));
+                Some(before)
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(held);
+                None
+            }
+        }
+    }
+
+    /// Undoes a [`ScopeIndex::note`] of `key` that gave `before`: the key holds that again, or,
+    /// new then (in the open part: a sorted key was there before), is removed.
+    fn restore(&mut self, key: u64, before: Option<Held>) {
+        let Some(before) = before else {
+            self.open.remove(&key);
+            return;
+        };
+        match self.sorted.binary_search(&key) {
+            Ok(at) => self.put_at(at, before),
+            Err(_) => {
+                if let Some(held) = self.open.get_mut(&key) {
+                    *held = before;
+                }
+            }
+        }
     }
 
     /// Every key with what it holds.
@@ -889,6 +929,55 @@ impl ScopeIndex {
         for &key in own {
             self.insert(key, held);
         }
+        self.add_kinds(item, id);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-938
+    /// The Bioseq of the index that NCBI's scope finds for `id`, the first id of the Bioseq `item`
+    /// (not below a Bioseq added before), whose own keys are `own` ([`OwnKeys::of`]), where that
+    /// Bioseq is equal to it (`equal` of its number): a Bioseq added to the scope after an equal
+    /// one of its ids. The scope takes one of the two for those ids (the one it resolved first,
+    /// else the first added), whose names and letters are the same, so the later adds no ids here
+    /// (`Some`: the index is as before). Else (`None`) `id` is added, as [`ScopeIndex::add_keys`]
+    /// adds it with `own`, and the caller adds the Bioseq's other ids. The test asks the own keys
+    /// alone (what [`ScopeIndex::finds_itself`] gives before the add), which is
+    /// [`ScopeIndex::finds`] wherever an equal Bioseq is found: an index holds a Bioseq only by
+    /// the ids of its add, so an equal one holds the id itself under each of its own keys, and an
+    /// id with no own key has no weak key (a text Seq-id with neither accession nor name, or none
+    /// of a text tree: `weak_keys`); where the own keys find nothing, the weak keys are not made.
+    /// Each own key is looked up once: its add notes what the key held before, from which the
+    /// test is made, and a repeated Bioseq's notes are undone (`blast_formatter`'s adds of the
+    /// `-subject` Bioseqs and of the request's query Bioseqs).
+    pub(crate) fn add_first_unless_repeated(
+        &mut self,
+        item: usize,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+        equal: impl FnOnce(usize) -> bool,
+    ) -> Option<usize> {
+        let held = held_by(item);
+        let mut before: [Option<Held>; 2] = [None; 2];
+        for (&key, before) in own.keys().iter().zip(&mut before) {
+            *before = self.note(key, held);
+        }
+        match found_in(before.iter().flatten().copied()) {
+            Some(Finds::One(earlier)) if equal(earlier) => {
+                for (&key, &before) in own.keys().iter().zip(&before) {
+                    self.restore(key, before);
+                }
+                Some(earlier)
+            }
+            _ => {
+                self.add_kinds(item, id);
+                None
+            }
+        }
+    }
+
+    /// What [`ScopeIndex::add_keys`] adds of `id` beside its own keys: its name kind and its weak
+    /// keys (`for_each_kind_key`), for the Bioseq `item`.
+    fn add_kinds(&mut self, item: usize, id: &ParsedSeqId) {
+        let held = held_by(item);
         let name_kind = name_kind_bit(id);
         self.name_kinds |= name_kind;
         if name_kind & 1 != 0 {

@@ -313,7 +313,7 @@ fn unread_groups_lists_the_groups_whose_read_throws() {
         Err("refused")
     );
     let none = unread_groups(
-        &Hsps::of_translated_query(),
+        &Hsps::of_translated_query(0),
         false,
         |_| -> Result<bool, ()> { panic!("a section without HSPs reads nothing") },
     );

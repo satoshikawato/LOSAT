@@ -1490,19 +1490,14 @@ fn excluded_lists_leave_marks_of_their_places() {
     assert!(listed.fetch_excluded.is_empty());
 }
 
-// Line RG-X item BP-HDR-SERIAL: `drop_unaligned` reads the headers of the hit lists' subjects
-// in ordinal order first (`shared::SeqAligned::read_in_file_order`), then decides them in NCBI's
-// order of the Seq-aligns: the first read that took a UTF8String for a VisibleString is the first
-// in the hit lists' order, and none after a read that failed counts, also where the ordinal order
-// reads another UTF8String or the failed header first. In a copy of `x4excl/fwd` under its
-// negative list (whose reads decode the lines, so that they see the strings), sexact (ordinal
-// 0) and sok1 (2) have UTF8String titles and sfail's (1) header cannot be read; sx_frag (3)
-// has no line with a Seq-id and leaves.
+/// A copy of `x4excl/fwd` (in a directory of its own, named by `tag`, returned with it) under
+/// its negative list (whose reads decode the lines, so that they see the strings), in which
+/// sexact (ordinal 0) and sok1 (2) have UTF8String titles and sfail's (1) header cannot be read;
+/// sx_frag (3) has no line with a Seq-id.
 #[cfg(unix)]
-#[test]
-fn seq_aligns_note_in_hit_list_order_after_the_ordinal_order_reads() {
+fn x4excl_with_utf8_and_failed_headers(tag: &str) -> (BlastpDatabase, std::path::PathBuf) {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-db-readahead-{}-{:?}",
+        "losat-db-{tag}-{}-{:?}",
         crate::utils::test_dir::process_id(),
         std::thread::current().id()
     ));
@@ -1540,22 +1535,40 @@ fn seq_aligns_note_in_hit_list_order_after_the_ordinal_order_reads() {
         true,
     )
     .unwrap();
-    // One query's hit list of the subjects `oids`, in that order (rising e-values).
+    (database, dir)
+}
+
+/// A query's hit list of the subjects `oids`, in that order (rising e-values).
+#[cfg(unix)]
+fn hit_list_in_order(oids: &[u32]) -> BlastpHitList {
+    let mut hit_list = BlastpHitList::new(10);
+    for (i, &oid) in oids.iter().enumerate() {
+        let best_evalue = 1e-30 * 10f64.powi(i as i32);
+        hit_list.update(BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![BlastpHsp {
+                e_value: best_evalue,
+                ..test_hsp(oid, 400 - i as i32)
+            }],
+            best_evalue,
+        });
+    }
+    hit_list
+}
+
+// Line RG-X item BP-HDR-SERIAL: `drop_unaligned` reads the headers of the hit lists' subjects
+// in ordinal order first (`shared::SeqAligned::read_in_file_order`), then decides them in NCBI's
+// order of the Seq-aligns: the first read that took a UTF8String for a VisibleString is the first
+// in the hit lists' order, and none after a read that failed counts, also where the ordinal order
+// reads another UTF8String or the failed header first (`x4excl_with_utf8_and_failed_headers`;
+// sx_frag leaves).
+#[cfg(unix)]
+#[test]
+fn seq_aligns_note_in_hit_list_order_after_the_ordinal_order_reads() {
+    let (database, dir) = x4excl_with_utf8_and_failed_headers("readahead");
     let aligned = |oids: &[u32]| {
-        let mut hit_list = BlastpHitList::new(10);
-        for (i, &oid) in oids.iter().enumerate() {
-            let best_evalue = 1e-30 * 10f64.powi(i as i32);
-            hit_list.update(BlastpHspList {
-                oid,
-                query_index: 0,
-                hsps: vec![BlastpHsp {
-                    e_value: best_evalue,
-                    ..test_hsp(oid, 400 - i as i32)
-                }],
-                best_evalue,
-            });
-        }
-        let mut lists = vec![Some(hit_list)];
+        let mut lists = vec![Some(hit_list_in_order(oids))];
         // An ungapped search fetches no subject: every hit list reaches the Seq-aligns.
         let listed = ListedSubjects::x_list(&database, &mut lists, &mut [], false).unwrap();
         listed.drop_unaligned(&database, &mut lists, false);
@@ -1578,6 +1591,84 @@ fn seq_aligns_note_in_hit_list_order_after_the_ordinal_order_reads() {
     // its header fails there).
     assert_eq!(aligned(&[1, 0, 2]), (vec![1, 0, 2], None));
     assert_eq!(aligned(&[3, 0]), (vec![0], Some((0, at(0)))));
+    drop(database);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Line RG-X item BP-HDR-SERIAL: under a list whose fetches exclude the sequences without a line
+// (`-negative_seqidlist`, `-gilist`, `-negative_gilist`), a gapped search's fetch check
+// (`exclude_fetched`) reads the headers of the preliminary lists' subjects in ordinal order first
+// (`shared::FetchExcluded::read_in_file_order`), then decides them query by query in the redo's
+// order: the lists kept, the marks of the excluded ones and the subjects whose header holds a
+// UTF8String or cannot be read (with their queries, the kept lists before them and their order)
+// are the same, also where the ordinal order reads the failed header or another UTF8String first
+// (`x4excl_with_utf8_and_failed_headers`; sx_frag is excluded and leaves a mark).
+#[cfg(unix)]
+#[test]
+fn fetches_note_in_hit_list_order_after_the_ordinal_order_reads() {
+    let (database, dir) = x4excl_with_utf8_and_failed_headers("fetch-order");
+    // The hit lists of queries 0 and 2 (query 1 has none): the kept subjects by query, the marks
+    // (query, place, subject), and the UTF8String and unreadable reads (query, subject, kept,
+    // kept lists before it in the redo's order).
+    let fetched = |first: &[u32], third: &[u32]| {
+        let mut lists = vec![
+            Some(hit_list_in_order(first)),
+            None,
+            Some(hit_list_in_order(third)),
+        ];
+        // A gapped search: the redo's or the traceback's fetches check every listed subject.
+        let listed = ListedSubjects::x_list(&database, &mut lists, &mut [], true).unwrap();
+        let kept: Vec<Vec<u32>> = lists
+            .iter()
+            .flatten()
+            .map(|hit_list| {
+                hit_list
+                    .hsplist_array
+                    .iter()
+                    .map(|list| listed.ordinals[list.oid as usize])
+                    .collect()
+            })
+            .collect();
+        let marks: Vec<(usize, usize, u32)> = listed
+            .fetch_excluded
+            .iter()
+            .map(|mark| (mark.query, mark.position, mark.ordinal))
+            .collect();
+        let reads = |reads: &[XFetchedRead]| -> Vec<(usize, u32, bool, usize)> {
+            reads
+                .iter()
+                .map(|read| (read.query, read.key.ordinal, read.kept, read.before))
+                .collect()
+        };
+        (
+            kept,
+            marks,
+            reads(&listed.fetched_utf8.reads),
+            reads(&listed.fetched_utf8.unreadable),
+        )
+    };
+    // The ordinal order reads sexact (query 2's), then sfail, then sok1: query 0's sok1 is the
+    // first UTF8String read, sfail's list stays in its place.
+    assert_eq!(
+        fetched(&[2, 1, 3], &[3, 0]),
+        (
+            vec![vec![2, 1], vec![0]],
+            vec![(0, 2, 3), (2, 0, 3)],
+            vec![(0, 2, true, 0), (2, 0, true, 0)],
+            vec![(0, 1, true, 1)],
+        )
+    );
+    // sfail first in its query: the UTF8String reads after it come too (each fetch reads its
+    // own subject), in the lists' order.
+    assert_eq!(
+        fetched(&[1, 0, 2], &[2]),
+        (
+            vec![vec![1, 0, 2], vec![2]],
+            vec![],
+            vec![(0, 0, true, 1), (0, 2, true, 2), (2, 2, true, 0)],
+            vec![(0, 1, true, 0)],
+        )
+    );
     drop(database);
     std::fs::remove_dir_all(&dir).unwrap();
 }

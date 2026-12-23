@@ -2141,11 +2141,25 @@ fn exclude_fetched(
     x_compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
 ) -> (Vec<FetchExcludedMatch>, XFetchedUtf8) {
     let mut fetched = XFetchedUtf8::default();
-    let excluded = shared::FetchExcluded::of(&database.db);
     // Without a negative seqid list the fetches exclude nothing: no list is read here.
-    if excluded.is_none() {
+    let Some(excluded) = shared::FetchExcluded::of(&database.db) else {
         return (Vec::new(), fetched);
+    };
+    // `leave_fetched` reads the subjects query by query in the redo's order: their headers are
+    // read in the files' order first (`shared::FetchExcluded::read_in_file_order`).
+    fn listed<H>(hit_list: &BlastpHitList<H>) -> impl Iterator<Item = u32> + '_ {
+        hit_list.hsplist_array[..hit_list.hsplist_count]
+            .iter()
+            .map(|list| list.oid)
     }
+    excluded.read_in_file_order(
+        hit_lists
+            .iter()
+            .flatten()
+            .flat_map(listed)
+            .chain(x_compact_hit_lists.iter().flatten().flat_map(listed)),
+    );
+    let excluded = Some(&excluded);
     let mut marks = Vec::new();
     for (query, hit_list) in hit_lists.iter_mut().enumerate() {
         let Some(hit_list) = hit_list else {
@@ -2156,7 +2170,7 @@ fn exclude_fetched(
             .get(query)
             .is_none_or(|compact| compact.is_none());
         leave_fetched(
-            excluded.as_ref(),
+            excluded,
             query,
             hit_list,
             read.then_some(&mut marks),
@@ -2165,13 +2179,7 @@ fn exclude_fetched(
     }
     for (query, hit_list) in x_compact_hit_lists.iter_mut().enumerate() {
         if let Some(hit_list) = hit_list {
-            leave_fetched(
-                excluded.as_ref(),
-                query,
-                hit_list,
-                Some(&mut marks),
-                &mut fetched,
-            );
+            leave_fetched(excluded, query, hit_list, Some(&mut marks), &mut fetched);
         }
     }
     // By query; the marks of a query are in place order already (a stable sort).

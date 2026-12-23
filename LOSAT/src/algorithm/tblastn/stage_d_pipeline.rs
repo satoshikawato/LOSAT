@@ -1788,6 +1788,13 @@ fn run_local_search_with_redo<R: MatchRedo>(
     // redo fetches posts NCBI's warning (`RedoFetchNotes::redo`, after the redo or before the
     // batch's failure). The lists of the subjects whose header cannot be read stay in the stream:
     // a fetch of one is LOSAT's refusal (`RedoFetchNotes::refused`).
+    // The stream is in the redo's order (by score with composition-based statistics): its
+    // subjects' headers are read in the files' order first (`FetchExcluded::read_in_file_order`).
+    if let Some(fetches) = profile.fetch_excluded {
+        fetches
+            .excluded
+            .read_in_file_order(preliminary_lists.iter().filter_map(list_ordinal));
+    }
     let (excluded_at_fetch, fetched) = FetchMarks::of_noting(
         profile.fetch_excluded.map(|fetches| fetches.excluded),
         &preliminary_lists,

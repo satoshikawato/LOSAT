@@ -10,7 +10,7 @@ import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from './support/test';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { appStarted, BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { navigate } from './support/navigate';
 import { fullPageScreenshot } from './support/screenshot';
@@ -51,8 +51,9 @@ for (const size of SIZES) {
   test(`search screen at the ${size.name} size`, async ({ page, browserName }) => {
     await page.setViewportSize({ width: size.width, height: size.height });
     await navigate(page, '/');
-    // The storage is open (its section shows nothing in the normal case, stop-describing-ui rule 4).
-    await expect(page.getByTestId('storage-status')).toBeAttached();
+    // The application has started and its storage is open (its section shows nothing in the normal case,
+    // stop-describing-ui rule 4).
+    await appStarted(page);
     // After the engine has checked the default options (S13 screen review L6).
     await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', /^(ok|invalid)$/, { timeout: 60_000 });
     await shoot(page, browserName, size.name, '01-empty');
@@ -225,8 +226,9 @@ for (const size of SIZES) {
   test(`results screen at the ${size.name} size`, async ({ page, browserName }) => {
     await page.setViewportSize({ width: size.width, height: size.height });
     await navigate(page, '/');
-    // The storage is open (its section shows nothing in the normal case, stop-describing-ui rule 4).
-    await expect(page.getByTestId('storage-status')).toBeAttached();
+    // The application has started and its storage is open (its section shows nothing in the normal case,
+    // stop-describing-ui rule 4).
+    await appStarted(page);
     // Hits holds Alignments and Dot Plot on one page: the Alignments' HSP table chooses the HSP shown on the plot below.
     const hspRows = page.getByTestId('section-alignments').getByTestId('hsp-list').locator('[data-testid^="hsp-row-"]');
     const subjectRow = (text: string) => page.getByTestId('subject-list').locator('[data-testid^="subject-row-"]', { hasText: text });
@@ -465,7 +467,7 @@ for (const size of SIZES) {
   test(`windowmasker screen at the ${size.name} size`, async ({ page, browserName }) => {
     await page.setViewportSize({ width: size.width, height: size.height });
     await navigate(page, '/');
-    await expect(page.getByTestId('storage-status')).toBeAttached();
+    await appStarted(page);
     await showWmTab(page);
     await described(page, 'wm-panel', 'ready');
 
@@ -531,7 +533,7 @@ for (const size of SIZES) {
   test(`tools tabs and database run details at the ${size.name} size`, async ({ page, browserName }) => {
     await page.setViewportSize({ width: size.width, height: size.height });
     await navigate(page, '/');
-    await expect(page.getByTestId('storage-status')).toBeAttached();
+    await appStarted(page);
 
     // 33-36: Tools tab with each sub-tab.
     for (const [tab, panel, name] of [
@@ -571,7 +573,7 @@ for (const size of SIZES) {
   test(`run details of a run with an approved exception at the ${size.name} size`, async ({ page, browserName }) => {
     await page.setViewportSize({ width: size.width, height: size.height });
     await navigate(page, '/');
-    await expect(page.getByTestId('storage-status')).toBeAttached();
+    await appStarted(page);
     // 41: TBLASTX against local subjects with -db_gencode 4 (an approved exception): Run details show its notice.
     await program(page, 'tblastx');
     await openFiles(page, 'query', [{ name: 'tblastx_ambig_query.fasta', text: fasta('outfmt0/tblastx_ambig_query.fasta') }]);

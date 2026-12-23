@@ -10,7 +10,7 @@ import { tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { exampleById } from '../../src/domain/examples';
 import { axeViolations } from './support/axe';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { focused, forget, listen, told } from './support/live';
 import { chooseRun, fasta, openFiles, openSearch, paste, program, settled, showDotPlot, submit, waitStatus } from './support/search';
 
@@ -269,7 +269,7 @@ test('the small example that loads is told by its name, and its button keeps the
 test("Delete of an Example's saved copy leaves with the copy; the focus goes to the set's button", async ({ page }) => {
   await stubSixteenS(page);
   await start(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageStarted(page);
   test.skip(backend !== 'opfs', `Delete is offered for a copy saved in this browser (OPFS); this browser keeps the files in ${backend}`);
   await page.getByTestId(`example-${SIXTEEN_S.id}`).click();
   await settled(page, 'subject');

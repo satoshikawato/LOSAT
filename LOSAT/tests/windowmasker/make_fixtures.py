@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Freezes NCBI BLAST+ 2.17.0 windowmasker's output for each row of cases.tsv (run in this
-directory, as tests/masker_fixtures.rs runs LOSAT): ncbi/<name>.out, .err, .rc, with this
+"""Freezes NCBI BLAST+ 2.17.0 windowmasker's output for each row of cases.tsv and of the files
+cases.d/*.tsv after it, in the byte order of their names (tests/case_table_support/mod.rs; a pull
+request adds its rows in a file of its own there), run in this
+directory, as tests/masker_fixtures.rs runs LOSAT: ncbi/<name>.out, .err, .rc, with this
 directory's path in the standard error written as @CWD@. A row whose words name @OUT@ runs with
 a new empty directory there; the files the run leaves in it follow its standard output, each as
 a line "@OUT@/<name> <length>" after a newline and the file's bytes (tests/masker_fixtures.rs
@@ -44,9 +46,23 @@ def environment():
     return env
 
 
+def table_files():
+    """cases.tsv, then each cases.d/<name>.tsv in the byte order of the names; anything else in
+    cases.d/ is an error, so that no file of rows is left unread."""
+    files = [os.path.join(HERE, "cases.tsv")]
+    fragments = os.path.join(HERE, "cases.d")
+    if os.path.isdir(fragments):
+        for name in sorted(os.listdir(fragments), key=os.fsencode):
+            path = os.path.join(fragments, name)
+            if os.path.splitext(name)[1] != ".tsv" or not os.path.isfile(path):
+                sys.exit(f"{path}: cases.d holds only files <name>.tsv of rows")
+            files.append(path)
+    return files
+
+
 def cases():
     rows = []
-    for line in open(os.path.join(HERE, "cases.tsv")):
+    for line in (line for file in table_files() for line in open(file)):
         line = line.rstrip("\n")
         if not line or line.startswith("#"):
             continue

@@ -1,7 +1,8 @@
 //! Tests of the mask FASTA reader against dustmasker and segmasker 2.17.0.
 //!
-//! The fixtures are NCBI's outputs for the inputs of `tests/dustmasker/in` (`../cases.tsv`)
-//! and of the reader's own probes (`tests/dustmasker/reader`). For every case that runs a
+//! The fixtures are NCBI's outputs for the inputs of `tests/dustmasker/in` (`../cases.tsv` and
+//! `../cases.d/*.tsv`) and of the reader's own probes (`tests/dustmasker/reader`, the same files
+//! there; `tests/case_table_support`). For every case that runs a
 //! program with `-in <file>` and at most `-outfmt fasta` or `-outfmt interval` and
 //! `-parse_seqids` (an environment `DIAG_POST_LEVEL=Warning` lets the warnings through),
 //! the reader must give as many records as NCBI wrote, NCBI's letters (`-outfmt fasta`,
@@ -14,6 +15,9 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::seqid::label;
 use crate::writedb::fasta_source::reader::ReaderWarning;
+
+#[path = "../../../tests/case_table_support/mod.rs"]
+mod case_table_support;
 
 /// What the reader gives for an input: the records, the warnings (each a line as NCBI
 /// writes it at the post level Warning, ending with a line feed) and the error.
@@ -84,10 +88,15 @@ struct Case {
     warnings: bool,
 }
 
-/// The cases of `dir/cases.tsv` that run a masking program with only the options the reader
+/// The cases of the table in `dir` (`cases.tsv`, then each `cases.d/*.tsv`:
+/// `case_table_support::tables`) that run a masking program with only the options the reader
 /// decides.
 fn cases(dir: &Path) -> Vec<Case> {
-    let text = std::fs::read_to_string(dir.join("cases.tsv")).unwrap();
+    let text = case_table_support::tables(dir)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut out = Vec::new();
     for line in text.lines() {
         if line.starts_with('#') || line.trim().is_empty() {

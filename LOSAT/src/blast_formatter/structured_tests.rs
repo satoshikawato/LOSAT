@@ -183,20 +183,27 @@ fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
     let q3 =
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_3".to_vec()));
     let added = vec![(q2.clone(), 2), (q3.clone(), 1)];
-    let scope = QueryScope::new(None, &[], &added, None);
+    let unbound = FxHashMap::default();
+    let scope = QueryScope::new(None, &[], &added, &unbound, None);
     assert!(scope.conflicted(Some(&q2), None));
     assert!(!scope.conflicted(Some(&q3), None));
     assert!(!scope.conflicted(None, None));
     // A Seq-id whose sequence object 1's query locations found keeps that handle
     // (`Document::obj1_located`, scope_impl.cpp:1115-1126): no conflict.
     let located = vec![q2.clone()];
-    let kept = QueryScope::new(None, &located, &added, None);
+    let kept = QueryScope::new(None, &located, &added, &unbound, None);
     assert!(!kept.conflicted(Some(&q2), None));
+    // A Seq-id that a lookup bound to one earlier query Bioseq (`ScopeBindings::queries`; cell
+    // `H8_15` of WKFL3-17c14): no conflict.
+    let bound: FxHashMap<FoundKey, usize> =
+        FoundKey::of(&q2).into_iter().map(|key| (key, 0)).collect();
+    let bound_scope = QueryScope::new(None, &[], &added, &bound, None);
+    assert!(!bound_scope.conflicted(Some(&q2), None));
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486-488
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
-/// Once the `-subject` Bioseqs were added again (`SubjectKept::kept`), the report's lookup of a
+/// Once the `-subject` Bioseqs were added again (`ScopeBindings::kept`), the report's lookup of a
 /// `-subject` location conflicts unless an earlier lookup kept its handle (one handle for
 /// `gb|X.1|` and `emb|X.1|`); before the re-add, or without a location, the query rule alone
 /// decides (cells `Eb`, `Ea` of WKFL3-14h).
@@ -215,15 +222,16 @@ fn xml2_readded_subject_scope_conflicts_for_a_location_no_lookup_kept() {
         version: Some(1),
         ..TextseqId::default()
     });
+    let unbound = FxHashMap::default();
     let keys = KeptAnswers::of_keys(FoundKey::of(&gb1));
-    let readded = QueryScope::new(None, &[], &[], Some(&keys));
+    let readded = QueryScope::new(None, &[], &[], &unbound, Some(&keys));
     assert!(readded.conflicted(None, Some(&gb3)));
     assert!(!readded.conflicted(None, Some(&gb1)));
     assert!(!readded.conflicted(None, None));
     let keys = KeptAnswers::of_keys(FoundKey::of(&gb3));
-    let readded = QueryScope::new(None, &[], &[], Some(&keys));
+    let readded = QueryScope::new(None, &[], &[], &unbound, Some(&keys));
     assert!(!readded.conflicted(None, Some(&emb3)));
-    let before = QueryScope::new(None, &[], &[], None);
+    let before = QueryScope::new(None, &[], &[], &unbound, None);
     assert!(!before.conflicted(None, Some(&gb3)));
 }
 

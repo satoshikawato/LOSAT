@@ -100,13 +100,89 @@ fn a_range_gives_a_generated_id_and_keeps_the_title() {
     let records = read(b">rq:10-40 t\nACGT\n", false).unwrap();
     assert_eq!(&*records[0].query_line(), b"Query_1 t");
     assert_eq!(records[0].title, b"t");
-    // The record keeps that its first word had a range, which the archive refuses
-    // (`BelievedIds::ranged`, `api::input::archive_records_refusal`).
+    // The record keeps that its first word had a range, whose Seq-hist alignment the archive's
+    // Bioseq holds (`BelievedIds::ranged`, `range_hist`).
     assert!(records[0]
         .believed()
         .is_some_and(|believed| believed.ranged));
     let plain = read(b">rq t\nACGT\n", false).unwrap();
     assert!(plain[0].believed().is_some_and(|believed| !believed.ranged));
+}
+
+// NCBI BLAST+ 2.17.0 (`blastn -parse_deflines -outfmt 11`, line RG-XT unit U11, probe
+// `lead111/U11/probe/edge.asn`): the second row of the Seq-hist alignment is the best of the
+// defline's ids (`gi 5` of `gi|5|ref|NM_000002.1`), and its start and end are `ParseRange`'s, 0-based
+// in 32 bits (`z:0-5` starts at 2^32 - 1; `c` puts the start above the end).
+#[test]
+fn the_range_hist_is_the_best_defline_id_and_the_parsed_range() {
+    use crate::seqid::model::{ObjectId, TextseqId};
+    let local = |name: &[u8]| ParsedSeqId::Local(ObjectId::Str(name.to_vec()));
+    let hist = |defline: &[u8]| range_hist(defline, false);
+    assert_eq!(
+        hist(b">rq:10-40 t"),
+        Some(RangeHist {
+            old_id: local(b"rq"),
+            start: 9,
+            end: 39
+        })
+    );
+    assert_eq!(
+        hist(b">neg:c40-10 n"),
+        Some(RangeHist {
+            old_id: local(b"neg"),
+            start: 39,
+            end: 9
+        })
+    );
+    assert_eq!(
+        hist(b">gi|5|ref|NM_000002.1:10-40 g").map(|range| range.old_id),
+        Some(ParsedSeqId::Gi(5))
+    );
+    let other = hist(b">ref|NM_000001.1:10-40 r").map(|range| range.old_id);
+    assert!(
+        matches!(&other, Some(ParsedSeqId::Other(TextseqId { accession: Some(accession), version: Some(1), .. })) if accession.as_slice() == b"NM_000001"),
+        "{other:?}"
+    );
+    assert_eq!(
+        hist(b">z:0-5 z"),
+        Some(RangeHist {
+            old_id: local(b"z"),
+            start: u32::MAX,
+            end: 4
+        })
+    );
+    assert_eq!(
+        hist(b">h:1-99999999999 h").map(|range| (range.start, range.end)),
+        Some((0, 1_215_752_190))
+    );
+    assert_eq!(hist(b">rq t"), None);
+    assert_eq!(hist(b">rq:40-10 t"), None);
+    assert_eq!(hist(b">"), None);
+}
+
+// Line RG-XT unit U11: the reader of a run that writes the archive (or a search strategy) reads a
+// record whose first word has a range, as NCBI BLAST+ 2.17.0 does (its archive holds the record's
+// Seq-hist alignment), where it refused it before.
+#[test]
+fn the_archive_s_reader_reads_a_record_with_a_range() {
+    use crate::api::input::RecordFiles;
+    for files in [RecordFiles::new(true, false), RecordFiles::new(false, true)] {
+        for role in ["query", "subject"] {
+            let config = match role {
+                "query" => ReaderConfig::query("BLASTN", false, false),
+                _ => ReaderConfig::subject("BLASTN", false, false),
+            }
+            .with_parse_deflines(true)
+            .with_record_files(files);
+            let mut source = FastaInputSource::from_bytes(&b">rq:10-40 t\nACGT\n"[..], config);
+            let records = read_all(&mut source, &mut |_| Ok(()))
+                .unwrap_or_else(|error| panic!("{role} {files:?}: {error:#}"));
+            assert!(records[0]
+                .believed()
+                .is_some_and(|believed| believed.ranged));
+            assert_eq!(records[0].archive_defline(), Some(&b">rq:10-40 t"[..]));
+        }
+    }
 }
 
 /// The scope of the query records `fasta` of `program` (`QueryScopes`), read as one batch.

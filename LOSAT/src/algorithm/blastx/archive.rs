@@ -274,6 +274,7 @@ impl RequestRecord for FastaRecord {
             // The whole record, also when a range cut it (`FastaRecord::archive_letters`).
             letters: self.archive_letters(),
             protein,
+            ranged: self.believed().is_some_and(|ids| ids.ranged),
         }
     }
 

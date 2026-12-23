@@ -634,8 +634,8 @@ impl<R: Read> FastaReader<R> {
     /// (a generated local id for none, and for a word with a range), and the title after it.
     fn parse_believed_def_line(&mut self, defline: &[u8], warn: Warn<'_>) -> Result<(), ReadError> {
         use super::believed::{
-            duplicate_id, generated_ids, named_molecule, parse_believed_defline,
-            refuse_range_in_archive, refused_id, BelievedIds,
+            duplicate_id, generated_ids, named_molecule, parse_believed_defline, refused_id,
+            BelievedIds,
         };
         self.titles.clear();
         if self.config.keep_defline {
@@ -679,18 +679,8 @@ impl<R: Read> FastaReader<R> {
                 text: defline[title_start..end].to_vec(),
             });
         }
-        if parsed.range
-            && self.config.keep_defline
-            && self.config.archive_known
-            && !self.config.unasked_archive
-        {
-            return Err(ReadError::Unsupported(refuse_range_in_archive(
-                self.config.role,
-                self.config.program,
-            )));
-        }
         self.believed_molecule = named_molecule(&parsed.ids);
-        let ranged = parsed.range;
+        let ranged = parsed.range.is_some();
         let written_ids = !parsed.ids.is_empty() && !ranged;
         self.believed_written.clear();
         if self.id_scope.is_some() && written_ids {

@@ -5,10 +5,16 @@
 //! `CFastaReader` user object (the raw defline line) and the `title` (absent when it is
 //! empty), and `inst` (`repr raw`, `mol na|aa`, the length and the data: `ncbi2na` when every
 //! nucleotide is A, C, G or T, else `ncbi4na` for the whole sequence; protein `ncbieaa`; an
-//! empty record is `repr virtual` with no data).
+//! empty record is `repr virtual` with no data). Under `-parse_deflines` a record whose first word
+//! had a range (`x:10-40`) has the generated id and the Seq-hist alignment to the defline's id
+//! (`CFastaReader::PostProcessIDs`).
+//!
+//! NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
 
 use crate::report::seqid::SeqId;
-use crate::report::serial::bioseq::{SeqData, SeqInst, SeqRepr, Seqdesc, UserData, UserObject};
+use crate::report::serial::bioseq::{
+    SeqData, SeqHistAlignment, SeqInst, SeqRepr, Seqdesc, UserData, UserObject,
+};
 use crate::report::serial::encoder::Encoder;
 
 /// A record to write as a Bioseq.
@@ -29,6 +35,10 @@ pub struct BioseqInput<'a> {
     /// them; a nucleotide `U` is already `T`).
     pub letters: &'a [u8],
     pub protein: bool,
+    /// With `-parse_deflines`: whether the first word of `defline` had a range
+    /// (`BelievedIds::ranged`), whose Seq-hist alignment the Bioseq holds (`believed::range_hist`
+    /// reads it from `defline`).
+    pub ranged: bool,
 }
 
 /// The strand of a query's Seq-loc (`CBlastFastaInputSource::x_FastaToSeqLoc`).
@@ -274,10 +284,23 @@ pub fn write_seq_loc<E: Encoder>(enc: &mut E, loc: &QuerySeqLoc<'_>) {
 /// called `element()`; a Seq-entry wrapper is the caller's too): its Seq-ids, the
 /// `CFastaReader` user object and the title, and the letters (`report::serial::bioseq`).
 pub fn write_bioseq<E: Encoder>(enc: &mut E, bioseq: &BioseqInput<'_>) {
+    use crate::blastinput::fasta_reader::believed::range_hist;
     let ids: Vec<SeqId<'_>> = match bioseq.ids {
         Some(ids) => ids.iter().map(SeqId::Db).collect(),
         None => vec![SeqId::Local(bioseq.id)],
     };
+    // The record's first id is the one the reader generated for the range (the alignment's first
+    // row, fasta.cpp:639-640).
+    let range = bioseq
+        .ranged
+        .then(|| range_hist(&bioseq.defline, bioseq.protein))
+        .flatten();
+    let hist = range.as_ref().map(|range| SeqHistAlignment {
+        new_id: ids[0],
+        old_id: SeqId::Db(&range.old_id),
+        start: range.start,
+        end: range.end,
+    });
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:601
     // The default mode `fNewLine_Quote` of `NStr::PrintableString` writes a line feed as `\n`
     // (ncbistr.hpp:2730).
@@ -318,6 +341,7 @@ pub fn write_bioseq<E: Encoder>(enc: &mut E, bioseq: &BioseqInput<'_>) {
             Some(data) => SeqRepr::Raw(Some(data)),
             None => SeqRepr::Virtual,
         },
+        hist,
     };
     crate::report::serial::bioseq::write_bioseq(enc, &ids, &descr, &inst);
 }

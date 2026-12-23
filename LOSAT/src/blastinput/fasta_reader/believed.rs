@@ -66,10 +66,10 @@ pub struct BelievedIds {
     /// in the existing trailing padding of `BelievedIds`.
     pub written_ids: bool,
     /// Whether the defline's first word had a range (`x:10-40`), whose ids the reader replaced
-    /// with generated ones (`CFastaReader::PostProcessIDs`): the BLAST archive refuses the record
-    /// (`refuse_range_in_archive`), as the reader of a run that writes it refuses it as it reads;
-    /// a reader that did not refuse it leaves the refusal to the archive's search
-    /// (`api::input::archive_records_refusal`). Fits in the trailing padding, as `written_ids`.
+    /// with generated ones (`CFastaReader::PostProcessIDs`): the Bioseq of the BLAST archive and of
+    /// the search strategy then holds the Seq-hist alignment of the generated id to the defline's
+    /// (`range_hist` of the kept defline, `report::archive::bioseq::write_bioseq`). Fits in the
+    /// trailing padding, as `written_ids`.
     pub ranged: bool,
 }
 
@@ -173,7 +173,9 @@ pub(crate) struct BelievedDefline {
     pub title_search: usize,
     /// The ids of the first word; empty for a blank defline (`GenerateID`).
     pub ids: Vec<ParsedSeqId>,
-    pub range: bool,
+    /// `ParseRange` of the first word: its 0-based start and end (`TSeqPos`, start above end for
+    /// a range of the minus strand `x:c40-10`), `None` without a range.
+    pub range: Option<(u32, u32)>,
 }
 
 /// `CFastaDeflineReader::ParseDefline` with `fParseRawID` and `fQuickIDCheck`. `Err` is the
@@ -194,7 +196,7 @@ pub(crate) fn parse_believed_defline(
         return Ok(BelievedDefline {
             title_search: len,
             ids: Vec::new(),
-            range: false,
+            range: None,
         });
     }
     let start = 1 + defline[1..]
@@ -205,7 +207,7 @@ pub(crate) fn parse_believed_defline(
     while pos < len && (defline[pos] as i8) > (b' ' as i8) {
         pos += 1;
     }
-    let (range_len, _, _) = parse_range(&defline[start..pos]);
+    let (range_len, range_start, range_end) = parse_range(&defline[start..pos]);
     let id_string = &defline[start..pos - range_len];
     if is_blank(id_string) {
         return Err("Unable to locate sequence id in definition line".to_string());
@@ -222,7 +224,7 @@ pub(crate) fn parse_believed_defline(
     Ok(BelievedDefline {
         title_search: pos,
         ids,
-        range: range_len > 0,
+        range: (range_len > 0).then_some((range_start, range_end)),
     })
 }
 
@@ -467,14 +469,32 @@ pub(crate) fn nuc_or_prot(named: Option<bool>) -> &'static str {
     }
 }
 
-/// LOSAT's refusal of a first word with a range (`x:10-40`) in a run that writes the BLAST archive:
-/// NCBI's Bioseq holds a Seq-hist alignment to the old id (`CFastaReader::xCreateAlignment`), which
-/// LOSAT's archive does not write.
-pub(crate) fn refuse_range_in_archive(role: &str, program: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not supported \
-         by LOSAT's {program}"
-    )
+/// The Seq-hist alignment that NCBI's reader records in the Bioseq of a record whose first word
+/// had a range (`x:10-40`), when it replaces the defline's ids with a generated one: the best of
+/// the defline's ids and the range (`CFastaReader::PostProcessIDs`, `xCreateAlignment`).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RangeHist {
+    /// The best of the defline's ids (`FindBestChoice` with `BestRank`): the alignment's second
+    /// row.
+    pub old_id: ParsedSeqId,
+    /// `ParseRange`'s 0-based start and end of the range (`TSeqPos`; the start is above the end
+    /// for a range of the minus strand).
+    pub start: u32,
+    pub end: u32,
+}
+
+/// The Seq-hist alignment of the record whose defline line is `defline` (as read, with its `>`)
+/// under `-parse_deflines`, read as a reader of molecule `protein` read it
+/// (`parse_believed_defline`): `None` for a first word without a range. The reader keeps only
+/// that the word had one (`BelievedIds::ranged`; the defline it keeps for the archive and the
+/// strategy, `RecordSource::defline`, holds the rest), so that no record carries more for it.
+pub(crate) fn range_hist(defline: &[u8], protein: bool) -> Option<RangeHist> {
+    let parsed = parse_believed_defline(defline, protein, "", 0, &mut |_| {}).ok()?;
+    let (start, end) = parsed.range?;
+    let old_id = find_best(&parsed.ids, best_rank_score)?.clone();
+    Some(RangeHist { old_id, start, end })
 }
 
 /// The local id `id_prefix` + `n` that `GenerateID` makes for a record without ids.

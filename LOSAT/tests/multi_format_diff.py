@@ -53,8 +53,8 @@ BOTH-REFUSE, or ERROR-TEXT where the refusal is not its alone error; a failing c
 passes alone only where a FailsCall format of the call fails alone. Lead rulings of 2026-12-17 (line RG-XT, X7-2h
 completion test): G1, a row of the archive 11 failing alone under `-parse_deflines`, `-query_loc` or `-subject_loc`
 (`AFTER_2072_OPTIONS`) in a class of `WEB_STOP_CLASSES` (`STOP_CLASSES` and OVER-REFUSAL, the stop classes of
-`--calls`) has the note `after-2072` (PR #2072's archive_records_refusal
-and RecordFiles.unasked_archive are not on this branch) and is counted apart, outside the exit status; G2, what the example does not make as the adapter does is not run,
+`--calls`) has the note `after-2072` (PR #2072's RecordFiles.unasked_archive, and its archive_records_refusal,
+which line RG-XT unit U11 removed, are not on this branch) and is counted apart, outside the exit status; G2, what the example does not make as the adapter does is not run,
 counted by reason (`NOT_RUN_WEB`). The table's multi_rc is the call's status, `r` added where the format was refused
 in it.
 
@@ -383,8 +383,8 @@ Call = tuple[tuple[str, bool], ...]
 WEB_KEY = " | "
 # Lead ruling G1 (2026-12-17): the archive 11 failing alone differs here until PR #2072 is in, where the records are
 # read for it as for the archive (`RecordFiles::unasked_archive`: their deflines and, where a range cuts them, their
-# whole letters; `archive_records_refusal`), which this branch's reader does only for an argv of outfmt 11: under the
-# options that make that reading differ, `-parse_deflines` and a range of the records (probe DRV3 2026-12-17: a
+# whole letters; `archive_records_refusal`, until line RG-XT unit U11), which this branch's reader does only for an
+# argv of outfmt 11: under the options that make that reading differ, `-parse_deflines` and a range of the records (probe DRV3 2026-12-17: a
 # `-query_loc 2-120` call [6*,7,11,0] writes the range's 119 letters in its archive, the archive alone the whole 148).
 AFTER_2072 = "after-2072"
 AFTER_2072_OPTIONS = ("-parse_deflines", "-query_loc", "-subject_loc")

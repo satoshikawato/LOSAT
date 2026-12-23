@@ -53,6 +53,10 @@ for ext, seq, acc in (('fna', letters, 'NM_000042.1'), ('faa', amino, 'NP_000042
     one(f'{D}pd_comma_q.{ext}', ['a,b t'], seq)
     one(f'{D}pd_nodef_q.{ext}', [None], seq)
     one(f'{D}pd_empty_q.{ext}', ['q1 a', 'q2 b'], seq)
+# Ranges whose Seq-hist alignments differ in form (line RG-XT unit U11): the minus strand, an equal start and end, a
+# RefSeq id, the best of two ids, a start of 0 and an end past 2^32 (both wrap in NCBI's 32 bits).
+one(D + 'pd_range_edge_q.fna', ['neg:c40-10 n', 'ref|NM_000001.1:10-40 r', 'gi|5|ref|NM_000002.1:10-40 g', 'z:0-5 z',
+                                'h:1-99999999999 h', 'eq:7-7 e', 'ceq:c7-7 f'], letters)
 one(D + 'pd_other_q.faa', ['NM_000042.1 a'], amino)
 # The reader's message names the molecule of the accession.
 one(D + 'pd_warn_q.fna', ['NM_000042.1 a', 'plain2 b'], letters[:50] + '!' + letters[50:])

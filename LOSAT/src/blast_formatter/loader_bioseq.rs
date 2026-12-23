@@ -156,10 +156,12 @@ impl LoaderBioseq {
             (None, true) => SeqRepr::Raw(None),
             (None, false) => SeqRepr::Delta(&self.slices),
         };
+        // A database sequence's Bioseq has no history (`CSeqDB::GetBioseq`).
         let inst = SeqInst {
             protein: self.protein,
             length: self.length,
             repr,
+            hist: None,
         };
         write_bioseq(enc, &ids, &descr, &inst);
     }

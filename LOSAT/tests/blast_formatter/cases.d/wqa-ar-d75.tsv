@@ -65,3 +65,7 @@ d75_acc_v23_11	-archive in/d75_acc_v23.asn -outfmt 11
 d75_acc_v3e3_11	-archive in/d75_acc_v3e3.asn -outfmt 11
 d75_acc_v3e3r_11	-archive in/d75_acc_v3e3r.asn -outfmt 11
 d75_xid2_11	-archive in/d75_xid2.asn -outfmt 11
+# Rows d75_pq1_11, d75_pq3_11 and d75_pq3b_11 (line WQA-AR item D75, review round 2 of ad-WQA-AR-46, 2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine, every run under unshare -cn, each run twice with identical bytes, rc 0, stderr empty (the review's own NCBI runs gave the same bytes). in/d75_pq3.asn is in/d75_ttl.asn whose query Bioseq's id lcl|q1 is gb||LOCUSY, the id of the two later -subject Bioseqs (s1 first record, s2 second record), which the Seq-aligns also name for the query; in/d75_pq3b.asn the same with the query holding lcl|q1 and gb||LOCUSY; in/d75_pq1.asn is in/d75_pq3.asn without the -subject Bioseq s2. NCBI's archive writes the query Bioseq in each place of a -subject Bioseq whose best id it holds: the formatter's scope finds the query Bioseqs it added before the -subject Bioseqs' scope, which it adds at a lower priority.
+d75_pq1_11	-archive in/d75_pq1.asn -outfmt 11
+d75_pq3_11	-archive in/d75_pq3.asn -outfmt 11
+d75_pq3b_11	-archive in/d75_pq3b.asn -outfmt 11

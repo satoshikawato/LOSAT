@@ -580,11 +580,11 @@ fn build_request_endpoints<'a>(
         }
         None => EmitSubject::Sequences(match located_subjects {
             Some(subjects) => subjects,
-            None => {
-                let subjects = search.request.subject.bioseqs();
-                let (index, best) = tabular::archive_subject_index(&subjects);
-                tabular::archived_subjects(&subjects, &index, best, located.format)?
-            }
+            None => tabular::archived_request_subjects(
+                located,
+                &search.request.queries,
+                &search.request.subject.bioseqs(),
+            )?,
         }),
     };
 

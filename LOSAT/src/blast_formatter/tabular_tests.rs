@@ -1203,8 +1203,64 @@ fn one_subject_index_serves_the_locations_the_scope_and_the_places() {
         places(&[subjects[0], subjects[0], subjects[2]])
     );
     let (alone, alone_best) = archive_subject_index(&subjects);
-    let archived_alone = archived_subjects(&subjects, &alone, alone_best, inputs.format).unwrap();
+    let archived_alone = ScopeBioseqs::new(&entries, &subjects, alone, &loaders)
+        .archived_subjects(alone_best, inputs.format)
+        .unwrap();
     assert_eq!(places(&archived), places(&archived_alone));
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 205-216
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2156
+/// The archive writes in a `-subject` place whose best id a query Bioseq of the request holds that
+/// query Bioseq (`ScopeBioseqs::archived_subjects`): the formatter's scope asks the query Bioseqs
+/// that blast_formatter added (`AddBioseq`) before the `-subject` Bioseqs' scope, added at a lower
+/// priority, in the places of both copies of the id. Another best id finds its own Bioseq.
+#[test]
+fn an_archive_place_whose_best_id_a_query_holds_is_that_query() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = |id: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ {id} }}, inst {{ repr raw, mol aa, length {}, seq-data ncbieaa \
+             \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let set = |seqs: &[String]| {
+        let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.unwrap()
+    };
+    let subject_set = set(&[
+        seq("local str \"s0\"", "MKVW"),
+        seq("local str \"s1\"", "MKVL"),
+        seq("local str \"s1\"", "MKVA"),
+    ]);
+    let subject_set = V::new(named::BIOSEQ_SET, &subject_set);
+    let subjects: Vec<Bioseq<'_>> = (0..3)
+        .map(|n| {
+            let item = subject_set
+                .field(member::bioseq_set::SEQ_SET)
+                .item(n)
+                .unwrap();
+            Bioseq::of(item.choice().1)
+        })
+        .collect();
+    let queries = Queries::BioseqSet(set(&[seq("local str \"s1\"", "MKVC")]));
+    let query = queries.bioseqs()[0];
+    let taxdb = TaxdbRun::default();
+    let loaders = LoaderRun::default();
+    let inputs = ScopeInputs {
+        database: None,
+        taxdb: &taxdb,
+        loaders: &loaders,
+        believe: false,
+        format: super::super::refusals::ARCHIVE_FORMATS,
+    };
+    let archived = archived_request_subjects(&inputs, &queries, &subjects).unwrap();
+    let places = |found: &[Bioseq<'_>]| found.iter().map(|b| b.place()).collect::<Vec<_>>();
+    assert_eq!(places(&archived), places(&[subjects[0], query, query]));
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487

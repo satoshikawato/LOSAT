@@ -496,10 +496,13 @@ fn tblastn_drops_the_parsed_title_refusals_of_the_queries_after_a_load_that_ends
 /// (`-negative_taxids 999999`, which no subject has; NCBI BLAST+ 2.17.0 and LOSAT write the
 /// message of the list's missing taxonomy files first), a batch per query: NCBI never searches
 /// them, so neither the title of w1 (`tc_v5`, parsed Seq-ids) nor those of FAM's A (`tc_fam5`) is
-/// read; a batch that the run reaches but whose subject no load reads would be refused there (its
-/// traceback reads the restricted volume's headers, `common::database::check_reported_title`).
-/// NCBI writes the two rows and the stop error, exit status 2 (the local NCBI BLAST+ 2.17.0, cells
-/// `nv_mw_b1` and `nv_negativetaxi_b1` of U10F).
+/// read. NCBI writes the two rows and the stop error, exit status 2 (the local NCBI BLAST+ 2.17.0,
+/// cells `nv_mw_b1` and `nv_negativetaxi_b1` of U10F); LOSAT refused w1's title as a load would
+/// read it. This cell does not tell a subject that the run never reads from one that its batch's
+/// Seq-aligns alone read (`tblastn::database::RankReads`, pinned by its unit test
+/// `a_subject_of_a_batch_that_the_run_does_not_reach_is_read_by_nothing`): LOSAT refuses neither
+/// title here, as `SeqDb::filters_header_sets` is false for these volumes on this path
+/// (`common::database::check_reported_title`; line RG-XT unit U10G, run 4 mutation never_off).
 #[test]
 fn tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run() {
     let dir = temp_dir("tblastn-restricted-after-load-end");

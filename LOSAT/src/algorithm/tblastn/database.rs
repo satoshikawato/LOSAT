@@ -1840,15 +1840,11 @@ pub(super) fn reported_subjects(
         }
         rank_reads_made.get_or_insert_with(|| {
             let read = |query: usize, first: usize, rank: usize| {
-                if !loads.prefetches(first) {
-                    RankReads::Never
-                } else if prefetch.prefetches(query)
-                    || loads.load(ordinals[rank] as usize) != HitLoad::Unread
-                {
-                    RankReads::Loaded
-                } else {
-                    RankReads::SeqAligns
-                }
+                rank_read(
+                    loads.prefetches(first),
+                    prefetch.prefetches(query),
+                    loads.load(ordinals[rank] as usize),
+                )
             };
             rank_reads(hitlists, batches, read, ordinals.len())
         })[rank]
@@ -2053,7 +2049,11 @@ pub(super) fn reported_subjects(
 /// the reports' loads).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum RankReads {
-    /// Nothing: only the batches after the run's end report it, which NCBI never searches.
+    /// Nothing: only the batches after the run's end report it, which NCBI never searches. Not
+    /// `SeqAligns`: LOSAT still refuses a title that the Seq-aligns read where the subject's
+    /// volume filters the header sets it reads (`SeqDb::filters_header_sets`: an id list of the
+    /// volume's alias, a `MEMB_BIT`, an `OID_MASK_TYPE`), whose reads by the traceback it does not
+    /// model (`common::database::check_reported_title`).
     Never,
     /// Its batch's Seq-aligns alone (and the traceback's fetches): the run reaches the batch, but
     /// no load reads the subject: its prefetch is off and the subject's `Hit`s come after the
@@ -2073,6 +2073,21 @@ impl RankReads {
             RankReads::SeqAligns => Some(shared::TitleReads::SeqAligns),
             RankReads::Loaded => Some(titles),
         }
+    }
+}
+
+/// What NCBI's run reads of a subject that a query reports (`rank_reads`' `read`): nothing where
+/// the run does not reach the query's batch (`reached`: `HitLoads::prefetches` of the batch's first
+/// query), a load too where the batch's prefetch reads it (`prefetched`) or a report's load does
+/// (`load`, what the reports do at the subject's `Hit`, not `HitLoad::Unread`), its batch's
+/// Seq-aligns alone otherwise.
+fn rank_read(reached: bool, prefetched: bool, load: HitLoad) -> RankReads {
+    if !reached {
+        RankReads::Never
+    } else if prefetched || load != HitLoad::Unread {
+        RankReads::Loaded
+    } else {
+        RankReads::SeqAligns
     }
 }
 

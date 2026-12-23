@@ -771,3 +771,26 @@ fn what_the_run_reads_of_a_rank_is_the_most_that_a_query_that_reports_it_reads()
     );
     assert_eq!(Loaded.titles(titles), Some(titles));
 }
+
+// Line RG-XT unit U10 (review RV_U10 F1, F2; run 4 mutation never_off): what NCBI's run reads of
+// a subject that a query reports: nothing in a batch that the run does not reach, whatever its
+// prefetch or its loads would read (the CLI test of a restricted run cannot tell Never from
+// SeqAligns: LOSAT refuses neither there, `SeqDb::filters_header_sets` being false); a load where
+// the batch's prefetch or a report's load reads it; the Seq-aligns alone where neither does.
+#[test]
+fn a_subject_of_a_batch_that_the_run_does_not_reach_is_read_by_nothing() {
+    use RankReads::{Loaded, Never, SeqAligns};
+    for prefetched in [false, true] {
+        for load in [HitLoad::Unread, HitLoad::Loaded, HitLoad::Throws] {
+            assert_eq!(
+                rank_read(false, prefetched, load),
+                Never,
+                "{prefetched} {load:?}"
+            );
+        }
+    }
+    assert_eq!(rank_read(true, true, HitLoad::Unread), Loaded);
+    assert_eq!(rank_read(true, false, HitLoad::Loaded), Loaded);
+    assert_eq!(rank_read(true, false, HitLoad::Throws), Loaded);
+    assert_eq!(rank_read(true, false, HitLoad::Unread), SeqAligns);
+}

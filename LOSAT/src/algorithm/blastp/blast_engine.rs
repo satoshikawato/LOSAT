@@ -8163,8 +8163,24 @@ fn search(
     let x_initial_lookup: std::sync::Mutex<Option<x_lookup_ahead::XAheadLookup>> =
         std::sync::Mutex::new(None);
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
-    // and the archive's listing of the records, made before the search.
-    let record_hits = RunRecords::of_run(&subjects.records, outputs);
+    // and the archive's listing of the records, made before the search. blastp's archives look
+    // the records up with the handles of the query records read by each batch
+    // (`db_subject::ArchiveQueries`: those of the first batch, `batches.starts`, at every
+    // archive); the other programs' runs (psiblast's and deltablast's lookups come in other
+    // loops) are not known (line RG-KB item 12i-d3).
+    let archive_queries = match args.app {
+        BlastpApp::Blastp => crate::report::db_subject::ArchiveQueries::Read {
+            records: query_records,
+            first_batch: batches
+                .starts
+                .get(1)
+                .map_or(batches.input_done, |&(input, _)| input),
+        },
+        BlastpApp::Psiblast | BlastpApp::Rpsblast | BlastpApp::Deltablast => {
+            crate::report::db_subject::ArchiveQueries::Unknown
+        }
+    };
+    let record_hits = RunRecords::of_run(&subjects.records, archive_queries, outputs);
     // The searches and reports of the batches up to the input record `input_done` and
     // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
     // of them (`BlastpReports::stopped_pssms`).
@@ -11124,13 +11140,18 @@ struct RunRecords {
 }
 
 impl RunRecords {
-    /// The records of a run of the `-subject` records `subjects` (none for `-db`) and the
-    /// outputs `outputs`.
-    fn of_run(subjects: &[FastaRecord], outputs: &ReportOutputs<'_>) -> Self {
+    /// The records of a run of the `-subject` records `subjects` (none for `-db`), the query
+    /// records `queries` (`db_subject::ArchiveQueries`) and the outputs `outputs`.
+    fn of_run(
+        subjects: &[FastaRecord],
+        queries: crate::report::db_subject::ArchiveQueries<'_>,
+        outputs: &ReportOutputs<'_>,
+    ) -> Self {
         let believed = subjects.iter().map(FastaRecord::believed);
         let listing = crate::report::db_subject::ArchiveListing::of_run(
             believed.clone(),
             outputs.writes_archive(),
+            queries,
         );
         RunRecords {
             hits: std::sync::Mutex::default(),
@@ -14702,8 +14723,12 @@ fn prefetch_call<'a>(
         let own_listing = std::cell::OnceCell::new();
         let archive_listing = |archive_believed| {
             reports.archive_listing().unwrap_or_else(|| {
-                own_listing
-                    .get_or_init(|| crate::report::db_subject::archive_listed(archive_believed))
+                own_listing.get_or_init(|| {
+                    crate::report::db_subject::archive_listed(
+                        archive_believed,
+                        crate::report::db_subject::ArchiveQueries::Unknown,
+                    )
+                })
             })
         };
         let own_hits = std::sync::Mutex::default();
@@ -15197,6 +15222,7 @@ fn report_call(
             own_listing = crate::report::db_subject::ArchiveListing::of_run(
                 subject_records.iter().map(FastaRecord::believed),
                 database.is_none() && outputs.writes_archive(),
+                crate::report::db_subject::ArchiveQueries::Unknown,
             );
             &own_listing
         }

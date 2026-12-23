@@ -681,6 +681,7 @@ fn run_inner(
         let listing = crate::report::db_subject::ArchiveListing::of_run(
             subjects.iter().map(|record| record.believed()),
             i32::from(options.outfmt) == crate::blastinput::app::output_format::ARCHIVE_FORMAT,
+            crate::report::db_subject::ArchiveQueries::Unknown,
         );
         report::RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             if options.pairwise_view().is_some() {

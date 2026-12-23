@@ -10090,6 +10090,7 @@ fn run_in_pool(
         SubjectSource::Prepared(prepared) => crate::report::db_subject::ArchiveListing::of_run(
             prepared.records.iter().map(FastaRecord::believed),
             outputs.writes_archive(),
+            crate::report::db_subject::ArchiveQueries::Unknown,
         ),
         SubjectSource::Database(_) => crate::report::db_subject::ArchiveListing::default(),
     };

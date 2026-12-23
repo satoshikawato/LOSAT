@@ -3631,6 +3631,7 @@ fn run_in_pool(
         ShownSubjects::Fasta { records, .. } => crate::report::db_subject::ArchiveListing::of_run(
             records.iter().map(FastaRecord::believed),
             outputs.writes_archive(),
+            crate::report::db_subject::ArchiveQueries::Unknown,
         ),
         ShownSubjects::Database { .. } => crate::report::db_subject::ArchiveListing::default(),
     };

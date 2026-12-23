@@ -19,6 +19,7 @@
 //! reproduce is refused ([`RenderError::Unsupported`]).
 
 use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 use std::io::{Seek, Write};
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
@@ -414,15 +415,22 @@ struct QueryBioseq<'a> {
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2055
 /// The Bioseqs of an entry in the order of `CBioseq_CI` (`request::walk_entries`, the request's
 /// model's walk: `n_nested`, `n_nested_deep`), each with what its title reads of it and its
-/// parents, and whether the entry takes makeblastdb's feature index (`QueryEntryRule`), all read
-/// in this one walk of the entry. Each element of the queries set is added as a top-level entry
-/// of its own, so the queries set is no parent (its descriptors reach no title: the `d58t_*`
-/// rows), and every set of the entry is (`d58_*`, `x_two_levels`). Annotations, of a set or a
-/// Bioseq, are refused: the generator names a Bioseq without a title from the features of its
-/// entry (a BioSource or Prot-ref feature, the CDS of a protein), which the import does not
-/// model.
+/// parents, and whether the entry takes makeblastdb's feature index (`QueryEntryRule`), all read in
+/// one walk of the entry, after a walk that only counts its Bioseqs. Each element of the queries
+/// set is added as a top-level entry of its own, so the queries set is no parent (its descriptors
+/// reach no title: the `d58t_*` rows), and every set of the entry is (`d58_*`, `x_two_levels`).
+/// Annotations, of a set or a Bioseq, are refused: the generator names a Bioseq without a title
+/// from the features of its entry (a BioSource or Prot-ref feature, the CDS of a protein), which
+/// the import does not model.
 fn entry_bioseqs(entry: V<'_>) -> Result<(Vec<QueryBioseq<'_>>, QueryEntryRule), RenderError> {
-    let mut queries = Vec::new();
+    // The Bioseqs are held in one block of their number: none grown and copied as they are read,
+    // none larger than they need.
+    let mut count = 0usize;
+    let Ok(()) = request::walk_entries(std::iter::once(entry), |entry, _| {
+        count += usize::from(entry.choice().0 == "seq");
+        Ok::<(), Infallible>(())
+    });
+    let mut queries = Vec::with_capacity(count);
     let mut rule = QueryEntryRule::default();
     // The descriptors of the sets above the entry walked, outermost first.
     let mut parents: Vec<&[Value]> = Vec::new();

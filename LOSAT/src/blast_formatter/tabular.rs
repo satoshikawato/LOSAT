@@ -1158,7 +1158,7 @@ fn subject_holding_own_handle(subjects: &[Bioseq<'_>], own: &OwnKeys, id: &Parse
 /// copy of one id that differs in the title, the letters or another id is written as the first
 /// one). A Bioseq without a best id is written as read; refused (in the formats `format`) where
 /// the find depends on the order of the run's lookups (`subject_holding_own_handle`). The own
-/// keys of a best id are those that the index made for it (`scope_index_keeping`), else made here
+/// keys of a best id are those that the index made for it (`scope_index`), else made here
 /// (a best id other than the first of a Bioseq that the index does not add, `repeated_bioseq`).
 pub(super) fn archived_subjects<'b>(
     subjects: &[Bioseq<'b>],
@@ -1168,7 +1168,7 @@ pub(super) fn archived_subjects<'b>(
         .iter()
         .map(|bioseq| (bioseq.best_id(), None))
         .collect();
-    let index = scope_index_keeping(subjects, |at, id, own| {
+    let index = scope_index(subjects, |at, id, own| {
         let (best_id, kept) = &mut best[at];
         if best_id.is_some_and(|best_id| std::ptr::eq(best_id, id)) {
             *kept = Some(*own);
@@ -1237,16 +1237,11 @@ fn start_handles(
 /// (`report::db_subject::archive_listed`, line DBID item s7wk-a11); any other two Bioseqs of one
 /// id are both added, and the scope finds the first added of them that holds the id's own handle
 /// (`subject_holding_own_handle`).
-/// Each id's own keys are made once, for the test and the add.
-pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
-    scope_index_keeping(subjects, |_, _, _| {})
-}
-
-/// [`scope_index`], which gives `keep` each id whose own keys ([`OwnKeys::of`]) it makes, with the
-/// position of its Bioseq and those keys: the first id of every Bioseq (for the test of
-/// `repeated_bioseq`) and every id of a Bioseq that it adds. A caller that looks up some of
-/// these ids after the index is made (`archived_subjects`) keeps their keys and makes none again.
-fn scope_index_keeping(
+/// Each id's own keys are made once, for the test and the add, and given to `keep` with the
+/// position of its Bioseq: the first id of every Bioseq and every id of a Bioseq that the index
+/// adds. A caller that looks up some of those ids after the index is made (`archived_subjects`)
+/// keeps their keys and makes none again; the others keep none (`|_, _, _| {}`).
+pub(super) fn scope_index(
     subjects: &[Bioseq<'_>],
     mut keep: impl FnMut(usize, &ParsedSeqId, &OwnKeys),
 ) -> ScopeIndex {
@@ -1260,10 +1255,12 @@ fn scope_index_keeping(
         keep(at, first, &first_own);
         let equal = |earlier: usize| subjects[earlier].value().value == bioseq.value().value;
         if repeated_bioseq(&index, &first_own, equal).is_none() {
-            index.add_keys(at, first_own.keys(), first);
-            for id in ids {
+            let rest = ids.map(|id| {
                 let own = OwnKeys::of(id);
                 keep(at, id, &own);
+                (id, own)
+            });
+            for (id, own) in std::iter::once((first, first_own)).chain(rest) {
                 index.add_keys(at, own.keys(), id);
             }
         }
@@ -1430,7 +1427,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 }
             }
         }
-        let subject_ids = scope_index(subjects);
+        let subject_ids = scope_index(subjects, |_, _, _| {});
         let trees = [&query_ids, &row_ids, &subject_ids]
             .iter()
             .fold(0, |trees, index| trees | index.only_name_trees());
@@ -4783,7 +4780,7 @@ pub(super) fn located_queries<'r>(
         })
     };
     let Some((name, db)) = database else {
-        let index = scope_index(subjects);
+        let index = scope_index(subjects, |_, _, _| {});
         // The handles at these lookups (line RG-F3 item WKF, probe R2s): the `-subject`
         // Bioseqs' ids and the query locations' (`start_handles`), kept where a `-subject`
         // Bioseq has a name alone, of those names' trees (`ScopeBioseqs::handles`).

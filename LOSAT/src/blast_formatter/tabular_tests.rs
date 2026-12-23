@@ -980,7 +980,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
     let finds = |subjects: &[Bioseq<'_>], text: &str| {
         let id = id(text);
         subject_finds(
-            &scope_index(subjects),
+            &scope_index(subjects, |_, _, _| {}),
             subjects,
             &OwnKeys::of(&id),
             &id,
@@ -1063,7 +1063,7 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
     let finds_id = |at: &[usize], id: &ParsedSeqId| {
         let subjects: Vec<Bioseq<'_>> = at.iter().map(|&at| bioseqs[at]).collect();
         subject_finds(
-            &scope_index(&subjects),
+            &scope_index(&subjects, |_, _, _| {}),
             &subjects,
             &OwnKeys::of(id),
             id,
@@ -1171,7 +1171,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         let subjects: Vec<Bioseq<'_>> = at.iter().map(|&at| bioseqs[at]).collect();
         let id = id(text);
         subject_finds(
-            &scope_index(&subjects),
+            &scope_index(&subjects, |_, _, _| {}),
             &subjects,
             &OwnKeys::of(&id),
             &id,

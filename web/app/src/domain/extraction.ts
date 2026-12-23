@@ -587,7 +587,6 @@ export function firstWord(definition: Uint8Array): { readonly word: string; read
 }
 
 /**
-/**
  * The header line of a piece in `form` (see the file comment), with the title that `ReadResidues` gives (none: the record
  * has none). In NCBI's form a title is written as its record has it, in whatever encoding, on this one line, and the space
  * before it is there also without a title, as NCBI's writer has it (BLAST+ 2.17.0 blastdbcmd: `>rec2 `); of a sequence of

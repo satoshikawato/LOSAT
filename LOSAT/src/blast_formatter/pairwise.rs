@@ -333,9 +333,19 @@ struct PlannedQuery<'a> {
     /// The Seq-aligns (index in `aligns`) of a `-subject` Bioseq other than their run's first
     /// Seq-align's, with that Bioseq's subject (`runs[hits + at]`), in their order.
     joined_aligns: Vec<(usize, usize)>,
+    /// The run (hit) that shows each sequence past the hits (`runs[hits + at]`): that of its
+    /// Seq-aligns, or of the Seq-align whose parts show it (`parts`).
+    joined_runs: Vec<u32>,
+    /// The parts of the Seq-aligns of discontinuous segments that only the query-anchored
+    /// alignment display reads, in their order (`plan_disc_parts`); none for most queries.
+    #[expect(
+        dead_code,
+        reason = "the display's Seq-aligns (D43-discqa step 5) read them"
+    )]
+    parts: Vec<DiscPart<'a>>,
     /// Whether the subjects' ids do not give the hits, which are then the runs alone
     /// (`subjects_parsed`): a hit shows the Seq-aligns of other `-subject` Bioseqs
-    /// (`joined_aligns`), or one Bioseq is in several hits (`bioseq_in_hits`,
+    /// (`joined_runs`), or one Bioseq is in several hits (`bioseq_in_hits`,
     /// `refuse_bioseq_in_hits`). A Seq-align whose id does not match the one before opens a hit,
     /// whether or not its Bioseq is that of an earlier hit (NCBI BLAST+ 2.17.0 lists `LOCN record
     /// 0` twice for the ids `gb||LOCN` and `gb|AB000001.1|LOCN` of one Bioseq, review 3 S1 of line
@@ -498,11 +508,7 @@ impl PlannedQuery<'_> {
             }
             let hit = match at.checked_sub(self.hits) {
                 None => at,
-                Some(joined) => self
-                    .joined_aligns
-                    .iter()
-                    .find(|&&(_, of)| of == joined)
-                    .map_or(at, |&(align, _)| self.align_s_idx[align] as usize),
+                Some(joined) => self.joined_runs.get(joined).map_or(at, |&run| run as usize),
             };
             Some(Arc::new(
                 parsed.in_hit(u32::try_from(hit).unwrap_or(u32::MAX)),
@@ -566,6 +572,21 @@ impl<'a> JoinedBioseqs<'a> {
         id: &'a ParsedSeqId,
         align: usize,
     ) -> &'a ParsedSeqId {
+        let (at, first_id) = self.note_bioseq(run, source, id);
+        self.aligns.push((align, at));
+        first_id
+    }
+
+    /// Notes the sequence `source` (subject id `id`) as shown in the hit of the run `run`
+    /// besides the run's own (a `-subject` Bioseq, or any sequence of a part of discontinuous
+    /// segments, `plan_disc_parts`), and gives its place among the sequences noted and its id
+    /// where it was noted first.
+    fn note_bioseq(
+        &mut self,
+        run: usize,
+        source: u32,
+        id: &'a ParsedSeqId,
+    ) -> (usize, &'a ParsedSeqId) {
         let at = match self
             .joined
             .iter()
@@ -577,8 +598,7 @@ impl<'a> JoinedBioseqs<'a> {
                 self.joined.len() - 1
             }
         };
-        self.aligns.push((align, at));
-        self.joined[at].2
+        (at, self.joined[at].2)
     }
 
     /// The (run, source) of each Bioseq noted: the hits that show it besides their first
@@ -588,17 +608,20 @@ impl<'a> JoinedBioseqs<'a> {
     }
 
     /// Appends the Bioseqs' sources and ids to the query's `runs` and `run_ids` (past its hits)
-    /// and gives their Seq-aligns (`PlannedQuery::joined_aligns`).
+    /// and gives their Seq-aligns (`PlannedQuery::joined_aligns`) and the run of the hit that
+    /// shows each (`PlannedQuery::joined_runs`).
     fn append_to(
         self,
         runs: &mut Vec<u32>,
         run_ids: &mut Vec<&'a ParsedSeqId>,
-    ) -> Vec<(usize, usize)> {
-        for (_, source, id) in self.joined {
+    ) -> (Vec<(usize, usize)>, Vec<u32>) {
+        let mut joined_runs = Vec::with_capacity(self.joined.len());
+        for (run, source, id) in self.joined {
             runs.push(source);
             run_ids.push(id);
+            joined_runs.push(u32::try_from(run).unwrap_or(u32::MAX));
         }
-        self.aligns
+        (self.aligns, joined_runs)
     }
 }
 
@@ -1332,7 +1355,7 @@ pub(super) fn print_object(
             }
             display_disc = true;
         }
-        if display_disc {
+        if display_disc && (view == PairwiseView::Pairwise || sort.sorts()) {
             catch_up_tables!(0);
             return Err(disc_display_refusal());
         }
@@ -1386,6 +1409,23 @@ pub(super) fn print_object(
                 );
             }
         }
+        let shown_end = shown_end(&aligns, formatting.counts.num_alignments);
+        let parts = plan_disc_parts(
+            (&aligns, &align_s_idx, shown_end, display_disc),
+            (&runs, &run_ids, first_query_id),
+            (&mut joined, &mut mask_check, &mut row_ids),
+            (&read_hits, &mut subjects, inputs, &scope),
+            (&mut lookups, &scope_inputs, &queries),
+            (sort, view, tblastx),
+            &mut end,
+        );
+        let parts = match parts {
+            Ok(parts) => parts,
+            Err(error) => {
+                catch_up_tables!(runs.len());
+                return Err(error);
+            }
+        };
         let ended = end.is_some();
         let hits = runs.len();
         let (held_in_hits, refusal) =
@@ -1398,10 +1438,10 @@ pub(super) fn print_object(
             catch_up_tables!(runs.len());
             refusal?;
         }
-        let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
-        let hits_by_runs = held_in_hits || !joined_aligns.is_empty();
+        let (joined_aligns, joined_runs) = joined.append_to(&mut runs, &mut run_ids);
+        let hits_by_runs = held_in_hits || !joined_runs.is_empty();
         planned.push(PlannedQuery {
-            shown_end: shown_end(&aligns, formatting.counts.num_alignments),
+            shown_end,
             aligns,
             align_s_idx,
             runs,
@@ -1412,6 +1452,8 @@ pub(super) fn print_object(
             hsp_queries: Vec::new(),
             hits,
             joined_aligns,
+            joined_runs,
+            parts,
             hits_by_runs,
             end: end.map(Box::new),
             unread_from,
@@ -1447,82 +1489,24 @@ pub(super) fn print_object(
         })
         .collect();
 
-    // The values of each source as the writers show them, checked as the search programs check
-    // the subjects that their reports show, and pre-pass validation of all HSPs, Bioseq/database
-    // letter reads, and query-anchored abort conditions before writing the object's first byte.
-    // On an error while any query's `table_end` was deferred, replay `table_end` in NCBI's order:
-    // if an earlier query's description table stops first, truncate to it and validate once more.
+    // The plan's checks before the object's first byte (`check_plan`). On an error while any
+    // query's `table_end` was deferred, replay `table_end` in NCBI's order: if an earlier query's
+    // description table stops first, truncate to it and check once more.
     let db = inputs.database.map(|(_, db)| db);
     let taxdb_found = db.is_some_and(|db| inputs.taxdb.found(db));
     let mut letters = LetterCache::new(inputs.formats());
     let mut scratch = HspScratch::new();
     let codes = super::tabular::genetic_codes(options);
     let (shown, load_texts, query_masks, plain_masks, rows, rows_nucleotide, other_rows) = loop {
-        let validated = (|| -> Result<_> {
-            let shown = shown_sources(
-                &planned,
-                &mut subjects,
-                &scope,
-                inputs,
-                (db, protein_subjects, taxdb_found, formatting.show_gis),
-                (
-                    sort,
-                    translated == Some(Translated::Tblastx),
-                    num_descriptions,
-                ),
-                psi_task,
-            )?;
-            // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule);
-            // the subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI
-            // BLAST+'s prefetch cannot read) write theirs where the report reads them
-            // (`query_reads`).
-            let load_texts = load_texts_of(
-                inputs,
-                &subjects.sources[..prefetched_subjects],
-                LoadsAt::Prefetch,
-            )?;
-            let query_masks = query_masks(&queries, pairwise.masks, &planned)?;
-            // The masks without their frames, as the rows of an untranslated query read them.
-            let plain_masks: Vec<Vec<(i32, i32)>> = query_masks
-                .iter()
-                .map(|masks| masks.iter().map(|&(from, to, _)| (from, to)).collect())
-                .collect();
-            // The writer of the object's HSPs; the prolog, the epilog, the genetic codes and the
-            // Std-seg conversion stay the program's (`translated`).
-            let (rows, rows_nucleotide) =
-                object_rows(&planned, &queries, translated, nucleotide, psi_task);
-            let other_rows = validate_object_hits(
-                &planned,
-                &queries,
-                &lookups,
-                &subject_bioseqs,
-                &subjects.sources,
-                &shown,
-                &scope,
-                inputs,
-                db,
-                &mut letters,
-                &mut scratch,
-                &codes,
-                view,
-                formatting.formatting.report_sort(),
-                [num_descriptions, formatting.counts.num_alignments],
-                nucleotide,
-                rows_nucleotide,
-                rows,
-                ungapped,
-                matrix,
-            )?;
-            Ok((
-                shown,
-                load_texts,
-                query_masks,
-                plain_masks,
-                rows,
-                rows_nucleotide,
-                other_rows,
-            ))
-        })();
+        let validated = check_plan(
+            (&planned, &queries, &lookups, &scope),
+            (&mut subjects, &subject_bioseqs, prefetched_subjects),
+            (inputs, pairwise),
+            (db, protein_subjects, taxdb_found),
+            (&mut letters, &mut scratch, &codes),
+            (translated, view, sort, psi_task),
+            (nucleotide, ungapped, matrix),
+        );
         match validated {
             Ok(ready) => break ready,
             Err(error) => {
@@ -3108,6 +3092,109 @@ fn other_rows_of(other_rows: &OtherRows, q: usize) -> &[(SeqKey, bool)] {
 /// does not scale with the whole object's alignment rows. Gives the query rows of the other
 /// molecule of a query-anchored view's queries (`OtherRows`; none for the pairwise view).
 #[allow(clippy::too_many_arguments)]
+/// The plan's checks before the object's first byte (`check_plan`): the values of each source
+/// as the writers show them, the texts of the prefetch's loads, the query masks with and without
+/// their frames, the writer of the object's HSPs (`object_rows`) and the rows of other sequences
+/// (`validate_object_hits`).
+type CheckedPlan = (
+    Vec<SourceShown>,
+    Vec<u8>,
+    Vec<Vec<(i32, i32, i8)>>,
+    Vec<Vec<(i32, i32)>>,
+    Option<Translated>,
+    bool,
+    OtherRows,
+);
+
+/// The values of each source as the writers show them, checked as the search programs check the
+/// subjects that their reports show, and pre-pass validation of all HSPs, Bioseq/database letter
+/// reads, and query-anchored abort conditions before the object's first byte (`print_object`,
+/// which replays the deferred description tables on an error). `shows` is the database, whether
+/// the subjects are protein and whether the taxonomy database was found.
+fn check_plan<'r>(
+    (planned, queries, lookups, scope): (
+        &[PlannedQuery<'_>],
+        &[QueryEntry<'r>],
+        &QueryLookups<'r>,
+        &ScopeBioseqs<'_, 'r>,
+    ),
+    (subjects, subject_bioseqs, prefetched_subjects): (
+        &mut Subjects<'_>,
+        &[crate::report::archive::read::request::Bioseq<'r>],
+        usize,
+    ),
+    (inputs, pairwise): (&ObjectInputs<'_>, &PairwiseInputs<'_>),
+    (db, protein_subjects, taxdb_found): (Option<&crate::seqdb::SeqDb>, bool, bool),
+    (letters, scratch, codes): (&mut LetterCache<'r>, &mut HspScratch, &GeneticCodes),
+    (translated, view, sort, psi_task): (Option<Translated>, PairwiseView, ReportSort, bool),
+    (nucleotide, ungapped, matrix): (bool, bool, ScoringMatrix),
+) -> Result<CheckedPlan> {
+    let formatting = pairwise.formatting;
+    let num_descriptions = formatting.counts.num_descriptions;
+    let shown = shown_sources(
+        planned,
+        subjects,
+        scope,
+        inputs,
+        (db, protein_subjects, taxdb_found, formatting.show_gis),
+        (
+            sort,
+            translated == Some(Translated::Tblastx),
+            num_descriptions,
+        ),
+        psi_task,
+    )?;
+    // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule);
+    // the subjects that it does not load (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that NCBI
+    // BLAST+'s prefetch cannot read) write theirs where the report reads them
+    // (`query_reads`).
+    let load_texts = load_texts_of(
+        inputs,
+        &subjects.sources[..prefetched_subjects],
+        LoadsAt::Prefetch,
+    )?;
+    let query_masks = query_masks(queries, pairwise.masks, planned)?;
+    // The masks without their frames, as the rows of an untranslated query read them.
+    let plain_masks: Vec<Vec<(i32, i32)>> = query_masks
+        .iter()
+        .map(|masks| masks.iter().map(|&(from, to, _)| (from, to)).collect())
+        .collect();
+    // The writer of the object's HSPs; the prolog, the epilog, the genetic codes and the
+    // Std-seg conversion stay the program's (`translated`).
+    let (rows, rows_nucleotide) = object_rows(planned, queries, translated, nucleotide, psi_task);
+    let other_rows = validate_object_hits(
+        planned,
+        queries,
+        lookups,
+        subject_bioseqs,
+        &subjects.sources,
+        &shown,
+        scope,
+        inputs,
+        db,
+        letters,
+        scratch,
+        codes,
+        view,
+        formatting.formatting.report_sort(),
+        [num_descriptions, formatting.counts.num_alignments],
+        nucleotide,
+        rows_nucleotide,
+        rows,
+        ungapped,
+        matrix,
+    )?;
+    Ok((
+        shown,
+        load_texts,
+        query_masks,
+        plain_masks,
+        rows,
+        rows_nucleotide,
+        other_rows,
+    ))
+}
+
 fn validate_object_hits<'r>(
     planned: &[PlannedQuery<'_>],
     queries: &[QueryEntry<'r>],
@@ -3749,6 +3836,132 @@ fn shown_end(aligns: &[ReadAlign<'_>], num_alignments: usize) -> usize {
         }),
         num_alignments,
     )
+}
+
+/// Where NCBI's query-anchored alignment display throws on a Seq-align that is no Dense-seg,
+/// Std-seg or Dense-diag (a part of discontinuous segments, `plan_disc_parts`).
+const DISPLAY_SEQALIGN_SITE: crate::ncbi_exception::ThrowSite = crate::ncbi_exception::ThrowSite {
+    file: "src/objtools/align_format/showalign.cpp",
+    line: 2049,
+    kind: "CException::eUnknown",
+    function: Some("BLASTFORMAT::ncbi::align_format::CDisplaySeqalign::DisplaySeqalign"),
+};
+
+/// A part of a Seq-align of discontinuous segments that only NCBI's alignment display reads
+/// (`PlannedQuery::parts`, `plan_disc_parts`).
+#[expect(
+    dead_code,
+    reason = "the display's Seq-aligns (D43-discqa step 5) read them"
+)]
+struct DiscPart<'a> {
+    /// The Seq-align of the parts (an index of `PlannedQuery::aligns`).
+    align: u32,
+    part: ReadAlign<'a>,
+    /// The part's own subject, as `PlannedQuery::subject_of` gives a Seq-align's: the run of the
+    /// Seq-align's hit, or a sequence that the hit shows past the hits (`joined_runs`).
+    subject: u32,
+    /// The part's query (`ScopeBioseqs::row_query`, as `PlannedQuery::rows`).
+    row: u32,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1125-1147
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1986-2049
+/// The parts of a query's Seq-aligns of discontinuous segments that NCBI's query-anchored
+/// alignment display shows where only it reads them (`display_disc`): each such Seq-align before
+/// `shown_end` and before the display's `end` is replaced by its parts, one level, in order
+/// (`ExtractSeqalignSetFromDiscSegs`). Each part is read as a Seq-align that only the display
+/// reads: its query row (`row_query`), its subject looked up as the hit of the Seq-align's run
+/// reads it, the masks' ids (`MaskIdCheck`); it is an HSP of that hit shown in its own subject's
+/// row, a sequence other than the run's noted as shown in the hit (`note_bioseq`, for any input).
+/// Where its subject has a Bioseq (the display skips a part without one before it reads the
+/// part's segments, showalign.cpp:1997-2003), the display throws at a part that is no Dense-seg,
+/// Std-seg or Dense-diag, and at a Std-seg that does not convert (`plan_std_align`): `end` at the
+/// part's Seq-align, and no part after it.
+fn plan_disc_parts<'a, 'db, 'r>(
+    (aligns, align_s_idx, shown_end, display_disc): (&[ReadAlign<'a>], &[u32], usize, bool),
+    (runs, run_ids, first_query_id): (&[u32], &[&'a ParsedSeqId], Option<&'a ParsedSeqId>),
+    (joined, mask_check, row_ids): (
+        &mut JoinedBioseqs<'a>,
+        &mut MaskIdCheck<'a>,
+        &mut HashMap<usize, &'a ParsedSeqId>,
+    ),
+    (read_hits, subjects, inputs, scope): (
+        &ReadHits,
+        &mut Subjects<'db>,
+        &ObjectInputs<'db>,
+        &ScopeBioseqs<'_, 'r>,
+    ),
+    (lookups, scope_inputs, queries): (&mut QueryLookups<'r>, &ScopeInputs<'db>, &[QueryEntry<'r>]),
+    (sort, view, tblastx): (ReportSort, PairwiseView, bool),
+    end: &mut Option<(usize, crate::ncbi_exception::NcbiException)>,
+) -> Result<Vec<DiscPart<'a>>> {
+    let mut parts = Vec::new();
+    if !display_disc {
+        return Ok(parts);
+    }
+    let last = end.as_ref().map_or(shown_end, |&(at, _)| shown_end.min(at));
+    for (at, align) in aligns[..last].iter().enumerate() {
+        let run = align_s_idx[at] as usize;
+        for part in align.disc_parts() {
+            let (Ok(query_id), Ok(id)) = (part.seq_id(0), part.seq_id(1)) else {
+                return Err(refused(
+                    "a part of discontinuous segments whose Seq-ids do not read",
+                ));
+            };
+            let row = scope.row_query(query_id, lookups, scope_inputs, subjects)?;
+            if !lookups.entry(queries, row).found() {
+                return Err(anyhow::anyhow!(
+                    "LOSAT internal error in blast_formatter: a part's query id names a location \
+                     that no place holds, another than its block's"
+                ));
+            }
+            let source = read_hits.index(run, subjects, (inputs, scope), id)?;
+            let source_at = u32::try_from(source).unwrap_or(u32::MAX);
+            let (subject, subject_id) = if source_at == runs[run] {
+                (run, run_ids[run])
+            } else {
+                let (joined_at, first_id) = joined.note_bioseq(run, source_at, id);
+                (runs.len() + joined_at, first_id)
+            };
+            mask_check.visit(
+                first_query_id.unwrap_or(query_id),
+                (query_id, id),
+                subject_id,
+            );
+            row_ids.entry(row).or_insert(query_id);
+            let has_bioseq = !matches!(subjects.sources[source], SubjectSource::NoBioseq(_));
+            let mut part_end = None;
+            if has_bioseq && !matches!(part.variant(), "denseg" | "std" | "dendiag") {
+                part_end = Some((
+                    at,
+                    crate::ncbi_exception::NcbiException::new(
+                        DISPLAY_SEQALIGN_SITE,
+                        "Input Seq-align should be Denseg, Stdseg or Dendiag!",
+                    ),
+                ));
+            } else if has_bioseq {
+                plan_std_align(
+                    &part,
+                    (at, 0),
+                    (sort, view, tblastx),
+                    (0, 1),
+                    (&mut None, &mut false, &mut part_end),
+                    &mut SortFailures::default(),
+                )?;
+            }
+            if part_end.is_some() {
+                *end = part_end;
+                return Ok(parts);
+            }
+            parts.push(DiscPart {
+                align: u32::try_from(at).unwrap_or(u32::MAX),
+                part,
+                subject: u32::try_from(subject).unwrap_or(u32::MAX),
+                row: u32::try_from(row).unwrap_or(u32::MAX),
+            });
+        }
+    }
+    Ok(parts)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531

@@ -493,6 +493,15 @@ fn plan_of(
 ) -> PlannedQuery<'static> {
     static RUN_ID: ParsedSeqId = ParsedSeqId::Gi(1);
     let run_ids = vec![&RUN_ID; runs.len()];
+    // The run of each Bioseq past the hits: that of its first Seq-align.
+    let joined_runs = (0..runs.len() - hits)
+        .map(|joined| {
+            joined_aligns.iter().find(|&&(_, of)| of == joined).map_or(
+                u32::try_from(hits + joined).unwrap_or(u32::MAX),
+                |&(align, _)| align_s_idx[align],
+            )
+        })
+        .collect();
     let hits_by_runs =
         !joined_aligns.is_empty() || bioseq_in_hits(runs[..hits].iter().copied().enumerate());
     PlannedQuery {
@@ -507,7 +516,9 @@ fn plan_of(
         hsp_queries: Vec::new(),
         hits,
         hits_by_runs,
+        joined_runs,
         joined_aligns,
+        parts: Vec::new(),
         end: None,
         unread_from: usize::MAX,
         placeholders: Vec::new(),

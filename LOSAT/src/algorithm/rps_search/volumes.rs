@@ -1257,20 +1257,32 @@ pub(crate) fn shift_ordinal_ids(hit_list: &mut BlastpHitList, start: u32) {
 /// volume, in the order of `s_MergeAlignSet`: the lists are the groups of Seq-aligns of one
 /// subject (in the order of the Seq-aligns, `hit_list_to_seqalign_order`); the first Seq-align of
 /// the current group of each side decides, the smaller E-value first, at equal E-values the
-/// larger bit score, at equal both the final side's; a group of the input goes in whole before
-/// the final group it beats, and when the final side runs out the rest of the input is
-/// appended. Nothing is cut: the formatter keeps the first `max_target_seqs` subjects of the
-/// merged set, and outfmt 7 counts its HSPs before the cut.
+/// larger bit score, at equal both the final side's. At equal E-values a side whose Seq-align has
+/// no bit score (`seqalign_bit_score_present`: an RPS profile's K below 0) is compared by that
+/// E-value against the other's bit score (the input goes first where the final side lacks it and
+/// the E-value is below the input's bit score, or where the input lacks it and the final bit
+/// score is below the E-value), and two sides without one keep the final side's first. A group
+/// of the input goes in whole before the final group it beats, and when the final side runs out
+/// the rest of the input is appended. Nothing is cut: the formatter keeps the first
+/// `max_target_seqs` subjects of the merged set, and outfmt 7 counts its HSPs before the cut.
+///
+/// Returns the first query (the index into `hit_lists`) whose merge compares a Seq-align without
+/// its E-value (`seqalign_evalue_absent`): NCBI then reads a variable that it never set, so the
+/// caller refuses that query's batch (`merge_evalue_absent_refusal`) where NCBI would report it:
+/// after the reports of the batches before it and the searches of the batch in every volume,
+/// whose own errors come first (rpsblast and rpstblastn alike).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:69-137
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:155-166
 #[cold]
 #[inline(never)]
+#[must_use]
 pub(crate) fn merge_volume(
     hit_lists: &mut [Option<BlastpHitList>],
     volume: Vec<Option<BlastpHitList>>,
-) {
-    for (slot, input) in hit_lists.iter_mut().zip(volume) {
+) -> Option<usize> {
+    let mut evalue_absent = None;
+    for (query, (slot, input)) in hit_lists.iter_mut().zip(volume).enumerate() {
         let Some(mut input) = input else {
             continue;
         };
@@ -1290,41 +1302,68 @@ pub(crate) fn merge_volume(
                     *slot = Some(input);
                     continue;
                 }
-                merge_align_set(final_list, input);
+                if merge_align_set(final_list, input) && evalue_absent.is_none() {
+                    evalue_absent = Some(query);
+                }
             }
         }
     }
+    evalue_absent
 }
 
-/// The E-value of a Seq-align's score list: 0 below `SMALLEST_EVALUE` (what `s_MergeAlignSet`
-/// reads with `GetNamedScore`).
+/// LOSAT's refusal of a query batch of `program` (`RPSBLAST`, `RPSTBLASTN`) whose merge of the
+/// volumes compares a Seq-align without its E-value (`merge_volume`): the E-value of a hit is not
+/// a number where, for one, 1.2 times its profile's `.aux` K is infinite (a K of about 1.5e308 or
+/// more, or -1.5e308 or less) and the exponential of its score underflows; the Seq-align then has
+/// no E-value, and NCBI BLAST+ 2.17.0's merge reads in its place a variable that it never set
+/// (undefined: no result to check, `PD-LOSAT-NCBI-DEFECTS` rule 3).
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1131 (and `:62`)
-fn seqalign_evalue(e_value: f64) -> f64 {
-    if e_value < 1.0e-180 {
-        0.0
-    } else {
-        e_value
-    }
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:78-82
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1190
+#[cold]
+#[inline(never)]
+pub(crate) fn merge_evalue_absent_refusal(program: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "a database of several volumes whose merge of a query's hits compares a hit without an E-value (one that is not a number, as with an .aux K of about 1.5e308 or more, or -1.5e308 or less, and a score whose exponential underflows), which NCBI BLAST+ 2.17.0 compares as a value it never set, is not supported by LOSAT's {program}"
+    )
 }
 
-/// `s_MergeAlignSet` of one query's lists (see [`merge_volume`]).
-fn merge_align_set(final_list: &mut BlastpHitList, mut input: BlastpHitList) {
+/// `s_MergeAlignSet` of one query's lists (see [`merge_volume`]); true where it met a compared
+/// Seq-align without its E-value (`seqalign_evalue_absent`), at which it stops: the query's batch
+/// is refused (`merge_evalue_absent_refusal`).
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:580-591
+fn merge_align_set(final_list: &mut BlastpHitList, mut input: BlastpHitList) -> bool {
     final_list.hsplist_array.truncate(final_list.hsplist_count);
     input.hsplist_array.truncate(input.hsplist_count);
     let mut incoming = input.hsplist_array.into_iter().peekable();
     let mut at = 0usize;
+    let mut evalue_absent = false;
     while let Some(group) = incoming.peek() {
         let (final_first, input_first) = (&final_list.hsplist_array[at].hsps[0], &group.hsps[0]);
+        // Only the first Seq-align of each side's current group is compared; the input appended
+        // after the final side runs out is not.
+        if crate::report::serial::seqalign::seqalign_evalue_absent(final_first.e_value)
+            || crate::report::serial::seqalign::seqalign_evalue_absent(input_first.e_value)
+        {
+            evalue_absent = true;
+            break;
+        }
         // The Seq-align carries 0 for an E-value below `SMALLEST_EVALUE`, so those compare equal.
         let (mut final_value, mut input_value) = (
-            seqalign_evalue(final_first.e_value),
-            seqalign_evalue(input_first.e_value),
+            crate::report::serial::seqalign::seqalign_evalue(final_first.e_value),
+            crate::report::serial::seqalign::seqalign_evalue(input_first.e_value),
         );
         if input_value == final_value {
-            // The trick of NCBI's loop: the bit scores take the e-values' places.
-            input_value = final_first.bit_score;
-            final_value = input_first.bit_score;
+            // The trick of NCBI's loop: the bit scores take the e-values' places; a Seq-align
+            // without a bit score (`seqalign_bit_score_present`) leaves the e-value in its place
+            // (`GetNamedScore` does not write when the score is absent).
+            if crate::report::serial::seqalign::seqalign_bit_score_present(final_first.bit_score) {
+                input_value = final_first.bit_score;
+            }
+            if crate::report::serial::seqalign::seqalign_bit_score_present(input_first.bit_score) {
+                final_value = input_first.bit_score;
+            }
         }
         if input_value < final_value {
             let group = incoming.next().expect("peeked");
@@ -1340,6 +1379,7 @@ fn merge_align_set(final_list: &mut BlastpHitList, mut input: BlastpHitList) {
     }
     final_list.hsplist_count = final_list.hsplist_array.len();
     final_list.hsplist_array.shrink_to_fit();
+    evalue_absent
 }
 
 #[cfg(test)]

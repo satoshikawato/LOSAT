@@ -1635,6 +1635,8 @@ class SelectionTests(unittest.TestCase):
     def test_paths_select_programs(self):
         everything = set(fast.PROGRAMS)
         self.assertEqual(fast.select_programs(["docs/README.md", "web/app/src/main.ts"]), set())
+        self.assertEqual(fast.select_programs(["LOSAT/README.md", "LOSAT/tests/db_search/README.md"]), set())
+        self.assertEqual(fast.select_programs(["LOSAT/README.md", "LOSAT/build.rs"]), everything)
         self.assertEqual(fast.select_programs(["LOSAT/src/core/blast_util.rs"]), everything)
         self.assertEqual(fast.select_programs(["LOSAT/Cargo.lock"]), everything)
         self.assertEqual(fast.select_programs([".github/workflows/ci.yml"]), everything)

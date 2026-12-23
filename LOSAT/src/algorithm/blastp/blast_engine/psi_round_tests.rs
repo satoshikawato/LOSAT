@@ -258,6 +258,8 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         apart: &[],
         followed: false,
         before_prefetch: false,
+        prefetch: super::super::DomainPrefetch::Batch(0),
+        batch_others: super::super::BatchOthers::default(),
     };
     let batches = QueryBatches {
         warnings: Vec::new(),

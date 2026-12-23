@@ -200,14 +200,15 @@ fn a_k_that_does_not_read_is_the_value_of_its_failed_read() {
 }
 
 /// Bytes after the pairs (a byte that is not UTF-8 there too) no longer make LOSAT refuse the
-/// volume: they are read as NCBI's loop reads them, up to the first read that fails. The K values
-/// of the profiles must be positive; one that is 0 (a K that does not read, as of a length `2x`)
-/// is refused here, where NCBI writes E-values of 0 (a later item). A K whose search's K (1.2
-/// times it) is infinite opens, as NCBI searches it (rows `db.rps.auxpre.kbig.6`,
-/// `db.rps.auxpre.kover.0`: the E-values of that profile's hits are infinite, and they are
-/// dropped).
+/// volume: they are read as NCBI's loop reads them, up to the first read that fails. Every K that
+/// the reader gives opens, as NCBI searches with it: 0 (a K that does not read, as of a length
+/// `2x`, or a K of 0) and one below 0 (rows `db.rps.auxk0.*`, `db.rps.auxkneg.*`: the E-values of
+/// that profile's hits are 0 and its bit scores inf, or -1 in the reports), and one whose search's
+/// K (1.2 times it) is infinite (rows `db.rps.auxpre.kbig.6`, `db.rps.auxpre.kover.0`: the
+/// E-values of that profile's hits are infinite, and they are dropped). Only too few K values for
+/// the profiles are refused.
 #[test]
-fn a_volume_opens_with_any_bytes_after_its_pairs_and_refuses_ks_not_positive() {
+fn a_volume_opens_with_any_bytes_after_its_pairs_and_any_k() {
     let dir = scratch("aux-k");
     let open = |pairs: &[u8]| {
         let mut aux = aux_of_pairs("");
@@ -226,18 +227,23 @@ fn a_volume_opens_with_any_bytes_after_its_pairs_and_refuses_ks_not_positive() {
     assert_eq!(open(b"3\n4.1e-02\n2\n1.4e308\n"), Ok(vec![0.041, 1.4e308]));
     assert_eq!(open(b"3\n4.1e-02\n2\n1.6e308\n"), Ok(vec![0.041, 1.6e308]));
     assert_eq!(open(b"3\n4.1e-02\n2\n1e400\n"), Ok(vec![0.041, f64::MAX]));
-    let refused = |pairs: &[u8], what: &str| match open(pairs) {
-        Err(RpsOpenError::Refused(text)) => assert!(text.contains(what), "{text}"),
-        other => panic!("{:?}: {other:?}", String::from_utf8_lossy(pairs)),
-    };
-    let not_positive = "has a K value that is not positive";
-    refused(b"3\n4.1e-02\n2x\n3.9e-02\n", not_positive);
-    refused(
-        b"3\nK\n2\n3.9e-02\n",
-        "has 1 Karlin-Altschul K values for 2 profiles",
+    assert_eq!(open(b"3\n4.1e-02\n2x\n3.9e-02\n"), Ok(vec![0.041, 0.0]));
+    assert_eq!(open(b"3\n4.1e-02\n2\nK\n"), Ok(vec![0.041, 0.0]));
+    assert_eq!(open(b"3\n4.1e-02\n2\n0\n"), Ok(vec![0.041, 0.0]));
+    let negative_zero = open(b"3\n4.1e-02\n2\n-0\n").unwrap();
+    assert!(negative_zero[1] == 0.0 && negative_zero[1].is_sign_negative());
+    assert_eq!(
+        open(b"3\n4.1e-02\n2\n-4.163980e-02\n"),
+        Ok(vec![0.041, -4.163980e-02])
     );
-    refused(b"3\n4.1e-02\n2\nK\n", not_positive);
-    refused(b"3\n4.1e-02\n2\n-1e400\n", not_positive);
+    assert_eq!(open(b"3\n4.1e-02\n2\n-1e400\n"), Ok(vec![0.041, -f64::MAX]));
+    match open(b"3\nK\n2\n3.9e-02\n") {
+        Err(RpsOpenError::Refused(text)) => assert!(
+            text.contains("has 1 Karlin-Altschul K values for 2 profiles"),
+            "{text}"
+        ),
+        other => panic!("{other:?}"),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-191

@@ -179,12 +179,22 @@ pub(super) struct DomainSide {
     /// `.wcounts` and `.obsr`, opened by the first query's PSSM (`x_FillHitsData`), after the
     /// domain search whether it found a domain or not.
     files: Mutex<Option<Arc<CdProfileFiles>>>,
+    /// `-show_domain_hits` where the scope has a loader of the domain database's own
+    /// (`DeltaRun::scope_domain`): the sequences shown for the Seq-align ids asked through the
+    /// run, by handle (`database::LoaderAnswers`).
+    answers: Mutex<database::LoaderAnswers>,
 }
 
 impl DomainSide {
     /// The domain database (`-rpsdb`).
     pub(super) fn database(&self) -> &database::BlastpDatabase {
         &self.database
+    }
+
+    /// The sequences shown for the Seq-align ids that the scope's loaders were asked for
+    /// (`database::LoaderAnswers`).
+    pub(super) fn answers(&self) -> &Mutex<database::LoaderAnswers> {
+        &self.answers
     }
 }
 
@@ -561,6 +571,7 @@ impl DeltaRun {
             args: resolved,
             database,
             files: Mutex::new(None),
+            answers: Mutex::default(),
         })
     }
 
@@ -712,7 +723,9 @@ impl DeltaRun {
         } = domains;
         let range_start = query.placement.map_or(0, |placement| placement.offset);
         let hits = side.hits(list.as_ref(), range_start)?;
-        let hits = cdd_input::included_hits(hits, self.options.domain_inclusion_ethresh);
+        // A Seq-align without its E-value is NCBI's error (exit 3), before `-rpsdb` opens again.
+        let hits = cdd_input::included_hits(hits, self.options.domain_inclusion_ethresh)
+            .map_err(engine_error)?;
         let hits = cdd_input::remove_multiple_cd_hits(hits)
             .map_err(|refusal| anyhow!(refusal.message()))?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423

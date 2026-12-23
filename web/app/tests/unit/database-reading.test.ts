@@ -293,11 +293,12 @@ describe('the reading of the runs of a database\'s sequences together', () => {
 
   it('reads the letters and the titles of each run in one blastdbcmd where the database has no IDs of its own, also by ranges', async () => {
     const database: Database = Object.fromEntries([0, 1, 2].map((oid) => [oid, { letters: `MKV${oid}`, lines: [[`BL_ORD_ID:${oid}`, oid === 2 ? 'c2' : `c${oid} title ${oid}`]] }]));
-    // The results show the first word of the title as the ID; blastdbcmd writes nothing after a title of one word (`>c2`).
+    // The results show the first word of the title as the ID; each title is the line as the database keeps it, the ID that
+    // the results show taken from it by no one here (`>c2`: blastdbcmd -entry writes `>` and the line).
     const runs = databaseRuns([0, 1, 2].map((oid) => ({ oid, length: 4, id: `c${oid}`, intervals: [{ from: 1, to: 4 }] })), 1 << 20, 2);
     const expected = [
-      { letters: 'MKV0MKV1', titles: { 0: ' title 0', 1: ' title 1' } },
-      { letters: 'MKV2', titles: { 2: '' } },
+      { letters: 'MKV0MKV1', titles: { 0: { alone: 'c0 title 0' }, 1: { alone: 'c1 title 1' } } },
+      { letters: 'MKV2', titles: { 2: { alone: 'c2' } } },
     ];
     // Without a file of IDs (made without -parse_seqids), no run asks for the titles by IDs, which blastdbcmd refuses with a
     // line for each: one run for the letters and titles of each, as many as for the letters alone.
@@ -311,7 +312,7 @@ describe('the reading of the runs of a database\'s sequences together', () => {
     const long: Database = { 7: { letters: 'MKVLAACD', lines: [['BL_ORD_ID:7', 'c7 long one']] } };
     const ranges = standIn(long);
     expect(await readAll(databaseRuns([{ oid: 7, length: 8, id: 'c7', intervals: [{ from: 2, to: 8 }] }], 3), ranges.output, undefined, false, false)).toEqual([
-      { letters: 'KVL', titles: { 7: ' long one' } },
+      { letters: 'KVL', titles: { 7: { alone: 'c7 long one' } } },
       { letters: 'AAC', titles: {} },
       { letters: 'D', titles: {} },
     ]);

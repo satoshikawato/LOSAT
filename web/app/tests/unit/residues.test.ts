@@ -712,15 +712,19 @@ describe('the letters of the subjects of a -db run', () => {
 
 describe('the titles of the records of a run', () => {
   const titled = (request: ResidueRequest, id: string): ResidueRequest => ({ ...request, id });
-  /** The titles that a reading gives, by the place of their requests, each before the first of its request's letters. */
-  async function titlesOf(file: RunResidues, requests: readonly ResidueRequest[]): Promise<readonly string[]> {
-    const titles: string[] = [];
+  /**
+   * The titles that a reading gives, by the place of their requests, each before the first of its request's letters: what
+   * follows the ID, or `{ alone }`, the definition line of a sequence of a database without IDs of its own (`TitleAlone`).
+   */
+  async function titlesOf(file: RunResidues, requests: readonly ResidueRequest[]): Promise<readonly (string | { readonly alone: string })[]> {
+    const titles: (string | { readonly alone: string })[] = [];
     const starts = requests.map((_, k) => requests.slice(0, k).flatMap(({ intervals }) => intervals).reduce((sum, { from, to }) => sum + to - from + 1, 0));
     let letters = 0;
     const onTitle = (k: number, title: RecordTitle): void => {
       expect(titles).toHaveLength(k);
       expect(letters).toBeLessThanOrEqual(starts[k]!);
-      titles.push(new TextDecoder('latin1').decode(bytesOf(title)));
+      const text = (bytes: Uint8Array): string => new TextDecoder('latin1').decode(bytes);
+      titles.push(title instanceof Uint8Array ? text(title) : { alone: text(title.alone) });
     };
     for await (const chunk of file.read(requests, onTitle)) {
       letters += chunk.length;
@@ -775,8 +779,14 @@ describe('the titles of the records of a run', () => {
     const runId = await search(coordinator, databaseSearch);
     const withIds = await search(coordinator, idsSearch);
     const file = open();
-    // Of a sequence of a database, what blastdbcmd's FASTA writes after its ID: a space and the title.
-    expect(await titlesOf(file, [query(runId, 1, 4, 1, 2), subject(runId, 0, [1, 4], [6, 9]), subject(runId, 1, [1, 4]), query(runId, 0, 10, 1, 2)])).toEqual(['', ' sequence 1 of the FAKE database', ' sequence 2 of the FAKE database', '']);
+    // Of a sequence of a database without IDs of its own, the definition line as the database keeps it (blastdbcmd -entry
+    // writes `>` and the line), whatever ID the results show.
+    expect(await titlesOf(file, [query(runId, 1, 4, 1, 2), subject(runId, 0, [1, 4], [6, 9]), subject(runId, 1, [1, 4]), query(runId, 0, 10, 1, 2)])).toEqual([
+      '',
+      { alone: fakeDatabaseTitle(0) },
+      { alone: fakeDatabaseTitle(1) },
+      '',
+    ]);
     // Its database has no file of IDs: they come with the letters, after its volumes.
     expect(engine.tools.map(({ argv }) => argv.slice(1, 3))).toEqual([['-db', '"my dbs/nr"'], ['-db', 'sequence_0']]);
     const asked: string[] = [];

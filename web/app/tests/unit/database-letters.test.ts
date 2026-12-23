@@ -371,6 +371,11 @@ describe('the titles of blastdbcmd by accession', () => {
     const lead = '0 BL_ORD_ID:0  s1 first subject\n1 BL_ORD_ID:1 \n';
     expect(titles([of(0, 's1'), of(1, 'BL_ORD_ID:1')], lead)).toEqual({ 0: { alone: ' s1 first subject' }, 1: { alone: '' } });
     expect(titles([of(0, 's1'), of(1, 'unnamed')], lead)).toEqual({ 0: { alone: ' s1 first subject' }, 1: { alone: '' } });
+    // A line that does not begin with the ID that the results show, `TPA: a third party` shown as `a`, and one of spaces
+    // shown as `gnl|BL_ORD_ID|1` (BLASTN and BLASTP, -outfmt "6 sseqid stitle"; blastdbcmd -entry all: `>TPA: a third party`,
+    // `>   `; step DB6's probe T/scratch/DB6/ncbi/tpa.*).
+    const other = '0 BL_ORD_ID:0 TPA: a third party\n1 BL_ORD_ID:1    \n';
+    expect(titles([of(0, 'a'), of(1, 'gnl|BL_ORD_ID|1')], other)).toEqual({ 0: { alone: 'TPA: a third party' }, 1: { alone: '   ' } });
   });
 
   it('are the first ones where they come without accessions', () => {

@@ -269,10 +269,11 @@ describe('the FASTA file of an extraction', () => {
 
   it('writes a sequence of a database without IDs of its own: whole, `>` and its definition line; an interval, its title after the ID that the results show', async () => {
     // Made without -parse_seqids (DB6, 2026-12-23): blastdbcmd 2.17.0 -entry writes `>` and the line as the database keeps it
-    // (`> s1 first subject`, `>`); an interval takes the form of DECISIONS 69 with the ID that the results show and the line
-    // after the spaces before that ID, the ID and the spaces after it. NCBI shows `BL_ORD_ID:1` (BLASTN) or `unnamed`
-    // (BLASTP) for an empty line, `gnl|BL_ORD_ID|2` for one of spaces, and `a` for `TPA: a third party`, whose line does
-    // not begin with that ID and so is the title whole.
+    // (`> s1 first subject`, `>`); an interval takes the form of DECISIONS 69 with the ID that the results show, and as the
+    // title the line after the spaces it begins with, without that ID and the one space after it (`s4  two spaces`:
+    // ` two spaces`, as before), or whole where it does not begin with the ID (the lead's answer, 2026-12-23, DB6B). NCBI
+    // BLAST+ 2.17.0 shows `BL_ORD_ID:1` (BLASTN) or `unnamed` (BLASTP) for an empty line, `gnl|BL_ORD_ID|{oid}` for one of
+    // spaces and `a` for `TPA: a third party` (-outfmt "6 sseqid stitle", step DB6's probe T/scratch/DB6/ncbi/tpa.*).
     const shown = [
       [' s1 first subject', 's1'],
       ['', 'BL_ORD_ID:1'],
@@ -297,7 +298,7 @@ describe('the FASTA file of an extraction', () => {
       '>BL_ORD_ID:1:2-9',
       '>gnl|BL_ORD_ID|2:2-9',
       '>a:2-9 TPA: a third party',
-      '>s4:2-9 two spaces ',
+      '>s4:2-9  two spaces ',
       '>unnamed:2-9',
       '>c6:2-9 after a tab',
     ]);

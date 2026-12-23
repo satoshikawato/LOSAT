@@ -456,8 +456,9 @@ impl ChunkedBytes {
 struct Rendered {
     /// The lesser of `GetSeqStart` and `GetSeqStop` of the query row (row 0), or `None` when
     /// every segment has a negative query start (so `SortHspByMasterStartAscending` throws
-    /// `CDense_seg::GetSeqStop(): Row is empty` when two or more records are sorted), then the
-    /// Seq-align's e-value: its last HSP's (`SortHspByMasterStartAscending`).
+    /// `CDense_seg::GetSeqStop(): Row is empty` when two or more records are sorted and no
+    /// comparison before it throws at the scores, `sort_throw`), then the Seq-align's e-value: its
+    /// last HSP's (`SortHspByMasterStartAscending`).
     start: Option<i32>,
     evalue: f64,
     /// The bytes of the record in `Scratch::buf` (never empty: a record ends with its newline),
@@ -679,8 +680,9 @@ impl SamDocument {
                 // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:216-218, 457-459
                 // NCBI reference (598d8ae6): c++/include/util/range.hpp:290-297
                 // A Seq-align without segments (`ReadAlign::sam_dense_seg`): the sort of two or
-                // more records reads its query row's stop, NCBI's exception "Row is empty"
-                // (`start` none, `add_rows`); a record that is not sorted (alone, or with `SR`) is
+                // more records reads its query row's stop where no comparison before it throws at
+                // the scores (`sort_throw`), NCBI's exception "Row is empty" (`start` none,
+                // `add_rows`); a record that is not sorted (alone, or with `SR`) is
                 // made of the empty ranges, and `AddRow` writes its position as the reference
                 // range's start plus one in `int`, one past the largest `int`: a signed overflow,
                 // no defined result, refused in the record's place (the records before it may

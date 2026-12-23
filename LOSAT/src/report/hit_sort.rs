@@ -272,9 +272,10 @@ impl HspScores {
 }
 
 /// `list.sort(less)` of a C++ `std::list` holding the elements of `list` (NCBI's sorts of hits and
-/// HSPs): `less` is called with the same elements, in the same argument order and in the same
-/// sequence as the list sort of the C++ library that NCBI's BLAST+ 2.17.0 is built with (GCC 13),
-/// and the elements end in the order that the answers give. The steps were written from what
+/// HSPs, and of a query's SAM records, `report::sam`'s `sort_throw`): `less` is called with the
+/// same elements, in the same argument order and in the same sequence as the list sort of the C++
+/// library that NCBI's BLAST+ 2.17.0 is built with (GCC 13), and the elements end in the order
+/// that the answers give. The steps were written from what
 /// g++ 13's `std::list::sort` did with comparators that recorded each call and answered from a
 /// script or at random (every answer sequence for lists of up to 9 elements, and random answers
 /// for lists of up to 20,000 elements); the fixture of the test `list_sort_calls_as_observed`

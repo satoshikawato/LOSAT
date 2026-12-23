@@ -859,8 +859,9 @@ impl<'a> ReadAlign<'a> {
     /// The Dense-seg that the SAM formatter reads of this Seq-align: `pair_dense_seg`, or, of a
     /// Dense-seg without segments (`dense_seg_none`), one of no segment and plus rows. NCBI's SAM
     /// formatter reads no last segment of it: the sort of a query's records reads its query row's
-    /// stop (`GetSeqStop`, which reads the strands only where the list holds one: its exception
-    /// "Row is empty"), and `CAlnMap` of it is made without a read
+    /// stop where no comparison before it throws at the scores (`GetSeqStop`, which reads the
+    /// strands only where the list holds one: its exception "Row is empty"; `report::sam`'s
+    /// `sort_throw`), and `CAlnMap` of it is made without a read
     /// (`report::sam::SamDocument::query_aligns` decides each).
     pub(crate) fn sam_dense_seg(&self) -> Result<PairDenseg, ReadStop> {
         if !self.dense_seg_none()? {

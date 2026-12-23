@@ -97,11 +97,12 @@ pub struct PairwiseConfig {
     /// the query-anchored formats group them under the minus frame of its high end
     /// (`query_anchored::HspStrands::strandless_query`). Empty for every search.
     pub(crate) strandless_query_rows: Vec<u32>,
-    /// The segments without letters in either row of the query's HSPs, each the index of its HSP
-    /// in the query's hits (`HspIndex`), in increasing order, its index among the segments of
-    /// the HSP's Dense-seg and its length, in their order (`blast_formatter` of a crafted
-    /// archive's Seq-align, whose edit script leaves them out): outfmt 0 shows the Seq-align's
-    /// own segments (`unlettered_of`, `Segments::insert_unlettered`). Empty for every search.
+    /// The segments without letters in either row of the query's HSPs that have columns, each
+    /// the index of its HSP in the query's hits (`HspIndex`), in increasing order, its index
+    /// among the segments of the HSP's Dense-seg but those of length 0 and its length, in their
+    /// order (`blast_formatter` of a crafted archive's Seq-align, whose edit script leaves them
+    /// out): outfmt 0 shows the Seq-align's own segments (`unlettered_of`,
+    /// `Segments::insert_unlettered`). Empty for every search.
     pub(crate) unlettered_segments: Vec<(u32, u32, u32)>,
     /// The Seq-align ids of the query's HSPs, by index in the query's hits (`HspIndex`): each
     /// entry the id of the HSPs from its index to the next entry's, in increasing order
@@ -167,8 +168,8 @@ impl Default for PairwiseConfig {
 
 impl PairwiseConfig {
     /// The segments without letters in either row of the query's HSP `hsp` (by index in its
-    /// hits), from `unlettered_segments`: each its index among the Dense-seg's segments and its
-    /// length; none for every search's HSP.
+    /// hits), from `unlettered_segments`: each its index among the Dense-seg's segments but those
+    /// of length 0 and its length; none for every search's HSP.
     #[inline]
     pub(crate) fn unlettered_of(&self, hsp: HspIndex) -> &[(u32, u32, u32)] {
         if self.unlettered_segments.is_empty() {

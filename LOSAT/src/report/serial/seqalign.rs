@@ -306,10 +306,11 @@ impl Segments {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1823-1861
     /// Puts back the segments of an archive's Dense-seg without letters in either row that its
     /// edit script left out (`unlettered`: each with its HSP's index, its index among the
-    /// Dense-seg's segments and its length, in their order; `PairwiseConfig::unlettered_of`),
-    /// between these segments, which are the Dense-seg's others: outfmt 0's `CAlnVec` is of the
-    /// Seq-align's own segments. Each is a gap in both rows with the strands of the segments (the
-    /// rows' first, as `set_dense_seg`'s). No segment for every search's HSP: nothing is moved.
+    /// Dense-seg's segments but those of length 0, which have no column, and its length, in their
+    /// order; `PairwiseConfig::unlettered_of`), between these segments, which are the Dense-seg's
+    /// others: outfmt 0's `CAlnVec` is of the Seq-align's own segments. Each is a gap in both rows
+    /// with the strands of the segments (the rows' first, as `set_dense_seg`'s). No segment for
+    /// every search's HSP: nothing is moved.
     pub(crate) fn insert_unlettered(&mut self, unlettered: &[(u32, u32, u32)]) {
         if unlettered.is_empty() {
             return;

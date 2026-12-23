@@ -5153,9 +5153,10 @@ struct HspScratch {
     denseg: Denseg,
     map: MapBuffers,
     ops: Vec<GapEditOp>,
-    /// The HSP's Dense-seg segments without letters in either row, which `ops` leaves out: each
-    /// its index among the Dense-seg's segments and its length (`hsp_core`; empty for every
-    /// Seq-align that BLAST writes).
+    /// The HSP's Dense-seg segments without letters in either row and with columns, which `ops`
+    /// leaves out: each its index among the segments of `ops` and these (the Dense-seg's segments
+    /// but those of length 0) and its length (`hsp_core`; empty for every Seq-align that BLAST
+    /// writes).
     unlettered: Vec<(u32, u32)>,
     segments: Segments,
 }
@@ -5558,29 +5559,32 @@ fn hsp_core<'s>(
     // the query context's for a minus-strand HSP). A segment without letters in either row, which
     // no BLAST program writes (a crafted archive's), has no edit: the query-anchored formats make
     // a match of each segment where both rows have letters (`CAlnMixMatches::Add`), so it is in
-    // none of their rows, and outfmt 0, which shows the Seq-align's own segments, gets it back
-    // (`scratch.unlettered`, `PairwiseConfig::unlettered_segments`). NCBI BLAST+ 2.17.0's reports
-    // of one are frozen for BLASTN's rows; those of the other programs' rows are refused.
+    // none of their rows, and outfmt 0, which shows the Seq-align's own segments, gets its columns
+    // back (`scratch.unlettered`, `PairwiseConfig::unlettered_segments`), on every program's rows.
+    // A Std-seg's segment of two empty locations has none: `CreateDensegFromStdseg` leaves its
+    // length 0 (`std_dense_seg`), and it is in no format's rows. That is the only such segment of
+    // translated rows, whose widths only a Std-seg gives, so their writers have none to put back.
     scratch.ops.clear();
     scratch.unlettered.clear();
     scratch.ops.reserve(ds.numseg());
+    let mut unlettered = false;
     for (seg, &len) in ds.lens().iter().enumerate() {
-        let op =
-            match (ds.has_letters(seg * 2), ds.has_letters(seg * 2 + 1)) {
-                (true, true) => GapEditOp::Sub(len),
-                (false, true) => GapEditOp::Del(len),
-                (true, false) => GapEditOp::Ins(len),
-                (false, false) if nucleotide && translated.is_none() => {
+        let op = match (ds.has_letters(seg * 2), ds.has_letters(seg * 2 + 1)) {
+            (true, true) => GapEditOp::Sub(len),
+            (false, true) => GapEditOp::Del(len),
+            (true, false) => GapEditOp::Ins(len),
+            (false, false) => {
+                unlettered = true;
+                if len > 0 {
+                    // Its index among the segments of the edit script and those put back.
+                    let at = scratch.ops.len() + scratch.unlettered.len();
                     scratch
                         .unlettered
-                        .push((u32::try_from(seg).unwrap_or(u32::MAX), len));
-                    continue;
+                        .push((u32::try_from(at).unwrap_or(u32::MAX), len));
                 }
-                (false, false) => return Err(ReadStop::Unsupported(
-                    "a Dense-seg segment without letters in either row of a Seq-align of protein \
-                     or translated rows",
-                )),
-            };
+                continue;
+            }
+        };
         scratch.ops.push(op);
     }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-335,2576-2613
@@ -5639,8 +5643,8 @@ fn hsp_core<'s>(
     // Both tables store each start by `subject_pos::narrow` at its cell, with one side-list entry
     // for each escaped cell in the order of the cells: equal starts are equal cells and side
     // lists, a slice compare.
-    // Those of a Dense-seg with segments without letters in either row are its other segments.
-    let unlettered = !scratch.unlettered.is_empty();
+    // Those of a Dense-seg with segments without letters in either row (`unlettered`, of any
+    // length) are its other segments.
     let lettered = |seg: usize| ds.has_letters(seg * 2) || ds.has_letters(seg * 2 + 1);
     let same_starts = if unlettered {
         scratch.segments.stored_starts().pairs().eq(ds

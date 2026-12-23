@@ -580,28 +580,28 @@ pub(super) fn search_called(
     let settings = ApplicationSettings::default;
     let result = match command {
         Commands::Blastn(args) if database => {
-            run_local_database_blastn(args, &query, &query_end, settings(), &mut outputs)
+            run_local_database_blastn(args, &query, (&query_end).into(), settings(), &mut outputs)
         }
         Commands::Blastn(args) => {
-            run_local_blastn(args, &query, &query_end, &subject, &mut outputs)
+            run_local_blastn(args, &query, (&query_end).into(), &subject, &mut outputs)
         }
         Commands::Blastx(args) if database => {
-            run_local_database_blastx(args, &query, &query_end, settings(), &mut outputs)
+            run_local_database_blastx(args, &query, (&query_end).into(), settings(), &mut outputs)
         }
         Commands::Blastx(args) => {
-            run_local_blastx(args, &query, &query_end, &subject, &mut outputs)
+            run_local_blastx(args, &query, (&query_end).into(), &subject, &mut outputs)
         }
         Commands::Tblastn(args) if database => {
-            run_local_database_tblastn(args, &query, &query_end, settings(), &mut outputs)
+            run_local_database_tblastn(args, &query, (&query_end).into(), settings(), &mut outputs)
         }
         Commands::Tblastn(args) => {
-            run_local_tblastn(args, &query, &query_end, &subject, &mut outputs)
+            run_local_tblastn(args, &query, (&query_end).into(), &subject, &mut outputs)
         }
         Commands::Tblastx(args) if database => {
-            run_local_database_tblastx(args, &query, &query_end, settings(), &mut outputs)
+            run_local_database_tblastx(args, &query, (&query_end).into(), settings(), &mut outputs)
         }
         Commands::Tblastx(args) => {
-            run_local_tblastx(args, &query, &query_end, &subject, &mut outputs)
+            run_local_tblastx(args, &query, (&query_end).into(), &subject, &mut outputs)
         }
         command => {
             let args = match command {
@@ -610,10 +610,22 @@ pub(super) fn search_called(
                 _ => unreachable!("blastp's or psiblast's arguments"),
             };
             match database {
-                true => {
-                    run_local_database_blastp(args, &query, &query_end, settings(), &mut outputs)
-                }
-                false => run_local_blastp(args, &query, &query_end, &subject, "", "", &mut outputs),
+                true => run_local_database_blastp(
+                    args,
+                    &query,
+                    (&query_end).into(),
+                    settings(),
+                    &mut outputs,
+                ),
+                false => run_local_blastp(
+                    args,
+                    &query,
+                    (&query_end).into(),
+                    &subject,
+                    "",
+                    "",
+                    &mut outputs,
+                ),
             }
         }
     };

@@ -15,7 +15,8 @@
 // 2. marker: the unusual strings that the tests give the app (support/privacy.ts, MARKER) are in no request's URL, headers
 //    or body, plain, percent-encoded, in base64 or as the reverse complement, nor in the texts of a page that Google's tag
 //    reads: document.title, the address, history, a link's address, text, file name, id and classes, and a form's name, id,
-//    address and the text of its buttons, also of a link or form that the page adds and removes at once.
+//    address and the text of its buttons, also of one that the page sets for one task only (adds and removes, or changes
+//    and sets back).
 // `control` sends each kind of request with a marker, and each check must report it; the test after it proves that a
 // problem that a test does not read fails that test.
 //
@@ -242,7 +243,7 @@ const LEAKS: Readonly<Record<string, Leak>> = {
     send: ({ marker }) => void fetch('/', { headers: { 'Accept-Language': marker } }),
   },
   // No request: what a reload, a bookmark or the browser's own services would take along.
-  title: { reports: ['marker page'], names: /in the document\.title/, send: ({ marker }) => void (document.title = marker) },
+  title: { reports: ['marker page'], send: ({ address, marker }) => void (document.title = `${address} ${marker}`) },
   history: { reports: ['marker page'], names: /in the history\.pushState/, send: ({ marker }) => history.pushState({ marker }, '') },
   hash: { reports: ['marker page'], names: /in the address/, send: ({ marker }) => void (location.hash = marker) },
   // What Google's tag reads of a link that is pressed, and of a form that is used.
@@ -252,8 +253,8 @@ const LEAKS: Readonly<Record<string, Leak>> = {
   },
   'link-text': {
     reports: ['marker page'],
-    names: /in the link text/,
-    send: ({ marker }) => void Object.assign(document.body.appendChild(document.createElement('a')), { href: '/', textContent: marker }),
+    send: ({ address, marker }) =>
+      void Object.assign(document.body.appendChild(document.createElement('a')), { href: '/', textContent: `${address} ${marker}` }),
   },
   'link-file': {
     reports: ['marker page'],
@@ -286,10 +287,10 @@ const LEAKS: Readonly<Record<string, Leak>> = {
   },
   'form-button': {
     reports: ['marker page'],
-    names: /in the form button/,
-    send: ({ marker }) => void document.body.appendChild(document.createElement('form')).appendChild(document.createElement('button')).append(marker),
+    send: ({ address, marker }) =>
+      void document.body.appendChild(document.createElement('form')).appendChild(document.createElement('button')).append(`${address} ${marker}`),
   },
-  // A link and a form that are in the page for one task: the tag reads them when they are used.
+  // A link, a form and a form's button that are in the page for one task: the tag reads them when they are used.
   'gone-link': {
     reports: ['marker page'],
     send: ({ address, marker }) => {
@@ -306,6 +307,80 @@ const LEAKS: Readonly<Record<string, Leak>> = {
       form.addEventListener('submit', (event) => event.preventDefault());
       form.requestSubmit();
       form.remove();
+    },
+  },
+  'gone-button': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      const form = document.body.appendChild(document.createElement('form'));
+      form.addEventListener('submit', (event) => event.preventDefault());
+      setTimeout(() => {
+        const button = form.appendChild(Object.assign(document.createElement('button'), { textContent: `${address} ${marker}` }));
+        form.requestSubmit(button);
+        button.remove();
+      });
+    },
+  },
+  // A link, its text and the title, changed for one task and set back: the tag reads what they were if a link is pressed in
+  // that task. Each change of a link waits for a task of its own, after the page has the link.
+  'changed-link': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      const link = Object.assign(document.body.appendChild(document.createElement('a')), { href: '/' });
+      link.addEventListener('click', (event) => event.preventDefault());
+      setTimeout(() => {
+        link.href = `${address}?${marker}`;
+        link.click();
+        link.href = '/';
+      });
+    },
+  },
+  'changed-text': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      const link = Object.assign(document.body.appendChild(document.createElement('a')), { href: '/', textContent: 'a link' });
+      link.addEventListener('click', (event) => event.preventDefault());
+      const text = link.firstChild as Text;
+      setTimeout(() => {
+        text.data = `${address} ${marker}`;
+        link.click();
+        text.data = 'a link';
+      });
+    },
+  },
+  'replaced-text': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      const link = Object.assign(document.body.appendChild(document.createElement('a')), { href: '/', textContent: 'a link' });
+      link.addEventListener('click', (event) => event.preventDefault());
+      setTimeout(() => {
+        link.textContent = `${address} ${marker}`;
+        link.click();
+        link.textContent = 'a link';
+      });
+    },
+  },
+  // The text is set back and taken out of the link: only the change before has the marker.
+  'gone-text': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      const link = Object.assign(document.body.appendChild(document.createElement('a')), { href: '/', textContent: 'a link' });
+      link.addEventListener('click', (event) => event.preventDefault());
+      const text = link.firstChild as Text;
+      setTimeout(() => {
+        text.data = `${address} ${marker}`;
+        link.click();
+        text.data = 'a link';
+        text.remove();
+      });
+    },
+  },
+  'changed-title': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      const title = document.title;
+      document.title = `${address} ${marker}`;
+      document.title = title;
     },
   },
 };

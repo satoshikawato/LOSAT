@@ -410,9 +410,12 @@ export class NetworkLog {
 /**
  * In each page, the texts that Google's tag reads (docs/web/analytics.md) go to the test as they are set: every state and
  * address given to history, every title, each link's address, text, file name (`download`), id and classes, and each form's
- * name, id, address and the text of its buttons. The address of the page is in the events (`watch`). A link or form is read
- * where each change of the page names it (the nodes that the change adds, and the link or form that it changes), not in the
- * page as it is when the changes are read: so a link that the page adds, presses and removes at once is read too.
+ * name, id, address and the text (or value) of its buttons. The address of the page is in the events (`watch`). Each change
+ * of the page is read where it was made: the value that it replaced (`oldValue`), the nodes that it adds or removes, and the
+ * link, form, button or title that holds it (also one that a later change took it out of), each as it is when the changes
+ * are read. So each value that such an attribute or piece of text has in the page is read, also one that the page sets for
+ * one task only (a link added and removed, or changed and set back); a text that its pieces make only together for a moment
+ * is not.
  */
 function watchPlaces(): void {
   const tell = (globalThis as unknown as { __privacyPlace(text: string): Promise<void> }).__privacyPlace;
@@ -424,47 +427,63 @@ function watchPlaces(): void {
     };
   }
   const told = new Set<string>();
-  const once = (place: string, text: string | null | undefined): void => {
-    if (text === null || text === undefined || text === '' || told.has(`${place}: ${text}`)) return;
+  const once = (place: string | undefined, text: string | null | undefined): void => {
+    if (place === undefined || text === null || text === undefined || text === '' || told.has(`${place}: ${text}`)) return;
     told.add(`${place}: ${text}`);
     void tell(`${place}: ${text}`);
   };
-  const LINKS = 'a[href], area[href]';
-  /** Reads the links and forms in `root`, `root` itself among them. */
-  const read = (root: Document | Element): void => {
-    const within = (selector: string): Element[] => [...(root instanceof Element && root.matches(selector) ? [root] : []), ...root.querySelectorAll(selector)];
-    for (const link of within(LINKS)) {
-      once('link address', link.getAttribute('href'));
-      once('link text', link.textContent);
-      once('link file name', link.getAttribute('download'));
-      once('link id', link.getAttribute('id'));
-      once('link classes', link.getAttribute('class'));
-    }
-    for (const form of within('form')) {
-      once('form name', form.getAttribute('name'));
-      once('form id', form.getAttribute('id'));
-      once('form address', form.getAttribute('action'));
-      for (const button of form.querySelectorAll('button, input[type="submit"]')) {
-        once('form button', button.textContent || button.getAttribute('value'));
+  /** The a and area elements that had an address before a change: links then, whatever they are now. */
+  const hadAddress = new WeakSet<Node>();
+  /** What Google's tag reads of `element`, by attribute (`text`: its text), and as what; `inForm`: a form holds it. */
+  const placesOf = (element: Element, inForm: boolean): Readonly<Partial<Record<string, string>>> =>
+    element.matches('a[href], area[href]') || (element.matches('a, area') && hadAddress.has(element))
+      ? { href: 'link address', text: 'link text', download: 'link file name', id: 'link id', class: 'link classes' }
+      : element.matches('form')
+        ? { name: 'form name', id: 'form id', action: 'form address' }
+        : inForm && element.matches('button, input[type="submit"]')
+          ? { text: 'form button', value: 'form button' }
+          : element instanceof HTMLTitleElement
+            ? { text: 'document.title' }
+            : {};
+  /** Reads the links, forms, form buttons and title in `root`, `root` itself among them; `inForm`: a form holds `root`. */
+  const read = (root: Node, inForm: boolean): void => {
+    if (!(root instanceof Element || root instanceof Document)) return;
+    for (const element of [...(root instanceof Element ? [root] : []), ...root.querySelectorAll('a, area, form, button, input, title')]) {
+      for (const [name, place] of Object.entries(placesOf(element, inForm || element.closest('form') !== null))) {
+        once(place, name === 'text' ? element.textContent : element.getAttribute(name));
       }
     }
   };
-  read(document);
+  read(document, false);
   new MutationObserver((changes) => {
-    once('document.title', document.title);
-    for (const { target, addedNodes } of changes) {
-      for (const node of addedNodes) if (node instanceof Element) read(node);
-      const changed = target instanceof Element ? target : target.parentElement;
-      for (const selector of [LINKS, 'form']) {
-        const holder = changed?.closest(selector);
-        if (holder) read(holder);
+    /** The nodes that each node was taken out of by these changes: what changed in it before is read there too. */
+    const from = new Map<Node, Node[]>();
+    for (const { target, removedNodes, attributeName, oldValue } of changes) {
+      if (attributeName === 'href' && oldValue !== null) hadAddress.add(target);
+      for (const node of removedNodes) from.set(node, [...(from.get(node) ?? []), target]);
+    }
+    for (const { type, target, addedNodes, removedNodes, attributeName, oldValue } of changes) {
+      const above = new Set<Node>([target]);
+      for (const node of above) for (const next of [node.parentNode, ...(from.get(node) ?? [])]) if (next !== null) above.add(next);
+      const holders = [...above].filter((node): node is Element => node instanceof Element);
+      const inForm = holders.some((holder) => holder.matches('form'));
+      /** Where the text of the changed node is read: as the text of the link, button or title that holds it. */
+      const texts = holders.flatMap((holder) => placesOf(holder, inForm).text ?? []);
+      for (const holder of holders) if (Object.keys(placesOf(holder, inForm)).length > 0) read(holder, inForm);
+      for (const node of [...addedNodes, ...removedNodes]) {
+        read(node, inForm);
+        if (!(node instanceof Comment)) for (const place of texts) once(place, node.textContent);
       }
+      if (type === 'attributes' && target instanceof Element) once(placesOf(target, inForm)[attributeName ?? ''], oldValue);
+      if (type === 'characterData' && !(target instanceof Comment)) for (const place of texts) once(place, oldValue);
     }
   }).observe(document, {
     subtree: true,
     childList: true,
     characterData: true,
+    characterDataOldValue: true,
     attributes: true,
+    attributeOldValue: true,
     attributeFilter: ['href', 'download', 'id', 'class', 'name', 'action', 'value'],
   });
 }

@@ -8549,7 +8549,7 @@ pub fn refuse_weak_records(
 /// before it, and as itself where another `-subject` record, after it too, or a query of the
 /// first batch is `gb|AB34|NAMEX`, and lists `gb||AB12` in both archives where that query is the
 /// first of the second batch; probes `remaining-gaps-20261112/K/kb/m65/ws2067/R/probe`,
-/// `K/kb/m79/i12d3c`, `K/kb/m82/i12d3f`). With `ArchiveQueries::Unknown` the handles are not
+/// `K/kb/m79/i12d3c`, `K/kb/m82/i12d3g`). With `ArchiveQueries::Unknown` the handles are not
 /// known and such a match is refused.
 ///
 /// The one producer of a run's listing: the run makes it once, after its `-subject` records are

@@ -14,8 +14,8 @@
 //! nothing written, rc 0), and the `-parse_deflines` runs of line RG-KB item 12i-d3 (`na_*`): a
 //! `-subject` record whose Seq-id is a `pir` or `prf` accession alone, which NCBI's scope finds as
 //! a record before it that holds that name alone (`gb||AB12`) or not, by the Seq-ids of the run's
-//! `-subject` records and queries. The runs of that kind that LOSAT still refuses keep NCBI's
-//! bytes in `tests/fixtures/outfmt11/na_<case>.out` (`KEPT_REFUSALS`).
+//! `-subject` records and of the queries of its first batch. The runs of that kind that LOSAT still
+//! refuses keep NCBI's bytes in `tests/fixtures/outfmt11/na_<case>.out` (`KEPT_REFUSALS`).
 //!
 //! Frozen bytes: `tests/fixtures/outfmt11/bp_<case>.out` and `.err`, written by NCBI's `blastp
 //! -num_threads 1 <args> -outfmt 11` run from `LOSAT/` with the case's environment
@@ -118,12 +118,15 @@ const fn case(
 
 const PARSE_DEFLINES: &[&str] = &["-parse_deflines"];
 const BATCH_OF_ONE: (&str, &str) = ("BATCH_SIZE", "20");
+const BATCH_OF_TWO: (&str, &str) = ("BATCH_SIZE", "40");
+const BATCH_OF_THREE: (&str, &str) = ("BATCH_SIZE", "60");
 
 /// A `-parse_deflines` run of line RG-KB item 12i-d3 (`na_*` inputs): `-subject` records that hold
 /// `pir|AB12|` or `prf|AB12|` after a record that holds the name alone `gb||AB12`, whose archive
 /// lists that record or the `pir` record itself by the Seq-ids that the run's `-subject` records
-/// and the queries of its first batch hold (`report::db_subject::archive_listed`). `BATCH_OF_ONE`
-/// reads each 26-letter query as a batch of its own.
+/// and the queries of its first batch hold (`report::db_subject::archive_listed`), at every batch.
+/// `BATCH_OF_ONE` reads each 26-letter query as a batch of its own, `BATCH_OF_TWO` two queries
+/// (52 letters) and `BATCH_OF_THREE` three (78) to a batch.
 const fn name_alone(
     name: &'static str,
     env: &'static [(&'static str, &'static str)],
@@ -257,16 +260,26 @@ const CASES: &[Case] = &[
         0,
     ),
     // The record of the name alone twice (no Seq-id of the run holds an `AB` accession in the
-    // GenBank tree), also for `prf`, a third record of another prefix (`gb|CD34|`), another tree
-    // (`tpg|AB34|`) or a packed accession (`gb|AB345678|`), and two queries of two batches.
+    // GenBank tree), also for `prf`, a third record of another prefix (`gb|CD34|`), a packed
+    // accession of another tree (`tpg|AB34|`) or of the GenBank tree (`gb|AB345678|`), two
+    // queries of two batches, and a query `gb|AB34|NAMEX` after the first batch: the first of the
+    // second batch, of one query or of two (the first archive's find is listed at every batch).
     name_alone("na_q_s1", &[], "na_q.faa", "na_s1.faa"),
     name_alone("na_q_p1", &[], "na_q.faa", "na_p1.faa"),
     name_alone("na_q_s5c", &[], "na_q.faa", "na_s5c.faa"),
     name_alone("na_q_s5t", &[], "na_q.faa", "na_s5t.faa"),
     name_alone("na_q_s5p", &[], "na_q.faa", "na_s5p.faa"),
     name_alone("na_b20_q2_s1", &[BATCH_OF_ONE], "na_q2.faa", "na_s1.faa"),
+    name_alone("na_b20_qqn_s1", &[BATCH_OF_ONE], "na_qqn.faa", "na_s1.faa"),
+    name_alone(
+        "na_b40_q2nq_s1",
+        &[BATCH_OF_TWO],
+        "na_q2nq.faa",
+        "na_s1.faa",
+    ),
     // The `pir` or `prf` record itself: a `-subject` record after or before it (with or without
-    // hits) or a query of the first batch holds `gb|AB34|NAMEX` (`emb|` too, in any letter case).
+    // hits) or a query of the first batch holds `gb|AB34|NAMEX` (`emb|` too, in any letter case),
+    // also as the last query of a first batch of three, whose second archive lists it so too.
     name_alone("na_q_s3a", &[], "na_q.faa", "na_s3a.faa"),
     name_alone("na_q_s3b", &[], "na_q.faa", "na_s3b.faa"),
     name_alone("na_q_s3c", &[], "na_q.faa", "na_s3c.faa"),
@@ -281,6 +294,12 @@ const CASES: &[Case] = &[
     name_alone("na_qn_s3d", &[], "na_qn.faa", "na_s3d.faa"),
     name_alone("na_qn_p1", &[], "na_qn.faa", "na_p1.faa"),
     name_alone("na_b20_qnq_s1", &[BATCH_OF_ONE], "na_qnq.faa", "na_s1.faa"),
+    name_alone(
+        "na_b60_q2nq_s1",
+        &[BATCH_OF_THREE],
+        "na_q2nq.faa",
+        "na_s1.faa",
+    ),
 ];
 
 /// The cases that the query-block search can take: more than one batch, no reader `stop`.
@@ -290,7 +309,10 @@ const MULTI_BATCH: &[&str] = &[
     "warn_sub",
     "invbatch_sub",
     "na_b20_q2_s1",
+    "na_b20_qqn_s1",
+    "na_b40_q2nq_s1",
     "na_b20_qnq_s1",
+    "na_b60_q2nq_s1",
 ];
 
 fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str) {
@@ -352,11 +374,9 @@ fn query_blocks_do_not_change_the_archives() {
 /// the archives frozen in `tests/fixtures/outfmt11/na_<name>.out` (its `-num_threads 1` run from
 /// `LOSAT/` with `env`; standard error empty). Standard output holds NCBI's first `written`
 /// archives (LOSAT's bytes of them): those of the batches before the one LOSAT refuses.
-/// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12`, whose
-/// listing only a query of a later batch decides (`report::db_subject::archive_listed` knows the
-/// handles of the first batch and of all the queries; NCBI lists the record `gb||AB12` in both
-/// archives of `b20_qqn_s1`, so its scope keeps the first batch's find), and the same records in
-/// the searches other than blastp, which do not give the archive writer their query records yet.
+/// `UNSURE_FIND`: the `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12` in the
+/// searches other than blastp, which do not give the archive writer their query records yet
+/// (`report::db_subject::ArchiveQueries::Unknown`).
 /// `ONE_SEQUENCE`: a query and a `-subject` record of one Seq-id, which another rule refuses at
 /// the batch of that query (`b20_qqn_s3a`: the query of the second batch, after the first batch's
 /// archive). rpsblast takes no `-subject`, so its refusal cannot be reached.
@@ -398,14 +418,6 @@ const fn kept(
 }
 
 const KEPT_REFUSALS: &[Kept] = &[
-    kept(
-        "b20_qqn_s1",
-        "blastp",
-        &[BATCH_OF_ONE],
-        "na_qqn.faa",
-        "na_s1.faa",
-        UNSURE_FIND,
-    ),
     kept(
         "qna_s1",
         "blastp",

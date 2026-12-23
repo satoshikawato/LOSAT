@@ -4829,3 +4829,32 @@ bfstr_tng_1	-archive in/bfstr_tng.asn -outfmt 1
 # Rows from 6i_bxp171_1 on (item 6i, review R-6IR-2 L4 of PR #1997 and agent 6I-R5 of ad-RG-F3-94, 2026-12-23; remaining-gaps-20261112/F/f3/tmp/r6ir2/REVIEW.md L4): they guard decision D6IR4-2, a minus query row of a protein Bioseq read reversed without complement (no 6i_bxp row reads letters there: its minus rows 170..21 lie past the 60 residues). in/6i_bxp171.asn is in/6i_bxp.asn with its subject database name edited by hand to in/db/6i_bxp171 (its only edit). in/db/6i_bxp171 (makeblastdb -dbtype prot -parse_seqids -title p.fa from the review's r6ir2/bxp/v171/mk/p.fa) holds the same three records as in/db/6i_bxp but ref|XP_000001.1| lengthened to 171 residues, so that the query's minus rows read the protein's letters (-outfmt 1: XP_000001.1  50  LLKGGWEFFIYHLERKRHFMWMCWWCDVYG  21, residues 21-50 reversed): a hand-made input, not normal use. NCBI's bytes: two runs on the local machine (offline, unshare -rn), identical, rc 0, empty stderr.
 6i_bxp171_1	-archive in/6i_bxp171.asn -outfmt 1
 6i_bxp171_1h	-archive in/6i_bxp171.asn -outfmt 1 -html
+# Rows from 6i_qu_0 on (item 6i, review R-6IR-5 H1 of PR #2300 and agent 6I-R8 of ad-RG-F3-97, 2026-12-24; remaining-gaps-20261112/F/f3/tmp/s97/r6ir5/REVIEW.md H1): a translated query row of neither strand (its Std-segs' query strand `unknown`) is grouped at -outfmt 1 to 4 under the minus frame of its high end in the query's Bioseq, which past the Bioseq's end is -1, 0 or +1 (frame 0: in no group), and shown at -outfmt 0 in the plus frame of its low end. The archives are hand edits by remaining-gaps-20261112/F/f3/tmp/s97/r6ir5/probe/edit.py (`edit.py <in> <out> unknown <mode>`: the query strand of the Std-segs of every Seq-align, or with mode minus of those whose query strand is minus, set to `unknown`): in/6i_qu.asn = in/6i_qx.asn, mode minus (its 20 minus query rows; database in/db/6i_d150, where the query AB000012.1 now holds 150 nt); in/6i_qua.asn = in/6i_qx.asn, mode all; in/6i_bxu.asn = in/6i_bxp.asn, mode minus (its one minus query row, 20..469, past the 60 residues of the protein Bioseq that NCBI's scope finds); in/6i_bxua.asn = in/6i_bxp.asn, mode all (NCBI's frames +1, 0, 0, 0: three HSPs in no group); in/6i_qfu.asn = in/6i_qu.asn with its subject database name edited by hand to in/db/6i_qfu (its only other edit), the control with the row inside the record (grouped under -1 to -3 as before the change): in/db/6i_qfu is NCBI BLAST+ 2.17.0 makeblastdb -in n.fa -dbtype nucl -parse_seqids from remaining-gaps-20261112/F/f3/tmp/6i1/fa/d_orig/n.fa (AB000012.1 of 500 nt, as the search of in/6i_qx.asn read it). Hand-made inputs, not normal use. NCBI's bytes: the official release build on the local machine, two runs per row (offline, unshare -rn, 2026-12-24 07:27-07:28 JST), identical, rc 0, empty stderr.
+6i_qu_0	-archive in/6i_qu.asn -outfmt 0
+6i_qu_0h	-archive in/6i_qu.asn -outfmt 0 -html
+6i_qu_1	-archive in/6i_qu.asn -outfmt 1
+6i_qu_1h	-archive in/6i_qu.asn -outfmt 1 -html
+6i_qu_2	-archive in/6i_qu.asn -outfmt 2
+6i_qu_3	-archive in/6i_qu.asn -outfmt 3
+6i_qu_4	-archive in/6i_qu.asn -outfmt 4
+6i_qua_0	-archive in/6i_qua.asn -outfmt 0
+6i_qua_1	-archive in/6i_qua.asn -outfmt 1
+6i_qua_2	-archive in/6i_qua.asn -outfmt 2
+6i_qua_3	-archive in/6i_qua.asn -outfmt 3
+6i_qua_4	-archive in/6i_qua.asn -outfmt 4
+6i_bxu_0	-archive in/6i_bxu.asn -outfmt 0
+6i_bxu_0h	-archive in/6i_bxu.asn -outfmt 0 -html
+6i_bxu_1	-archive in/6i_bxu.asn -outfmt 1
+6i_bxu_1h	-archive in/6i_bxu.asn -outfmt 1 -html
+6i_bxu_2	-archive in/6i_bxu.asn -outfmt 2
+6i_bxu_3	-archive in/6i_bxu.asn -outfmt 3
+6i_bxu_4	-archive in/6i_bxu.asn -outfmt 4
+6i_bxua_0	-archive in/6i_bxua.asn -outfmt 0
+6i_bxua_1	-archive in/6i_bxua.asn -outfmt 1
+6i_bxua_1h	-archive in/6i_bxua.asn -outfmt 1 -html
+6i_bxua_2	-archive in/6i_bxua.asn -outfmt 2
+6i_bxua_3	-archive in/6i_bxua.asn -outfmt 3
+6i_bxua_4	-archive in/6i_bxua.asn -outfmt 4
+6i_qfu_0	-archive in/6i_qfu.asn -outfmt 0
+6i_qfu_1	-archive in/6i_qfu.asn -outfmt 1
+6i_qfu_2	-archive in/6i_qfu.asn -outfmt 2

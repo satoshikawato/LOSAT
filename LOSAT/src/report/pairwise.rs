@@ -614,6 +614,16 @@ pub(crate) fn shown_frame(
     if high <= length {
         return frame;
     }
+    minus_read_frame(high, length, row)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-438
+/// `s_GetFrame` of a translated row of `row` read as minus from its high end `high` (1-based) in
+/// its Bioseq of `length` nucleotides, the length not raised to `high`: the frame of a minus row
+/// that `shown_frame` shows past the Bioseq's end (-1, 0 or +1, the `int` remainder of a
+/// negative distance), and the frame that `s_GetStdsegMasterFrame` groups a row of neither
+/// strand under (`query_anchored::HspStrands::strandless_query`), inside the Bioseq or past it.
+pub(crate) fn minus_read_frame(high: usize, length: usize, row: AlignRow) -> i8 {
     crate::report::tabular_seqalign::frame(
         high as i64 - 1,
         crate::report::serial::seqalign::Strand::Minus,

@@ -288,6 +288,17 @@ jobs:
         run: >-
           cargo test --locked --lib --target wasm32-wasip1 --no-default-features --
           seqdb::tests::ncbis_errors_are_told_from_losats utils::os_error_text
+      # The entries of `/dev` that psiblast's and deltablast's PSSM files keep while they are the
+      # system's links (PD-LOSAT-NCBI-DEFECTS #2262): WASI's form of the directory test (as written,
+      # `.` left out, not through `..`), which the native `cargo test` does not compile. Same build
+      # as the steps above.
+      - name: PSSM file names on wasm32-wasip1
+        working-directory: LOSAT
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: node ${{ github.workspace }}/web/tools/wasi-test-runner.mjs
+        run: >-
+          cargo test --locked --lib --target wasm32-wasip1 --no-default-features --
+          psiblast::pssm::tests::outside_unix_the_entries_of_dev_are_found_as_written
       # The lib tests of the 128-bit SIMD kernels on the target that ships them (simd128: the
       # wasm32 layer of utils/xdrop_simd.rs and the kernels written over it); the native
       # `cargo test` runs them only in their x86-64 SSE form. Same build as the step above.

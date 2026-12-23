@@ -473,8 +473,10 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             ("Threads", "Threads", threads, "threads", ("blastp", "tblastn"))]
     fig = new_fig(4.9, theme)
     axs = fig.subplots(2, 3, sharex="col", sharey="row", gridspec_kw=dict(left=0.115, right=0.985, top=0.885, bottom=0.110, wspace=0.09, hspace=0.10))
-    lo_c, nc_c = theme["losat"], theme["ncbi"]
-    values: dict[str, list[float]] = {"wall_s": [], "rss_mib": []}
+    lo_c, nc_c, band_alpha = theme["losat"], theme["ncbi"], 0.16 if dark else 0.10
+    # Memory is drawn twice: private memory (RssAnon), which the system cannot drop, as the series; peak RSS as a faint line with
+    # the band between the two, for BLAST+ mostly database pages of its mmap that the system can drop.
+    values: dict[str, list[float]] = {"wall_s": [], "anon_mib": []}
     for ci, (title, xlabel, table, xk, modes) in enumerate(cols):
         for m in modes:
             rows = sorted(complete_rows([r for r in table if r["mode"] == m], f"fig3 {title}"), key=lambda r: num(r, xk))
@@ -482,6 +484,12 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             for ax, metric in zip(axs[:, ci], values):
                 nc, lo = ([num(r, f"{arm}_{metric}") for r in rows] for arm in ("ncbi", "losat"))
                 values[metric] += nc + lo
+                if metric == "anon_mib":
+                    for arm, ys, c in (("ncbi", nc, nc_c), ("losat", lo, lo_c)):
+                        rss = [num(r, f"{arm}_rss_mib") for r in rows]
+                        values[metric] += rss
+                        ax.fill_between(xs, ys, rss, color=c, alpha=band_alpha, linewidth=0, zorder=1)
+                        ax.plot(xs, rss, color=c, lw=0.9, alpha=0.55, zorder=2)
                 ax.plot(xs, nc, color=nc_c, ls=(0, (4, 2)), lw=1.4, marker=MODE_MARKER[m], mfc=theme["surface"], mec=nc_c, mew=1.0, ms=5.5, zorder=3)
                 ax.plot(xs, lo, color=lo_c, lw=1.8, marker=MODE_MARKER[m], mec=theme["surface"], mew=0.5, ms=5.8, zorder=4)
         panel_title(axs[0, ci], "abc"[ci], title, theme)
@@ -491,7 +499,13 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         for ax, metric in zip(axs[:, 0], values):
             nc, lo = num(r, f"ncbi_{metric}"), num(r, f"losat_{metric}")
             values[metric] += [nc, lo]
-            ax.plot([x, x], [lo, nc], color=theme["hairline"], lw=1.2, zorder=2)
+            if metric == "anon_mib":
+                rss = num(r, "ncbi_rss_mib")
+                values[metric].append(rss)
+                ax.plot([x, x], [nc, rss], color=nc_c, lw=5.0, alpha=band_alpha, solid_capstyle="butt", zorder=1)
+                ax.plot([x], [rss], ls="none", marker="_", ms=8.0, mew=1.0, color=nc_c, alpha=0.7, zorder=2)
+            else:
+                ax.plot([x, x], [lo, nc], color=theme["hairline"], lw=1.2, zorder=2)
             ax.scatter([x], [nc], s=30, marker=MODE_MARKER[r["mode"]], facecolors=theme["surface"], edgecolors=nc_c, linewidths=1.1, zorder=3)
             ax.scatter([x], [lo], s=34, marker=MODE_MARKER[r["mode"]], color=lo_c, edgecolors=theme["surface"], linewidths=0.5, zorder=4)
         axs[0, 0].annotate(r["label"], (x, num(r, "ncbi_wall_s")), xytext=(0, 7), textcoords="offset points", ha="center", va="bottom", fontsize=FS_NOTE)
@@ -505,7 +519,7 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     log_x(axs[1, 1], min(nq) * 0.6, max(nq) * 1.7, [10.0 ** k for k in range(1, 9, 2)], fmt_count)
     nt = sorted({num(r, "threads") for r in threads})
     log_x(axs[1, 2], nt[0] * 0.8, nt[-1] * 1.25, nt, lambda v: f"{v:g}")
-    for ax, metric, ticks, fmt in ((axs[0, 0], "wall_s", [10.0 ** k for k in range(-2, 6)], fmt_tick_s), (axs[1, 0], "rss_mib", TICKS_MIB, fmt_tick_mem)):
+    for ax, metric, ticks, fmt in ((axs[0, 0], "wall_s", [10.0 ** k for k in range(-2, 6)], fmt_tick_s), (axs[1, 0], "anon_mib", TICKS_MIB, fmt_tick_mem)):
         lo, hi = min(values[metric]) * 0.6, max(values[metric]) * 3.2
         shown = [t for t in ticks if lo <= t <= hi]
         ax.set_ylim(lo, hi)
@@ -514,6 +528,10 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     axs[0, 0].set_ylabel("Wall time", fontsize=FS_TEXT)
     axs[1, 0].set_ylabel("Peak memory", fontsize=FS_TEXT)
     fig.align_ylabels(axs[:, 0])
+    axs[1, 2].legend(handles=[Line2D([], [], color=theme["ink2"], lw=1.6, marker="o", ms=4.5, label="private memory"),
+                              Patch(facecolor=nc_c, alpha=band_alpha * 2.2, label="+ mapped files = peak RSS")],
+                     loc="upper left", bbox_to_anchor=(0.0, 1.0), frameon=False, fontsize=FS_NOTE, labelcolor=theme["ink2"],
+                     handlelength=1.6, handletextpad=0.5, borderaxespad=0.2, labelspacing=0.3)
     top_legend(fig, [Line2D([], [], color=lo_c, lw=1.8, label="LOSAT (filled)"), Line2D([], [], color=nc_c, lw=1.4, ls=(0, (4, 2)), label="BLAST+ (open)")]
                + [key(mk, theme["muted"], m, ms=6.0) for m, mk in MODE_MARKER.items()], theme)
     return save_themed(fig, snap, out, "fig3_scaling", dark, theme)

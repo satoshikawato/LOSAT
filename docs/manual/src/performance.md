@@ -114,7 +114,7 @@ With 16 threads instead of 1, LOSAT ran 11× (`psiblast`) to 16× (`megablast`) 
 <img class="figure-for-light" src="images/fig3_scaling.png" alt="LOSAT and BLAST+ wall time and peak memory across database size, number of queries, and threads" width="100%">
 <img class="figure-for-dark" src="images/fig3_scaling_dark.png" alt="LOSAT and BLAST+ wall time and peak memory across database size, number of queries, and threads" width="100%">
 
-**Figure 3.** Wall time (top) and peak memory (bottom) of LOSAT `6739af03d` (orange, filled) and BLAST+ 2.17.0 (grey, open, dashed), warm, on log scales. **a**, Database size at 16 threads: lines join parts of one database, from 1/128 to all of it, `ref_prok_rep_genomes` in `megablast` (circles) and UniRef50 in `blastp` (diamonds); `core_nt` in `megablast` is a database of its own. **b**, Number of queries at 16 threads in the same two modes. **c**, 1 to 16 threads in `blastp` and `tblastn` (triangles).
+**Figure 3.** Wall time (top) and peak memory (bottom) of LOSAT `6739af03d` (orange, filled) and BLAST+ 2.17.0 (grey, open, dashed), warm, on log scales. In the memory panels, points and lines show private memory (`RssAnon`), which the system cannot drop, and the band above them reaches up to peak memory (`max RSS`); for BLAST+ the band is mostly database pages that it maps and the system can drop. **a**, Database size at 16 threads: lines join parts of one database, from 1/128 to all of it, `ref_prok_rep_genomes` in `megablast` (circles) and UniRef50 in `blastp` (diamonds); `core_nt` in `megablast` is a database of its own. **b**, Number of queries at 16 threads in the same two modes. **c**, 1 to 16 threads in `blastp` and `tblastn` (triangles).
 
 ## Memory
 

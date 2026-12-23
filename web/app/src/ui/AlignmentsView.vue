@@ -12,7 +12,7 @@
 // A pair may have thousands of HSPs: the blocks are the selected Range and up to 25 on each side
 // (more on request), and a block reads its section only when it comes into view. Sections that
 // arrive in the same frame are shown together, so that the page is measured once a frame.
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUpdate, onMounted, onUnmounted, onUpdated, reactive, ref, watch } from 'vue';
 import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
 import { offersSequenceFiles } from '../application/sequence-files';
 import { windowAround } from '../domain/result-index';
@@ -329,6 +329,20 @@ function retryMade(): void {
   const first = ranges.value[0];
   if (first !== undefined) retry(first);
 }
+/**
+ * The place of the subject's made text, which its outfmt 0 heading, the notice of why it is not shown, or the line of its
+ * making fills. Their Try again and Cancel leave as the job goes on (pressed, or Cancel as the job ends): the focus on one
+ * of them stays in this place, which then holds the job's next words, and not on the page's body (WA2-AX-04), as a source
+ * card keeps it when its buttons go (SourceCard's rewrite). Tab goes on from it to the button that came in their place.
+ */
+const madePlace = ref<HTMLElement>();
+let focusInMade = false;
+onBeforeUpdate(() => (focusInMade = madePlace.value?.contains(document.activeElement) === true));
+onUpdated(() => {
+  const active = document.activeElement;
+  if (focusInMade && (active === null || active === document.body)) madePlace.value?.focus({ preventScroll: true });
+  focusInMade = false;
+});
 /** The name of a Range's section for a screen reader: of the run's outfmt 0, or of the text made from its archive. */
 const sectionLabel = (range: RangeEntry) => (range.text === 'stored' ? `Range ${range.n} in outfmt 0` : `Range ${range.n} from the run's archive`);
 
@@ -369,19 +383,21 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
         </div>
       </div>
       <FastaFileStatus v-if="offers" :files="files" :place="place" @focus-lost="download?.focus()" />
-      <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
-      <p v-if="subject.noHeading !== undefined" class="notice" data-testid="alignments-not-shown">
-        {{ subject.noHeading
-        }}<template v-if="retryable">
-          <button type="button" class="link" data-testid="alignments-retry" @click="retryMade">Try again</button></template
-        >
-      </p>
-      <p v-else-if="subject.text === 'making' && state.made?.phase === 'making'" class="muted" aria-busy="true" data-testid="alignments-making">
-        <LosatLoader /><template v-if="waiting !== undefined">{{ waiting }} before making</template><template v-else>Making</template> the
-        description and alignments of this subject from the run's archive (blast_formatter)…<template v-if="cancellable">
-          <button type="button" class="link" data-testid="alignments-cancel" @click="emit('cancel')">Cancel</button></template
-        >
-      </p>
+      <div ref="madePlace" tabindex="-1" data-testid="alignments-made">
+        <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
+        <p v-if="subject.noHeading !== undefined" class="notice" data-testid="alignments-not-shown">
+          {{ subject.noHeading
+          }}<template v-if="retryable">
+            <button type="button" class="link" data-testid="alignments-retry" @click="retryMade">Try again</button></template
+          >
+        </p>
+        <p v-else-if="subject.text === 'making' && state.made?.phase === 'making'" class="muted" aria-busy="true" data-testid="alignments-making">
+          <LosatLoader /><template v-if="waiting !== undefined">{{ waiting }} before making</template><template v-else>Making</template> the
+          description and alignments of this subject from the run's archive (blast_formatter)…<template v-if="cancellable">
+            <button type="button" class="link" data-testid="alignments-cancel" @click="emit('cancel')">Cancel</button></template
+          >
+        </p>
+      </div>
       <!-- The fields on one line of the template: the spaces between them are part of the text. -->
       <p class="alignments-summary" data-testid="alignments-summary">
         <span><strong>Sequence ID:</strong> {{ subject.first.sseqid }}</span>  <span><strong>Length:</strong> {{ formatCount(subject.length) }}</span>  <span><strong>Number of Matches:</strong> {{ formatCount(subject.hspCount) }}<template v-if="ranges.length < subject.hspCount"> ({{ formatCount(ranges.length) }} shown)</template><template v-if="subject.atHspLimit"> <span class="badge" title="The subject has as many HSPs as -max_hsps keeps" data-testid="hsp-limit">max</span></template></span>

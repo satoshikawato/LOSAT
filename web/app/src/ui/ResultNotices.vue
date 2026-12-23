@@ -3,7 +3,7 @@
 // hidden by the view filters, a hit list that reached its limit (more subjects may match;
 // it is not said that they do), and which subjects' alignments the run's outfmt 0 holds, the others' being shown from
 // the text that blast_formatter makes from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22).
-import { computed } from 'vue';
+import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
 import { negativeList, noHspReason, sentence, type ResultsState } from '../application/results';
 import { archiveOf } from '../application/run-kept';
 import { flagGiven } from '../domain/result-index';
@@ -20,7 +20,8 @@ import { vScrollFocus } from './scroll-focus';
  * a failure that is not the run's answer (a cancel, a failure of the page's side; `ResultsBrowser.retryMade`).
  */
 const props = defineProps<{ state: ResultsState; waiting?: string | undefined; cancellable?: boolean | undefined }>();
-defineEmits<{ clear: []; cancel: []; retry: [] }>();
+/** `focus-lost`: the focus was on a button that left with its notice ("Clear the filters"): the panel moves it (WA2-AX-04). */
+const emit = defineEmits<{ clear: []; cancel: []; retry: []; 'focus-lost': [] }>();
 
 const totals = computed(() => props.state.queryTotals);
 const limit = computed(() => props.state.loaded?.limits.maxTargetSeqs);
@@ -100,10 +101,33 @@ const madeWords = computed(() => {
 });
 /** The negative list whose made headings of several definition lines are not shown (`ResultsState.withheldHeadings`). */
 const withheldBy = computed(() => negativeList(props.state.loaded?.run.snapshot.argv ?? []) ?? '');
+
+/**
+ * A button of the notices that leaves with the focus on it does not drop the focus to the page's body (WA2-AX-04). The
+ * Cancel and Try again of the text made from the run's archive leave as its job goes on (pressed, or Cancel as the job
+ * ends), and their notice stays with the job's next words: it takes the focus, as a source card does when its buttons go
+ * (SourceCard's rewrite), and Tab goes on from it to the button that came in their place. A notice that leaves with its
+ * button ("Clear the filters") hands the focus to the panel, which moves it to the next control (`focus-lost`).
+ */
+const root = ref<HTMLElement>();
+const madeNotice = ref<HTMLElement>();
+let focusIn: 'made' | 'other' | undefined;
+onBeforeUpdate(() => {
+  const active = document.activeElement;
+  focusIn = madeNotice.value?.contains(active) === true ? 'made' : root.value?.contains(active) === true ? 'other' : undefined;
+});
+onUpdated(() => {
+  const active = document.activeElement;
+  const was = focusIn;
+  focusIn = undefined;
+  if (was === undefined || (active !== null && active !== document.body)) return;
+  if (was === 'made' && madeNotice.value?.isConnected === true) madeNotice.value.focus({ preventScroll: true });
+  else emit('focus-lost');
+});
 </script>
 
 <template>
-  <div class="result-notices" aria-live="polite">
+  <div ref="root" class="result-notices" aria-live="polite">
     <!-- A run that printed the command line's help or version searched nothing (line WQA's D14, 2026-11-20). -->
     <p v-if="reason === 'printed-help' || reason === 'printed-version'" class="notice" data-testid="results-notice" :data-kind="reason">
       {{ NO_HSP_TEXT[reason] }}
@@ -144,7 +168,9 @@ const withheldBy = computed(() => negativeList(props.state.loaded?.run.snapshot.
       </p>
       <p
         v-if="totals.subjects > 0 && state.outfmt0Subjects < totals.subjects"
+        ref="madeNotice"
         class="notice"
+        tabindex="-1"
         data-testid="results-notice"
         :data-kind="outfmt0Error === undefined ? 'outfmt0-partial' : 'outfmt0-failed'"
         :data-made="state.made?.phase ?? 'none'"

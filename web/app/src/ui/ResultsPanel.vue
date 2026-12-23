@@ -82,6 +82,8 @@ const state = useStore(props.results.state);
 const heading = ref<HTMLElement>();
 const alignments = ref<InstanceType<typeof AlignmentsView>>();
 const filterForm = ref<InstanceType<typeof ResultFilters>>();
+/** The tabs of the views: the next control after the notices, which takes the focus from a notice that left with it (AppView's Dismiss). */
+const viewTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 const dotPlotSection = ref<HTMLElement | null>(null);
 /**
  * DotPlot mounts only when the Dot Plot section comes near the window (DOT_PLOT_NEAR),
@@ -590,9 +592,10 @@ function clearFilters(): void {
           @clear="clearFilters"
           @cancel="cancelMade"
           @retry="results.retryMade()"
+          @focus-lost="viewTabs?.focus({ preventScroll: true })"
         />
 
-        <TabList v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
+        <TabList ref="viewTabs" v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 
         <!-- NCBI's classic results page: Graphic Summary, Descriptions, Alignments, and Dot Plot on one page. -->
         <div v-show="view === 'hits'" v-bind="panel('hits')" class="hits-view" data-testid="results-hits" :data-run="loaded.run.snapshot.number">

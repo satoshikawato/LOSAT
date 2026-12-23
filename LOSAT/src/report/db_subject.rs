@@ -353,7 +353,7 @@ impl GivenBuild {
 /// The key of a `CSeq_id_Handle` (`seqid::mask_handle::mask_handle_key`) in NCBI's places that
 /// [`ScopeWalk`] keeps: 128 bits of the key's bytes (two 64-bit SipHash values), so a run keeps
 /// small keys. Two handles share a key with a chance below 2^-100 per pair.
-type HandleKey = u128;
+pub(crate) type HandleKey = u128;
 
 /// A subject of a batch's prefetch ([`ScopeWalk::bulk`]): its place in NCBI's pass (the piece,
 /// then its handle's order in the piece, [`pass_places`]), its handle, its key and the subject.
@@ -566,7 +566,7 @@ fn made_order<'p>(
 /// [`HandleKey`] of the handle of `id`; `None` for an id that no handle holds again (a
 /// Textseq-id with neither accession nor name) or whose handle depends on a tree's state (a
 /// `giim` id, which NCBI's handles never take for another).
-fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
+pub(crate) fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
     use std::hash::{Hash, Hasher};
     crate::seqid::mask_handle::with_handle_key(id, |key| {
         let mut low = std::hash::DefaultHasher::new();
@@ -10345,6 +10345,64 @@ impl CallScopes {
     }
 }
 
+// No NCBI counterpart: indexing only.
+/// The subjects that a call's walk leaves out of its loads, by report and key
+/// ([`CallReads::found`], [`HitLoads::found`]), held as (key, report) pairs in order: whether the
+/// scope of some report of a range finds a key ([`HitLoads::found_in`], asked for each subject
+/// of a batch's reports with the batch's range) is one binary search, not a test per report of
+/// the range (line PAUD PRE-FOUNDIN: a self-search, whose batches find their own queries among
+/// the subjects, tested each subject against every report of its batch). The one record of the
+/// found subjects in the loads: made from `CallReads::found` (`HitLoads::after_in`) and renamed
+/// with the keys (`HitLoads::renamed`) by [`FoundSubjects::new`] alone. 16 bytes a pair, at most
+/// the pairs of `CallReads::found` (whose hash set holds 17 bytes a pair and its free slots);
+/// empty, with nothing allocated, where no reported subject is found.
+#[derive(Debug, Default)]
+struct FoundSubjects(Vec<(usize, usize)>);
+
+impl FoundSubjects {
+    /// The subjects `found` (report, key), in any order, each pair kept once.
+    fn new(found: impl IntoIterator<Item = (usize, usize)>) -> Self {
+        let mut by_key: Vec<(usize, usize)> = found
+            .into_iter()
+            .map(|(report, key)| (key, report))
+            .collect();
+        by_key.sort_unstable();
+        by_key.dedup();
+        FoundSubjects(by_key)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether the scope of report `report` finds the subject `key`.
+    fn has(&self, report: usize, key: usize) -> bool {
+        self.0.binary_search(&(key, report)).is_ok()
+    }
+
+    /// Whether the scope of some report of `reports` finds the subject `key`: the first pair of
+    /// `key` at or after the range's start is before its end (none in an empty range).
+    fn has_in(&self, reports: std::ops::Range<usize>, key: usize) -> bool {
+        let first = self.0.partition_point(|&pair| pair < (key, reports.start));
+        self.0
+            .get(first)
+            .is_some_and(|&(found, report)| found == key && report < reports.end)
+    }
+
+    /// The pairs (report, key), by key and then report.
+    fn pairs(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.0.iter().map(|&(key, report)| (report, key))
+    }
+
+    /// The subjects with each key renamed by `key` (one that `key` does not name is dropped).
+    fn renamed(self, key: impl Fn(usize) -> Option<usize>) -> Self {
+        FoundSubjects::new(
+            self.pairs()
+                .filter_map(|(report, old)| Some((report, key(old)?))),
+        )
+    }
+}
+
 /// [`HitLoad`] of each subject of a call's reports, by the key that the caller gives its subjects
 /// (a rank, or an ordinal id): those whose lookup throws where a report reaches them, with the
 /// exception, those for which a load gives another sequence ([`ScopeWalk`]), and those that no
@@ -10444,8 +10502,9 @@ pub struct HitLoads {
     /// (`HitLoads::unordered`, whose holders are only possible).
     writes_shown: bool,
     /// The subjects that the walk leaves out of its loads, by report and key
-    /// ([`CallReads::found`], [`HitLoads::found`]): empty where no reported subject is found.
-    found: std::collections::HashSet<(usize, usize)>,
+    /// ([`CallReads::found`], [`HitLoads::found`], by key for [`HitLoads::found_in`]): empty
+    /// where no reported subject is found.
+    found: FoundSubjects,
     /// The subjects that the scope of every report that reaches them finds as a query and that
     /// no report or read loads ([`HitLoads::loaded`]: not loaded): empty where no reported
     /// subject is found.
@@ -11085,7 +11144,7 @@ impl HitLoads {
         scopes: Option<rustc_hash::FxHashSet<usize>>,
     ) -> Self {
         let mut loads = HitLoads {
-            found: call.found.clone(),
+            found: FoundSubjects::new(call.found.iter().copied()),
             domain: call.domain.clone(),
             ..HitLoads::default()
         };
@@ -12693,11 +12752,7 @@ impl HitLoads {
             made: self.made,
             carried: self.carried,
             held_out: self.held_out,
-            found: self
-                .found
-                .into_iter()
-                .filter_map(|(report, old)| Some((report, key(old)?)))
-                .collect(),
+            found: self.found.renamed(&key),
             found_only: self.found_only.into_iter().filter_map(&key).collect(),
             made_reads: self.made_reads.into_iter().filter_map(&key).collect(),
             domain: self.domain.into_iter().filter_map(&key).collect(),
@@ -12899,14 +12954,15 @@ impl HitLoads {
     /// header, no taxonomy text of a blob: `common::database::subject_read_texts`), and its rows,
     /// the found query's, look no taxid up ([`HitLoads::loaded_in`]).
     pub fn found(&self, report: usize, key: usize) -> bool {
-        !self.found.is_empty() && self.found.contains(&(report, key))
+        self.found.has(report, key)
     }
 
     /// Whether the scope of the batch of some report of `reports` finds the subject `key` as a
     /// query ([`HitLoads::found`]): for a batch's reports, NCBI's data loader loaded nothing of
-    /// it for the batch (the run's record of the batch's loads leaves it out).
-    pub fn found_in(&self, mut reports: std::ops::Range<usize>, key: usize) -> bool {
-        !self.found.is_empty() && reports.any(|report| self.found.contains(&(report, key)))
+    /// it for the batch (the run's record of the batch's loads leaves it out). One search of the
+    /// found subjects by key ([`FoundSubjects::has_in`]), whatever the range's length.
+    pub fn found_in(&self, reports: std::ops::Range<usize>, key: usize) -> bool {
+        self.found.has_in(reports, key)
     }
 
     /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`).
@@ -13293,7 +13349,7 @@ impl HitLoads {
     /// scope of the report's query finds as a query ([`HitLoads::found_in`]).
     #[cfg(test)]
     pub(crate) fn finding(mut self, found: &[(usize, usize)]) -> Self {
-        self.found.extend(found);
+        self.found = FoundSubjects::new(self.found.pairs().chain(found.iter().copied()));
         self
     }
 

@@ -3351,17 +3351,19 @@ Rebuilding less:
 - `LOSAT_X_BNTABPAR=1` (BLASTN, all tasks, every tabular report (outfmt 6, 7, 10 and 20, the default fields or
   any field list), two or more threads, speed; in the strict set since 2026-10-24 (perf/bn-tab-par, evidence at the
   end of this entry; its reach widened from outfmt 6 / 7 with the default fields to every field list by PAUD-D1B,
-  2026-12-14, with no second switch: Owner-delegated, P3, rejected: a second switch `LOSAT_X_BNFIELDPAR` beside this
+  2026-12-13, with no second switch: Owner-delegated, P3, rejected: a second switch `LOSAT_X_BNFIELDPAR` beside this
   one): on unless it is `0`, and `=0` runs the serial writer for every tabular report) the rows of a report are
   formatted on the search's pool by one writer (`blastn/x_tab_par.rs`: `write_output` for the default fields, called
   from `post_process_hits_and_write` in `blastn/blast_engine/run.rs`, and `write_tabular` for a field list, called
   from `write_custom_tabular` there). One cut rule, by bytes: the rows are cut into pieces of one query (the first
   piece of a query with its outfmt 7 header; a query without rows is one piece), each of about 36,864 estimated bytes
-  (a piece ends with the row that reaches them; a row is estimated at its query's id, its subject's id and 72 bytes
-  for 12 fields, scaled by the number of fields, +80 for each of `stitle` and `salltitles`, + the HSP's length for
-  each of `qseq`, `sseq` and `btop`; `btop` writes at most two bytes a column, less than one where the columns that
-  differ are two identities apart; the lists `staxids`, `sscinames`, `salltitles`, `sallseqid` and the like stay at
-  the fixed estimate, so a window of subjects with long lists holds more bytes than estimated, memory only), the
+  (a piece ends with the row that reaches them; a row is estimated at the bytes of its query's and its subject's
+  fields (the two ids for the default fields; for a field list the query's ids and every field of the subject, its
+  ids and their lists, its length, titles and taxonomy, at their real bytes in its rows: `SubjectRows::of`,
+  `RowFields`), 72 bytes for 12 fields, scaled by the number of fields, and each byte of a delimiter longer than one
+  (`RowBytes::of_spec`), + the HSP's length for each of `qseq`, `sseq` and `btop`; `btop` writes at most two bytes a
+  column, less than one where the columns that differ are two identities apart; a query's first piece in a report
+  with header lines (outfmt 7) counts them and the query's title), the
   pieces are taken in windows of at least 147,456 estimated bytes per thread (a piece
   counts a row's bytes at least), each piece of a window is formatted into a buffer of its own (the default fields by
   `write_query_header` and `write_hsp_rows`, the two parts of the serial function of one query, `write_query_rows`,
@@ -3379,11 +3381,20 @@ Rebuilding less:
   pool of two or more) or options, only correctness fallbacks to the serial writer: the Web adapter's format
   observer (both writers); for the default fields the BLASTN trace, a subject whose load throws or whose id fails,
   and a `-db` HSP starting left of its query's record; for a field list a subject whose lookups do not all find what
-  they ask (`SubjectValues::finds_every_lookup`, checked on the pool before the report). Memory: the rows of one
-  window (about 4.5 MiB at 32 threads with ~100-byte rows), also for one query of many rows or many queries without
-  rows, and about a quarter more for the ends of the writes; with long lists, at worst the window's rows (147,456
-  bytes per thread over the smallest row estimate) times the longest row (~9.5 MiB per thread for rows of 10 KiB of
-  titles). `LOSAT_X_REACH` records the decision once per report
+  they ask (`SubjectRows::of`, which asks `SubjectValues::finds_every_lookup` once for each distinct subject, and
+  once for each query whose report shows a query Bioseq for it, on the pool before the report). Memory: the
+  formatted bytes of one window (about 4.5 MiB at 32 threads with ~100-byte rows), also for one query of many rows
+  or many queries without rows, and the ends of their writes: one byte for each of the ~25 writes of a row of the
+  default fields, about two bytes a row of a field list. Besides the posts, at worst a window holds 3.5 times its
+  estimate (numbers and the strand are counted at six bytes with their delimiter and write at most 20 characters and
+  the delimiter): ~0.5 MiB per thread, ~16 MiB at 32 threads, and 3.5 times the window's last piece. The estimate
+  leaves out the posts: with warnings, a row of a report with taxonomy names (`checks_taxdb`, `has_singular_names`)
+  that looks taxids up adds one `(usize, Post)` of 32 B to `PieceLines::posts` and 4 B for each taxid to
+  `PieceLines::lookups`, each `Vec` up to twice that through its growth; for `-outfmt "6 sskingdoms"` with one taxid
+  per subject, a row of `Bacteria` is estimated at 14 B and holds about 46 to 83 B (3.3 to 5.9 times), about 0.46 to
+  0.83 MiB per thread. `SubjectRead` (once for each subject of a query whose reads write texts) and `TitleRead` (a
+  row whose read of a definition line posts) add 32 B each to `posts`. All memory only.
+  `LOSAT_X_REACH` records the decision once per report
   call of at least one query (`switch_reach_expected.tsv`: conditional). Tests: `x_tab_par` unit tests (random hit
   lists, outfmt 6 and 7, with and without the epilog, warnings, 2 / 3 / 8 threads, several byte cuts, a query larger
   than a window: the serial writer's report, flushes and warnings in the same order; every row in exactly one piece,

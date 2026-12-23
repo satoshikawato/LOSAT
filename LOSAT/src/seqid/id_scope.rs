@@ -30,8 +30,8 @@ pub(crate) use super::relation::{
 pub struct RecordMark {
     /// Of its molecule, its defline as written (the archive shows the query's for both: `>a` and
     /// `>lcl|a` are one id, not one record) and its letters in upper case (`U` as `T` in a
-    /// nucleotide record: NCBI's packed letters do not tell them apart). Non-zero so
-    /// `Option<RecordMark>` stays 8 bytes.
+    /// nucleotide record: NCBI's packed letters do not tell them apart; a gap line as its run of
+    /// `N` or `X`: NCBI's reader makes it one). Non-zero so `Option<RecordMark>` stays 8 bytes.
     digest: NonZeroU64,
 }
 
@@ -42,13 +42,21 @@ impl RecordMark {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1351-1448 (`AssembleSeq`
+    // without `fParseGaps`: each gap a run of `N` or `X` among the letters)
     /// The mark of the record with the defline `defline`, whose letters are `letters` (in upper
-    /// case: the mark takes them so, without a copy) and `gaps` (position, length) between them.
+    /// case: the mark takes them so, without a copy) with the gaps `gaps` (position in `letters`,
+    /// length; ascending) among them, each as the run of `N` (`X` in a protein record) that the
+    /// record's letters hold (`FastaReader::assemble_seq`).
     ///
     /// Used by [`IdScope`] for query-vs-subject sharing in `-subject` searches: a query and a
     /// subject record are one record only where their raw deflines match too (for example
     /// `>lcl|q1 t` and `>q1 t` differ in the archive's `CFastaReader` `DefLine` user object), so the
-    /// mark holds the defline as written with the letters and the gaps.
+    /// mark holds the defline as written with the letters. A gap line (`>?5`) and the run it makes
+    /// written as letters are one record's letters: NCBI's reader makes the one the other, and
+    /// NCBI BLAST+ 2.17.0 writes the same bytes for both, its archive's included (line RG-XT item
+    /// lib-two-read-tx-anchored, fix round 1, probe LTRC), so the mark holds no place of a gap,
+    /// and a record read again from its letters (`api::run::call_reading`) has its reading's mark.
     pub fn new(
         defline: &[u8],
         protein: bool,
@@ -58,11 +66,27 @@ impl RecordMark {
         let mut hasher = DefaultHasher::new();
         protein.hash(&mut hasher);
         defline.hash(&mut hasher);
-        for gap in gaps {
-            gap.hash(&mut hasher);
-        }
         // `write` takes the bytes as one stream, in any pieces.
         let mut piece = [0u8; 4096];
+        let mut from = 0;
+        for (position, length) in gaps {
+            let to = (position as usize).clamp(from, letters.len());
+            Self::write_letters(&mut hasher, &mut piece, &letters[from..to], protein);
+            Self::write_gap(&mut hasher, &mut piece, length, protein);
+            from = to;
+        }
+        Self::write_letters(&mut hasher, &mut piece, &letters[from..], protein);
+        Self::finish(hasher)
+    }
+
+    /// `letters` to the mark's stream, in upper case (a nucleotide record's `U` as `T`).
+    #[inline]
+    fn write_letters(
+        hasher: &mut DefaultHasher,
+        piece: &mut [u8; 4096],
+        letters: &[u8],
+        protein: bool,
+    ) {
         for part in letters.chunks(piece.len()) {
             for (out, &letter) in piece.iter_mut().zip(part) {
                 let letter = letter.to_ascii_uppercase();
@@ -74,7 +98,20 @@ impl RecordMark {
             }
             hasher.write(&piece[..part.len()]);
         }
-        Self::finish(hasher)
+    }
+
+    /// A gap of `length` letters to the mark's stream: its run of `N` (`X` in a protein record).
+    #[cold]
+    #[inline(never)]
+    fn write_gap(hasher: &mut DefaultHasher, piece: &mut [u8; 4096], length: u32, protein: bool) {
+        let letter = if protein { b'X' } else { b'N' };
+        let mut left = length as usize;
+        while left > 0 {
+            let part = left.min(piece.len());
+            piece[..part].fill(letter);
+            hasher.write(&piece[..part]);
+            left -= part;
+        }
     }
 }
 

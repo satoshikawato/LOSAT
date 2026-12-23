@@ -1285,10 +1285,10 @@ struct CallReading<'a> {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
 /// One reading of the records of `inputs` (`left_reading`), as `read_inputs` reads them: the scope
 /// of the subjects' ids, then the queries', each record with its mark (`RecordMark`: the defline
-/// that `read_inputs` keeps, the record's whole letters in upper case; none for ids not written on
-/// the defline), so a query of a subject's defline and letters is one record with it
-/// (`Collision::Shared`), and so is a later query of that query's ids. Rare: a call comes here only
-/// where the subjects find a query.
+/// that `read_inputs` keeps, the record's whole letters in upper case, its reading's mark also of a
+/// record with gap lines; none for ids not written on the defline), so a query of a subject's
+/// defline and letters is one record with it (`Collision::Shared`), and so is a later query of
+/// that query's ids. Rare: a call comes here only where the subjects find a query.
 #[cold]
 #[inline(never)]
 fn call_reading<'a>(program: Program, inputs: Inputs<'a>) -> CallReading<'a> {
@@ -1308,7 +1308,8 @@ fn call_reading<'a>(program: Program, inputs: Inputs<'a>) -> CallReading<'a> {
                 .as_deref()
                 .map_or(&[][..], |source| &source.defline);
             // The reading's mark: the record's whole letters (`archive_letters`, also of a cut
-            // record), which the mark takes in upper case.
+            // record), which the mark takes in upper case, a gap line's run of `N` or `X` among
+            // them as the reader's mark takes it (`RecordMark::new`).
             let mark = (believed.written_ids && !defline.is_empty()).then(|| {
                 RecordMark::new(
                     defline,

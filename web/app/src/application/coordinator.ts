@@ -255,10 +255,13 @@ export interface SessionArchiveEntry {
  * What blast_formatter is given beside the archive of a search (WUX-3 design §5.2), under the names that the search gave
  * them: the files given to the search that it keeps for its archive (its database, filter lists, -filtering_db, a PSSM or
  * MSA query) and its registry file under its -conffile name, and the search's `BLASTDB` (`Coordinator.archiveReadsOf`).
+ * The Download's blastdbcmd reads the search's database with them too (`Coordinator.lettersTurn`).
  */
 export interface ArchiveReads {
   readonly files: readonly DirectoryFile[];
   readonly blastdb?: string;
+  /** The name of the registry file among `files`: the search's -conffile, which a blastdbcmd on them names as the search did. */
+  readonly conffile?: string;
 }
 
 /** The archive of `run` as Format Archive's archive: a completed search whose archive is stored (`archiveOf`). */
@@ -1528,13 +1531,14 @@ export class Coordinator {
       // A completed run that keeps its archive keeps its registry file and its directory for the outputs made from the
       // archive (`format`; WUX-3 design §5.2), whose blast_formatter reads the registry as the search did; any other run
       // lets them go: one that does not complete, and one from which nothing is made (`archiveOf`: no archive, as a dry
-      // run, or a lost one). The snapshot keeps the registry's name, size and SHA-256. A completed run keeps its database's
-      // files whatever its archive, for the letters of its subjects (`lettersTurn`).
+      // run, or a lost one). The snapshot keeps the registry's name, size and SHA-256. A completed search of a database
+      // keeps both whatever its archive, for the letters of its subjects (`lettersTurn`), which blastdbcmd reads with them
+      // (`archiveReads`).
       const ended = this.findSearch(runId);
       const archive = ended === undefined ? undefined : archiveOf(ended);
-      if (archive === undefined || 'lost' in archive) {
+      if ((archive === undefined || 'lost' in archive) && (ended?.status !== 'completed' || ended.snapshot.database === undefined)) {
         this.conffiles.delete(runId);
-        if (ended?.status !== 'completed' || ended.snapshot.database === undefined) this.runDirectories.delete(runId);
+        this.runDirectories.delete(runId);
       }
       this.releaseCounts(runId);
       this.cancelRequested.delete(runId);
@@ -1671,8 +1675,8 @@ export class Coordinator {
     const search = this.findSearch(from);
     // A run saved before the engine said whether its list applied reads as one without a list.
     const listed = search?.record.databaseListApplied === true;
-    const [database, files] = [search?.snapshot.database, this.runDirectories.get(from)];
-    const ownIds = database !== undefined && files !== undefined && databaseFilesHaveIds(files.map(({ name }) => name), database.kind);
+    const database = search?.snapshot.database;
+    const ownIds = search !== undefined && database !== undefined && databaseFilesHaveIds(this.archiveReads(search).files.map(({ name }) => name), database.kind);
     const reading = readDatabaseRuns(runs, this.databaseOutput(job, from), checkOpen, listed, ownIds);
     try {
       for (;;) {
@@ -1706,35 +1710,35 @@ export class Coordinator {
   }
 
   /**
-   * Runs the blastdbcmds of a turn on the files of a run's directory and the alias files of the sequences asked for, or the
-   * file of their IDs, as `form` needs them (`databaseFiles`): each gives what `form` says of them (`databaseArgv`). The first
-   * OIDs of the database's volumes, which the alias files need, are asked for once a turn (`databaseStarts`, `LettersJob.starts`),
-   * and again after a failure.
+   * Runs the blastdbcmds of a turn on what blast_formatter reads the run's database with (`archiveReads`: the files given to
+   * the search, its registry file, its BLASTDB) and the alias files of the sequences asked for, or the file of their IDs, as
+   * `form` needs them (`databaseFiles`): each gives what `form` says of them (`databaseArgv`). The first OIDs of the database's
+   * volumes, which the alias files need, are asked for once a turn (`databaseStarts`, `LettersJob.starts`), and again after a
+   * failure.
    */
   private databaseOutput(job: LettersJob, runId: string): DatabaseOutput {
     return async (run, form) => {
-      const snapshot = this.findSearch(runId)?.snapshot;
-      const files = this.runDirectories.get(runId);
-      if (snapshot?.database === undefined || files === undefined) throw new Error('the files of the database that the run searched are not kept');
-      const { database } = snapshot;
+      const view = this.findSearch(runId);
+      const database = view?.snapshot.database;
+      if (view === undefined || database === undefined || !this.runDirectories.has(runId)) throw new Error('the files of the database that the run searched are not kept');
       if (job.runId !== runId) {
         job.runId = runId;
         this.publishLetters();
       }
-      const prefix = databaseAliasPrefix(files);
-      const blastdb = runCommandEnv(snapshot)?.blastdb;
+      const reads = this.archiveReads(view);
+      const prefix = databaseAliasPrefix(reads.files);
       let volumes: readonly number[] = [0];
       if (form !== 'titlesByIds') {
         let starts = job.starts.get(runId);
         if (starts === undefined) {
-          starts = this.databaseStarts(database, files, prefix, blastdb);
+          starts = this.databaseStarts(database, reads, prefix);
           job.starts.set(runId, starts);
           void starts.catch(() => job.starts.delete(runId));
         }
         volumes = await starts;
       }
-      const directory = [...files, ...madeFiles(databaseFiles(database, run, prefix, form, volumes))];
-      return this.blastdbcmdOutput(databaseArgv(database, run, prefix, form, volumes), directory, blastdb, databaseOutputLimit(run, form));
+      const made = madeFiles(databaseFiles(database, run, prefix, form, volumes));
+      return this.blastdbcmdOutput(databaseArgv(database, run, prefix, form, volumes), reads, made, databaseOutputLimit(run, form));
     };
   }
 
@@ -1743,28 +1747,30 @@ export class Coordinator {
    * alias files that it names below it, each once, and where there are several, the first OID of each, from an alias file over
    * them (`volumeStartFiles`).
    */
-  private async databaseStarts(database: DatabaseSnapshot, files: readonly DirectoryFile[], prefix: string, blastdb: string | undefined): Promise<readonly number[]> {
+  private async databaseStarts(database: DatabaseSnapshot, reads: ArchiveReads, prefix: string): Promise<readonly number[]> {
     const volumes = new Set<string>();
     const asked = new Set<string>();
     for (let names: readonly string[] = [database.name]; names.length > 0; ) {
-      const listed = infoVolumes(await this.blastdbcmdOutput(infoArgv(database, names), files, blastdb, DATABASE_INFO_BYTES), database);
+      const listed = infoVolumes(await this.blastdbcmdOutput(infoArgv(database, names), reads, [], DATABASE_INFO_BYTES), database);
       for (const volume of listed.volumes) volumes.add(volume);
       names = listed.aliases.filter((alias) => !asked.has(alias));
       for (const alias of names) asked.add(alias);
     }
     if (volumes.size === 1) return [0];
-    const directory = [...files, ...madeFiles(volumeStartFiles(database, [...volumes], prefix))];
-    return volumeStarts(await this.blastdbcmdOutput(volumeStartArgv(database, prefix), directory, blastdb, volumes.size * 24), volumes.size);
+    const made = madeFiles(volumeStartFiles(database, [...volumes], prefix));
+    return volumeStarts(await this.blastdbcmdOutput(volumeStartArgv(database, prefix), reads, made, volumes.size * 24), volumes.size);
   }
 
   /**
-   * The standard output of a blastdbcmd, run through the tool path of Tools (`runStagedTool`); more than `most` bytes are
-   * refused. Its outputs are a tool run of their own, not among the search run's, whose results may be gone: they are
-   * read once and deleted.
+   * The standard output of a blastdbcmd, run through the tool path of Tools (`runStagedTool`) on what blast_formatter reads
+   * the search's database with (`reads`, `archiveReads`), its registry file named by -conffile as the search named it, and
+   * the files `made` for it; more than `most` bytes are refused. Its outputs are a tool run of their own, not among the search
+   * run's, whose results may be gone: they are read once and deleted.
    */
-  private async blastdbcmdOutput(argv: readonly string[], directory: readonly DirectoryFile[], blastdb: string | undefined, most: number): Promise<Uint8Array> {
+  private async blastdbcmdOutput(argv: readonly string[], reads: ArchiveReads, made: readonly DirectoryFile[], most: number): Promise<Uint8Array> {
     const id = this.deps.newRunId();
-    const { status, summary } = await this.runStagedTool(id, argv, directory, undefined, () => undefined, blastdb);
+    const registry = reads.conffile === undefined ? [] : ['-conffile', reads.conffile];
+    const { status, summary } = await this.runStagedTool(id, [...argv, ...registry], [...reads.files, ...made], undefined, () => undefined, reads.blastdb);
     try {
       if (status !== 0) {
         const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(id, 'stderr', 0, summary.stderrSize)).trim();
@@ -1799,8 +1805,10 @@ export class Coordinator {
   /**
    * What blast_formatter is given beside the archive of search `view` (`ArchiveReads`): the files given to the search that
    * the run keeps for its archive (`runDirectories`) and its registry file under its -conffile name (`conffiles`), and the
-   * search's BLASTDB (`runCommandEnv`). The one source of both blast_formatter runs on a run's archive: a format made from
-   * it (`executeFormat`) and Format Archive's archive of this session (`archiveReadsOf`).
+   * search's BLASTDB (`runCommandEnv`). The one source of what a tool run on a search's files gets: both blast_formatter runs
+   * on a run's archive, a format made from it (`executeFormat`) and Format Archive's archive of this session
+   * (`archiveReadsOf`), and the blastdbcmds of the Download of a database's subjects (`databaseOutput`), which name the
+   * registry with -conffile (`ArchiveReads.conffile`).
    */
   private archiveReads(view: SearchRunView): ArchiveReads {
     const { snapshot } = view;
@@ -1808,7 +1816,7 @@ export class Coordinator {
     const registry: DirectoryFile[] = conffile === undefined ? [] : [{ name: snapshot.conffile!.name, file: conffile }];
     const files = [...notNamedIn(this.runDirectories.get(snapshot.runId) ?? [], registry), ...registry];
     const blastdb = runCommandEnv(snapshot)?.blastdb;
-    return blastdb === undefined ? { files } : { files, blastdb };
+    return { files, ...(blastdb === undefined ? {} : { blastdb }), ...(conffile === undefined ? {} : { conffile: snapshot.conffile!.name }) };
   }
 
   /** Asks the engine for blast_formatter's description (`formatterDescription`); a failure is forgotten, so that it is asked again. */

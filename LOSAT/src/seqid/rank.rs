@@ -212,16 +212,28 @@ impl RunRank {
         }
     }
 
-    /// Whether a read of the run's rank can still fail (`read`): its value is unreadable and no
-    /// read has failed yet. Moves nothing.
+    /// How many of the run's next reads fail (`read`): none for a readable value; for an
+    /// unreadable one, each read that fails moves the run on to `UnreadableParam::then`, which is
+    /// the unreadable value of `SEQ_ID_AVOID_GI` where both variables are unreadable, so a run
+    /// fails at most twice (once per variable). Moves nothing.
+    fn failures_left(&self) -> u8 {
+        let Some(now) = &self.now else {
+            return 0;
+        };
+        let mut rank = *now
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut left = 0;
+        while let GiRank::Unreadable(param) = rank {
+            left += 1;
+            rank = param.then;
+        }
+        left
+    }
+
+    /// Whether a read of the run's rank can still fail (`read`, `failures_left`). Moves nothing.
     fn may_fail(&self) -> bool {
-        self.now.as_ref().is_some_and(|now| {
-            matches!(
-                *now.lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-                GiRank::Unreadable(_)
-            )
-        })
+        self.failures_left() > 0
     }
 
     /// The run's rank as at its start (`new` of its setting), for a read of LOSAT's own that NCBI
@@ -497,6 +509,17 @@ pub fn may_fail() -> bool {
     CURRENT.with(|current| match current.borrow().as_ref() {
         Some(rank) => rank.may_fail(),
         None => PROCESS.get().is_some_and(RunRank::may_fail),
+    })
+}
+
+/// How many of the next reads of the rank of a `gi` of the run whose code this thread runs fail
+/// (`read`, `RunRank::failures_left`): 0, 1, or 2 where both variables are unreadable. A report
+/// made before it prints follows which of its printings fail (`report::tax_report`). Moves
+/// nothing.
+pub fn failures_left() -> u8 {
+    CURRENT.with(|current| match current.borrow().as_ref() {
+        Some(rank) => rank.failures_left(),
+        None => PROCESS.get().map_or(0, RunRank::failures_left),
     })
 }
 

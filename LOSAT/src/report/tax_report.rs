@@ -1081,42 +1081,54 @@ enum Step {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034
     // NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
     /// The walk's read of the run's rank at a definition line (`TaxDefline::rank`,
-    /// `TaxSubjects::rank_after`) that is the run's first of an unreadable value
-    /// (`FirstRankRead`): NCBI posts the read's error and its `catch` drops the rest of the
-    /// subject, which is not the previous id, so its next HSP is read again.
+    /// `TaxSubjects::rank_after`) that fails (`FirstRankRead`: the run's first read of an
+    /// unreadable value, or its second where both variables are unreadable): NCBI posts the
+    /// read's error and its `catch` drops the rest of the subject, which is not the previous id,
+    /// so its next HSP is read again.
     FailedRank(PrintedRank),
 }
 
-/// Whether the run's first read of its rank of a `gi` is still to come and fails: the
-/// `seqid::rank::may_fail` of the run where a batch's reports are made, before they print
-/// (`TaxReport::with_seen`). The reports follow, in NCBI's order, which printing makes that read
-/// (`fails`): a query's `Query=` block (`TaxQuery::title_rank`, which ends the run where it
-/// fails, `pairwise::write_blastp_query_header`), then the walks of its report
-/// (`organism_report`). The printing that it fails reads the run's rank where it is written
-/// (`Step::FailedRank`).
+/// How many of the run's next reads of its rank of a `gi` fail: the
+/// `seqid::rank::failures_left` of the run where a batch's reports are made, before they print
+/// (`TaxReport::with_seen`): 1 where one variable is unreadable, 2 where both are (NCBI's read of
+/// `PreferAccessionOverGi` fails, and the next reads `AvoidGi`, which fails too). The reports
+/// follow, in NCBI's order, which printings make those reads (`fails`): a query's `Query=` block
+/// (`TaxQuery::title_rank`, which ends the run where it fails,
+/// `pairwise::write_blastp_query_header`), then the walks of its report (`organism_report`).
+/// Each printing that fails reads the run's rank where it is written (`Step::FailedRank`).
 #[derive(Clone, Copy, Debug, Default)]
 struct FirstRankRead {
-    /// Whether the read is still to come and fails.
-    pending: bool,
+    /// The reads still to come that fail.
+    failing: u8,
 }
 
 impl FirstRankRead {
-    /// The run's: its first read fails where it may (`seqid::rank::may_fail`).
+    /// The run's: its next `seqid::rank::failures_left` reads fail.
     fn of_run() -> Self {
         FirstRankRead {
-            pending: crate::seqid::rank::may_fail(),
+            failing: crate::seqid::rank::failures_left(),
         }
     }
 
-    /// Whether the printing `rank` makes the run's first read and it fails (`would_fail`): after
-    /// a printing that reads, no read fails.
+    /// Whether a read still to come fails.
+    fn pending(self) -> bool {
+        self.failing > 0
+    }
+
+    /// Whether the printing `rank` makes a read of the run's rank that fails (`would_fail`): each
+    /// printing that reads takes one of the failing reads, and after the last of them no read
+    /// fails.
     fn fails(&mut self, rank: PrintedRank) -> bool {
-        self.pending && rank.reads() && std::mem::take(&mut self.pending)
+        let fails = self.would_fail(rank);
+        if fails {
+            self.failing -= 1;
+        }
+        fails
     }
 
     /// `fails` without the read.
     fn would_fail(self, rank: PrintedRank) -> bool {
-        self.pending && rank.reads()
+        self.pending() && rank.reads()
     }
 }
 
@@ -1164,7 +1176,7 @@ impl TaxReport {
     /// not read (`report_batch`), and `seen(q_idx, subject)` gives the query Bioseq that NCBI's
     /// scope finds for `subject` in the report of query `q_idx` (`report::query_bioseq`,
     /// `SeenSubjects`). The reports end at the first that throws (`Ending::Throws`). Which of
-    /// their printings makes the run's first read of its rank follows from the run's reads at
+    /// their printings make the run's failing reads of its rank follows from the run's reads at
     /// this call (`FirstRankRead`): nothing reads it between this call and the reports' writing
     /// (`write_report`) but their own printings.
     pub fn with_seen<'q>(
@@ -1180,7 +1192,7 @@ impl TaxReport {
         for (q_idx, query) in queries.iter().enumerate() {
             let unread = unread.get(q_idx).map_or(&[][..], Vec::as_slice);
             // The query's `Query=` block reads first (`write_result`); a failed read ends the run
-            // there, so no report after it makes the run's first read.
+            // there, so no report after it is written.
             first_read.fails(query.title_rank);
             let report = query
                 .hsps
@@ -1418,7 +1430,7 @@ impl TaxReport {
 }
 
 /// The internal error of a report whose printing's read of the run's rank does not fail where
-/// its making found the run's first read (`FirstRankRead`): a read between them.
+/// its making found a failing read (`FirstRankRead`): a read between them.
 const FAILED_RANK_READ_DID_NOT_FAIL: &str =
     "LOSAT internal error: the organism report's read of the run's rank of a gi did not fail where the report was made with its failure";
 
@@ -1550,10 +1562,11 @@ pub type SeenBioseqs<'s, 'q> =
 /// does not skip it, after the skip of a matching previous id; its scores are not read), at
 /// `hsps.len()` the subject id of the Seq-align after the last (`GetSeq_id` throws, before any
 /// skip). The walk reads the run's rank at each line (`TaxDefline::rank`, then
-/// `TaxSubjects::rank_after`, before the line without a Seq-id); where that read is the run's
-/// first and fails (`first_read`), the subject's rest is dropped as at a title that throws
-/// (`Step::FailedRank`), and the read again at its next HSP reads the rank as every read after
-/// the failed one.
+/// `TaxSubjects::rank_after`, before the line without a Seq-id); where that read fails
+/// (`first_read`), the subject's rest is dropped as at a title that throws (`Step::FailedRank`),
+/// and the read again at its next HSP reads the rank as the next read of the run: where both
+/// variables are unreadable it fails again (NCBI's read of `AvoidGi` after that of
+/// `PreferAccessionOverGi`), after which every read ranks as the run's settled rank.
 fn organism_report(
     hsps: &[TaxHsp],
     unread: &[usize],
@@ -1677,7 +1690,7 @@ fn organism_report(
                 evalue: evalue.clone(),
             });
         }
-        if !threw && first_read.pending {
+        if !threw && first_read.pending() {
             // The lines after the last that the report shows, before one without a Seq-id.
             let rank_after = subjects.rank_after(hsp.subject);
             if first_read.fails(rank_after) {

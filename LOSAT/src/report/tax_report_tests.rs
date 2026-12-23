@@ -1413,3 +1413,136 @@ fn a_walks_failed_rank_read_drops_the_rest_of_its_subject_and_posts_it() {
     );
     assert!(!merged.contains("Error reading"), "{merged}");
 }
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3393-3413
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+// With both variables unreadable, NCBI's first read of `PreferAccessionOverGi` fails, and its next
+// read gives that parameter's default and reads `AvoidGi`, which fails too: the run's first two
+// reads fail (NCBI BLAST+ 2.17.0 blast_formatter -outfmt 18 posts both, row sre_dj_18). The walk
+// counts them: a subject whose gi line fails is read again at its next HSP, whose read fails
+// again, and its third HSP reads with the run's settled rank and gives the row.
+#[test]
+fn both_unreadable_variables_fail_two_walk_reads_and_post_both() {
+    use crate::seqid::rank::{enter, failures_left, GiRank, RankError, RunRank};
+    use crate::seqid::ParsedSeqId;
+    let junk = || crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let avoid = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", junk(), GiRank::Default);
+    let both = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk(),
+        avoid,
+    );
+    let (GiRank::Unreadable(prefer_param), GiRank::Unreadable(avoid_param)) = (both, avoid) else {
+        panic!("unreadable ranks");
+    };
+    let gi = [ParsedSeqId::Gi(12)];
+    let reads = PrintedRank::of(&gi);
+    let subjects = Subjects(vec![vec![TaxDefline {
+        rank: reads,
+        ..line("B1", "c", 9606)
+    }]]);
+    let names = names(Some("of18"));
+    let hsps = [hsp(0, 1e-5, 50.0), hsp(0, 1e-4, 40.0), hsp(0, 1e-3, 30.0)];
+    {
+        let _run = enter(RunRank::new(both));
+        assert_eq!(failures_left(), 2);
+        let mut first_read = FirstRankRead::of_run();
+        let (steps, _) = organism_report(
+            &hsps,
+            &[],
+            &subjects,
+            &mut lookups(names.as_ref()),
+            false,
+            &mut first_read,
+        )
+        .unwrap();
+        let read = |title_again| Step::Read {
+            subject: 0,
+            title_again,
+        };
+        assert_eq!(
+            steps,
+            [
+                read(false),
+                Step::FailedRank(reads),
+                read(false),
+                Step::FailedRank(reads),
+                read(true),
+                Step::LookUp(9606)
+            ]
+        );
+        assert!(!first_read.pending());
+        // Making the report reads nothing of the run.
+        assert_eq!(failures_left(), 2);
+    }
+    // One unreadable variable: one failed read, the second HSP gives the row, the third is the
+    // previous id's.
+    {
+        let _run = enter(RunRank::new(avoid));
+        assert_eq!(failures_left(), 1);
+        let (steps, _) = organism_report(
+            &hsps,
+            &[],
+            &subjects,
+            &mut lookups(names.as_ref()),
+            false,
+            &mut FirstRankRead::of_run(),
+        )
+        .unwrap();
+        assert_eq!(
+            steps,
+            [
+                Step::Read {
+                    subject: 0,
+                    title_again: false
+                },
+                Step::FailedRank(reads),
+                Step::Read {
+                    subject: 0,
+                    title_again: true
+                },
+                Step::LookUp(9606)
+            ]
+        );
+    }
+    // The written report posts both reads, `PreferAccessionOverGi` first, and its row once.
+    let _run = enter(RunRank::new(both));
+    let queries = [TaxQuery {
+        title: b"q",
+        title_rank: PrintedRank::none(),
+        length: 250,
+        hsps: Some(hsps.to_vec()),
+    }];
+    let report = TaxReport::new(&queries, &subjects, lookups(names.as_ref()), false).unwrap();
+    let merged = Merged::default();
+    report
+        .write_query(
+            0,
+            &mut crate::cli::NcbiOstream::sink(&mut OutputSink::Writer(&mut merged.clone()))
+                .unwrap(),
+            &mut merged.clone(),
+            None,
+            None,
+            (b"q", PrintedRank::none()),
+            250,
+        )
+        .unwrap();
+    let merged = String::from_utf8(std::mem::take(&mut *merged.0.lock().unwrap())).unwrap();
+    let posts = format!(
+        "Error: {}\nError: {}\n",
+        RankError(prefer_param).post(),
+        RankError(avoid_param).post()
+    );
+    let start = merged.find("Length=250\n").unwrap() + "Length=250\n".len();
+    assert!(merged[start..].starts_with(&posts), "{merged}");
+    assert_eq!(
+        merged
+            .lines()
+            .filter(|row| row.split_whitespace().next() == Some("B1"))
+            .count(),
+        1,
+        "{merged}"
+    );
+    assert_eq!(failures_left(), 0);
+}

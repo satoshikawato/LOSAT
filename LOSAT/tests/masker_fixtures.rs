@@ -3443,8 +3443,8 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
 // (`ncbi_app::run_with`, line RG item E1w-2): the rows of `-logfile`,
 // `-conffile` and `-dryrun` give the command line's bytes through the library too. `-xmlhelp`,
 // whose XML only the command line writes, is refused (line RG DECISIONS E2x-1). The example ends
-// every failure with exit status 1. The rows of `program`'s table whose run through the library
-// differs.
+// every failure with exit status 1 (`library_status`). The rows of `program`'s table whose run
+// through the library differs.
 fn rows_that_differ_through_the_library(program: &str, refusal_name: &str) -> Vec<String> {
     let example = example_binary("library_command_line");
     let mut differ = Vec::new();
@@ -3491,7 +3491,7 @@ fn rows_that_differ_through_the_library(program: &str, refusal_name: &str) -> Ve
             (
                 map_sections(&out, without_command_lines),
                 err,
-                i32::from(status != 0),
+                library_status(status),
             )
         };
         let got = (out, err, status);
@@ -3551,14 +3551,24 @@ fn blast_formatter_through_the_library_gives_the_command_line_s_bytes() {
     );
 }
 
+/// The exit status of `examples/library_command_line` for a run whose command line ends with
+/// `status`: the example ends every failure with status 1, as the library API's errors carry the
+/// command line's message, not its status (`api::Error`; `status_differs` of
+/// tests/db_search_fixtures.py).
+fn library_status(status: i32) -> i32 {
+    i32::from(status != 0)
+}
+
 /// NCBI posts a byte that its serial stream replaces when it writes it, its `cerr` tied to
 /// `cout`: with the standard output and error in one file (`2>&1`) the post follows the bytes of
 /// the document that NCBI's serial buffer (`COStreamBuffer`) had written by then. The rows of
 /// `program` with `ncbi/<name>.merged` (NCBI's `2>&1` stream of a run of its own) whose run
 /// through `binary` into one file differs, or ends with another exit status than the row's
-/// (`ncbi/<name>.rc`), and the number of such rows.
+/// (`ncbi/<name>.rc`; through the library example, its `library_status`), and the number of such
+/// rows.
 fn merged_rows_that_differ(binary: &Path, program: &str) -> (usize, Vec<String>) {
     let ncbi = fixtures(program).join("ncbi");
+    let library = binary != Path::new(env!("CARGO_BIN_EXE_losat"));
     let mut ran = 0;
     let mut differ = Vec::new();
     for case in cases_here(program) {
@@ -3572,6 +3582,11 @@ fn merged_rows_that_differ(binary: &Path, program: &str) -> (usize, Vec<String>)
             .trim()
             .parse()
             .unwrap();
+        let want_status = if library {
+            library_status(want_status)
+        } else {
+            want_status
+        };
         ran += 1;
         let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
             "masker-merged-{program}-{}-{}",

@@ -329,6 +329,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
         .collect::<Vec<bool>>();
     let run_scopes = run_scopes(search, call_inputs, command);
     let count = batch_count(search, call_inputs);
+    let end_pending = inputs.query_file.is_none() && !call_inputs.end().is_input();
     Ok(Batches {
         search,
         inputs,
@@ -340,7 +341,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
         count,
         next_query: 0,
         searched_before: 0,
-        end_pending: inputs.query_file.is_none() && !call_inputs.end().is_input(),
+        end_pending,
         hsps_before: 0,
         searched_one: false,
         finished: false,

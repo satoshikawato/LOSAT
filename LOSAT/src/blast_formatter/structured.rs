@@ -304,13 +304,14 @@ struct HeldHit<'n> {
     /// the report writes that HSP; the query's later hits are not made.
     thrown: Option<crate::ncbi_exception::NcbiException>,
     /// The lines of the OID list's build at the object's first load of a subject (`first_load`
-    /// of `Document::object`), posted before `tax_note`.
+    /// of `Document::object`), posted before `notes`.
     load_lines: Vec<u8>,
-    tax_note: Vec<u8>,
-    /// The failed read of the run's rank that the making of the `Hit`'s descriptions made
-    /// (`SubjectNames::xml2_read_at_hit`; `names` are then the `catch`'s), posted after
-    /// `tax_note` (the lookups of the lines before the one that read it).
-    rank_failed: Option<crate::seqid::rank::RankError>,
+    /// What the making posts after `load_lines`, to the report's stream: the taxonomy notes of its
+    /// names, then the post of the failed read of the run's rank that the making of its
+    /// descriptions made (`SubjectNames::xml2_read_at_hit`; `names` are then the `catch`'s), after
+    /// the lookups of the lines before the one that read it. One buffer for both keeps the `Hit`
+    /// at dev's size (`a_held_hit_keeps_dev_size`).
+    notes: Vec<u8>,
 }
 
 impl HeldHit<'_> {
@@ -322,8 +323,7 @@ impl HeldHit<'_> {
             hsps: self.hsps,
             thrown: self.thrown,
             load_lines: self.load_lines,
-            tax_note: self.tax_note,
-            rank_failed: self.rank_failed,
+            notes: self.notes,
         }
     }
 
@@ -1360,6 +1360,7 @@ impl Document {
                     let (id, title) = q_stale.id_read(conflicted, diag);
                     let mut data = HitData::default();
                     let hits = maker.fill_hits(
+                        self.head.xml_run().app,
                         groups,
                         &object_subjects,
                         &mut tax_printer,
@@ -1388,6 +1389,7 @@ impl Document {
                 let (id, title) = q_stale.id_read(conflicted, diag);
                 let mut data = std::mem::take(&mut self.hit_data);
                 let hits = maker.fill_hits(
+                    self.head.xml_run().app,
                     groups,
                     &object_subjects,
                     &mut tax_printer,
@@ -1940,15 +1942,9 @@ fn write_held(
         // The posts of the making, at the report's start, before its first part.
         let pos = sink.position();
         for h in &mut hits {
-            let rank_post = h
-                .rank_failed
-                .take()
-                .map(|error| error.post_line(run.app))
-                .unwrap_or_default();
             for (text, cerr) in [
                 (std::mem::take(&mut h.load_lines), true),
-                (std::mem::take(&mut h.tax_note), false),
-                (rank_post, false),
+                (std::mem::take(&mut h.notes), false),
             ] {
                 if !text.is_empty() {
                     hit_posts.document(DocumentPosts {
@@ -2263,7 +2259,8 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     /// before its XML2 or JSON report writes any of them, as NCBI makes the report's data
     /// (`s_FillBlastOutput`) before it serializes it: of each `Hit` its subject's read
     /// (`hit_subject`), the lines of the object's first load of a subject (`first_load`, where the
-    /// report takes them: `Document::object`), its taxonomy notes (`taxonomy`), then its HSPs
+    /// report takes them: `Document::object`), its taxonomy notes (`taxonomy`) and the post of a
+    /// failed read of the run's rank (as the application `app` posts it), then its HSPs
     /// (`collect_group_hsps`). The making stops at the `Hit` that raises NCBI's exception that the
     /// report catches, its lookup's (`SubjectNames::lookup_throws`, before any HSP) or an HSP's
     /// (`HeldHit::thrown`), as NCBI's does. `conflicted`: the query's ids conflict in NCBI's scope
@@ -2271,6 +2268,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     /// and read no alignment.
     fn fill_hits<'n>(
         &mut self,
+        app: &str,
         groups: &[HitGroup<'r, usize>],
         object: &ObjectSubjects<'n, '_>,
         taxonomy: &mut TaxdbPrinter<'_>,
@@ -2308,8 +2306,11 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
                     load_lines = db.take_cerr().concat();
                 }
             }
-            let mut tax_note = Vec::new();
-            taxonomy.at_names(&names, &mut tax_note)?;
+            let mut notes = Vec::new();
+            taxonomy.at_names(&names, &mut notes)?;
+            if let Some(error) = rank_failed {
+                notes.extend(error.post_line(app));
+            }
             let lookup_throws = names.lookup_throws().is_some();
             let reads = !names.unloaded && !lookup_throws && !conflicted;
             let start = data.hsps.len();
@@ -2319,8 +2320,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
                 hsps: start..start,
                 thrown: None,
                 load_lines,
-                tax_note,
-                rank_failed,
+                notes,
             };
             // The `Hit` whose lookup throws leaves the report before anything of it is made.
             if !lookup_throws {

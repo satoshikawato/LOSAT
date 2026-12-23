@@ -747,7 +747,7 @@ const RAW_NCBI_MESSAGE_QUOTES: &[(&str, usize)] = &[
     ("LOSAT/src/report/blast_xml/mod.rs", 1),
     ("LOSAT/src/report/serial/encoder.rs", 1),
     ("LOSAT/src/seqdb/date.rs", 2),
-    ("LOSAT/src/seqdb/isam.rs", 1),
+    ("LOSAT/src/seqdb/isam.rs", 2),
     ("LOSAT/src/utils/winmask/mod.rs", 1),
 ];
 

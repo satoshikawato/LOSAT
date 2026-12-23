@@ -787,7 +787,10 @@ impl<'a> Inputs<'a> {
     ///
     /// Under `-parse_deflines`, the search refuses a query that a subject record finds as a record
     /// with other contents, as [`read_inputs`] refuses it, also where the queries and the subjects
-    /// come from two readings; [`InputRecords::inputs`] keeps the ids that resolve it.
+    /// come from two readings; [`InputRecords::inputs`] keeps the ids that resolve it. A query of a
+    /// subject record's defline and letters is one record with it, as in one reading of both,
+    /// also where they come from two readings (the query-anchored formats, outfmt 1 to 4, stack
+    /// the subject's rows on the query's).
     pub fn new(query: &'a [FastaRecord], subject: &'a [FastaRecord]) -> Self {
         Self {
             query,

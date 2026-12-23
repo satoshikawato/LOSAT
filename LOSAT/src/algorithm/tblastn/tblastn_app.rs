@@ -3839,8 +3839,9 @@ fn search(
                 .as_ref()
                 .map_or_else(Vec::new, |strategy| strategy.take_posts(queries.len())),
             // The posts of the titles that the batches' Seq-aligns read, which come before their
-            // prefetches' (a stable sort by the batch's first query) and are the archive's too.
-            reads.take_title_posts()?,
+            // prefetches' (a stable sort by the batch's first query) and are the archive's too;
+            // the failed batch's are written with its messages (`failed_batch_end`).
+            reads.take_title_posts(failed.as_ref().map(|(range, _)| range.start))?,
             prefetch_posts,
             // tblastn writes its archive without calling the prefetch: its posts are the first
             // format's own (`PrefetchFormat::reads_at`).

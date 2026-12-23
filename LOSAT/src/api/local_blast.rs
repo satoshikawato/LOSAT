@@ -728,7 +728,7 @@ impl FormatRefusal {
                 self.check(Err(error))
             }
             (Err(_), FormatRefusal::Diverges(diverging)) => {
-                let diverged = diverging.diverge();
+                let diverged = diverging.clone();
                 *self = FormatRefusal::Diverged(diverged);
                 Ok(false)
             }

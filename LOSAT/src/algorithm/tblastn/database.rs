@@ -665,8 +665,9 @@ pub(super) struct CallReads<'a> {
     /// `take_title_posts`; a batch whose prefetch stops, `stop_titles`).
     titled: std::sync::Mutex<Vec<(usize, shared::TitlePosts)>>,
     /// Those of the failed batch, by its first query, which its Seq-aligns read before the
-    /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), or all of them where its
-    /// prefetch stops (`stop_titles`).
+    /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), all of them where its
+    /// prefetch stops (`stop_titles`), or all of them and its loads' where it fails after they
+    /// were read (`take_title_posts`).
     failed_titled: std::sync::Mutex<Option<(usize, crate::report::diag_log::Posts)>>,
     /// Whether each batch's prefetch loads its subjects where LOSAT writes the call's reads of
     /// their titles (`shared::TitleReads::Prefetched`; `titles`).
@@ -706,19 +707,42 @@ impl<'a> CallReads<'a> {
         }
     }
 
-    /// NCBI's posts of the titles that the batches' Seq-aligns read (`titles`), each with the
-    /// batch's first query: they follow the batch's request posts and its warning of a UTF8String
-    /// header, before its prefetch (`query_warnings::query_posts`, before the prefetches' posts).
-    pub(super) fn take_title_posts(&self) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
-        std::mem::take(
+    /// NCBI's posts of the titles that the reported batches' Seq-aligns read (`titles`), each with
+    /// the batch's first query: they follow the batch's request posts and its warning of a
+    /// UTF8String header, before its prefetch (`query_warnings::query_posts`, before the
+    /// prefetches' posts). Where a batch read its titles and failed after (`failed`, its first
+    /// query: the crash of its loads or of a title's source, LOSAT's held refusal, the prefetch
+    /// environment's error), its posts are the failed batch's, written with its messages before its
+    /// error (`write_failed`), as NCBI makes them after the reports of the batches before; the
+    /// batches after it, which NCBI never reaches, post nothing. (They went after the last
+    /// reported query's posts, where the BLAST archive of a call of several formats saved them as
+    /// the messages of its last batch's archive, which the archive alone does not: line RG-XT
+    /// X7-2h unit U1b, the archive's run alone after a crash of another format's loads.)
+    pub(super) fn take_title_posts(
+        &self,
+        failed: Option<usize>,
+    ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
+        let titled = std::mem::take(
             &mut *self
                 .titled
                 .lock()
                 .expect("the title posts are not poisoned"),
-        )
-        .into_iter()
-        .map(|(first, posts)| Ok((first, posts.joined()?)))
-        .collect()
+        );
+        let mut reported = Vec::with_capacity(titled.len());
+        for (first, posts) in titled {
+            match failed.map(|at| first.cmp(&at)) {
+                None | Some(std::cmp::Ordering::Less) => reported.push((first, posts.joined()?)),
+                Some(std::cmp::Ordering::Equal) => {
+                    let posts = posts.joined()?;
+                    *self
+                        .failed_titled
+                        .lock()
+                        .expect("the title posts are not poisoned") = Some((first, posts));
+                }
+                Some(std::cmp::Ordering::Greater) => {}
+            }
+        }
+        Ok(reported)
     }
 
     /// The prefetch of the batch of the queries `span` stops: the posts of the titles that its

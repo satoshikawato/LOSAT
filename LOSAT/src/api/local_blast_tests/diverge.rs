@@ -691,14 +691,16 @@ fn pst_argv(query: &str) -> [String; 8] {
     .map(str::to_owned)
 }
 
-/// NCBI's post 803.7 of the 0xE9 of `tc_pst_n`'s second definition line of OID 0, which every
-/// format's run alone that reads the titles makes.
+/// NCBI's post 803.7 of the 0xE9 of `tc_pst_n`'s second definition line of OID 0, which NCBI's
+/// read of that definition line makes: where a batch's Seq-aligns name OID 0, and at each later
+/// read (a load of the batch's prefetch, a row that reads the title).
 const PST_POSTS: &[u8] = b"Error: (803.7) [tblastn] Blast-def-line-set.E.title\n\
     Bad char [0xE9] in string at byte 55\nfam\xe9one\n";
 
 /// The checks of the TTW calls of `tc_pst_n` on `query` (`pst_argv`): each call of `lists` through
 /// the owner is each format's command line alone ([`formats_unlike_alone`]), its archive (outfmt
-/// 11, at its place in the list) NCBI's `archive`, and its posts NCBI's post 803.7, where its other
+/// 11, at its place in the list) NCBI's `archive`, and its posts its first format's alone posts
+/// (the call's diagnostics are its first format's, `ReportOutputs::call_posts`), where its other
 /// formats fail alone and where every format fails alone.
 fn assert_pst_calls(query: &str, lists: &[&[(&str, bool)]], archive: &[u8]) -> Vec<String> {
     let argv = pst_argv(query);
@@ -719,10 +721,11 @@ fn assert_pst_calls(query: &str, lists: &[&[(&str, bool)]], archive: &[u8]) -> V
             if called.sinks[at] != archive {
                 unlike.push(format!("{label}: outfmt 11 is not NCBI's"));
             }
-            if called.posts != PST_POSTS {
+            if called.posts != each[0].1 {
                 unlike.push(format!(
-                    "{label}: the call's posts {:?}",
-                    String::from_utf8_lossy(&called.posts)
+                    "{label}: the call's posts {:?} where its first format alone posts {:?}",
+                    String::from_utf8_lossy(&called.posts),
+                    String::from_utf8_lossy(&each[0].1)
                 ));
             }
         }
@@ -739,8 +742,13 @@ fn assert_pst_calls(query: &str, lists: &[&[(&str, bool)]], archive: &[u8]) -> V
 // outfmt 0, 6 and 7 (LOSAT's refusals), while outfmt 11 writes the archive (the frozen files) and
 // posts 803.7: each of the lists [6, 7, 11, 0], [11, 6, 7, 0] and [0, 6, 7, 11] (LOSAT Web's
 // formats, the archive the argv's own, which fails the call, the others failing alone; and every
-// format failing alone) writes, refuses and posts as each format's run alone. In a child with the
-// variables.
+// format failing alone) writes and refuses as each format's run alone and posts as its first format
+// alone. With `tc_qpstn.faa` the second batch ends where outfmt 0 reads taxid 9606 of the empty
+// `taxdb.btd` (LOSAT's refusal where NCBI crashes, after the report of the first batch): an error
+// of the call's shared search, so every format is its run alone, and the archive's first batch,
+// which the shared search wrote, is that of the archive alone (the post of the second batch's
+// Seq-aligns is the failed batch's, `tblastn::database::CallReads::take_title_posts`). In a child
+// with the variables.
 #[test]
 fn tblastn_formats_of_a_replaced_parsed_title_are_each_formats_alone_k1() {
     let test = "tblastn_formats_of_a_replaced_parsed_title_are_each_formats_alone_k1";
@@ -803,9 +811,11 @@ fn tblastn_formats_of_a_replaced_parsed_title_are_each_formats_alone_k1() {
 // `held_batch`): with `BATCH_SIZE=1` and a taxonomy database of a bad magic number, query 2 of
 // `tc_qpsth.faa` reports OID 1 (`lcl|Query_2`, which the formats that read its Bioseq refuse as the
 // generated id of an earlier batch's query) and OID 0 (`lcl|pst1`, its second definition line's
-// title holding 0xE9). Outfmt 8 and 11 write NCBI BLAST+ 2.17.0's bytes and post 803.7, outfmt 6
-// refuses `lcl|Query_2`; [8, 6], [6, 8] and LOSAT Web's lists write, refuse and post as each
-// format's run alone. In a child with the variables.
+// title holding 0xE9). Outfmt 8 and 11 write NCBI BLAST+ 2.17.0's bytes and post 803.7 once (the
+// batch's Seq-aligns), outfmt 6 refuses `lcl|Query_2` after NCBI's post at the Seq-aligns and at its
+// prefetch's load of OID 0 (both before the batch's report, whose first row is `lcl|Query_2`'s);
+// [8, 6], [6, 8] and LOSAT Web's lists write and refuse as each format's run alone and post as their
+// first format alone. In a child with the variables.
 #[test]
 fn tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1() {
     let test = "tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1";
@@ -833,11 +843,20 @@ fn tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1() {
         "outfmt 6 alone refuses lcl|Query_2: {:?}",
         each[2].0
     );
-    for (outfmt, (_, posts)) in ["8", "11", "6"].iter().zip(&each) {
-        assert_eq!(posts, PST_POSTS, "outfmt {outfmt} alone posts");
+    let twice = [PST_POSTS, PST_POSTS].concat();
+    for (outfmt, (_, posts), expected) in [
+        ("8", &each[0], PST_POSTS),
+        ("11", &each[1], PST_POSTS),
+        ("6", &each[2], twice.as_slice()),
+    ] {
+        assert_eq!(
+            String::from_utf8_lossy(posts),
+            String::from_utf8_lossy(expected),
+            "outfmt {outfmt} alone posts"
+        );
     }
     let mut unlike = Vec::new();
-    for outfmts in [["8", "6"], ["6", "8"]] {
+    for (outfmts, first) in [(["8", "6"], PST_POSTS), (["6", "8"], twice.as_slice())] {
         unlike.extend(owned_unlike_alone(&argv, &outfmts, &[true, false]));
         for web in [true, false] {
             let formats: Vec<(&str, bool)> = outfmts
@@ -846,10 +865,11 @@ fn tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1() {
                 .map(|(at, &outfmt)| (outfmt, web && at > 0))
                 .collect();
             let called = search_owned(&argv, &formats, false, None, None);
-            if called.posts != PST_POSTS {
+            if called.posts != first {
                 unlike.push(format!(
-                    "{formats:?}: the call's posts {:?}",
-                    String::from_utf8_lossy(&called.posts)
+                    "{formats:?}: the call's posts {:?} where its first format alone posts {:?}",
+                    String::from_utf8_lossy(&called.posts),
+                    String::from_utf8_lossy(first)
                 ));
             }
         }

@@ -250,14 +250,16 @@ struct Scripted {
 
 /// How the shared search of `scripted` meets each format: by place, `Diverge` (an error of the
 /// call's model at its check), `Own` (an error of its own writer, `AloneExact`), `Drop` (its bytes
-/// held and dropped, its events given: BLASTX's held formats), or `Run` (the run's own error before
-/// any format, given to no check).
+/// held and dropped, its events given: BLASTX's held formats), `Run` (the run's own error before
+/// any format, given to no check), or `Late` (the run's own error after every format and its last
+/// post: a later batch's crash after the reports of the batches before).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Meets {
     Diverge,
     Own,
     Drop,
     Run,
+    Late,
 }
 
 /// The events of a scripted call: each HSP's start and end with its format's place.
@@ -380,6 +382,9 @@ fn scripted(
                 None => outputs.diagnostics.write_all(b"Warning: last\n")?,
                 Some(place) => writeln!(outputs.diagnostics, "Warning: alone {place}")?,
             }
+            if place.is_none() && meets.contains(&(0, Meets::Late)) {
+                anyhow::bail!("the run's own error at its end");
+            }
             Ok(())
         });
         let refused: Vec<Option<String>> = outputs
@@ -413,8 +418,9 @@ fn a_call_served_whole_is_its_shared_search() {
 // A format whose check meets an error of the call's model diverges: it writes no more in the shared
 // search, which goes on for the others, and its run alone writes the rest of its bytes after those
 // the shared search wrote, as its command line alone writes them (LOSAT Web's FailsAlone format and
-// the library's FailsCall format alike). The call's first format's run alone gives the call's
-// diagnostics after what the shared search wrote through, with the held posts it does not make.
+// the library's FailsCall format alike). The call's diagnostics are its first format's posts: the
+// shared search's where that format did not diverge, else its run alone's, without the shared
+// search's posts that its run alone does not make (`Warning: last`).
 #[test]
 fn a_diverged_format_is_written_by_its_run_alone() {
     for fails_alone in [true, false] {
@@ -448,10 +454,7 @@ fn a_diverged_format_is_written_by_its_run_alone() {
     assert_eq!(first.result, Ok(()));
     assert_eq!(first.runs, [None, Some(0)]);
     assert_eq!(first.sinks, [alone_bytes(b"6"), alone_bytes(b"7")]);
-    assert_eq!(
-        first.posts,
-        b"Warning: first\nWarning: alone 0\nWarning: last\n"
-    );
+    assert_eq!(first.posts, b"Warning: first\nWarning: alone 0\n");
 }
 
 // A diverged format whose run alone fails: under FailsAlone it holds that run's error and the call
@@ -512,6 +515,49 @@ fn an_error_of_the_run_diverges_every_format() {
     );
     assert_eq!(fails.result, Err("format 0 alone".to_owned()));
     assert_eq!(fails.runs, [None, Some(0)]);
+}
+
+// The call's diagnostics are its first format's posts whatever the call's end (PLAN_X72H U7b: the
+// first format's diagnostics are its run alone's standard error): where a later format that fails
+// the call fails it after the first format's run alone, the call fails with the later format's error
+// and posts the first format's run alone's posts; where the run's own error comes after the shared
+// search posted (`Late`: a later batch's crash after the reports of the batches before, TBLASTN's
+// `tc_pst_n` of `diverge.rs`), the posts that the first format's run alone, stopped earlier, does not
+// make are not the call's (until unit U1b's ws run 6 they were written through and stayed).
+#[test]
+fn the_calls_diagnostics_are_its_first_formats_posts_at_any_end() {
+    let later = scripted(
+        &[("6", false), ("7", false)],
+        &[(0, Meets::Run)],
+        &[1],
+        false,
+    );
+    assert_eq!(later.result, Err("format 1 alone".to_owned()));
+    assert_eq!(later.runs, [None, Some(0), Some(1)]);
+    assert_eq!(later.sinks[0], alone_bytes(b"6"));
+    assert_eq!(later.posts, b"Warning: first\nWarning: alone 0\n");
+    let late = scripted(
+        &[("6", true), ("7", false)],
+        &[(0, Meets::Late)],
+        &[0],
+        false,
+    );
+    assert_eq!(late.result, Ok(()));
+    assert_eq!(late.runs, [None, Some(1), Some(0)]);
+    assert_eq!(late.sinks[1], alone_bytes(b"7"));
+    assert_eq!(late.refused, [Some("format 0 alone".to_owned()), None]);
+    assert_eq!(late.posts, b"Warning: first\n");
+    // A first format that the late error did not reach alone (it writes alone) posts its run
+    // alone's posts, not the shared search's last.
+    let whole = scripted(
+        &[("6", true), ("7", false)],
+        &[(0, Meets::Late)],
+        &[],
+        false,
+    );
+    assert_eq!(whole.result, Ok(()));
+    assert_eq!(whole.sinks, [alone_bytes(b"6"), alone_bytes(b"7")]);
+    assert_eq!(whole.posts, b"Warning: first\nWarning: alone 0\n");
 }
 
 // An error of a format's own writer, with which its run alone ends alike (`AloneExact`: R0's XML

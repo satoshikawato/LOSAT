@@ -3422,8 +3422,10 @@ impl BatchPrefetch {
     /// `first` (the call's first query; ranges before it are the batches written before), or the
     /// whole call as one batch where `batches` is empty; `seq_aligns` counts the Seq-aligns of the
     /// hit lists of a range of the call ([`subject_seq_aligns`]), and `fails` tells whether the
-    /// prefetch of a range would fail at one of its reported subjects whose lookup throws on the
-    /// id ([`BatchPrefetch::prefetch_fails_among`]), asked of the ranges that prefetch. A query of no range is
+    /// prefetch of a range (numbered as the hit lists) would fail at one of its reported subjects
+    /// whose lookup throws on the id and that the range's scope does not find as a query
+    /// ([`BatchPrefetch::prefetch_fails_in`]; [`BatchPrefetch::prefetch_fails_among`] where the
+    /// program refuses such a find), asked of the ranges that prefetch. A query of no range is
     /// taken both as prefetched and as read one by one.
     pub(crate) fn of(
         format: PrefetchFormat,
@@ -3623,14 +3625,14 @@ impl BatchPrefetch {
     /// the finds of the call's queries, of the batch's queries `queries` in the call's numbering:
     /// `FoundFrom::in_batch`, as [`PrefetchQueries::finding`] asks them): NCBI's scope gives the
     /// query's Bioseq for such an id before its data loader is asked, so the lookup neither throws
-    /// nor fails the prefetch. The one answer of the batch's
-    /// failure for its loads (the `fails` of [`BatchPrefetch::of`] of BLASTP, PSIBLAST,
-    /// DELTABLAST, BLASTN and TBLASTX: [`BatchPrefetch::loads_one_by_one`],
-    /// `ReportRead::prefetch_fails`) and for its warning ([`BatchPrefetch::warns_among`], whose
-    /// selection leaves the same subjects out, `hidden_by_query` never holding for a lookup that
-    /// throws on the id): line DBID dlz-thr-f0, where the failure without the finds had made the
-    /// reports load one by one and throw where NCBI writes the query's record. The finds are asked
-    /// only of a subject whose lookup throws on the id: none on an ordinary run.
+    /// nor fails the prefetch. The one answer of the batch's failure for its loads (the `fails` of
+    /// [`BatchPrefetch::of`] of BLASTP, PSIBLAST, DELTABLAST, BLASTN and TBLASTX:
+    /// [`BatchPrefetch::loads_one_by_one`], `ReportRead::prefetch_fails`), which leaves out the
+    /// subjects that its warning's selection leaves out as found ([`BatchPrefetch::warns_among`],
+    /// `hidden_by_query` never holding for a lookup that throws on the id): line DBID
+    /// dlz-thr-f0, where the failure without the finds had made the reports load one by one and
+    /// throw where NCBI writes the query's record. The finds are asked only of a subject whose
+    /// lookup throws on the id: none on an ordinary run.
     pub(crate) fn prefetch_fails_in<'s>(
         subjects: impl IntoIterator<Item = (u32, Option<&'s crate::report::db_subject::ParsedSubject>)>,
         (seen, queries): (

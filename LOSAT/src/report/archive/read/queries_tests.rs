@@ -7,6 +7,7 @@
 use super::*;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_types::{read_document, table::named};
+use crate::report::serial::encoder::Encoder;
 
 const FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

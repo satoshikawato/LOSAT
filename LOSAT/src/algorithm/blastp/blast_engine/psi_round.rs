@@ -4039,7 +4039,7 @@ impl FoundBefore {
     /// has a set then (after an empty set only round 2 follows round 1,
     /// `IterationState::has_converged`).
     fn of(
-        subjects: impl Iterator<Item = (u32, SetKey)> + Clone,
+        subjects: impl Iterator<Item = (u32, SetKey)>,
         state: &IterationState,
         earlier: &HandleIndex<'_>,
     ) -> Option<Self> {
@@ -4047,17 +4047,16 @@ impl FoundBefore {
         if previous.is_empty() {
             return None;
         }
-        let count = subjects
-            .clone()
-            .map(|(s_idx, _)| s_idx as usize + 1)
-            .max()
-            .unwrap_or(0);
-        let mut found = vec![false; count];
-        let mut pssm_read = vec![false; count];
+        let (mut found, mut pssm_read) = (Vec::new(), Vec::new());
         let mut unsure = std::collections::BTreeMap::new();
         for (s_idx, subject) in subjects {
-            found[s_idx as usize] = previous.contains(&subject);
-            pssm_read[s_idx as usize] = state.ever_found().contains(&subject);
+            let at = s_idx as usize;
+            if found.len() <= at {
+                found.resize(at + 1, false);
+                pssm_read.resize(at + 1, false);
+            }
+            found[at] = previous.contains(&subject);
+            pssm_read[at] = state.ever_found().contains(&subject);
             if let Some(other) = earlier.unsure(&subject) {
                 unsure.insert(s_idx, (other.clone(), subject));
             }

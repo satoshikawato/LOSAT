@@ -61,8 +61,8 @@ use crate::report::tabular::{
 };
 use crate::report::tabular_seqalign::{
     caught_hsp, reads_letters, row_hsp, row_plan, row_reads, row_scores, subject_scores,
-    GeneticCodes, RowBuffers, RowCodes, RowContext, RowLetters, RowPlan, RowSequence, RowSource,
-    SubjectScores,
+    CountsRead, GeneticCodes, RowBuffers, RowCodes, RowContext, RowLetters, RowPlan, RowSequence,
+    RowSource, SubjectScores,
 };
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
@@ -5193,6 +5193,19 @@ impl<'p> PrePass<'p, '_, '_> {
                 other => other.into(),
             });
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-754
+        // A read of a row without letters (`RowPlan::gaps_only_read`) throws `CAlnMap`'s
+        // exception: the lengths' and row 0's letters' before any letter, row 1's letters' after
+        // row 0's letters and their translation, the rows' ends' after the letters.
+        let gaps_only = plan.gaps_only_read(&ctx);
+        let gaps_only_at = |at: CountsRead| {
+            gaps_only
+                .filter(|read| read.at == at)
+                .map(|read| at_row(crate::cli::NativeError::exception(&read.exception()).into()))
+        };
+        if let Some(end) = gaps_only_at(CountsRead::BeforeLetters) {
+            return Err(end);
+        }
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
         // `CAlnVec` reads the query row's letters first: a query that the scope does not give
         // throws there, unless the row has left at the query block's catch (`RowPlan::leaves`).
@@ -5225,6 +5238,11 @@ impl<'p> PrePass<'p, '_, '_> {
             // reading the sequence map's length where the map has been made.
             let translated_rows = if read.is_ok() { 2 } else { reached };
             for row in 0..translated_rows {
+                if row == 1 {
+                    if let Some(end) = gaps_only_at(CountsRead::SubjectLetters) {
+                        return Err(end);
+                    }
+                }
                 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
                 // The subject row of a subject that no Bioseq holds throws at its Bioseq handle
                 // (`CAlnVec::GetBioseqHandle`), after the query row's letters and translation,
@@ -5260,6 +5278,9 @@ impl<'p> PrePass<'p, '_, '_> {
                 Err(LetterError::Stop(stop)) => return Err(end_of(stop).into()),
                 Err(LetterError::Read(error, key)) => return Err(length_end(error, key, s_idx)),
             }
+        }
+        if let Some(end) = gaps_only_at(CountsRead::Ends) {
+            return Err(end);
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1071-1085
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245

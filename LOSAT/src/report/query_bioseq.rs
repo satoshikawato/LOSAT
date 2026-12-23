@@ -3392,10 +3392,12 @@ pub(crate) fn span_skipped<'r, R>(
 ///   several queries by the Seq-align id, whose batches the scope does not tell, gets its text of
 ///   both outcomes of such a report ([`EarlierFind::Several`]).
 /// - A walk that notes each scope apart (`FoundWriters::split`): each scope's formats as above,
-///   then [`AfterRoundReport`] where the round makes psiblast's or deltablast's next or saved PSSM
-///   and the two scopes take other letters for the sequence
-///   ([`FoundShown::scopes_take_other_letters`], [`scopes_pssm_refusal`]): NCBI makes each
-///   format's PSSM of its own scope's find, LOSAT one for the call.
+///   then [`scopes_pssm_refusal`] where the round makes psiblast's or deltablast's next or saved
+///   PSSM and the two scopes take other letters for the sequence
+///   ([`FoundShown::scopes_take_other_letters`]): NCBI makes each format's PSSM of its own
+///   scope's find, LOSAT one for the call. That error ends the call before the round's reports
+///   (`ListedTitles::refuse_ids_of_queries` returns it to `resolve_seen_queries`, which
+///   `prefetch_call` runs before the reports), as both parents of the merge refused such a call.
 ///
 /// A `-subject` record (`Named::Record`, line RG-XT item X7-6, asked for the records of
 /// `query_batch::SubjectFinds::finds` alone) is checked as a database sequence, and every refusal
@@ -3442,17 +3444,14 @@ pub(crate) fn check(
             // outfmt 5's the run's, every other format's its batch's; LOSAT makes one PSSM per
             // round of the call, of the letters that the batch's notes hold
             // (`blastp::blast_engine::database::ListedTitles::pssm_held`). Where the two scopes
-            // take other letters for the sequence, that PSSM is not outfmt 5's: refused after the
-            // round's report ([`AfterRoundReport`]), where the round makes one.
+            // take other letters for the sequence, that PSSM is not outfmt 5's: refused where the
+            // round makes one. The error ends the call before the round's reports
+            // (`ListedTitles::refuse_ids_of_queries` -> `resolve_seen_queries` -> `prefetch_call`,
+            // before `report_call`); it is no [`AfterRoundReport`], which a caller holds until
+            // after the reports.
             if let Some(effect) = writers.search_reads.effect() {
                 if seen.scopes_take_other_letters(query, ordinal) {
-                    return Err(AfterRoundReport(scopes_pssm_refusal(
-                        subject,
-                        oid(),
-                        program,
-                        effect,
-                    ))
-                    .into());
+                    return Err(scopes_pssm_refusal(subject, oid(), program, effect));
                 }
             }
             return Ok(());
@@ -3723,8 +3722,9 @@ pub(crate) fn untitled_effect(reason: &str) -> String {
     format!("writes that query in its place with its title, a PSSM query {reason}")
 }
 
-/// `check`'s refusal, after the round's report ([`AfterRoundReport`]), of a database sequence
-/// `subject` (`oid`) that a call of outfmt 5 and formats of one batch's scope notes apart
+/// `check`'s refusal, before the round's reports (the error ends the call in `prefetch_call`; no
+/// [`AfterRoundReport`]), of a database sequence `subject` (`oid`) that a call of outfmt 5 and
+/// formats of one batch's scope notes apart
 /// (`FoundWriters::split`) where the two scopes take other letters for it
 /// ([`FoundShown::scopes_take_other_letters`]) and the round makes psiblast's or deltablast's next
 /// or saved PSSM (`effect`, `SearchReads::effect`): NCBI makes each format's PSSM of its own

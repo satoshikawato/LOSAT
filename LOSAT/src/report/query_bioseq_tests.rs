@@ -4159,9 +4159,11 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
 // scope of each format's command line alone, outfmt 5's the run's and every other format's its
 // batch's (NCBI 2.17.0 psiblast_app.cpp:283-310 and 513, blast_format.cpp:2295-2314), and LOSAT
 // one PSSM per round of a call, of the batch's notes. A walk that notes each scope apart
-// (`FoundWriters::split`) refuses after the round's report (`AfterRoundReport`) a sequence whose
-// letters the two scopes take apart (`FoundShown::scopes_take_other_letters`) where the round
-// makes a PSSM, and passes it where it makes none; the same letters, of other queries too, pass.
+// (`FoundWriters::split`) refuses a sequence whose letters the two scopes take apart
+// (`FoundShown::scopes_take_other_letters`) where the round makes a PSSM, with a plain refusal
+// (no `AfterRoundReport`: the error ends the call before the round's reports, as both parents of
+// the merge refused such a call), and passes it where it makes none; the same letters, of other
+// queries too, pass.
 #[test]
 fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -4230,7 +4232,7 @@ fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
     // queries (item b5-2 of line RG-KB), the table's scope of the batch none.
     let (refused, seen) = checked(3, SearchReads::Psiblast);
     let refused = refused.unwrap_err();
-    assert!(refused.is::<AfterRoundReport>(), "{refused}");
+    assert!(!refused.is::<AfterRoundReport>(), "{refused}");
     assert!(
         refused.to_string().contains(&format!(
             "has the Seq-align id gb|AAQ00002|, which the run's scope (outfmt 5) and the scope of \

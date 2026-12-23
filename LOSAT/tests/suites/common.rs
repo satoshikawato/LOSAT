@@ -35,6 +35,8 @@ mod blastdbcmd_metadata_failures;
 mod blastdbcmd_retrieve;
 #[path = "../blastdbcmd_several_names.rs"]
 mod blastdbcmd_several_names;
+#[path = "../blastdbcmd_taxonomy_damaged.rs"]
+mod blastdbcmd_taxonomy_damaged;
 #[path = "../blastn_mb_index_fixtures.rs"]
 mod blastn_mb_index_fixtures;
 #[path = "../blastx_library_db_hold.rs"]
@@ -117,6 +119,8 @@ mod makeblastdb_output_streams;
 mod makeblastdb_past_32_bits;
 #[path = "../makeblastdb_rename_lock.rs"]
 mod makeblastdb_rename_lock;
+#[path = "../makeblastdb_replaced_database.rs"]
+mod makeblastdb_replaced_database;
 #[path = "../makembindex_closed_pipe.rs"]
 mod makembindex_closed_pipe;
 #[path = "../makembindex_fixtures.rs"]

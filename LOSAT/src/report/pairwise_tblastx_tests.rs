@@ -1604,6 +1604,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        strandless_query_rows: Vec::new(),
         seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };

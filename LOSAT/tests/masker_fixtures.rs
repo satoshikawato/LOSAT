@@ -1,13 +1,15 @@
 //! `losat dustmasker`, `losat segmasker`, `losat windowmasker`, `losat convert2blastmask` and
 //! `losat blast_formatter` against NCBI BLAST+ 2.17.0 dustmasker 1.0.0, segmasker 1.0.0,
-//! windowmasker 1.0.0, convert2blastmask and blast_formatter: each row of
-//! `tests/<program>/cases.tsv` (its arguments as shell words, run in `tests/<program>`; `< file` is
-//! the standard input) gives NCBI's standard output, standard error and exit status, frozen in
+//! windowmasker 1.0.0, convert2blastmask and blast_formatter: each row of the table
+//! `tests/<program>/cases.tsv` and of the files `tests/<program>/cases.d/*.tsv` after it (in the
+//! byte order of their names, `case_table_support`: a pull request adds its rows in a file of its
+//! own there) gives, its arguments as shell words run in `tests/<program>` (`< file` is the
+//! standard input), NCBI's standard output, standard error and exit status, frozen in
 //! `tests/<program>/ncbi/<name>.{out,err,rc}` (probes of line RG, items K1, K2 and K3, 2026-11-12
 //! and 11-13, on ws and the local official release; windowmasker's of line NP item M5a, 2026-11-20
 //! on ws, `tests/windowmasker/make_fixtures.py`; blast_formatter's of line RG item F3, 2026-11-20
-//! on ws and 2026-11-23 on the local official release). A name the table repeats is compared on its
-//! last row, whose output the probe kept. NCBI is not run here. Every row runs through the library
+//! on ws and 2026-11-23 on the local official release). Each row has a name of its own; a name
+//! given again fails the test (`case_table_support`). NCBI is not run here. Every row runs through the library
 //! API too (`losat::api::run_dustmasker`, `run_segmasker`, `run_windowmasker`,
 //! `run_convert2blastmask`, `run_blast_formatter`, by `examples/library_command_line`), with the
 //! same bytes.
@@ -21,6 +23,7 @@ use crate::ncbi_windows_paths::{
     alias_list_path_on_windows, canonical, ncbi_paths_on_windows, search_path_on_platform,
 };
 
+mod case_table_support;
 mod windows_text_mode_support;
 use windows_text_mode_support::{
     refused_on_this_platform, windows_text_mode_refuses, NCBI_INVALID_ARCHIVE_STATUS,
@@ -103,26 +106,27 @@ pub(crate) fn shell_words(line: &str) -> (Vec<String>, Option<String>) {
     (words, stdin)
 }
 
-/// The rows of `program`'s table, the last of each name.
+/// The rows of `program`'s table (`cases_in`).
 fn cases(program: &str) -> Vec<Case> {
-    let table = fs::read_to_string(fixtures(program).join("cases.tsv")).unwrap();
-    let mut cases: Vec<Case> = Vec::new();
-    for line in table.lines() {
-        if line.starts_with('#') || line.is_empty() {
-            continue;
-        }
-        let (name, arguments) = line.split_once('\t').unwrap();
-        let (mut words, stdin) = shell_words(arguments);
-        let variables = take_variables(&mut words);
-        cases.retain(|case| case.name != name);
-        cases.push(Case {
-            name: name.to_string(),
-            words,
-            stdin,
-            variables,
-        });
-    }
-    cases
+    cases_in(&fixtures(program))
+}
+
+/// The rows of the table in `dir`: those of `cases.tsv`, then those of each `cases.d/*.tsv` in the
+/// byte order of the file names, each with a name of its own (`case_table_support::rows`).
+fn cases_in(dir: &Path) -> Vec<Case> {
+    case_table_support::rows(dir)
+        .into_iter()
+        .map(|(name, arguments)| {
+            let (mut words, stdin) = shell_words(&arguments);
+            let variables = take_variables(&mut words);
+            Case {
+                name,
+                words,
+                stdin,
+                variables,
+            }
+        })
+        .collect()
 }
 
 /// Stdout, stderr and exit status of a run.
@@ -3936,4 +3940,119 @@ fn the_shell_words_of_the_table_are_read_as_the_shell_reads_them() {
             Some("in/basic.fa".into())
         )
     );
+}
+
+/// A new directory for the table of the test `test`, with an empty `cases.d/`.
+fn table_directory(test: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("case-table-{test}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("cases.d")).unwrap();
+    dir
+}
+
+/// The rows of a table are those of `cases.tsv`, then those of each `cases.d/*.tsv` in the byte
+/// order of the file names (`10.tsv` before `9.tsv`), of one form; a file of `cases.d/` that is not
+/// `<name>.tsv` fails the test (its rows would be left out).
+#[test]
+fn the_rows_of_cases_d_follow_cases_tsv_in_the_byte_order_of_the_file_names() {
+    let dir = table_directory("order");
+    let write = |file: &str, text: &str| fs::write(dir.join(file), text).unwrap();
+    write(
+        "cases.tsv",
+        "# rows\nkept\t-in in/basic.fa\nsecond\t-in in/basic.fa\n",
+    );
+    write("cases.d/9.tsv", "from_9\t-in - < in/basic.fa\n");
+    write(
+        "cases.d/10.tsv",
+        "# rows of item 10\nfrom_10\t-in in/basic.fa\n",
+    );
+    // The last line without a line feed.
+    write(
+        "cases.d/a.tsv",
+        "from_a\t-in in/gaps.fa\nwarned\tDIAG_POST_LEVEL=Warning -in in/basic.fa",
+    );
+    let rows = cases_in(&dir);
+    let names: Vec<&str> = rows.iter().map(|case| case.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["kept", "second", "from_10", "from_9", "from_a", "warned"]
+    );
+    let row = |name: &str| rows.iter().find(|case| case.name == name).unwrap();
+    assert_eq!(row("from_a").words, ["-in", "in/gaps.fa"]);
+    assert_eq!(row("from_9").words, ["-in", "-"]);
+    assert_eq!(row("from_9").stdin.as_deref(), Some("in/basic.fa"));
+    assert_eq!(
+        row("warned").variables,
+        [("DIAG_POST_LEVEL".to_string(), "Warning".to_string())]
+    );
+    write("cases.d/b.tvs", "lost\t-in in/basic.fa\n");
+    let refused = std::panic::catch_unwind(|| cases_in(&dir));
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(refused.is_err(), "cases.d/b.tvs was read or left out");
+}
+
+/// A name that an earlier row has, in `cases.tsv` or in a file of `cases.d/`, fails the test and
+/// names both rows: a row whose name another row has would run never, its NCBI output
+/// `ncbi/<name>.*` being the other row's (dustmasker's `-window " 5"` until 2026-12-23).
+#[test]
+fn a_name_given_again_fails_the_test_and_names_both_rows() {
+    let dir = table_directory("again");
+    fs::write(
+        dir.join("cases.tsv"),
+        "# rows\none\t-in in/basic.fa\ntwice\t-in in/basic.fa -window \" 5\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("cases.d/a.tsv"),
+        "twice\t-in in/basic.fa -window \"5 \"\n",
+    )
+    .unwrap();
+    let refused = std::panic::catch_unwind(|| cases_in(&dir));
+    let places = [
+        format!("{}:3", dir.join("cases.tsv").display()),
+        format!("{}:1", dir.join("cases.d").join("a.tsv").display()),
+    ];
+    fs::remove_dir_all(&dir).unwrap();
+    let Err(payload) = refused else {
+        panic!("a name given again was run");
+    };
+    let message = *payload.downcast::<String>().unwrap();
+    for place in places {
+        assert!(
+            message.contains(&place),
+            "{message:?} does not name {place}"
+        );
+    }
+    assert!(message.contains("twice"), "{message:?}");
+}
+
+/// A row in a file of `cases.d/` runs as a row of `cases.tsv` does: two rows of dustmasker's
+/// table, written into a table of their own whose `cases.tsv` holds none, give NCBI's bytes.
+#[test]
+fn a_row_of_cases_d_runs_as_a_row_of_cases_tsv() {
+    let table = case_table_support::rows(&fixtures("dustmasker"));
+    let rows: String = ["basic_int", "basic_fasta"]
+        .iter()
+        .map(|name| {
+            let (_, rest) = table.iter().find(|(row, _)| row == name).unwrap();
+            format!("{name}\t{rest}\n")
+        })
+        .collect();
+    let dir = table_directory("runs");
+    fs::write(dir.join("cases.tsv"), "# no rows\n").unwrap();
+    fs::write(dir.join("cases.d/rows.tsv"), rows).unwrap();
+    let cases = cases_in(&dir);
+    fs::remove_dir_all(&dir).unwrap();
+    let names: Vec<&str> = cases.iter().map(|case| case.name.as_str()).collect();
+    assert_eq!(names, ["basic_int", "basic_fasta"]);
+    let differ: Vec<(String, Streams, Streams)> = cases
+        .iter()
+        .map(|case| {
+            let (got, want) = (run("dustmasker", case), expected("dustmasker", case));
+            (case.name.clone(), got, want)
+        })
+        .filter(|(_, got, want)| got != want)
+        .collect();
+    assert!(differ.is_empty(), "{}", describe(&differ));
 }

@@ -11890,12 +11890,15 @@ fn a_record_set_takes_back_what_the_set_before_put() {
 // and is refused where that is longer than 65 bytes (`RankRead::Fails`), also where its own start
 // is not; a line that no failing read takes is measured by its own start alone
 // (`RankRead::Settled`, blast_formatter's walk of the report's reads, `LineReads`); a line that
-// LOSAT cannot place before the report both ways (`RankRead::Either`).
+// LOSAT cannot place before the report both ways (`RankRead::Either`), as is each line whose
+// making ranks a `gi` in a search's report, which LOSAT does not walk, while a read of the run's
+// rank can still fail (`LineReads::unwalked`, the E5d rule of the `-subject` records).
 #[test]
 fn a_description_line_that_catches_a_failed_rank_read_measures_the_catchs_start() {
     use crate::algorithm::common::database::{
         description_line_refusal, refuse_described_lines, LineReads, RankRead,
     };
+    use crate::seqid::rank::{enter, may_fail, read, GiRank, RunRank};
     let long = ParsedSeqId::Local(ObjectId::Str(vec![b'x'; 70]));
     let gb = ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
         accession: Some(b"A00001".to_vec()),
@@ -11961,6 +11964,38 @@ fn a_description_line_that_catches_a_failed_rank_read_measures_the_catchs_start(
     assert!(!refuse(&reads));
     reads.mark(0, 0, RankRead::Fails);
     assert!(refuse(&reads));
+    // A search's report (`LineReads::unwalked`, made where the report is asked): while the run's
+    // first read of an unreadable rank is still to come, the line whose making ranks a `gi` is
+    // measured both ways (refused: the Seq-align id is long) and a line that ranks none by its
+    // own start; once that read has failed, each line by its own start.
+    let _run = enter(RunRank::new(GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err(),
+        GiRank::Default,
+    )));
+    let no_gi = subject(vec![gb.clone(), long.clone()]);
+    let no_gi = vec![Some(std::sync::Arc::new(no_gi))];
+    let unwalked = |parsed: &[Option<std::sync::Arc<ParsedSubject>>]| {
+        refuse_described_lines(
+            1,
+            |_| vec![0],
+            |_| Ok(vec![0]),
+            parsed,
+            |_| HitLoad::Loaded,
+            crate::seqdb::Oid::of_unrestricted,
+            (true, &LineReads::unwalked()),
+            "BLASTP",
+        )
+        .is_err()
+    };
+    assert!(may_fail());
+    assert!(unwalked(&parsed));
+    assert!(!unwalked(&no_gi));
+    assert!(read().is_err());
+    assert!(!may_fail());
+    assert!(!unwalked(&parsed));
+    assert!(!unwalked(&no_gi));
 }
 
 // Line DBID item s7sort (probes `blastdb-ids-20261021/R/ad73/s7sort/p/`, blastp, blastn, blastx,

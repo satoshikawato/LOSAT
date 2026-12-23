@@ -48,6 +48,7 @@ import { vScrollFocus } from './scroll-focus';
 import SubjectTable from './SubjectTable.vue';
 import TabList from './TabList.vue';
 import ToolRunView from './ToolRunView.vue';
+import { holdFocus } from './useKeepFocus';
 import VerificationBadge from './VerificationBadge.vue';
 
 export type ResultsView = 'hits' | 'outputs' | 'details';
@@ -258,7 +259,11 @@ onUnmounted(stopDotPlotTriggers);
  */
 function showHeading(): void {
   heading.value?.scrollIntoView({ block: 'start' });
-  heading.value?.focus({ preventScroll: true });
+  holdHeading();
+}
+/** Moves the focus to the panel's heading, which takes it only while it holds it (holdFocus): a click on it focuses nothing. */
+function holdHeading(): void {
+  if (heading.value !== undefined) holdFocus(heading.value);
 }
 defineExpose({ showHeading });
 
@@ -365,7 +370,7 @@ function clearFilters(): void {
 
 <template>
   <section class="results" data-testid="results-panel">
-    <h2 ref="heading" tabindex="-1" data-testid="results-heading">Results</h2>
+    <h2 ref="heading" data-testid="results-heading">Results</h2>
     <p v-if="runs.length === 0" data-testid="results-empty">
       <button type="button" class="primary-action" data-testid="results-run-a-search" @click="emit('search')">Run a search</button>
     </p>
@@ -530,7 +535,7 @@ function clearFilters(): void {
         :coordinator="coordinator"
         :run="selected"
         :runs="runs"
-        @focus-lost="heading?.focus({ preventScroll: true })"
+        @focus-lost="holdHeading"
       />
       <p
         v-else-if="state.phase === 'unavailable' || state.phase === 'failed'"

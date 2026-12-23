@@ -45,7 +45,6 @@ impl RequestRecord for crate::blastinput::fasta_reader::FastaRecord {
             title: &self.title,
             letters: self.archive_letters(),
             protein,
-            ranged: self.believed().is_some_and(|ids| ids.ranged),
         }
     }
 

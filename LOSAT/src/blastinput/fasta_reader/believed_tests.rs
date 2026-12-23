@@ -100,13 +100,17 @@ fn a_range_gives_a_generated_id_and_keeps_the_title() {
     let records = read(b">rq:10-40 t\nACGT\n", false).unwrap();
     assert_eq!(&*records[0].query_line(), b"Query_1 t");
     assert_eq!(records[0].title, b"t");
-    // The record keeps that its first word had a range, whose Seq-hist alignment the archive's
-    // Bioseq holds (`BelievedIds::ranged`, `range_hist`).
-    assert!(records[0]
-        .believed()
-        .is_some_and(|believed| believed.ranged));
+    // The Bioseq of the archive and the strategy holds the Seq-hist alignment of such a record,
+    // which its defline and title show (`range_hist`): the title the reader took after the first
+    // word, not the one a reader without `-parse_deflines` takes from the word on.
+    assert!(range_hist(b">rq:10-40 t", &records[0].title, false).is_some());
     let plain = read(b">rq t\nACGT\n", false).unwrap();
-    assert!(plain[0].believed().is_some_and(|believed| !believed.ranged));
+    assert_eq!(range_hist(b">rq t", &plain[0].title, false), None);
+    let config = ReaderConfig::query("BLASTN", false, false);
+    let mut source = FastaInputSource::from_bytes(&b">rq:10-40 t\nACGT\n"[..], config);
+    let unparsed = read_all(&mut source, &mut |_| Ok(())).unwrap();
+    assert_eq!(unparsed[0].title, b"rq:10-40 t");
+    assert_eq!(range_hist(b">rq:10-40 t", &unparsed[0].title, false), None);
 }
 
 // NCBI BLAST+ 2.17.0 (`blastn -parse_deflines -outfmt 11`, line RG-XT unit U11, probe
@@ -117,7 +121,14 @@ fn a_range_gives_a_generated_id_and_keeps_the_title() {
 fn the_range_hist_is_the_best_defline_id_and_the_parsed_range() {
     use crate::seqid::model::{ObjectId, TextseqId};
     let local = |name: &[u8]| ParsedSeqId::Local(ObjectId::Str(name.to_vec()));
-    let hist = |defline: &[u8]| range_hist(defline, false);
+    // The title that `-parse_deflines` reads after the first word.
+    let hist = |defline: &[u8]| {
+        let title = match defline.iter().position(|&byte| byte == b' ') {
+            Some(at) => &defline[at + 1..],
+            None => &[][..],
+        };
+        range_hist(defline, title, false)
+    };
     assert_eq!(
         hist(b">rq:10-40 t"),
         Some(RangeHist {
@@ -158,6 +169,13 @@ fn the_range_hist_is_the_best_defline_id_and_the_parsed_range() {
     assert_eq!(hist(b">rq t"), None);
     assert_eq!(hist(b">rq:40-10 t"), None);
     assert_eq!(hist(b">"), None);
+    // Without a title, and the title of a reader without `-parse_deflines`, which read no ids.
+    assert_eq!(hist(b">rq:10-40").map(|range| range.start), Some(9));
+    assert_eq!(range_hist(b">rq:10-40 t", b"rq:10-40 t", false), None);
+    assert_eq!(
+        range_hist(b">rq:10-40  t u ", b"t u", false).map(|range| range.end),
+        Some(39)
+    );
 }
 
 // Line RG-XT unit U11: the reader of a run that writes the archive (or a search strategy) reads a
@@ -177,10 +195,8 @@ fn the_archive_s_reader_reads_a_record_with_a_range() {
             let mut source = FastaInputSource::from_bytes(&b">rq:10-40 t\nACGT\n"[..], config);
             let records = read_all(&mut source, &mut |_| Ok(()))
                 .unwrap_or_else(|error| panic!("{role} {files:?}: {error:#}"));
-            assert!(records[0]
-                .believed()
-                .is_some_and(|believed| believed.ranged));
             assert_eq!(records[0].archive_defline(), Some(&b">rq:10-40 t"[..]));
+            assert!(range_hist(b">rq:10-40 t", &records[0].title, false).is_some());
         }
     }
 }

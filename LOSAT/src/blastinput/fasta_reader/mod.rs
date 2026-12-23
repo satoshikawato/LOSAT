@@ -947,8 +947,9 @@ impl<R: Read> FastaInputSource<R> {
     // (`report::archive::read::queries::render_subjects`), whose deflines are not all the lines
     // the Bioseqs hold.
     /// The lines that the records keep in place of their deflines as read (`FastaRecord::source`,
-    /// the BLAST archive's `DefLine` and the mark of their ids), the first for the next record
-    /// read; a record past the last line keeps its own.
+    /// the BLAST archive's `DefLine`, from which with the record's title its Bioseq's Seq-hist is
+    /// read, `believed::range_hist`), the first for the next record read; a record past the last
+    /// line keeps its own. A record's ids, title and the mark of its ids come from the line read.
     pub(crate) fn keep_lines(&mut self, lines: Option<KeptLines>) {
         self.reader.keep_lines(lines);
     }

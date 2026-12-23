@@ -150,12 +150,16 @@ const WIDTH: u32 = 70;
 /// own id and title, and the archive's request holds it as it is, `x_Process_Subject`) as the
 /// FASTA text from which the program's `-subject` reader makes the same records: the Bioseq `i`
 /// (from 0) must have the one local id `Subject_N`, N one more than `i`, that NCBI's reader gives
-/// a subject without `-parse_deflines` (NCBI's own exports). Its definition line is the line that
-/// NCBI's reader made the Bioseq from (`own_line`), else `>` and its title as `CFastaOstream`
-/// writes it; with `parse_deflines`, `lcl|Subject_<i + 1>` and the text after that line's `>` (the
-/// reader parses the id), and the records keep the Bioseqs' own lines in place of those (the
-/// [`KeptLines`] returned; the line read where a Bioseq has none). Other ids are not modelled. The
-/// text goes into `text`.
+/// a subject in place of the defline's ids (NCBI's own exports: without `-parse_deflines`, and with
+/// it for a first word with a range). Its definition line is `>` and the text of the line that
+/// NCBI's reader made the Bioseq from (`own_line`) whose title is the Bioseq's (from the `>`, or
+/// from after the first word where that reader read it as ids), else `>` and its title as
+/// `CFastaOstream` writes it; with `parse_deflines`, `lcl|Subject_<i + 1>` before that text (the
+/// reader parses the id). The records keep the Bioseqs' own lines where they read others (the
+/// [`KeptLines`] returned, `None` where every record reads its own; the line read where a Bioseq
+/// has none), as the archive's `DefLine`, from which with the title the Bioseq writer reads the
+/// Seq-hist alignment of a Bioseq that NCBI's reader made from a first word with a range
+/// (`believed::range_hist`). Other ids are not modelled. The text goes into `text`.
 pub fn render_subjects(
     bioseqs: &[V<'_>],
     parse_deflines: bool,
@@ -179,12 +183,15 @@ pub fn render_subjects(
             let own = own_line(bioseq);
             line.clear();
             match (&own, parse_deflines) {
-                (Some(own), false) => line.extend_from_slice(own),
+                (Some(own), false) => {
+                    line.push(b'>');
+                    line.extend_from_slice(&own.line[own.title_at..]);
+                }
                 (Some(own), true) => {
                     line.extend_from_slice(id.as_bytes());
-                    if own.len() > 1 {
+                    if own.line.len() > own.title_at {
                         line.push(b' ');
-                        line.extend_from_slice(&own[1..]);
+                        line.extend_from_slice(&own.line[own.title_at..]);
                     }
                 }
                 (None, false) => {
@@ -197,10 +204,9 @@ pub fn render_subjects(
                     line.pop();
                 }
             }
-            if parse_deflines {
-                differs |= own.is_some();
-                kept.push(own.unwrap_or_else(|| line.clone()).into_boxed_slice());
-            }
+            let own = own.map(|own| own.line);
+            differs |= own.as_ref().is_some_and(|own| *own != line);
+            kept.push(own.unwrap_or_else(|| line.clone()).into_boxed_slice());
             text.extend(&line)?;
             text.extend(b"\n")?;
         }
@@ -217,25 +223,45 @@ pub fn render_subjects(
     Ok((text.finish()?, kept))
 }
 
+/// The line that NCBI's FASTA reader made a Bioseq from (`own_line`), and where in it the text
+/// whose title is the Bioseq's starts: after the `>` (a reader without the ids, `fNoParseID`), or
+/// after the first word (a reader of the ids, `-parse_deflines`).
+struct OwnLine {
+    line: Vec<u8>,
+    title_at: usize,
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:597-603
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:175-216
 /// The definition line that NCBI's FASTA reader made `bioseq` from: its `DefLine`, which the reader
 /// keeps as `NStr::PrintableString` writes it (`Bioseq::fasta_defline`), read back with
 /// `NStr::ParseEscapes`, where that gives the stored text again and the line's title is the
-/// Bioseq's (`reader::plain_title`, trimmed as the record's title is). `None` for a Bioseq without
+/// Bioseq's, as a reader reads it without the ids (`reader::plain_title`) or with them, after the
+/// first word (`reader::title_from`), trimmed as the record's title is. `None` for a Bioseq without
 /// one, and for a line that LOSAT's reader would not read as one definition line (not `>` first,
 /// `>?` first, or a line end or NUL in it).
-fn own_line(bioseq: Bioseq<'_>) -> Option<Vec<u8>> {
+fn own_line(bioseq: Bioseq<'_>) -> Option<OwnLine> {
+    use crate::blastinput::fasta_reader::{believed::first_word, reader};
     let stored = bioseq.fasta_defline()?;
     let line = crate::ncbi_str::parse_escapes(stored).ok()?;
-    let title = crate::blastinput::fasta_reader::reader::plain_title(&line)
-        .map(crate::ncbi_str::truncate_spaces)
-        .unwrap_or_default();
-    (line.first() == Some(&b'>')
-        && !line.starts_with(b">?")
-        && !line.iter().any(|&byte| matches!(byte, b'\n' | b'\r' | 0))
-        && *crate::ncbi_str::printable_string(&line) == *stored
-        && title == bioseq.title().unwrap_or_default())
-    .then_some(line)
+    if line.first() != Some(&b'>')
+        || line.starts_with(b">?")
+        || line.iter().any(|&byte| matches!(byte, b'\n' | b'\r' | 0))
+        || *crate::ncbi_str::printable_string(&line) != *stored
+    {
+        return None;
+    }
+    fn trimmed(text: Option<&[u8]>) -> &[u8] {
+        text.map_or(&[][..], crate::ncbi_str::truncate_spaces)
+    }
+    let title = bioseq.title().unwrap_or_default();
+    let title_at = if trimmed(reader::plain_title(&line)) == title {
+        1
+    } else {
+        let (_, end) = first_word(&line)?;
+        (trimmed(reader::title_from(&line, end)) == title).then_some(end)?
+    };
+    Some(OwnLine { line, title_at })
 }
 
 /// `CFastaOstream` with the constructor's flags: the definition line being written, and

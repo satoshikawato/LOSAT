@@ -559,3 +559,77 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         );
     }
 }
+
+/// The subject Bioseqs of a strategy that NCBI's reader read with `-parse_deflines` from first
+/// words with a range (NCBI BLAST+ 2.17.0's export of `blastn -subject <file> -parse_deflines`,
+/// probe U11E of line RG-XT, 2026-12-24): each has the generated id `Subject_N`, the title after
+/// the first word, its line as `DefLine`, and the Seq-hist alignment to the line's id, which NCBI's
+/// archive of the import holds as the strategy does. The import reads each from the text whose
+/// title is the Bioseq's, with and without `-parse_deflines`, and its record keeps the Bioseq's
+/// line, from which and the title the archive's Bioseq writer gives NCBI's alignment again (review
+/// RVU11 F1: the line was not taken as the Bioseq's, so the record read `CFastaOstream`'s title,
+/// kept another line and wrote no alignment).
+#[test]
+fn a_ranged_subject_of_a_parse_deflines_export_keeps_its_line_and_alignment() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    use crate::report::archive::requests::RequestRecord;
+    let seq = |n: usize, line: &str, title: &str| {
+        format!(
+            "seq {{ id {{ local str \"Subject_{n}\" }}, descr {{ user {{ type str \"CFastaReader\", data {{ {{ label str \"DefLine\", data str \"{line}\" }} }} }}{title} }}, inst {{ repr raw, mol na, length 4, seq-data iupacna \"ACGT\" }} }}"
+        )
+    };
+    let text = format!(
+        "Bioseq-set ::= {{ seq-set {{ {}, {} }} }}",
+        seq(1, ">sn1:20-50 a->b x", ", title \"a->b x\""),
+        seq(2, ">sn2:c60-30", ""),
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap_or_else(|error| panic!("{error:?}"));
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let bioseqs: Vec<V<'_>> = set
+        .field(member::bioseq_set::SEQ_SET)
+        .items()
+        .map(|entry| entry.choice().1)
+        .collect();
+    let own = [&b">sn1:20-50 a->b x"[..], b">sn2:c60-30"];
+    let alignments = [
+        r#"hist{assembly{{typepartial,dim2,segsdenseg{dim2,numseg1,ids{localstr"Subject_1",localstr"sn1"},starts{0,19},lens{31}}}}}"#,
+        r#"hist{assembly{{typepartial,dim2,segsdenseg{dim2,numseg1,ids{localstr"Subject_2",localstr"sn2"},starts{0,59},lens{31},strands{plus,minus}}}}}"#,
+    ];
+    for (parse_deflines, read_text) in [
+        (false, "> a->b x\nACGT\n>\nACGT\n"),
+        (true, ">lcl|Subject_1  a->b x\nACGT\n>lcl|Subject_2\nACGT\n"),
+    ] {
+        let (rendered, kept) =
+            render_subjects(&bioseqs, parse_deflines, Text::held()).expect("the subjects");
+        let rendered = bytes(rendered);
+        assert_eq!(String::from_utf8_lossy(&rendered), read_text);
+        let kept = kept.expect("the lines the records keep");
+        assert_eq!(kept.iter().map(|line| &line[..]).collect::<Vec<_>>(), own);
+        let mut source = FastaInputSource::from_bytes(
+            &rendered,
+            ReaderConfig::subject("BLASTN", false, false)
+                .with_defline(true)
+                .with_parse_deflines(parse_deflines),
+        );
+        source.keep_lines(Some(kept));
+        let records = read_all(&mut source, &mut |_| Ok(())).expect("the records");
+        assert_eq!(records.len(), 2);
+        for (at, record) in records.iter().enumerate() {
+            assert_eq!(record.local_id, format!("Subject_{}", at + 1));
+            assert_eq!(record.archive_defline(), Some(own[at]));
+            let mut buf = Vec::new();
+            let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut buf);
+            crate::report::archive::bioseq::write_bioseq(&mut enc, &record.bioseq(false));
+            assert_eq!(enc.error(), None);
+            let written: String = String::from_utf8(buf).unwrap().split_whitespace().collect();
+            assert!(
+                written.contains(alignments[at]),
+                "{parse_deflines} {at}: {written}"
+            );
+        }
+        assert_eq!(records[0].title, b"a->b x");
+        assert_eq!(records[1].title, b"");
+    }
+}

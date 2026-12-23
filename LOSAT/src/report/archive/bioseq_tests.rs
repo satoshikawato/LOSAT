@@ -15,7 +15,6 @@ fn the_defline_field_quotes_a_line_feed() {
         title: b"a",
         letters: b"MKV",
         protein: true,
-        ranged: false,
     };
     write_bioseq(&mut enc, &bioseq);
     assert_eq!(enc.error(), None);

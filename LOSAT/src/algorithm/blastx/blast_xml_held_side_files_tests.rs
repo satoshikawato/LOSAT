@@ -356,7 +356,6 @@ fn discard_emits_queued_strategy_posts_to_stderr() {
         title: b"q caf\xe9",
         letters: b"ACGTACGTACGT",
         protein: false,
-        ranged: false,
     }];
     let req = RequestInputs {
         queries: RequestQueries::Bioseqs(&bad),

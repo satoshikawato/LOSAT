@@ -274,10 +274,9 @@ pub fn read_inputs(
 /// read before the end; a search of [`InputRecords::inputs`] (or of [`Inputs::query_end`]) meets
 /// the end where the command line meets it. A subject's error fails here, as the command line
 /// reads every subject before the first query. A subject record whose refusal depends on the
-/// format (under `-parse_deflines`, an id with a range for the archive, outfmt 11, and two records
-/// of one weak id family for the other formats) is read here and refused by the search
-/// (`Error::Search`), which knows the formats; a reader error of a later record is returned here
-/// first.
+/// format (under `-parse_deflines`, two records of one weak id family, for the formats other than
+/// the archive, outfmt 11) is read here and refused by the search (`Error::Search`), which knows
+/// the formats; a reader error of a later record is returned here first.
 pub fn read_input_records(
     search: &Search,
     query: &[u8],

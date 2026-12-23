@@ -65,12 +65,6 @@ pub struct BelievedIds {
     /// of the scope with these ids may repeat this record (`query_batch::QueryScope::add`). Fits
     /// in the existing trailing padding of `BelievedIds`.
     pub written_ids: bool,
-    /// Whether the defline's first word had a range (`x:10-40`), whose ids the reader replaced
-    /// with generated ones (`CFastaReader::PostProcessIDs`): the Bioseq of the BLAST archive and of
-    /// the search strategy then holds the Seq-hist alignment of the generated id to the defline's
-    /// (`range_hist` of the kept defline, `report::archive::bioseq::write_bioseq`). Fits in the
-    /// trailing padding, as `written_ids`.
-    pub ranged: bool,
 }
 
 impl BelievedIds {
@@ -126,7 +120,6 @@ impl BelievedIds {
             shown: true,
             named_molecule: None,
             written_ids: false,
-            ranged: false,
         }
     }
 
@@ -190,23 +183,14 @@ pub(crate) fn parse_believed_defline(
     line_number: u64,
     warn: &mut dyn FnMut(&[u8]),
 ) -> Result<BelievedDefline, String> {
-    use crate::ncbi_str::{is_blank, is_space};
-    let len = defline.len();
-    if len <= 1 || is_blank(&defline[1..]) {
+    use crate::ncbi_str::is_blank;
+    let Some((start, pos)) = first_word(defline) else {
         return Ok(BelievedDefline {
-            title_search: len,
+            title_search: defline.len(),
             ids: Vec::new(),
             range: None,
         });
-    }
-    let start = 1 + defline[1..]
-        .iter()
-        .position(|&byte| !is_space(byte))
-        .unwrap_or(len - 1);
-    let mut pos = start;
-    while pos < len && (defline[pos] as i8) > (b' ' as i8) {
-        pos += 1;
-    }
+    };
     let (range_len, range_start, range_end) = parse_range(&defline[start..pos]);
     let id_string = &defline[start..pos - range_len];
     if is_blank(id_string) {
@@ -226,6 +210,29 @@ pub(crate) fn parse_believed_defline(
         ids,
         range: (range_len > 0).then_some((range_start, range_end)),
     })
+}
+
+/// The first word of the defline line `defline` (with its `>`) as `ParseDefline` finds it with
+/// the ids parsed: its start (the first byte after the `>` that is not a space) and its end (the
+/// first byte from there that is not above `' '` as a signed `char`); `None` for a line without
+/// one (`>` alone or spaces after it).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:157-186
+pub(crate) fn first_word(defline: &[u8]) -> Option<(usize, usize)> {
+    use crate::ncbi_str::{is_blank, is_space};
+    let len = defline.len();
+    if len <= 1 || is_blank(&defline[1..]) {
+        return None;
+    }
+    let start = 1 + defline[1..]
+        .iter()
+        .position(|&byte| !is_space(byte))
+        .unwrap_or(len - 1);
+    let mut pos = start;
+    while pos < len && (defline[pos] as i8) > (b' ' as i8) {
+        pos += 1;
+    }
+    Some((start, pos))
 }
 
 /// LOSAT's refusal of an id of a record, or `None`: a `gnl|BL_ORD_ID|n` id and a Geninfo import id.
@@ -485,12 +492,28 @@ pub struct RangeHist {
     pub end: u32,
 }
 
-/// The Seq-hist alignment of the record whose defline line is `defline` (as read, with its `>`)
-/// under `-parse_deflines`, read as a reader of molecule `protein` read it
-/// (`parse_believed_defline`): `None` for a first word without a range. The reader keeps only
-/// that the word had one (`BelievedIds::ranged`; the defline it keeps for the archive and the
-/// strategy, `RecordSource::defline`, holds the rest), so that no record carries more for it.
-pub(crate) fn range_hist(defline: &[u8], protein: bool) -> Option<RangeHist> {
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:175-216
+/// The Seq-hist alignment of the Bioseq that NCBI's reader made from the defline line `defline`
+/// (as read, with its `>`) with the title `title` (trimmed, as the record's), read as a reader of
+/// molecule `protein` reads it (`parse_believed_defline`): `Some` where the reader read the line's
+/// first word as Seq-ids with a range, under `-parse_deflines`; `None` for every other Bioseq.
+/// The Bioseq shows which reading made it: a reader of the ids takes the title from after the
+/// first word, one without them (`fNoParseID`) from the word on, so with a first word the two
+/// titles differ (`reader::title_from`). Nothing is kept with a record for it: the Bioseq writer
+/// of the archive and the strategy reads it from the record's kept defline and its title
+/// (`report::archive::bioseq::write_bioseq`), also for an imported strategy's subject Bioseq,
+/// whose `DefLine` and title the import keeps (`report::archive::read::queries::render_subjects`).
+pub(crate) fn range_hist(defline: &[u8], title: &[u8], protein: bool) -> Option<RangeHist> {
+    let (start, pos) = first_word(defline)?;
+    if parse_range(&defline[start..pos]).0 == 0 {
+        return None;
+    }
+    let read = super::reader::title_from(defline, pos)
+        .map(crate::ncbi_str::truncate_spaces)
+        .unwrap_or_default();
+    if read != title {
+        return None;
+    }
     let parsed = parse_believed_defline(defline, protein, "", 0, &mut |_| {}).ok()?;
     let (start, end) = parsed.range?;
     let old_id = find_best(&parsed.ids, best_rank_score)?.clone();

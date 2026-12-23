@@ -5,9 +5,9 @@
 //! `CFastaReader` user object (the raw defline line) and the `title` (absent when it is
 //! empty), and `inst` (`repr raw`, `mol na|aa`, the length and the data: `ncbi2na` when every
 //! nucleotide is A, C, G or T, else `ncbi4na` for the whole sequence; protein `ncbieaa`; an
-//! empty record is `repr virtual` with no data). Under `-parse_deflines` a record whose first word
-//! had a range (`x:10-40`) has the generated id and the Seq-hist alignment to the defline's id
-//! (`CFastaReader::PostProcessIDs`).
+//! empty record is `repr virtual` with no data). A record that `-parse_deflines` read from a first
+//! word with a range (`x:10-40`) has the generated id and the Seq-hist alignment to the defline's
+//! id (`CFastaReader::PostProcessIDs`), which its defline and title show (`believed::range_hist`).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
 
@@ -35,10 +35,6 @@ pub struct BioseqInput<'a> {
     /// them; a nucleotide `U` is already `T`).
     pub letters: &'a [u8],
     pub protein: bool,
-    /// With `-parse_deflines`: whether the first word of `defline` had a range
-    /// (`BelievedIds::ranged`), whose Seq-hist alignment the Bioseq holds (`believed::range_hist`
-    /// reads it from `defline`).
-    pub ranged: bool,
 }
 
 /// The strand of a query's Seq-loc (`CBlastFastaInputSource::x_FastaToSeqLoc`).
@@ -291,16 +287,16 @@ pub fn write_bioseq<E: Encoder>(enc: &mut E, bioseq: &BioseqInput<'_>) {
     };
     // The record's first id is the one the reader generated for the range (the alignment's first
     // row, fasta.cpp:639-640).
-    let range = bioseq
-        .ranged
-        .then(|| range_hist(&bioseq.defline, bioseq.protein))
-        .flatten();
-    let hist = range.as_ref().map(|range| SeqHistAlignment {
-        new_id: ids[0],
-        old_id: SeqId::Db(&range.old_id),
-        start: range.start,
-        end: range.end,
-    });
+    let range = range_hist(&bioseq.defline, bioseq.title, bioseq.protein);
+    let hist = range
+        .as_ref()
+        .zip(ids.first())
+        .map(|(range, &new_id)| SeqHistAlignment {
+            new_id,
+            old_id: SeqId::Db(&range.old_id),
+            start: range.start,
+            end: range.end,
+        });
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:601
     // The default mode `fNewLine_Quote` of `NStr::PrintableString` writes a line feed as `\n`
     // (ncbistr.hpp:2730).

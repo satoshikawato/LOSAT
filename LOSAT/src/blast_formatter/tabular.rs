@@ -1398,19 +1398,6 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.handles.is_some()
     }
 
-    /// Whether the request Bioseq of `source` (a query's or a `-subject` Bioseq) holds binary
-    /// definition lines (`DeflinesHeld::includes`), the scope's Bioseqs that hold them found at the
-    /// first ask (`deflines_held`). Not inlined, so that `SubjectSource::builds_deflines`, which a
-    /// table asks at each row, decides a read that loads the subject alone or reads a database
-    /// sequence in line (out of line, that call cost a table of 500 rows that reads no definition
-    /// line 9,000 instructions).
-    #[inline(never)]
-    fn holds_deflines(&self, source: &SubjectSource) -> bool {
-        self.deflines_held
-            .get_or_init(|| DeflinesHeld::of(self.queries, self.subjects))
-            .includes(source)
-    }
-
     /// What the lookups know now of the handles' unpacked accessions (`handles`).
     fn with_blockers<T>(&self, f: impl FnOnce(NameBlockers<'_>) -> T) -> T {
         self.with_blockers_at(None, f)
@@ -2633,7 +2620,7 @@ impl SubjectSource {
     /// lines the database's loader builds; a read that extracts the binary definition lines
     /// ([`SubjectRead::Extracts`]) of a query Bioseq or a `-subject` Bioseq that holds them
     /// (`Bioseq::binary_deflines`, which `CSeqDB::ExtractBlastDefline` deserializes for any
-    /// handle; the scope's Bioseqs that hold them are found once, `ScopeBioseqs::holds_deflines`).
+    /// handle; the scope's Bioseqs that hold them are found once, `ScopeBioseqs::deflines_held`).
     /// The loader finds no OID for an id that no Bioseq holds and loads nothing for it, and the
     /// scope gives a query Bioseq or a `-subject` Bioseq without the loader.
     #[inline]
@@ -2641,11 +2628,24 @@ impl SubjectSource {
         match (self, read) {
             (SubjectSource::Database { .. }, _) => true,
             (SubjectSource::Bioseq(_) | SubjectSource::Query(_), SubjectRead::Extracts(scope)) => {
-                scope.holds_deflines(self)
+                self.held_in(scope)
             }
             (SubjectSource::Bioseq(_) | SubjectSource::Query(_), SubjectRead::Loads)
             | (SubjectSource::NoBioseq(_), _) => false,
         }
+    }
+
+    /// Whether the query Bioseq or `-subject` Bioseq of this source is one of the scope's that hold
+    /// binary definition lines (`ScopeBioseqs::deflines_held`, found at the first ask). Not
+    /// inlined, so that [`Self::builds_deflines`], which a table asks at each row, decides a read
+    /// that loads the subject alone or reads a database sequence in line (out of line, that call
+    /// cost a table of 500 rows that reads no definition line 9,000 instructions).
+    #[inline(never)]
+    fn held_in(&self, scope: &ScopeBioseqs<'_, '_>) -> bool {
+        scope
+            .deflines_held
+            .get_or_init(|| DeflinesHeld::of(scope.queries, scope.subjects))
+            .includes(self)
     }
 
     /// The subject of the Seq-align id `id` that no Bioseq of the request and no database

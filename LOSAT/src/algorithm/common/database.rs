@@ -451,19 +451,14 @@ impl RpsBatchPosts {
 /// batch with hits. `scope` is taken (later calls give none); a call with neither
 /// (`false, false`) takes nothing, for `start` alone.
 pub(crate) fn rps_batch_posts(db: &SeqDb, hits: bool, scope_reads: bool) -> RpsBatchPosts {
-    let reopen = db.reopen_cerr();
-    let read = if reopen.at_open {
-        Vec::new()
-    } else {
-        reopen.lines_if(hits)
-    };
+    let (start, read) = db.reopen_cerr().at_open_and_first_use(hits);
     let scope = if hits && scope_reads {
         db.take_search_cerr()
     } else {
         Vec::new()
     };
     RpsBatchPosts {
-        start: crate::report::diag_log::Posts::cerr(reopen.lines_if(false)),
+        start: crate::report::diag_log::Posts::cerr(start),
         read: crate::report::diag_log::Posts::cerr(read),
         scope: crate::report::diag_log::Posts::cerr(scope),
     }

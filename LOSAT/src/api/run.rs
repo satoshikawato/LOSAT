@@ -1181,7 +1181,8 @@ fn subject_find<'a>(program: Program, inputs: Inputs<'a>) -> Option<&'a crate::s
                 .as_deref()
                 .map_or(&[][..], |source| &source.defline);
             // The reading's mark: the record's whole letters (`archive_letters`, also of a cut
-            // record), which the mark takes in upper case.
+            // record), which the mark takes in upper case; its gaps are runs among them, as the
+            // reader's mark takes them (`RecordMark::new`).
             let mark = (believed.written_ids && !defline.is_empty()).then(|| {
                 RecordMark::new(
                     defline,

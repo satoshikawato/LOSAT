@@ -1311,14 +1311,15 @@ const PROPERTIES = String.raw`(?:(?:&[^\s,[\]{}]+|![^\s,[\]{}<]*)[ \t]+)*`;
 /**
  * The places where a workflow's text has the key `key`, spelled out (plain, or quoted without an escape): in a block
  * mapping (`key: v`, `- key: v`) or in a flow one (`- { name: n, key: v }`, `[key: v]`), with or without an anchor or
- * a tag before it (`&a key: v`). `value` reads what follows the colon. A new pattern at each call: a `g` pattern keeps
+ * a shorthand tag before it (`&a key: v`, `!!str key: v`). `value` reads what follows the colon. A new pattern at each call: a `g` pattern keeps
  * its place between calls.
  */
 const keyAt = (key, value = '') => new RegExp(String.raw`${KEY_START}${PROPERTIES}(["']?)${key}\1[ \t]*:${value}`, 'gm');
 
 /**
  * A key that `keyAt` does not read, which could be any key: an explicit one (`? key`, its colon on the next line), an
- * alias (`*a : v`), one with a verbatim tag (`!<tag:yaml.org,2002:str> key: v`), or a double-quoted one with an escape
+ * alias (`*a : v`), one with a verbatim tag (`!<tag:yaml.org,2002:str> key: v`: any verbatim tag where a key can start
+ * is refused, as its end is not read), or a double-quoted one with an escape
  * (`"k\x65y": v`), with or without an anchor or a tag before it (`&a "k\x65y": v`). A double-quoted value with an
  * escape (`- "a\tb"`, a `run:` line that starts with one) is no key: the closed scalar must be followed by the key's
  * colon. Its first escape is the one the pattern requires, so a long quoted text with many escapes is read in linear

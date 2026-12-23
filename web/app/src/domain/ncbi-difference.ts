@@ -58,11 +58,14 @@ export function commandInputsNote(argv: readonly string[], inputs: CommandInputs
     const whose = file.commands.has('losat') ? 'the losat command' : "NCBI BLAST+'s command";
     if (file.role === 'subject' && twoFiles) {
       const [query, subject] = [argv[2]!, argv[4]!];
-      // Names that are one only where case is ignored (`X.fa`, `x.fa`; `ß.fa`, `ss.fa`: Unicode's caseless match), or where
-      // Windows drops the dots and spaces at their end (`x.fa`, `x.fa.`), are said, with what makes them one (REV-NCBICMD6 F1).
+      // Names that are one only where case is ignored (`X.fa`, `x.fa`; `ß.fa`, `ss.fa`: Unicode's caseless match), or once
+      // the dots and spaces at their end are dropped (`x.fa`, `x.fa.`), are said, with what makes them one (REV-NCBICMD6 F1).
+      // Windows is named for the dropping alone, never as taking the two for one name: NTFS maps case one character to one
+      // and keeps Unicode's two forms of a letter apart, so `ß.fa ` and `SS.fa`, `café.fa` and `cafe\u0301.fa.` are two
+      // files there (REV-NCBICMD7 N1).
       const { inCase, atEnd } = namesDiffer(query, subject);
-      const where = atEnd ? ` on Windows, which ${inCase ? 'ignores case and ' : ''}drops the dots and spaces at the end of a name` : ' where case is ignored';
-      const names = !inCase && !atEnd ? 'The query and the subject are two files of one name' : `The query ${query} and the subject ${subject} are two files of one name${where}`;
+      const where = [inCase ? 'case is ignored' : '', atEnd ? 'the dots and spaces at the end of a name are dropped, as Windows drops them' : ''].filter((part) => part !== '').join(' and ');
+      const names = where === '' ? 'The query and the subject are two files of one name' : `The query ${query} and the subject ${subject} are two files of one name where ${where}`;
       sentences.push(`${names}: copy the subject ${file.name} to ${file.to} ${inAll ? 'first' : `for ${whose}`}.`);
     } else {
       // "a file named results", "the query file results": not the results of a search (REV-NCBICMD3 N2).

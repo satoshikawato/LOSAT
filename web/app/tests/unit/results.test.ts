@@ -397,6 +397,9 @@ describe('commandInputsNote', () => {
     expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa.zst'), { query: { plainName: 'x.fa' }, subject: { plainName: 'x.fa' } })).toMatch(/: decompress x\.fa\.gz to x\.fa and x\.fa\.zst to x_1\.fa first\.$/);
   });
 
+  // The reasons said where two names are one only once the dots and spaces at their end are dropped (and case is ignored).
+  const atEnd = 'where the dots and spaces at the end of a name are dropped, as Windows drops them';
+  const inBoth = 'where case is ignored and the dots and spaces at the end of a name are dropped, as Windows drops them';
   it('says which file to copy to which name where the query and the subject are two files of one name', () => {
     const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
     expect(ncbiInputsNote(argv('x.fa', 'x.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.');
@@ -404,16 +407,12 @@ describe('commandInputsNote', () => {
     // REV-NCBICMD3 N4: names that are one where case is ignored (Unicode's caseless match: ß is ss) are said as they are.
     expect(ncbiInputsNote(argv('X.fa', 'x.fa'), two)).toBe('The query X.fa and the subject x.fa are two files of one name where case is ignored: copy the subject x.fa to x_1.fa first.');
     expect(ncbiInputsNote(argv('ß.fa', 'ss.fa'), two)).toBe('The query ß.fa and the subject ss.fa are two files of one name where case is ignored: copy the subject ss.fa to ss_1.fa first.');
-    // REV-NCBICMD6 F1: names that are one because Windows drops the dots and spaces at a name's end are said with that
-    // reason, and with both reasons where they also differ in case; not "where case is ignored", which is false for them.
-    const windows = 'on Windows, which drops the dots and spaces at the end of a name';
-    expect(ncbiInputsNote(argv('x.fa', 'x.fa.'), two)).toBe(`The query x.fa and the subject x.fa. are two files of one name ${windows}: copy the subject x.fa. to x.fa_1. first.`);
-    expect(ncbiInputsNote(argv('x.fa', 'x.fa '), two)).toBe(`The query x.fa and the subject x.fa  are two files of one name ${windows}: copy the subject x.fa  to x_1.fa  first.`);
-    expect(ncbiInputsNote(argv('x.fa. .', 'x.fa'), two)).toBe(`The query x.fa. . and the subject x.fa are two files of one name ${windows}: copy the subject x.fa to x_1.fa first.`);
-    expect(ncbiInputsNote(argv('X.fa', 'x.fa.'), two)).toBe(
-      'The query X.fa and the subject x.fa. are two files of one name on Windows, which ignores case and drops the dots and spaces at the end of a name: copy the subject x.fa. to x.fa_1. first.',
-    );
-    expect(ncbiInputsNote(argv('ß.fa ', 'SS.fa'), two)).toMatch(/^The query ß\.fa {2}and the subject SS\.fa are two files of one name on Windows, which ignores case and drops /);
+    // REV-NCBICMD6 F1: names that are one because the dots and spaces at a name's end are dropped are said with that reason,
+    // and with both reasons where they also differ in case; not "where case is ignored", which is false for them.
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa.'), two)).toBe(`The query x.fa and the subject x.fa. are two files of one name ${atEnd}: copy the subject x.fa. to x.fa_1. first.`);
+    expect(ncbiInputsNote(argv('x.fa', 'x.fa '), two)).toBe(`The query x.fa and the subject x.fa  are two files of one name ${atEnd}: copy the subject x.fa  to x_1.fa  first.`);
+    expect(ncbiInputsNote(argv('x.fa. .', 'x.fa'), two)).toBe(`The query x.fa. . and the subject x.fa are two files of one name ${atEnd}: copy the subject x.fa to x_1.fa first.`);
+    expect(ncbiInputsNote(argv('X.fa', 'x.fa.'), two)).toBe(`The query X.fa and the subject x.fa. are two files of one name ${inBoth}: copy the subject x.fa. to x.fa_1. first.`);
     // One name in two Unicode forms (é composed, and e with its accent) looks the same: the sentence of one name.
     expect(ncbiInputsNote(argv('caf\u00e9.fa', 'cafe\u0301.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject cafe\u0301.fa to cafe\u0301_1.fa first.');
     // Two compressed files of one name: the role says which goes to which name.
@@ -422,6 +421,17 @@ describe('commandInputsNote', () => {
       'NCBI BLAST+ does not read compressed files: decompress the query x.fa.gz to x.fa and the subject x.fa.gz to x_1.fa first. ' +
         'The query and the subject are two files of one name: copy the subject x.fa.gz to x.fa_1.gz for the losat command.',
     );
+  });
+
+  // REV-NCBICMD7 N1: Windows is named for what it does, the dropping, never as taking the two for one name. NTFS maps case
+  // one character to one (`ß` is not `SS` there) and keeps Unicode's two forms of a letter apart (`é`, and `e` with its
+  // accent U+0301): each pair below is two files on Windows, though the page copies them as one name.
+  it.each([
+    ['ß.fa ', 'SS.fa', `The query ß.fa  and the subject SS.fa are two files of one name ${inBoth}: copy the subject SS.fa to SS_1.fa first.`],
+    ['ß.fa', 'ss.fa.', `The query ß.fa and the subject ss.fa. are two files of one name ${inBoth}: copy the subject ss.fa. to ss.fa_1. first.`],
+    ['caf\u00e9.fa', 'cafe\u0301.fa.', `The query caf\u00e9.fa and the subject cafe\u0301.fa. are two files of one name ${atEnd}: copy the subject cafe\u0301.fa. to cafe\u0301.fa_1. first.`],
+  ])('does not say that Windows takes %j and %j for one name', (query, subject, said) => {
+    expect(ncbiInputsNote(argv(query, subject), { query: { sha256: 'a1' }, subject: { sha256: 'b2' } })).toBe(said);
   });
 
   // REV-NCBICMD2 O2 and S1 (a): BLAST+ and LOSAT open -out first, which empties a file of that name.
@@ -437,10 +447,10 @@ describe('commandInputsNote', () => {
       'NCBI BLAST+ does not read compressed files: decompress results.gz to results_1 first.',
     );
     expect(ncbiInputsNote(files('results', 's.fa'), {}, 6)).toBeUndefined();
-    // REV-NCBICMD6 F1: a subject results. of other bytes is a second file results where Windows drops the dot at its end.
+    // REV-NCBICMD6 F1: a subject results. of other bytes is a second file results where the dot at its end is dropped.
     expect(ncbiInputsNote(files('results', 'results.'), { query: { sha256: 'a1' }, subject: { sha256: 'b2' } }, CUSTOM_OUTPUT)).toBe(
-      'Both commands write a file named results: copy the query file results to results_1 first. The query results and the subject ' +
-        'results. are two files of one name on Windows, which drops the dots and spaces at the end of a name: copy the subject results. to results_2. first.',
+      'Both commands write a file named results: copy the query file results to results_1 first. ' +
+        `The query results and the subject results. are two files of one name ${atEnd}: copy the subject results. to results_2. first.`,
     );
     // Without BLAST+'s command (it refuses the search), and in the Outputs: LOSAT's command alone.
     const pssm = ['tblastn', '-in_pssm', 'results', '-subject', 's.fa', '-outfmt', '14'];

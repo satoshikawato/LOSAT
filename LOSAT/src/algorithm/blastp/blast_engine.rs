@@ -5422,7 +5422,6 @@ fn answers_at_open(
     };
     Some(report_prep::run_answers(
         resolved,
-        outputs.other_outfmts,
         &report_prep::read_outfmts_of(&outputs.formats, &plans),
         |format| by_other.get(format) == Some(&true),
     ))
@@ -10059,6 +10058,7 @@ fn write_reports_without_queries(
                     global: false,
                     table_values: Vec::new(),
                     seq_scores: Vec::new(),
+                    strandless_query_rows: Vec::new(),
                     seq_align_ids: Vec::new(),
                     rows_nucleotide: None,
                 };

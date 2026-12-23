@@ -723,7 +723,7 @@ pub(crate) fn pairwise_read_order<'h, 'p>(
     let parsed = |key: u32| parsed(key as usize);
     crate::report::x_pairwise_par::QueryGroup::read_order(
         ordered.into_iter().map(|hsp| (hsp.hit.s_idx, hsp)),
-        |hsp| crate::report::hit_sort::HspScores::of_hit(&hsp.hit, hsp.hit.num_ident as i64),
+        |hsp| pairwise_scores(hsp),
         |previous, ordinal| match (parsed(previous), parsed(ordinal)) {
             (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
             _ => false,
@@ -732,6 +732,12 @@ pub(crate) fn pairwise_read_order<'h, 'p>(
         true,
         None,
     )
+}
+
+/// The values of the row of the HSP `hsp` that a pairwise report sorts by (`pairwise_read_order`,
+/// the check of the sort's joins in `reported_subjects`).
+fn pairwise_scores(hsp: &TblastxHsp) -> crate::report::hit_sort::HspScores {
+    crate::report::hit_sort::HspScores::of_hit(&hsp.hit, hsp.hit.num_ident as i64)
 }
 
 /// The subjects of one query's report of the hits `hits` for `HitLoads::of_call` where the run's
@@ -1705,6 +1711,21 @@ pub(crate) fn reported_subjects(
                 database.db.oid_map(),
                 database.program,
             )?;
+            // The hits that the pairwise report's sort puts next to each other.
+            if let Some(reading) = pairwise.filter(|reading| reading.sort.sorts()) {
+                shared::refuse_sorted_joined_hits(
+                    q_idx as usize,
+                    ordered[start..end].iter().map(|hsp| (hsp.hit.s_idx, hsp)),
+                    |hsp| pairwise_scores(hsp),
+                    |rank| {
+                        let rank = rank as usize;
+                        Some((ordinals[rank], parsed[rank].as_deref()?))
+                    },
+                    (reading.sort, true),
+                    database.db.oid_map(),
+                    database.program,
+                )?;
+            }
             start = end;
         }
     }

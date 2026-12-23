@@ -5909,6 +5909,35 @@ impl ListedTitles<'_> {
         Ok(shown_records)
     }
 
+    /// `shared::refuse_sorted_joined_hits` of the HSPs `hsps` of query `query` (each with the
+    /// rank of its subject, in the order of the rows, with its values `scores`) that the pairwise
+    /// report sorts by `sort`: two subjects with parsed Seq-ids that the sort puts next to each
+    /// other with matching Seq-align ids are refused where they are not copies of one record.
+    pub(super) fn refuse_sorted_joined_hits<T>(
+        &self,
+        query: usize,
+        hsps: impl IntoIterator<Item = (u32, T)>,
+        scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
+        sort: crate::report::hit_sort::ReportSort,
+    ) -> Result<()> {
+        if self.parsed.is_empty() {
+            return Ok(());
+        }
+        shared::refuse_sorted_joined_hits(
+            query,
+            hsps,
+            scores,
+            |rank| {
+                let rank = rank as usize;
+                self.parsed_subject(rank)
+                    .map(|subject| (self.listed.ordinals[rank], subject))
+            },
+            (sort, false),
+            self.oids,
+            self.program,
+        )
+    }
+
     /// The record of the holder that the reports write for the subject of rank `rank` (with the
     /// record `subject`) where its loads give one (`shared::ShownHolders::shown`; `flags`: a
     /// table's light `slen`, the queries' scopes that find the subject): the holder's record of

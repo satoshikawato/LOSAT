@@ -137,7 +137,7 @@ NCBI の今の結果は、上から操作の行（Edit Search、Save Search、Se
 | 「Download」「Select columns」「Show」、「select all」と行の印、「GenBank」「Graphics」「MSA Viewer」 | なし | 採らない（Download は Outputs、行の選択は S14 で検討） | 抽出（S14）が行の選択を求めれば、その段階で足す |
 | 列 Description（リンク） | 「Description」：outfmt 0 の見出しの題（`results_columns.md`）。行を選ぶとその subject が選ばれ、Alignments・Graphic Summary・Dot Plot が従う | 寄せる | 行は 1 つのボタン（中にリンクを入れない）。選んだ subject の Alignments は同じページの下に出る |
 | 列 Scientific Name、Common Name、Taxid | なし | 採らない | ローカルの FASTA に無い |
-| 列 Max Score、Total Score、Query Cover、E value、Per. Ident | 同じ 5 列、同じ並び。値はエンジンが NCBI の説明表の関数で書いた文字（stream 15、`results_columns.md`）。各列は広い画面では前からの幅（ch）を保ち、その時に一覧に出ている値（選んだ query と round、フィルターの後）と見出しの語（並べ替えの印を付けた最後の語も）のうち最も広いものがそれより広ければ、そこまで広がり、値を切らない（「#」と Length の列も同じ） | 採る | 2026-12-22（保守者「4列を先に入れて」）。HSP の数の列「HSPs」はやめた（保守者 同日「これはいらない。」）。数は Alignments の「Number of Matches」、`-max_hsps` の数に達した印「max」もそこに |
+| 列 Max Score、Total Score、Query Cover、E value、Per. Ident | 同じ 5 列、同じ並び。値はエンジンが NCBI の説明表の関数で書いた文字（stream 15、`results_columns.md`）。各列は広い画面では前からの幅（ch）を保ち、その時に一覧に出ている値（選んだ query と round、フィルターの後。PHI-BLAST の round では表ごとに、その pattern occurrence の subject の値）と見出しの語（並べ替えの印を付けた最後の語も）のうち最も広いものがそれより広ければ、そこまで広がり、値を切らない（「#」と Length の列も同じ） | 採る | 2026-12-22（保守者「4列を先に入れて」）。HSP の数の列「HSPs」はやめた（保守者 同日「これはいらない。」）。数は Alignments の「Number of Matches」、`-max_hsps` の数に達した印「max」もそこに |
 | 列 Acc. Len | 「Length (nt / aa)」：Run のレコードの長さ | 寄せる | |
 | 列 Accession | 「Subject ID」：outfmt 6 の `sseqid`（最後の列）。列の幅は値に合わせ（10ch から 24ch、長い ID は「…」で切り title に全文）、Description に残りの幅 | 寄せる | データベースの accession ではないので「Subject ID」と呼ぶ。幅は W4b の画面レビュー L8 |
 | （無い） | 「#」：エンジンの順（最初の列、NCBI の印の位置） | LOSAT だけ | |

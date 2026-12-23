@@ -16,6 +16,8 @@ const PSIBLAST_SUBJ_IDS_FIXTURE = 'LOSAT/tests/fasta/psiblast/q1_subj_ids.faa';
 // PHI-BLAST: the P-loop pattern occurs twice in the query (positions 20 and 209), and each occurrence has its result.
 const PHI_QUERY_FIXTURE = 'LOSAT/tests/fasta/psiblast/tk.faa';
 const PHI_SUBJECT_FIXTURE = 'LOSAT/tests/fasta/psiblast/ps5_subj_two.faa';
+// BDT63550.1 alone: at -evalue 0.1 it has an alignment at occurrence 1 only, and occurrence 2's table is empty.
+const PHI_SUBJECT_ONE_FIXTURE = 'LOSAT/tests/fasta/psiblast/ps5_subj_one.faa';
 const PHI_PATTERN_FIXTURE = 'LOSAT/tests/fixtures/phi/ploop.pat';
 
 const PSIBLAST_SUBJECT_FASTA = [
@@ -33,6 +35,16 @@ async function attachQueryFile(page: import('@playwright/test').Page, name: stri
     buffer: readFileSync(join(REPOSITORY, fixturePath)),
   });
   await expect(page.getByTestId('query-file-name')).toContainText(name);
+}
+
+/** Gives the PHI pattern file beside Task Selection's box (checked). */
+async function choosePhiPattern(page: import('@playwright/test').Page): Promise<void> {
+  await page.getByTestId('param-phi_pattern-file').setInputFiles({
+    name: 'ploop.pat',
+    mimeType: 'text/plain',
+    buffer: readFileSync(join(REPOSITORY, PHI_PATTERN_FIXTURE)),
+  });
+  await expect(page.getByTestId('param-phi_pattern-name')).toContainText('PHI pattern file: ploop.pat');
 }
 
 async function setNumIterations(page: import('@playwright/test').Page, count: number): Promise<void> {
@@ -168,12 +180,7 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
     // Task Selection: the box asks for the file beside it, and the run waits for it.
     await page.getByTestId('param-phi_pattern').check();
     await expect(page.getByTestId('param-phi_pattern-missing')).toHaveText('Choose the PHI pattern file.');
-    await page.getByTestId('param-phi_pattern-file').setInputFiles({
-      name: 'ploop.pat',
-      mimeType: 'text/plain',
-      buffer: readFileSync(join(REPOSITORY, PHI_PATTERN_FIXTURE)),
-    });
-    await expect(page.getByTestId('param-phi_pattern-name')).toContainText('PHI pattern file: ploop.pat');
+    await choosePhiPattern(page);
 
     await submit(page);
     await waitStatus(page, 1, 'completed');
@@ -223,6 +230,81 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
         ['BDT63550.1', '3.9', '3.9', '5%', '0.40', '0.00%'],
       ]);
     }
+  });
+
+  test("measures each pattern occurrence's description table by its own rows: an empty one by its headers, and no number cut at 390 px", async ({
+    page,
+  }) => {
+    test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes no PHI-BLAST pattern occurrence');
+    await openSearch(page);
+    await program(page, 'psiblast');
+    await paste(page, 'query', readFileSync(join(REPOSITORY, PHI_QUERY_FIXTURE), 'utf8'));
+    await paste(page, 'subject', readFileSync(join(REPOSITORY, PHI_SUBJECT_ONE_FIXTURE), 'utf8'));
+    await page.getByTestId('param-phi_pattern').check();
+    await choosePhiPattern(page);
+    await openParameters(page);
+    await page.getByTestId('param-evalue').fill('0.1');
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await pickRun(page, 1);
+
+    // What NCBI BLAST+ 2.17.0's `psiblast -query tk.faa -subject ps5_subj_one.faa -phi_pattern ploop.pat -evalue 0.1
+    // -outfmt 0` writes: BDT63550.1 (116 bits, 2e-35) for occurrence 1 at 20, and an empty table for occurrence 2 at 209.
+    // The round's list holds BDT63550.1; each table measures the subjects of its own occurrence, as every other table
+    // measures its own rows (SubjectTable.vue), so the empty table's columns are as wide as their headers' words.
+    const table = (occurrence: number) => page.locator(`[data-testid="subject-table"][data-occurrence="${occurrence}"]`);
+    await expect(page.getByTestId('subject-table')).toHaveCount(2);
+    await expect(table(1).getByTestId('subject-occurrence')).toHaveText('for pattern occurrence 1 at position 20');
+    await expect(table(1).locator('[role="row"][data-order] [data-field="sseqid"]')).toHaveText(['BDT63550.1']);
+    await expect(table(2).getByTestId('subject-occurrence')).toHaveText('for pattern occurrence 2 at position 209');
+    await expect(table(2).getByTestId('subject-none')).toHaveText('No hits found for this pattern occurrence.');
+    await expect(table(2).locator('[role="row"][data-order]')).toHaveCount(0);
+
+    const MEASURED = ['order', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length', 'sseqid'];
+    // What says that a table is not measured by its own rows: a column without its width on the table's scroller
+    // (`--w-<column>`, useColumnWidths), a column of the empty table wider than occurrence 1's, or its Subject ID column
+    // as wide (it would then hold BDT63550.1, which only occurrence 1 lists), and a number that its column cuts, in the
+    // rows of either table.
+    const notOwnRows = async (): Promise<string[]> => {
+      const tables = await page.locator('[data-testid="subject-table"]').evaluateAll(
+        (elements, fields) =>
+          elements.map((element) => {
+            const scroller = element.querySelector<HTMLElement>('.table-scroll')!;
+            const rows = [...scroller.querySelectorAll<HTMLElement>('[role="row"][data-order]')];
+            return {
+              occurrence: element.getAttribute('data-occurrence'),
+              widths: Object.fromEntries(fields.map((field) => [field, parseFloat(scroller.style.getPropertyValue(`--w-${field}`))])),
+              rows: rows.length,
+              cut: rows.flatMap((row) =>
+                fields
+                  .filter((field) => field !== 'sseqid')
+                  .flatMap((field) => {
+                    const cell = row.querySelector<HTMLElement>(`[data-field="${field}"]`);
+                    if (cell === null) return [`${field}: no cell`];
+                    return cell.scrollWidth > cell.clientWidth ? [`${field}: "${cell.textContent}" is cut (${cell.scrollWidth} px in ${cell.clientWidth} px)`] : [];
+                  }),
+              ),
+            };
+          }),
+        MEASURED,
+      );
+      const one = tables.find((t) => t.occurrence === '1');
+      const two = tables.find((t) => t.occurrence === '2');
+      if (one === undefined || two === undefined) return [`the tables of occurrences ${tables.map((t) => t.occurrence).join(', ')}`];
+      const problems: string[] = one.rows === 0 ? ['occurrence 1: no rows drawn'] : [];
+      for (const field of MEASURED) {
+        for (const t of [one, two]) if (!(t.widths[field]! > 0)) problems.push(`occurrence ${t.occurrence}: no --w-${field}`);
+        if (two.widths[field]! > one.widths[field]!) problems.push(`--w-${field}: the empty occurrence 2's ${two.widths[field]} px, wider than occurrence 1's ${one.widths[field]} px`);
+      }
+      if (!(two.widths['sseqid']! < one.widths['sseqid']!))
+        problems.push(`--w-sseqid: the empty occurrence 2's ${two.widths['sseqid']} px, not narrower than occurrence 1's ${one.widths['sseqid']} px (BDT63550.1)`);
+      for (const t of [one, two]) problems.push(...t.cut.map((cut) => `occurrence ${t.occurrence}, ${cut}`));
+      return problems;
+    };
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(table(1).locator('[role="row"][data-order]')).toBeVisible();
+    await expect(table(2).getByRole('grid')).toBeVisible();
+    await expect.poll(notOwnRows, { message: 'each occurrence table measured by its own rows, at 390 px', timeout: 10_000 }).toEqual([]);
   });
 
   test('supports TBLASTN -in_pssm query upload, executes search, and keeps layout overflow-free from 320px to 1280px', async ({ page }) => {

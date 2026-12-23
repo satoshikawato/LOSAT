@@ -3147,15 +3147,21 @@ impl<'a> ListSet<'a, '_> {
             }
             ListIds::Si { ids, sorted } => {
                 for id in ids.iter_mut() {
+                    // A failed rank of a `gi` id is NCBI's post and exception report
+                    // (`SeqDbError::Rank`, `filter::restrict_seqids_v4`); another exception is
+                    // refused with its text.
                     id.si = super::isam::simplify_accession_for_isam(&id.si).map_err(|error| {
-                        OidListError::reader(SeqDbError::NcbiThrows {
-                            path: path_from_bytes(list.path),
-                            message: format!(
-                                "the id {} of the seqid list of an alias file's SEQIDLIST throws \
-                                 in NCBI's simplification of the id: {}",
-                                String::from_utf8_lossy(&id.si),
-                                error.to_string().trim_end()
-                            ),
+                        OidListError::reader(match error {
+                            super::isam::SimplifyError::Rank(error) => SeqDbError::Rank(error),
+                            error => SeqDbError::NcbiThrows {
+                                path: path_from_bytes(list.path),
+                                message: format!(
+                                    "the id {} of the seqid list of an alias file's SEQIDLIST \
+                                     throws in NCBI's simplification of the id: {}",
+                                    String::from_utf8_lossy(&id.si),
+                                    error.to_string().trim_end()
+                                ),
+                            },
                         })
                     })?;
                 }

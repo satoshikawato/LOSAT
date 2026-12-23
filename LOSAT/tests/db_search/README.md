@@ -3879,6 +3879,13 @@ The rows `db.sre.<bp|bx|bn|tn|tx|ps|dl>.db.*` (`<program>.sre.tsv`) search `sp_m
 (`emb|CAX00009.1| first title` then `gi|55|ref|NP_005555.1| second title`, ...), and `sp_mdl` is NCBI 2.17.0's
 `makeblastdb -parse_seqids -title sp_mdl` database of it; the rows `db.sre.bp.mdl.*` search it with `-db` and the query
 `qm.faa`: a true value names each entry by its accession's line, not its gi's (outfmt 6 `sseqid` and `sacc`, 0 and 11).
+`sp_mix4` (review 2 S3 of 2026-12-23) is NCBI 2.17.0's `makeblastdb -in sp_mix.fa -dbtype prot -parse_seqids
+-blastdb_version 4 -title sp_mix4 -out sp_mix4` database (version 4: string and numeric ISAM files), `gi111.txt` a text
+seqid list whose one id is `gi|111`, and `sp_mix4_gl.pal` an alias file (written by hand: `DBLIST sp_mix4`,
+`SEQIDLIST gi111.txt`, no counts). On a version 4 database NCBI simplifies each id of a text list for its string index,
+which ranks a `gi`: the rows `db.sre.bp.v4.*` (`../../db_search_manifest/blastp.sre.tsv`) search them with
+`SEQ_ID_PREFER_ACCESSION_OVER_GI=junk`, whose first read fails there, as the database opens (exit 255, the post and the
+exception report, no report written), for `-seqidlist gi111.txt` and for the alias file's `SEQIDLIST`.
 `msa_gi.aln` (line DBID item seqrank-junk, 2026-12-23) is a three-row `-in_msa` alignment whose second row's id is
 `gi|111` and whose first row has an unrecognized modifier (`[foo=1]`); the row `db.sre.ps.msa.aj.0`
 (`../../db_search_manifest/psiblast.sre.tsv`) reads it with `SEQ_ID_AVOID_GI=junk`, a value NCBI cannot read: the read

@@ -8005,7 +8005,8 @@ struct BlobName {
     /// call (a Textseq-id with neither accession nor name) or where no pure function knows it (a
     /// giim id).
     handle: Option<Vec<u8>>,
-    /// The id (`None`: a read by the OID, which no id names).
+    /// The Seq-align id of the read (`gnl|BL_ORD_ID|<OID>` for a sequence without parsed
+    /// Seq-ids); `None` only in `BlobName::default()`, the name of no read.
     id: Option<crate::seqid::ParsedSeqId>,
     /// The ids of the blob's Bioseq (the definition line that the load targets).
     holds: BioseqIds,

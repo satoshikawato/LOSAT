@@ -5741,11 +5741,12 @@ fn a_dropped_reports_hit_is_the_database_the_catch_or_the_domain_database() {
         }),
         ..DroppedReport::default()
     };
-    assert_eq!(with_domain.hit(&subject("lcl|Query_1")), DroppedHit::Domain);
-    // The domain loader gives no sequence for `lcl|QUERY_1` and `lcl|MyProf`: in a run of one
-    // batch, the sequences that hold an id of their handles (`lcl|Query_1`, `lcl|myprof`) wait
-    // for the end of the batch, with the report's ask (`DroppedQueries::refuse_batch_loads`); a
-    // run of several batches refuses them here.
+    // The domain loader serves its sequence for `lcl|Query_1`, and for `lcl|QUERY_1` and
+    // `lcl|MyProf` too: the lookup's string keys are in lower case (`lcl|QUERY_1` gives OID 0,
+    // `lcl|Query_1`, as NCBI BLAST+ 2.17.0's blastdbcmd `-entry lcl|QUERY_1` of `x7r/domqid`
+    // does; `lcl|MyProf` OID 1, `lcl|myprof`), and `x_GetOid` keeps it, as `CObject_id::Match`
+    // compares two strings in any letter case: refused before the end of the batch, in a run of
+    // one batch or several, with no ask.
     let several = DroppedReport {
         domain: Some(ReportDomain {
             database: &domain,
@@ -5753,22 +5754,31 @@ fn a_dropped_reports_hit_is_the_database_the_catch_or_the_domain_database() {
         }),
         ..DroppedReport::default()
     };
-    for text in ["lcl|QUERY_1", "lcl|MyProf"] {
-        let none = DomainAsk {
-            given: None,
-            loaded: None,
-        };
+    for text in ["lcl|Query_1", "lcl|QUERY_1", "lcl|MyProf"] {
         assert_eq!(
             with_domain.hit_asking(&subject(text)),
-            (DroppedHit::Database, Some((id(text), none))),
+            (DroppedHit::Domain, None),
             "{text}"
         );
         assert_eq!(several.hit(&subject(text)), DroppedHit::Domain, "{text}");
     }
+    // The domain loader gives no sequence for `lcl|Query_3`: in a run of one batch, the report's
+    // ask waits for the end of the batch (`DroppedQueries::refuse_batch_loads`), which the loads
+    // of the run decide; a run of several batches, where no sequence of the domain database
+    // holds an id of its handle, asks nothing.
+    let query_3 = subject("lcl|Query_3");
+    let none = DomainAsk {
+        given: None,
+        loaded: None,
+    };
     assert_eq!(
-        with_domain.hit(&subject("lcl|Query_3")),
-        DroppedHit::Database
+        with_domain.hit_asking(&query_3),
+        (
+            DroppedHit::Database,
+            Some((query_3.alignment_id().clone(), none))
+        )
     );
+    assert_eq!(several.hit_asking(&query_3), (DroppedHit::Database, None));
     let both = DroppedReport {
         domain: Some(ReportDomain {
             database: &domain,
@@ -6059,12 +6069,15 @@ fn a_dropped_reports_hit_whose_domain_load_throws_is_a_catch_where_its_own_load_
     assert_eq!(report.hit(&dual), DroppedHit::Caught);
     // The domain loader's answer, which the run checks at the end of the batch: it gives the dual
     // record, whose load throws before it registers its ids; none in a run of several batches.
+    // The ask is of the Seq-align id as the Seq-align holds it (1AB1 chain 321 without a
+    // chain-id, NCBI BLAST+ 2.17.0's outfmt 8 of `pdbdual`), not of the query's `pdb|1AB1|A`
+    // (chain 65 and chain-id `A`), whose handle is another.
     assert_eq!(
         report.hit_asking(&dual),
         (
             DroppedHit::Caught,
             Some((
-                id("pdb|1AB1|A"),
+                dual.alignment_id().clone(),
                 DomainAsk {
                     given: Some(1),
                     loaded: None
@@ -6165,7 +6178,9 @@ fn a_domain_database_sequence_that_the_run_does_not_load_leaves_a_dropped_query_
     let dual = pdbdual_dual(&dual_db);
     let (hit, hit_ask) = report.hit_asking(&dual);
     assert_eq!(hit, DroppedHit::Caught);
-    assert_eq!(hit_ask, Some((query.clone(), none)));
+    // The `Hit`'s ask is of its Seq-align id (1AB1 chain 321 without a chain-id), not of the
+    // query's Seq-id.
+    assert_eq!(hit_ask, Some((dual.alignment_id().clone(), none)));
     let ends_batch = |loads: Vec<u32>| {
         let dropped = DroppedQueries::default();
         dropped.set(
@@ -6175,7 +6190,7 @@ fn a_domain_database_sequence_that_the_run_does_not_load_leaves_a_dropped_query_
             )],
             true,
         );
-        dropped.note_hit_asks(vec![(query.clone(), none)]);
+        dropped.note_hit_asks(vec![(dual.alignment_id().clone(), none)]);
         dropped.note_domain_loads(loads);
         dropped.refuse_batch_loads(
             0..1,

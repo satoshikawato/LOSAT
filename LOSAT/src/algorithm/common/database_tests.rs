@@ -2472,7 +2472,8 @@ fn file_order_reads_take_each_listed_id_once_in_ascending_order() {
     sorted.dedup();
     assert!(sorted.len() * 6 < many.len());
     // The set grows with the distinct ids even from an iterator that reports every item as its
-    // length (room for all 200,004 would be 229,376 slots, over 7 per distinct id).
+    // length (room for all 200,004 would be a capacity of 229,376 ids, a 262,144-slot table: over
+    // 7 ids of room per distinct id).
     let distinct = super::distinct_ids(many.iter().copied());
     assert_eq!(distinct.len(), sorted.len());
     let room = distinct.capacity();

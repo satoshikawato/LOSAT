@@ -661,19 +661,24 @@ fn request_deflines_refuses_what_losat_does_not_read_as_ncbi() {
         other => panic!("{what}: {other:?}"),
     };
 
-    let mut with_null = request_bioseq(b"ASN1_BlastDefLine", Some(vec![encoded.clone()]));
-    let Value::Sequence(members) = &mut with_null else {
-        unreachable!("a Bioseq")
+    let with_null_at = |at_front: bool| {
+        let mut bioseq = request_bioseq(b"ASN1_BlastDefLine", Some(vec![encoded.clone()]));
+        let Value::Sequence(members) = &mut bioseq else {
+            unreachable!("a Bioseq")
+        };
+        let Value::List(descriptors) = &mut members[0].1 else {
+            unreachable!("its descriptors")
+        };
+        if at_front {
+            descriptors.insert(0, Value::Null);
+        } else {
+            descriptors.push(Value::Null);
+        }
+        bioseq
     };
-    let Value::List(descriptors) = &mut members[0].1 else {
-        unreachable!("its descriptors")
-    };
-    descriptors.insert(0, Value::Null);
-    refused(&with_null, "NULL");
+    refused(&with_null_at(true), "NULL");
     // A NULL descriptor after the object is not read.
-    descriptors.remove(0);
-    descriptors.push(Value::Null);
-    assert!(matches!(request_deflines(&with_null), Some(Ok(_))));
+    assert!(matches!(request_deflines(&with_null_at(false)), Some(Ok(_))));
 
     let at = encoded
         .windows(2)

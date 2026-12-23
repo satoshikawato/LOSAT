@@ -302,6 +302,13 @@ describe('the FASTA file of an extraction', () => {
       '>unnamed:2-9',
       '>c6:2-9 after a tab',
     ]);
+    // The Candidates tab's form has the interval in each header, also of a whole sequence: the title after the ID, as an
+    // interval's, without the spaces around it.
+    for (const region of [{ kind: 'hit' }, { kind: 'whole' }] as const) {
+      const candidates = await headers({ region, join: 'separate', form: 'candidates' });
+      expect(candidates.map((line) => line.slice(0, line.indexOf(' run=')))).toEqual(shown.map(([, id]) => `>${id}:${region.kind === 'hit' ? '2-9' : '1-100'}`));
+      expect(candidates.map((line) => /hit_strand=plus(.*)$/.exec(line)![1])).toEqual([' first subject', '', '', ' TPA: a third party', ' two spaces', '', ' after a tab']);
+    }
   });
 
   it('fails where the reader gives fewer or more letters than were asked for, held or written as read', async () => {

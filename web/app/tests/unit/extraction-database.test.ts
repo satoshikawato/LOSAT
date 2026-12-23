@@ -408,7 +408,7 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
       .split('\n')
       .map((row) => row.split('\t'))
       .map(([, id, , , , , , , from, to]) => ({ id: id!, range: `${Math.min(Number(from), Number(to))}-${Math.max(Number(from), Number(to))}` }));
-    return { rows, intervals, whole: await saved({ kind: 'whole' }), hits: await saved({ kind: 'hit' }) };
+    return { rows, intervals, sources, whole: await saved({ kind: 'whole' }), hits: await saved({ kind: 'hit' }) };
   }
 
   /**
@@ -473,6 +473,14 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     expect(titles.hits.split('\n').filter((line) => line.startsWith('>'))).toEqual(
       dbtype === 'prot' ? ['>p1:13-72 first protein', '>unnamed:8-52'] : ['>s1:101-250 first subject', '>BL_ORD_ID:1:71-190'],
     );
+    // The Candidates tab's file has the interval in each header: the same title after the ID, without the spaces around it.
+    for (const region of [{ kind: 'hit' }, { kind: 'whole' }] as const) {
+      const made = await session.candidates.extract({ form: 'candidates', sources: titles.sources, fileName: 'run.fa', region });
+      if (!made.ok) throw new Error(made.message);
+      const headers = new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes).split('\n').filter((line) => line.startsWith('>'));
+      expect(headers.map((line) => /^>(\S+):\d+-\d+ run=/.exec(line)![1])).toEqual(titles.intervals.map(({ id }) => id));
+      expect(headers.map((line) => /hit_strand=\w+(.*)$/.exec(line)![1])).toEqual([dbtype === 'prot' ? ' first protein' : ' first subject', '']);
+    }
   });
 });
 

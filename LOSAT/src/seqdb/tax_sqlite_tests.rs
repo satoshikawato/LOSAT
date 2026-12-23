@@ -1137,12 +1137,15 @@ fn int32_text_reads_the_integer_a_text_starts_with() {
 /// `long double` (proof/rootreal.c of the item's folder), with which `real_text` gave the same
 /// integer on 3,878,870 doubles (boundary values and 1e6 random ones). Some differ from an exact
 /// rounding to 15 digits: 3.999999999999995e127 gives 3 there (4 when rounded exactly; NCBI
-/// BLAST+ 2.17.0 reads the root page 3 from it, probe rx87), 8.999999999999995e-97 gives 9.
+/// BLAST+ 2.17.0 reads the root page 3 from it, probe rx87), 8.999999999999995e-97 gives 9. Some
+/// differ from the same steps in double arithmetic: 1.9999999999999949 gives 1 there, as rounded
+/// exactly (2 in double, where the sum with the rounding term rounds up to 2).
 #[test]
 fn real_text_gives_the_integer_of_sqlites_text_of_a_real() {
     for (r, v) in [
         (3.999999999999995e127, 3),
         (8.999999999999995e-97, 9),
+        (1.9999999999999949, 1),
         (3e-7, 3),
         (3e15, 3),
         (1e15, 1),

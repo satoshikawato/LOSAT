@@ -1249,7 +1249,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                         def.push(b)
                     }
                 })?;
-                // SQLite 3.26.0: src/prepare.c:74-75 (sqlite3InitCallback)
+                // SQLite 3.26.0: src/prepare.c:75-76 (sqlite3InitCallback)
                 // A row whose root page is NULL is a corrupt schema, which fails the load.
                 let Some(root_page) = root.page(t_root) else {
                     return Err(corrupt("a row of sqlite_master without a root page").into());

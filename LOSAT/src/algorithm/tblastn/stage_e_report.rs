@@ -785,6 +785,36 @@ pub(super) fn render(
                         parsed,
                         false,
                         program,
+                    )?;
+                    // The records that the sort puts side by side where NCBI groups them
+                    // otherwise (review 5 B1 of line DBID item s7v).
+                    let sort = view.report_sort(formatting.report_sort());
+                    crate::algorithm::common::database::refuse_sorted_record_joins(
+                        query_records.len(),
+                        sort,
+                        reported_ranks,
+                        |q_idx| {
+                            Ok(crate::report::pairwise::sorted_rejoin(
+                                sort,
+                                (
+                                    report_counts
+                                        .num_descriptions
+                                        .max(report_counts.num_alignments),
+                                    false,
+                                ),
+                                q_idx,
+                                rows,
+                                |previous, s_idx| {
+                                    crate::report::db_subject::rank_joins_in_hit(
+                                        parsed,
+                                        previous as usize,
+                                        s_idx as usize,
+                                    )
+                                },
+                            ))
+                        },
+                        parsed,
+                        program,
                     )
                 }
                 ShownSubjects::Fasta { .. } => Ok(()),

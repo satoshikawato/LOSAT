@@ -774,8 +774,10 @@ enum Next<T> {
     Wait,
     /// The file ends inside it: its bytes are in `ZstdFrames::unit`.
     Short,
-    /// It was whole: what ruzstd made of it, the bytes ruzstd read of it and its first 3 bytes
-    /// (a block's header).
+    /// It was whole: what ruzstd made of it, the bytes ruzstd read of it and, where it was
+    /// gathered in `ZstdFrames::unit`, which then drops them, its first 3 bytes (a block's
+    /// header). A unit in the piece of input starts there the bytes ruzstd read before the bytes
+    /// taken.
     Whole(T, usize, Option<[u8; 3]>),
 }
 
@@ -1341,6 +1343,10 @@ impl ZstdFrames {
     /// zstd 1.5.2 (makeblastdb's libzstd): lib/decompress/zstd_decompress.c:479, 500-509 (the
     /// size is unknown only where the header has no field), 941-944 (a frame read in one pass)
     /// and 1262-1266 (the streaming decoder): a known size is compared at the frame's end
+    ///
+    /// Inlined into both ends of a frame (`ZstdState::Frame`, `ZstdState::Blocks`): out of line,
+    /// its call cost each frame (measured).
+    #[inline(always)]
     fn check_frame(&self) -> io::Result<()> {
         if let Some(stored) = self.decoder.get_checksum_from_data() {
             if self.decoder.get_calculated_checksum() != Some(stored) {
@@ -1420,13 +1426,15 @@ impl ZstdFrames {
         let mut rest = bytes;
         let result = decode(&mut self.decoder, &mut rest);
         let used = bytes.len() - rest.len();
-        let head = bytes.first_chunk::<3>().copied();
-        if let Whole::Input(_) = whole {
+        let gathered = if let Whole::Input(_) = whole {
             *taken += used;
+            None
         } else {
+            let head = self.unit.first_chunk::<3>().copied();
             self.unit.drain(..used);
-        }
-        Next::Whole(result, used, head)
+            head
+        };
+        Next::Whole(result, used, gathered)
     }
 
     /// The bytes the decoder holds, but the last `held`, into `out` as far as it reaches.
@@ -1569,11 +1577,12 @@ impl ZstdFrames {
     fn frames(&mut self, input: &[u8], at_end: bool, out: &mut [u8]) -> io::Result<Progress> {
         let mut taken = 0;
         loop {
-            let state = self.state;
             // The bytes the decoder holds before the block it decodes next, where `calls` takes
             // that block (`take_block`).
             let mut before = 0;
-            match state {
+            // Each arm reads only the fields of the state that it uses: a copy of the whole state
+            // at each turn of the loop cost each frame some 27 instructions (measured).
+            match self.state {
                 ZstdState::Skip(left) => {
                     let count =
                         (input.len() - taken).min(usize::try_from(left).unwrap_or(usize::MAX));
@@ -1605,30 +1614,7 @@ impl ZstdFrames {
                         &mut taken,
                         at_end,
                         frame_header_len,
-                        |decoder, bytes| -> Result<_, ReservedBit> {
-                            let descriptor = bytes
-                                .get(4..6)
-                                .map_or(0, |pair| u16::from_le_bytes([pair[0], pair[1]]));
-                            let header = *bytes;
-                            refuse_reserved_bit(header)?;
-                            let mut result = decoder.reset(bytes);
-                            if first && result.is_ok() {
-                                // The first frame of a decoder: see `ZstdFrames::reserved`.
-                                result = decoder.reset(header);
-                            }
-                            // The header that `reset` took, kept for a frame that may be read
-                            // in one pass (`ZstdState::OnePass`).
-                            let refused = matches!(
-                                result,
-                                Err(ruzstd::decoding::errors::FrameDecoderError::WindowSizeTooBig { .. })
-                            );
-                            let one_pass = if refused && reads_in_one_pass(header) {
-                                header.get(..frame_header_len(header)).map(<[u8]>::to_vec)
-                            } else {
-                                None
-                            };
-                            Ok((result, descriptor, one_pass))
-                        },
+                        |decoder, bytes| read_header(first, decoder, bytes),
                     ) {
                         Next::Wait => return Ok(Progress::more(taken)),
                         // The file ends inside a frame header: libzstd decodes nothing of it.
@@ -1775,36 +1761,38 @@ impl ZstdFrames {
             }
             // The one call of ruzstd's `decode_blocks`, on a block of the file or on a block that
             // LOSAT gives it (`FINISHED`, `cut`), each in `unit`: one block, and the frame's
-            // Content_Checksum after its last. `decode_unit` gives the block's 3-byte header and
-            // the bytes it took, where `calls` takes the block: all but a frame's first block
-            // where that is its last, which finishes the frame. The closure holds nothing but the
-            // call, as dev's: ruzstd's decoding is inlined into it, and each value it kept across
-            // the call cost that decoding registers (measured: +2 % of its instructions).
-            let (checksum, first) = (self.checksum, state == ZstdState::Frame);
-            let (finished, used, header) = match self.decode_unit(
+            // Content_Checksum after its last (`decode_block`). `calls` takes each block but a
+            // frame's first block where that is its last, which finishes the frame: such a frame
+            // does nothing here but decode its block, and the block's 3-byte header is read only
+            // for the others.
+            let checksum = self.checksum;
+            let (finished, used, gathered) = match self.decode_unit(
                 input,
                 &mut taken,
                 at_end,
                 |unit| block_len(unit, checksum),
-                |decoder, bytes| {
-                    decoder.decode_blocks(
-                        bytes,
-                        ruzstd::decoding::BlockDecodingStrategy::UptoBlocks(1),
-                    )
-                },
+                decode_block,
             ) {
                 Next::Wait => return Ok(Progress::more(taken)),
                 Next::Short => {
-                    self.cut(state, taken);
+                    self.cut(self.state, taken);
                     continue;
                 }
-                Next::Whole(finished, used, header) => (finished, used, header),
+                Next::Whole(finished, used, gathered) => (finished, used, gathered),
             };
             let last = finished.map_err(invalid_zstd)?;
-            let Some(header) = header.filter(|_| !(first && last)) else {
+            if last && matches!(self.state, ZstdState::Frame) {
+                continue;
+            }
+            // ruzstd read the block's 3-byte header first (`decode_blocks`), so a block it decoded
+            // has one: in `unit` (`gathered`) or in the input, where the block starts `used`
+            // bytes before `taken`.
+            let Some(header) =
+                gathered.or_else(|| input.get(taken - used..)?.first_chunk::<3>().copied())
+            else {
                 continue;
             };
-            match state {
+            match self.state {
                 ZstdState::Frame => self.more_blocks(header, used, taken),
                 ZstdState::Finishing { header, used } => {
                     self.take_block(header, used, self.decoder.can_collect() as u64);
@@ -1824,6 +1812,61 @@ impl ZstdFrames {
             }
         }
     }
+}
+
+/// ruzstd's reading of the frame header in `bytes` (`reset`; twice for the first frame of a
+/// decoder, `ZstdFrames::reserved`), after LOSAT's refusal of a reserved bit: what `reset` gave,
+/// the header's Frame_Header_Descriptor and the byte after it (`ZstdFrames::descriptor`), and,
+/// where ruzstd refuses the window, the header for a frame that may be read in one pass
+/// (`ZstdState::OnePass`). A function of its own, as `decode_block`.
+#[inline(never)]
+fn read_header(
+    first: bool,
+    decoder: &mut ruzstd::decoding::FrameDecoder,
+    bytes: &mut &[u8],
+) -> Result<
+    (
+        Result<(), ruzstd::decoding::errors::FrameDecoderError>,
+        u16,
+        Option<Vec<u8>>,
+    ),
+    ReservedBit,
+> {
+    let descriptor = bytes
+        .get(4..6)
+        .map_or(0, |pair| u16::from_le_bytes([pair[0], pair[1]]));
+    let header = *bytes;
+    refuse_reserved_bit(header)?;
+    let mut result = decoder.reset(bytes);
+    if first && result.is_ok() {
+        result = decoder.reset(header);
+    }
+    let refused = matches!(
+        result,
+        Err(ruzstd::decoding::errors::FrameDecoderError::WindowSizeTooBig { .. })
+    );
+    let one_pass = if refused && reads_in_one_pass(header) {
+        header.get(..frame_header_len(header)).map(<[u8]>::to_vec)
+    } else {
+        None
+    };
+    Ok((result, descriptor, one_pass))
+}
+
+/// ruzstd's decoding of the next block in `bytes` (`decode_blocks`, one block; the frame's
+/// Content_Checksum after its last): whether the frame is finished. A function of its own, never
+/// inlined into `ZstdFrames::frames`: ruzstd's decoding is inlined here, on registers that hold
+/// nothing of the step, whatever the step holds. Inlined into the step, it left ruzstd's
+/// sequence decoding out of line, 3.7 % more instructions for each byte decoded (measured).
+#[inline(never)]
+fn decode_block(
+    decoder: &mut ruzstd::decoding::FrameDecoder,
+    bytes: &mut &[u8],
+) -> Result<bool, ruzstd::decoding::errors::FrameDecoderError> {
+    decoder.decode_blocks(
+        bytes,
+        ruzstd::decoding::BlockDecodingStrategy::UptoBlocks(1),
+    )
 }
 
 /// The error of a zstd fault that ruzstd found, in LOSAT's words. ruzstd's own text gives the

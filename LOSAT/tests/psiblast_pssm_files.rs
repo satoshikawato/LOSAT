@@ -518,11 +518,11 @@ fn a_pssm_file_that_is_a_report_stream_gets_the_pssm_where_ncbi_saves_it() {
         assert!(run(&args, None) == pipe, "{args:?}: a pipe");
         assert!(run(&args, Some(&stdout)) == file, "{args:?}: a file");
     }
-    // The system's own name of the standard output (/dev/stdout above) is not removed, also where
-    // the run may remove it (as root): the PSSM goes through it into the standard output's file
-    // (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23 Q-ROOT-STDOUT=A). Any other name is removed
-    // and made anew, as NCBI does: a user's own link to /proc/self/fd/1, and a link to the
-    // standard output's file itself.
+    // The system's own name of the standard output (/dev/stdout above, a symbolic link) is not
+    // removed, also where the run may remove it (as root): the PSSM goes through it into the
+    // standard output's file (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23 Q-ROOT-STDOUT=A). Any
+    // other name is removed and made anew, as NCBI does: a user's own link to /proc/self/fd/1, and
+    // a link to the standard output's file itself.
     let is_link = |name: &Path| {
         std::fs::symlink_metadata(name).is_ok_and(|metadata| metadata.file_type().is_symlink())
     };

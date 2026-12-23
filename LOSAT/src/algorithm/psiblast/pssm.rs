@@ -1315,16 +1315,23 @@ impl PssmFile {
     /// `Remove` (the name itself, the C library's `remove`; a failure is neither checked nor, by
     /// default, logged), then `ofstream` (made or truncated, through symbolic links). The system's
     /// own name of the standard output or error (`names_standard_stream`: the entry `stdout` or
-    /// `stderr` of `/dev`) is not removed, where NCBI removes it when it may (as root, which
-    /// replaces the system's `/dev/stdout` with a regular file): the file is opened through the
-    /// name, as NCBI and LOSAT do for a user who may not remove it (PD-LOSAT-NCBI-DEFECTS #2262,
-    /// Owner 2026-12-23 Q-ROOT-STDOUT=A; psiblast's and deltablast's PSSM files alike). Every
-    /// other name, a user's own link to `/proc/self/fd/1` included, is removed as NCBI does.
+    /// `stderr` of `/dev` while it is a symbolic link) is not removed, where NCBI removes it when
+    /// it may (as root, which replaces the system's `/dev/stdout` with a regular file): the file is
+    /// opened through the name, as NCBI and LOSAT do for a user who may not remove it
+    /// (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23 Q-ROOT-STDOUT=A; psiblast's and deltablast's
+    /// PSSM files alike). Every other name is removed as NCBI does: a user's own link to
+    /// `/proc/self/fd/1`, and a regular file left in place of `/dev/stdout` (as NCBI leaves it
+    /// after such a run).
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:50-66
     // NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:4039-4042
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:2595-2610
     pub(crate) fn open(&self) -> std::io::Result<std::fs::File> {
-        if self.replaced && self.path.is_file() && !names_standard_stream(&self.path) {
+        self.open_with_dev(std::path::Path::new("/dev"))
+    }
+
+    /// `open` with the directory `dev` in the place of `/dev` (a test's directory stands for it).
+    fn open_with_dev(&self, dev: &std::path::Path) -> std::io::Result<std::fs::File> {
+        if self.replaced && self.path.is_file() && !names_standard_stream(&self.path, dev) {
             let _ = std::fs::remove_file(&self.path);
         }
         std::fs::File::create(&self.path)
@@ -1415,12 +1422,23 @@ fn is_standard_stream(metadata: &std::fs::Metadata) -> bool {
 }
 
 /// Whether `path` is the system's own name of the standard output or error: the entry `stdout` or
-/// `stderr` of the directory `/dev` (on Linux a symbolic link to `/proc/self/fd/1` or `2`, on
-/// macOS's devfs to `fd/1` or `fd/2`), on Unix by any spelling of the directory (`is_dev`: on Unix
-/// the directory is resolved, not the name; elsewhere it is compared as written). Any other name of the stream, as a user's own link to
-/// `/proc/self/fd/1` or `/dev/fd/1`, is not one: NCBI's removal stays for it (PD-LOSAT-NCBI-DEFECTS
-/// #2262, Owner 2026-12-23 Q-ROOT-STDOUT=A).
-fn names_standard_stream(path: &std::path::Path) -> bool {
+/// `stderr` of the directory `dev` (`/dev`; `stream_entry_of`) while that entry is a symbolic link,
+/// as the system makes it (on Linux, in Docker and under bubblewrap to `/proc/self/fd/1` or `2`,
+/// on macOS's devfs to `fd/1` or `fd/2`). A regular file in its place, as NCBI leaves it after a
+/// run that removed the link (as root), is not the system's name: it is removed and made again as
+/// NCBI does, as is any other name of the stream, such as a user's own link to `/proc/self/fd/1`
+/// or `/dev/fd/1` (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23 Q-ROOT-STDOUT=A). On WASI too,
+/// `symlink_metadata` does not follow the last link (`path_filestat_get` without
+/// `SYMLINK_FOLLOW`), so a host's `/dev/stdout` reads as a link there.
+fn names_standard_stream(path: &std::path::Path, dev: &std::path::Path) -> bool {
+    stream_entry_of(path, dev)
+        && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+}
+
+/// Whether `path` names the entry `stdout` or `stderr` of the directory `dev`: on Unix by any
+/// spelling of the directory (`is_dev`: the directory is resolved, not the name); elsewhere the
+/// directory is compared as written.
+fn stream_entry_of(path: &std::path::Path, dev: &std::path::Path) -> bool {
     let (Some(name), Some(dir)) = (path.file_name(), path.parent()) else {
         return false;
     };
@@ -1429,26 +1447,26 @@ fn names_standard_stream(path: &std::path::Path) -> bool {
     } else {
         dir
     };
-    (name == "stdout" || name == "stderr") && is_dev(dir)
+    (name == "stdout" || name == "stderr") && is_dev(dir, dev)
 }
 
-/// Whether the directory `dir` is `/dev`: the same directory, through symbolic links, `.` and `..`.
+/// Whether the directory `dir` is `dev`: the same directory, through symbolic links, `.` and `..`.
 #[cfg(unix)]
-fn is_dev(dir: &std::path::Path) -> bool {
+fn is_dev(dir: &std::path::Path, dev: &std::path::Path) -> bool {
     use std::os::unix::fs::MetadataExt;
-    match (std::fs::metadata(dir), std::fs::metadata("/dev")) {
+    match (std::fs::metadata(dir), std::fs::metadata(dev)) {
         (Ok(dir), Ok(dev)) => (dir.dev(), dir.ino()) == (dev.dev(), dev.ino()),
         _ => false,
     }
 }
 
-/// Whether the directory `dir` is `/dev` where `std` cannot resolve a directory (WASI: no
-/// `canonicalize`, and its inode numbers are unstable API): `dir` made absolute against the
-/// current directory reads `/dev`, `.` left out; a spelling through `..` or a symbolic link is not
-/// resolved and is not `/dev`. Windows has no `/dev` (its absolute paths have a drive).
+/// Whether the directory `dir` is `dev` (absolute) where `std` cannot resolve a directory (WASI:
+/// no `canonicalize`, and its inode numbers are unstable API): `dir` made absolute against the
+/// current directory reads `dev`, `.` left out; a spelling through `..` or a symbolic link is not
+/// resolved and is not `dev`. Windows has no `/dev` (its absolute paths have a drive).
 #[cfg(not(unix))]
-fn is_dev(dir: &std::path::Path) -> bool {
-    std::path::absolute(dir).is_ok_and(|dir| dir == std::path::Path::new("/dev"))
+fn is_dev(dir: &std::path::Path, dev: &std::path::Path) -> bool {
+    std::path::absolute(dir).is_ok_and(|dir| dir == dev)
 }
 
 #[cfg(not(unix))]

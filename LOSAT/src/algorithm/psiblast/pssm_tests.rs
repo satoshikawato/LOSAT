@@ -1704,13 +1704,15 @@ fn the_kept_seq_aligns_make_the_msa_of_all_of_them() {
     assert!(PssmSeqAligns::of(std::iter::empty(), 0.002).is_empty());
 }
 
-/// The PSSM file names that `PssmFile::open` does not remove (PD-LOSAT-NCBI-DEFECTS #2262, Owner
-/// 2026-12-23 Q-ROOT-STDOUT=A): the entries `stdout` and `stderr` of `/dev` by any spelling of the
-/// directory; not a user's own link to the stream, a file named `stdout` elsewhere or `/dev/null`.
+/// The PSSM file names that `PssmFile::open` does not remove while they are symbolic links
+/// (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23 Q-ROOT-STDOUT=A): the entries `stdout` and
+/// `stderr` of `/dev` by any spelling of the directory; not a user's own link to the stream, a file
+/// named `stdout` elsewhere or `/dev/null`.
 #[cfg(unix)]
 #[test]
 fn only_the_entries_stdout_and_stderr_of_dev_name_a_standard_stream() {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+    let dev = Path::new("/dev");
     let dir = crate::utils::test_dir::TempDir::unique("std-stream-names");
     let ups = std::env::current_dir().unwrap().components().count() - 1;
     let dev_link = dir.join("dev");
@@ -1722,7 +1724,7 @@ fn only_the_entries_stdout_and_stderr_of_dev_name_a_standard_stream() {
         PathBuf::from("../".repeat(ups) + "dev/stdout"),
         dev_link.join("stderr"),
     ] {
-        assert!(names_standard_stream(&kept), "{}", kept.display());
+        assert!(stream_entry_of(&kept, dev), "{}", kept.display());
     }
     let (own, file) = (dir.join("own"), dir.join("file"));
     std::fs::create_dir(&own).unwrap();
@@ -1738,6 +1740,77 @@ fn only_the_entries_stdout_and_stderr_of_dev_name_a_standard_stream() {
         PathBuf::from("/dev/fd/1"),
         PathBuf::from("stdout"),
     ] {
-        assert!(!names_standard_stream(&removed), "{}", removed.display());
+        assert!(!stream_entry_of(&removed, dev), "{}", removed.display());
+    }
+}
+
+/// `/dev`'s entry `stdout` or `stderr` is kept only while it is a symbolic link (the system's name
+/// of the stream; PD-LOSAT-NCBI-DEFECTS #2262, 2026-12-24): `PssmFile::open` removes a regular file
+/// `stdout` (NCBI's state after a run that removed the link) and makes it again, as NCBI does, so a
+/// second name of the old file keeps the old bytes; it writes the PSSM through the link `stderr`
+/// into the stream's file, which keeps its inode. A directory of the test stands for `/dev`.
+#[cfg(unix)]
+#[test]
+fn a_regular_file_in_place_of_dev_stdout_is_made_again_and_the_link_is_kept() {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+    let dir = crate::utils::test_dir::TempDir::unique("std-stream-link");
+    let (dev, stream, old) = (dir.join("dev"), dir.join("stream"), dir.join("old"));
+    std::fs::create_dir(&dev).unwrap();
+    std::fs::write(dev.join("stdout"), b"old").unwrap();
+    std::fs::hard_link(dev.join("stdout"), &old).unwrap();
+    std::fs::write(&stream, b"report").unwrap();
+    std::os::unix::fs::symlink(&stream, dev.join("stderr")).unwrap();
+    let inode = |path: &std::path::Path| std::fs::metadata(path).unwrap().ino();
+    let (old_inode, stream_inode) = (inode(&old), inode(&stream));
+    assert!(!names_standard_stream(&dev.join("stdout"), &dev));
+    assert!(names_standard_stream(&dev.join("stderr"), &dev));
+    for name in ["stdout", "stderr"] {
+        let file = PssmFile {
+            path: dev.join(name),
+            replaced: true,
+        };
+        file.open_with_dev(&dev)
+            .unwrap()
+            .write_all(b"pssm")
+            .unwrap();
+    }
+    assert_eq!(std::fs::read(dev.join("stdout")).unwrap(), b"pssm");
+    assert_ne!(inode(&dev.join("stdout")), old_inode);
+    assert_eq!(std::fs::read(&old).unwrap(), b"old");
+    let link = std::fs::symlink_metadata(dev.join("stderr")).unwrap();
+    assert!(link.file_type().is_symlink());
+    assert_eq!(std::fs::read(&stream).unwrap(), b"pssm");
+    assert_eq!(inode(&stream), stream_inode);
+}
+
+/// The entries of `/dev` outside Unix (`is_dev`'s other form; PD-LOSAT-NCBI-DEFECTS #2262): WASI
+/// compares the directory as written, `.` left out, so it finds `/dev/stdout` and `/dev/./stderr`
+/// but not a spelling through `..`; Windows has no `/dev`, so no name is one. The Windows lib job
+/// runs it as it is; on WASI it runs with `cargo test --lib --target wasm32-wasip1
+/// --no-default-features` under Node's WASI (the runner of web.yml's engine-web-api).
+#[cfg(not(unix))]
+#[test]
+fn outside_unix_the_entries_of_dev_are_found_as_written() {
+    let dev = std::path::Path::new("/dev");
+    for kept in ["/dev/stdout", "/dev/./stderr"] {
+        let path = std::path::Path::new(kept);
+        assert_eq!(
+            stream_entry_of(path, dev),
+            cfg!(target_os = "wasi"),
+            "{kept}"
+        );
+    }
+    for removed in [
+        "/dev/../dev/stdout",
+        "../dev/stdout",
+        "/tmp/stdout",
+        "/dev/null",
+        "/dev/fd/1",
+    ] {
+        assert!(
+            !stream_entry_of(std::path::Path::new(removed), dev),
+            "{removed}"
+        );
     }
 }

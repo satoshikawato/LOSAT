@@ -23,6 +23,7 @@ use crate::seqdb::DbSequence;
 use crate::seqid::defline_set::{
     alignment_line_id, compare, description_id, seq_id_list, tabular_id, Sic, TabularId,
 };
+use crate::seqid::mask_handle::{AsRead, IdsPrinted};
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{find_best, text_score};
 use crate::seqid::{label, BlastDefline, DeflineSet, ParsedSeqId};
@@ -6655,21 +6656,21 @@ impl ParsedSubject {
     /// The tabular `sseqid`, `sacc` and `saccver` (`tabular_id` of the subject Bioseq's ids after
     /// `seq_id_list`); `Ok(None)` where `SetSubjectId`'s `GetSeqIdList` throws.
     pub fn tabular_ids(&self, protein: bool) -> Result<Option<[Vec<u8>; 3]>, &'static str> {
-        self.tabular_ids_printed(protein, None)
+        self.tabular_ids_printed(protein, AsRead)
     }
 
-    /// `tabular_ids` of the ids as NCBI prints them from their handles (`printed`: the
-    /// alternative of each family that blast_formatter's run prints under another one; `None`
-    /// keeps every id's own).
+    /// `tabular_ids` of the ids as `printed` prints them (`IdsPrinted`: `AsRead` keeps every id;
+    /// blast_formatter's run prints a family under the alternative it gives,
+    /// `PrintedAlternatives`).
     pub(crate) fn tabular_ids_printed(
         &self,
         protein: bool,
-        printed: Option<&crate::seqid::mask_handle::PrintedAlternatives>,
+        printed: impl IdsPrinted,
     ) -> Result<Option<[Vec<u8>; 3]>, &'static str> {
         let Some(word) = self.title_word(protein)? else {
             return Ok(None);
         };
-        let ids = printed_ids(seq_id_list(&self.target().ids, &word), printed);
+        let ids = printed.ids(seq_id_list(&self.target().ids, &word));
         let field = |kind| {
             let mut out = Vec::new();
             tabular_id(&ids, kind, &mut out);
@@ -6743,15 +6744,14 @@ impl ParsedSubject {
     /// the ids of the lines before the first line with an id to replace, which `x_SetSubjectIds`
     /// pushed before it threw (`AllTabularIds::failed`). `Err` as `tabular_ids`'.
     pub fn all_tabular_ids(&self, protein: bool) -> Result<AllTabularIds, &'static str> {
-        self.all_tabular_ids_printed(protein, None)
+        self.all_tabular_ids_printed(protein, AsRead)
     }
 
-    /// `all_tabular_ids` of the ids as NCBI prints them from their handles (`printed`, as
-    /// `tabular_ids_printed`'s).
+    /// `all_tabular_ids` of the ids as `printed` prints them (as `tabular_ids_printed`'s).
     pub(crate) fn all_tabular_ids_printed(
         &self,
         protein: bool,
-        printed: Option<&crate::seqid::mask_handle::PrintedAlternatives>,
+        printed: impl IdsPrinted,
     ) -> Result<AllTabularIds, &'static str> {
         // `GetSeqIdList` replaces the ids of each definition line, so the word is made when any
         // line has an id to replace, not only the target's.
@@ -7511,26 +7511,14 @@ pub(crate) fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
     matches!(seq_id_list(ids, b"x"), std::borrow::Cow::Owned(_))
 }
 
-/// `ids` as NCBI prints them from their handles (`PrintedAlternatives::printed`; `None`: as they
-/// are).
-fn printed_ids<'a>(
-    ids: std::borrow::Cow<'a, [ParsedSeqId]>,
-    printed: Option<&crate::seqid::mask_handle::PrintedAlternatives>,
-) -> std::borrow::Cow<'a, [ParsedSeqId]> {
-    match printed.and_then(|printed| printed.printed(&ids)) {
-        Some(retyped) => std::borrow::Cow::Owned(retyped),
-        None => ids,
-    }
-}
-
 /// The tabular ids of one definition line after `seq_id_list` with `word`, as `printed` prints
-/// them (`printed_ids`).
+/// them (`IdsPrinted`).
 fn defline_tabular_ids(
     defline: &BlastDefline,
     word: &[u8],
-    printed: Option<&crate::seqid::mask_handle::PrintedAlternatives>,
+    printed: impl IdsPrinted,
 ) -> super::tabular::DeflineIds {
-    let ids = printed_ids(seq_id_list(&defline.ids, word), printed);
+    let ids = printed.ids(seq_id_list(&defline.ids, word));
     let field = |kind| {
         let mut out = Vec::new();
         tabular_id(&ids, kind, &mut out);

@@ -72,7 +72,7 @@ use crate::seqid::defline_set::{
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, packed_genbank_family, unpacked_accession,
-    with_handle_key, PackedGenbankFamily, PrintedAlternatives, UnpackedAccessions,
+    with_handle_key, AsRead, PackedGenbankFamily, PrintedAlternatives, UnpackedAccessions,
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
@@ -3882,7 +3882,6 @@ fn subject_entries<'d>(
     printed: &[bool],
     alternatives: &PrintedAlternatives,
 ) -> Result<Vec<Option<SubjectEntry<'d>>>> {
-    let alternatives = (!alternatives.is_empty()).then_some(alternatives);
     let needs = spec.needs();
     let mut entries = Vec::with_capacity(sources.len());
     for (index, source) in sources.iter().enumerate() {
@@ -3932,7 +3931,7 @@ fn subject_entries<'d>(
                             protein,
                             true,
                             index,
-                            [alternatives, None],
+                            (alternatives, AsRead),
                             |problem| parsed_refusal(oid, &format!("has {problem}"), PROGRAM),
                         )?
                     }
@@ -3988,7 +3987,7 @@ fn subject_entries<'d>(
                                 protein,
                                 false,
                                 index,
-                                [alternatives; 2],
+                                (alternatives, alternatives),
                                 |problem| {
                                     refused(&format!(
                                         "a subject Bioseq {} that has {problem}",

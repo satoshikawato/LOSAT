@@ -42,6 +42,7 @@
 //!
 //! The probes are in `tests/seqdb/mask_ids/` (`README.md` says how they were made).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Bound;
 
@@ -378,6 +379,36 @@ impl PrintedAlternatives {
                 .map(|id| retyped(id).unwrap_or_else(|| id.clone()))
                 .collect(),
         )
+    }
+}
+
+/// How a subject's tabular ids print its Seq-ids (`ParsedSubject::tabular_ids_printed` and
+/// `all_tabular_ids_printed` of `report::db_subject`): as they are ([`AsRead`], every run of the
+/// search programs) or as blast_formatter's run prints them from their handles
+/// (`&PrintedAlternatives`). A type rather than a value, so that the search programs' ids take no
+/// step of blast_formatter's.
+pub(crate) trait IdsPrinted: Copy {
+    /// `ids` as this prints them.
+    fn ids<'a>(self, ids: Cow<'a, [ParsedSeqId]>) -> Cow<'a, [ParsedSeqId]>;
+}
+
+/// Every Seq-id prints as it is ([`IdsPrinted`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AsRead;
+
+impl IdsPrinted for AsRead {
+    #[inline]
+    fn ids<'a>(self, ids: Cow<'a, [ParsedSeqId]>) -> Cow<'a, [ParsedSeqId]> {
+        ids
+    }
+}
+
+impl IdsPrinted for &PrintedAlternatives {
+    fn ids<'a>(self, ids: Cow<'a, [ParsedSeqId]>) -> Cow<'a, [ParsedSeqId]> {
+        match self.printed(&ids) {
+            Some(retyped) => Cow::Owned(retyped),
+            None => ids,
+        }
     }
 }
 

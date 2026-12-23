@@ -153,7 +153,7 @@ const EDITED: [&str; 37] = [
 /// database and `-subject` archives each followed by one whose message points to
 /// `:Blast-def-line` (the prefetch and `bl2_*_bdl_def_line` rows: read before any run has built
 /// that class, the second object is refused).
-const BROKEN: [&str; 24] = [
+const BROKEN: [&str; 26] = [
     "blast_formatter/in/garbage.asn",
     "blast_formatter/in/cut2.asn",
     "blast_formatter/in/bad1.asn",
@@ -178,6 +178,8 @@ const BROKEN: [&str; 24] = [
     "blast_formatter/in/self_hit_lcl_gnl_def_line.asn",
     "blast_formatter/in/self_hit_gnl_lcl_def_line.asn",
     "blast_formatter/in/bl2_gnl_bdl_def_line.asn",
+    "blast_formatter/in/tx_self_hit_def_line.asn",
+    "blast_formatter/in/tx_self_hit_lcl_gnl_def_line.asn",
 ];
 
 /// The archives with a subnormal real (`{ 145968789957799, 10, -330 }`), which the reader makes

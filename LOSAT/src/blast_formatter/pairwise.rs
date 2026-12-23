@@ -1875,8 +1875,9 @@ pub(super) fn print_object(
 /// `-num_alignments` hits (after the sort: `first_runs`), and extracts its definition lines in the
 /// pairwise view (`view`, outfmt 0: each alignment's heading), but in the merged view of outfmt 1
 /// to 4 only under `-html` for a hit whose row in that view has a local id (`merged_row_ids`: the
-/// id through which the view first reached the hit's Bioseq), whose taxid its rows ask; else it
-/// loads the subject alone (`sources` in the scope `scope`, `LoaderRun::note_subjects_read`).
+/// id through which the view first reached the hit's Bioseq; a TBLASTX self-hit has no row of its
+/// own), whose taxid its rows ask; else it loads the subject alone (`sources` in the scope
+/// `scope`, `LoaderRun::note_subjects_read`).
 fn note_shown_subjects_read(
     written: &[PlannedQuery<'_>],
     table: (ReportSort, bool, usize),
@@ -1899,17 +1900,14 @@ fn note_shown_subjects_read(
             Vec::new()
         };
         let row_ids = if html && view != PairwiseView::Pairwise {
-            merged_row_ids(pq, &shown_aligns(pq, (sort, tblastx, num_alignments)))
+            let order = shown_aligns(pq, (sort, tblastx, num_alignments));
+            merged_row_ids(pq, (&order, tblastx))
         } else {
             Vec::new()
         };
         let extracts = |run: &usize| {
             view == PairwiseView::Pairwise
-                || (html
-                    && matches!(
-                        row_ids[*run].unwrap_or(pq.run_ids[*run]),
-                        ParsedSeqId::Local(_)
-                    ))
+                || (html && matches!(row_ids[*run], Some(ParsedSeqId::Local(_))))
         };
         let source = |&run: &usize| &sources[pq.runs[run] as usize];
         loaders.note_subjects_read(
@@ -2261,22 +2259,31 @@ fn shown_aligns(
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:214-245
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:178-191
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:1191
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
 /// The Seq-id of each run's row (by its index of `runs`) in the merged view of outfmt 1 to 4,
-/// which the view's local test of a row reads (`CAlnVec::GetSeqId`; `None` for a run that the
-/// Seq-aligns `order` do not show): the id through which NCBI's merge first reached the run's
-/// Bioseq, over the Seq-aligns in the order it adds them (`shown_aligns`), each one's query row
-/// before its subject row. The merge gives each Bioseq the id of the first handle by which it met
-/// it (`x_IdentifyAlnMixSeq`), the extra row of a sequence aligned to itself copies that id
-/// (`fPreserveRows`), and the merged Dense-seg takes its rows' ids. So the row of a self-hit
-/// (`PlannedQuery::self_runs`), whose Bioseq is the block query's, has the id by which the first
-/// shown Seq-align names the query in its query row, not the id by which its own Seq-align names
-/// the subject; a subject's other row is that of the first Seq-align whose query row
-/// (`PlannedQuery::hsp_queries`) or subject row names its Bioseq.
-fn merged_row_ids<'a>(pq: &PlannedQuery<'a>, order: &[usize]) -> Vec<Option<&'a ParsedSeqId>> {
+/// which the view's local test of a row reads (`CAlnVec::GetSeqId`; `None` for a run that has no
+/// row of its own there or that the Seq-aligns `order` do not show): the id through which NCBI's
+/// merge first reached the run's Bioseq, over the Seq-aligns in the order it adds them
+/// (`shown_aligns`), each one's query row before its subject row. The merge gives each Bioseq the
+/// id of the first handle by which it met it (`x_IdentifyAlnMixSeq`), the extra row of a sequence
+/// aligned to itself copies that id (`fPreserveRows`), and the merged Dense-seg takes its rows'
+/// ids. So the row of a self-hit (`PlannedQuery::self_runs`), whose Bioseq is the block query's,
+/// has the id by which the first shown Seq-align names the query in its query row, not the id by
+/// which its own Seq-align names the subject; a subject's other row is that of the first Seq-align
+/// whose query row (`PlannedQuery::hsp_queries`) or subject row names its Bioseq. TBLASTX
+/// (`tblastx`) merges with `fForceTranslation` and not `fPreserveRows`, so a self-hit's subject row
+/// is the query's own row there and the self-hit has no row of its own.
+fn merged_row_ids<'a>(
+    pq: &PlannedQuery<'a>,
+    (order, tblastx): (&[usize], bool),
+) -> Vec<Option<&'a ParsedSeqId>> {
     let mut ids: Vec<Option<&'a ParsedSeqId>> = vec![None; pq.runs.len()];
-    let self_runs: Vec<usize> = (0..pq.runs.len())
-        .filter(|&run| pq.self_runs.get(run).copied().unwrap_or(false))
-        .collect();
+    let is_self = |run: usize| pq.self_runs.get(run).copied().unwrap_or(false);
+    let self_runs: Vec<usize> = if tblastx {
+        Vec::new()
+    } else {
+        (0..pq.runs.len()).filter(|&run| is_self(run)).collect()
+    };
     let mut reach = |run: usize, id: Option<&'a ParsedSeqId>| {
         if let Some(slot @ None) = ids.get_mut(run) {
             *slot = id;
@@ -2289,7 +2296,10 @@ fn merged_row_ids<'a>(pq: &PlannedQuery<'a>, order: &[usize]) -> Vec<Option<&'a 
             SeqKey::Subject(run) => reach(run as usize, query_id),
             SeqKey::Row(_) => {}
         }
-        reach(pq.subject_of(i) as usize, pq.aligns[i].seq_id(1).ok());
+        let subject = pq.subject_of(i) as usize;
+        if !(tblastx && is_self(subject)) {
+            reach(subject, pq.aligns[i].seq_id(1).ok());
+        }
     }
     ids
 }

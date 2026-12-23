@@ -2227,8 +2227,9 @@ fn search_delta_batch(
             let (call, searched, done) = domain_sections.next().expect("a domain section");
             reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
-            let db_walk = section_db_walk(&call, rounds.peek());
-            let db_read = section_db_read(&call, rounds.peek());
+            let next = rounds.peek();
+            let db_walk = section_db_walk(&call, next);
+            let db_read = section_db_read(&call, next);
             let reported = report_call(
                 searched,
                 done,

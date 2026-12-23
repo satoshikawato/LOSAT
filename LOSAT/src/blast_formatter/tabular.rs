@@ -3437,12 +3437,12 @@ pub(super) struct BioseqRecords {
     pub(super) title_refusals: Vec<TitleRefusal>,
 }
 
-/// LOSAT's reason where an outfmt 0 to 4, XML, JSON or organism report shows a subject Bioseq with
+/// LOSAT's reason where an outfmt 0 to 4 or organism report shows a subject Bioseq with
 /// definition lines of its own (an `ASN1_BlastDefLine` user object), which NCBI's formatters
 /// write in place of the Bioseq's ids and titles.
 pub(super) const UNREAD_DEFLINES: &str = "a subject Bioseq with definition lines of its own (an \
-     ASN1_BlastDefLine user object), whose description, heading and Hit lines this report \
-     does not write as NCBI BLAST+ does";
+     ASN1_BlastDefLine user object), whose description and heading this report does not write \
+     as NCBI BLAST+ does";
 
 /// A Bioseq whose titles LOSAT does not make (`BioseqRecords::title_refusals`).
 #[derive(Clone, Copy, Debug)]
@@ -3668,8 +3668,9 @@ impl BioseqRecords {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596
             // The definition lines of the Bioseq's own `ASN1_BlastDefLine` user object, which the
             // formatters read (`CSeqDB::ExtractBlastDefline`) where they show the subject. The
-            // tabular rows take them (`sall` ids, titles, taxid); the other reports' (outfmt 0 to
-            // 4, XML, JSON, organism) writers of them are not made: LOSAT refuses.
+            // tabular rows take them (`sall` ids, titles, taxid), as the XML and JSON do
+            // (`structured::bioseq_subject_names`); the writers of outfmt 0 to 4 and the organism
+            // report of them are not made: LOSAT refuses.
             let request = if made || row {
                 crate::writedb::deflines::request_deflines(bioseq.value().value)
             } else {

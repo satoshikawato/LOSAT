@@ -485,58 +485,69 @@ fn decode_binary_deflines_reads_valid_and_reports_ncbi_errors_and_posts() {
     assert_eq!(decoded.set.deflines[1].ids.len(), 1);
 }
 
-/// A request Bioseq whose descriptors are one user object of type `ASN1_BlastDefLine` with one
-/// field labelled `label` (which the formatters do not check) holding the octet strings
-/// `strings`, or no field where `strings` is `None`.
-fn request_bioseq(label: &[u8], strings: Option<Vec<Vec<u8>>>) -> Value {
-    let str_id = |text: &[u8]| {
+/// The Object-id `str` of `text`.
+fn str_id(text: &[u8]) -> Value {
+    Value::Choice(
+        member::object_id::STR.at,
+        Box::new(Value::Str(text.to_vec())),
+    )
+}
+
+/// The User-field.data `oss` of the octet strings `strings`.
+fn oss(strings: Vec<Vec<u8>>) -> Value {
+    Value::Choice(
+        member::user_field::data::OSS.at,
+        Box::new(Value::List(
+            strings.into_iter().map(Value::Octets).collect(),
+        )),
+    )
+}
+
+/// A User-field labelled `label` (which the formatters do not check) holding `data`.
+fn user_field(label: &[u8], data: Value) -> Value {
+    Value::Sequence(vec![
+        (member::user_field::LABEL.at, str_id(label)),
+        (member::user_field::DATA.at, data),
+    ])
+}
+
+/// A request Bioseq whose descriptors are the user objects `objects`, each of type (an
+/// Object-id) and fields.
+fn request_bioseq_of(objects: Vec<(Value, Vec<Value>)>) -> Value {
+    let descriptors = objects.into_iter().map(|(type_id, fields)| {
         Value::Choice(
-            member::object_id::STR.at,
-            Box::new(Value::Str(text.to_vec())),
+            member::seqdesc::USER.at,
+            Box::new(Value::Sequence(vec![
+                (member::user_object::TYPE.at, type_id),
+                (member::user_object::DATA.at, Value::List(fields)),
+            ])),
         )
-    };
-    let fields = strings.map(|strings| {
-        Value::Sequence(vec![
-            (member::user_field::LABEL.at, str_id(label)),
-            (
-                member::user_field::DATA.at,
-                Value::Choice(
-                    member::user_field::data::OSS.at,
-                    Box::new(Value::List(
-                        strings.into_iter().map(Value::Octets).collect(),
-                    )),
-                ),
-            ),
-        ])
     });
-    let object = Value::Sequence(vec![
-        (member::user_object::TYPE.at, str_id(b"ASN1_BlastDefLine")),
-        (
-            member::user_object::DATA.at,
-            Value::List(fields.into_iter().collect()),
-        ),
-    ]);
     Value::Sequence(vec![(
         member::bioseq::DESCR.at,
-        Value::List(vec![Value::Choice(
-            member::seqdesc::USER.at,
-            Box::new(object),
-        )]),
+        Value::List(descriptors.collect()),
     )])
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1259
-// `request_deflines` joins the octet strings whatever the field's label; a stream that NCBI's
-// reader throws on is `Throws` (each report's `catch`), apart from LOSAT's refusals (an object
-// without fields, which NCBI BLAST+ crashes on).
-#[test]
-fn request_deflines_tells_a_throw_from_a_refusal() {
+/// A request Bioseq whose descriptors are one user object of type `ASN1_BlastDefLine` with one
+/// field labelled `label` holding the octet strings `strings`, or no field where `strings` is
+/// `None`.
+fn request_bioseq(label: &[u8], strings: Option<Vec<Vec<u8>>>) -> Value {
+    let fields = strings.map(|strings| user_field(label, oss(strings)));
+    request_bioseq_of(vec![(
+        str_id(b"ASN1_BlastDefLine"),
+        fields.into_iter().collect(),
+    )])
+}
+
+/// The encoded `Blast-def-line-set` of one line titled `title` of the local id `id`.
+fn encoded_set(title: &[u8], id: &[u8]) -> (DeflineSet, Vec<u8>) {
     use crate::writedb::header::encode_defline_set;
 
     let set = DeflineSet {
         deflines: vec![BlastDefline {
-            title: Some(b"t one".to_vec()),
-            ids: vec![ParsedSeqId::Local(ObjectId::Str(b"x1".to_vec()))],
+            title: Some(title.to_vec()),
+            ids: vec![ParsedSeqId::Local(ObjectId::Str(id.to_vec()))],
             taxid: Some(9606),
             ..BlastDefline::default()
         }],
@@ -545,6 +556,70 @@ fn request_deflines_tells_a_throw_from_a_refusal() {
     let mut bad = Vec::new();
     let encoded = encode_defline_set(&set, &mut bad);
     assert!(bad.is_empty());
+    (set, encoded)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1233-1259
+// `s_ExtractBlastDefline` reads the first user object whose type is the string
+// `ASN1_BlastDefLine` exactly and whose first field is an `oss`: other objects are passed (an
+// `oss` in a later field is not read), and a Bioseq without such an object has none.
+#[test]
+fn request_deflines_reads_the_first_object_whose_first_field_is_an_oss() {
+    let (_, one_octets) = encoded_set(b"t one", b"x1");
+    let (two, two_octets) = encoded_set(b"t two", b"x2");
+    let one_field = || {
+        vec![user_field(
+            b"ASN1_BlastDefLine",
+            oss(vec![one_octets.clone()]),
+        )]
+    };
+    let int_first = || {
+        let int = Value::Choice(member::user_field::data::INT.at, Box::new(Value::Int(5)));
+        vec![
+            user_field(b"ASN1_BlastDefLine", int),
+            user_field(b"ASN1_BlastDefLine", oss(vec![one_octets.clone()])),
+        ]
+    };
+    let id_five = Value::Choice(member::object_id::ID.at, Box::new(Value::Int(5)));
+    for type_id in [
+        str_id(b"ASN1_BlastDefLine2"),
+        str_id(b"asn1_blastdefline"),
+        id_five,
+    ] {
+        assert_eq!(
+            request_deflines(&request_bioseq_of(vec![(type_id, one_field())])),
+            None
+        );
+    }
+    assert_eq!(
+        request_deflines(&request_bioseq_of(vec![(
+            str_id(b"ASN1_BlastDefLine"),
+            int_first()
+        )])),
+        None
+    );
+    let read = request_deflines(&request_bioseq_of(vec![
+        (str_id(b"Other"), one_field()),
+        (str_id(b"ASN1_BlastDefLine"), int_first()),
+        (
+            str_id(b"ASN1_BlastDefLine"),
+            vec![user_field(b"ASN1_BlastDefLine", oss(vec![two_octets]))],
+        ),
+        (str_id(b"ASN1_BlastDefLine"), one_field()),
+    ]));
+    assert_eq!(
+        read.map(|read| read.map(|got| got.deflines)),
+        Some(Ok(two.deflines))
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1259
+// `request_deflines` joins the octet strings whatever the field's label; a stream that NCBI's
+// reader throws on is `Throws` (each report's `catch`), apart from LOSAT's refusals (an object
+// without fields, which NCBI BLAST+ crashes on).
+#[test]
+fn request_deflines_tells_a_throw_from_a_refusal() {
+    let (set, encoded) = encoded_set(b"t one", b"x1");
     let (head, tail) = encoded.split_at(5);
     let joined = request_deflines(&request_bioseq(
         b"whatever",

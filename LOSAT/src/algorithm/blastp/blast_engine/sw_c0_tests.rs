@@ -504,7 +504,6 @@ mod par_tests {
                 Err(_) => batch_failures += 1,
             }
         }
-        eprintln!("TEMP c0 random: clean={clean} fail={batch_failures} endless={endless} turned={turned} cont={continued} ended={ended} redos={redos}");
         assert!(
             clean > 200
                 && batch_failures > 100
@@ -512,7 +511,7 @@ mod par_tests {
                 && turned > 100
                 && continued > 100
                 && ended > 50
-                && redos > 0,
+                && redos > 40,
             "clean={clean} fail={batch_failures} endless={endless} turned={turned} cont={continued} ended={ended} redos={redos}"
         );
     }

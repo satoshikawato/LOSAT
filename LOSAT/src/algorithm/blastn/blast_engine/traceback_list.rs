@@ -50,11 +50,12 @@ pub(super) struct TraceSchedule<'a> {
 
 /// What the traceback loop of one list works on and fills: the interval tree, the scratch of the
 /// loop's traceback calls, the scratch lists of the look-ahead helpers and of the speculative
-/// batches (`None` for a query group task, which uses neither), the list the HSPs go to, and the
-/// lengths of their edit scripts and alignments (LOSAT_TIMING). The owner's tree, greedy scratch,
-/// scratch lists and `hits` come from the subject's scratch (`SubjectScratch`), its gap scratch
-/// and length lists from `traceback_subject::traceback_subject`; a query group task's tree and
-/// scratch come from its state, its lists from the task.
+/// batches, the list the HSPs go to, and the lengths of their edit scripts and alignments
+/// (LOSAT_TIMING). The owner's tree, greedy scratch, scratch lists and `hits` come from the
+/// subject's scratch (`SubjectScratch`), its gap scratch and length lists from
+/// `traceback_subject::traceback_subject`; a query group task's tree and scratch come from its
+/// state (`x_qgroup_par::QueryScratch`: the subject's for the first job of the stage), its lists
+/// from the task.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:509-512,600-601
 /// NCBI's loop works on the `tree` and the `gap_align` of its call and traces the HSPs of the
@@ -71,9 +72,9 @@ pub(super) struct TraceListState<'s> {
     pub(super) traceback_alignment_lengths: &'s mut Vec<u32>,
 }
 
-/// The traceback loop over one list of kept HSPs: the subject's on the owner (with the look-ahead
-/// helpers, whose scratch `x_helper_scratch` holds, or the speculative batches), or one query's
-/// (LOSAT_X_QGROUPPAR, neither). The HSPs go to `hits`.
+/// The traceback loop over one list of kept HSPs, the subject's on the owner or one query's
+/// (LOSAT_X_QGROUPPAR), with the look-ahead helpers (whose scratch `x_helper_scratch` holds) or
+/// the speculative batches. The HSPs go to `hits`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:375,403-405,607-611
 /// The tree is the caller's, made for this subject's ranges (`Blast_IntervalTreeInit`,
@@ -553,11 +554,11 @@ pub(super) struct TraceDrive<'q> {
 }
 
 /// The traceback of one subject's kept HSPs, from the traceback loop to the final lists: per query
-/// on the pool (LOSAT_X_QGROUPPAR: each query's HSPs with a tree and scratch of the task's own,
-/// `SubjectHits::ByQuery`), or the loop over the subject's list on this thread with the
-/// subject's tree and scratch (`state`, `SubjectHits::Mixed`); each list then goes through the
-/// purges and the final list (`traceback_finish`). Returns the hits and the lengths after each
-/// step (for the debug line).
+/// on the pool (LOSAT_X_QGROUPPAR: each query's HSPs with the job's tree and scratch, the
+/// subject's for the first job, `SubjectHits::ByQuery`), or the loop over the subject's list on
+/// this thread with the subject's tree and scratch (`state`, `SubjectHits::Mixed`); each list
+/// then goes through the purges and the final list (`traceback_finish`). Returns the hits and
+/// the lengths after each step (for the debug line).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:259-261,375,611,637-638,717-719
 /// `Blast_TracebackFromHSPList` as one subject's traceback: the loop (`trace_hsp_list`), then the
@@ -605,19 +606,30 @@ pub(super) fn traceback_subject_hits(
         let x_kept: &[PrelimHit] = prelim_hits;
         let x_tree_q_max = (query_concat_length + 1) as i32;
         let x_tree_s_max = (s_len_full + 1) as i32;
+        // The subject's scratch goes to the first job that takes a query (its tree has the
+        // ranges of a task's tree: `traceback_subject` gave it this subject's), the other jobs
+        // make their own (`x_qgroup_par::QueryScratch`).
+        let x_lent = std::sync::Mutex::new(Some(x_qgroup_par::ScratchParts {
+            tree: interval_tree,
+            gap: gap_scratch,
+            greedy: greedy_align_scratch,
+            helpers: x_helper_scratch,
+            spec: x_spec_scratch,
+        }));
         let x_results = x_qgroup_par::run(
             parallel_pool,
             x_qgroup_par::Stage::Traceback,
             order,
             queries.len(),
-            || {
-                (
-                    BlastIntervalTree::new(0, x_tree_q_max, 0, x_tree_s_max),
-                    GapAlignScratch::new(),
-                    GreedyAlignScratch::new(),
-                )
-            },
-            |(tree, gap, greedy), query| {
+            || x_qgroup_par::QueryScratch::first_or_own(&x_lent, x_tree_q_max, x_tree_s_max),
+            |scratch, query| {
+                let x_qgroup_par::ScratchParts {
+                    tree,
+                    gap,
+                    greedy,
+                    helpers,
+                    spec,
+                } = scratch.parts();
                 let query = query as usize;
                 let mut edit_lengths = Vec::new();
                 let mut alignment_lengths = Vec::new();
@@ -629,11 +641,11 @@ pub(super) fn traceback_subject_hits(
                     schedule,
                     &x_kept[x_starts[query]..x_starts[query + 1]],
                     TraceListState {
-                        interval_tree: tree,
+                        interval_tree: &mut *tree,
                         gap_scratch: gap,
                         greedy_align_scratch: greedy,
-                        x_helper_scratch: None,
-                        x_spec_scratch: None,
+                        x_helper_scratch: helpers,
+                        x_spec_scratch: spec,
                         hits: &mut hits,
                         traceback_edit_script_lengths: &mut edit_lengths,
                         traceback_alignment_lengths: &mut alignment_lengths,

@@ -883,19 +883,31 @@ pub(super) fn gapped_hsp_list(
         let x_tree_q_max = (query_concat_length + 1) as i32;
         let x_tree_s_max = (s_len + 1) as i32;
         let x_in_place = x_bn_sort_in_place();
+        // The subject scratch's tree gets this chunk's ranges (those of the loop below) and goes,
+        // with the scratch, to the first job that takes a query; the other jobs make their own
+        // (`x_qgroup_par::QueryScratch`).
+        interval_tree.reset_with_bounds(0, x_tree_q_max, 0, x_tree_s_max);
+        let x_lent = std::sync::Mutex::new(Some(x_qgroup_par::ScratchParts {
+            tree: interval_tree,
+            gap: gap_scratch,
+            greedy: greedy_align_scratch,
+            helpers: x_helper_scratch,
+            spec: None,
+        }));
         let x_results = x_qgroup_par::run(
             parallel_pool,
             x_qgroup_par::Stage::Prelim,
             order,
             queries.len(),
-            || {
-                (
-                    BlastIntervalTree::new(0, x_tree_q_max, 0, x_tree_s_max),
-                    GapAlignScratch::new(),
-                    GreedyAlignScratch::new(),
-                )
-            },
-            |(tree, gap, greedy), query| {
+            || x_qgroup_par::QueryScratch::first_or_own(&x_lent, x_tree_q_max, x_tree_s_max),
+            |scratch, query| {
+                let x_qgroup_par::ScratchParts {
+                    tree,
+                    gap,
+                    greedy,
+                    helpers,
+                    ..
+                } = scratch.parts();
                 let mut hits = x_slices[query as usize]
                     .lock()
                     .expect("each query's hits are taken by one task");
@@ -911,7 +923,7 @@ pub(super) fn gapped_hsp_list(
                         interval_tree: tree,
                         gap_scratch: gap,
                         greedy_align_scratch: greedy,
-                        x_helper_scratch: None,
+                        x_helper_scratch: helpers,
                         prelim_hits: &mut out,
                     },
                 );
@@ -946,7 +958,7 @@ pub(super) fn gapped_hsp_list(
         // query->length is the concatenated length for both strands (2*len + 1). The tree is
         // the subject scratch's (`x_tree`), given this chunk's ranges here, inside the gapped
         // stage of a chunk with initial hits (a chunk without one returns before it,
-        // `prelim_subject::prelim_chunk_hits`); the query group tasks above set up their own.
+        // `prelim_subject::prelim_chunk_hits`); the query groups above give it the same ranges.
         interval_tree.reset_with_bounds(
             0,                                // q_min
             (query_concat_length + 1) as i32, // q_max

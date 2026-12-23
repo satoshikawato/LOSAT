@@ -2,17 +2,17 @@ use super::*;
 
 #[test]
 fn the_plan_hands_out_the_largest_queries_first() {
-    let order = plan(&[3, 0, 3, 3, 1, 2], Stage::Prelim).expect("no query above a quarter");
+    let order = plan(&[3, 0, 3, 3, 1, 2], Stage::Prelim).expect("queries with HSPs");
     assert_eq!(order, vec![0, 2, 3, 5, 4]);
 }
 
 #[test]
-fn the_owner_loop_stays_for_one_query_or_a_dominant_one() {
-    assert!(plan(&[0, 7, 0], Stage::Traceback).is_none());
+fn every_stage_with_hsps_runs_per_query() {
+    assert!(plan(&[0, 0], Stage::Traceback).is_none());
     assert!(plan(&[], Stage::Traceback).is_none());
-    // 5 of 16 is above a quarter, 4 of 16 is not.
-    assert!(plan(&[5, 4, 4, 3], Stage::Traceback).is_none());
-    assert!(plan(&[4, 4, 4, 4], Stage::Traceback).is_some());
+    // One query with HSPs, or one with most of them, runs per query too.
+    assert_eq!(plan(&[0, 7, 0], Stage::Traceback), Some(vec![1]));
+    assert_eq!(plan(&[1, 90, 2], Stage::Traceback), Some(vec![1, 2, 0]));
 }
 
 #[test]
@@ -40,11 +40,11 @@ fn in_query_order_reads_slices() {
 }
 
 #[test]
-fn the_rule_names_empty_stages_and_dominant_queries() {
+fn the_rule_names_empty_stages_only() {
     assert_eq!(choose(&[0, 0, 0]), Choice::Empty);
     assert_eq!(choose(&[]), Choice::Empty);
-    assert_eq!(choose(&[0, 7, 0]), Choice::Owner);
-    assert_eq!(choose(&[5, 4, 4, 3]), Choice::Owner);
+    assert_eq!(choose(&[0, 7, 0]), Choice::Queries);
+    assert_eq!(choose(&[5, 4, 4, 3]), Choice::Queries);
     assert_eq!(choose(&[4, 4, 4, 4]), Choice::Queries);
 }
 
@@ -249,13 +249,16 @@ fn a_run_nested_in_the_tasks_of_a_run_gives_the_serial_results() {
 
 /// No NCBI counterpart (test input): one item of `runs_nested_in_a_pass_with_look_ahead_helpers_do_not_hang`,
 /// in one of three forms that the BLASTN stages take under LOSAT_X_BNQGANY: (0) the per-query
-/// jobs of a subject (`run`, its tasks without helpers); (1) an owner loop with look-ahead
-/// helpers (`xahead::with_helpers`, the loop only takes values), then the per-query jobs; (2) the
-/// claim jobs of listed sequences with per-query jobs nested in their tasks, then an owner loop
-/// with helpers. Returns the same value as `serial_item`.
+/// jobs of a subject (`run`), each task a loop over its query's list with the owner loop's
+/// schedule: look-ahead helpers (`xahead::with_helpers`, the loop only takes values), or, for a
+/// list too short for them, a fork-join on the pool (the speculative batches); (1) an owner loop
+/// with look-ahead helpers, then the per-query jobs; (2) the claim jobs of listed sequences with
+/// per-query jobs nested in their tasks, then an owner loop with helpers. Returns the same value
+/// as `serial_item`.
 #[cfg(feature = "parallel")]
 fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
     use crate::utils::xahead::{with_helpers, Ahead};
+    use rayon::prelude::*;
     let compute = |index: usize, _: &mut ()| busy(works[index]);
     let owner_loop = || {
         let ahead: Ahead<u64> = Ahead::new(4);
@@ -271,6 +274,25 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
             fold_in_order(values)
         })
     };
+    // A query's list (`query_list`), run with helpers (even queries) or with a fork-join.
+    let task_loop = |work: u64, with_ahead: bool| {
+        let list = query_list(work);
+        let compute = |index: usize, _: &mut ()| busy(list[index]);
+        if with_ahead {
+            let ahead: Ahead<u64> = Ahead::new(1);
+            with_helpers(Some(&ahead), vec![(), ()], &compute, || {
+                fold_in_order((0..list.len()).map(|index| {
+                    ahead.announce(index, list.len(), |_| true);
+                    ahead
+                        .take(index, &mut (), &compute)
+                        .unwrap_or_else(|| compute(index, &mut ()))
+                }))
+            })
+        } else {
+            let values: Vec<u64> = pool.install(|| list[..].par_iter().map(|&w| busy(w)).collect());
+            fold_in_order(values)
+        }
+    };
     let per_query = |works: &[u64]| {
         let order: Vec<u32> = (0..works.len() as u32).rev().collect();
         let parts = run(
@@ -279,11 +301,7 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
             &order,
             works.len(),
             || (),
-            |_, query| {
-                with_helpers(None::<&Ahead<u64>>, std::iter::empty(), &compute, || {
-                    busy(works[query as usize])
-                })
-            },
+            |_, query| task_loop(works[query as usize], query % 2 == 0),
         );
         fold_in_order(parts.into_iter().map(|part| part.expect("every query")))
     };
@@ -307,11 +325,24 @@ fn nested_item(pool: &SearchPool<'_>, works: &[u64], form: usize) -> u64 {
     }
 }
 
+/// No NCBI counterpart (test input): the list of one query of `nested_item`, its work in four
+/// parts.
+#[cfg(feature = "parallel")]
+fn query_list(work: u64) -> [u64; 4] {
+    [work / 4, work / 4 + 1, work / 3, work / 2]
+}
+
 /// No NCBI counterpart (test input): `nested_item`'s value, computed on this thread alone.
 #[cfg(feature = "parallel")]
 fn serial_item(works: &[u64], form: usize) -> u64 {
     let owner_loop = || fold_in_order(works.iter().map(|&rounds| busy(rounds)));
-    let per_query = |works: &[u64]| fold_in_order(works.iter().map(|&rounds| busy(rounds)));
+    let per_query = |works: &[u64]| {
+        fold_in_order(
+            works
+                .iter()
+                .map(|&work| fold_in_order(query_list(work).into_iter().map(busy))),
+        )
+    };
     match form {
         0 => per_query(works),
         1 => owner_loop().wrapping_add(per_query(works)),

@@ -377,8 +377,9 @@ fn several_and_split_batches() {
     );
 }
 
-// One query with most of the HSPs keeps the owner loop (counted as `owner=`), and the report is
-// the same; the pieces run per query at 4 threads and on the owner at 1 thread (no pool).
+// One query with most of the HSPs runs per query too (its task is the owner loop on its list),
+// and the report is the same; the pieces run per query at 4 threads and on the owner at 1 thread
+// (no pool).
 #[test]
 fn stats_show_which_form_ran() {
     let stats = "[X_STATS] QGROUPPAR ";
@@ -387,8 +388,8 @@ fn stats_show_which_form_ran() {
     let (expected, _) = blastn(&long, &args, 1, &[OFF]);
     let (report, stderr) = blastn(&long, &args, 4, &[STATS]);
     assert!(report == expected, "one long query: the report differs");
-    assert!(field(&stderr, stats, "owner=") > 0, "{stderr}");
-    assert_eq!(field(&stderr, stats, "traceback="), 0, "{stderr}");
+    assert!(field(&stderr, stats, "traceback=") > 0, "{stderr}");
+    assert!(!stderr.contains("owner="), "{stderr}");
 
     let pieces = Queries::pieces();
     let args = ["-task", "blastn"];

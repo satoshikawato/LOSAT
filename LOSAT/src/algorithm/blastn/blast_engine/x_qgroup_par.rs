@@ -61,13 +61,18 @@
 //! The queries are handed out to the threads from an atomic counter, the query with the most HSPs
 //! first (the counts are known before each stage), each thread with its own tree and alignment
 //! scratch; measured on 5,000 cDNAs, that order keeps 16 threads 0.99 busy where contiguous groups
-//! of queries kept them 0.66-0.79 busy. The owner loop with the look-ahead stays where a batch has
-//! fewer than two queries with HSPs or one query holds more than a quarter of the stage's HSPs (a
-//! long genome query: the loop's helpers then do better than the queries), and on the diagnostic
-//! paths (`-verbose`, LOSAT_DEBUG_BLASTN, BLEMIR_DEBUG, LOSAT_DEBUG_COORDS, the trace of
-//! `utils/blastn_trace`), which print in the loop's order. Each job of `run` makes its state
-//! (tree, alignment scratch) when it takes its first query, so a stage makes at most one state per
-//! job that found work.
+//! of queries kept them 0.66-0.79 busy. Every stage with HSPs runs so, also where one query has
+//! them all or most of them (a long genome query): each task runs its query's list with the owner
+//! loop's schedule (the look-ahead helpers where the list holds at least two windows of HSPs, else
+//! the traceback's speculative batches), so one query alone is the owner loop on that query's
+//! list, and a query far longer than the others gets the pool's idle threads as helpers while the
+//! other tasks run. The owner loop over the subject's list stays only on the diagnostic paths
+//! (`-verbose`, LOSAT_DEBUG_BLASTN, BLEMIR_DEBUG, LOSAT_DEBUG_COORDS, the trace of
+//! `utils/blastn_trace`), which print in the loop's order. The first job of `run` that takes a
+//! query works with the subject's scratch (`QueryScratch::Lent`: its tree, alignment scratch and
+//! the helpers' and batches' scratch), each other job makes a state of its own when it takes its
+//! first query (`QueryScratch::Own`), so a stage with one query makes no state, and a stage makes
+//! at most one state per job that found work besides the subject's.
 //!
 //! With LOSAT_X_BNQGANY, a `-db` search's traceback (`database::traceback_listed`) hands its
 //! listed sequences out through `run` too (`Stage::Listed`), the sequence with the most kept HSPs
@@ -76,15 +81,18 @@
 //! with the parallel iterator that `=0` runs. It does so where the batch's gapped stages run per
 //! query (`x_qgroup_batch`), so LOSAT_X_QGROUPPAR=0 and the diagnostic paths keep the parallel
 //! iterator too: either switch `=0` runs the form without LOSAT_X_BNQGANY. Nesting cannot hang:
-//! a thread waiting in a join of a stage may take any job of the pool, but every job is finite
-//! except the look-ahead helpers (`utils/xahead.rs`), which end when their owner's loop ends, and
-//! that loop never waits on the pool (it only takes values; a per-query task runs without
-//! helpers). So no job waits for one below it on its own thread's stack.
+//! a thread waiting in a join (of a stage, of a speculative batch, or at the end of a loop's
+//! helpers' scope) may take any job of the pool, but every job is finite except the look-ahead
+//! helpers (`utils/xahead.rs`), which end when their owner's loop ends, and a loop with helpers
+//! never waits on the pool until it has ended (it only takes values, and runs no speculative
+//! batch: only a loop without look-ahead does). So the loop a stolen helper waits for runs on a
+//! thread that is not suspended below that helper, and no job waits for one below it on its own
+//! thread's stack.
 //!
 //! With `LOSAT_X_STATS`, `main` prints
-//! `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries= owner=` when a stage
-//! was planned: the stages run per query, the query tasks they ran and the stages with HSPs that
-//! kept the owner loop by the rule. With `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
+//! `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries=` when a stage was
+//! planned: the stages run per query and the query tasks they ran. With
+//! `LOSAT_WASI_THREADS_DEBUG=1` each stage run per query
 //! prints `[losat-thread-stage] program=blastn stage=prelim_queries|traceback_queries` (and a
 //! `-db` traceback's listed sequences under LOSAT_X_BNQGANY `stage=traceback_listed`). In the
 //! per-query form the `[TIMING]` steps inside the stages (alignment, purge passes, re-evaluation,
@@ -101,8 +109,9 @@
 //! search's traceback of its listed sequences).
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
+use super::{BlastIntervalTree, GapAlignScratch, GreedyAlignScratch};
 use crate::utils::threading::SearchPool;
 
 #[cfg(all(
@@ -137,7 +146,6 @@ static PRELIM: AtomicU64 = AtomicU64::new(0);
 static PRELIM_QUERIES: AtomicU64 = AtomicU64::new(0);
 static TRACEBACK: AtomicU64 = AtomicU64::new(0);
 static TRACEBACK_QUERIES: AtomicU64 = AtomicU64::new(0);
-static OWNER: AtomicU64 = AtomicU64::new(0);
 
 /// Which stage a plan or a `run` is for.
 #[derive(Clone, Copy)]
@@ -183,36 +191,23 @@ pub(super) fn counts(query_of: impl Iterator<Item = u32>, num_queries: usize) ->
 enum Choice {
     /// No HSPs: nothing to run.
     Empty,
-    /// The owner loop: fewer than two queries with HSPs, or one query with more than a quarter.
-    Owner,
-    /// The queries as tasks on the pool.
+    /// The queries with HSPs as tasks on the pool (one query alone runs on this thread).
     Queries,
 }
 
 fn choose(counts: &[u32]) -> Choice {
-    let total: u64 = counts.iter().map(|&count| u64::from(count)).sum();
-    let largest = counts.iter().copied().max().unwrap_or(0);
-    let with_hsps = counts.iter().filter(|&&count| count > 0).count();
-    if total == 0 {
-        Choice::Empty
-    } else if with_hsps < 2 || u64::from(largest) * 4 > total {
-        Choice::Owner
-    } else {
+    if counts.iter().any(|&count| count > 0) {
         Choice::Queries
+    } else {
+        Choice::Empty
     }
 }
 
 /// The order in which the queries with HSPs are handed out (most HSPs first, then query order),
-/// or `None` when the owner loop stays: no HSPs, fewer than two queries with HSPs, or one query
-/// with more than a quarter of the HSPs (counted as `owner=` unless there are no HSPs).
+/// or `None` when there are no HSPs.
 pub(super) fn plan(counts: &[u32], stage: Stage) -> Option<Vec<u32>> {
     match choose(counts) {
         Choice::Empty => return None,
-        Choice::Owner => {
-            crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", false);
-            OWNER.fetch_add(1, Ordering::Relaxed);
-            return None;
-        }
         Choice::Queries => {
             crate::utils::xreach::x_reach!("LOSAT_X_QGROUPPAR", true);
         }
@@ -357,6 +352,82 @@ where
     results
 }
 
+/// The scratch one task of a stage works with: the interval tree, the alignment scratch, and the
+/// scratch of the look-ahead helpers and of the traceback's speculative batches (`None` where the
+/// caller gave none: the loop then runs without them, as the owner loop does with that state).
+pub(super) struct ScratchParts<'a> {
+    pub(super) tree: &'a mut BlastIntervalTree,
+    pub(super) gap: &'a mut GapAlignScratch,
+    pub(super) greedy: &'a mut GreedyAlignScratch,
+    pub(super) helpers: Option<&'a mut Vec<(GapAlignScratch, GreedyAlignScratch)>>,
+    pub(super) spec: Option<&'a mut Vec<(GapAlignScratch, GreedyAlignScratch)>>,
+}
+
+/// The scratch of a job of `run` other than the one that took the subject's: made when the job
+/// takes its first query, the helpers' and batches' scratch empty until a loop needs them (the
+/// loops make it, `traceback_list::trace_hsp_list`, `prelim_hsp_list::gapped_score_list`).
+pub(super) struct OwnScratch {
+    tree: BlastIntervalTree,
+    gap: GapAlignScratch,
+    greedy: GreedyAlignScratch,
+    helpers: Vec<(GapAlignScratch, GreedyAlignScratch)>,
+    spec: Vec<(GapAlignScratch, GreedyAlignScratch)>,
+}
+
+/// The state of one job of `run` in a stage: the subject's scratch, lent to the first job that
+/// takes a query (so a stage with one query works with the scratch the owner loop has, and makes
+/// none), or scratch of the job's own.
+pub(super) enum QueryScratch<'s> {
+    Lent(ScratchParts<'s>),
+    Own(Box<OwnScratch>),
+}
+
+impl<'s> QueryScratch<'s> {
+    /// The subject's scratch from `lent` if no job has taken it yet, else new scratch whose tree
+    /// has the ranges of the subject's (`0..q_max` and `0..s_max`, the ranges `lent`'s tree was
+    /// given by the caller).
+    pub(super) fn first_or_own(
+        lent: &Mutex<Option<ScratchParts<'s>>>,
+        q_max: i32,
+        s_max: i32,
+    ) -> Self {
+        let first = lent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        match first {
+            Some(parts) => QueryScratch::Lent(parts),
+            None => QueryScratch::Own(Box::new(OwnScratch {
+                tree: BlastIntervalTree::new(0, q_max, 0, s_max),
+                gap: GapAlignScratch::new(),
+                greedy: GreedyAlignScratch::new(),
+                helpers: Vec::new(),
+                spec: Vec::new(),
+            })),
+        }
+    }
+
+    /// The scratch for one task.
+    pub(super) fn parts(&mut self) -> ScratchParts<'_> {
+        match self {
+            QueryScratch::Lent(parts) => ScratchParts {
+                tree: &mut *parts.tree,
+                gap: &mut *parts.gap,
+                greedy: &mut *parts.greedy,
+                helpers: parts.helpers.as_deref_mut(),
+                spec: parts.spec.as_deref_mut(),
+            },
+            QueryScratch::Own(own) => ScratchParts {
+                tree: &mut own.tree,
+                gap: &mut own.gap,
+                greedy: &mut own.greedy,
+                helpers: Some(&mut own.helpers),
+                spec: Some(&mut own.spec),
+            },
+        }
+    }
+}
+
 /// Sorts `items` stably by `compare`: on `pool` with rayon's parallel merge sort, which is stable
 /// as `sort_by` is, so both give the same order; serially without a pool of two or more threads.
 pub(super) fn sort_stable<T: Send>(
@@ -379,17 +450,14 @@ pub(super) fn sort_stable<T: Send>(
 /// The line `main` prints at exit: the counters (with `LOSAT_X_STATS`, when a stage was planned).
 /// No NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub(super) fn print_summary() {
-    let planned = PRELIM.load(Ordering::Relaxed)
-        + TRACEBACK.load(Ordering::Relaxed)
-        + OWNER.load(Ordering::Relaxed);
+    let planned = PRELIM.load(Ordering::Relaxed) + TRACEBACK.load(Ordering::Relaxed);
     if std::env::var_os("LOSAT_X_STATS").is_some() && planned > 0 {
         crate::report::ostream::diag_line!(
-            "[X_STATS] QGROUPPAR prelim={} prelim_queries={} traceback={} traceback_queries={} owner={}",
+            "[X_STATS] QGROUPPAR prelim={} prelim_queries={} traceback={} traceback_queries={}",
             PRELIM.load(Ordering::Relaxed),
             PRELIM_QUERIES.load(Ordering::Relaxed),
             TRACEBACK.load(Ordering::Relaxed),
-            TRACEBACK_QUERIES.load(Ordering::Relaxed),
-            OWNER.load(Ordering::Relaxed)
+            TRACEBACK_QUERIES.load(Ordering::Relaxed)
         );
     }
 }

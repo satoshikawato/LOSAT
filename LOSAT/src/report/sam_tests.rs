@@ -397,6 +397,7 @@ fn a_subject_with_an_empty_handle_has_no_back_clip_n_letters_and_stops_as_a_refe
             title: b"q",
             length: 8,
             letters: b"ACGTACGT",
+            source: None,
         },
         false,
     )

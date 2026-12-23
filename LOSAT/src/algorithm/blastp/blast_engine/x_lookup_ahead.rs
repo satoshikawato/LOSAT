@@ -18,15 +18,24 @@
 //! (`XLookupAhead::run_block`); block i + 1's search then takes the values instead of computing them.
 //!
 //! Item SC2d: blastp-fast's flat table is built ahead in two phases via the 4-byte-per-append
-//! record fill in parts (`x_bp_compressed_block_pass1` + `x_bp_compressed_block_finish`):
-//! 1. Phase 1 starts when block i's table is ready (`lookup_ready`), overlapping with block i's
-//!    preliminary scan: it encodes block i + 1's query frames, runs its Karlin tasks and Pass 1
-//!    record fill (closing at an NCBI batch boundary without pre-counting), holding only ~4 B per
-//!    append plus kept `XSegmentPool` buffers without touching `XFlatSpare`.
-//! 2. Phase 2 starts after block i's preliminary stage (`after_prelim`): block i's thread returns
-//!    its flat table's vectors (`starts`, `hits`, `pv`) to `x_bp_lookup_spare` (`XFlatSpare::give`)
-//!    and hands off to Pass 2/3 (`x_bp_compressed_block_finish`), which recycles `XFlatSpare` and
-//!    runs beside block i's redo tail, traceback and report formatting.
+//! record fill in parts (`x_bp_compressed_block_pass1` + `x_bp_compressed_block_finish`), both
+//! after block i's preliminary stage (`after_prelim`), in one task beside block i's redo tail,
+//! traceback and report formatting:
+//! 1. Block i's thread returns its flat table's vectors (`starts`, `hits`, `pv`) to
+//!    `x_bp_lookup_spare` (`XFlatSpare::give`), lending the table's hits to the records
+//!    (`XDeadHits`), and starts Phase 1: it encodes block i + 1's query frames, runs its Karlin
+//!    tasks and Pass 1 record fill (closing at an NCBI batch boundary without pre-counting),
+//!    holding ~4 B per append plus kept `XSegmentPool` buffers.
+//! 2. Phase 2 (Pass 2/3, `x_bp_compressed_block_finish`) follows in the same task and recycles
+//!    `XFlatSpare`.
+//!
+//! Phase 1 does not start at block i's table (`lookup_ready`, as before 2026-12-23): its records
+//! (4 B per append, about 15 MB for each of the three blocks below) were then held through block
+//! i's whole preliminary scan, on top of block i's table and the scan's state. At blastp-fast's
+//! default sizes on swissprot (300 queries, three blocks, 8 threads; local release builds without
+//! LTO, three runs each) the peak RSS was 83-87 MB that way and 68-69 MB with both phases after the
+//! preliminary stage (line RG-X, PR #2201), below the 80-81 MB of `LOSAT_X_BPLKPAHEAD=0`, whose
+//! inline build holds the records and the new table at once without the lent hits.
 //!
 //! Where a searched batch of block i is split, block i's last table is that of the batch's last
 //! query chunk (`XAheadBlock::x_last_table`), which starts Phase 1 and Phase 2 for block i + 1.
@@ -102,10 +111,11 @@
 //! Memory: for exact blastp two tables are alive at once (block i's, which its search scans, and
 //! block i + 1's), so the peak holds one more table's backbone (0.44 MiB), overflow (about 7-8 MiB
 //! at `LOSAT_X_BPQBLOCK=50000`) and PV array (3.5 KiB), plus block i + 1's query frames and
-//! contexts. For blastp-fast (item SC2d) block i + 1's Phase 1 overlaps with block i's preliminary
-//! stage holding only 4 B per append (reusing `x_bp_segments`), and Phase 2 starts only after block
-//! i's thread gives its flat table's vectors (`starts`, `hits`, `pv`) back to `x_bp_lookup_spare`,
-//! so only one flat table is alive at once while recycling both table vectors and record buffers.
+//! contexts. For blastp-fast (item SC2d) block i + 1's build starts only after block i's thread
+//! gives its flat table's vectors (`starts`, `hits`, `pv`) back to `x_bp_lookup_spare`, so neither
+//! its records (4 B per append, reusing `x_bp_segments`, paid for by the lent hits) nor its table is
+//! alive during block i's preliminary scan, and only one flat table is alive at once while
+//! recycling both table vectors and record buffers.
 //! For exact blastp, all of the table's
 //! vectors are allocated by the block search's thread (`XAaSpares::x_make_room` when block i's
 //! table is ready, with the zero hits `XCell::PAD_HITS`; each block's table is given back at the
@@ -430,7 +440,7 @@ fn x_built_of<V>(outcome: std::thread::Result<Option<V>>) -> XBuilt<V> {
 
 // No NCBI counterpart: scheduling only (module header: why the scope cannot deadlock); it changes no
 // value NCBI computes.
-/// Lock-only handoff state between Phase 1 (4 B record pass during block i's preliminary scan) and
+/// Lock-only handoff state between Phase 1 (4 B record pass) and
 /// Phase 2 (Pass 2/3 recycling `XFlatSpare` after block i's preliminary scan). Zero blocking waits
 /// inside spawned tasks: whichever side finishes second launches Phase 2.
 #[cfg(all(
@@ -1700,14 +1710,13 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                     )
                 },
                 |prepared| x_finish_compressed_block(prepared, args, searched_queries, pool),
-                |start_phase1, start_phase2| {
-                    let start_next = |_: &BlastpRuntimeLookup| start_phase1();
+                |_, start_phase2| {
                     run(
                         block_range,
                         XAheadBlock {
                             prebuilt: Some(lookup),
                             counted_prebuilt,
-                            start_next: Some(&start_next),
+                            start_next: None,
                             after_prelim_flat: Some(start_phase2),
                             table_taken_later: true,
                         },

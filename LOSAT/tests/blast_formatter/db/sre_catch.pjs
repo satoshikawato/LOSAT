@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "sre_catch",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "in/sre_catch.faa",
+  "number-of-letters": 210,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-24T00:47:00",
+  "number-of-volumes": 1,
+  "bytes-total": 50003,
+  "bytes-to-cache": 333,
+  "files": [
+    "sre_catch.pdb",
+    "sre_catch.phr",
+    "sre_catch.pin",
+    "sre_catch.pnd",
+    "sre_catch.pni",
+    "sre_catch.pog",
+    "sre_catch.pos",
+    "sre_catch.pot",
+    "sre_catch.psq",
+    "sre_catch.ptf",
+    "sre_catch.pto"
+  ]
+}

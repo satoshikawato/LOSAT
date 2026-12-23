@@ -8,4 +8,6 @@
   `3`, `5`, `13` to `16` and `18`, which go on as NCBI BLAST+ does and complete the report with exit status 0.
   Runs that rank no gi complete as without the value. In the mask-information formats, `convert2blastmask`,
   `dustmasker`, `segmasker` and `windowmasker` write the message before the empty document that NCBI BLAST+
-  still writes.
+  still writes. With such a value, `blast_formatter`
+  refuses an `-outfmt 0` to `4` report only where the description line whose rank of a gi fails would print a
+  Seq-align id longer than 65 bytes, which NCBI BLAST+ pads with spaces without end.

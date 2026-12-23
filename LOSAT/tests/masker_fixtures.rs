@@ -925,7 +925,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 184] = [
+const REFUSED_ROWS: [RefusedRow; 186] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2576,6 +2576,26 @@ const REFUSED_ROWS: [RefusedRow; 184] = [
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    // The description line that makes the run's failing read of the rank (an unreadable
+    // SEQ_ID_PREFER_ACCESSION_OVER_GI, also SEQ_ID_AVOID_GI) prints the catch's start, the
+    // Seq-align id's, of 71 bytes (line DBID item seqrank-n1-catchrow): NCBI pads it with spaces
+    // without end, so no record of its run (`cases.d/dbid-seqrank-env.tsv`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "sre_pjl1_0",
+        kind: "ParsedHeader",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "description id longer than 65 bytes",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "sre_djl2_0",
+        kind: "ParsedHeader",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "description id longer than 65 bytes",
     },
 ];
 

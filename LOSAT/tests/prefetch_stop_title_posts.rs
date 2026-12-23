@@ -391,6 +391,53 @@ fn tblastn_drops_the_title_refusals_of_a_batch_after_a_load_that_ends_the_run() 
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The run's end at a report's load before a batch that reports a stored title with a byte outside
+/// ' ' to '~' (line RG-XT unit U10, item K-N): `multidb/mix2_qt` then `tc_qaba`'s first query
+/// (FAM's A) on `multidb/na multidb/nnp tchar/tc_fam5_n`, as above. With the prefetch off LOSAT
+/// refuses a reported subject's such title, whose posts at the reports' reads it does not model
+/// (`common::database::check_reported_title`, `TitleReads::Reports`), and it refused A's subjects
+/// though the second batch's report ended the run: NCBI BLAST+ 2.17.0 writes the two rows and
+/// the stop error alone, exit status 2 (ws probe `rgxt76dev_u10/p4`, cell `kn_off_slen`). Where
+/// the run reaches A's report (A first, `kn_am_slen`), the refusal stands, before any byte.
+#[test]
+fn tblastn_drops_the_reported_title_refusals_of_a_batch_after_a_load_that_ends_the_run() {
+    let dir = temp_dir("tblastn-reported-after-load-end");
+    let mix = std::fs::read_to_string(fixtures().join("multidb/mix2_qt.faa")).unwrap();
+    let a: String = std::fs::read_to_string(tchar("tc_qaba.faa"))
+        .unwrap()
+        .split_inclusive('\n')
+        .take(2)
+        .collect();
+    let env = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    let db = ["multidb/na", "multidb/nnp", "tchar/tc_fam5_n"];
+    let refusal = b"Error: database sequence 17 has a stored title with a byte outside ' ' to '~' \
+        (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the definition \
+        line); this is not supported by LOSAT's TBLASTN\n";
+    for (name, text, stderr, written, status) in [
+        (
+            "ma.faa",
+            format!("{mix}{a}"),
+            STOP,
+            &b"mix2_u\t1043\nP69905.2\t577\n"[..],
+            2,
+        ),
+        ("am.faa", format!("{a}{mix}"), &refusal[..], &b""[..], 1),
+    ] {
+        let query = dir.join(name);
+        std::fs::write(&query, text).unwrap();
+        let extra = ["-evalue", "1e-10"];
+        let output = tchar_run(
+            &dir,
+            "tblastn",
+            (&query, &extra),
+            &db,
+            (&env, "6 qseqid slen"),
+        );
+        check_cell(&format!("tblastn {name}"), output, stderr, written, status);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Where no batch before stops, the run reaches the batch whose title reads, or whose posts before
 /// NCBI's reader error, LOSAT refuses: the refusal is the run's, before any byte (`tc_qv5z` in
 /// `tc_v5z_n`, where w1 hits nothing, and `tc_qv5du` in `tc_du5_n`; NCBI writes V5Z's row with

@@ -1685,8 +1685,7 @@ fn x_replay<const SW: bool>(
             None => redo_at_replay(lists, heaps, matched),
             Some(computed) => match computed.sw_false {
                 Some((evalue, score))
-                    if SW
-                        && heaps[matched.q_idx].would_insert(evalue, score, local_match.oid) =>
+                    if SW && heaps[matched.q_idx].would_insert(evalue, score, local_match.oid) =>
                 {
                     redo_at_replay(lists, heaps, matched)
                 }

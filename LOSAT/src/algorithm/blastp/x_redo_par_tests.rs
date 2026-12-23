@@ -1713,7 +1713,7 @@ fn sw_job_match(test: XSwTest<'_>, oid: u32, case: SwCase) -> XComputed {
     };
     let asked = case.kind != SwKind::NotAsked;
     let inserts = asked && answer(&mut deferred);
-    let sw_false = asked && !inserts && deferred.is_none();
+    let sw_false = (asked && !inserts && deferred.is_none()).then_some((case.evalue, case.score));
     let result = if !inserts {
         no_alignment()
     } else {
@@ -1771,6 +1771,13 @@ fn sw_drive_excluded(
         excluded,
         |_, window| window_seen(window),
     )
+}
+
+thread_local! {
+    /// The redos at a replay (`x_redo_at_replay`: a match ended before its window whose early
+    /// termination test is false at its replay, or a heap test answered FALSE for certain that
+    /// is TRUE there) that `sw_drive_expanding` ran on this thread.
+    static REDOS_AT_REPLAY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// `sw_drive_excluded` with the compact lists of `expand` expanded ahead of the windows, each
@@ -1833,6 +1840,7 @@ fn sw_drive_expanding(
         },
         &mut |lists, heaps, matched| {
             computed.set(computed.get() + 1);
+            REDOS_AT_REPLAY.with(|redos| redos.set(redos.get() + 1));
             sw_job_match(
                 XSwTest::Heap(&heaps[matched.q_idx], 0),
                 x_local_match(lists, matched).oid,
@@ -2146,10 +2154,11 @@ fn a_deferred_heap_test_that_turns_true_is_finished_by_a_continuation_in_the_nex
 }
 
 /// A heap test that a job answered FALSE for certain (`x_sw_heap_test`, on a heap without a NaN
-/// E-value) whose query's heap gains a record with a NaN E-value before its replay is redone at
-/// its replay, as the one-thread loop redoes it: the record's E-value does not order it, so the
-/// test of a candidate with a higher score is TRUE there. On a heap holding such a record the
-/// test is deferred to the replay, never answered FALSE by a job.
+/// E-value) is asked again at its replay, as the one-thread loop asks it, and the match is redone
+/// there where the heap answers TRUE: a record with a NaN E-value that the heap gains before the
+/// replay does not order by its E-value, so the test of a candidate with a higher score is TRUE
+/// there. A test that stays FALSE is not redone. On the heap whose root is that record the job
+/// defers the test to the replay (the last asserts).
 #[test]
 fn a_heap_test_answered_false_is_redone_at_its_replay_where_the_heap_gains_a_nan_evalue() {
     // One query, one list to keep; windows of one job (four matches). Window 1: match 0 keeps
@@ -2157,8 +2166,9 @@ fn a_heap_test_answered_false_is_redone_at_its_replay_where_the_heap_gains_a_nan
     // with the score 50, which replaces the root; match 5's test (0.6, 60) is FALSE for certain
     // on the window's start (0.6 is worse than 0.5) and TRUE at its replay (the scores decide):
     // redone there, its test deferred on the heap with the NaN E-value and TRUE, so the replay
-    // stops and window 3 continues it. Match 6's test, FALSE for certain in its job, is redone
-    // at its replay and turns FALSE.
+    // stops and window 3 continues it. Match 6's test (0.7, 10), FALSE for certain in its job,
+    // is asked at its replay of the heap that holds match 5's (0.6, 60): FALSE, so it is not
+    // redone.
     let lists = || vec![hit_list((0..8).map(|oid| list(oid, 1e-9, false)).collect())];
     let mut query = vec![sw_case(0.5, SwKind::Kept)];
     query.extend((1..4).map(|_| sw_case(0.5, SwKind::NotAsked)));
@@ -2194,10 +2204,10 @@ fn a_heap_test_answered_false_is_redone_at_its_replay_where_the_heap_gains_a_nan
     let (counts, computed) = sw_drive(&mut lists(), &cases, &mut heaps, &alone(1), limits);
     let counts = counts.expect("no error");
     assert_eq!(heap_contents(&heaps), heap_contents(&model));
-    // Eight matches in jobs, match 5 redone at its replay and continued, match 6 redone.
+    // Eight matches in jobs, match 5 redone at its replay and continued; no deferred test turns.
     assert_eq!(
         (counts.turned, counts.continued, counts.windows, computed),
-        (Some(1), 1, 3, 11)
+        (Some(0), 1, 3, 10)
     );
     // The job's answer on the heaps of window 2's start, and on a heap holding the NaN E-value.
     let mut heap = BlastCompoHeap::new(1, ECUTOFF);
@@ -2208,6 +2218,82 @@ fn a_heap_test_answered_false_is_redone_at_its_replay_where_the_heap_gains_a_nan
     heap.insert(list(4, f64::NAN, false), f64::NAN, 50, 4);
     assert!(!x_sw_heap_test(&heap, 0, (0.6, 60, 5), &mut deferred));
     assert_eq!(deferred, Some((0.6, 60)));
+}
+
+/// At a stop, the look-ahead of `x_sw_continued` asks the copy of a later query's heap each heap
+/// test answered FALSE for certain, as the replay asks it: where the copy answers TRUE the replay
+/// redoes the match, which may insert a list, so the look-ahead of that query ends there and
+/// continues no later match of it on the copy (review 1 of PSI-3, S1). A continuation's result is
+/// replayed without its heap test, so a match continued past such a test would insert a list
+/// that the one-thread loop does not keep.
+#[test]
+fn the_look_ahead_ends_where_the_copy_answers_true_to_a_test_answered_false_for_certain() {
+    // Two queries, each alone in its batch, threshold 1; each heap holds (0.5, 40) of a list
+    // outside the search. One window: query 0's match a0 defers its test (0.4, 40), which the
+    // replay answers TRUE, so the replay stops there and carries query 1's matches. Query 1: b0's
+    // test is TRUE for certain (within the cutoff) and its result, a NaN E-value with the score
+    // 50, replaces the root; b1's test (0.6, 60) is FALSE for certain on the window's start and
+    // TRUE after b0's insert (the scores decide), so the replay redoes b1, which keeps (0.3, 60);
+    // b2's deferred test (0.4, 55) is then FALSE, as in the one-thread loop. On the copy after
+    // b0's insert b2's test is TRUE: a look-ahead that did not ask b1's test would continue b2,
+    // whose (0.1, 55) the replay would keep.
+    let lists = || {
+        vec![
+            hit_list(vec![list(0, 1e-9, false)]),
+            hit_list((0..3).map(|oid| list(oid, 1e-9, false)).collect()),
+        ]
+    };
+    let kept = |evalue, score, final_evalue, final_score| SwCase {
+        evalue,
+        score,
+        final_evalue,
+        final_score,
+        kind: SwKind::Kept,
+    };
+    let cases = vec![
+        vec![kept(0.4, 40, 0.4, 40)],
+        vec![
+            kept(1e-20, 40, f64::NAN, 50),
+            kept(0.6, 60, 0.3, 60),
+            kept(0.4, 55, 0.1, 55),
+        ],
+    ];
+    let filled = || {
+        let mut heaps = heaps_of(2, 1);
+        for heap in &mut heaps {
+            heap.insert(list(9, 0.5, false), 0.5, 40, 9);
+        }
+        heaps
+    };
+    let mut model = filled();
+    sw_one_thread(&lists(), &cases, &mut model, &alone(2)).expect("no error");
+    assert_eq!(heap_contents(&model)[0].2, [0]);
+    assert_eq!(heap_contents(&model)[1].2, [1]);
+    let limits = XWindowLimits {
+        jobs: 8,
+        at_risk_jobs: 8,
+    };
+    let mut heaps = filled();
+    let mut first_window = None;
+    let (counts, _) = sw_drive_excluded(
+        &mut lists(),
+        &cases,
+        &mut heaps,
+        &alone(2),
+        limits,
+        &[],
+        |window| {
+            first_window.get_or_insert_with(|| window.matches.clone());
+        },
+    );
+    let counts = counts.expect("no error");
+    assert_eq!(
+        first_window.expect("a window"),
+        [at(0, 0), at(1, 0), at(1, 1), at(1, 2)],
+        "a0 and b0..b2 share the first window"
+    );
+    assert_eq!(heap_contents(&heaps), heap_contents(&model));
+    assert_eq!(counts.continued_by.ahead, 0, "b2 is not continued ahead");
 }
 
 /// At a stop, a carried deferred test that `x_sw_continued` leaves to the replay because the
@@ -2529,7 +2615,10 @@ fn an_excluded_list_after_a_failed_redo_clears_the_failure_unless_the_redo_ends_
 /// NCBI's loop reaches in its order (`sw_one_thread_excluded`). A match's result has its own
 /// E-value and score, drawn apart from its first round's (the test's): the look-ahead of
 /// `x_sw_continued` must insert with the one and test with the other. Each way a carried match
-/// is continued (the stop, the exact look-ahead, the bound) is reached many times.
+/// is continued (the stop, the exact look-ahead, the bound) is reached many times. Some results'
+/// E-values are NaN, so that the replay redoes matches (`x_redo_at_replay`): a test answered
+/// FALSE for certain that is TRUE at its replay, a match ended before its window that is not
+/// ended at its replay.
 #[test]
 fn smith_waterman_windows_give_the_one_thread_heaps_and_error_on_random_searches() {
     let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
@@ -2543,6 +2632,7 @@ fn smith_waterman_windows_give_the_one_thread_heaps_and_error_on_random_searches
     let (mut turned, mut continued, mut ended) = (0, 0, 0);
     let mut continued_by = XContinuedBy::default();
     let (mut batch_failures, mut endless, mut clean) = (0, 0, 0);
+    let redos_before = REDOS_AT_REPLAY.with(std::cell::Cell::get);
     for run in 0..1500 {
         let queries = 1 + rng.below(8);
         let mut batches = Vec::new();
@@ -2584,12 +2674,16 @@ fn smith_waterman_windows_give_the_one_thread_heaps_and_error_on_random_searches
                             30 if run % 4 == 0 => SwKind::Endless,
                             _ => SwKind::Kept,
                         };
-                        // The result: a first-round E-value, or three times or a seventh of the
-                        // test's, and the test's score within three.
-                        let final_evalue = match final_rng.below(first_round.len() + 2) {
+                        // The result: a first-round E-value, three times or a seventh of the
+                        // test's, or NaN (records with a NaN E-value order by their scores, so a
+                        // test answered FALSE for certain may be TRUE at its replay, and a match
+                        // ended before its window may not be ended there); and the test's score
+                        // within three.
+                        let final_evalue = match final_rng.below(first_round.len() + 3) {
                             pick if pick < first_round.len() => first_round[pick],
                             pick if pick == first_round.len() => evalue * 3.0,
-                            _ => evalue / 7.0,
+                            pick if pick == first_round.len() + 1 => evalue / 7.0,
+                            _ => f64::NAN,
                         };
                         let final_score = score - 3 + final_rng.below(7) as i32;
                         SwCase {
@@ -2661,6 +2755,11 @@ fn smith_waterman_windows_give_the_one_thread_heaps_and_error_on_random_searches
             Some(_) => batch_failures += 1,
         }
     }
+    let redos = REDOS_AT_REPLAY.with(std::cell::Cell::get) - redos_before;
+    eprintln!(
+        "PSI3-TEMP turned {turned} continued {continued} {continued_by:?} ended {ended} failed \
+         {batch_failures} endless {endless} clean {clean} changed {changed_by_excluded} redos {redos}"
+    );
     assert!(
         turned > 100
             && continued > 100
@@ -2671,10 +2770,11 @@ fn smith_waterman_windows_give_the_one_thread_heaps_and_error_on_random_searches
             && batch_failures > 50
             && endless > 20
             && clean > 300
-            && changed_by_excluded > 15,
+            && changed_by_excluded > 15
+            && redos > 0,
         "turned {turned} continued {continued} {continued_by:?} ended {ended} failed batches \
              {batch_failures} endless {endless} clean {clean} changed by excluded lists \
-             {changed_by_excluded}"
+             {changed_by_excluded} redos at a replay {redos}"
     );
 }
 
@@ -3117,7 +3217,7 @@ fn smith_waterman_jobs_equal_the_one_thread_call_on_the_window_start_heaps() {
                                 result: no_alignment(),
                                 deferred: Some(asked.expect("asked")),
                                 resume: kept,
-                                sw_false: false,
+                                sw_false: None,
                             });
                             stop_at(index, results);
                         }

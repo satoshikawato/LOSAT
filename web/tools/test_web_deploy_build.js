@@ -722,6 +722,7 @@ test('deploy.mjs publishes nothing when GitHub does not tell the newest commit o
 });
 
 // ---- .github/workflows/web.yml
+// (Its credentials and the pins of its actions: test_web_deploy_tools.js, for every job.)
 
 const workflow = () => readFileSync(join(WORKFLOWS, 'web.yml'), 'utf8');
 /** The text of a job. */
@@ -753,7 +754,6 @@ test('web.yml publishes the engine of `reactors`, then builds the site from the 
   assert.match(site, /^        working-directory: web\/deploy\n        run: npm run build$/m);
   assert.deepEqual(scriptsOf(site), ['npm run build']);
   assert.doesNotMatch(site, /\$\{\{|download-artifact/, 'no token, and the engine comes from the release');
-  for (const [, action] of site.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/);
 });
 
 test('web.yml gives the right to write to engine-archive alone, and never in a pull request or a fork', () => {
@@ -764,7 +764,6 @@ test('web.yml gives the right to write to engine-archive alone, and never in a p
   assert.match(archives, /^    permissions:\n      contents: write\n    steps:/m);
   assert.match(archives, /persist-credentials: false/);
   assert.doesNotMatch(archives.replaceAll(/^ +(path|GH_TOKEN): \$\{\{ .*$/gm, ''), /\$\{\{/, 'no expression in a script');
-  for (const [, action] of archives.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/);
 
   // The expression gives the same in JavaScript as in GitHub Actions.
   const runs = (event_name, ref, inputs = {}, repository = 'satoshikawato/LOSAT') =>

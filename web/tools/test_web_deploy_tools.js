@@ -3,7 +3,8 @@
 //   - web/deploy/cloudflare.config.ts
 //   - web/tools/check_web_dist.mjs
 //   - web/tools/check_deploy_headers.mjs
-//   - the job `deploy-tools` of .github/workflows/web.yml
+//   - the job `deploy-tools` of .github/workflows/web.yml, and what it checks in web.yml and the workflows that web.yml
+//     calls: no credentials, actions and the Playwright image pinned, its own filter
 //
 // Run with: node --test web/tools/test_web_deploy_tools.js
 
@@ -22,7 +23,6 @@ const execFileAsync = promisify(execFile);
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const SOURCE_HEADERS = join(REPO_ROOT, 'web', 'app', 'public', '_headers');
-const WORKFLOW_PATH = join(REPO_ROOT, '.github', 'workflows', 'web.yml');
 const DEPLOY_CHECK_SCRIPT = join(__dirname, 'check_deploy_headers.mjs');
 const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 const BUNDLE = 'assets/index-B2QqZQDy.js';
@@ -1288,21 +1288,178 @@ test('check_deploy_headers CLI checks the site of --url and names it', async () 
   });
 });
 
-test('web.yml holds no credentials, pins its actions, and `web result` waits for the job of these tests', () => {
-  const workflow = readFileSync(WORKFLOW_PATH, 'utf8');
-  // Cloudflare publishes the site (web/deploy/README.md): without a secret or a variable, nothing here can.
-  assert.doesNotMatch(workflow, /\$\{\{[^}]*\b(?:secrets|vars)\b/);
-  const uses = (text) => [...text.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map((match) => match[1]);
-  const actions = uses(workflow);
-  assert.ok(actions.length > 0);
-  for (const action of actions) {
-    // A workflow of this repository (`uses: ./.github/workflows/web-walk.yml`) runs at the caller's
-    // commit, which pins it; the actions it uses are pinned like web.yml's own.
-    const called = action.startsWith('./.github/workflows/') ? uses(readFileSync(join(REPO_ROOT, action), 'utf8')) : [action];
-    for (const pinned of called) {
-      assert.match(pinned, /@[0-9a-f]{40}$/, `action must be pinned by full 40-char commit SHA: ${pinned} (${action})`);
+// ---- .github/workflows/web.yml and the workflows that it calls
+
+/** A path from the repository's root, read as text. */
+const readRepoFile = (path) => readFileSync(join(REPO_ROOT, path), 'utf8');
+const LOCKFILE = 'web/package-lock.json';
+
+/** A workflow's text without its comment lines. */
+const uncommented = (text) => text.replace(/^[ \t]*#.*$/gm, '');
+
+/**
+ * The value of each `uses:` key of a workflow: in a block mapping (`- uses: x`, `uses: x`, or the value on the next
+ * line) or in a flow one (`- { name: n, uses: x }`).
+ */
+const usesOf = (text) => [...uncommented(text).matchAll(/(?:^[ \t]*(?:-[ \t]*)?|[{,][ \t]*)uses:\s*([^\s#,}]+)/gm)].map((match) => match[1]);
+
+/**
+ * A workflow of this repository that a job calls (`uses: ./.github/workflows/web-walk.yml`): GitHub runs it at the
+ * caller's commit, which pins it, and its text is part of the run.
+ */
+const LOCAL_WORKFLOW = /^\.\/\.github\/workflows\/[^/]+$/;
+
+/**
+ * The files of a run of web.yml, by path from the repository's root: web.yml and every workflow of this repository
+ * that it calls, and that those call.
+ */
+function workflowRun(read = readRepoFile) {
+  const files = new Map();
+  const visit = (path) => {
+    if (files.has(path)) return;
+    files.set(path, read(path));
+    for (const used of usesOf(files.get(path))) if (LOCAL_WORKFLOW.test(used)) visit(used.slice(2));
+  };
+  visit('.github/workflows/web.yml');
+  return files;
+}
+
+/** The jobs of a workflow: the name and the text of each. */
+function jobsOf(text) {
+  const section = /^jobs:[ \t]*\n((?:[ \t]+.*\n|\n)*)/m.exec(uncommented(text))?.[1] ?? '';
+  return [...section.matchAll(/^  ([\w-]+):[ \t]*\n((?:    .*\n|[ \t]*\n)*)/gm)].map(([, name, body]) => [name, body]);
+}
+
+/** The version of @playwright/test that `npm ci` installs for web/app: the entry of the lock file that Node resolves from there. */
+function playwrightVersion(read = readRepoFile) {
+  const { packages } = JSON.parse(read(LOCKFILE));
+  const version = (packages['app/node_modules/@playwright/test'] ?? packages['node_modules/@playwright/test'])?.version;
+  assert.match(version ?? '', /^\d+\.\d+\.\d+/, `${LOCKFILE} has no @playwright/test`);
+  return version;
+}
+
+/**
+ * What is wrong in the files of a run (`workflowRun`), each line naming its file:
+ * - Cloudflare publishes the site (web/deploy/README.md): without a secret or a variable, nothing here can. So no file
+ *   reads one, and no job gives secrets to a workflow that it calls (`secrets: inherit` or a map).
+ * - Every action, and every workflow of another repository, is pinned by a full commit SHA.
+ * - The jobs run in Playwright's image (web.yml's `app` has the reasons): its tag is the version of @playwright/test that
+ *   `npm ci` installs (the image holds the browsers of that version only, so a bump of one without the other fails
+ *   here, not as a missing browser), and its digest pins it as the actions are pinned.
+ */
+function runDefects(files, playwright) {
+  const defects = [];
+  const want = `v${playwright}-noble`;
+  let images = 0;
+  for (const [path, text] of files) {
+    if (/\$\{\{[^}]*\b(?:secrets|vars)\b/.test(text)) defects.push(`${path}: reads a secret or a variable`);
+    for (const [name, body] of jobsOf(text)) {
+      if (/^    uses:/m.test(body) && /^[ \t]+secrets:/m.test(body)) defects.push(`${path}: job ${name} gives secrets to the workflow that it calls`);
+    }
+    for (const action of usesOf(text)) {
+      if (!LOCAL_WORKFLOW.test(action) && !/@[0-9a-f]{40}$/.test(action)) defects.push(`${path}: action must be pinned by full 40-char commit SHA: ${action}`);
+    }
+    for (const line of uncommented(text).split('\n').filter((l) => l.includes('mcr.microsoft.com/playwright'))) {
+      const image = /^[ \t]+(?:image|container):[ \t]*mcr\.microsoft\.com\/playwright:(\S+)$/.exec(line)?.[1];
+      if (image === undefined) {
+        defects.push(`${path}: the Playwright image in a form that this check does not read: ${line.trim()}`);
+        continue;
+      }
+      images += 1;
+      const [tag, digest] = image.split('@');
+      if (tag !== want) defects.push(`${path}: the container image is playwright:${tag}, but @playwright/test installs ${want}: change the tag and the digest together`);
+      if (!/^sha256:[0-9a-f]{64}$/.test(digest ?? '')) defects.push(`${path}: the container image playwright:${image} has no @sha256 digest: pin it as the actions are pinned`);
     }
   }
+  if (images === 0) defects.push('no Playwright image in the run');
+  return defects;
+}
+
+test('web.yml and the workflows that it calls hold no credentials and pin their actions and their Playwright image', () => {
+  const files = workflowRun();
+  assert.ok(usesOf(files.get('.github/workflows/web.yml')).length > 0);
+  assert.deepEqual(runDefects(files, playwrightVersion()), []);
+});
+
+test('the checks of a run of web.yml read every workflow that it calls, and refuse what it must not hold', () => {
+  const sha = 'a'.repeat(40);
+  const digest = `sha256:${'0'.repeat(64)}`;
+  const fake = {
+    '.github/workflows/web.yml': [
+      'on: pull_request',
+      'jobs:',
+      '  app:',
+      '    container:',
+      `      image: mcr.microsoft.com/playwright:v1.2.3-noble@${digest}`,
+      '    steps:',
+      `      - uses: actions/checkout@${sha} # v7`,
+      '      # - uses: actions/not-a-step@v1',
+      '  walk:',
+      '    uses: ./.github/workflows/called.yml',
+      '    secrets: inherit',
+      '',
+    ].join('\n'),
+    '.github/workflows/called.yml': [
+      'on: workflow_call',
+      'jobs:',
+      '  walk:',
+      '    container:',
+      '      image: mcr.microsoft.com/playwright:v1.2.3-noble',
+      '    env:',
+      '      CF: ${{ secrets.CLOUDFLARE_API_TOKEN }}',
+      '    steps:',
+      '      - uses: actions/checkout@v7',
+      '      - { name: cache, uses: actions/cache@v5 }',
+      '      - uses: ./.github/actions/local-thing',
+      '  nested:',
+      '    uses: ./.github/workflows/nested.yml',
+      '',
+    ].join('\n'),
+    '.github/workflows/nested.yml': [
+      'jobs:',
+      '  n:',
+      "    container: 'mcr.microsoft.com/playwright:v1.2.3-noble'",
+      '    steps:',
+      '      - uses:',
+      '          actions/setup-node@v7',
+      '      - run: echo ${{ vars.CLOUDFLARE_ACCOUNT_ID }}',
+      '',
+    ].join('\n'),
+  };
+  const files = workflowRun((path) => fake[path]);
+  assert.deepEqual([...files.keys()], ['.github/workflows/web.yml', '.github/workflows/called.yml', '.github/workflows/nested.yml']);
+  assert.deepEqual(runDefects(files, '1.2.3'), [
+    '.github/workflows/web.yml: job walk gives secrets to the workflow that it calls',
+    '.github/workflows/called.yml: reads a secret or a variable',
+    '.github/workflows/called.yml: action must be pinned by full 40-char commit SHA: actions/checkout@v7',
+    '.github/workflows/called.yml: action must be pinned by full 40-char commit SHA: actions/cache@v5',
+    '.github/workflows/called.yml: action must be pinned by full 40-char commit SHA: ./.github/actions/local-thing',
+    '.github/workflows/called.yml: the container image playwright:v1.2.3-noble has no @sha256 digest: pin it as the actions are pinned',
+    '.github/workflows/nested.yml: reads a secret or a variable',
+    '.github/workflows/nested.yml: action must be pinned by full 40-char commit SHA: actions/setup-node@v7',
+    `.github/workflows/nested.yml: the Playwright image in a form that this check does not read: container: 'mcr.microsoft.com/playwright:v1.2.3-noble'`,
+  ]);
+  // A bump of @playwright/test without the image, and a run without the image.
+  const web = new Map([['.github/workflows/web.yml', fake['.github/workflows/web.yml'].replace(/    uses: \.\/[^]*/, '')]]);
+  assert.deepEqual(runDefects(web, '1.2.4'), [
+    '.github/workflows/web.yml: the container image is playwright:v1.2.3-noble, but @playwright/test installs v1.2.4-noble: change the tag and the digest together',
+  ]);
+  assert.deepEqual(runDefects(new Map([['.github/workflows/web.yml', 'jobs:\n  a:\n    steps:\n      - run: true\n']]), '1.2.3'), ['no Playwright image in the run']);
+});
+
+test('`changes` runs `deploy-tools` on a change of any file that the checks of the workflows read', () => {
+  const workflow = readRepoFile('.github/workflows/web.yml');
+  const pattern = /^ +deploy_tools_inputs='([^']+)'$/m.exec(workflow)?.[1];
+  assert.ok(pattern, 'deploy_tools_inputs');
+  assert.match(workflow, /^ +if grep -Eq "\$deploy_tools_inputs" <<< "\$files"; then\n +deploy_tools=true\n/m);
+  // The filter runs grep -E on the pull request's file list: so does this test, one file at a time.
+  const read = [...workflowRun().keys(), LOCKFILE, 'web/tools/test_web_deploy_tools.js'];
+  const missed = read.filter((path) => spawnSync('grep', ['-Eq', '--', pattern], { input: `${path}\n` }).status !== 0);
+  assert.deepEqual(missed, [], `add them to deploy_tools_inputs in web.yml: ${pattern}`);
+});
+
+test('`web result` waits for the job of these tests, which runs them', () => {
+  const workflow = readRepoFile('.github/workflows/web.yml');
   const job = (name) => workflow.match(new RegExp(`^  ${name}:\\n(?:(?:    .*| *)\\n)*`, 'm'))?.[0] ?? '';
   assert.match(job('result'), /^    needs: \[[^\]]*\bdeploy-tools\b/m);
   const tools = job('deploy-tools');

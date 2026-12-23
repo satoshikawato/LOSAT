@@ -122,7 +122,13 @@ jobs:
           #   .github/workflows/web-walk.yml
           walk_inputs='^(web/app/tests/e2e/walk/.*|web/app/tests/e2e/random-walk\.spec\.ts|\.github/workflows/web-walk\.yml)$'
           # The files that the tests of `deploy-tools` read: a change of the engine alone does not run them.
-          deploy_tools_inputs='^(web/.*|LOSAT/tests/wasi_[^/]*\.js|\.github/workflows/web\.yml)$'
+          # They check this file and the workflows that it calls (web/tools/test_web_deploy_tools.js asks
+          # this list to hold each of those).
+          #   web/**
+          #   LOSAT/tests/wasi_*.js
+          #   .github/workflows/web.yml
+          #   .github/workflows/web-walk.yml (job `walk`)
+          deploy_tools_inputs='^(web/.*|LOSAT/tests/wasi_[^/]*\.js|\.github/workflows/web\.yml|\.github/workflows/web-walk\.yml)$'
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" -q '.[].filename')
           echo "Changed files:"
           printf '%s\n' "$files"
@@ -149,6 +155,8 @@ jobs:
 
   # The tools that publish LOSAT Web (web/deploy/README.md), without credentials: their tests, and the configuration
   # as the pinned cf reads it. `result` needs this job, so an update of cf that cannot read it does not merge into dev.
+  # The tests also check this file and the workflows that it calls: no credentials, actions pinned by SHA, the
+  # Playwright image's tag and digest.
   deploy-tools:
     needs: [changes]
     if: needs.changes.outputs.deploy_tools == 'true'
@@ -199,11 +207,13 @@ jobs:
       # Playwright's own image: its browsers (/ms-playwright, PLAYWRIGHT_BROWSERS_PATH) and every
       # system library they need are in it, so no run installs anything from the Ubuntu archive
       # (2026-11-11 its DNS failed and jobs hung for hours; 2026-11-18 its mirror delivered
-      # 50-100 kB/s and the install step timed out at 10, then at 25 minutes). The tag must be
-      # @playwright/test's version in web/app/package.json: the "Playwright image matches" step.
-      # The digest pins the image as the actions here are pinned by SHA; a bump changes the tag and
-      # the digest together (the tag's multi-arch index digest, the Docker-Content-Digest header of
-      # https://mcr.microsoft.com/v2/playwright/manifests/<tag>).
+      # 50-100 kB/s and the install step timed out at 10, then at 25 minutes). The tag must be the
+      # version of @playwright/test that `npm ci` installs (web/package-lock.json): the image holds
+      # the browsers of that version only. The digest pins the image as the actions here are pinned by
+      # SHA; a bump changes the tag and the digest together (the tag's multi-arch index digest, the
+      # Docker-Content-Digest header of https://mcr.microsoft.com/v2/playwright/manifests/<tag>).
+      # Job `deploy-tools` checks both, here and in the workflows that this file calls
+      # (web/tools/test_web_deploy_tools.js), so a bump of one without the other fails there.
       image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
       # Playwright's CI advice for Chromium in a container: a shared IPC namespace, and an init
       # process that reaps the browsers' children.
@@ -248,24 +258,6 @@ jobs:
       - run: npm ci
       - run: npm run check
         if: matrix.project == 'chromium'
-      # The image's tag is the version of @playwright/test that `npm ci` installed (a bump of one
-      # without the other fails here, not as a missing browser): the image holds the browsers of
-      # that version only. Its digest pins it (no tag alone). The one image of the file is checked
-      # here for both jobs (browser-engine runs under the same condition), and so is web-walk.yml's,
-      # the full random walk's (nightly.yml, and `walk` below).
-      - name: Playwright image matches @playwright/test
-        if: matrix.project == 'chromium'
-        run: |
-          want="v$(node -p "require('@playwright/test/package.json').version")-noble"
-          for file in web.yml web-walk.yml; do
-            grep -qE '^ +image: mcr\.microsoft\.com/playwright:' "../../.github/workflows/$file" || { echo "::error::no Playwright image in .github/workflows/$file"; exit 1; }
-          done
-          images=$(grep -hE '^ +image: mcr\.microsoft\.com/playwright:' ../../.github/workflows/web.yml ../../.github/workflows/web-walk.yml | sed 's/.*playwright://')
-          for image in $images; do
-            tag=${image%%@*}
-            [ "$tag" = "$want" ] || { echo "::error::the container image is playwright:$tag, but @playwright/test installs $want: change the tag and the digest in .github/workflows/web.yml and web-walk.yml"; exit 1; }
-            [ "$tag" != "$image" ] || { echo "::error::the container image playwright:$image has no @sha256 digest: pin it as the actions are pinned"; exit 1; }
-          done
       - run: npm run e2e -- --project=${{ matrix.project }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()

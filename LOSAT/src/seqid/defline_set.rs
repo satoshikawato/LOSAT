@@ -836,9 +836,9 @@ impl MatchIndex {
     /// The mark of a chain ([`MatchIndex::chains`]) that is its key's one entry.
     const ONE: u32 = 1 << 31;
 
-    /// An entry or a node as a `u32` below [`MatchIndex::ONE`]: 2^31 Seq-ids would take an
-    /// index table of at least 18 GiB (`chains`: 8 bytes and a control byte per bucket) and,
-    /// from an archive, more than 100 GiB of its text (a Bioseq's text is far above 50 bytes).
+    /// An entry or a node as a `u32` below [`MatchIndex::ONE`]: entry 2^31 is in a list of over
+    /// 2^31 items that the caller holds (16 bytes or more each: 32 GiB), and 2^31 nodes are 16 GiB
+    /// made from 2^29 Seq-ids or more (an id has at most four keys, a node per key added).
     fn small(n: usize) -> u32 {
         u32::try_from(n)
             .ok()

@@ -3952,3 +3952,6 @@ reported sequence found as a query by its own or weak id shows that query's whol
 - `skiphit.fna` (BLASTX, the probe of fact-check FC6C-5 of #2096): `>lcl|qa first kept` (360 random bases, then bases
   1-120 of `../x76/qpn_weak_pir_1.fna`) and `>pir||KCPIR7 q weak_pir skipped` (360 bases), with `-query_loc 361-480`,
   which skips the second: the subject record `pir|KCPIR7|` that `lcl|qa` reports is found weakly as the skipped record.
+- The rows `db.qlo.dl.dom.*` (DELTABLAST's domain section) take no file of this directory: `-db ../x7r/dommain -query
+  ../x7r/dom_qpd.fa -rpsdb ../x7r/domqid -show_domain_hits -query_loc 1-17`, whose domain section reports the profile
+  `lcl|myprof`, found as the query `lcl|myprof` (18 letters) by its own id: NCBI shows its whole record (`Length=18`).

@@ -90,6 +90,13 @@ pub struct PairwiseConfig {
     /// (`blast_formatter` under `-sorthits 3`, which compares the hits by those of their first
     /// HSPs: `hit_sort::HspScores::seq_evalue`); -1 for the others. Empty for every search.
     pub(crate) seq_scores: Vec<(u32, [f64; 2])>,
+    /// The query's HSPs, by index in the query's hits (`HspIndex`) in increasing order, whose
+    /// translated query row has a strand other than plus and minus in its archive's Seq-align
+    /// (unknown, both, both-rev, other or none: `blast_formatter` of a crafted archive of BLASTX
+    /// or TBLASTX): their rows show the plus frame of the row's low end (as a plus row's), and
+    /// the query-anchored formats group them under the minus frame of its high end
+    /// (`query_anchored::HspStrands::strandless_query`). Empty for every search.
+    pub(crate) strandless_query_rows: Vec<u32>,
     /// The Seq-align ids of the query's HSPs, by index in the query's hits (`HspIndex`): each
     /// entry the id of the HSPs from its index to the next entry's, in increasing order
     /// (`seq_align_ids_match`). NCBI's alignment display asks whether each alignment's id
@@ -144,6 +151,7 @@ impl Default for PairwiseConfig {
             global: false,
             table_values: Vec::new(),
             seq_scores: Vec::new(),
+            strandless_query_rows: Vec::new(),
             seq_align_ids: Vec::new(),
             rows_nucleotide: None,
         }
@@ -4138,6 +4146,7 @@ fn section_hsps(
     ),
     is_query: impl Fn(u32) -> bool,
     segments_of: impl FnMut(
+        HspIndex,
         &PairwiseHit,
         &mut super::serial::seqalign::Segments,
     ) -> super::query_anchored::HspStrands,
@@ -4174,6 +4183,7 @@ fn section_hsps_of(
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     mut segments_of: impl FnMut(
+        HspIndex,
         &PairwiseHit,
         &mut super::serial::seqalign::Segments,
     ) -> super::query_anchored::HspStrands,
@@ -4209,7 +4219,7 @@ fn section_hsps_of(
             .iter()
             .zip(&group.subject_hit_indices[&s_idx])
         {
-            let strands = segments_of(hit, &mut segments);
+            let strands = segments_of(hsp, hit, &mut segments);
             // A query row that is a subject's Bioseq has that subject's row (as a subject does).
             let query = match query_of(hsp) {
                 super::query_anchored::SeqKey::Subject(subject) => {
@@ -4311,7 +4321,7 @@ pub(crate) fn blastp_section_hsps(
         parsed,
         is_query,
         query_of,
-        |hit, segments| {
+        |_, hit, segments| {
             if nucleotide {
                 blastn_row_segments(hit, segments)
             } else {
@@ -4356,7 +4366,7 @@ pub(crate) fn blastn_section_hsps(
         parsed,
         is_query,
         query_of,
-        blastn_row_segments,
+        |_, hit, segments| blastn_row_segments(hit, segments),
     )
 }
 
@@ -4393,6 +4403,7 @@ pub(crate) fn blastx_section_hsps(
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
+    strandless: &[u32],
 ) -> super::query_anchored::Hsps {
     // The query's record, in which `blastx_row_segments` makes each HSP's rows (the hits' own).
     section_hsps(
@@ -4401,8 +4412,29 @@ pub(crate) fn blastx_section_hsps(
         group,
         parsed,
         is_query,
-        blastx_row_segments,
+        |hsp, hit, segments| {
+            let strands = blastx_row_segments(hit, segments);
+            query_row_strands(strandless, hsp, hit, hit.hit.query_length, strands)
+        },
     )
+}
+
+/// The strands of the HSP `hit` of a translated query (by index `hsp` in the query's hits), as
+/// its row segments give them (`strands`): `HspStrands::strandless_query` where its query row
+/// has a strand other than plus and minus (`strandless`: `PairwiseConfig::strandless_query_rows`),
+/// in the query's record of `query_length` nucleotides.
+fn query_row_strands(
+    strandless: &[u32],
+    hsp: HspIndex,
+    hit: &PairwiseHit,
+    query_length: usize,
+    strands: super::query_anchored::HspStrands,
+) -> super::query_anchored::HspStrands {
+    if u32::try_from(hsp).is_ok_and(|hsp| strandless.binary_search(&hsp).is_ok()) {
+        strands.strandless_query(hit.hit.q_start.max(hit.hit.q_end), query_length)
+    } else {
+        strands
+    }
 }
 
 /// The Dense-seg segments of a BLASTX HSP, for its rows in outfmt 0 (`write_blastx_alignment`)
@@ -4579,6 +4611,7 @@ fn blastx_anchored_stop(
             group,
             (&[], None),
             |_| false,
+            &config.strandless_query_rows,
         ))?;
     Ok(frees.then_some(EmptyRowsStop::MergeFreesSegment))
 }
@@ -4647,7 +4680,7 @@ pub(crate) fn tblastn_section_hsps(
         group,
         parsed,
         is_query,
-        tblastn_row_segments,
+        |_, hit, segments| tblastn_row_segments(hit, segments),
     )
 }
 
@@ -4666,6 +4699,7 @@ pub(crate) fn tblastx_section_hsps(
     ),
     is_query: impl Fn(u32) -> bool,
     query_length: usize,
+    strandless: &[u32],
 ) -> super::query_anchored::Hsps {
     section_hsps(
         super::query_anchored::Hsps::of_translated_nucleotides(query_length),
@@ -4673,7 +4707,10 @@ pub(crate) fn tblastx_section_hsps(
         group,
         parsed,
         is_query,
-        |hit, segments| tblastx_row_segments(hit, query_length, segments),
+        |hsp, hit, segments| {
+            let strands = tblastx_row_segments(hit, query_length, segments);
+            query_row_strands(strandless, hsp, hit, query_length, strands)
+        },
     )
 }
 
@@ -7739,6 +7776,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
                 (&self.report.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
                 query_length,
+                &self.config.strandless_query_rows,
             )
         })
     }
@@ -8760,6 +8798,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
                     self.database.is_some().then_some(self.loads),
                 ),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                &self.config.strandless_query_rows,
             )
         })
     }

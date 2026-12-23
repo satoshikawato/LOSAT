@@ -1311,8 +1311,8 @@ const PROPERTIES = String.raw`(?:(?:&[^\s,[\]{}]+|![^\s,[\]{}<]*)[ \t]+)*`;
 /**
  * The places where a workflow's text has the key `key`, spelled out (plain, or quoted without an escape): in a block
  * mapping (`key: v`, `- key: v`) or in a flow one (`- { name: n, key: v }`, `[key: v]`), with or without an anchor or
- * a shorthand tag before it (`&a key: v`, `!!str key: v`). `value` reads what follows the colon. A new pattern at each call: a `g` pattern keeps
- * its place between calls.
+ * a shorthand tag before it (`&a key: v`, `!!str key: v`). `value` reads what follows the colon. A new pattern at each
+ * call: a `g` pattern keeps its place between calls.
  */
 const keyAt = (key, value = '') => new RegExp(String.raw`${KEY_START}${PROPERTIES}(["']?)${key}\1[ \t]*:${value}`, 'gm');
 

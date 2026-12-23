@@ -750,14 +750,17 @@ pub(super) fn phi_result_warnings(
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2122-2126
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
-/// What query `query`'s pairwise report (outfmt 0 to 4) of the results `shown` reads, by rank
-/// (`QueryGroup::read_order` of each result's rows' hits as the writer reads them, `reading`;
-/// psiblast's later round's two-part table, `found_before`): one result but PHI-BLAST's, whose
-/// report shows the description lines of each pattern occurrence's result in turn, then the
-/// alignments of each in turn (`PhiCall::lookup_results`, `report::phi_round`), each result's
-/// lines and alignments counted apart (`-num_descriptions`, `-num_alignments`).
-fn pairwise_read_order(
-    titles: &database::ListedTitles<'_>,
+/// What query `query`'s pairwise report (outfmt 0 to 4) of the results `shown` reads, by the key
+/// that the list names the subjects by, a database's rank or a `-subject` record's index
+/// (`QueryGroup::read_order` of each result's rows' hits as the writer reads them, `reading`; a
+/// subject with parsed Seq-ids in `parsed`, by that key, joins the hit before as the writer joins
+/// it, `db_subject::rank_joins_in_hit`; psiblast's later round's two-part table, `found_before`):
+/// one result but PHI-BLAST's, whose report shows the description lines of each pattern
+/// occurrence's result in turn, then the alignments of each in turn (`PhiCall::lookup_results`,
+/// `report::phi_round`), each result's lines and alignments counted apart (`-num_descriptions`,
+/// `-num_alignments`).
+pub(super) fn pairwise_read_order(
+    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     shown: &[Option<BlastpHitList>],
     query: usize,
     engine_counts: &EngineCounts,
@@ -777,8 +780,8 @@ fn pairwise_read_order(
                 crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
             },
             |previous, s_idx| {
-                crate::report::db_subject::rank_joins_as_copy(
-                    &titles.parsed,
+                crate::report::db_subject::rank_joins_in_hit(
+                    parsed,
                     previous as usize,
                     s_idx as usize,
                 )
@@ -836,6 +839,27 @@ fn then_result(
         hits,
         described,
         aligned: aligned + next_aligned,
+    }
+}
+
+/// How the report of the format `outfmt` reads each query's subjects where it is a pairwise one
+/// (outfmt 0 to 4; `PairwiseView::reading` of `-sorthits`, `-sorthsps`, `-num_descriptions` and
+/// `-num_alignments`): the one answer for a database's loads (`prefetch_reported_subjects`, the
+/// first pairwise format's) and the reads of the `-subject` records (`SeqAlignReads::of_batch`,
+/// each format's). `None` for the other formats.
+pub(super) fn pairwise_reading(
+    args: &ResolvedBlastpArgs,
+    outfmt: BlastpReport,
+) -> Option<crate::report::pairwise::PairwiseReading> {
+    match outfmt {
+        BlastpReport::Pairwise(view) => Some(view.reading(
+            args.sort,
+            crate::report::db_subject::Shown {
+                descriptions: args.num_descriptions,
+                alignments: args.num_alignments,
+            },
+        )),
+        _ => None,
     }
 }
 
@@ -1213,16 +1237,9 @@ pub(super) fn prefetch_reported_subjects(
     // writers read them (`PairwiseView::reading`; the formats of a run whose loads they make share
     // one view's order, `FormatThrow::and`), and psiblast's later round's previous set (its
     // two-part table, `psiblast_round`).
-    let pairwise_reading = format_plans.iter().find_map(|outfmt| match outfmt {
-        BlastpReport::Pairwise(view) => Some(view.reading(
-            args.sort,
-            crate::report::db_subject::Shown {
-                descriptions: args.num_descriptions,
-                alignments: args.num_alignments,
-            },
-        )),
-        _ => None,
-    });
+    let pairwise_reading = format_plans
+        .iter()
+        .find_map(|outfmt| pairwise_reading(args, *outfmt));
     let found_before = psi_found_before
         .as_ref()
         .map(|found| found.found.as_slice());
@@ -1952,7 +1969,7 @@ pub(super) fn prefetch_reported_subjects(
                                         let ranks: Vec<usize> =
                                             match pairwise_reading.filter(|_| pairwise_first) {
                                                 Some(reading) => pairwise_read_order(
-                                                    titles,
+                                                    &titles.parsed,
                                                     shown,
                                                     query,
                                                     engine_counts,
@@ -3067,7 +3084,7 @@ fn answer_hit_loads(
                 |query| {
                     pairwise_reading.map_or_else(Default::default, |reading| {
                         pairwise_read_order(
-                            titles,
+                            &titles.parsed,
                             super::phi_hooks::PhiCall::lookup_results(phi, reported_lists, query),
                             query,
                             engine_counts,

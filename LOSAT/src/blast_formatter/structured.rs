@@ -955,9 +955,15 @@ impl Document {
         // before the object's first byte where none (`shown_or_refused`), of one ask of each
         // query's ids (`QueryEntry::seq_ids`): object 1's query Bioseqs' as `open` asked them
         // (`Obj1Queries`), else as the scope asks them here.
+        let load_names = super::tabular::load_names(
+            inputs.database.is_some(),
+            &queries,
+            sets,
+            alignments,
+        );
         let (scope, shown_by_result) = match obj1 {
             Some(Obj1Queries { ids, shown }) => (
-                ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, inputs.loaders, |at| {
+                ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, inputs.loaders, load_names, |at| {
                     ids[at]
                 }),
                 shown,
@@ -968,6 +974,7 @@ impl Document {
                     &queries,
                     &subject_bioseqs,
                     inputs.loaders,
+                    load_names,
                     |at| {
                         let ids = queries[at].seq_ids();
                         asked.push(ids);

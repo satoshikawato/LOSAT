@@ -3934,6 +3934,7 @@ fn x_pipe_plan(
     let mut reading_ended = false;
     let mut input_start = 0;
     while input_start < input.input_lengths.len() || (reads_past_records && !reading_ended) {
+        // The plan's count alone: no scopes take its batches.
         let (input_end, reached_size) = BatchCount::next_batch(
             count.as_mut(),
             &|record| input_records[record].believed_shared(),
@@ -3941,6 +3942,7 @@ fn x_pipe_plan(
             &input.skipped,
             input_start,
             batch_size,
+            None,
         );
         if count.as_ref().is_some_and(BatchCount::met_earlier) {
             break;
@@ -4849,6 +4851,7 @@ fn run_batch_loop(
             &input.skipped,
             input_start,
             sizes.current(),
+            query_scopes.borrow().as_ref(),
         );
         let std::ops::Range { start, end } = input.searched_in(input_start..input_end);
         let reading_ends_here =

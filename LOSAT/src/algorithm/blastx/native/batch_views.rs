@@ -459,6 +459,8 @@ pub(super) fn reread_query_records(
         args.lcase_masking,
         batch_size.max(1),
         None,
+        // No scopes take the batches: the count keeps the run's records itself.
+        None,
         &mut |batch, _| {
             for (at, record) in batch.iter().enumerate() {
                 if inputs.binary_search(&(read + at)).is_ok() {

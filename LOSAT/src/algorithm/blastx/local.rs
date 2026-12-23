@@ -467,7 +467,7 @@ fn scan_xml_titles(
         xml_matrix.is_none(),
         query_scopes,
         (subject_finds, earlier.as_ref()),
-        &mut |deliver| {
+        &mut |deliver, scopes| {
             reader_batches(
                 query_records,
                 query_end,
@@ -477,7 +477,7 @@ fn scan_xml_titles(
                 keep_whole,
                 0,
                 parse_deflines,
-                count.clone(),
+                (count.clone(), scopes),
                 deliver,
                 &mut |_| Ok(()),
             )
@@ -529,18 +529,19 @@ fn batch_shown<'a>(
     }
 }
 
-/// The reader batches of `query_records` as BLASTX's reader makes them (`input_source::BatchCutter`,
-/// the command line's too), given to `deliver` in order: a record's messages (`warn`), then the
-/// record. `query_range` (`-query_loc`) cuts each record to its interval (its whole letters kept
-/// with `keep_whole`, the archive's); the skipped records are kept for the batch's scope
-/// (`FastaRecord::skipped`) with `keep_skipped` (`input_source::QueryStream::keep_skipped`). Under
-/// `-parse_deflines` (`count`) each record counts as NCBI's reader counts it
-/// (`query_batch::BatchCount`). After the records comes `end`, as BLASTX's reader meets it after
-/// the last record it read (`input_source::QueryStream::read_batches`): a reader error stops the
-/// reading in the batch being read, after the messages of its records and of the record the
-/// reader failed on, so that batch is never delivered (line WQA's D10, 2026-11-19); blank lines
-/// alone, an input without a record, are a batch without a query (NCBI's `Empty
-/// CBlastQueryVector`).
+/// The reader batches of `query_records` as BLASTX's reader makes them
+/// (`input_source::BatchCutter`, the command line's too), given to `deliver` in order: a record's
+/// messages (`warn`), then the record. `query_range` (`-query_loc`) cuts each record to its
+/// interval (its whole letters kept with `keep_whole`, the archive's); the skipped records are kept
+/// for the batch's scope (`FastaRecord::skipped`) with `keep_skipped`
+/// (`input_source::QueryStream::keep_skipped`). Under `-parse_deflines` (`count`) each record
+/// counts as NCBI's reader counts it (`query_batch::BatchCount`), asking the run's scope of the
+/// scopes that the batches join (`input_source::CutSettings::scopes`). After the records comes
+/// `end`, as BLASTX's reader meets it after the last record it read
+/// (`input_source::QueryStream::read_batches`): a reader error stops the reading in the batch being
+/// read, after the messages of its records and of the record the reader failed on, so that batch is
+/// never delivered (line WQA's D10, 2026-11-19); blank lines alone, an input without a record, are
+/// a batch without a query (NCBI's `Empty CBlastQueryVector`).
 fn reader_batches(
     query_records: &[fasta_reader::FastaRecord],
     end: &QueryEnd,
@@ -550,7 +551,10 @@ fn reader_batches(
     keep_whole: bool,
     around: usize,
     keep_skipped: bool,
-    count: Option<crate::blastinput::query_batch::BatchCount>,
+    (count, scopes): (
+        Option<crate::blastinput::query_batch::BatchCount>,
+        Option<&super::input_source::ScopesCell>,
+    ),
     deliver: super::input_source::Deliver<'_>,
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
@@ -563,6 +567,7 @@ fn reader_batches(
         hold_skipped: false,
         batch_size,
         count,
+        scopes,
         blank_batch: true,
     });
     for record in query_records {
@@ -954,7 +959,7 @@ fn write_run(
             keep_whole,
             around,
             keep_skipped,
-            count,
+            (count, Some(&query_scopes)),
             &mut |queries, counted| batch_take.deliver_views(queries, counted, deliver),
             warn,
         )

@@ -235,10 +235,10 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     let holding = |held: &ParsedSeqId, program: &str, refused: bool| {
         let mut scope = QueryScope::default();
         if refused {
-            assert!(!scope.add_after_refusal(one(held), &made(one(held)), (0, 2)));
+            assert!(!scope.add_after_refusal(None, one(held), &made(one(held)), (0, 2)));
         } else {
             assert!(!scope
-                .add(one(held), &made(one(held)), (0, 2), program, program)
+                .add(None, one(held), &made(one(held)), (0, 2), program, program)
                 .unwrap());
         }
         scope
@@ -265,17 +265,24 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             for (held, id) in [(&pir_name, &pir_accession), (&pir_accession, &pir_name)] {
                 let mut scope = holding(held, program, refused);
                 assert_eq!(
-                    scope.meets_with_keys(&believed(id), &made(one(id)), program, &mut Vec::new()),
+                    scope.meets_with_keys(
+                        None,
+                        &believed(id),
+                        &made(one(id)),
+                        program,
+                        &mut Vec::new()
+                    ),
                     Meets::New,
                     "{id:?} {refused}"
                 );
                 assert!(!scope
-                    .add(one(id), &made(one(id)), (1, 2), program, program)
+                    .add(None, one(id), &made(one(id)), (1, 2), program, program)
                     .unwrap());
             }
             let scope = holding(&pir_accession, program, refused);
             assert_eq!(
                 scope.meets_with_keys(
+                    None,
                     &believed(&pir_accession),
                     &made(one(&pir_accession)),
                     program,
@@ -288,6 +295,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             let mut scope = holding(&gb_named, program, refused);
             assert_eq!(
                 scope.meets_with_keys(
+                    None,
                     &believed(&gb_name),
                     &made(one(&gb_name)),
                     program,
@@ -296,6 +304,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
                 Meets::Other
             );
             let error = scope.add(
+                None,
                 one(&gb_name),
                 &made(one(&gb_name)),
                 (1, 2),
@@ -306,12 +315,14 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             assert!(error.contains("with and without an accession"), "{error}");
             let mut scope = holding(&gb_named, program, refused);
             let meets = scope.meets_with_keys(
+                None,
                 &believed(&gb_unversioned),
                 &made(one(&gb_unversioned)),
                 program,
                 &mut Vec::new(),
             );
             let added = scope.add(
+                None,
                 one(&gb_unversioned),
                 &made(one(&gb_unversioned)),
                 (1, 2),
@@ -382,7 +393,7 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
             let mut count = BatchCount::new(span, "BLASTP");
             let counted: Vec<usize> = records
                 .iter()
-                .map(|record| count.count(record.believed(), record.seq().len(), false))
+                .map(|record| count.count(record.believed(), record.seq().len(), false, None))
                 .collect();
             let expected = if repeat { [3, 3] } else { [3, 2] };
             assert_eq!(counted, expected, "{first} {second} {span:?}");
@@ -403,7 +414,7 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
     let mut count = BatchCount::new(QueryScopeSpan::Batch, "BLASTP");
     let counted: Vec<usize> = other
         .iter()
-        .map(|record| count.count(record.believed(), record.seq().len(), false))
+        .map(|record| count.count(record.believed(), record.seq().len(), false, None))
         .collect();
     assert_eq!(counted, [3, 2]);
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
@@ -422,7 +433,7 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
         let mut count = BatchCount::new(QueryScopeSpan::Batch, "BLASTP");
         let counted: Vec<usize> = three
             .iter()
-            .map(|record| count.count(record.believed(), record.seq().len(), false))
+            .map(|record| count.count(record.believed(), record.seq().len(), false, None))
             .collect();
         assert_eq!(counted, [3, 2, letters], "{third}");
     }
@@ -433,9 +444,11 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
 /// scope takes it instead of reading the records again (`add_counted_batch`), and answers as a
 /// scope whose own count reads them (`add_batch`): how the records that are not new ones alone met
 /// the scope (a record of another handle, a repeat), the refusal of the repeat, the records'
-/// numbers (one without ids of its own among them has one too), and with the batch's span the
-/// count's scope itself. With the run's span a batch that the count read and no scope took (a run
-/// stopped there) is not in the scope that the reports ask.
+/// numbers (one without ids of its own among them has one too), and the count's part of the batch:
+/// with the batch's span the count's scope itself, with the run's span the batch's records, which
+/// the run's scope takes (review 3 of the item, F7: the count asks the run's scope of the records
+/// before its batch, `QueryScopes::run_scope`). With the run's span a batch that the count read
+/// and no scope took (a run stopped there) is not in the scope that the reports ask.
 #[test]
 fn a_batch_s_scope_takes_what_its_count_read() {
     use super::{BatchCount, Meets, QueryScopeSpan, QueryScopes};
@@ -454,6 +467,8 @@ fn a_batch_s_scope_takes_what_its_count_read() {
     let lengths: Vec<usize> = records.iter().map(|record| record.seq().len()).collect();
     let skipped = [false; 5];
     for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+        let mut taking = QueryScopes::new(span, "BLASTP");
+        let mut making = QueryScopes::new(span, "BLASTP");
         let mut count = BatchCount::new(span, "BLASTP");
         let batch = BatchCount::next_batch(
             Some(&mut count),
@@ -462,13 +477,20 @@ fn a_batch_s_scope_takes_what_its_count_read() {
             &skipped,
             0,
             100,
+            Some(&taking),
         );
         assert_eq!(batch, (5, false), "{span:?}");
         let counted = count.take_counted();
         assert_eq!(counted.records, 5, "{span:?}");
+        // The count's part of the batch goes with what it read, the batch's records alone.
+        let part = counted.scope.as_ref().expect("the count's part");
+        assert_eq!((part.first, part.records), (0, 5), "{span:?}");
+        // The count's next part: of the run's scope after the batch's records, of the batch's span
+        // a new scope.
+        let next = if span == QueryScopeSpan::Run { 5 } else { 0 };
         assert_eq!(
-            counted.scope.is_some(),
-            span == QueryScopeSpan::Batch,
+            (count.scope.first, count.scope.records),
+            (next, 0),
             "{span:?}"
         );
         // The second record is of another handle (new, an earlier id of another form); the
@@ -496,8 +518,6 @@ fn a_batch_s_scope_takes_what_its_count_read() {
             counted.refusal
         );
         assert!(!counted.unexplained, "{span:?}");
-        let mut taking = QueryScopes::new(span, "BLASTP");
-        let mut making = QueryScopes::new(span, "BLASTP");
         let taken = taking.add_counted_batch(&records, &skipped, 0, Some(counted));
         assert!(taken.is_ok(), "{span:?}: {taken:?}");
         assert!(making.add_batch(&records, &skipped, 0).is_ok());
@@ -554,15 +574,131 @@ fn a_batch_s_scope_takes_what_its_count_read() {
     }
     let mut count = BatchCount::new(QueryScopeSpan::Run, "BLASTP");
     let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
-    let counted = count.count_batch(ids(&first));
+    let counted = count.count_batch(ids(&first), run.run_scope());
     run.add_counted_batch(&first, &[false], 0, Some(counted))
         .unwrap();
-    let read = count.count_batch(ids(&stopped));
+    let read = count.count_batch(ids(&stopped), run.run_scope());
     assert_eq!(read.records, 1);
+    assert_eq!(read.scope.as_ref().map(|part| part.first), Some(1));
     assert!(run.of_query(0).found(&local_keys("q1")).is_some());
     assert!(run.of_query(0).found(&local_keys("q2")).is_none());
-    // The run's scope keeps the ids alone: no letters, no handles, no reads of the records.
+    // The run's scope is the one store of the run's records: the count kept none of them, the
+    // run's scope their letters (for the count's questions) until the reading ends.
+    assert!(count.committed.records == 0 && count.scope.records == 0);
+    assert_eq!(
+        (run.adding.letters.as_slice(), run.adding.records),
+        (&[2][..], 1)
+    );
+    run.end_reading();
     assert!(run.adding.letters.is_empty() && run.adding.records == 1);
+    assert!(run.of_query(0).found(&local_keys("q1")).is_some());
+}
+
+/// Review 3 of line RG-XT item pp-names-distinct-bioseq, F7: the run's scope of the queries is the
+/// one store of the run's records (`QueryScopeSpan::Run`). The batches' count adds each batch's
+/// records to a part of its own and asks the run's scope of the records before them
+/// (`QueryScopes::run_scope`), which takes the part with the batch: the count counts every record
+/// as a count that keeps the run's records itself (a count alone), the scopes answer as scopes
+/// whose own count read the batches, and the count keeps none of the run's records. A scope read
+/// before the search, which holds every record of the run, is asked of the records before the
+/// count's batch alone: the count counts alike.
+#[test]
+fn a_count_of_the_run_asks_the_run_s_scope_of_the_batches_before() {
+    use super::{BatchCount, QueryScopeSpan::Run, QueryScopes};
+    let records = parsed_records(
+        concat!(
+            ">gb|KCW99999.1|KCNA a\nMKV\n>q1 b\nMKVLA\n",
+            ">gb|KCW99999.1|KCNB c\nMK\n>q1 d\nMK\n>gb|KCW99999.1|kcna e\nM\n",
+            ">lcl|q4 f\nMKVL\n>gb|KCW99999.1|KCNB g\nM\n"
+        )
+        .as_bytes(),
+    );
+    let batches = [0..2, 2..5, 5..7];
+    // The letters by which each record counts: a record of another handle (KCNB) its own, a
+    // repeat its earlier record's, in an earlier batch or its own.
+    let mut count = BatchCount::new(Run, "BLASTP");
+    let mut alone = Vec::new();
+    for batch in &batches {
+        for record in &records[batch.clone()] {
+            alone.push(count.count(record.believed(), record.seq().len(), false, None));
+        }
+        let _ = count.take_counted();
+        count.end_batch();
+    }
+    assert_eq!(alone, [3, 5, 2, 5, 3, 4, 2]);
+    assert_eq!(count.committed.records, 7);
+    // The count that the run's scope takes from, and scopes whose own count reads the batches.
+    let mut scopes = QueryScopes::new(Run, "BLASTP");
+    let mut making = QueryScopes::new(Run, "BLASTP");
+    let mut count = BatchCount::new(Run, "BLASTP");
+    let mut letters = Vec::new();
+    for batch in &batches {
+        for record in &records[batch.clone()] {
+            let run = scopes.run_scope();
+            letters.push(count.count(record.believed(), record.seq().len(), false, run));
+        }
+        let counted = count.take_counted();
+        count.end_batch();
+        let skipped = vec![false; batch.len()];
+        let batch_records = &records[batch.clone()];
+        scopes
+            .add_counted_batch(batch_records, &skipped, batch.start, Some(counted))
+            .unwrap();
+        making
+            .add_batch(batch_records, &skipped, batch.start)
+            .unwrap();
+    }
+    assert_eq!(letters, alone);
+    for query in 0..records.len() {
+        assert_eq!(
+            QueryScopes::repeat(Some(&scopes), query),
+            QueryScopes::repeat(Some(&making), query),
+            "{query}"
+        );
+        assert_eq!(
+            QueryScopes::xml_show(Some(&scopes), query),
+            QueryScopes::xml_show(Some(&making), query),
+            "{query}"
+        );
+        for id in ["q1", "q4", "q9"] {
+            assert_eq!(
+                scopes.of_query(query).found(&local_keys(id)),
+                making.of_query(query).found(&local_keys(id)),
+                "{query} {id}"
+            );
+        }
+    }
+    assert!(QueryScopes::repeat(Some(&scopes), 6).is_some());
+    assert_eq!(
+        (
+            count.scope.first,
+            count.scope.records,
+            count.committed.records
+        ),
+        (7, 0, 0)
+    );
+    // A scope read before the search: every record of the run.
+    let mut ahead = scopes.read_ahead(Vec::new());
+    let mut count = BatchCount::new(Run, "BLASTP");
+    let mut letters = Vec::new();
+    for batch in &batches {
+        for record in &records[batch.clone()] {
+            let run = ahead.run_scope();
+            letters.push(count.count(record.believed(), record.seq().len(), false, run));
+        }
+        let counted = count.take_counted();
+        count.end_batch();
+        let skipped = vec![false; batch.len()];
+        ahead
+            .add_counted_batch(
+                &records[batch.clone()],
+                &skipped,
+                batch.start,
+                Some(counted),
+            )
+            .unwrap();
+    }
+    assert_eq!(letters, alone);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:713-719
@@ -672,11 +808,11 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
     batch.add_batch(&records[..2], &[false; 2], 0).unwrap();
     assert!(batch.of_query(0).found(&local_keys("c")).is_none());
     assert!(nothing_adding(&batch));
-    // The count's scope of the run (the scopes' own count here, `QueryScopes::own_count`) notes
-    // the letters of each batch's records, not of the records before again: grown by doubling,
-    // its block has room for fewer than twice its records (review 4, N3). The run's scope that
-    // the reports ask keeps the records' ids alone (the records' one reader is the count, line
-    // RG-XT item pp-names-distinct-bioseq).
+    // The run's scope notes the letters of each batch's records that its count read (the
+    // scopes' own count here, `QueryScopes::own_count`), not of the records before again: grown
+    // by doubling, its block has room for fewer than twice its records (review 4, N3). The
+    // count keeps none of the run's records (line RG-XT item pp-names-distinct-bioseq, review 3
+    // F7: one store of them for both readers).
     let mut text = Vec::new();
     for record in 0..80 {
         text.extend_from_slice(format!(">r{record} x\nAC\n").as_bytes());
@@ -688,10 +824,11 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
             .unwrap();
     }
     let count = run.own_count.as_deref().expect("the scopes' own count");
-    let letters = &count.scope.letters;
-    assert_eq!((letters.len(), count.scope.records), (80, 80));
+    assert_eq!((count.scope.first, count.scope.records), (80, 0));
+    assert!(count.committed.letters.is_empty() && count.committed.records == 0);
+    let letters = &run.adding.letters;
+    assert_eq!((letters.len(), run.adding.records), (80, 80));
     assert!(letters.capacity() < 160, "{}", letters.capacity());
-    assert_eq!((run.adding.letters.capacity(), run.adding.records), (0, 80));
 }
 
 // The refusal of two queries of one scope stops the run at the batch of the second, after the
@@ -929,6 +1066,7 @@ fn ncbis_reader_counts_a_repeat_by_its_first_records_letters() {
                 skipped,
                 start,
                 size,
+                None,
             );
             batches.push(batch);
             start = batch.0;
@@ -959,7 +1097,7 @@ fn ncbis_reader_counts_a_repeat_by_its_first_records_letters() {
         [(3, true), (4, false)]
     );
     // Without -parse_deflines each record counts its own letters.
-    let batch = BatchCount::next_batch(None, &|_| None, &lengths, &none, 0, 10);
+    let batch = BatchCount::next_batch(None, &|_| None, &lengths, &none, 0, 10, None);
     assert_eq!(batch, (3, true));
 }
 
@@ -978,9 +1116,10 @@ fn batch_count_scope_of_a_million_queries() {
         text.extend_from_slice(format!(">q{query}\nMK\n").as_bytes());
     }
     let records = parsed_records(&text);
+    // A count alone (no scopes take its batches) keeps the run's records itself (`committed`).
     let mut count = BatchCount::new(QueryScopeSpan::Run, "BLASTP");
     for record in &records {
-        count.count(record.believed(), record.seq().len(), false);
+        count.count(record.believed(), record.seq().len(), false, None);
     }
     count.end_batch();
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
@@ -988,7 +1127,7 @@ fn batch_count_scope_of_a_million_queries() {
         .add_batch(&records, &vec![false; records.len()], 0)
         .expect("no repeated id");
     for (name, scope) in [
-        ("BatchCount", &count.scope),
+        ("BatchCount", &count.committed),
         ("QueryScopes", &scopes.adding),
     ] {
         println!(
@@ -1000,10 +1139,12 @@ fn batch_count_scope_of_a_million_queries() {
         );
         assert_eq!(scope.index.key_count(), 1_090_000, "{name}");
     }
-    // The records' letters are the count's alone (its one reader, line RG-XT item
-    // pp-names-distinct-bioseq): the scopes' run scope keeps the ids.
-    assert_eq!(count.scope.letters.len(), 1_000_000);
-    assert_eq!(scopes.adding.letters.capacity(), 0);
+    // A count that the scopes take from keeps none of the run's records: the run's scope is the
+    // one store of them (line RG-XT item pp-names-distinct-bioseq, review 3 F7).
+    assert_eq!(count.committed.letters.len(), 1_000_000);
+    assert_eq!(scopes.adding.letters.len(), 1_000_000);
+    let own = scopes.own_count.as_deref().expect("the scopes' own count");
+    assert_eq!((own.scope.records, own.committed.records), (0, 0));
 }
 
 // Review 3 of line XT item X7-2a-1, N3: of the ids `>q0` to `>q999999`, `q10000` to `q99999` are
@@ -1949,7 +2090,7 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     let others: Vec<bool> = (0..records.len())
         .map(|n| {
             scope
-                .add(ids(n), &made(n), (n, 3), "BLASTP", "BLASTP")
+                .add(None, ids(n), &made(n), (n, 3), "BLASTP", "BLASTP")
                 .unwrap()
         })
         .collect();
@@ -1959,13 +2100,13 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     );
     let mut first = super::QueryScope::default();
     assert!(!first
-        .add(ids(2), &made(2), (0, 3), "BLASTP", "BLASTP")
+        .add(None, ids(2), &made(2), (0, 3), "BLASTP", "BLASTP")
         .unwrap());
     let mut first = super::QueryScope::default();
     first
-        .add(ids(0), &made(0), (0, 3), "BLASTP", "BLASTP")
+        .add(None, ids(0), &made(0), (0, 3), "BLASTP", "BLASTP")
         .unwrap();
-    assert!(first.add_after_refusal(ids(2), &made(2), (1, 3)));
+    assert!(first.add_after_refusal(None, ids(2), &made(2), (1, 3)));
 }
 
 /// A run whose queries' Seq-ids all differ keeps nothing per query for the XML family formats
@@ -3456,19 +3597,19 @@ fn query_scope_compact_letters_preserves_small_and_overflow_lengths() {
     scope.note_letters((1, 60));
     scope.note_letters((2, (u32::MAX - 1) as usize));
     assert!(scope.long_letters.is_empty());
-    assert_eq!(scope.letter_count(0), 0);
-    assert_eq!(scope.letter_count(1), 60);
-    assert_eq!(scope.letter_count(2), (u32::MAX - 1) as usize);
+    assert_eq!(scope.letter_count(None, 0), 0);
+    assert_eq!(scope.letter_count(None, 1), 60);
+    assert_eq!(scope.letter_count(None, 2), (u32::MAX - 1) as usize);
 
     scope.note_letters((3, u32::MAX as usize));
-    assert_eq!(scope.letter_count(3), u32::MAX as usize);
+    assert_eq!(scope.letter_count(None, 3), u32::MAX as usize);
     #[cfg(target_pointer_width = "64")]
     {
         let huge = (u32::MAX as usize) + 12345;
         scope.note_letters((4, huge));
-        assert_eq!(scope.letter_count(4), huge);
+        assert_eq!(scope.letter_count(None, 4), huge);
         scope.note_letters((4, huge + 1));
-        assert_eq!(scope.letter_count(4), huge + 1);
+        assert_eq!(scope.letter_count(None, 4), huge + 1);
     }
 }
 

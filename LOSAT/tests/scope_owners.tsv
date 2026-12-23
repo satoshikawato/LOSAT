@@ -113,6 +113,12 @@ not-a-site	config.with_strand	the FASTA reader configuration's own `with_strand`
 not-a-site	shown.named	the shown record's own `named`	-
 not-a-site	self.named	a non-owner type's own `named` (the Seq-align reader)	-
 not-a-site	count.named	query_batch::BatchCount's own `named`, the builder of the name in its refusals (QueryScopes::named's, which it copies): it asks nothing and decides no holder	feature/rg-xt-pp-names
+not-a-site	QueryScope::next_record	the number of the record after a query scope's last (a getter): where a count's next part of the run's scope starts, and the number of the record it counts; it asks no key	feature/rg-xt-pp-names
+not-a-site	QueryScope::absorb	a builder: the run's scope of the queries takes a count's part of a batch (its keys, handles and letters), as the records' ids were added one by one before; it asks nothing	feature/rg-xt-pp-names
+not-a-site	QueryIndex::absorb	a builder of an owner's keys: QueryScope::absorb's keys of a count's part, inserted as ScopeIndex::add inserts them; it asks nothing	feature/rg-xt-pp-names
+not-a-site	QueryScope::end_reading	drops what only a scope's reader asks (handles and letters) once no record joins it; it asks nothing	feature/rg-xt-pp-names
+not-a-site	QueryScopes::end_reading	the end of the reading of the run's records (read_batches): QueryScope::end_reading of the run's scope; it asks nothing	feature/rg-xt-pp-names
+not-a-site	QueryScopes::run_scope	the run's scope of the queries (a getter), which the batches' count asks of the records before its batch where the count's own questions are counted (query_batch.rs); it decides nothing	feature/rg-xt-pp-names
 not-a-site	self.unordered	a non-owner type's own `unordered` (db_subject.rs's NoteUses)	-
 not-a-site	lines.bulk	the FASTA reader's lines' own `bulk`	-
 not-a-site	showing_gis().after_calls	the search databases' own `after_calls` (BlastnDatabase, BlastpDatabase, BlastxDatabase, TblastnDatabase and TblastxDatabase: whether a later call's database record holds the taxdb loads of the calls before), counted by the name of QueryScopes::after_calls	feature/rg-xt-x76

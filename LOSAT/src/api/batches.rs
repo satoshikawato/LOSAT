@@ -487,6 +487,7 @@ impl Batches<'_> {
     ) {
         let start = self.next_query;
         let query = self.inputs.query;
+        // The count asks the run's scope of the batches before (`run_scopes`).
         let (end, reached) = BatchCount::next_batch(
             self.count.as_mut(),
             &|record| query.get(record)?.believed_shared(),
@@ -494,6 +495,7 @@ impl Batches<'_> {
             &self.skipped,
             start,
             self.sizes.current(),
+            self.run_scopes.as_ref(),
         );
         if end > start {
             let counted = self.count.as_mut().map(BatchCount::take_counted);
@@ -502,14 +504,18 @@ impl Batches<'_> {
         // The rest, which the count did not read (a batch size of 0), as the scope takes it.
         let rest = start..self.lengths.len();
         let skipped = &self.skipped;
+        let run_scopes = self.run_scopes.as_ref();
         let counted = self.count.as_mut().map(|count| {
-            count.count_batch(query[rest.clone()].iter().enumerate().map(|(at, record)| {
-                (
-                    record.believed(),
-                    record.seq().len(),
-                    !skipped[rest.start + at],
-                )
-            }))
+            count.count_batch(
+                query[rest.clone()].iter().enumerate().map(|(at, record)| {
+                    (
+                        record.believed(),
+                        record.seq().len(),
+                        !skipped[rest.start + at],
+                    )
+                }),
+                run_scopes.and_then(crate::blastinput::query_batch::QueryScopes::run_scope),
+            )
         });
         (rest, false, counted)
     }

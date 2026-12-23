@@ -325,7 +325,7 @@ fn query_handles_find_an_earlier_record_by_its_handle_alone() {
     let mut add = |item: usize, added: &ParsedSeqId| {
         let own = OwnKeys::of(added);
         let earlier = index.add_keys(item, own.keys(), added);
-        handles.add(item, query_handle(added), earlier)
+        handles.add(HandlesBefore::NONE, item, query_handle(added), earlier)
     };
     let str5 = ParsedSeqId::Local(ObjectId::Str(b"5".to_vec()));
     assert!(!add(0, &id("gb|KCW99999.1|KCNA")));
@@ -343,7 +343,7 @@ fn query_handles_find_an_earlier_record_by_its_handle_alone() {
     // As the reader asks: the first record of the id's own key, then the handle.
     let first_holder = |held: &ParsedSeqId| {
         let first = index.first_holder(OwnKeys::of(held).keys()[0])?;
-        handles.first_holder(query_handle(held), first)
+        handles.first_holder(HandlesBefore::NONE, query_handle(held), first)
     };
     for (held, first) in [
         (id("gb|KCW99999.1|KCNA"), Some(0)),
@@ -360,7 +360,11 @@ fn query_handles_find_an_earlier_record_by_its_handle_alone() {
     for alone in ["gb||KCNA", "lcl|abc", "lcl|05"] {
         assert!(!own_key_merges(&id(alone)), "{alone}");
         assert_eq!(query_handle(&id(alone)), None, "{alone}");
-        assert_eq!(handles.first_holder(None, 7), Some(7), "{alone}");
+        assert_eq!(
+            handles.first_holder(HandlesBefore::NONE, None, 7),
+            Some(7),
+            "{alone}"
+        );
     }
 }
 
@@ -374,7 +378,7 @@ fn query_handles_of_records_past_32_bits() {
     let mut add = |item: usize, added: &ParsedSeqId| {
         let own = OwnKeys::of(added);
         let earlier = index.add_keys(item, own.keys(), added);
-        handles.add(item, query_handle(added), earlier)
+        handles.add(HandlesBefore::NONE, item, query_handle(added), earlier)
     };
     let far = 1 << 32;
     assert!(!add(far, &id("gb|KCW99998.1|KCNA")), "no earlier own key");
@@ -389,10 +393,131 @@ fn query_handles_of_records_past_32_bits() {
         let own = index.first_holder(OwnKeys::of(&held).keys()[0]);
         assert_eq!(own, Some(far), "{held:?}");
         assert_eq!(
-            handles.first_holder(query_handle(&held), far),
+            handles.first_holder(HandlesBefore::NONE, query_handle(&held), far),
             first,
             "{held:?}"
         );
+    }
+}
+
+// Review 3 of line RG-XT item pp-names-distinct-bioseq, F7: a reader that adds a batch's records
+// to a store of their own (`query_batch::QueryScope::first`) and asks the run's store of the
+// records before them (`HandlesBefore`) answers as one store of every record, and the run's store
+// that takes the part (`QueryHandles::absorb`) answers as that one store. A store that holds later
+// records too (a scope read before the search) answers alike below the part's first record.
+#[test]
+fn query_handles_of_a_part_after_the_run_s_store_answer_as_one_store() {
+    let records = [
+        "gb|KCW99999.1|KCNA",
+        "gb|KCW99999.1|KCNB",
+        "lcl|5",
+        "gb|KCW99999.1|kcna",
+        "gb|KCW99999.1|KCNC",
+        "gb|KCW99999.1|KCNB",
+        "gnl|db|5",
+        "gb|KCW99999.1|KCNC",
+    ]
+    .map(id);
+    // Every record into one index and one store, and what `add` says of each.
+    let one = |records: &[ParsedSeqId]| {
+        let (mut index, mut handles) = (QueryIndex::default(), QueryHandles::default());
+        let said: Vec<bool> = records
+            .iter()
+            .enumerate()
+            .map(|(item, added)| {
+                let own = OwnKeys::of(added);
+                let earlier = index.add_keys(item, own.keys(), added);
+                handles.add(HandlesBefore::NONE, item, query_handle(added), earlier)
+            })
+            .collect();
+        (index, handles, said)
+    };
+    let (whole_index, whole, whole_said) = one(&records);
+    let asked = [
+        "gb|KCW99999.1|KCNA",
+        "gb|KCW99999.1|KCNB",
+        "gb|KCW99999.1|KCNC",
+        "gb|KCW99999.1|KCND",
+        "lcl|5",
+        "gnl|db|5",
+    ]
+    .map(id);
+    for below in 0..=records.len() {
+        // The run's store of the records before `below` (`run`), or of every record (`ahead`).
+        let (run_index, run, _) = one(&records[..below]);
+        for (earlier_index, earlier) in [(&run_index, &run), (&whole_index, &whole)] {
+            let before = HandlesBefore {
+                store: Some(earlier),
+                below,
+            };
+            let (mut index, mut part) = (QueryIndex::default(), QueryHandles::default());
+            for (item, added) in records.iter().enumerate().skip(below) {
+                let own = OwnKeys::of(added);
+                let within = index.add_keys(item, own.keys(), added);
+                let earlier = own
+                    .keys()
+                    .iter()
+                    .filter_map(|&key| earlier_index.first_holder(key))
+                    .filter(|&first| first < below)
+                    .min()
+                    .or(within);
+                let said = part.add(before, item, query_handle(added), earlier);
+                assert_eq!(said, whole_said[item], "{below} {item}");
+            }
+            for held in &asked {
+                let key = OwnKeys::of(held).keys()[0];
+                let first = earlier_index
+                    .first_holder(key)
+                    .filter(|&first| first < below)
+                    .or_else(|| index.first_holder(key));
+                let expected = whole_index.first_holder(key).and_then(|first| {
+                    whole.first_holder(HandlesBefore::NONE, query_handle(held), first)
+                });
+                assert_eq!(
+                    first.and_then(|first| part.first_holder(before, query_handle(held), first)),
+                    expected,
+                    "{below} {held:?}"
+                );
+            }
+        }
+        // The run's store takes the part: one store.
+        let (mut run_index, mut run, _) = one(&records[..below]);
+        let (mut index, mut part) = (QueryIndex::default(), QueryHandles::default());
+        let before = HandlesBefore {
+            store: Some(&run),
+            below,
+        };
+        for (item, added) in records.iter().enumerate().skip(below) {
+            let own = OwnKeys::of(added);
+            let within = index.add_keys(item, own.keys(), added);
+            let earlier = own
+                .keys()
+                .iter()
+                .filter_map(|&key| run_index.first_holder(key))
+                .min()
+                .or(within);
+            part.add(before, item, query_handle(added), earlier);
+        }
+        run_index.absorb(&index);
+        run.absorb(part);
+        for held in &asked {
+            let key = OwnKeys::of(held).keys()[0];
+            let found = |index: &QueryIndex, handles: &QueryHandles| {
+                index.first_holder(key).and_then(|first| {
+                    handles.first_holder(HandlesBefore::NONE, query_handle(held), first)
+                })
+            };
+            assert_eq!(
+                found(&run_index, &run),
+                found(&whole_index, &whole),
+                "{below} {held:?}"
+            );
+            assert_eq!(
+                run_index.found(&ReportedKeys::of(held, None)),
+                whole_index.found(&ReportedKeys::of(held, None)),
+                "{below} {held:?}"
+            );
+        }
     }
 }
 

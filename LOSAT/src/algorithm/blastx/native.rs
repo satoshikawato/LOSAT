@@ -1068,6 +1068,7 @@ fn run_inner(
             args.lcase_masking,
             batch_size,
             query_range.as_ref(),
+            Some(&query_scopes),
             &mut |queries, counted| batch_take.deliver_views(queries, counted, deliver),
             warn,
             &mut || Ok(crate::report::ostream::before_read(from_cin)?),

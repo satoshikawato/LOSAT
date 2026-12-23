@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Results view of a WindowMasker tool run (WW3b DESIGN §3):
-// Shows "Outputs" and "Run details" (no Hits, no Dot Plot) and the Supported mark for completed runs.
+// Shows "Outputs" and "Run details" (no Hits, no Dot Plot).
 // Outputs preview at most 512 KiB so large counts/FASTA outputs never grow page JS heap;
 // binary outputs show "Binary, <size>". Download streams the full OPFS-backed File.
 // Made counts files (`-out` of `-mk_counts` / `-convert`) offer "Use in BLASTN" and
@@ -12,20 +12,20 @@ import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue';
 import { failureText } from 'losat/domain';
 import { activeSavedCountsTaxid, savedTabCopyOf, type CountsLoader, type SavedTabCopy } from '../application/counts';
 import type { Coordinator, MadeDatabase, MaskDataHandover, SessionCountsEntry, ToolRunView } from '../application/coordinator';
+import type { TakesValue } from '../application/results';
 import { primaryBlastDb } from '../domain/blast-db';
 import { parseTaxid, type CountsMadeMeta } from '../domain/counts';
 import type { ToolFileOrigin, ToolOutputEntry } from '../domain/run';
 import { handedOverName, maskDataName, toolCommandWords } from '../domain/tool-argv';
 import { decodeUtf8Preview, toolRunTitle, toolWritesDirectory } from '../domain/tools';
-import { showSupportBadge, type Badge } from '../domain/verification';
 import type { CountsCopy } from '../ports/counts';
 import { announce } from './announcer';
 import CommandText from './CommandText.vue';
+import DevelopmentBuild from './DevelopmentBuild.vue';
 import { formatBytes, formatDateTime, formatDuration } from './format';
 import OutputText from './OutputText.vue';
 import ReplaceCountsDialog from './ReplaceCountsDialog.vue';
 import TabList from './TabList.vue';
-import VerificationBadge from './VerificationBadge.vue';
 import { useStore } from './useStore';
 
 const PREVIEW_BYTES = 512 * 1024;
@@ -34,8 +34,7 @@ const props = defineProps<{
   coordinator: Coordinator;
   run: ToolRunView;
   counts?: CountsLoader | undefined;
-  badge?: Badge | undefined;
-  takesValue?: ((flag: string) => boolean) | undefined;
+  takesValue?: TakesValue | undefined;
 }>();
 
 const emit = defineEmits<{
@@ -356,7 +355,10 @@ function maskWithCounts(): void {
   });
 }
 
-const command = computed(() => toolCommandWords(props.run.snapshot.argv));
+const command = computed(() => {
+  const { argv, blastdb } = props.run.snapshot;
+  return toolCommandWords(argv, blastdb === undefined ? undefined : { blastdb });
+});
 const toolHeading = computed(() => toolRunTitle(props.run.snapshot.tool, props.run.snapshot.stage));
 const duration = computed(() => {
   const { startedAt, endedAt } = props.run.record;
@@ -383,6 +385,8 @@ function originText(origin: ToolFileOrigin): string {
       return `made by run ${origin.runNumber}`;
     case 'archive':
       return `from run ${origin.runNumber} (-outfmt 11)`;
+    case 'given':
+      return `given to run ${origin.runNumber}`;
     case 'saved':
       return `saved for taxonomy ID ${origin.taxid}`;
   }
@@ -553,13 +557,7 @@ function originText(origin: ToolFileOrigin): string {
       class="results-group run-details"
       data-testid="run-details"
     >
-      <template v-if="badge && showSupportBadge(badge)">
-        <h3>Support status</h3>
-        <VerificationBadge :badge="badge" />
-      </template>
-      <template v-else-if="badge && badge.exceptions.length > 0">
-        <p v-for="(line, i) in badge.exceptions" :key="`e${i}`" class="notice" data-testid="verification-exception">{{ line }}</p>
-      </template>
+      <DevelopmentBuild :run="run" />
 
       <div class="details-grid">
         <h3>Command</h3>

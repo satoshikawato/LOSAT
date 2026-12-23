@@ -58,6 +58,9 @@ pub struct DbFilterArgs {
     pub negative_ipglist: Option<OsString>,
     /// `-no_taxid_expansion`: the taxids alone, without their descendants.
     pub no_taxid_expansion: bool,
+    /// Whether a given argument excludes `-no_taxid_expansion` (`blastn -window_masker_taxid`):
+    /// a taxid list, which reads the flag, is then NCBI's argument error (`resolve`).
+    pub no_taxid_expansion_excluded: bool,
 }
 
 impl DbFilterArgs {
@@ -107,6 +110,7 @@ impl DbFilterArgs {
                 None
             },
             no_taxid_expansion: args.flag("no_taxid_expansion"),
+            no_taxid_expansion_excluded: args.is_excluded("no_taxid_expansion"),
         })
     }
 }
@@ -293,6 +297,15 @@ impl DbFilterArgs {
         let Some(selected) = self.selected() else {
             return Ok(None);
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2285
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2493-2504
+        // NCBI reads the flag (`args[kArgNoTaxIdExpansion].AsBoolean()`) for the call that reads
+        // the list, so its exception comes before any error of the list.
+        if self.no_taxid_expansion_excluded && matches!(selected, SelectedList::Taxid { .. }) {
+            return Err(crate::cli::command_line_argument_error(
+                crate::ncbi_app::args::excluded_value("no_taxid_expansion").message(),
+            ));
+        }
         let path = SearchPath::from_environment(settings.blastdb.as_deref());
         let (value, is_file, negative) = match selected {
             SelectedList::Gi { value, negative } => {
@@ -371,14 +384,16 @@ impl DbFilterArgs {
                 tax_ids.insert(taxid);
                 match taxonomy.descendants(taxid) {
                     Ok(descendants) => tax_ids.extend(descendants),
-                    // A read that SQLite fails: the statement's destructor posts the error before
-                    // the per-id `catch` (`tax_sqlite::QueryReadFailure`; review 1 of line WQA
-                    // D18b, L3).
-                    Err(ReadError::Unreadable(_)) => {
-                        warnings.post(ERROR, &QueryReadFailure::finalize_post(program))?;
+                    // An error of SQLite's step (a read that fails, a damaged file): the
+                    // statement's destructor posts it before the per-id `catch`
+                    // (`tax_sqlite::QueryReadFailure`; review 1 of line WQA D18b, L3; line RL4
+                    // probe idxtext).
+                    Err(error) => {
+                        if let Some(failure) = QueryReadFailure::of(&error) {
+                            warnings.post(ERROR, &failure.finalize_post(program))?;
+                        }
                         return Err(invalid());
                     }
-                    Err(ReadError::Format(_)) => return Err(invalid()),
                 }
             }
         }

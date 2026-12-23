@@ -1434,7 +1434,7 @@ fn a_lookup_failing_after_the_first_definition_line_keeps_its_ids() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:174-185 (`FindBestChoice` of the empty `m_SubjectId`, a null pointer:
-// NCBI BLAST+ 2.17.0 exits 255) and :262-268 (`staxid` of an `m_SubjectTaxId` that no row set:
+// NCBI BLAST+ 2.17.0 exits 255) and :266-273 (`staxid` of an `m_SubjectTaxId` that no row set:
 // a different number in each run, probe of line RG T7 `6 qseqid sseqid staxid`).
 #[test]
 fn failed_lookups_stop_where_ncbi_has_no_result() {
@@ -2390,6 +2390,69 @@ fn subject_columns_past_int4_are_their_values() {
                     String::from_utf8(out).unwrap(),
                     format!("q1{d}Subject_1{d}{s_start}{d}{s_end}{d}{length}\n"),
                     "outfmt {number}"
+                );
+            }
+        }
+    }
+}
+
+// Line PAUD SIS-2: the count of the rows without end gaps is a function of its own; it equals the
+// loop it replaced (a straight copy here), with and without a matrix, for equal and unequal letters
+// and rows of unequal length (the zip stops at the shorter).
+#[test]
+fn row_counts_equal_the_loop_they_replaced() {
+    fn old_loop(qrow: &[u8], srow: &[u8], matrix: Option<ScoringMatrix>) -> (usize, usize) {
+        let (mut ident, mut positive) = (0usize, 0usize);
+        for (&q, &s) in qrow.iter().zip(srow) {
+            if q == s {
+                ident += 1;
+                positive += 1;
+            } else if matrix
+                .is_some_and(|matrix| crate::utils::matrix::protein_display_score(matrix, q, s) > 0)
+            {
+                positive += 1;
+            }
+        }
+        (ident, positive)
+    }
+    let letters = b"ACDEFGHIKLMNPQRSTVWYXBZUO*-acgtn";
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for len in 0..300usize {
+        // A subject row of mostly equal letters (a hit), one of random letters, one shorter.
+        let qrow: Vec<u8> = (0..len)
+            .map(|_| letters[(next() % letters.len() as u64) as usize])
+            .collect();
+        let near: Vec<u8> = qrow
+            .iter()
+            .map(|&q| {
+                if next() % 4 == 0 {
+                    letters[(next() % letters.len() as u64) as usize]
+                } else {
+                    q
+                }
+            })
+            .collect();
+        let random: Vec<u8> = (0..len)
+            .map(|_| letters[(next() % letters.len() as u64) as usize])
+            .collect();
+        let shorter = &near[..len / 2];
+        for srow in [&near[..], &random[..], shorter] {
+            for matrix in [None, Some(ScoringMatrix::Blosum62)] {
+                assert_eq!(
+                    count_row_ident_and_positives(&qrow, srow, matrix),
+                    old_loop(&qrow, srow, matrix),
+                    "len {len}, matrix {matrix:?}"
+                );
+                assert_eq!(
+                    count_row_ident_and_positives(srow, &qrow, matrix),
+                    old_loop(srow, &qrow, matrix),
+                    "len {len}, matrix {matrix:?}, swapped"
                 );
             }
         }

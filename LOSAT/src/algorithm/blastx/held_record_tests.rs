@@ -275,3 +275,40 @@ fn inline_local_believed_and_fallback_round_trip() {
     assert!(held.extra.is_some());
     assert_reads_alike(&rec, 0);
 }
+
+/// Line RG-XT item X7-6c: a held record that the scope found as a `-subject` record gives the
+/// archive the found query's Bioseq (`HeldRecord::found_query`): under the local id asked, its
+/// title, defline and believed Seq-ids and its whole letters (in the record's case), of a record
+/// read whole and of one cut with its whole letters kept.
+#[test]
+fn a_found_query_is_the_whole_held_record() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    use std::sync::Arc;
+    let mut whole = record(b"ACGTNRYKMSWB", &[(1, 2), (9, 10)], Some(b">pir||KCPIR7 q"));
+    whole.source.as_deref_mut().unwrap().believed = Some(Arc::new(BelievedIds::new(
+        vec![ParsedSeqId::Local(ObjectId::Str(b"KCPIR7".to_vec()))],
+        SeqLocStrand::Both,
+    )));
+    let mut cut = whole.clone();
+    cut.keep_around(3, 9, 2);
+    cut.cut_in_place(3, 9, true);
+    for held in [&whole, &cut] {
+        let found = HeldRecord::of(held, false).found_query("Query_7");
+        assert_eq!(found.internal_id, "Query_7");
+        assert_eq!(found.title, whole.title);
+        // The whole letters in the record's case (the archive packs them case-blind).
+        assert_eq!(found.sequence, whole_letters(&whole).into_owned());
+        assert_eq!(found.sequence, whole_letters(held).into_owned());
+        assert!(found.sequence.eq_ignore_ascii_case(&whole.sequence));
+        let (source, want) = (
+            found.source.as_deref().unwrap(),
+            whole.source.as_deref().unwrap(),
+        );
+        assert_eq!(source.defline, want.defline);
+        assert_eq!(source.believed.as_deref(), want.believed.as_deref());
+        assert!(found.lowercase_masks.is_empty() && found.around.is_none());
+        assert!(found.skipped.is_none());
+    }
+}

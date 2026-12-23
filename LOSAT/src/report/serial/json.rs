@@ -579,7 +579,7 @@ impl Encoder for JsonEncoder<'_> {
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:473-479
-    fn begin_sequence(&mut self, _type_name: &str) {
+    fn begin_sequence(&mut self, _type_name: &'static str) {
         self.start_block();
     }
 
@@ -590,7 +590,7 @@ impl Encoder for JsonEncoder<'_> {
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:517-521
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:715-719
-    fn member(&mut self, name: &str, _tag: u8) {
+    fn member(&mut self, name: &'static str, _tag: u8) {
         self.next_element();
         self.write_key(name);
     }
@@ -621,7 +621,7 @@ impl Encoder for JsonEncoder<'_> {
     /// A CHOICE is an object with one key, the variant's name.
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:533-559
-    fn variant(&mut self, _type_name: &str, name: &str, _tag: u8) {
+    fn variant(&mut self, _type_name: &'static str, name: &'static str, _tag: u8) {
         self.start_block();
         self.next_element();
         self.write_key(name);

@@ -382,6 +382,7 @@ export LOSAT_X_BNHLGROW=1
 export LOSAT_X_BNMAPPED=1
 export LOSAT_X_BNPOPCNT=1
 export LOSAT_X_BNPVONCE=1
+export LOSAT_X_BNQGANY=1
 export LOSAT_X_BNQPACK=1
 export LOSAT_X_BNQPARTS=1
 export LOSAT_X_BNRANKONCE=1
@@ -477,6 +478,7 @@ export LOSAT_X_MBHITPF=1
 export LOSAT_X_MBLUTKEEP=1
 export LOSAT_X_MBLUTONCE=1
 export LOSAT_X_MBLUTPREFAULT=1
+export LOSAT_X_MBONCEBAR=1
 export LOSAT_X_NEWTONBATCH=1
 export LOSAT_X_NEWTONDROP=1
 export LOSAT_X_PAIRPARDISC=1
@@ -3425,10 +3427,13 @@ Rebuilding less:
   `api::run` (`run_collect`), which asks several formats of a search at once; speed; in the strict set from the pull
   request that added it, 2026-12-07; `=0` runs the previous path: the archive has a search of its own, so the call
   runs two psiblast searches with all their rounds; conditional: it acts where a format that cuts after the PSSM comes
-  before the archive and outfmt 18 is not asked, in a search of one round (`-num_iterations 1`) that writes no PSSM
+  before the archive and outfmt 18 is not asked, and at rounds where outfmt 18 comes before the archive, in a search,
+  at any number of rounds since #2097 (the Owner's answer of
+  2026-12-15, Q-PSIARCH-ROUNDS=A; it was one round, `-num_iterations 1`, before), that writes no PSSM
   file (`-out_pssm` and `-out_ascii_pssm` write one at one round only with `-save_pssm_after_last_round`, `-in_pssm`
-  or `-in_msa`) and has no `-phi_pattern`, not of `-subject` with `-in_pssm` or `-in_msa`, and, where that format is
-  0 to 4, without `-num_descriptions`, `-line_length`, `-sorthits` and `-sorthsps`; `algorithm/blastp/args.rs`
+  or `-in_msa`) and has no `-phi_pattern`, not of `-subject` with `-in_pssm` or `-in_msa`, and also after formats 0 to
+  4 with `-num_descriptions`, `-line_length`, `-sorthits` or `-sorthsps` (#2014 removed the clause that kept the
+  archive's own search there, the Owner's answer of 2026-12-10); `algorithm/blastp/args.rs`
   `BlastpArgs::archive_joins` (the rule and its `x_reach!` mark, asked once per call where the archive follows such a
   format) and `BlastpApp::search_cuts`, `blast_engine/report_prep.rs` `UncutLists`): psiblast's formats other than
   XML and JSON cut a copy of each round's hit lists to the shown number of subjects after the round's PSSM is made,
@@ -3438,27 +3443,70 @@ Rebuilding less:
   before it that cuts after the PSSM: that search keeps a copy of the round's lists taken just before the cut,
   recounts and shifts it as it does the cut lists, and the archive writes the copy; the copy is dropped when the
   round's reports are written. The search's first format decides its reads of the subjects (the prefetch, the reads
-  of the PSSM) and the formatting handler's warnings, so the archive keeps a search of its own where they can change
-  what it writes: where it is the call's first format; at rounds after the first and with a PSSM file (the PSSM is
-  made of the subjects' reads that the first format's prefetch and reports leave, as NCBI's own run of each format
-  makes it, so the next round's lists can differ); with `-phi_pattern` (the PHI-BLAST round is written of the lists
-  that the first format reads); with `-subject` and `-in_pssm` or `-in_msa` (that archive is an error, which in the
-  joined search would stop the other formats); after formats 0 to 4 with `-num_descriptions`, `-line_length`,
-  `-sorthits` or `-sorthsps` (the handler's warnings of those options differ by format); and where the organism
-  report (outfmt 18) is asked (that search keeps the lists whole already). XML and JSON (outfmt 5, 13 to 16), which
-  cut before the PSSM and so change the next round, stay apart as before. The Web adapter groups its formats by the
-  same rule (`web_adapter::psiblast_search_cuts`), but it writes the archive only as the format that the argv asks,
-  which comes first in its search, so no Web run joins until the Web writes the archive beside every search (wux3
-  DESIGN 5.1, STREAM_ARCHIVE). The holders' recount of the walk is not run again on the copy: the archive reads only
+  of the PSSM), so the archive keeps a search of its own where they can change what it writes: where it is the call's
+  first format; with a PSSM file; with `-phi_pattern` (the PHI-BLAST round is written of the lists that the first
+  format reads); with `-subject` and `-in_pssm` or `-in_msa` (that archive is an error, which in the joined search
+  would stop the other formats); and where the organism report (outfmt 18) is asked (that search keeps the lists whole
+  already). At more than one round (#2097) an archive after outfmt 18 in its search is treated as a joined archive:
+  the next rounds' PSSMs are made of the report's reads, so it takes the same check at each round boundary under the
+  rule, and where the rule refuses (a PSSM file, `-phi_pattern`, `-subject` with `-in_pssm` or `-in_msa`) it stays in
+  the report's search (the one grouping of the library's `api::run::search_groups`, the Web adapter's and the
+  engine's check) but is stopped before round 1, writing nothing (`BlastpArgs::archive_share`,
+  `ArchiveShare::Alone`), and the archive's run alone below writes it whole: the report is written whole before the
+  archive's error of a `-subject` search, and a call that writes a PSSM file is one search, whose PSSM file is the
+  report's. `=0` keeps it in the report's search, written of the report's reads. The first format also decides
+  the formatting handler's warnings, which differ by format with `-num_descriptions`, `-line_length`, `-sorthits` and
+  `-sorthsps`, but the archive saves those of `-outfmt 11` alone whichever format comes first
+  (`blastinput::report_counts::HandlerLines`, #2014), so they are not a term of the rule; nor is the hit list size of
+  formats 0 to 4, which the formats of one search share (`api::run::search_groups` groups the formats by it). XML and
+  JSON (outfmt 5, 13 to 16), which cut before the PSSM and so change the next round, stay apart as before. The Web
+  adapter groups its formats by the same rule (`web_adapter::psiblast_search_cuts`), but it writes the archive only as
+  the format that the argv asks, which comes first in its search, so no Web run joins until the Web writes the archive
+  beside every search (wux3 DESIGN 5.1, STREAM_ARCHIVE). At more than one round (#2097) the archive shares round 1
+  always. At each round boundary a reads-independence check, made from the reads the PSSM makes and without a search,
+  decides whether the archive-alone run would read the same subjects and make the same PSSM; it says "same" only where
+  that is proven (it errs towards "may differ"), and it does for the common databases (with and without
+  `-parse_seqids`, with taxids, nr, swissprot). The check runs for every archive that shares the reads of its search's
+  first format at rounds under the rule (`BlastpArgs::archive_share`, the one owner of that fact for
+  `api::run::joined_archives` and the round driver), whatever the archive's refusal, and for no other archive (one
+  first in its search, `=0`); the refusal decides only what follows "may differ". When it says "may differ" the joined
+  archive stops at that boundary (`ArchiveDiverged`, a refusal of that format alone, `FormatRefusal::FailsAlone`: the
+  other formats go on; an archive that fails the call, `FailsCall`, which only a caller that shares the search without
+  the library's grouping could give it, fails the call there), and the caller (`api::run`, `run_collect`,
+  `api/archive_rerun.rs`) runs the archive alone as one more search and skips the bytes the joined archive already
+  wrote (they are those of the archive-alone run), so its bytes are those of `=0`'s archive. That run is the archive's
+  call alone: none of the call's other formats (their reads would walk its PSSM's loads out of their order), and the
+  PSSM files it would write are dropped (`archive_rerun::rerun_command`), so a call's PSSM files are those of its
+  first search; that call costs what the
+  call of two searches cost. Where both settings write a call, its bytes are the same; a call that `=0` refuses
+  because LOSAT cannot decide the order of its PSSM's loads may be written joined, where the archive's own reads do
+  not depend on that order. With `-subject` the archive shares round 1 and fails alone at round 2 with the archive's
+  own error (`Empty reference for CSearchDatabase.`): the other formats go on, and the call ends with that error where
+  `=0` runs the archive's own search, after the searches of the formats before it (a search of psiblast's XML, XML2 or
+  JSON between them still runs; `api::run::archive_end_group`); the archive's run alone after a boundary goes there
+  too. Where several joined archives of a search fail, the call's error is the first to fail, as with `=0`, whose
+  archives' own search stops there (`FormatRefusal::take_refusal`, `api::run::joined_ends`). A PSSM file written,
+  `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search as before (after outfmt 18
+  at rounds, its run alone after the report's search). The CLI writes
+  one format per run and does not change. The holders' recount of the walk is not run again on the copy: the archive
+  reads only
   the identities and positives of the first recount, which a second one never overwrites. The same bytes in every
   report: `tests/psiblast_archive_join.rs` (a member of the blastp suite) runs `run_collect` with the formats [6, 11],
-  [0, 6, 7, 11] and [7, 11, 0], and with `-line_length 80` [0, 11] and [6, 11], at `-num_iterations` 1 and 3,
+  [0, 6, 7, 11] and [7, 11, 0], with `-line_length 80` [0, 11] and [6, 11], `-sorthits 1` [2, 11] and `-sorthsps 1`
+  [4, 6, 11], at `-num_iterations` 1 and 3,
   `-max_target_seqs 2` (the cut drops subjects: the joined archive holds more alignments than the table's rows), with
   a query whose reader posts the first format writes, by default and with `=0` (each in a child process), and
   compares every report, the diagnostics, the hit records, the rounds and the statistics; it also shows the grouping
-  on each side of the rule and the sides that `LOSAT_X_REACH` records (a joined call, a call of three rounds). The
+  on each side of the rule and the sides that `LOSAT_X_REACH` records (a joined call, a call of three rounds). At
+  rounds it also runs [0, 18, 11] and [1, 18, 11] on two small lists of databases whose sequences share a Seq-align id,
+  where the archive stops at round 1's boundary and runs alone (each format as alone, through `run` and
+  `run_collect`), and [18, 11] with `-out_pssm` and with
+  `-out_ascii_pssm -save_pssm_after_last_round` (the report and its PSSM file as the report alone writes them, once;
+  the archive as alone). The
   library's unit tests (`api/run_tests.rs`) compare each report of such calls with its format's alone with
-  `-line_length` and `-sorthits` after formats 0 and 6, at two rounds, with `-subject` at three rounds where the
+  `-line_length` and `-sorthits` after formats 0 and 6, with `-line_length`, `-sorthits`, `-sorthsps` and
+  `-num_descriptions` after each format 0 to 4 (the archive is the one of `-outfmt 11` alone), at two rounds, with
+  `-subject` at three rounds where the
   archive fails (outfmt 6 is written whole), with `-in_pssm` and `-in_msa` against `-subject` at one round (the
   archive fails apart), with `-query_loc` against a database and with `-query_loc` and `-subject_loc` against
   `-subject` (joined: the copy is shifted), with several queries on two threads, and with `-phi_pattern`. A call
@@ -3466,10 +3514,12 @@ Rebuilding less:
   later query batch on a refusal that only the first format's reads make, the archive's writer holds the archives
   of the batches before it, where `=0` leaves it empty (its search never starts); the error is the same, and
   `run_collect` returns no report on either side. With a PSSM file the archive joins no search, so a call of two
-  searches that writes one is refused, as before (`api::run`, `pssm_file_option`).
-  Gain: a call at one round that asks the archive after format 0, 6 or 7 runs one search instead of two: about half
-  the instructions and wall time; the calls that do not join (more rounds, no archive) take dev's instructions:u (within
-  0.005 %) and wall time (within 1 %). Memory: the copy of one round's lists, from its cut to the end of its reports;
+  searches that writes one is refused, as before (`api::run`, `pssm_file_option`); after outfmt 18 at rounds such a
+  call is one search, whose PSSM file is the report's, and the archive's run alone writes none.
+  Gain at the pull request that added the switch (one round only then): a call at one round that asks the archive
+  after format 0, 6 or 7 runs one search instead of two: about half the instructions and wall time; the calls that did
+  not join (more rounds, no archive) took dev's instructions:u (within 0.005 %) and wall time (within 1 %); the
+  numbers of #2097 for more rounds are in its pull request. Memory: the copy of one round's lists, from its cut to the end of its reports;
   max RSS 100 % (1/1.0) of dev in every case measured (medians of 21 runs), the joined ones included, up to 995
   subjects (pdbaa with `-evalue 1000 -max_target_seqs 20000`): the copy does not raise the peak there; larger lists
   were not measured. Evidence: line WUX-3a M2, release builds of the native Web adapter harness (formats from
@@ -3477,7 +3527,7 @@ Rebuilding less:
   in one tree path; psiblast with the formats 0, 6, 7 and 11, 1 thread; arms dev / head / head with `=0`. Every
   stream, stderr, exit code and written file equal in 39 cases of the serial build and 13 of the parallel build at 4
   threads. Callgrind Ir at one round: `prot_q.fa -db protdb` 1,626.9 M -> 864.5 M (x0.531), pdbaa 4,533.2 M ->
-  2,288.6 M (x0.505); at three rounds (no join) 15,103.9 / 15,104.0 M and 17,658.1 / 17,657.8 M (x1.000); `=0` within 0.04 % of dev.
+  2,288.6 M (x0.505); at three rounds (no join then) 15,103.9 / 15,104.0 M and 17,658.1 / 17,657.8 M (x1.000); `=0` within 0.04 % of dev.
   Wall time on ws (one pinned core of node 0, median of 5 interleaved runs): 0.220 / 0.110 / 0.220 s and 0.450 / 0.230
   / 0.450 s; three rounds 1.680 / 1.670 / 1.680 s and 1.690 / 1.690 / 1.690 s. Max RSS: 19,456 / 19,456 / 19,456 KiB
   and 17,408 / 17,408 / 17,408 KiB; the 995 subjects 21,504 / 21,504 / 22,528 KiB at 1.460 / 0.740 / 1.450 s (one
@@ -3910,7 +3960,9 @@ Scheduling (each value computed by one thread with the original function; order 
   (the allocation, the fill by the loop or on the pool with the re-threading of `ascending_cells`, and the longest
   chain; seconds, summed).
 - `LOSAT_X_MBLUTONCE=1` (BLASTN megablast and blastn wherever PAIRPAR fills the contiguous megablast lookup
-  table on a pool of two threads or more: `-subject` and `-db`, not with `-limit_lookup` or `BLEMIR_DEBUG`; in the
+  table on a pool of two threads or more: `-subject` and `-db`, also with the database word counts of `limit_lookup`
+  (library only; since 2026-12-13 its readers leave out each word whose count reaches the limit before they write it,
+  as the loop does, where PAIRPAR's own fill and `=0` leave such a table to the loop), not with `BLEMIR_DEBUG`; in the
   strict set since 2026-10-18 (perf/bn-memory-rules, evidence at the end of this entry, "Default ON"): on unless it
   is `0`) each
   query position of that fill is read once (`blastn/x_mb_lookup_once.rs`, the first
@@ -4016,6 +4068,25 @@ Scheduling (each value computed by one thread with the original function; order 
   1-16 threads), because of the slots, not of the round. On this WSL machine (THP `always`) megablast of 5 kb to 4.6
   Mb of MG1655 against LC738868 at 8 threads kept its max RSS within 0.4 MiB of the fill without the round, at 0.57-0.86
   of the time from 150 kb on.
+- `LOSAT_X_MBONCEBAR=1` (BLASTN wherever the read-once fill of `LOSAT_X_MBLUTONCE` builds the contiguous megablast
+  lookup table on a pool; in the strict set since its PR (perf/paud-d1b-mboncebar): on unless it is `0`) the fill's
+  phases as one `rayon::broadcast` (`blastn/x_mb_lookup_once.rs`, module documentation "One broadcast"): on a pool of
+  exactly as many threads as the fill's parts (2 to 255) thread `i` runs job `i` of every phase (per chunk the links of
+  the chunk before and the reading, the prefault round where it runs, the owners' updates; then the last links and
+  the flush) and passes a spin barrier of the pool's threads where the scopes joined (`x_dc_csr::barrier_broadcast`,
+  the form of the CSR builds of `LOSAT_X_DCCSR` / `LOSAT_X_BNCSR`). With `=0` each phase of each chunk is one
+  `rayon::scope`, whose last job starts about 0.19 ms late (the pool's sleeping workers wake; 950 scopes in 26 builds
+  of megablast of SISTR's alleles at 16 threads, 0.157 s of their 0.40 s pool fill, perf audit 2026-12-09 D1b). The
+  OR of the readers' prefault marks, which the calling thread makes between two scopes, is made by the broadcast's
+  threads in shares between two barriers. The jobs, their order and what each touches are the same in both forms, so
+  every array and every report is the same; the barrier orders each phase's writes before the next phase as the join
+  did. The barrier needs every pool thread: the fill runs on the search thread before its batch is scanned, with
+  nothing else queued on the pool, a thread waiting in a join takes its broadcast job before it steals (rayon), and no
+  job waits for anything but the barrier; a job that panics poisons it (unwinding builds). Reach: the broadcast's side
+  where the fill runs on a pool of its parts; the reference side at one thread or with no pool (the loop), and with
+  `=0`. Memory: none (the same arena); with the prefault round the OR row is allocated before the broadcast instead of
+  between two scopes. With `LOSAT_TIMING` `[TIMING] x_mb_lookup_once` counts each phase from the end of the one
+  before it (the barrier opens at its last arrival); the round's times include the OR of the marks.
 - `LOSAT_X_MB24=1` (BLASTN megablast, the contiguous megablast table of `build_mb_lookup` with 4^12 cells; memory; in the
   strict set from the pull request that added it, 2026-10-26 (perf/mb-narrow); `=0` builds the 4-byte table) keeps the
   table's head table (`hashtable`) and chains (`next_pos`) with elements of 3 bytes instead of 4 (`blastn/x_mb_narrow.rs`,
@@ -4338,7 +4409,10 @@ Scheduling (each value computed by one thread with the original function; order 
   where the CPU has it (checked at run time) and 8 in a `u64` elsewhere; the letters are made 32 at a time with AVX2,
   else 4 from a table per packed byte. With `LOSAT_TIMING`
   `[TIMING] x_bn_q_pack: records= letters= bytes= unpack_s=` gives the records packed, their letters, the bytes held
-  for them and the time spent making their letters again. Evidence (workstation, outputs identical; peak `RssAnon` of
+  for them and the time spent making their letters again. `[TIMING] x_bn_q_find_kept: records= letters=` gives the
+  records that a run with `-subject` records found as queries (line RG-XT item X7-6) keeps of the batches taken out of
+  the store for a later batch's finds (those whose ids the scope relates to a `-subject` record), and their letters.
+  Evidence (workstation, outputs identical; peak `RssAnon` of
   a 10 ms sample, max RSS = max(%M, VmHWM)): megablast of 31,168 D. melanogaster cDNAs (89.3 Mb, 37 batches) against
   3 Mb, `-subject` at one thread (node 0 core 28 with its sibling idle, 8 pairs against dev 83b9673b, alternating
   order, load 9-11): `RssAnon` 215.3 -> 156.7 MiB, max RSS 221.9 -> 163.5, wall x0.997 (7 of 8 faster), `cycles:u`
@@ -4660,8 +4734,8 @@ Scheduling (each value computed by one thread with the original function; order 
   table with templates, so its word extension never runs there), `s_range` through a reference, the form of the
   query's context index (`LOSAT_X_CTXO1`'s `Div` or `Blocks`, chosen per offset and its fields read again), the
   subject's bound test, and a strip list's length and capacity for each push. Now the form is made once per strip
-  as a value (`x_ctx_o1::CtxO1::x_view`, the single owner of `CtxO1::get`'s arithmetic) and chosen once per run,
-  each form with its own loop, the subject's bound is tested once per word, the context is read with checked
+  as a value (`x_ctx_o1::CtxO1::x_view`, the single owner of `CtxO1::get`'s arithmetic) and chosen once per block
+  of 32 words (the scan hands its words to the ring and the emit in blocks, `x_csr_words`), each form with its own loop, the subject's bound is tested once per word, the context is read with checked
   indexing (`&contexts[context_idx]`), and a strip's list writes directly into spare capacity when room fits the
   run and falls back to `Vec::push` on growth (`SeedOut::x_push_run`, keeping allocation growth identical to
   `Vec::push`); a word's presence bit is not tested again (every word in the ring passed it).
@@ -5269,19 +5343,24 @@ Scheduling (each value computed by one thread with the original function; order 
   query order are the serial purges' outputs and the stable score sorts give the serial lists element for element
   (`chunk_prelim_hits` and the subject's final HSPs): the merge of a subject's chunks and `-subject_besthit` see the
   same lists. The owner loop stays (counted as `owner=`) where a stage has fewer than two queries with HSPs or one query
-  holds more than a quarter of its HSPs (a long genome query: E. coli genomes against LC738868), for chunks searched in
-  parallel (subjects above 5 Mb; their traceback still runs per query), with several subjects (the pool searches
-  subjects), on one thread, and on the diagnostic paths (`-verbose`, `LOSAT_DEBUG_BLASTN`, `BLEMIR_DEBUG`,
-  `BLEMIR_DEBUG_WINDOW`, `LOSAT_DEBUG_COORDS`, the blastn trace), which print in the loop's order. With the switch on,
+  holds more than a quarter of its HSPs (a long genome query: E. coli genomes against LC738868), on one thread, on the
+  diagnostic paths (`-verbose`, `LOSAT_DEBUG_BLASTN`, `BLEMIR_DEBUG`, `BLEMIR_DEBUG_WINDOW`, `LOSAT_DEBUG_COORDS`, the
+  blastn trace), which print in the loop's order, and, with `LOSAT_X_BNQGANY=0`, for chunks searched in parallel
+  (subjects above 5 Mb; their traceback still runs per query) and with several subjects (the pool searches subjects).
+  With the switch on,
   the look-ahead and the speculative traceback (also for megablast) act only where the owner loop
   stays. The chunk's ungapped hits are grouped by query in place (counting-sort destinations, 4
   bytes per hit, applied by swaps), so the stage holds no second copy. In the per-query form the `[TIMING]` steps inside
   the stages (`traceback_alignment`, the purge passes, `reevaluate_ambiguities`, the final tree) are sums over the
-  threads, while `gapped_extend` and `traceback_prune` stay the stages' wall times. The one-thread path's instructions
+  threads, while `gapped_extend` and `traceback_prune` stay the stages' wall times; with `LOSAT_X_BNQGANY`, inside
+  subjects searched in parallel (and a long subject's chunk tasks) these two are sums over the threads too, since each
+  call adds its own wall time while other subjects' stages run. The one-thread path's instructions
   did not change (workstation, 1,775 cDNAs: blastn +0.003 %, megablast +0.001 %, dc-megablast -0.4 %).
   `LOSAT_X_STATS`: `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries=
   owner=` when a stage was planned (`owner=` counts the stages with HSPs that kept the owner loop); with
-  `LOSAT_WASI_THREADS_DEBUG=1`, `[losat-thread-stage] program=blastn stage=prelim_queries|traceback_queries`. Tests: the
+  `LOSAT_WASI_THREADS_DEBUG=1`, `[losat-thread-stage] program=blastn
+  stage=prelim_queries|traceback_queries|traceback_listed` (the last: a `-db` traceback's listed sequences under
+  `LOSAT_X_BNQGANY`). Tests: the
   unit tests of `x_qgroup_par.rs` (the rule and the plan's order, the in-place grouping, slices, `run` serially and on a
   4-thread pool, the pooled stable sort on ties) and `LOSAT/tests/blastn_qgroup_par.rs`
   (off / default equal at 1 and 4 threads for the four tasks, masking and other scores, split query
@@ -5300,6 +5379,46 @@ Scheduling (each value computed by one thread with the original function; order 
   blastn (0.93 -> 0.74, 0.80 -> 0.51 s), x1.00 with megablast, x0.97-0.99 with dc-megablast. With this switch the loop
   was still slower than the default slots of that date at 16-32 threads (31,168 cDNAs, blastn 7.70 against 5.89 s at 16 threads,
   megablast 1.23 against 0.96 s), at 121-250 instead of 287-1,484 MiB.
+- `LOSAT_X_BNQGANY=1` (BLASTN, every task, 2+ threads, `-db`, `-subject` with several records and subjects above 5 Mb;
+  speed; in the strict set from the pull request that added it (perf/paud-d1b-bnqgany, #2078, evidence at the end of
+  this entry): on unless it is `0`)
+  extends `LOSAT_X_QGROUPPAR`'s per-query gapped stages to every subject: also to the subjects that the pool searches in
+  parallel (`use_parallel`: a `-db` search, `-subject` with several records) and to the chunk tasks of a subject above
+  5 Mb (`reuse_prelim_hits` false), whose per-query claim jobs the threads that are idle or wait in a join take
+  (rayon's idle workers, the `-db` stream's waiters, a thread that waits in another join). A `-db` search's traceback
+  hands its listed sequences out from an atomic counter, the sequence with the most kept HSPs first and ties in listed
+  order (`database::traceback_listed` through `x_qgroup_par::run`, `Stage::Listed`), each claim job with one scratch
+  made at its first claim, instead of rayon's parallel iterator over the list; the results are put back at their
+  listed places and walked in listed order, so the hit lists and the first error come in ordinal-id order as before.
+  Why exact: each stage's proof is `LOSAT_X_QGROUPPAR`'s, per chunk and per subject, and does not depend on the thread
+  that runs it; the order in which sequences are traced changes no result (a scratch's history does not). No deadlock:
+  every job on the pool is finite except the look-ahead helpers (`utils/xahead.rs`), which end with their owner's loop,
+  and that loop never waits on the pool (a per-query task runs without helpers). The switch acts only within
+  `LOSAT_X_QGROUPPAR`'s gate (2+ threads, a search pool, not the diagnostic paths: the batch's `x_qgroup_batch`): with
+  `LOSAT_X_BNQGANY=0` or `LOSAT_X_QGROUPPAR=0` the subjects searched in parallel and the chunk tasks keep the owner
+  loop and the traceback keeps the parallel iterator, the form before this switch. Each job of `x_qgroup_par::run`
+  makes its state (tree, alignment scratch) when it takes its first query, on every path (`=0` too: a job that finds
+  every query taken makes none). `LOSAT_X_REACH`: the new side where a batch searches subjects in parallel within the
+  gate (`subject_env`) or a chunk task groups its hits by query (`prelim_hsp_list`), the ref side where a batch within
+  the gate searches one subject at a time. `LOSAT_X_STATS`: the stages it adds count in `QGROUPPAR`'s `prelim=` and
+  `traceback=` (the listed sequences do not count); `LOSAT_WASI_THREADS_DEBUG=1`: `stage=traceback_listed`.
+  `LOSAT_TIMING`: inside subjects searched in parallel `gapped_extend` and `traceback_prune` are sums over the threads
+  (each call adds its own wall time), as noted under `LOSAT_X_QGROUPPAR`. Tests:
+  `x_qgroup_par_tests.rs` (lazy states, nested runs, no hang inside the `-db` stream and the look-ahead helpers),
+  `database_tests.rs` (the traceback by weight against the parallel iterator and the serial loop, the scratch bound,
+  the first error in listed order), `LOSAT/tests/blastn_qgroup_par.rs` and `LOSAT/tests/blastn_db_stream.rs` (the
+  default, `=0` and `LOSAT_X_QGROUPPAR=0` equal to one thread at 2, 4 and 16 threads, with the reach and the counters).
+  Evidence (workstation ws, node 1, 16 physical cores on a timed booking, 2026-12-22; dev 5ef9078c45 against the
+  branch's ce9cafdf9e, m3.py, three rounds with the arm order rotated, wall and max RSS medians; every output equal per
+  case and equal to NCBI's): SISTR's megablast (SIS_full: its whole cgMLST query set against its 80-subject database) at
+  16 threads 2.915 -> 2.518 s (-13.6 %), max RSS 172.2 -> 166.1 MiB (-3.5 %), at 4 threads 3.730 -> 3.481 s (-6.7 %); a
+  pyani-style genome pair (PYA_14100v2696) at 16 threads 10.810 -> 9.320 s (-13.8 %), 68.9 -> 74.8 MiB (+8.6 %);
+  KAP_n_exact_w7 at 16 threads 53.87 -> 53.47 s (-0.7 %), 58.3 -> 43.8 MiB (-24.9 %); ABR_vfdb (many small subjects)
+  at 16 threads unchanged (9 more rounds: 0.225 s in both arms, 38.1 / 37.3 MiB, rounds 37.0-44.3 / 36.2-44.3 MiB).
+  One thread is unchanged (SIS_full 6.604 -> 6.579 s, 122.3 MiB in both): QGROUPPAR's gate keeps `num_threads > 1`,
+  since one thread without it (measured 2026-12-14 on node 1, dev 0037756958 against the probe c58be7c1ec on
+  `origin/wip/paud-d1b-m0`) gained at most 1.3 % of the time (PYA_14100v2696) and rose more in max RSS on every row
+  (+0.8 to +8 %).
 - `LOSAT_X_DIAGLV=1` (in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`)
   blastn, every task, `-subject` and `-db`, with the diagonal hash (query block over 8000 letters): the
   table keeps per bucket an upper bound of the levels of its cells (the largest level an insert wrote since
@@ -8273,8 +8392,8 @@ Scheduling (each value computed by one thread with the original function; order 
   the whole database that `TblastnDatabase::read_stores` made before the first query batch (`read_stores` is deleted;
   `common::database::read_nucleotide_stores` stays for TBLASTX; `common/x_db_stream.rs`, exactness argument in its header). The database is checked once before the first batch
   with the blocks and checks of the copy (`common::database::x_check_nucleotide_stores`: the same error fails the
-  same batch with the same text; a block of one sequence, a long one, is checked from its last 2-bit byte and its
-  ambiguity data, `SeqDb::x_nucleotide_check`) and only the lengths of its sequences are kept. The preliminary search reads a
+  same batch with the same text; since 2026-12-21 from the index and the lengths of the sequence files, without a
+  read of the sequences, `SeqDb::check_nucleotide_search_block`) and only the lengths of its sequences are kept. The preliminary search reads a
   subject when it makes the subject's plan and drops it once the plan is made (the plans of the short ones are made
   from the bytes of one block of 256 KiB per thread, without a store; a subject whose plan has no residues,
   `LOSAT_X_TBNUNITXLATE`, is read before its plan and held while its units translate it); the composition redo and the traceback of `-comp_based_stats 0` read each subject of their

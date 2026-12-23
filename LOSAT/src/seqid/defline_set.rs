@@ -334,26 +334,48 @@ pub fn tabular_id(ids: &[ParsedSeqId], kind: TabularId, out: &mut Vec<u8>) {
 /// empty for an empty nucleotide one), and its Seq-ids can add a prefix (`TPA: ` for a `tpg`, `tpe`
 /// or `tpd` id) or a generated title (a `patent` or `pdb` id with an empty title).
 pub fn seq_id_list<'a>(ids: &'a [ParsedSeqId], title_word: &[u8]) -> Cow<'a, [ParsedSeqId]> {
-    let replaced = |id: &ParsedSeqId| {
-        let mut fasta_form = Vec::new();
-        fasta(id, &mut fasta_form);
-        (matches!(id, ParsedSeqId::General(_)) && contains(&fasta_form, b"gnl|BL_ORD_ID"))
-            || contains(&fasta_form, b"lcl|Subject_")
-    };
-    if title_word.is_empty() || !ids.iter().any(replaced) {
+    if title_word.is_empty() {
         return Cow::Borrowed(ids);
     }
-    Cow::Owned(
-        ids.iter()
-            .map(|id| {
-                if replaced(id) {
-                    ParsedSeqId::Local(ObjectId::Str(title_word.to_vec()))
-                } else {
-                    id.clone()
-                }
-            })
-            .collect(),
-    )
+    let mut fasta_form = Vec::new();
+    let Some(first) = ids
+        .iter()
+        .position(|id| title_word_replaces(id, &mut fasta_form))
+    else {
+        return Cow::Borrowed(ids);
+    };
+    let word = || ParsedSeqId::Local(ObjectId::Str(title_word.to_vec()));
+    let mut list = Vec::with_capacity(ids.len());
+    list.extend_from_slice(&ids[..first]);
+    list.push(word());
+    list.extend(ids[first + 1..].iter().map(|id| {
+        if title_word_replaces(id, &mut fasta_form) {
+            word()
+        } else {
+            id.clone()
+        }
+    }));
+    Cow::Owned(list)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:218-232
+/// Whether `GetSeqIdList` replaces one of `ids` with the first word of the generated title
+/// (`seq_id_list` with a word that is not empty: a `gnl|BL_ORD_ID` or `lcl|Subject_` id).
+pub fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
+    let mut fasta_form = Vec::new();
+    ids.iter()
+        .any(|id| title_word_replaces(id, &mut fasta_form))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:222-225
+/// Whether `GetSeqIdList` puts the title's first word in the place of `id`: a `general` id
+/// whose FASTA form holds `gnl|BL_ORD_ID`, or an id whose FASTA form holds `lcl|Subject_`.
+/// `fasta_form` holds the FASTA form afterwards (its earlier bytes are dropped).
+fn title_word_replaces(id: &ParsedSeqId, fasta_form: &mut Vec<u8>) -> bool {
+    fasta_form.clear();
+    fasta(id, fasta_form);
+    (matches!(id, ParsedSeqId::General(_)) && contains(fasta_form, b"gnl|BL_ORD_ID"))
+        || contains(fasta_form, b"lcl|Subject_")
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2417-2437
@@ -361,10 +383,21 @@ pub fn seq_id_list<'a>(ids: &'a [ParsedSeqId], title_word: &[u8]) -> Cow<'a, [Pa
 // `CAlignFormatUtil::GetLabel` of `seqID` with `CSeq_id::eContent` (the enum is the `bool`
 // parameter `with_version`: true) (showalign.cpp:2205-2209). `m_UseLongSeqIds` is the
 // `[BLAST] LONG_SEQID` registry value, false by default.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2262-2267, 2308-2345
+// A Bioseq without Blast-def-lines (`bdl.empty()`: a `-subject` record, or a query that the
+// scope finds in a subject's place) is written by its own branch, from the `WorstRank`-best id
+// of its Seq-ids and their first GI (filled by `x_FillAlnDispParams` from the Bioseq handle,
+// showalign.cpp:2262-2267), whose test is
+// `!((A) || B)`: it leaves out an id whose FASTA form holds `gnl|BL_ORD_ID` or `lcl|Subject_`,
+// where the database branch's `!(A) || B` (showalign.cpp:2421-2422) writes a `lcl|Subject_`
+// label.
 /// The id that an outfmt 0 alignment block prints for `defline` (after `>` or ` `, before
 /// ` <title>`; `CDisplaySeqalign::x_PrintDefLine`): `gi|N|` and the FASTA form with
-/// `-show_gis` and a GI, else the bare id (a local id as its label).
-pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, out: &mut Vec<u8>) {
+/// `-show_gis` and a GI, else the bare id (a local id as its label). `record`: `defline` is the
+/// one line of a sequence without definition lines (`ParsedSubject::of_record`), whose id NCBI
+/// leaves out where it holds `gnl|BL_ORD_ID` or `lcl|Subject_` (a database sequence's only
+/// where it holds `gnl|BL_ORD_ID` and not `lcl|Subject_`); `gi|N|` stays.
+pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, record: bool, out: &mut Vec<u8>) {
     let Some(id) = defline.display_id() else {
         return;
     };
@@ -376,7 +409,16 @@ pub fn alignment_line_id(defline: &BlastDefline, show_gis: bool, out: &mut Vec<u
     }
     let mut fasta_form = Vec::new();
     fasta(id, &mut fasta_form);
-    if !contains(&fasta_form, b"gnl|BL_ORD_ID") || contains(&fasta_form, b"lcl|Subject_") {
+    let (ord_id, subject) = (
+        contains(&fasta_form, b"gnl|BL_ORD_ID"),
+        contains(&fasta_form, b"lcl|Subject_"),
+    );
+    let shown = if record {
+        !(ord_id || subject)
+    } else {
+        !ord_id || subject
+    };
+    if shown {
         if fasta_form.starts_with(b"lcl|") {
             format_label(id, true, out);
         } else if show_gis && gi > 0 {

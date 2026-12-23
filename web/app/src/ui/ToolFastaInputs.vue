@@ -99,7 +99,9 @@ function onInFiles(event: Event): void {
             Remove
           </button>
         </div>
-        <p v-if="entry.status === 'failed' && entry.error" class="error">{{ entry.error }}</p>
+        <!-- LOSAT's own failure, which the page says once for all inputs, is not said as this file's (as Search's card). -->
+        <p v-if="entry.status === 'failed' && entry.unavailable" class="muted" :data-testid="`${prefix}-fasta-unread-${index}`">Not read.</p>
+        <p v-else-if="entry.status === 'failed' && entry.error" class="error">{{ entry.error }}</p>
       </li>
     </ul>
 

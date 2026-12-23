@@ -70,6 +70,20 @@ test('a run is told as it goes and when it completes, without the elapsed time; 
   expect(texts).toContainEqual(expect.stringMatching(/^Status: (Preparing|Searching|Organizing results)$/));
   expect(texts.filter((text) => /\d:\d\d/.test(text))).toEqual([]);
   expect(await focused(page)).toBe('results-heading');
+  // The FakeEngine's outfmt 0 holds the alignments of 2 of the 3 subjects: the third's are made from the run's archive
+  // (blast_formatter) when its row comes into view, after the run is told completed, and the notice tells that job as it
+  // goes and how it ends (data-made: none, making, then ready or failed). Those tellings belong to this first showing,
+  // so they end before it is left; a forget before then would count them as told on the showing again. The job is a run
+  // in the queue of the runs: it is given the time of a run (waitStatus).
+  await expect
+    .poll(
+      () =>
+        page
+          .getByTestId('results-notice')
+          .evaluateAll((notices) => notices.map((notice) => notice.getAttribute('data-made')).filter((made) => made === 'none' || made === 'making')),
+      { timeout: 120_000 },
+    )
+    .toEqual([]);
   // A run that the page only shows again (another tab, then back) is not told again.
   await forget(page);
   await page.getByTestId('tab-search').click();

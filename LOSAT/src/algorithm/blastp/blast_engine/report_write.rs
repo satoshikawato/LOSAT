@@ -2287,9 +2287,10 @@ pub(super) fn write_custom_tabular(
             .map(|taxdb| taxdb.report_names(Some(args.formatter_app().name()))),
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
-    // deltablast's `-show_domain_hits` domain database, whose loader NCBI's scope asks first for
-    // the length of a subject by its Seq-align id where a row prints that length alone
-    // (`TabularSpec::light_length`): the main calls' (`args.delta`), with `-db`; and a domain
+    // deltablast's `-show_domain_hits` domain database, whose loader NCBI's scope asks before
+    // `-db`'s for the length of a subject by its Seq-align id where the scope holds no Bioseq for
+    // it, in every row that prints that length alone (`TabularSpec::light_length`), whether the
+    // subject's load throws or not: the main calls' (`args.delta`), with `-db`; and a domain
     // section's own database, which NCBI formats with the main search's scope, with `-db` as its
     // next loader (`DomainResults::scope_next`; none where `-rpsdb` names `-db`). Its lookups open
     // at the first such subject, once for the call.
@@ -2310,8 +2311,9 @@ pub(super) fn write_custom_tabular(
         },
     );
     // The prefetch of `-db` that runs in the batch's scope before a domain section with one
-    // round (`DomainResults::db_read`); none before a `-db` report or a section with rounds,
-    // formatted before its batch's `-db` prefetch (`DomainResults::before_prefetch`).
+    // round (`DomainResults::db_read`; unknown where no `-db` call of the section's query follows
+    // it); none before a `-db` report or a section with rounds, formatted before its batch's
+    // `-db` prefetch (`DomainResults::before_prefetch`).
     let before = match reports.domain_results {
         Some(domain) if !domain.before_prefetch => domain.db_read.map_or(
             crate::report::query_bioseq::PrefetchBefore::Unknown,

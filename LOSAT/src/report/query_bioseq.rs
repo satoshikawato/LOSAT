@@ -4025,11 +4025,14 @@ impl<'d> ScopeLookups<'d> {
 /// Seq-align id where it holds no Bioseq for it (`GetSequenceLength`, which asks the scope's
 /// data loaders in their order; `ParsedSubject::caught_length`): deltablast's domain database
 /// of `-show_domain_hits` where `-rpsdb` is not `-db`, with `-db` (`domain`; `None`: the scope
-/// has none, or the report reads no such length), whose loader the scope asks before `-db`'s.
-/// Its lookups are opened at the first subject that asks, once for the report call that holds
-/// this: the XML2 and JSON `Hit` after the `catch` of its load
-/// (`blast_xml::SubjectNameCache::with_caught_domain`) and the tabular `slen` of a subject whose
-/// load throws (`blastp::tabular::TabularSubjects::Database`).
+/// has none, or the report reads no such length), whose loader the scope asks before `-db`'s,
+/// in the reports of `-db` and in the domain sections alike. Its lookups are opened at the first
+/// subject that asks, once for the report call that holds this: the XML2 and JSON `Hit` after
+/// the `catch` of its load (`blast_xml::SubjectNameCache::with_caught_domain`) and the tabular
+/// `slen` of every row that reads nothing else of its subject (`TabularSpec::light_length`;
+/// `blastp::tabular::TabularSubjects::Database`), whether the subject's load throws
+/// ([`CaughtLengthRead::thrown`]) or not ([`CaughtLengthRead::light`], by its parsed Seq-align
+/// id or `gnl|BL_ORD_ID|<OID>`).
 pub struct CaughtLength<'d> {
     domain: Option<crate::report::blast_xml::subjects::CaughtDomain<'d>>,
     lookups: std::cell::OnceCell<ScopeLookups<'d>>,
@@ -4084,8 +4087,10 @@ pub trait CaughtLengthRead {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
     /// The tabular `slen` of the database sequence of the Seq-align id `id` (its parsed one, else
     /// `gnl|BL_ORD_ID|<OID>`), whose load does not throw, in a row that reads nothing else of it
-    /// (`TabularSpec::light_length`), `read` being the length that `-db` gives
-    /// (`ParsedSubject::read_length`; the record's own without parsed Seq-ids): NCBI's scope reads
+    /// (`TabularSpec::light_length`), `read` being the length that the report reads of it without
+    /// the domain database (its own record's, or its holder's where the report reads a holder's
+    /// record, `HeldLetters::length`, as `ParsedSubject::read_length` gives it for a sequence with
+    /// parsed Seq-ids): NCBI's scope reads
     /// the length of the Bioseq that it holds for the Seq-align id, else asks its loaders in their
     /// order, the domain database's first ([`Self::domain_length`]). Where that gives none or
     /// `read`, `read`; else what the scope of the report's batch holds decides (`held`, asked only

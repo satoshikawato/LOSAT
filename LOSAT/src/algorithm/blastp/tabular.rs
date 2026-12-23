@@ -135,10 +135,13 @@ pub(super) enum TabularSubjects<'a> {
         /// subject whose load throws writes its rows as NCBI's `catch` leaves them
         /// (`report::tabular::SubjectLookup::Throws`).
         loads: &'a crate::report::db_subject::HitLoads,
-        /// The length that NCBI's scope reads by the Seq-align id of a subject whose load throws
+        /// The length that NCBI's scope reads by the Seq-align id of a subject (its parsed one,
+        /// else `gnl|BL_ORD_ID|<OID>`) where it holds no Bioseq for it
         /// (`report::query_bioseq::CaughtLength`: the domain database of deltablast's
-        /// `-show_domain_hits` first), which the rows that read nothing else of that subject show
-        /// as `slen` (`TabularSpec::light_length`).
+        /// `-show_domain_hits` first, in a `-db` report or a domain section), which the rows that
+        /// read nothing else of that subject show as `slen` (`TabularSpec::light_length`): after
+        /// the `catch` where its load throws (`CaughtLengthRead::thrown`), else where the scope of
+        /// the report's batch holds nothing for it (`CaughtLengthRead::light`).
         caught: &'a dyn CaughtLengthRead,
         /// By subject index, whether the PSSM of an earlier round of the query read the subject
         /// (psiblast's and deltablast's rounds after the first: the subject is in the inclusion

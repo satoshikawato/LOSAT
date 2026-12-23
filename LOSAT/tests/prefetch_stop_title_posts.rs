@@ -240,37 +240,41 @@ fn tchar(name: &str) -> PathBuf {
     fixtures().join("tchar").join(name)
 }
 
-/// The `-db` list of the `tchar/` databases `names`.
-fn tchar_list(names: &[&str]) -> String {
+/// The `-db` list of the databases `names` (paths under `tests/db_search/`).
+fn db_list(names: &[&str]) -> String {
     names
         .iter()
-        .map(|name| tchar(name).display().to_string())
+        .map(|name| fixtures().join(name).display().to_string())
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-/// `program` (`extra` its own arguments) on the `tchar/` list `db` with the query `query`, a batch
-/// per query where `batch_size` is given, in `-outfmt "6 qseqid sseqid stitle"`: its output and the
-/// bytes of its `-out` file.
+/// The `-outfmt` of most cells (`tchar_run`).
+const ROWS: &str = "6 qseqid sseqid stitle";
+
+/// A batch per query of the `tchar/` queries (`tchar_run`).
+const BATCH_50: &[(&str, &str)] = &[("BATCH_SIZE", "50")];
+
+/// `program` (`extra` its own arguments) on the list `db` (paths under `tests/db_search/`) with the
+/// query `query`, with the environment `env` (`BATCH_50`: a batch per query), in `-outfmt`
+/// `outfmt`: its output and the bytes of its `-out` file.
 fn tchar_run(
     dir: &Path,
     program: &str,
     (query, extra): (&Path, &[&str]),
     db: &[&str],
-    batch_size: Option<&str>,
+    (env, outfmt): (&[(&str, &str)], &str),
 ) -> (Output, Vec<u8>) {
-    let out = dir.join(format!("{program}_{}.out", db.join("_")));
-    let mut command = losat();
-    if let Some(batch_size) = batch_size {
-        command.env("BATCH_SIZE", batch_size);
-    }
-    let output = command
+    let name = query.file_name().unwrap().to_string_lossy();
+    let out = dir.join(format!("{program}_{name}_{}.out", db.len()));
+    let output = losat()
+        .envs(env.iter().copied())
         .arg(program)
         .arg("-query")
         .arg(query)
-        .args(["-db", &tchar_list(db), "-num_threads", "1"])
+        .args(["-db", &db_list(db), "-num_threads", "1"])
         .args(extra)
-        .args(["-outfmt", "6 qseqid sseqid stitle", "-out"])
+        .args(["-outfmt", outfmt, "-out"])
         .arg(&out)
         .output()
         .unwrap();
@@ -311,8 +315,8 @@ fn check_cell(
 fn tblastn_drops_the_refusals_of_the_batches_after_a_stopping_prefetch() {
     let dir = temp_dir("tblastn-after-stop");
     let query = tchar("tc_qv5aba.faa");
-    let db = ["tc_fam5_n", "tc_v5_n"];
-    let output = tchar_run(&dir, "tblastn", (&query, &[]), &db, Some("50"));
+    let db = ["tchar/tc_fam5_n", "tchar/tc_v5_n"];
+    let output = tchar_run(&dir, "tblastn", (&query, &[]), &db, (BATCH_50, ROWS));
     let mut stderr = post("tblastn");
     stderr.extend_from_slice(STOP);
     check_cell("tblastn tc_qv5aba", output, &stderr, b"", 2);
@@ -333,13 +337,56 @@ fn tblastn_drops_the_title_refusals_of_a_batch_after_a_stopping_prefetch() {
     let mut stderr = post("tblastn");
     stderr.extend_from_slice(STOP);
     for (query, db) in [
-        ("tc_qv5u2.faa", &["tc_u85_n", "tc_v5_n"][..]),
-        ("tc_qv5du.faa", &["tc_du5_n", "tc_v5_n"][..]),
-        ("tc_qv5z.faa", &["tc_fam5_n", "tc_v5_n", "tc_v5z_n"][..]),
+        ("tc_qv5u2.faa", &["tchar/tc_u85_n", "tchar/tc_v5_n"][..]),
+        ("tc_qv5du.faa", &["tchar/tc_du5_n", "tchar/tc_v5_n"][..]),
+        (
+            "tc_qv5z.faa",
+            &["tchar/tc_fam5_n", "tchar/tc_v5_n", "tchar/tc_v5z_n"][..],
+        ),
     ] {
         let path = tchar(query);
-        let output = tchar_run(&dir, "tblastn", (&path, &[]), db, Some("50"));
+        let output = tchar_run(&dir, "tblastn", (&path, &[]), db, (BATCH_50, ROWS));
         check_cell(&format!("tblastn {query}"), output, &stderr, b"", 2);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The run's end at a report's load before a batch whose title reads LOSAT refuses (line RG-XT
+/// unit U10): `multidb/mix2_qt` (a query of `nnp`'s glob1 ORF, then P69905) on `multidb/na
+/// multidb/nnp` with `PRE_FETCH_SEQS_LIMIT=0` (no batch prefetches) and a batch per query, in
+/// `-outfmt "6 qseqid slen"`: the second query's report reaches a subject of `na`, whose lookup by
+/// its parsed Seq-id walks `nnp`, which has no accession table, and throws where its row reads the
+/// length, and NCBI BLAST+ 2.17.0 ends the run there (exit status 2, as in the row
+/// `db.pfo.tn.tab.slen.6`; the local NCBI BLAST+ 2.17.0 and ws run `rgxt76dev_u10/run3`, cells
+/// `k2_off_slen` and `k1_off_slen`). It never searches the third batch: `tc_qdu`'s in a list with
+/// `tc_du5_n` (NCBI's reader error at `v2`, LOSAT's refusal of the posts before it) or
+/// `tc_qv5z`'s z1 in a list with `tc_v5z_n` (LOSAT's refusal of the read of its `lcl|` id). LOSAT
+/// raised that refusal though the second batch's report ended the run.
+#[test]
+fn tblastn_drops_the_title_refusals_of_a_batch_after_a_load_that_ends_the_run() {
+    let dir = temp_dir("tblastn-after-load-end");
+    let text = |path: PathBuf| std::fs::read_to_string(path).unwrap();
+    let mix = text(fixtures().join("multidb/mix2_qt.faa"));
+    let z1: String = text(tchar("tc_qv5z.faa"))
+        .split_inclusive('\n')
+        .skip(2)
+        .collect();
+    let env = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    for (name, third, db) in [
+        ("mdu.faa", text(tchar("tc_qdu.faa")), "tchar/tc_du5_n"),
+        ("mz.faa", z1, "tchar/tc_v5z_n"),
+    ] {
+        let query = dir.join(name);
+        std::fs::write(&query, format!("{mix}{third}")).unwrap();
+        let output = tchar_run(
+            &dir,
+            "tblastn",
+            (&query, &["-evalue", "1e-10"]),
+            &["multidb/na", "multidb/nnp", db],
+            (&env, "6 qseqid slen"),
+        );
+        let written = b"mix2_u\t1043\nP69905.2\t577\n";
+        check_cell(&format!("tblastn {name}"), output, STOP, written, 2);
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -354,20 +401,20 @@ fn tblastn_refuses_the_title_reads_of_a_batch_that_the_run_reaches() {
     for (query, db, refusal) in [
         (
             "tc_qv5z.faa",
-            "tc_v5z_n",
+            "tchar/tc_v5z_n",
             "database sequence 0 has a stored Seq-id with a byte outside ' ' to '~' (NCBI BLAST+ \
              shows it as '#' and writes an error message each time it reads the definition line)",
         ),
         (
             "tc_qv5du.faa",
-            "tc_du5_n",
+            "tchar/tc_du5_n",
             "database sequence 1 has a stored title with a byte outside ' ' to '~', in a query \
              batch whose reads also post NCBI BLAST+'s warning of a UTF8String header (803.10), \
              whose order among their error messages LOSAT does not reproduce",
         ),
     ] {
         let path = tchar(query);
-        let output = tchar_run(&dir, "tblastn", (&path, &[]), &[db], Some("50"));
+        let output = tchar_run(&dir, "tblastn", (&path, &[]), &[db], (BATCH_50, ROWS));
         let stderr = format!("Error: {refusal}; this is not supported by LOSAT's TBLASTN\n");
         check_cell(
             &format!("tblastn {query}"),
@@ -399,8 +446,8 @@ fn a_prefetch_stop_after_a_posting_load_is_refused() {
         let w1 = letters(&format!("tchar/tc_qv5.{suffix}"));
         let query = dir.join(format!("abs.{suffix}"));
         std::fs::write(&query, format!("{two}>qas famA then w1\n{a}{w1}\n")).unwrap();
-        let db = ["tc_fam5_n", "tc_v5_n"];
-        let output = tchar_run(&dir, program, (&query, extra), &db, None);
+        let db = ["tchar/tc_fam5_n", "tchar/tc_v5_n"];
+        let output = tchar_run(&dir, program, (&query, extra), &db, (&[], ROWS));
         let stderr = format!(
             "Error: database sequence 0 has a stored title with a byte outside ' ' to '~' (NCBI \
              BLAST+ shows it as '#' and writes an error message each time it reads the definition \

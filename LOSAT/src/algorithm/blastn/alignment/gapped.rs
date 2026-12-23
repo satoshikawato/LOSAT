@@ -101,7 +101,7 @@ const GAP_MININT: i32 = i32::MIN / 2;
 /// costs past 2^30) run `Int4Checked` first: NCBI's values and NCBI's `MININT` again, held in 64
 /// bits, so that a sum NCBI's C code would overflow is seen; a call in which none is seen keeps
 /// that result, NCBI's. Only a call in which one is seen runs `i64` (PD-LOSAT-NCBI-DEFECTS
-/// exception #9999): the same loops in 64 bits, with a minus infinity below every value a cell
+/// exception #2251): the same loops in 64 bits, with a minus infinity below every value a cell
 /// can hold (`i64::MIN / 2`), as the vector kernels have one (0 of their stored values,
 /// `utils/xdrop_simd.rs`). So does a call whose traceback walk reads a byte that NCBI's loops did
 /// not write in that extension (`gap_trace_script`, `DpScore::note_undefined`): no overflow, but
@@ -324,7 +324,7 @@ impl DpScore for Int4Checked {
 /// for these gap costs: `gap_open >= 0`, `gap_extend >= 0` and `2 * (gap_open + gap_extend) +
 /// gap_extend <= 2^30` (the sums of the cited lines). Otherwise `dp_wide` runs it on
 /// `Int4Checked` (NCBI's values in 64 bits), and on 64 bits where NCBI's sums leave `Int4`
-/// (PD-LOSAT-NCBI-DEFECTS exception #9999) or its traceback walk reads a byte its loops did not
+/// (PD-LOSAT-NCBI-DEFECTS exception #2251) or its traceback walk reads a byte its loops did not
 /// write (`gap_trace_script`).
 ///
 /// Below the bound the gap costs alone keep NCBI's sums in `Int4`. Call `goe = gap_open +
@@ -357,7 +357,7 @@ fn dp_fits_int4(gap_open: i32, gap_extend: i32) -> bool {
 /// No NCBI counterpart: a scalar port for gap costs past `dp_fits_int4`: `ncbi`, its run on
 /// `Int4Checked`, NCBI's values; its result unless that run met a sum past `Int4` or a traceback
 /// read of a byte NCBI's loops did not write (`DpScore::undefined`), and then `exact`, its run on
-/// `i64` (PD-LOSAT-NCBI-DEFECTS exception #9999, `DpScore`). Never inlined and marked cold, so
+/// `i64` (PD-LOSAT-NCBI-DEFECTS exception #2251, `DpScore`). Never inlined and marked cold, so
 /// that the caller's own code, which runs the `Int4` instance for every gap cost of an ordinary
 /// search, is laid out as before.
 #[cold]
@@ -1357,7 +1357,7 @@ fn blast_align_packed_nucl_with_scratch(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3033-3194
 /// The scalar port of s_BlastAlignPackedNucl, for the calls the SIMD kernel declines: in NCBI's
 /// `Int4` for gap costs that pass `dp_fits_int4`, as before, and in 64 bits past them
-/// (PD-LOSAT-NCBI-DEFECTS exception #9999, `DpScore`).
+/// (PD-LOSAT-NCBI-DEFECTS exception #2251, `DpScore`).
 /// No NCBI counterpart: never inlined. The vector kernels take nearly every call, and their
 /// callers keep the small code they need around the kernel call (inlined, this port's
 /// instances made them spill registers on that path).
@@ -1835,7 +1835,7 @@ fn extend_gapped_one_direction_with_traceback_with_scratch(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:373-733
 /// The scalar port of ALIGN_EX (forward half), for the calls the SIMD kernel declines: in NCBI's
 /// `Int4` for gap costs that pass `dp_fits_int4`, as before, and in 64 bits past them
-/// (PD-LOSAT-NCBI-DEFECTS exception #9999, `DpScore`).
+/// (PD-LOSAT-NCBI-DEFECTS exception #2251, `DpScore`).
 /// No NCBI counterpart: never inlined. The vector kernels take nearly every call, and their
 /// callers keep the small code they need around the kernel call (inlined, this port's
 /// instances made them spill registers on that path).
@@ -2516,7 +2516,7 @@ fn extend_gapped_one_direction_with_traceback_ex_with_scratch(
 /// The scalar port of ALIGN_EX with `reverse_sequence` (the reverse half of a traceback, the first
 /// `len1` letters of `q_seq` and `len2` of `s_seq` read from their ends), for the calls the SIMD
 /// kernel declines: in NCBI's `Int4` for gap costs that pass `dp_fits_int4`, as before, and in 64
-/// bits past them (PD-LOSAT-NCBI-DEFECTS exception #9999, `DpScore`). `len1` and `len2` are at
+/// bits past them (PD-LOSAT-NCBI-DEFECTS exception #2251, `DpScore`). `len1` and `len2` are at
 /// least 1.
 /// No NCBI counterpart: never inlined. The vector kernels take nearly every call, and their
 /// callers keep the small code they need around the kernel call (inlined, this port's
@@ -3011,7 +3011,7 @@ fn extend_gapped_reverse_with_traceback_scalar_as<S: DpScore>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4683-4712
 /// The gaps at the two ends of a traceback's edit script: NCBI drops them, moves the alignment's
 /// ends (`ends` = `final_qs`, `final_qe`, `final_ss`, `final_se`) past them and adds back the cost
-/// of each, in `Int4`; LOSAT adds it in 64 bits (PD-LOSAT-NCBI-DEFECTS exception #9999), which is
+/// of each, in `Int4`; LOSAT adds it in 64 bits (PD-LOSAT-NCBI-DEFECTS exception #2251), which is
 /// NCBI's sum wherever that fits `Int4`. Returns the score of the trimmed alignment and its ends.
 /// No NCBI counterpart: cold and never inlined (a script rarely begins or ends with a gap), so
 /// that the traceback's own code holds none of it.

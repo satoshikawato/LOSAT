@@ -628,7 +628,7 @@ _CASES += [
     ("g1.t2_intmax", f"{T2} -task megablast -gapopen 2147483647 -gapextend 2147483647 -outfmt 6", ""),
     ("g1.p_no_greedy_60k_30k", f"{P} -task megablast -no_greedy -reward 30000 -penalty -30000 -gapopen 60000 -gapextend 30000 -outfmt 6", ""),
     ("g1.p_no_greedy_intmax", f"{P} -task megablast -no_greedy -gapopen 2147483647 -gapextend 2147483647 -outfmt 6", ""),
-    # Line RG-XT item bn-intmax-debug (PD-LOSAT-NCBI-DEFECTS exception #9999): blastn's dynamic programming with
+    # Line RG-XT item bn-intmax-debug (PD-LOSAT-NCBI-DEFECTS exception #2251): blastn's dynamic programming with
     # gap costs whose sums pass Int4 in NCBI's loops; NCBI writes no hits there, and at 1073741823/1073741824 on
     # this pair its loops write past their cells and it aborts (`realloc(): invalid next size`, exit status 134).
     # NCBI's run is the same search at 100000000/100000000 (ORACLE_ARGV).
@@ -660,7 +660,7 @@ ORACLE_ARGV = {
     "culling.near_int4_max_2147483646": f"{CT} -culling_limit 2147483644 -outfmt 6",
     "culling.near_int4_max_2147483647": f"{CT} -culling_limit 2147483644 -outfmt 6",
     "g1.t2_intmax": f"{T2} -task megablast -gapopen 40000 -gapextend 40000 -outfmt 6",
-    # PD-LOSAT-NCBI-DEFECTS exception #9999: the same search at 100000000/100000000, where NCBI's Int4 sums fit
+    # PD-LOSAT-NCBI-DEFECTS exception #2251: the same search at 100000000/100000000, where NCBI's Int4 sums fit
     "g1.p_no_greedy_intmax": f"{P} -task megablast -no_greedy -gapopen 100000000 -gapextend 100000000 -outfmt 6",
     "imx.p_mbng_sum1": f"{P} -task megablast -no_greedy -gapopen 100000000 -gapextend 100000000 -outfmt 6",
     **{f"imx.p_{key}_{far}": f"{P} -task {task} -gapopen 100000000 -gapextend 100000000 -outfmt 6"

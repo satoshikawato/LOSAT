@@ -320,7 +320,7 @@ fn packed_calls(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3063-3105,3146-3172
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:423-429,476-489,601-628
-// PD-LOSAT-NCBI-DEFECTS exception #9999 (Owner 2026-12-22 13:49 JST 「推奨通り」: Q-BN-INTMAX=A).
+// PD-LOSAT-NCBI-DEFECTS exception #2251 (Owner 2026-12-22 13:49 JST 「推奨通り」: Q-BN-INTMAX=A).
 // Gap costs whose sums pass `Int4` in NCBI's loops (2147483647/2147483647, 1073741823/1073741824,
 // 536870912/536870912, 500000000/500000000) give, on these problems (whose scores stay far below
 // the gap costs), in each scalar port and through the dispatch of the vector kernels, the results
@@ -646,7 +646,7 @@ fn ncbi_run<R>(f: impl FnOnce() -> R) -> (R, bool) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:58,423-429,476-489,559-628
-// PD-LOSAT-NCBI-DEFECTS exception #9999 holds only where NCBI's sums leave `Int4`: between 2^30
+// PD-LOSAT-NCBI-DEFECTS exception #2251 holds only where NCBI's sums leave `Int4`: between 2^30
 // and 2^31 (`2 * (gap_open + gap_extend) + gap_extend`), where they fit, the scalar ports give
 // NCBI's `Int4` results, `MININT`-driven ones included. In this forward traceback (scores 3/-4
 // times 35791394, gap costs 839097848/143165576, X-drop 1081279814) NCBI's `MININT` (-2^30)

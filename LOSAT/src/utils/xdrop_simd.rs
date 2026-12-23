@@ -42,7 +42,7 @@
 //! gap_extend` is above 2^30 (`algorithm::blastn::alignment::gapped::dp_fits_int4` false),
 //! blastn's ports hold NCBI's `Int4` values in 64 bits and keep them unless a sum leaves `Int4`
 //! (or the traceback reads a byte that NCBI's loops did not write), and run the exact 64-bit loops
-//! where one does (PD-LOSAT-NCBI-DEFECTS exception #9999); NCBI's sums overflow from 2^31 on. The
+//! where one does (PD-LOSAT-NCBI-DEFECTS exception #2251); NCBI's sums overflow from 2^31 on. The
 //! kernels, where they accept such gap costs, keep `MININT` plus a score below every threshold
 //! (below) and hold the exact values, NCBI's where its sums fit.)
 //!

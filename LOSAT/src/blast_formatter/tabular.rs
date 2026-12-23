@@ -1961,7 +1961,7 @@ impl LoaderRun {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-752
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-837
     /// Whether the report of the current object read a subject's Bioseq in a way that builds the
-    /// classes of the subject's definition lines (`note_subjects_read`,
+    /// classes of the subject's definition lines (`note_subject_read`, `note_subjects_read`,
     /// `archive::Formatted::reads_subjects`): its prefetch loaded a database sequence
     /// (`prefetch_object`), a table's row read its subject's Bioseq
     /// (`TabularSpec::subject_fetch`; `slen` reads the length alone), a pairwise report's
@@ -1973,12 +1973,21 @@ impl LoaderRun {
         self.subjects_read.get()
     }
 
-    /// The current object's report read the subjects `read` as `how` reads them, which builds the
-    /// classes of the definition lines where one of the reads does
-    /// (`SubjectSource::builds_deflines`; [`Self::subjects_read`]). Inlined, as a table asks it at
-    /// each row (out of line, the call cost a table of 500 rows whose reads build no definition
-    /// line about 15 instructions a row).
+    /// The current object's report read the subject `source` as `how` reads it, which builds the
+    /// classes of the definition lines where the read does (`SubjectSource::builds_deflines`;
+    /// [`Self::subjects_read`]): a report that reads one subject at a time, such as a table's row.
+    /// Inlined with no iterator, as a table asks it at each row (through the iterator of
+    /// [`Self::note_subjects_read`], out of line, a table of 500 rows whose reads build no
+    /// definition line cost 15 to 18 instructions a row).
     #[inline(always)]
+    pub(super) fn note_subject_read(&self, source: &SubjectSource, how: SubjectRead<'_, '_, '_>) {
+        if !self.subjects_read.get() && source.builds_deflines(how) {
+            self.subjects_read.set(true);
+        }
+    }
+
+    /// [`Self::note_subject_read`] for the subjects `read`, which a report reads at once (the
+    /// prefetch, the shown hits of a pairwise report's query).
     pub(super) fn note_subjects_read<'s>(
         &self,
         read: impl IntoIterator<Item = &'s SubjectSource>,
@@ -2619,14 +2628,15 @@ impl SubjectSource {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1067-1068
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1263
     /// Whether the report's read `read` of the subject builds the class of NCBI's definition lines
-    /// (`LoaderRun::note_subjects_read`): every read of a database sequence, whose definition
+    /// (`LoaderRun::note_subject_read`): every read of a database sequence, whose definition
     /// lines the database's loader builds; a read that extracts the binary definition lines
     /// ([`SubjectRead::Extracts`]) of a query Bioseq or a `-subject` Bioseq that holds them
     /// (`Bioseq::binary_deflines`, which `CSeqDB::ExtractBlastDefline` deserializes for any
     /// handle; the scope's Bioseqs that hold them are found once, `ScopeBioseqs::deflines_held`).
     /// The loader finds no OID for an id that no Bioseq holds and loads nothing for it, and the
-    /// scope gives a query Bioseq or a `-subject` Bioseq without the loader.
-    #[inline]
+    /// scope gives a query Bioseq or a `-subject` Bioseq without the loader. Inlined into each
+    /// asker, as a table asks it at each row (`held_in`).
+    #[inline(always)]
     pub(super) fn builds_deflines(&self, read: SubjectRead<'_, '_, '_>) -> bool {
         match (self, read) {
             (SubjectSource::Database { .. }, _) => true,
@@ -4504,7 +4514,7 @@ pub(super) fn print_object(
             if planned.looks_up_subject(&spec, fetches[usize::from(std_row)]) {
                 inputs
                     .loaders
-                    .note_subjects_read([&subjects.sources[s_idx]], subject_read);
+                    .note_subject_read(&subjects.sources[s_idx], subject_read);
             }
             let hsp = if row.length_throws {
                 caught_hsp(&planned)

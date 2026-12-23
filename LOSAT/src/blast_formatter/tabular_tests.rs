@@ -1932,10 +1932,12 @@ fn a_database_sequence_builds_the_definition_lines_at_every_read_a_bioseq_only_w
     assert!(run.subjects_read());
     run.next_object();
     assert!(!run.subjects_read());
-    run.note_subjects_read([&holding[1]], extracts);
+    run.note_subject_read(&holding[1], loads);
+    assert!(!run.subjects_read());
+    run.note_subject_read(&holding[1], extracts);
     assert!(run.subjects_read());
     run.next_object();
-    run.note_subjects_read([&held], loads);
+    run.note_subject_read(&held, loads);
     assert!(run.subjects_read());
     let found = scope
         .deflines_held

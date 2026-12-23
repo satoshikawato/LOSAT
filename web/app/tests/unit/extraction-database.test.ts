@@ -389,48 +389,86 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     };
   })();
 
-  it.each([
-    ['nucl', 'blastn', 'fna'],
-    ['prot', 'blastp', 'faa'],
-  ] as const)('the files of a database (%s) are those of blastdbcmd 2.17.0: of -entry, and of -range in the direction of the sequence', async (dbtype, program, end) => {
-    const kind: SequenceKind = dbtype === 'prot' ? 'protein' : 'nucleotide';
-    const subjects = new File([e2eData(`db-search.subjects.${end}`)], 'in.fa');
-    /** The rows of outfmt 6, and the files of the whole sequences and of the HSPs, of a search of the database made with `options`. */
-    const files = async (name: string, options: readonly string[]) => {
-      const db = await database(name, kind, await madeOf(subjects, name, kind, options));
-      const run = await session.search({ program, query: { text: e2eData(`db-search.query.${end}`) }, ...db, parameters: [], extra: ['-outfmt', '6'] });
-      const rows = new TextDecoder().decode(await session.data.readOutput(run.snapshot.runId, 6));
-      const sources = await session.sources(run.snapshot.runId);
-      const saved = async (region: NonNullable<ExtractOptions['region']>) => {
-        const made = await session.files.extract({ sources, fileName: 'run.fa', region });
-        if (!made.ok) throw new Error(made.message);
-        return new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes);
-      };
-      return { rows, whole: await saved({ kind: 'whole' }), hits: await saved({ kind: 'hit' }) };
+  /** The rows of outfmt 6, and the files of the whole sequences and of the HSPs, of a search of the database of `subjects` made with `options`. */
+  async function searchFiles(dbtype: 'nucl' | 'prot', subjects: string, name: string, options: readonly string[]) {
+    const [kind, program, end] = dbtype === 'prot' ? (['protein', 'blastp', 'faa'] as const) : (['nucleotide', 'blastn', 'fna'] as const);
+    const db = await database(name, kind, await madeOf(new File([e2eData(`${subjects}.${end}`)], 'in.fa'), name, kind, options));
+    const run = await session.search({ program, query: { text: e2eData(`db-search.query.${end}`) }, ...db, parameters: [], extra: ['-outfmt', '6'] });
+    const rows = new TextDecoder().decode(await session.data.readOutput(run.snapshot.runId, 6));
+    const sources = await session.sources(run.snapshot.runId);
+    const saved = async (region: NonNullable<ExtractOptions['region']>) => {
+      const made = await session.files.extract({ sources, fileName: 'run.fa', region });
+      if (!made.ok) throw new Error(made.message);
+      return new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes);
     };
-    const ids = await files('ids', ['-parse_seqids']);
-    expect(ids.rows).toBe(ncbi(`${program} -query db-search.query.${end} -db ${dbtype}_ps -outfmt 6`));
     // The hits by their subject intervals, as the rows give them (from <= to on either strand).
-    const intervals = ids.rows
+    const intervals = rows
       .trim()
       .split('\n')
       .map((row) => row.split('\t'))
       .map(([, id, , , , , , , from, to]) => ({ id: id!, range: `${Math.min(Number(from), Number(to))}-${Math.max(Number(from), Number(to))}` }));
+    return { rows, intervals, whole: await saved({ kind: 'whole' }), hits: await saved({ kind: 'hit' }) };
+  }
+
+  /**
+   * The records of blastdbcmd's `-entry all` or `-entry all -range` of a database made without -parse_seqids, by the ID that
+   * the results show: the first word of the definition line after the spaces before it, also after a range (`>:39-120 s3`);
+   * a line without a word is that of `none`, the ID that the results show for it (`BL_ORD_ID:1`, `unnamed`).
+   */
+  const byShownId = (output: string, none?: string) =>
+    new Map(output.split(/^(?=>)/m).map((record) => [/^>(?::\S+ )?[ \t]*(\S*)/.exec(record)![1]! || none, record]));
+  /**
+   * The aligned sequence of a database made without -parse_seqids, of the record of blastdbcmd's `-range` (`>:{from}-{to} {line}`):
+   * the item 69 form `>{id}:{from}-{to} {title}` with the ID that the results show, and as the title the definition line after
+   * the spaces before that ID, the ID and the spaces after it; no space after the range where nothing follows the ID (the
+   * lead's ruling of 2026-12-23, DB6).
+   */
+  const npAligned = (record: string, id: string, range: string) => {
+    const header = record.slice(0, record.indexOf('\n'));
+    const [, word, after] = /^[ \t]*(\S*)[ \t]*(.*)$/.exec(header.slice(`>:${range} `.length))!;
+    const title = word === id || word === '' ? after! : header.slice(`>:${range} `.length).trimStart();
+    return `>${id}:${range}${title === '' ? '' : ` ${title}`}${record.slice(header.length)}`;
+  };
+
+  it.each([['nucl'], ['prot']] as const)('the files of a database (%s) are those of blastdbcmd 2.17.0: of -entry, and of -range in the direction of the sequence', async (dbtype) => {
+    const [program, end] = dbtype === 'prot' ? ['blastp', 'faa'] : ['blastn', 'fna'];
+    const ids = await searchFiles(dbtype, 'db-search.subjects', 'ids', ['-parse_seqids']);
+    const { intervals } = ids;
+    expect(ids.rows).toBe(ncbi(`${program} -query db-search.query.${end} -db ${dbtype}_ps -outfmt 6`));
     expect(ids.whole).toBe(ncbi(`blastdbcmd -db ${dbtype}_ps -entry ${intervals.map(({ id }) => id).join(',')}`));
     // A hit on the minus strand too is the -range of its sequence, not that of -strand minus (NCBI's Download keeps the direction of the sequence).
     expect(ids.hits).toBe(intervals.map(({ id, range }) => ncbi(`blastdbcmd -db ${dbtype}_ps -entry ${id} -range ${range}`)).join(''));
     // Made without -parse_seqids, as "Make database" makes it: the same rows. blastdbcmd finds its sequences by no ID, so
-    // `-entry all` gives them by OID; its line is the title alone, whose first word is the ID that the results show
-    // (`>s3`: no space after a title of one word), and -range writes the range before it (`>:39-120 s3`), where NCBI's
-    // Download has it after the ID (DECISIONS 69: `>s3:39-120`).
-    const none = await files('none', []);
+    // `-entry all` gives them by OID, each with its definition line as the database keeps it (`>s3`, `>s4  two spaces`), and
+    // -range writes the range before that line (`>:39-120 s3`), where NCBI's Download has it after the ID (DECISIONS 69:
+    // `>s3:39-120`).
+    const none = await searchFiles(dbtype, 'db-search.subjects', 'none', []);
     expect(none.rows).toBe(ncbi(`${program} -query db-search.query.${end} -db ${dbtype}_np -outfmt 6`));
-    const byId = (output: string) => new Map(output.split(/^(?=>)/m).map((record) => [/^>(?::\S+ )?(\S+)/.exec(record)![1]!, record]));
-    expect(none.whole).toBe(intervals.map(({ id }) => byId(ncbi(`blastdbcmd -db ${dbtype}_np -entry all`)).get(id)).join(''));
-    const ranged = intervals.map(({ id, range }) => byId(ncbi(`blastdbcmd -db ${dbtype}_np -entry all -range ${range}`)).get(id)!.replace(`>:${range} ${id}`, `>${id}:${range}`));
+    expect(none.whole).toBe(intervals.map(({ id }) => byShownId(ncbi(`blastdbcmd -db ${dbtype}_np -entry all`)).get(id)).join(''));
+    const ranged = intervals.map(({ id, range }) => npAligned(byShownId(ncbi(`blastdbcmd -db ${dbtype}_np -entry all -range ${range}`)).get(id)!, id, range));
     expect(none.hits).toBe(ranged.join(''));
     // Its letters are those of the database made with IDs.
     expect(none.hits.replace(/^>.*$/gm, '')).toBe(ids.hits.replace(/^>.*$/gm, ''));
+  });
+
+  it.each([
+    ['nucl', 'BL_ORD_ID:1'],
+    ['prot', 'unnamed'],
+  ] as const)('a database (%s) made without -parse_seqids of a definition line that begins with a space and an empty one: the complete sequences are -entry\'s bytes, the aligned ones after the ID that the results show', async (dbtype, empty) => {
+    const [program, end] = dbtype === 'prot' ? ['blastp', 'faa'] : ['blastn', 'fna'];
+    const titles = await searchFiles(dbtype, 'db-search.titles', 'titles', []);
+    // The results show the first word after the space (`s1`), and for the empty line `BL_ORD_ID:1` (BLASTN) or `unnamed` (BLASTP).
+    expect(titles.rows).toBe(ncbi(`${program} -query db-search.query.${end} -db ${dbtype}_titles -outfmt 6`));
+    expect(titles.intervals.map(({ id }) => id)).toEqual([dbtype === 'prot' ? 'p1' : 's1', empty]);
+    // blastdbcmd writes `>` and the line as the database keeps it: `> s1 first subject`, `>`.
+    const entries = ncbi(`blastdbcmd -db ${dbtype}_titles -entry all`);
+    expect(titles.whole).toBe(titles.intervals.map(({ id }) => byShownId(entries, empty).get(id)).join(''));
+    expect(titles.whole).toBe(entries);
+    const ranged = titles.intervals.map(({ id, range }) => npAligned(byShownId(ncbi(`blastdbcmd -db ${dbtype}_titles -entry all -range ${range}`), empty).get(id)!, id, range));
+    expect(titles.hits).toBe(ranged.join(''));
+    expect(titles.hits.split('\n').filter((line) => line.startsWith('>'))).toEqual(
+      dbtype === 'prot' ? ['>p1:13-72 first protein', '>unnamed:8-52'] : ['>s1:101-250 first subject', '>BL_ORD_ID:1:71-190'],
+    );
   });
 });
 

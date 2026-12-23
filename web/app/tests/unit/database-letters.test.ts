@@ -31,6 +31,7 @@ import {
   type DatabaseRun,
   type TitleForm,
 } from '../../src/domain/database-letters';
+import type { RecordTitle } from '../../src/domain/extraction';
 import { between, randomLetters, seeded } from './support/fasta-writer';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -46,6 +47,9 @@ function wanted(run: DatabaseRun, given: ByOid): readonly string[] {
 /** Those that a FASTA has. */
 const reading = (run: DatabaseRun, output: string) => wanted(run, databaseFasta(run, bytes(output))!.letters);
 const texts = (given: ByOid) => Object.fromEntries([...given].map(([oid, each]) => [oid, new TextDecoder().decode(each)]));
+/** A title as text: what follows the ID, or `{ alone }`, the definition line of a sequence without an ID of its own. */
+const titleText = (title: RecordTitle) => (title instanceof Uint8Array ? new TextDecoder().decode(title) : { alone: new TextDecoder().decode(title.alone) });
+const titleTexts = (given: ReadonlyMap<number, RecordTitle>) => Object.fromEntries([...given].map(([oid, each]) => [oid, titleText(each)]));
 
 describe('the runs of blastdbcmd for the letters of a database', () => {
   it('reads the sequences that fit whole, several together, each run by ascending OID', () => {
@@ -303,7 +307,7 @@ describe('the lines of blastdbcmd with the letters', () => {
 describe('the titles of blastdbcmd by accession', () => {
   const of = (oid: number, id: string) => ({ oid, length: 2, id });
   const titles = (sequences: DatabaseRun['sequences'], output: string, form: TitleForm = 'titles', definitions?: Readonly<Record<number, string>>) =>
-    texts(databaseTitles(sequences, bytes(output), form, definitions === undefined ? undefined : new Map(Object.entries(definitions).map(([oid, line]) => [Number(oid), bytes(line)]))));
+    titleTexts(databaseTitles(sequences, bytes(output), form, definitions === undefined ? undefined : new Map(Object.entries(definitions).map(([oid, line]) => [Number(oid), bytes(line)]))));
 
   it('are those of the ID that the results show, else of the first definition line', () => {
     const output = '3 P12345.2 first  of three >x y\n3 pir||A12345 second\n3 1ABC_A chain\n40 mydb:xx1 only one\n';
@@ -342,13 +346,19 @@ describe('the titles of blastdbcmd by accession', () => {
     expect(titles([of(3, 'B1.1')], two, 'titles', { 3: 'A1.1 N/A\u0001B1.1 N/A\u0001C1.1 N/A' })).toEqual({ 3: ' ' });
   });
 
-  it('are what follows their first word, the ID, in a database without IDs, whose line blastdbcmd writes as the title alone', () => {
-    // BLAST+ 2.17.0 makeblastdb without -parse_seqids, blastdbcmd -entry all (2026-12-23): `>c1 long >gb|A| arm`, `>c2`, `>c4 N/A`.
-    expect(titles([of(0, 'c1'), of(12, 'c2')], '0 BL_ORD_ID:0 c1 long >gb|A| arm\n12 BL_ORD_ID:12 c2\n')).toEqual({ 0: ' long >gb|A| arm', 12: '' });
-    // The spaces after the ID stay, as blastdbcmd's FASTA has them (`>c3  two spaces `); "N/A" is a title there.
-    expect(titles([of(3, 'c3')], '3 BL_ORD_ID:3 c3  two spaces \n')).toEqual({ 3: '  two spaces ' });
-    expect(titles([of(4, 'c4')], '4 BL_ORD_ID:4 c4 N/A\n')).toEqual({ 4: ' N/A' });
-    expect(titles([of(0, 'c1')], '0 BL_ORD_ID:0 N/A\n', 'titles', { 0: 'N/A' })).toEqual({ 0: '' });
+  it('are the definition line as the database keeps it, in a database without IDs, whose line blastdbcmd writes alone', () => {
+    // BLAST+ 2.17.0 makeblastdb without -parse_seqids, blastdbcmd -entry all (2026-12-23): `>c1 long >gb|A| arm`, `>c2`,
+    // `>c3  two spaces `, `>c4 N/A`; whatever ID the results show (`c1`), no ID is put before the line or taken from it.
+    expect(titles([of(0, 'c1'), of(12, 'c2')], '0 BL_ORD_ID:0 c1 long >gb|A| arm\n12 BL_ORD_ID:12 c2\n')).toEqual({ 0: { alone: 'c1 long >gb|A| arm' }, 12: { alone: 'c2' } });
+    expect(titles([of(3, 'c3')], '3 BL_ORD_ID:3 c3  two spaces \n')).toEqual({ 3: { alone: 'c3  two spaces ' } });
+    expect(titles([of(4, 'c4')], '4 BL_ORD_ID:4 c4 N/A\n')).toEqual({ 4: { alone: 'c4 N/A' } });
+    // "N/A" is a title there: blastdbcmd's %t gives an empty title as none (data/db-search.titles.*, step DB6).
+    expect(titles([of(0, 'N/A')], '0 BL_ORD_ID:0 N/A\n', 'titles', { 0: 'N/A' })).toEqual({ 0: { alone: 'N/A' } });
+    // A line that begins with a space, which the results show as `s1`, and an empty one, which BLASTN shows as `BL_ORD_ID:1`
+    // and BLASTP as `unnamed` (blastdbcmd -entry all: `> s1 first subject`, `>`).
+    const lead = '0 BL_ORD_ID:0  s1 first subject\n1 BL_ORD_ID:1 \n';
+    expect(titles([of(0, 's1'), of(1, 'BL_ORD_ID:1')], lead)).toEqual({ 0: { alone: ' s1 first subject' }, 1: { alone: '' } });
+    expect(titles([of(0, 's1'), of(1, 'unnamed')], lead)).toEqual({ 0: { alone: ' s1 first subject' }, 1: { alone: '' } });
   });
 
   it('are the first ones where they come without accessions', () => {
@@ -408,16 +418,19 @@ describe('the lines of blastdbcmd with the letters and the titles', () => {
       ['B1.1', '3 A1.1 N/A\n3 B1.1 N/A\n', true, 'A1.1 N/A\u0001B1.1'],
       ['B1.1', '3 A1.1 N/A\n3 B1.1 N/A\n', true, 'A1.1 >gb|B1.1| N/A'],
       ['c1', '3 BL_ORD_ID:3 c1 long >gb|A| arm\n', false],
-      ['c1', '3 BL_ORD_ID:3 N/A\n', false, 'N/A'],
+      ['N/A', '3 BL_ORD_ID:3 N/A\n', false, 'N/A'],
+      ['s1', '3 BL_ORD_ID:3  s1 first subject\n', false],
+      ['BL_ORD_ID:3', '3 BL_ORD_ID:3 \n', false],
+      ['unnamed', '3 BL_ORD_ID:3 \n', false],
     ];
     for (const [id, output, needs, line] of cases) {
       const sequences = [{ oid: 3, length: 2, id }];
       const definition = line === undefined ? undefined : bytes(line);
-      const expected = texts(databaseTitles(sequences, bytes(output), 'titles', definition === undefined ? undefined : new Map([[3, definition]])));
+      const expected = titleTexts(databaseTitles(sequences, bytes(output), 'titles', definition === undefined ? undefined : new Map([[3, definition]])));
       const withLetters = output.replace(/^3 /gm, '3 2 ').replace(/\n/g, ' MK\n');
       const given = databaseLinesTitles({ sequences, wanted: [] }, bytes(withLetters)).lines.get(3)!;
       expect(databaseTitleLines(sequences, bytes(output), 'titlesByIds').get(3)!.map(({ own }) => own)).toEqual(given.map(({ own }) => own));
-      expect({ [3]: new TextDecoder().decode(databaseTitle(given, id, 'linesTitles', definition)) }).toEqual(expected);
+      expect({ [3]: titleText(databaseTitle(given, id, 'linesTitles', definition)) }).toEqual(expected);
       expect(titleNeedsDefinition(given, id)).toBe(needs);
     }
   });

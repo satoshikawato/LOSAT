@@ -1,0 +1,10 @@
+# Rows of line DBID item pig-bf-throws (session ad-DBID-129, 2026-12-24): an archive whose subjects' Seq-align ids are general ids of the database PIG with a string tag (gnl|PIG|abc, gnl|PIG|xyz), over a database that makeblastdb made with those ids: NCBI's database lookup of such an id throws on the id itself (CObject_id::GetId of a string tag), so the prefetch fails with its warning, outfmt 0 to 4 write the report up to the descriptions and end as an invalid archive (exit status 1), outfmt 5 writes the catch's Hit, XML2 and JSON leave each report whose Hit throws, the tables (6, 7, 10) end at NCBI's null pointer (exit status 255; LOSAT refuses by name, as the other rows of a subject that no Bioseq holds).
+# NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), every run under unshare -rn with NCBI_CONFIG_PATH (this directory) and BLAST_USAGE_REPORT=false. in/rpig.asn: rpsblast -db ../db_search/dlz/dpig -query ../db_search/dlz/qab.faa -outfmt 11 -out in/rpig.asn; in/bpig.asn: blastp, the same arguments (run in this directory, so the archives' database path resolves here; ../db_search/dlz/dpig is the database of the dlz rows, tests/db_search/README.md).
+pig_rps_0	-archive in/rpig.asn -outfmt 0
+pig_rps_5	-archive in/rpig.asn -outfmt 5
+pig_rps_6	-archive in/rpig.asn -outfmt 6
+pig_rps_15	-archive in/rpig.asn -outfmt 15
+pig_rps_16	-archive in/rpig.asn -outfmt 16
+pig_rps_18	-archive in/rpig.asn -outfmt 18
+pig_bp_0	-archive in/bpig.asn -outfmt 0
+pig_bp_5	-archive in/bpig.asn -outfmt 5

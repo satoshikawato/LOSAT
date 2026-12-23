@@ -49,6 +49,8 @@ export const DATABASE_RUN_LETTERS = 8 << 20;
 export function databaseRuns(reads: readonly DatabaseRead[], maxLetters = DATABASE_RUN_LETTERS, maxSequences = Infinity): readonly DatabaseRun[] {
   const runs: DatabaseRun[] = [];
   let together: DatabaseRead[] = [];
+  /** The OIDs of `together`: a run reads a sequence once, and a run has no number of sequences. */
+  const oids = new Set<number>();
   let letters = 0;
   const endTogether = (): void => {
     if (together.length > 0) {
@@ -58,6 +60,7 @@ export function databaseRuns(reads: readonly DatabaseRead[], maxLetters = DATABA
       });
     }
     together = [];
+    oids.clear();
     letters = 0;
   };
   for (const read of reads) {
@@ -70,8 +73,9 @@ export function databaseRuns(reads: readonly DatabaseRead[], maxLetters = DATABA
       runs.push(...ranges(read, maxLetters));
       continue;
     }
-    if (letters + length > maxLetters || together.length === maxSequences || together.some((other) => other.oid === oid)) endTogether();
+    if (letters + length > maxLetters || together.length === maxSequences || oids.has(oid)) endTogether();
     together.push(read);
+    oids.add(oid);
     letters += length;
   }
   endTogether();
@@ -125,7 +129,7 @@ const dbtype = (database: Pick<DatabaseSnapshot, 'kind'>): string => (database.k
  * words.
  */
 export function oidList(oids: readonly number[]): Uint8Array<ArrayBuffer> {
-  const last = Math.max(...oids);
+  const last = oids.reduce((most, oid) => Math.max(most, oid), 0);
   const bytes = new Uint8Array(4 + Math.ceil((last + 1) / 32) * 4);
   new DataView(bytes.buffer).setUint32(0, last);
   for (const oid of oids) bytes[4 + (oid >> 3)]! |= 0x80 >> (oid & 7);
@@ -284,7 +288,7 @@ const FIELDS = {
  */
 export function databaseArgv(database: Pick<DatabaseSnapshot, 'name' | 'kind'>, run: DatabaseRun, prefix: string, form: DatabaseForm, starts: readonly number[]): readonly string[] {
   const fasta = form === 'fasta' || form === 'longIds';
-  const longest = Math.max(...run.sequences.map(({ length }) => givenLetters(run, length)));
+  const longest = run.sequences.reduce((most, { length }) => Math.max(most, givenLetters(run, length)), 0);
   const entry = { shownTitle: ['-entry_batch', shownIdsFile(prefix), '-target_only'], titlesByIds: ['-entry_batch', shownIdsFile(prefix)] } as const;
   const names = form === 'titlesByIds' ? [database.name] : volumeGroups(run, starts).map(({ volume }) => `${prefix}${volume}`);
   return [

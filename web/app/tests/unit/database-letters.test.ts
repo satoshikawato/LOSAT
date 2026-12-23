@@ -31,6 +31,7 @@ import {
   type DatabaseRun,
   type TitleForm,
 } from '../../src/domain/database-letters';
+import { EXTRACTION_READ_RECORDS } from '../../src/domain/extraction';
 import { between, randomLetters, seeded } from './support/fasta-writer';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -71,6 +72,18 @@ describe('the runs of blastdbcmd for the letters of a database', () => {
   it('gives a sequence once in a run, also where it is asked for again', () => {
     const read: DatabaseRead = { oid: 3, length: 5, id: 'a', intervals: [{ from: 1, to: 5 }] };
     expect(databaseRuns([read, { ...read, oid: 4 }, read]).map(({ sequences }) => sequences.map(({ oid }) => oid))).toEqual([[3, 4], [3]]);
+  });
+
+  it('plans as many short sequences as one reading asks for at most in one run, in a time that grows with their number, not with its square', () => {
+    const reads = Array.from({ length: EXTRACTION_READ_RECORDS }, (_, k): DatabaseRead => ({ oid: 3 * k, length: 40, id: `s${k}`, intervals: [{ from: 1, to: 40 }] }));
+    const start = performance.now();
+    const runs = databaseRuns(reads);
+    const ms = performance.now() - start;
+    expect(runs.map(({ sequences }) => sequences.length)).toEqual([EXTRACTION_READ_RECORDS]);
+    expect(databaseArgv({ name: 'db', kind: 'protein' }, runs[0]!, 'sequence_', 'fasta', [0])).toContain('40');
+    expect(oidList(runs[0]!.sequences.map(({ oid }) => oid)).length).toBe(4 + Math.ceil((3 * (EXTRACTION_READ_RECORDS - 1) + 1) / 32) * 4);
+    // Comparing each sequence with those before it in its run took 22-29 s for these (Node 26, load 60-77); one look-up each takes some milliseconds.
+    expect(ms).toBeLessThan(2_000);
   });
 
   it('reads a longer sequence alone, in ranges of at most as many letters, near intervals in one', () => {

@@ -93,6 +93,8 @@ fn engine(input: &[u8], config: ReaderConfig) -> (Vec<FastaRecord>, EngineEnd) {
                 );
             }
             Err(ReadError::Write(error)) => panic!("{error}"),
+            // A failed rank needs an unreadable `SEQ_ID_*` value, which no input here sets.
+            Err(ReadError::Rank(error)) => panic!("{error}"),
         }
     }
 }

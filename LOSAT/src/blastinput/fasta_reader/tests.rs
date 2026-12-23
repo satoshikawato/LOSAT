@@ -1506,7 +1506,11 @@ fn a_believed_gi_reads_the_run_rank_at_the_input() {
             Err(ReadError::Parse {
                 code: super::ParseErrorCode::NoDefline,
                 message,
-            }) => assert!(message.ends_with("around line 4"), "{message}"),
+                line,
+            }) => {
+                assert!(message.ends_with("around line 4"), "{message}");
+                assert_eq!(line, 4);
+            }
             other => panic!("{other:?}"),
         }
         assert_eq!(warnings, post);

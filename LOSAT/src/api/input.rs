@@ -419,7 +419,10 @@ pub enum QueryEnd {
     /// whose rank of a `gi` failed, which the reader skips). An input that has nothing else gives
     /// a first batch without a query, NCBI's `Empty CBlastQueryVector` (`LOSAT engine error:
     /// Empty CBlastQueryVector`).
-    BlankLines { warnings: Vec<u8> },
+    BlankLines {
+        /// The reader's messages after the last record (the posts of the skipped deflines).
+        warnings: Vec<u8>,
+    },
     /// The reader's error on the record after the records read: the run ends with it in that
     /// record's batch.
     Error(QueryError),

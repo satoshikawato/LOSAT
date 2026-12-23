@@ -456,7 +456,8 @@ impl RootColumn {
             };
             // A character outside ASCII ends the integer as a character that is not part of it
             // does: its UTF-8 bytes are all 0x80 or above.
-            self.text.char(u8::try_from(unit).map_or(0x80, |c| c.min(0x80)));
+            self.text
+                .char(u8::try_from(unit).map_or(0x80, |c| c.min(0x80)));
         }
     }
 
@@ -491,15 +492,24 @@ impl RootColumn {
 enum Int32Text {
     Start,
     /// After a sign: a digit must follow.
-    Sign { neg: bool },
+    Sign {
+        neg: bool,
+    },
     /// After a first `0`.
     Zero,
     /// After `0x`: a hexadecimal digit must follow.
     ZeroX,
     /// `n` decimal digits after the sign and the leading zeros make `v`.
-    Dec { neg: bool, v: i64, n: u32 },
+    Dec {
+        neg: bool,
+        v: i64,
+        n: u32,
+    },
     /// `n` hexadecimal digits after `0x` and its leading zeros make `u`.
-    Hex { u: u32, n: u32 },
+    Hex {
+        u: u32,
+        n: u32,
+    },
     Done(i32),
 }
 
@@ -513,9 +523,12 @@ impl Int32Text {
             (Int32Text::Start, Some(0), _) => Int32Text::Zero,
             (Int32Text::Zero, ..) if c == b'x' || c == b'X' => Int32Text::ZeroX,
             (Int32Text::ZeroX, _, Some(h)) => Int32Text::Hex { u: 0, n: 0 }.hex_digit(h),
-            (Int32Text::Start | Int32Text::Zero, Some(d), _) => {
-                Int32Text::Dec { neg: false, v: 0, n: 0 }.digit(d)
+            (Int32Text::Start | Int32Text::Zero, Some(d), _) => Int32Text::Dec {
+                neg: false,
+                v: 0,
+                n: 0,
             }
+            .digit(d),
             (Int32Text::Sign { neg }, Some(d), _) => Int32Text::Dec { neg, v: 0, n: 0 }.digit(d),
             (Int32Text::Dec { .. }, Some(d), _) => self.digit(d),
             (Int32Text::Hex { .. }, _, Some(h)) => self.hex_digit(h),
@@ -552,9 +565,7 @@ impl Int32Text {
     fn value(self) -> i32 {
         match self {
             Int32Text::Done(v) => v,
-            Int32Text::Dec { neg, v, .. } => {
-                i32::try_from(if neg { -v } else { v }).unwrap_or(0)
-            }
+            Int32Text::Dec { neg, v, .. } => i32::try_from(if neg { -v } else { v }).unwrap_or(0),
             Int32Text::Hex { u, .. } => i32::try_from(u).unwrap_or(0),
             _ => 0,
         }

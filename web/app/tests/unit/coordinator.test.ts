@@ -5,6 +5,7 @@ import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   OUTPUT_FORMATS,
+  type DirectoryFile,
   type MessagePlace,
   type OutputFormat,
   type OutputPlace,
@@ -28,6 +29,8 @@ import {
   type StartResult,
   type ToolRunOptions,
   type ToolRunResult,
+  type ToolValidateOptions,
+  type ToolValidation,
   type ValidationResult,
 } from 'losat/ports';
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
@@ -43,7 +46,7 @@ import {
   type ToolRequest,
 } from '../../src/application/coordinator';
 import { formatChoices } from '../../src/application/format-choices';
-import { isToolRun } from '../../src/application/run-kept';
+import { archiveOf, isToolRun } from '../../src/application/run-kept';
 import { countsLockName, countsUrl, type CountsOrigin } from '../../src/domain/counts';
 import { archiveFileName, archiveMediaType, archiveOutput, formatFileName } from '../../src/domain/output-format';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
@@ -51,7 +54,7 @@ import { OpfsCountsStore } from '../../src/infra/data/counts-store';
 import type { RunStatus } from '../../src/domain/run';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FakeEngine, FAKE_MARKER } from '../../src/infra/fake/fake-engine';
+import { FakeEngine, FAKE_MARKER, fakeDatabaseLetters, fakeDatabaseTitle } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { COUNTS_IN_USE, type CountsLocks } from '../../src/ports/counts';
 import type { DataGateway } from '../../src/ports/data';
@@ -1692,6 +1695,32 @@ class ToolEngine extends ManualEngine {
   }
 }
 
+/**
+ * A ToolEngine that checks the words of Tools' runs (`validateTool`) and keeps the names and the files of each one's directory.
+ * Its check reads the registry file of `-conffile` as the engine's does: a name that the directory does not hold is refused
+ * with the engine's words (tests/unit/run-start.test.ts, the check of a missing registry file).
+ */
+class FormatArchiveEngine extends ToolEngine {
+  readonly validated: Array<readonly string[]> = [];
+  readonly toolFiles: Array<readonly DirectoryFile[]> = [];
+
+  validateTool(argv: readonly string[], options: ToolValidateOptions = {}): Promise<ToolValidation> {
+    const names = (options.directory ?? []).map((file) => file.name);
+    this.validated.push(names);
+    const at = argv.indexOf('-conffile');
+    const registry = at < 0 ? undefined : argv[at + 1];
+    if (registry !== undefined && !names.includes(registry)) {
+      return Promise.resolve({ ok: false, message: `Critical: (106.23) Registry file "${registry}" not found, aborting.` });
+    }
+    return Promise.resolve({ ok: true });
+  }
+
+  override async runTool(argv: readonly string[], options: ToolRunOptions = {}): Promise<ToolRunResult> {
+    this.toolFiles.push(options.directory ?? []);
+    return super.runTool(argv, options);
+  }
+}
+
 /** A search of the ManualEngine run to its end. */
 async function completedSearch(engine: ManualEngine, coordinator: Coordinator, search: SearchRequest = request): Promise<string> {
   const runId = (await coordinator.enqueue(search)).runId!;
@@ -1984,7 +2013,70 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     expect(before.argv).toEqual(['blast_formatter', '-archive', archiveFileName(snapshot), '-outfmt', '5', '-conffile', 'settings.ini']);
     await coordinator.format(runId, '5');
     expect(engine.toolRuns[0]!.argv).toEqual(before.argv);
-    expect(engine.toolRuns[0]!.directory).toEqual([archiveFileName(snapshot), 'settings.ini']);
+    // The registry, then the archive (`archiveReads`; the order has no effect).
+    expect(engine.toolRuns[0]!.directory).toEqual(['settings.ini', archiveFileName(snapshot)]);
+  });
+
+  // Line WPUB-SEQDL, item SEQDL-DEV-CONFFILE (step DEV2C, 2026-12-23; main's -db branch: step DB5): the Download of a -db
+  // search's subjects (`lettersTurn`) reads its database with what blast_formatter reads it with (`archiveReads`, the one
+  // source of both): the files given to the search, its registry file under its -conffile name, named by -conffile as the
+  // search named it, and its BLASTDB. A registry's `[BLAST] BLASTDB` can name the folder of a volume that the database's alias
+  // file lists: NCBI BLAST+ 2.17.0's blastdbcmd refuses that database without the registry ("Could not find volume or alias
+  // file (vol) referenced in alias file").
+  it("gives the Download's blastdbcmd of a -db search the files, the -conffile registry and the BLASTDB that blast_formatter has", async () => {
+    const engine = new FormatArchiveEngine();
+    engine.startResult = startOf({ conffile: 'settings.ini' });
+    const { coordinator } = setup(engine);
+    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 2, totalBytes: 6, taxdb: false, sqlite: false, blastdbEnv: 'mydb' } as const;
+    const files = [
+      { name: 'mydb/db.pin', file: new Blob(['pin']) },
+      { name: 'mydb/db.psq', file: new Blob(['psq']) },
+    ];
+    const conffile = new File(['[BLAST]\nBLASTDB=mydb/vols\n'], 'my settings.ini');
+    const search = await completedSearch(engine, coordinator, {
+      program: 'blastp', query: { text: '>q\nMKV\n' }, database, files, parameters: [], requestedThreads: 'auto', extra: ['-conffile', 'settings.ini'], conffile,
+    });
+    const length = fakeDatabaseLetters(0, true).length;
+    /** The Download's letters of the first sequence of the database of `runId`, and the blastdbcmds that read them. */
+    const download = async (runId: string) => {
+      const before = engine.toolRuns.length;
+      const turn = await coordinator.lettersTurn(runId);
+      const letters: string[] = [];
+      try {
+        const runs = [{ sequences: [{ oid: 0, length, id: fakeDatabaseTitle(0).split(' ')[0]! }], wanted: [{ oid: 0, interval: { from: 1, to: length } }] }];
+        for await (const read of turn.read(runId, runs)) letters.push(new TextDecoder().decode(read.letters));
+      } finally {
+        turn.end();
+      }
+      expect(letters.join('')).toBe(fakeDatabaseLetters(0, true));
+      return { blastdbcmds: engine.toolRuns.slice(before).filter(({ argv }) => argv[0] === 'blastdbcmd'), files: engine.toolFiles.slice(before) };
+    };
+    const { blastdbcmds, files: given } = await download(search);
+    // What blast_formatter is given beside the archive of the search: its files, its registry, its BLASTDB.
+    await coordinator.format(search, '5');
+    const formatter = engine.toolRuns.find(({ argv }) => argv[0] === 'blast_formatter')!;
+    const reads = { files: formatter.directory.filter((name) => name !== archiveFileName(viewOf(coordinator, search)!.snapshot)), blastdb: formatter.blastdb };
+    expect(reads).toEqual({ files: ['mydb/db.pin', 'mydb/db.psq', 'settings.ini'], blastdb: 'mydb' });
+    // The volumes of the database (-info), then its letters and titles by an alias file of the sequence (`databaseFiles`).
+    expect(blastdbcmds.map(({ argv }) => argv.includes('-info'))).toEqual([true, false]);
+    for (const { argv, directory, blastdb } of blastdbcmds) {
+      expect(argv.slice(-2)).toEqual(['-conffile', 'settings.ini']);
+      expect(directory.slice(0, reads.files.length)).toEqual(reads.files);
+      expect(blastdb).toBe(reads.blastdb);
+    }
+    // The registry's bytes are the file chosen for -conffile.
+    expect(await given.at(-1)!.find(({ name }) => name === 'settings.ini')!.file.text()).toBe(await conffile.text());
+
+    // A completed search of a database without an archive keeps its registry file with its database's files for the Download.
+    engine.archive = '';
+    const bare = await completedSearch(engine, coordinator, {
+      program: 'blastp', query: { text: '>q\nMKV\n' }, database, files, parameters: [], requestedThreads: 'auto', extra: ['-conffile', 'settings.ini'], conffile,
+    });
+    expect(archiveOf(viewOf(coordinator, bare)!)).toBeUndefined();
+    for (const { argv, directory } of (await download(bare)).blastdbcmds) {
+      expect(argv.slice(-2)).toEqual(['-conffile', 'settings.ini']);
+      expect(directory.slice(0, 3)).toEqual(['mydb/db.pin', 'mydb/db.psq', 'settings.ini']);
+    }
   });
 
   // PR-2 review round 1, A-L5: blast_formatter reads the archive from the store's file, not from a copy on the page.

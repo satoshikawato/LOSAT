@@ -320,6 +320,26 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     expect(seen.strands.subject).toEqual(new Set(['plus', 'minus']));
   });
 
+  // Line WPUB-SEQDL, step DEV2C (2026-12-23; main's -db branch: step DB5): the registry of the search's -conffile is read by
+  // the Download's blastdbcmd as by the search (and blast_formatter, `archiveReads`). NCBI BLAST+ 2.17.0 finds the volume
+  // `vol` of reg/db.nal along the registry's `[BLAST] BLASTDB` (reg/vols), and its blastdbcmd refuses the database without
+  // the registry.
+  it('a volume that the alias file lists in a folder that the registry of -conffile names ([BLAST] BLASTDB)', async () => {
+    const query = randomLetters(seeded(20), 600, 'ACGT');
+    const letters = nucleotides(21, 12, query);
+    const folder = moved('reg', [...moved('vols', await made('vol', 'nucleotide', letters)), alias('db.nal', 'TITLE db\nDBLIST vol\n')]);
+    const db = await database('reg/db', 'nucleotide', folder);
+    const registry = new File(['[BLAST]\nBLASTDB=reg/vols\n'], 'settings.ini');
+    const run = await searched(
+      session,
+      { program: 'blastn', query: { text: `>q\n${query}\n` }, ...db, parameters: [], extra: ['-conffile', 'settings.ini'], conffile: registry },
+      { query: [query], subject: letters },
+    );
+    const seen = await checkExtraction(run);
+    expect(seen.records.subject).toEqual(oids(12));
+    expect(seen.strands.subject).toEqual(new Set(['plus', 'minus']));
+  });
+
   it('the subjects of each PSI-BLAST round', async () => {
     const random = seeded(19);
     const query = randomLetters(random, 180, AMINO_ACIDS);

@@ -38,7 +38,7 @@ import {
 } from 'losat/ports';
 import { optionValue } from '../../domain/argv';
 import { seqdbNames } from '../../domain/list-flags';
-import { archiveOutput, customOutfmt, OUTFMT_FLAG, outfmtOption, ownRunOutput } from '../../domain/output-format';
+import { archiveOutput, customOutfmt, isFilesFormat, OUTFMT_FLAG, outfmtOption, ownRunOutput } from '../../domain/output-format';
 import { PROGRAMS } from '../../domain/programs';
 import { isStandardOutputName, runFileName, toolOptionValue } from '../../domain/tool-argv';
 import { WINDOWMASKER_HELP_FLAGS, WINDOWMASKER_VERSION_FLAGS } from '../../domain/tools';
@@ -370,10 +370,10 @@ export class FakeEngine implements EngineGateway, ToolEngine {
         return finish(1);
       }
     }
-    // blast_formatter's -outfmt 13 and 14 write several files under -out's name, which the engine gives as one ZIP file of
-    // them, `<out>.zip` (`.zip` again while that names the file of -logfile; ABI v2 §5 row 12): here the marker.
-    const formatValue = toolName === 'blast_formatter' ? toolOptionValue(argv, '-outfmt')?.trim() : undefined;
-    if (outFile !== undefined && (formatValue === '13' || formatValue === '14')) {
+    // blast_formatter's -outfmt 13 and 14 (`isFilesFormat`, which reads the number as the engine does: `013` is 13) write
+    // several files under -out's name, which the engine gives as one ZIP file of them, `<out>.zip` (`.zip` again while that
+    // names the file of -logfile; ABI v2 §5 row 12): here the marker.
+    if (outFile !== undefined && toolName === 'blast_formatter' && isFilesFormat(toolOptionValue(argv, '-outfmt') ?? '')) {
       let zipName = `${outFile}.zip`;
       while (zipName === logFile) zipName = `${zipName}.zip`;
       await writeFile(zipName, [bodyText]);

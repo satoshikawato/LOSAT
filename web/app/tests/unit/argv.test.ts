@@ -525,12 +525,29 @@ describe('the names of the inputs: another spelling of a name of the command', (
     'takes the path %s as x_1.fa',
     takesAs,
   );
+  // REV-NCBICMD5 N1: on Windows, `x_1.fa.`, `x_1.fa ` and `C:x_1.fa` (drive C's current folder) name x_1.fa of the command's
+  // folder too, and `x_1.fa::$DATA` its data: Windows drops the dots and spaces at a name's end and reads a drive before it.
+  it.each([['x_1.fa.'], ['x_1.fa '], ['X_1.FA. .'], ['C:x_1.fa'], ['c:sub\\..\\x_1.fa'], ['C:\\work\\x_1.fa. '], ['x_1.fa::$DATA'], ['C:x_1.fa:s']])(
+    "takes Windows' spelling %s as x_1.fa",
+    takesAs,
+  );
+  it("gives a decompressed input no name that Windows reads as another word's", () => {
+    // `x.fa..gz` decompressed is `x.fa.`, which is the subject x.fa on Windows.
+    const words = ['blastn', '-query', 'x.fa..gz', '-subject', 'x.fa'];
+    expect(shellWords(ncbiCommandWords(words, 0, undefined, { query: { plainName: 'x.fa.' } }))).toBe('blastn -query x.fa_1. -subject x.fa -outfmt 0');
+    expect(shellWords(ncbiCommandWords(words, 0, undefined, { query: { plainName: 'x.fa ' } }))).toBe("blastn -query 'x_1.fa ' -subject x.fa -outfmt 0");
+  });
   it('keeps a name that only looks like one of the command', () => {
     // x_1.fa.bak, sub/x_1.fa.bak and x_1.fa/.. (the folder that holds x_1.fa) are no file x_1.fa in any folder.
     for (const other of ['x_1.fa.bak', 'sub/x_1.fa.bak', 'x_1.fa/..']) {
       expect(shellWords(ncbiCommandWords(['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa', '-logfile', other], 0, undefined, plainQuery))).toBe(
         `blastn -query x_1.fa -subject x.fa -logfile ${other} -outfmt 0`,
       );
+    }
+    // Windows keeps the spaces at a name's start and drops no other letter: ` x_1.fa`, `.x_1.fa` and `x_1:fa` (x_1's data) are other files.
+    for (const other of [' x_1.fa', '.x_1.fa', 'x_1:fa', 'C:x_1.fa.bak']) {
+      const words = ['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa', '-logfile', other];
+      expect(shellWords(ncbiCommandWords(words, 0, undefined, plainQuery))).toBe(shellWords(['blastn', '-query', 'x_1.fa', ...words.slice(3), '-outfmt', '0']));
     }
   });
 });

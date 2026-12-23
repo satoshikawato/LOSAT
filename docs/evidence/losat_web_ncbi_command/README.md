@@ -46,7 +46,8 @@ What the page says beside the command, and why
   `results_<n>.json` for each query, `.xml` with `-outfmt 14`), the input gets another name in both commands: BLAST+ 2.17.0
   and LOSAT open `-out` first, and the query would then be empty or written over. A name is free where no word of either
   command has it, also as the last part of a word's path (`./x_1.fa`, `/proc/self/cwd/x_1.fa` and `C:\work\x_1.fa` are
-  `x_1.fa`: the page does not know the user's folder, so any path may lead into it), and no command writes it (the number
+  `x_1.fa`: the page does not know the user's folder, so any path may lead into it) and as Windows reads a name (`C:x_1.fa`,
+  `x_1.fa.`, `x_1.fa ` and `x_1.fa::$DATA` are `x_1.fa` there), and no command writes it (the number
   of `-outfmt` read as BLAST+ reads it: `014` is 14). The names are chosen once for
   both commands: the sentence says to make the files of both, in one folder, and the check makes them so (each folder gets
   every file of the line, in its order).

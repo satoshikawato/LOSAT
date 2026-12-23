@@ -367,22 +367,27 @@ function commandNames(words: readonly string[]): readonly string[] {
     });
 }
 
+/** A drive at the start of a Windows path (`C:`), which `C:\work\x.fa` and `C:x.fa` (drive C's current folder) have. */
+const WINDOWS_DRIVE = /^[A-Za-z]:/;
+
 /**
  * The name of the file that a word names as a path: the last part of its path, read as written (`/` and Windows' `\`
  * between the parts, `.` parts dropped, `dir/..` folded); undefined where none is left or it is `..` (`/`, `..`, `x/..`).
  * Any path may name a file of the command's folder (a path from `/` or `C:\` into the user's folder, a symbolic link),
  * and the page knows neither that folder nor the links, so each is taken as one: a name taken that is no file of the
- * folder only moves the chosen name on to the next free one.
+ * folder only moves the chosen name on to the next free one. Read as Windows reads a path too (REV-NCBICMD5 N1): a drive
+ * at its start (`C:x_1.fa` is x_1.fa of drive C's current folder) is no part of it, and the last part ends at a `:`
+ * (`x_1.fa::$DATA` is the data of x_1.fa); Windows' dropping of a name's last `.` and spaces is `fileNameKey`'s.
  */
 function lastName(word: string): string | undefined {
   const parts: string[] = [];
-  for (const part of word.split(/[/\\]/)) {
+  for (const part of word.replace(WINDOWS_DRIVE, '').split(/[/\\]/)) {
     if (part === '' || part === '.') continue;
     if (part === '..' && parts.length > 0 && parts[parts.length - 1] !== '..') parts.pop();
     else parts.push(part);
   }
-  const last = parts[parts.length - 1];
-  return last === '..' ? undefined : last;
+  const last = parts[parts.length - 1]?.split(':', 1)[0];
+  return last === '..' || last === '' ? undefined : last;
 }
 
 /** The extension of the reports that -outfmt 13 and 14 write beside their -out (`writesName`). */
@@ -429,9 +434,11 @@ export function inputsRenamedIn(argv: readonly string[], command: readonly strin
  * Unicode's caseless match, which folds case in full (U+017F `ſ` is `s`, final `ς` is `σ`, `ß` is `ss`), where `toLowerCase`
  * alone does not. It takes more names for one than NTFS does, which maps one character to one (`ß.fa` and `ss.fa` are two
  * files there): such an input is copied where it need not be, which costs a copy and loses nothing (REV-NCBICMD3 N4).
+ * Without the dots and spaces at its end, which Windows drops from a file's name (`x_1.fa.` and `x_1.fa ` are x_1.fa
+ * there, REV-NCBICMD5 N1): two names that differ only there are one name, of the other words' and of the names chosen.
  */
 function fileNameKey(name: string): string {
-  return name.normalize('NFC').toUpperCase().toLowerCase();
+  return name.normalize('NFC').toUpperCase().toLowerCase().replace(/[. ]+$/, '');
 }
 
 /** `name`, or the first of `name_1`, `name_2`, … (before the extension) that is not `taken`. */

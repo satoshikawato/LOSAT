@@ -774,8 +774,9 @@ enum Next<T> {
     Wait,
     /// The file ends inside it: its bytes are in `ZstdFrames::unit`.
     Short,
-    /// It was whole: what ruzstd made of it.
-    Whole(T),
+    /// It was whole: what ruzstd made of it, the bytes ruzstd read of it and its first 3 bytes
+    /// (a block's header).
+    Whole(T, usize, Option<[u8; 3]>),
 }
 
 /// Where `ZstdFrames::gather` found the next unit whole.
@@ -1419,12 +1420,13 @@ impl ZstdFrames {
         let mut rest = bytes;
         let result = decode(&mut self.decoder, &mut rest);
         let used = bytes.len() - rest.len();
+        let head = bytes.first_chunk::<3>().copied();
         if let Whole::Input(_) = whole {
             *taken += used;
         } else {
             self.unit.drain(..used);
         }
-        Next::Whole(result)
+        Next::Whole(result, used, head)
     }
 
     /// The bytes the decoder holds, but the last `held`, into `out` as far as it reaches.
@@ -1634,8 +1636,8 @@ impl ZstdFrames {
                             self.unit.clear();
                             return Ok(Progress::ended(taken));
                         }
-                        Next::Whole(Ok(unit)) => unit,
-                        Next::Whole(Err(refused)) => return Err(refused.into()),
+                        Next::Whole(Ok(unit), ..) => unit,
+                        Next::Whole(Err(refused), ..) => return Err(refused.into()),
                     };
                     match (result, one_pass) {
                         (Ok(()), _) => {
@@ -1773,26 +1775,22 @@ impl ZstdFrames {
             }
             // The one call of ruzstd's `decode_blocks`, on a block of the file or on a block that
             // LOSAT gives it (`FINISHED`, `cut`), each in `unit`: one block, and the frame's
-            // Content_Checksum after its last. With the block's 3-byte header and the bytes it
-            // took, where `calls` takes the block: all but a frame's first block where that is
-            // its last, which finishes the frame.
+            // Content_Checksum after its last. `decode_unit` gives the block's 3-byte header and
+            // the bytes it took, where `calls` takes the block: all but a frame's first block
+            // where that is its last, which finishes the frame. The closure holds nothing but the
+            // call, as dev's: ruzstd's decoding is inlined into it, and each value it kept across
+            // the call cost that decoding registers (measured: +2 % of its instructions).
             let (checksum, first) = (self.checksum, state == ZstdState::Frame);
-            let decoded = match self.decode_unit(
+            let (finished, used, header) = match self.decode_unit(
                 input,
                 &mut taken,
                 at_end,
                 |unit| block_len(unit, checksum),
                 |decoder, bytes| {
-                    let unit: &[u8] = bytes;
-                    let finished = decoder.decode_blocks(
-                        &mut *bytes,
+                    decoder.decode_blocks(
+                        bytes,
                         ruzstd::decoding::BlockDecodingStrategy::UptoBlocks(1),
-                    );
-                    let header = match finished {
-                        Ok(true) if first => None,
-                        _ => unit.first_chunk::<3>().copied(),
-                    };
-                    (finished, header, unit.len() - bytes.len())
+                    )
                 },
             ) {
                 Next::Wait => return Ok(Progress::more(taken)),
@@ -1800,11 +1798,10 @@ impl ZstdFrames {
                     self.cut(state, taken);
                     continue;
                 }
-                Next::Whole(decoded) => decoded,
+                Next::Whole(finished, used, header) => (finished, used, header),
             };
-            let (finished, header, used) = decoded;
-            finished.map_err(invalid_zstd)?;
-            let Some(header) = header else {
+            let last = finished.map_err(invalid_zstd)?;
+            let Some(header) = header.filter(|_| !(first && last)) else {
                 continue;
             };
             match state {

@@ -1055,6 +1055,33 @@ fn a_loaded_bioseq_is_found_by_its_handle_or_a_sure_weak_match() {
     assert_eq!(loaded(&["gb|KCW91010|"], &[], "gb|KCW91010.1|"), NotFound);
 }
 
+// Line RG-XT item X7-2n stage A: `lcl|xa771b5cb1c74ca23` and `lcl|x8ff1777548d9a7e4` are two
+// handles, which NCBI's scope never takes for one, whose scope keys (`defline_set::scope_keys`, a
+// 64-bit SipHash) are equal: a real pair, found by a search of 3.5e9 ids on ws (DESIGN of the item,
+// section 1; NCBI BLAST+ 2.17.0 and LOSAT differ in 18 of 24 forms of a search on the pair). The
+// scope's find of a loaded Bioseq compares the ids, not their keys.
+#[test]
+fn two_ids_whose_scope_keys_collide_are_two_bioseqs() {
+    use LoadedFind::{Found, NotFound};
+    let (a, b) = ("lcl|xa771b5cb1c74ca23", "lcl|x8ff1777548d9a7e4");
+    let keys = |text: &str| {
+        let mut keys = Vec::new();
+        scope_keys(&id(text), &mut keys);
+        keys
+    };
+    // The keys are the pair's (stage A keeps every key's value).
+    assert_eq!(keys(a), [0x4f43_14a7_6f44_465c]);
+    assert_eq!(keys(b), keys(a));
+    assert!(!scope_finds(&id(a), &id(b)));
+    assert!(!scope_finds(&id(b), &id(a)));
+    assert_eq!(loaded(&[a], &[], b), NotFound);
+    assert_eq!(loaded(&[b], &[], a), NotFound);
+    // Each finds itself, in any letter case.
+    assert!(scope_finds(&id(a), &id(a)));
+    assert_eq!(loaded(&[a], &[], "lcl|XA771B5CB1C74CA23"), Found);
+    assert_eq!(loaded(&[b, a], &[], a), Found);
+}
+
 // NCBI 2.17.0's scope finds a name alone (`gb||AB12`) for a `pir` or `prf` accession alone
 // (`eOnlyName`), but where that accession packs (`pir|AB12|`) the tree of the name skips that
 // match when it holds an unpacked accession of the same prefix (`gb|AB34|NAMEX`), any letter

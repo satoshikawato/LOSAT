@@ -1129,7 +1129,7 @@ fn zstd_frames_after_one_read_in_one_pass_are_read_from_its_end() {
 // of room of a call of makeblastdb's stream could not take: an RLE block of 30,000 bytes that
 // ends the file gives 16,384 of them; a cut after a unit's first byte makes the stream take all
 // that libzstd holds. Frames of several blocks cut in their first block or a later one, and
-// frames of one block (`ZstdFrames::modeled`); the zstd CLI's frame of one compressed block and
+// frames of one block (`ZstdFrames::calls`); the zstd CLI's frame of one compressed block and
 // a Content_Checksum (`zstd -3 --check`, 3,220 bytes of text). Files of 2 and 4 bytes that are no
 // magic number, and zstd's magic number alone, give nothing; 5 such bytes are refused.
 #[test]
@@ -1295,10 +1295,11 @@ fn zstd_files_cut_short_give_what_makeblastdb_reads() {
 }
 
 // LOSAT: the calls of makeblastdb's stream on a frame that the file holds whole leave only the
-// frame's end and whether it gave output (`StreamCalls::frame_end`), from any place of the
-// stream: a frame of one block taken unit by unit leaves what its end leaves taken at once, so
-// that `ZstdFrames` takes such a frame's units only where the file is cut inside it
-// (`ZstdFrames::modeled`). Headers of 6 and 14 bytes, raw blocks, RLE and compressed blocks of
+// frame's end and whether it gave output (`StreamCalls::frame_start`), from any place of the
+// stream: a frame of one block taken unit by unit, then ended (libzstd gives out all it holds
+// before it lets go of the frame's last byte), leaves the calls at the start of a frame there,
+// so that `ZstdFrames` takes a frame's units only where the file is cut inside it or after its
+// first block (`ZstdFrames::calls`). Headers of 6 and 14 bytes, raw blocks, RLE and compressed blocks of
 // small and large output, with and without a Content_Checksum, from places around the 16 KiB
 // reads, before and after a call has given output.
 #[test]
@@ -1319,12 +1320,7 @@ fn a_whole_frame_leaves_its_end_and_whether_it_gave_output() {
     ];
     for pos in [0, 1, 100, 16_380, 16_383, 16_384, 16_385, 32_767, 40_000] {
         for given in [false, true] {
-            let start = StreamCalls {
-                pos,
-                pending: 0,
-                room: None,
-                given,
-            };
+            let start = StreamCalls::frame_start(pos, given);
             for header in [6, 14] {
                 for checksum in [0, 4] {
                     for &(len, out, raw) in &blocks {
@@ -1337,11 +1333,11 @@ fn a_whole_frame_leaves_its_end_and_whether_it_gave_output() {
                         let bytes = header + 3 + len + checksum;
                         let mut taken = start;
                         taken.take(&units, bytes);
-                        taken.frame_end(0, false);
-                        let mut ended = start;
-                        ended.frame_end(bytes as u64, out > 0);
+                        let ended =
+                            StreamCalls::frame_start(taken.pos, taken.given || taken.pending > 0);
                         assert_eq!(
-                            taken, ended,
+                            ended,
+                            StreamCalls::frame_start(pos + bytes as u64, given || out > 0),
                             "{pos} {given} {header} {checksum} {len} {out}"
                         );
                     }

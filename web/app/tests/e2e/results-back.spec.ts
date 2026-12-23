@@ -100,6 +100,46 @@ test('Back on the results returns to the form as it was, Forward shows the resul
   await expect(page).toHaveURL(/\/favicon\.svg$/);
 });
 
+test('Back and Forward give the focus back to the place that held it: an input\'s card, the Results heading (WA2-AX-04)', async ({
+  page,
+}) => {
+  await openSearch(page);
+  await program(page, 'blastn');
+  // A Results entry above the Search entry.
+  await page.getByTestId('tab-results').click();
+  await expectTab(page, 'results');
+  await page.goBack();
+  await expectTab(page, 'search');
+  // "Add the line" by Enter: its button goes, and the card holds the focus (holdFocus: it can take it only while it holds it).
+  await paste(page, 'query', 'AB000001.1 MH011443.1 ACGT-1\n');
+  await expect(page.getByTestId('query-source-0-check')).toContainText("doesn't look like plausible data");
+  await page.getByTestId('query-source-0-add-defline').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('query-input')).toHaveValue('>pasted_query\nAB000001.1 MH011443.1 ACGT-1\n');
+  const card = page.getByTestId('query-source-0');
+  await expect(card).toBeFocused();
+
+  // Forward: the Results heading holds the focus. Back: the card has it again, not the page's body (the card had lost
+  // the tabindex that let it take the focus as the heading took it).
+  await page.goForward();
+  await expectTab(page, 'results');
+  await expect(page.getByTestId('results-heading')).toBeFocused();
+  await page.goBack();
+  await expectTab(page, 'search');
+  await expect(card).toBeFocused();
+  // Forward from the card, after the heading had held the focus: the heading has it again; Back: the card again.
+  await page.goForward();
+  await expectTab(page, 'results');
+  await expect(page.getByTestId('results-heading')).toBeFocused();
+  await page.goBack();
+  await expectTab(page, 'search');
+  await expect(card).toBeFocused();
+  // It still takes the focus only while it holds it: Shift+Tab goes on to the control before it.
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByTestId('job-title')).toBeFocused();
+  await expect(card).not.toHaveAttribute('tabindex');
+});
+
 test('the tab buttons and the arrow keys keep one Results entry, and a reload opens the Search tab', async ({ page }) => {
   const asked = dialogs(page);
   await openAfterAnotherPage(page);

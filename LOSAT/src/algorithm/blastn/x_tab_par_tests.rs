@@ -630,6 +630,12 @@ struct FieldCase {
     warnings: Vec<crate::report::diag_log::Posts>,
     reads: Vec<crate::report::query_warnings::QueryReads>,
     decodes: TitleDecodes,
+    /// By subject, the taxonomy of the sequences of a database (`TabularSubjects::Database`);
+    /// empty for the records of a subject set (`TabularSubjects::Records`).
+    taxonomies: Vec<TabularTaxonomy>,
+    /// The names that the rows look up (`BlastnTabular::names`), made afresh for each run of a
+    /// report (`field_run_with`): the first lookup of each writes the texts of opening.
+    names: Option<fn() -> TabularNames>,
 }
 
 /// `queries` queries of 200-999 letters and three subjects of 500-1999: hit lists as
@@ -728,7 +734,53 @@ fn field_case(rng: &mut Rng, queries: usize, max_rows: u64) -> FieldCase {
         warnings,
         reads,
         decodes,
+        taxonomies: Vec::new(),
+        names: None,
     }
+}
+
+/// `field_case` of the sequences of a database whose rows look their taxids up: subject 0 of
+/// two taxids, 1 of one, 2 of one that the lookup does not find (`case_names`).
+fn named_case(rng: &mut Rng, queries: usize, max_rows: u64) -> FieldCase {
+    let taxonomy = |taxid: i32, taxids: &[i32]| TabularTaxonomy {
+        taxid,
+        taxids: taxids.to_vec(),
+    };
+    FieldCase {
+        taxonomies: vec![
+            taxonomy(9606, &[9606, 10090]),
+            taxonomy(10090, &[10090]),
+            taxonomy(99990, &[99990]),
+        ],
+        names: Some(case_names),
+        ..field_case(rng, queries, max_rows)
+    }
+}
+
+/// The names of `named_case`'s taxids, each lookup with a text of its own, and the texts of
+/// opening the database.
+fn case_names() -> TabularNames {
+    let names = |taxid: i32, scientific: &str, common: &str| crate::seqdb::taxdb::TaxNames {
+        taxid,
+        scientific_name: scientific.into(),
+        common_name: common.into(),
+        blast_name: b"mammals".to_vec(),
+        super_kingdom: Ok(b"Eukaryota".to_vec()),
+    };
+    let answer = |taxid: i32, found: Option<crate::seqdb::taxdb::TaxNames>| {
+        (taxid, (found, vec![format!("lookup of {taxid}")]))
+    };
+    TabularNames::of_answers(
+        Some("blastn"),
+        vec!["open".to_string()],
+        [
+            answer(9606, Some(names(9606, "Homo sapiens", "human"))),
+            answer(10090, Some(names(10090, "Mus musculus", "house mouse"))),
+            answer(99990, None),
+        ]
+        .into_iter()
+        .collect(),
+    )
 }
 
 /// The posts of one read of a title, which name `name` (`TitleDecodes`; as
@@ -759,8 +811,9 @@ type FieldWriter<'w> = dyn Fn(
 const FIELD_DATABASE: &[u8] = b"User specified sequence set (Input: subjects.fa)";
 
 /// What `write` did with the report of `spec` over `case` (`BlastnTabular`; `ungapped`, outfmt
-/// 7's last line where `epilog`): the log of its writer and of its warnings, and the text of its
-/// error (`None` where it ended well).
+/// 7's last line where `epilog`; the subjects a database's sequences where the case has their
+/// taxonomy, with names of the run's own): the log of its writer and of its warnings, and the
+/// text of its error (`None` where it ended well).
 fn field_run(
     case: &FieldCase,
     spec: &TabularSpec,
@@ -809,6 +862,33 @@ fn field_run_with(
     let query_input = crate::blastinput::seq_range::QueryInput::default();
     let lengths = &case.subject_lengths;
     let length = move |s_idx: usize| lengths.get(s_idx).copied().unwrap_or_default();
+    // The sequences of a database where the case has their taxonomy, by their ordinal ids.
+    let ordinals: Vec<u32> = (0..case.subjects.len() as u32).collect();
+    let loads = crate::report::db_subject::HitLoads::default();
+    let subjects = if case.taxonomies.is_empty() {
+        crate::algorithm::common::tabular::TabularSubjects::Records {
+            ids: &case.subject_ids,
+            length: &length,
+            parsed: &[],
+            records: &case.subjects,
+            seen: Default::default(),
+        }
+    } else {
+        crate::algorithm::common::tabular::TabularSubjects::Database {
+            ids: &case.subject_ids,
+            ordinals: &ordinals,
+            oids: crate::seqdb::OidMap::unrestricted(),
+            records: &case.subjects,
+            parsed: &[],
+            sources: &[],
+            lengths: &case.subject_lengths,
+            taxonomy: &case.taxonomies,
+            loads: &loads,
+            seen: Default::default(),
+        }
+    };
+    // This run's own names (`FieldCase::names`).
+    let names = case.names.map(|names| names());
     let tab = BlastnTabular {
         spec,
         queries: &case.queries,
@@ -825,19 +905,13 @@ fn field_run_with(
         shown_lengths: &case.query_lengths,
         ungapped,
         database: FIELD_DATABASE,
-        subjects: crate::algorithm::common::tabular::TabularSubjects::Records {
-            ids: &case.subject_ids,
-            length: &length,
-            parsed: &[],
-            records: &case.subjects,
-            seen: Default::default(),
-        },
+        subjects,
         letters: super::super::x_subject_store::SubjectLetters::new(&case.subjects, None),
         unsearched: &case.unsearched,
         epilog,
-        taxdb_found: false,
+        taxdb_found: names.is_some(),
         app: crate::blastinput::app::Program::Blastn,
-        names: None,
+        names: names.as_ref(),
     };
     let log = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut report = Side {
@@ -891,6 +965,70 @@ fn field_windows(
     });
     assert_eq!(error, None);
     windows.into_inner()
+}
+
+/// The posts of the pieces of the report of `spec` over `case` (`ungapped`) as
+/// `write_lines_on_pool` formats them on `pool` with `cut` (`field_pieces`, `PieceSink`): by kind
+/// (`Post::SubjectRead`, `Post::TitleRead`, `Post::Lookups`), how many come at a piece's first row,
+/// at a row in its middle and at its last row (a piece's one row is its first and its last). A
+/// post comes before its row's bytes, and a row ends with the piece's only newlines: `spec` is
+/// outfmt 6, without header lines.
+fn post_rows(
+    pool: &SearchPool<'_>,
+    cut: Cut,
+    case: &FieldCase,
+    spec: &TabularSpec,
+    ungapped: bool,
+) -> [[usize; 3]; 3] {
+    assert_eq!(spec.kind, TabularKind::Tabular);
+    let counts = std::cell::RefCell::new([[0usize; 3]; 3]);
+    let (_, error) = field_run(case, spec, ungapped, None, &|tab, _, warnings| {
+        let warnings = warnings.expect("the report's warnings");
+        let version = report_version();
+        let lines = TabularLines::new(tab, &version);
+        let subjects =
+            SubjectRows::of(pool, tab, &case.hit_lists).expect("every lookup finds what it asks");
+        for piece in field_pieces(tab, &lines, &subjects, &case.hit_lists, cut.piece) {
+            let mut sink = PieceSink {
+                out: PieceLines::new(piece.bytes, 2 * piece.rows + 2),
+                reads: warnings.reads_with_texts(piece.q_idx),
+                titles: warnings.title_decodes(),
+                warns: true,
+            };
+            TabularLines::new(tab, &version).write_query_lines(
+                piece.q_idx,
+                case.hit_lists[piece.q_idx].as_ref(),
+                piece.part(),
+                None,
+                &mut sink,
+            )?;
+            let mut seen = counts.borrow_mut();
+            for (offset, post) in &sink.out.posts {
+                let row = sink.out.buffer.bytes[..*offset]
+                    .iter()
+                    .filter(|&&b| b == b'\n')
+                    .count();
+                let kind = match post {
+                    Post::SubjectRead(_) => 0,
+                    Post::TitleRead(_) => 1,
+                    Post::Lookups(_) => 2,
+                };
+                assert!(row < piece.rows, "a post after the rows of {piece:?}");
+                if row == 0 {
+                    seen[kind][0] += 1;
+                }
+                if row > 0 && row + 1 < piece.rows {
+                    seen[kind][1] += 1;
+                }
+                if row + 1 == piece.rows {
+                    seen[kind][2] += 1;
+                }
+            }
+        }
+        Ok(())
+    });
+    assert_eq!(error, None);
+    counts.into_inner()
 }
 
 // A field list's report written in pieces on the pool makes the serial writer's writes, flushes
@@ -1005,6 +1143,93 @@ fn field_lists_on_the_pool_are_the_serial_writers_bytes() {
     }
     assert!(sinks > 100, "{sinks} posts");
     assert!(flushes > 100, "{flushes} flushes");
+}
+
+// The texts of the rows' lookups of the taxonomy database (`Post::Lookups`), of the reads of
+// subjects (`Post::SubjectRead`) and of the reads of titles that post (`Post::TitleRead`) at a
+// piece's first row, at rows in its middle and at its last: a report of the sequences of a
+// database whose rows look their taxids up (`named_case`), written on the pool in pieces of one
+// row and of about three, makes the serial writer's writes, flushes and posts in the same order,
+// with the texts of opening the database once, at the report's first lookup (each run has names
+// of its own). The premise is checked on each cut that runs (`post_rows`): each kind comes at
+// least once at a piece's first row and at its last, and in pieces of about three rows also at
+// a row in a piece's middle; a piece of one row has no middle row.
+#[test]
+fn lookups_at_each_row_of_a_piece_are_the_serial_writers_posts() {
+    let case = named_case(&mut Rng(0x7a_c5), 60, 4);
+    let spec = TabularSpec {
+        kind: TabularKind::Tabular,
+        fields: crate::report::tabular::parse_fields(
+            "qseqid sseqid staxids ssciname sscinames sskingdoms stitle evalue",
+        ),
+        delimiter: b"\t".to_vec(),
+    };
+    let serial = field_run(&case, &spec, true, None, &|tab, out, warn| {
+        write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
+    });
+    assert_eq!(serial.1, None);
+    let texts: Vec<u8> = serial
+        .0
+        .iter()
+        .filter_map(|event| match event {
+            Event::Sink(bytes) => Some(&bytes[..]),
+            _ => None,
+        })
+        .flatten()
+        .copied()
+        .collect();
+    let texts = String::from_utf8(texts).unwrap();
+    assert_eq!(
+        texts.matches("Error: [blastn] open\n").count(),
+        1,
+        "{texts}"
+    );
+    for taxid in [9606, 10090, 99990] {
+        let lookup = format!("Error: [blastn] lookup of {taxid}\n");
+        assert!(texts.matches(&lookup).count() > 1, "{lookup}{texts}");
+    }
+    let report = String::from_utf8(report_bytes(&serial.0)).unwrap();
+    assert!(report.contains("\t9606;10090\tHomo sapiens\tHomo sapiens;Mus musculus\t"));
+    let kinds = ["SubjectRead", "TitleRead", "Lookups"];
+    for threads in [2usize, 3] {
+        crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+            let one = Cut {
+                piece: 1,
+                window: 100,
+            };
+            // About three rows a piece: three times the most bytes of a piece of one row.
+            let row = field_windows(pool, one, &case, &spec, true)
+                .iter()
+                .flatten()
+                .filter(|piece| piece.rows == 1)
+                .map(|piece| piece.bytes)
+                .max()
+                .expect("rows");
+            let three = Cut {
+                piece: 3 * row,
+                window: 6 * row,
+            };
+            for cut in [one, three] {
+                let pooled = field_run(&case, &spec, true, None, &|tab, out, warn| {
+                    let subjects = SubjectRows::of(pool, tab, &case.hit_lists)
+                        .expect("every lookup finds what it asks");
+                    write_lines_on_pool(pool, cut, tab, &subjects, &case.hit_lists, out, warn)
+                });
+                assert_eq!(serial, pooled, "threads {threads} {cut:?}");
+                let counts = post_rows(pool, cut, &case, &spec, true);
+                for (kind, &[first, middle, last]) in kinds.iter().zip(&counts) {
+                    let what = format!(
+                        "threads {threads} {cut:?}: {kind} at a piece's first row {first}, \
+                         middle {middle}, last {last} (all kinds {kinds:?}: {counts:?})"
+                    );
+                    assert!(first > 0 && last > 0, "{what}");
+                    assert!(cut.piece == 1 || middle > 0, "{what}");
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
 }
 
 // The field-list writer's dispatcher (`write_tabular`) writes the serial writer's bytes: on the

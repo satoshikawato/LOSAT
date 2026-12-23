@@ -477,19 +477,17 @@ fn taxonomy_names_get_ncbis_fillers() {
         };
         (taxid, (Some(names), Vec::new()))
     };
-    let found = TabularNames {
-        program: Some("blastp".into()),
-        open: Vec::new(),
-        opened: std::sync::atomic::AtomicBool::new(false),
-        answers: [
+    let found = TabularNames::of_answers(
+        Some("blastp"),
+        Vec::new(),
+        [
             entry(9606, "Homo sapiens", "human", "primates", "Eukaryota"),
             entry(7777, "Quote \"x\", y; z", "", "-", "Eukaryota"),
             entry(32630, "synthetic construct", "", "unclassified", "-"),
         ]
         .into_iter()
         .collect(),
-        report: None,
-    };
+    );
     let three = TabularTaxonomy {
         taxid: 9606,
         taxids: vec![7777, 9606, 10090, 32630],
@@ -526,18 +524,16 @@ fn row_messages_follow_the_lookups() {
         },
     )
     .unwrap();
-    let names = TabularNames {
-        program: Some("blastn".into()),
-        open: vec!["open".into()],
-        opened: std::sync::atomic::AtomicBool::new(false),
-        answers: [
+    let names = TabularNames::of_answers(
+        Some("blastn"),
+        vec!["open".into()],
+        [
             (99990, (None, vec!["offset".into()])),
             (9606, (None, Vec::new())),
         ]
         .into_iter()
         .collect(),
-        report: None,
-    };
+    );
     let none = TabularTaxonomy::default();
     assert!(names.row_messages(&spec, &none).is_empty());
     let last = TabularTaxonomy {

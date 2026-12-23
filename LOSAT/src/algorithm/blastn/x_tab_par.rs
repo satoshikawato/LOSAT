@@ -1097,7 +1097,7 @@ fn write_lines_on_pool(
     lines.write_epilog(writer, warnings)
 }
 
-/// `f` of every item of `items` (pieces, queries), in order, on `pool`.
+/// `f` of every item of `items` (pieces, queries, subjects), in order, on `pool`.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")

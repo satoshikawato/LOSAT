@@ -1787,6 +1787,28 @@ impl TabularNames {
         }
     }
 
+    /// The names of a test: what the lookup of each taxid of `answers` found (`None`: nothing)
+    /// with the texts it writes, and the texts of opening `open`, in the messages of `program`
+    /// (`look_up` asks them of a database). Each report needs its own: its first lookup writes
+    /// the texts of opening (`lookup_messages`).
+    #[cfg(test)]
+    pub(crate) fn of_answers(
+        program: Option<&str>,
+        open: Vec<String>,
+        answers: std::collections::HashMap<
+            i32,
+            (Option<crate::seqdb::taxdb::TaxNames>, Vec<String>),
+        >,
+    ) -> Self {
+        TabularNames {
+            program: program.map(str::to_ascii_lowercase),
+            open,
+            opened: std::sync::atomic::AtomicBool::new(false),
+            answers,
+            report: None,
+        }
+    }
+
     /// The organism report's database (`for_report`).
     pub fn report_db(&self) -> Option<&crate::report::tax_report::TaxNamesDb> {
         self.report.as_ref()

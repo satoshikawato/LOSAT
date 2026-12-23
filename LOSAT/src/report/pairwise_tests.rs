@@ -1433,7 +1433,7 @@ fn test_write_hsp_info() {
     let config = PairwiseConfig::default();
 
     let mut output = Vec::new();
-    write_hsp_info(&mut output, &hit, &config).unwrap();
+    write_hsp_info(&mut output, &hit, &config, false).unwrap();
     let output_str = String::from_utf8(output).unwrap();
 
     assert!(output_str.contains("Score ="));
@@ -1442,7 +1442,7 @@ fn test_write_hsp_info() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3586-3591 (quoted
-// at `write_hsp_info_raw_score`): under matrix-only scoring the header of an HSP is its raw
+// at `write_score_line`): under matrix-only scoring the header of an HSP is its raw
 // score and a blank line, then the identities as in every report.
 #[test]
 fn matrix_only_hsp_header_is_the_raw_score() {
@@ -1453,10 +1453,10 @@ fn matrix_only_hsp_header_is_the_raw_score() {
         ..PairwiseConfig::default()
     };
     let mut raw = Vec::new();
-    write_hsp_info_raw_score(&mut raw, &hit, &config).unwrap();
+    write_hsp_info(&mut raw, &hit, &config, true).unwrap();
     let raw = String::from_utf8(raw).unwrap();
     let mut full = Vec::new();
-    write_hsp_info(&mut full, &hit, &config).unwrap();
+    write_hsp_info(&mut full, &hit, &config, false).unwrap();
     let full = String::from_utf8(full).unwrap();
     let header = format!(" Score = {}\n\n", hit.hit.raw_score);
     assert!(raw.starts_with(&header), "{raw}");
@@ -1534,7 +1534,7 @@ fn blastn_strand_comes_from_the_hsp_frame() {
         hit.query_seq = Some("G".to_string());
         hit.subject_seq = Some("G".to_string());
         let mut output = Vec::new();
-        write_hsp_info(&mut output, &hit, &config).unwrap();
+        write_hsp_info(&mut output, &hit, &config, false).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains(strand), "{output}");
     }

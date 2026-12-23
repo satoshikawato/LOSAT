@@ -31,6 +31,9 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 |---|---|---|
 | 0.2.0 | 0.2.0 | 21 |
 
+The v0.2.0 release (tag `v0.2.0`) speaks ABI version 19. A build of a later commit can keep the same
+package and engine version and speak the ABI version of the row above; it refuses modules of any other.
+
 `losat/reactors/artifacts.json` is the record of the build of the two modules: how they were built
 and the SHA-256 of each as it was built. The threaded module in the package is that build with a guard
 added around its shared-memory operations, so its own SHA-256 is the one in `ENGINE_ASSETS` (below).

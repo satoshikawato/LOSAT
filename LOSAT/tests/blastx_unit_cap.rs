@@ -12,7 +12,7 @@
 //! matches made ahead as a flow instead of in fork-join batches (`LOSAT_X_BXREDOFLOW`,
 //! `src/algorithm/blastx/runtime/kappa_batch.rs`).
 //!
-//! They are in the strict set (on unless `=0` or `LOSAT_X_DEFAULT=0`). They change which
+//! They are in the strict set (on unless `=0`). They change which
 //! thread computes what, and the vectors the tables are built on, not what is computed, so the
 //! property under test is that the report does not depend on them: standard output equals that of
 //! the same search with all of them `=0`, for several query batches (the batch flow,
@@ -480,22 +480,40 @@ fn four_letter_tables_give_the_report_without_their_cap() {
 /// equals that without it. The reuse runs in the serial chunk loop for every batch that is not
 /// split, so several queries are searched at one thread (the loop) and at four, eight and sixteen
 /// (the batch flow); a split query's chunks compute their own blocks (one thread: the chunk loop).
+/// `LOSAT_TIMING`'s `ka_once` shows where the kept blocks served: every batch of the several
+/// queries, no chunk of the split query, and nothing with `=0`.
 #[test]
 fn several_queries_give_the_report_without_ka_once() {
     let dir = temp_dir("ka-once");
     let off = [("LOSAT_X_BXKAONCE", "0")];
-    for (pieces, length, threads) in [(4, 4_000, &[1, 4, 8, 16][..]), (1, 45_000, &[1][..])] {
+    for (pieces, length, threads, split) in [
+        (4, 4_000, &[1, 4, 8, 16][..], false),
+        (1, 45_000, &[1][..], true),
+    ] {
         let (query, set) = inputs(&dir, pieces, length, 595);
         let args = ["-subject", set.to_str().unwrap(), "-outfmt", "6"];
         for &threads in threads {
-            let reference = blastx(&query, &args, threads, &off);
+            let (reference, off_timing) = blastx_timed(&query, &args, threads, &off);
             assert!(
                 reference.iter().filter(|&&b| b == b'\n').count() > 20,
                 "too few hits to test"
             );
+            let (report, timing) = blastx_timed(&query, &args, threads, &[]);
             assert!(
-                blastx(&query, &args, threads, &[]) == reference,
+                report == reference,
                 "{pieces} x {length} letters, {threads} threads: report differs"
+            );
+            let [batches, kept] = timing_sums(&timing, "blastx_batch", ["batches", "ka_once"]);
+            assert!(batches > 0, "{pieces} x {length} letters: no batch counted");
+            assert_eq!(
+                kept,
+                if split { 0 } else { batches },
+                "{pieces} x {length} letters, {threads} threads: batches that took the kept blocks"
+            );
+            assert_eq!(
+                timing_sums(&off_timing, "blastx_batch", ["ka_once"]),
+                [0],
+                "{pieces} x {length} letters, {threads} threads, =0: kept blocks taken"
             );
         }
     }
@@ -539,7 +557,11 @@ fn few_subjects_give_the_report_without_kappa_fit() {
     // matches than threads (each match on a redo worker of its own) and with as many or more (one
     // per thread), both from LOSAT_X_BXKAPPAFIT's one formula `min(threads, matches)`. The report
     // equals the search with LOSAT_X_BXKAPPAFIT=0 (one per thread) and with all the switches off.
+    // LOSAT_TIMING's counts of the batch ends (`blastx_batch_end_*`) show the workers: with =0 one
+    // per thread for each batch end whose redo runs on the pool, with the switch never more, and
+    // never more than the matches.
     let dir = temp_dir("kappa-fit");
+    let off = [("LOSAT_X_BXKAPPAFIT", "0")];
     for proteins in [3, 10, 40] {
         let (query, few) = inputs_from(&dir, 0, 8, 4_000, proteins);
         let args = ["-subject", few.to_str().unwrap(), "-outfmt", "6"];
@@ -549,25 +571,72 @@ fn few_subjects_give_the_report_without_kappa_fit() {
             "{proteins}: too few hits to test"
         );
         for threads in [2, 4, 8] {
-            for env in [&[][..], &[("LOSAT_X_BXKAPPAFIT", "0")][..]] {
+            for env in [&[][..], &off[..]] {
+                let (report, timing) = blastx_timed(&query, &args, threads, env);
                 assert!(
-                    blastx(&query, &args, threads, env) == reference,
+                    report == reference,
                     "{proteins} proteins, {threads} threads, {env:?}: report differs"
                 );
+                let [matches, pool_ends, workers] = timing_sums(
+                    &timing,
+                    "blastx_batch_end",
+                    ["matches", "pool_ends", "workers"],
+                );
+                let per_thread = pool_ends * u64::from(threads);
+                if env.is_empty() {
+                    assert!(
+                        workers <= per_thread.min(matches),
+                        "{proteins} proteins, {threads} threads: {workers} workers for \
+                         {pool_ends} batch ends on the pool, {matches} matches"
+                    );
+                } else {
+                    assert_eq!(
+                        workers, per_thread,
+                        "{proteins} proteins, {threads} threads, =0: workers of {pool_ends} batch \
+                         ends on the pool"
+                    );
+                }
             }
         }
+    }
+    // One query of 9,000 letters against the first 3 proteins: one batch end, on the pool, with 3
+    // matches. The switch's own side at 4 and 8 threads (3 workers, against 4 and 8 with =0), the
+    // formula's other side at 2 (2 workers, as =0).
+    let (query, few) = inputs_from(&dir, 0, 1, 9_000, 3);
+    let args = ["-subject", few.to_str().unwrap(), "-outfmt", "6"];
+    for threads in [2, 4, 8] {
+        let (reference, off_timing) = blastx_timed(&query, &args, threads, &off);
+        assert!(
+            reference.iter().filter(|&&b| b == b'\n').count() > 2,
+            "1 x 9,000 against 3: too few hits to test"
+        );
+        let (report, timing) = blastx_timed(&query, &args, threads, &[]);
+        assert!(
+            report == reference,
+            "1 x 9,000 against 3, {threads} threads: report differs"
+        );
+        let names = ["matches", "pool_ends", "workers"];
+        assert_eq!(
+            timing_sums(&timing, "blastx_batch_end", names),
+            [3, 1, 3_u64.min(u64::from(threads))],
+            "1 x 9,000 against 3, {threads} threads: (matches, batch ends on the pool, workers)"
+        );
+        assert_eq!(
+            timing_sums(&off_timing, "blastx_batch_end", names),
+            [3, 1, u64::from(threads)],
+            "1 x 9,000 against 3, {threads} threads, =0: (matches, batch ends on the pool, workers)"
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The counts of the composition redo in one search, summed over both `[TIMING]
-/// blastx_batch_end_*` lines of `LOSAT_TIMING`: (matches, reused, serial, ahead).
-fn redo_counts(
+/// One search at `threads` threads with `LOSAT_TIMING`: (standard output, standard error).
+fn blastx_timed(
     query: &Path,
     args: &[&str],
     threads: u32,
     env: &[(&str, &str)],
-) -> (u64, u64, u64, u64) {
+) -> (Vec<u8>, String) {
     let output = losat()
         .arg("blastx")
         .arg("-query")
@@ -578,29 +647,59 @@ fn redo_counts(
         .env("LOSAT_TIMING", "1")
         .output()
         .expect("run LOSAT");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
         output.status.success(),
-        "{args:?} {env:?}: LOSAT_TIMING run failed"
+        "{args:?} {env:?}: LOSAT_TIMING run failed: {stderr}"
     );
+    (output.stdout, stderr)
+}
+
+/// The counts `names` of the `[TIMING] <kind>_side:` and `<kind>_alone:` lines of `LOSAT_TIMING`
+/// in `stderr`, each summed over both lines.
+fn timing_sums<const N: usize>(stderr: &str, kind: &str, names: [&str; N]) -> [u64; N] {
+    let heads = [
+        format!("[TIMING] {kind}_side:"),
+        format!("[TIMING] {kind}_alone:"),
+    ];
     let count = |line: &str, name: &str| -> u64 {
         let field = line
             .split(&format!("{name}="))
             .nth(1)
-            .unwrap_or_else(|| panic!("the batch end line counts {name}: {line}"));
+            .unwrap_or_else(|| panic!("the line counts {name}: {line}"));
         let digits: String = field.chars().take_while(char::is_ascii_digit).collect();
         digits.parse().unwrap()
     };
-    let mut sums = (0, 0, 0, 0);
-    for line in String::from_utf8_lossy(&output.stderr)
+    let mut sums = [0; N];
+    let mut lines = 0;
+    for line in stderr
         .lines()
-        .filter(|line| line.starts_with("[TIMING] blastx_batch_end_"))
+        .filter(|line| heads.iter().any(|head| line.starts_with(head.as_str())))
     {
-        sums.0 += count(line, "matches");
-        sums.1 += count(line, "reused");
-        sums.2 += count(line, "serial");
-        sums.3 += count(line, "ahead");
+        lines += 1;
+        for (sum, name) in sums.iter_mut().zip(names) {
+            *sum += count(line, name);
+        }
     }
+    assert_eq!(lines, 2, "the {kind}_side and _alone lines of LOSAT_TIMING");
     sums
+}
+
+/// The counts of the composition redo in one search, summed over both `[TIMING]
+/// blastx_batch_end_*` lines of `LOSAT_TIMING`: (matches, reused, serial, ahead).
+fn redo_counts(
+    query: &Path,
+    args: &[&str],
+    threads: u32,
+    env: &[(&str, &str)],
+) -> (u64, u64, u64, u64) {
+    let (_, stderr) = blastx_timed(query, args, threads, env);
+    let [matches, reused, serial, ahead] = timing_sums(
+        &stderr,
+        "blastx_batch_end",
+        ["matches", "reused", "serial", "ahead"],
+    );
+    (matches, reused, serial, ahead)
 }
 
 #[test]

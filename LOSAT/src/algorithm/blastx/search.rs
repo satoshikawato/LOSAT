@@ -513,7 +513,12 @@ fn x_search_core(
             // NCBI computes the query's score block once in setup, and a chunk's own only for a
             // split query (the loop this is in runs only when `query_splitter->IsQuerySplit()` is true).
             let mut params = match x_raw_params.take() {
-                Some(raw) => raw,
+                Some(raw) => {
+                    // Diagnostic (LOSAT_TIMING, `ka_once`): the batch took the kept blocks. No NCBI
+                    // counterpart.
+                    super::x_timing::batch_add(XBatch::KaOnce, 1);
+                    raw
+                }
                 None => score_block_for(batch, options.scoring),
             };
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:277-288

@@ -1,6 +1,6 @@
 //! BLASTX's memory at many threads: the diagonal tables of the pool's workers kept one per thread
 //! (`LOSAT_X_BXDIAGKEEP`), and at most K query batches or chunks searched at a time
-//! (`LOSAT_X_BXUNITCAP[=K]`). Both are in the strict set (on unless `=0` or `LOSAT_X_DEFAULT=0`);
+//! (`LOSAT_X_BXUNITCAP[=K]`). Both are in the strict set (on unless `=0`);
 //! the third part, the lookup tables' neighbour lists shared by all threads and their vectors
 //! kept between builds, was `LOSAT_X_BXLUTPOOL` (graduated 2026-10-27, no variable;
 //! `tblastx/lookup/x_lut_direct.rs`).

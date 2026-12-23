@@ -1301,21 +1301,29 @@ const uncommented = (text) => text.replace(/^[ \t]*#.*$/gm, '');
 const KEY_START = String.raw`(?:^[ \t]*(?:-[ \t]*)?|[[{,][ \t]*)`;
 
 /**
+ * The anchors and tags before a key (`&a`, `!!str`, `!<tag:yaml.org,2002:str>`), each followed by a space. An anchor or a
+ * shorthand tag stops at a flow indicator (`,`, `[`, `]`, `{`, `}`), as YAML's anchor and tag characters do, and a verbatim
+ * tag at its `>`: so the pattern reads a line in linear time, also a long one of flow starts (`,&,&...`).
+ */
+const PROPERTIES = String.raw`(?:(?:&[^\s,[\]{}]+|!<[^<>\s]*>|![^\s,[\]{}<]*)[ \t]+)*`;
+
+/**
  * The places where a workflow's text has the key `key`, spelled out (plain, or quoted without an escape): in a block
  * mapping (`key: v`, `- key: v`) or in a flow one (`- { name: n, key: v }`, `[key: v]`), with or without an anchor or
  * a tag before it (`&a key: v`). `value` reads what follows the colon. A new pattern at each call: a `g` pattern keeps
  * its place between calls.
  */
-const keyAt = (key, value = '') => new RegExp(String.raw`${KEY_START}(?:[&!]\S*[ \t]+)*(["']?)${key}\1[ \t]*:${value}`, 'gm');
+const keyAt = (key, value = '') => new RegExp(String.raw`${KEY_START}${PROPERTIES}(["']?)${key}\1[ \t]*:${value}`, 'gm');
 
 /**
  * A key that `keyAt` does not read, which could be any key: an explicit one (`? key`, its colon on the next line), an
  * alias (`*a : v`), or a double-quoted one with an escape (`"k\x65y": v`), with or without an anchor or a tag before it
  * (`&a "k\x65y": v`). A double-quoted value with an escape (`- "a\tb"`, a `run:` line that starts with one) is no key:
- * the closed scalar must be followed by the key's colon.
+ * the closed scalar must be followed by the key's colon. Its first escape is the one the pattern requires, so a long
+ * quoted text with many escapes is read in linear time.
  */
 const UNREAD_KEY = new RegExp(
-  String.raw`${KEY_START}(?:\?(?:[ \t]|$)|\*[^\s,[\]{}]+[ \t]*:(?:[ \t]|$)|(?:[&!]\S*[ \t]+)*"(?:[^"\\\n]|\\.)*\\.(?:[^"\\\n]|\\.)*"[ \t]*:)`,
+  String.raw`${KEY_START}(?:\?(?:[ \t]|$)|\*[^\s,[\]{}]+[ \t]*:(?:[ \t]|$)|${PROPERTIES}"[^"\\\n]*\\.(?:[^"\\\n]|\\.)*"[ \t]*:)`,
 );
 
 /** The value of each `uses:` key of a workflow (`keyAt`), on its line or on the next one. */

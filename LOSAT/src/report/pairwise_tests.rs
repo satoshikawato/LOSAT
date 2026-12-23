@@ -264,6 +264,209 @@ fn a_null_matrix_name_stops_the_epilog_after_its_label() {
     assert!(crate::report::ostream::is_report_write_failure(&error));
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280 (cited at
+// `write_gap_penalties`)
+// The `Gap Penalties` line of the epilog of formats 0-4: the existence cost as an `int`, the
+// extension as the stream writes a double, which takes its exponent form from 1000000 on. NCBI
+// BLAST+ 2.17.0 (blastn -db tests/db_search/taxfilter/tfn, -task blastn, dc-megablast and
+// megablast -no_greedy, the same gap open and extension costs): 999999 writes `Extension:
+// 999999`, 1000000 `Extension: 1e+06`, 1234567 `Extension: 1.23457e+06`, 2147483647
+// `Extension: 2.14748e+09`, each with the existence cost whole (rows `db.gpx.*` for 1000000,
+// 1234567 and 2147483647, a probe for 999999). BLASTN's, BLASTP's and BLASTX's epilogs write the
+// line alike (the protein programs take only the costs of their matrix's table, all below
+// 1000000), and BLASTN's half number of a zero extension cost is written as `2.5`.
+#[test]
+fn the_gap_extension_is_written_as_the_stream_writes_a_double() {
+    let blastn_report = |gap_open: i32, gap_extend: i32| BlastnPairwiseReport {
+        intro: BlastnIntro {
+            megablast: false,
+            indexed_megablast: false,
+            matrix_only: false,
+        },
+        database_name: b"tfn".to_vec(),
+        database_num_sequences: 16,
+        database_total_letters: 10_937,
+        database: None,
+        reward: 1,
+        penalty: -2,
+        gap_open,
+        gap_extend,
+        zero_gap_extension_formula: true,
+        window_size: 0,
+        gapped: true,
+        num_descriptions: 500,
+        num_alignments: 250,
+        unsearched: Vec::new(),
+        epilog: true,
+        parsed_subjects: Vec::new(),
+        subject_sources: Vec::new(),
+        subject_oids: None,
+        ancillary: None,
+    };
+    let protein_report = |gap_open: i32, gap_extend: i32| BlastpPairwiseReport {
+        version: "2.17.0+".into(),
+        database_name: b"d".to_vec(),
+        database_num_sequences: 1,
+        database_total_letters: 10,
+        matrix_name: Some("BLOSUM62".into()),
+        gap_open,
+        gap_extend,
+        word_threshold: 11.0,
+        window_size: 40,
+        gapped_karlin: Default::default(),
+        gumbel: None,
+        gapped: true,
+        show_linked_set_size: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        ancillary: None,
+    };
+    let blastx_options = BlastxPairwiseOptions {
+        word_threshold: 12.0,
+        gapped: true,
+        sum_stats: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+    };
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    for (gap_open, gap_extend, line) in [
+        (11, 1, "Gap Penalties: Existence: 11, Extension: 1\n"),
+        (
+            999_999,
+            999_999,
+            "Gap Penalties: Existence: 999999, Extension: 999999\n",
+        ),
+        (
+            1_000_000,
+            1_000_000,
+            "Gap Penalties: Existence: 1000000, Extension: 1e+06\n",
+        ),
+        (
+            5,
+            1_000_000,
+            "Gap Penalties: Existence: 5, Extension: 1e+06\n",
+        ),
+        (
+            1_234_567,
+            1_234_567,
+            "Gap Penalties: Existence: 1234567, Extension: 1.23457e+06\n",
+        ),
+        (
+            i32::MAX,
+            i32::MAX,
+            "Gap Penalties: Existence: 2147483647, Extension: 2.14748e+09\n",
+        ),
+    ] {
+        let mut line_only = Vec::new();
+        write_gap_penalties(&mut line_only, gap_open, 2 * i64::from(gap_extend)).unwrap();
+        assert_eq!(text(line_only), line);
+
+        let mut blastn = Vec::new();
+        write_blastn_final_footer(&mut blastn, &blastn_report(gap_open, gap_extend), false)
+            .unwrap();
+        assert!(
+            text(blastn).ends_with(&format!("\nMatrix: blastn matrix 1 -2\n{line}")),
+            "blastn {gap_extend}"
+        );
+
+        let report = protein_report(gap_open, gap_extend);
+        let mut blastp = Vec::new();
+        write_blastp_final_footer(&mut blastp, &report, None, false).unwrap();
+        assert!(
+            text(blastp).ends_with(&format!(
+                "\nMatrix: BLOSUM62\n{line}Neighboring words threshold: 11\n\
+                 Window for multiple hits: 40\n"
+            )),
+            "blastp {gap_extend}"
+        );
+        let mut blastx = Vec::new();
+        write_blastx_epilog(&mut blastx, &report, &blastx_options, None, false).unwrap();
+        assert!(
+            text(blastx).ends_with(&format!(
+                "\nMatrix: BLOSUM62\n{line}Neighboring words threshold: 12\n\
+                 Window for multiple hits: 40\n"
+            )),
+            "blastx {gap_extend}"
+        );
+    }
+
+    // BLASTN's zero extension cost: the reward less twice the penalty, halved (NCBI BLAST+
+    // 2.17.0, -task megablast -gapopen 0 -gapextend 0: `Extension: 2.5`).
+    let mut zero = Vec::new();
+    write_blastn_final_footer(&mut zero, &blastn_report(0, 0), false).unwrap();
+    assert!(text(zero).ends_with("\nGap Penalties: Existence: 0, Extension: 2.5\n"));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280 (cited at
+// `write_gap_penalties`)
+// The extension of the `Gap Penalties` line, a whole or half number, is written from its exact
+// digits (`g_of_halves`) as the stream writes its double: below 1000000 a whole number is its
+// digits, from 1000000 on the exponent form of 6 significant digits, rounded to the nearest and
+// a tie to the even digit as glibc's `printf` rounds (the texts below are glibc 2.39's `%g`
+// of the same doubles; 999999, 1000000, 1234567, 2147483647 and 2.5 are also
+// NCBI BLAST+ 2.17.0's, `the_gap_extension_is_written_as_the_stream_writes_a_double`). A half
+// number up to 2^52 is exact as a double, whose `cpp_default_double` is the same text: every
+// half number up to 50000, the 2001 around each power of ten from 10^5 to 10^15 and pseudo-random
+// ones of every magnitude up to 2^52, with their negatives.
+#[test]
+fn a_half_number_is_written_from_its_digits_as_the_stream_writes_its_double() {
+    let text = |halves: i64| String::from_utf8(g_of_halves(halves).bytes().to_vec()).unwrap();
+    for (halves, line) in [
+        (0, "0"),
+        (1, "0.5"),
+        (2, "1"),
+        (5, "2.5"),
+        (-5, "-2.5"),
+        (199_999, "99999.5"),
+        (200_001, "100000"),
+        (246_913, "123456"),
+        (246_915, "123458"),
+        (1_999_997, "999998"),
+        (1_999_998, "999999"),
+        (1_999_999, "1e+06"),
+        (2_000_000, "1e+06"),
+        (2_000_010, "1e+06"),
+        (2_000_030, "1.00002e+06"),
+        (2_469_130, "1.23456e+06"),
+        (2_469_134, "1.23457e+06"),
+        (2_469_150, "1.23458e+06"),
+        (19_999_970, "9.99998e+06"),
+        (19_999_990, "1e+07"),
+        (4_294_967_294, "2.14748e+09"),
+        (-4_294_967_296, "-2.14748e+09"),
+        (i64::MAX, "4.61169e+18"),
+        (i64::MIN, "-4.61169e+18"),
+    ] {
+        assert_eq!(text(halves), line, "{halves}");
+    }
+
+    let check = |halves: i64| {
+        for halves in [halves, -halves] {
+            assert_eq!(
+                text(halves),
+                cpp_default_double(halves as f64 / 2.0),
+                "{halves}"
+            );
+        }
+    };
+    (0..=100_000).for_each(check);
+    for power in 5..=15 {
+        let halves = 2 * 10i64.pow(power);
+        (halves - 1_000..=halves + 1_000).for_each(check);
+    }
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..50_000 {
+        let shift = 11 + next() % 53;
+        check((next() >> shift) as i64);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:642-649 (`s_SetFlags`,
 // cited at `report::query_anchored`) and c++/src/algo/blast/blastinput/blast_args.cpp:2980-2987
 // (cited at `PairwiseView::report_sort`).
@@ -1433,7 +1636,7 @@ fn test_write_hsp_info() {
     let config = PairwiseConfig::default();
 
     let mut output = Vec::new();
-    write_hsp_info(&mut output, &hit, &config).unwrap();
+    write_hsp_info(&mut output, &hit, &config, false).unwrap();
     let output_str = String::from_utf8(output).unwrap();
 
     assert!(output_str.contains("Score ="));
@@ -1442,7 +1645,7 @@ fn test_write_hsp_info() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3586-3591 (quoted
-// at `write_hsp_info_raw_score`): under matrix-only scoring the header of an HSP is its raw
+// at `write_score_line`): under matrix-only scoring the header of an HSP is its raw
 // score and a blank line, then the identities as in every report.
 #[test]
 fn matrix_only_hsp_header_is_the_raw_score() {
@@ -1453,10 +1656,10 @@ fn matrix_only_hsp_header_is_the_raw_score() {
         ..PairwiseConfig::default()
     };
     let mut raw = Vec::new();
-    write_hsp_info_raw_score(&mut raw, &hit, &config).unwrap();
+    write_hsp_info(&mut raw, &hit, &config, true).unwrap();
     let raw = String::from_utf8(raw).unwrap();
     let mut full = Vec::new();
-    write_hsp_info(&mut full, &hit, &config).unwrap();
+    write_hsp_info(&mut full, &hit, &config, false).unwrap();
     let full = String::from_utf8(full).unwrap();
     let header = format!(" Score = {}\n\n", hit.hit.raw_score);
     assert!(raw.starts_with(&header), "{raw}");
@@ -1534,7 +1737,7 @@ fn blastn_strand_comes_from_the_hsp_frame() {
         hit.query_seq = Some("G".to_string());
         hit.subject_seq = Some("G".to_string());
         let mut output = Vec::new();
-        write_hsp_info(&mut output, &hit, &config).unwrap();
+        write_hsp_info(&mut output, &hit, &config, false).unwrap();
         let output = String::from_utf8(output).unwrap();
         assert!(output.contains(strand), "{output}");
     }

@@ -8,7 +8,8 @@
 # overrides the strategy's inputs or index options, official build, frozen 2026-12-21; the rows O.*: errors
 # of the command line's own arguments after an import, in NCBI's order and after the import's warnings,
 # official build, frozen 2026-12-21). A row with {out}, a new file that -out names (O.*.out*): the out column
-# is that file, "absent" where the run makes none, and the standard output is empty.
+# is that file, "absent" where the run makes none, and the standard output is empty. The rows O.*.only.* give
+# no input besides the strategy file, so tests/library_strategy.rs runs them through the library too.
 name	program	args	rc	out	err
 I.blastn.db.alone	blastn	-import_search_strategy {ss}/blastn.db.ss	0	18d4dad5d024ef63	c7d9e175b47ef7bc
 I.blastn.db.q2	blastn	-import_search_strategy {ss}/blastn.db.ss -query tests/fixtures/strategy/import/in/q2_n.fna	0	d3756404cf373675	5fb617f6dbc5f542
@@ -980,3 +981,30 @@ O.tblastx.sub.out.nosubject	tblastx	-import_search_strategy {ss}/tblastx.sub.ss 
 O.tblastx.sub.out.nosubject.f11	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -query tests/fixtures/strategy/import/in/q2_n.fna -subject nosuch_s.fa -out {out} -outfmt 11	1	fd0ba8f4c254fe17	2b38157bed7ac322
 O.tblastx.sub.out.noquery	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out}	1	absent	c3fff9cd5f33c63f
 O.tblastx.sub.out.noquery.f11	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -query nosuch_q.fa -subject nosuch_s.fa -out {out} -outfmt 11	1	f1f97cbb013f5b81	c3fff9cd5f33c63f
+O.blastn.sub.only.fmt99	blastn	-import_search_strategy {ss}/blastn.sub.ss -use_index true -outfmt 99	255	-	7ce3c881e8a290a6
+O.blastn.sub.only.queryloc.fmt99	blastn	-import_search_strategy {ss}/blastn.sub.ss -use_index true -query_loc 9-1 -outfmt 99	3	-	697e12b284778bd4
+O.blastn.sub.only.noout.fmt99	blastn	-import_search_strategy {ss}/blastn.sub.ss -use_index true -out /nosuch/dir/o -outfmt 99	1	-	3cc393fb34182bf3
+O.blastn.sub.only.out.fmt99	blastn	-import_search_strategy {ss}/blastn.sub.ss -use_index true -out {out} -outfmt 99	255	-	7ce3c881e8a290a6
+O.blastn.sub.only.out.queryloc.fmt99	blastn	-import_search_strategy {ss}/blastn.sub.ss -use_index true -query_loc 9-1 -out {out} -outfmt 99	3	absent	697e12b284778bd4
+O.blastp.sub.only.fmt99	blastp	-import_search_strategy {ss}/blastp.sub.ss -outfmt 99	255	-	a616e5b9fc9f0901
+O.blastp.sub.only.queryloc.fmt99	blastp	-import_search_strategy {ss}/blastp.sub.ss -query_loc 9-1 -outfmt 99	3	-	99bb0ff1f875092a
+O.blastp.sub.only.noout.fmt99	blastp	-import_search_strategy {ss}/blastp.sub.ss -out /nosuch/dir/o -outfmt 99	1	-	de079c7d19ee9a46
+O.blastp.sub.only.out.fmt99	blastp	-import_search_strategy {ss}/blastp.sub.ss -out {out} -outfmt 99	255	-	a616e5b9fc9f0901
+O.blastp.sub.only.out.queryloc.fmt99	blastp	-import_search_strategy {ss}/blastp.sub.ss -query_loc 9-1 -out {out} -outfmt 99	3	absent	99bb0ff1f875092a
+O.blastx.sub.only.fmt99	blastx	-import_search_strategy {ss}/blastx.sub.ss -outfmt 99	255	-	a616e5b9fc9f0901
+O.blastx.sub.only.queryloc.fmt99	blastx	-import_search_strategy {ss}/blastx.sub.ss -query_loc 9-1 -outfmt 99	3	-	99bb0ff1f875092a
+O.blastx.sub.only.noout.fmt99	blastx	-import_search_strategy {ss}/blastx.sub.ss -out /nosuch/dir/o -outfmt 99	1	-	de079c7d19ee9a46
+O.blastx.sub.only.out.fmt99	blastx	-import_search_strategy {ss}/blastx.sub.ss -out {out} -outfmt 99	255	-	a616e5b9fc9f0901
+O.blastx.sub.only.out.queryloc.fmt99	blastx	-import_search_strategy {ss}/blastx.sub.ss -query_loc 9-1 -out {out} -outfmt 99	3	absent	99bb0ff1f875092a
+O.tblastn.sub.only.fmt99	tblastn	-import_search_strategy {ss}/tblastn.sub.ss -outfmt 99	255	-	a616e5b9fc9f0901
+O.tblastn.sub.only.queryloc.fmt99	tblastn	-import_search_strategy {ss}/tblastn.sub.ss -query_loc 9-1 -outfmt 99	3	-	99bb0ff1f875092a
+O.tblastn.sub.only.noout.fmt99	tblastn	-import_search_strategy {ss}/tblastn.sub.ss -out /nosuch/dir/o -outfmt 99	1	-	de079c7d19ee9a46
+O.tblastn.sub.only.out.fmt99	tblastn	-import_search_strategy {ss}/tblastn.sub.ss -out {out} -outfmt 99	255	-	a616e5b9fc9f0901
+O.tblastn.sub.only.out.queryloc.fmt99	tblastn	-import_search_strategy {ss}/tblastn.sub.ss -query_loc 9-1 -out {out} -outfmt 99	3	absent	99bb0ff1f875092a
+O.tblastx.sub.only.fmt99	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -outfmt 99	255	-	a616e5b9fc9f0901
+O.tblastx.sub.only.queryloc.fmt99	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -query_loc 9-1 -outfmt 99	3	-	99bb0ff1f875092a
+O.tblastx.sub.only.noout.fmt99	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -out /nosuch/dir/o -outfmt 99	1	-	de079c7d19ee9a46
+O.tblastx.sub.only.out.fmt99	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -out {out} -outfmt 99	255	-	a616e5b9fc9f0901
+O.tblastx.sub.only.out.queryloc.fmt99	tblastx	-import_search_strategy {ss}/tblastx.sub.ss -query_loc 9-1 -out {out} -outfmt 99	3	absent	99bb0ff1f875092a
+O.blastn.db.only.useidx.descriptions	blastn	-import_search_strategy {ss}/blastn.db.ss -use_index true -num_descriptions 3 -outfmt 6	1	-	b00e913e386801d7
+O.blastn.db.only.useidx.f11	blastn	-import_search_strategy {ss}/blastn.db.ss -use_index true -outfmt 11	1	6df01fe38774217d	1ff7824bd46f8725

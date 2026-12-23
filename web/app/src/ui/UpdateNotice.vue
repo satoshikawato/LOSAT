@@ -8,7 +8,7 @@ import { announce } from './announcer';
 import { formatBytes } from './format';
 import { updateText } from './release-text';
 
-const props = defineProps<{ update: UpdateState; work: Pick<AttentionState, 'busy' | 'workOpen'> }>();
+const props = defineProps<{ update: UpdateState; work: Pick<AttentionState, 'busy' | 'selfTest' | 'workOpen'> }>();
 defineEmits<{ update: []; cancel: []; reload: []; later: [] }>();
 
 const text = computed(() => updateText(props.update, props.work));

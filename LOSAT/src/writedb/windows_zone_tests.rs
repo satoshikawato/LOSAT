@@ -207,8 +207,8 @@ fn win_zone(
     }
 }
 
-/// Windows zones and the POSIX rule strings of the same changes, as jiff reads them
-/// (`offset_from_posix_tz`; jiff reads these strings as glibc does,
+/// Windows zones and the POSIX rule strings of the same changes, as LOSAT reads them on the
+/// other targets (`offset_from_posix_tz`; it reads these strings as glibc does,
 /// LOSAT/tests/unit/local_time_glibc_vectors.tsv).
 fn system_zones() -> Vec<(&'static str, WinZone, &'static str)> {
     vec![
@@ -260,8 +260,9 @@ fn system_zones() -> Vec<(&'static str, WinZone, &'static str)> {
     ]
 }
 
-// UCRT places the changes of the year of the local standard time, glibc (and jiff) those of
-// the UTC year: they meet for zones whose changes are not at the turn of the year.
+// UCRT places the changes of the year of the local standard time, glibc (and LOSAT on the other
+// targets) those of the UTC year: they meet for zones whose changes are not at the turn of the
+// year.
 #[test]
 fn ucrt_system_zones_change_as_their_rules_say() {
     for (name, info, posix) in system_zones() {
@@ -272,7 +273,7 @@ fn ucrt_system_zones_change_as_their_rules_say() {
             for u in [t - 1, t, t + 1] {
                 assert_eq!(
                     zone.offset_at(u),
-                    offset_from_posix_tz(posix, u).map(i64::from),
+                    offset_from_posix_tz(posix, u),
                     "{name} at {u}"
                 );
             }

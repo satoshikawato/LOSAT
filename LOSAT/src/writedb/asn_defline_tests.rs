@@ -100,7 +100,9 @@ fn picks_follow_the_scope_match_loop() {
 /// the one with the name, in either order of the Bioseqs and in another tree too; a packed handle
 /// of a higher version still wins in its tree (item wm-wdb of line RG-KB). The rule before it, the
 /// Bioseqs of the best version of one tree or every Bioseq of two trees, gave a tie of both in the
-/// first five cases and three picks in the last.
+/// first five cases and three picks in the last. NCBI 2.17.0's makeblastdb rows `t_wdb_w1` to
+/// `t_wdb_w4` (inputs `wdb_w*.asn`) end at the named Bioseq: the CDS's strand in the NM title says
+/// which Bioseq holds its empty part.
 #[test]
 fn picks_end_at_an_unpacked_handle_after_the_packed_ones() {
     let packed = seq_id("gb|AB000001.1|");

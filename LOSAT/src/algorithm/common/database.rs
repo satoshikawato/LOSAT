@@ -5853,13 +5853,13 @@ pub(crate) fn check_pairwise_parsed(
 /// scope does not get, which NCBI never sets (`ParsedSubject::description_gi_unset`). The title of
 /// a Bioseq that NCBI's data loader makes of another definition line than the Seq-align id's is
 /// that line's, as LOSAT writes it (`ParsedSubject::target`, line RG-KB item 12 review 2). `read`
-/// is how the line's printing reads the run's rank (`LineRead`): the line whose read fails prints
+/// is how the line's printing reads the run's rank (`RankRead`): the line whose read fails prints
 /// the `catch`'s start (the Seq-align id's, `thrown_description`).
 pub(crate) fn description_line_refusal(
     subject: &crate::report::db_subject::ParsedSubject,
     load: crate::report::db_subject::HitLoad,
     protein: bool,
-    read: LineRead,
+    read: RankRead,
 ) -> Option<String> {
     let unloaded = load == crate::report::db_subject::HitLoad::Throws || subject.scope_finds_none();
     if unloaded && subject.description_gi_unset() {
@@ -5867,12 +5867,12 @@ pub(crate) fn description_line_refusal(
     }
     let id_length = if unloaded {
         subject.thrown_description().0.len()
-    } else if read == LineRead::Fails {
+    } else if read == RankRead::Fails {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433,1587-1590
         // The row that makes a failing read of the run's rank prints the `catch`'s start (the
         // Seq-align id's, `thrown_description`; `DescriptionLabel::read_at_print`).
         subject.thrown_description().0.len()
-    } else if read == LineRead::Either {
+    } else if read == RankRead::Either {
         subject
             .description_line(protein)
             .0
@@ -5893,7 +5893,7 @@ pub(crate) fn description_line_refusal(
 /// run's rank, and while a read can still fail (`seqid::rank::failures_left`) the report's order
 /// of its reads decides which line fails (`LineReads`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LineRead {
+pub(crate) enum RankRead {
     /// No read of the line fails: it prints its own start.
     Settled,
     /// The line's read fails: it prints the `catch`'s start.
@@ -5904,25 +5904,25 @@ pub(crate) enum LineRead {
 }
 
 /// The description lines of a run's reports whose printing makes, or may make, a failing read
-/// of the run's rank (`LineRead`), by query and subject (rank or record index), and the query whose
+/// of the run's rank (`RankRead`), by query and subject (rank or record index), and the query whose
 /// `Query=` line certainly fails its read, which ends the run before its description lines (no
-/// later line is printed). Empty (every line `LineRead::Settled`) where no read can fail, and for
+/// later line is printed). Empty (every line `RankRead::Settled`) where no read can fail, and for
 /// a search's lines.
 #[derive(Debug, Default)]
 pub(crate) struct LineReads {
-    lines: std::collections::HashMap<(usize, u32), LineRead>,
+    lines: std::collections::HashMap<(usize, u32), RankRead>,
     ends_at: Option<usize>,
 }
 
 impl LineReads {
     /// The line of subject `subject` in the report of query `query` reads as `read`; a subject
     /// with several lines in one report, which read differently, is measured both ways.
-    pub(crate) fn mark(&mut self, query: usize, subject: u32, read: LineRead) {
+    pub(crate) fn mark(&mut self, query: usize, subject: u32, read: RankRead) {
         self.lines
             .entry((query, subject))
             .and_modify(|was| {
                 if *was != read {
-                    *was = LineRead::Either;
+                    *was = RankRead::Either;
                 }
             })
             .or_insert(read);
@@ -5939,11 +5939,11 @@ impl LineReads {
     }
 
     /// How the line of subject `subject` in the report of query `query` reads.
-    fn of(&self, query: usize, subject: u32) -> LineRead {
+    fn of(&self, query: usize, subject: u32) -> RankRead {
         self.lines
             .get(&(query, subject))
             .copied()
-            .unwrap_or(LineRead::Settled)
+            .unwrap_or(RankRead::Settled)
     }
 }
 
@@ -6030,7 +6030,7 @@ fn described_refusal(
     load_of: impl Fn(u32) -> crate::report::db_subject::HitLoad,
 ) -> Result<Option<(u32, String)>> {
     let (parsed, protein, reads) = lines;
-    let refusal = |rank: u32, read: LineRead| {
+    let refusal = |rank: u32, read: RankRead| {
         let subject = parsed.get(rank as usize)?.as_deref()?;
         description_line_refusal(subject, load_of(rank), protein, read)
     };
@@ -6038,7 +6038,7 @@ fn described_refusal(
     let refusals: std::collections::BTreeMap<u32, String> = (0..parsed.len())
         .filter_map(|rank| {
             let rank = u32::try_from(rank).ok()?;
-            refusal(rank, LineRead::Settled).map(|reason| (rank, reason))
+            refusal(rank, RankRead::Settled).map(|reason| (rank, reason))
         })
         .collect();
     if refusals.is_empty() && reads.lines.is_empty() {
@@ -6048,13 +6048,13 @@ fn described_refusal(
         let read_of = |rank: u32| reads.of(query, rank);
         if !reported(query)
             .iter()
-            .any(|&rank| refusals.contains_key(&rank) || read_of(rank) != LineRead::Settled)
+            .any(|&rank| refusals.contains_key(&rank) || read_of(rank) != RankRead::Settled)
         {
             continue;
         }
         for rank in described(query)? {
             let reason = match read_of(rank) {
-                LineRead::Settled => refusals.get(&rank).cloned(),
+                RankRead::Settled => refusals.get(&rank).cloned(),
                 read => refusal(rank, read),
             };
             if let Some(reason) = reason {
@@ -6548,7 +6548,11 @@ impl<'d> ShownHolders<'d> {
             // (`HitLoads::describes_thrown`), refused as a thrown load's line is.
             Some(Some(Described::Thrown)) => {
                 let thrown = crate::report::db_subject::HitLoad::Throws;
-                if let Some(reason) = description_line_refusal(subject, thrown, self.protein()) {
+                // A search's line reads nothing of the run's rank (its ranks were read at the
+                // loads), and a thrown load's line is measured by the Seq-align id's start.
+                if let Some(reason) =
+                    description_line_refusal(subject, thrown, self.protein(), RankRead::Settled)
+                {
                     return Err(parsed_refusal(self.db.oid(ordinal), &reason, self.program));
                 }
                 bioseq

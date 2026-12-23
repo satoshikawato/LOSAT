@@ -36,7 +36,7 @@ use super::PROGRAM;
 use crate::algorithm::common::database::{
     check_pairwise_parsed, check_reported_title, check_shown_protein_title, pairwise_database,
     pairwise_database_masked, prefetch_warning_of, refuse_described_lines,
-    refuse_described_records, subject_read_texts, LineRead, LineReads, ReportedHeader, RowLookups,
+    refuse_described_records, subject_read_texts, LineReads, RankRead, ReportedHeader, RowLookups,
     TitleReads,
 };
 use crate::blastinput::app::ReportFormat;
@@ -2099,7 +2099,7 @@ fn refuse_no_bioseq_lines(
                 subject,
                 HitLoad::Loaded,
                 protein_subjects,
-                LineRead::Settled,
+                RankRead::Settled,
             )
             .map(|reason| (at, Some(reason)))
         })
@@ -2197,7 +2197,7 @@ fn described_in_order(
 /// Bioseq's row without parsed ids counts as one that can), and a line whose read fails in one
 /// count and not in the other, or whose order the plan does not give (under a sort it does not
 /// reach, `described_in_order`, and in a PSI-BLAST report, `psi_task`, whose table may group its
-/// lines), is measured both ways (`LineRead::Either`). `lines`: the sources, as the writers show
+/// lines), is measured both ways (`RankRead::Either`). `lines`: the sources, as the writers show
 /// them, and whether they are protein.
 fn description_reads(
     planned: &[PlannedQuery<'_>],
@@ -2226,12 +2226,11 @@ fn description_reads(
             .get(pq.q)
             .is_some_and(|entry| entry.title_rank.reads())
         {
+            // A read that certainly fails ends the run here; the run goes on past this line only
+            // where its read does not fail, which leaves no failure to a later line.
             if fewest > 0 {
                 reads.end_at(query);
-                break;
             }
-            // The run goes on past this line only where its read did not fail.
-            most = 0;
             break;
         }
         let ordered = if psi_task {
@@ -2247,9 +2246,9 @@ fn description_reads(
                     }
                     if line_reads(at) {
                         let read = if fewest > 0 {
-                            LineRead::Fails
+                            RankRead::Fails
                         } else {
-                            LineRead::Either
+                            RankRead::Either
                         };
                         reads.mark(query, at, read);
                         fewest = fewest.saturating_sub(1);
@@ -2264,9 +2263,9 @@ fn description_reads(
                     .collect();
                 let taken = u8::try_from(reading.len()).unwrap_or(u8::MAX);
                 let read = if taken <= fewest {
-                    LineRead::Fails
+                    RankRead::Fails
                 } else {
-                    LineRead::Either
+                    RankRead::Either
                 };
                 for at in reading {
                     reads.mark(query, at, read);

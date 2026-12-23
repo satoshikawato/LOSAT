@@ -2705,8 +2705,8 @@ pre.range-text > .output-chunk {
      for the widest of these. Wider values (5-digit row numbers with an E value longer than "3e-45",
      a Max Score of "1.234e+05") can make the table scroll sideways at rest; a value is never cut
      (measured 2026-12-22). With check boxes (the rule below) the mark, #, Subject ID, Max Score and the
-     E value are in view; Per. Ident only where the row numbers are short, else the table scrolls
-     sideways to it. */
+     E value are in view; Per. Ident where the columns before it leave it room (the Subject ID gives
+     up its width only for the E value), else the table scrolls sideways to it. */
   .subject-grid {
     grid-template-columns:
       var(--mark-column,) var(--w-order, 4ch) minmax(12ch, 1fr) var(--w-maxscore, 9.5ch) var(--w-evalue, 9.5ch) var(--w-pident, 8ch)

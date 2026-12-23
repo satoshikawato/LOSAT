@@ -14,7 +14,17 @@
 //!   fails a check runs the reference closure: those checks are the correctness boundaries of the
 //!   path (the sentinel's -128 stops a walk only for an X-drop of at most 127, the byte table
 //!   covers codes below 32, and the block bound keeps every score from wrapping). The word size
-//!   is any of the search's (1 to 7, `MAX_WORD_SIZE`): it sets the length of the word loop only.
+//!   is any of the search's (1 to 7, `MAX_WORD_SIZE`), within the bound of the word loop below.
+//! * The word loop does not stop at a sentinel: it adds -128 where the reference adds -32768.
+//!   A score after a sentinel of the word is then the score before it (at most the best) less
+//!   128 plus the scores of the word's later letters, `(W - 1) * M` at most for a word of `W`
+//!   letters and the matrix's largest score `M`; while that is below 128 the score stays below
+//!   the best, as the reference's stays below 0, and no comparison of the loop changes. BLOSUM62
+//!   (`M` 11) passes at every word size of a search (6 * 11 = 66); another matrix takes a word
+//!   of at most `127 / M` letters ([`XSentQuery::new_of`], the check of the reference closure
+//!   `x_ungapped_fast::two_hit_of`, `MatrixTable::takes_word`), as every matrix LOSAT reads does
+//!   at 7 (the largest `M` of them is PAM250's 17: 7 * 17 = 119), so no search takes another
+//!   side for it.
 //! * The walks have no bound test. The reference walks `n` steps at most, where `n` is the room
 //!   left in both slices (right) or `min(q_off, s_off) + 1` (left); the position `n` steps away
 //!   is just past the end of the slice that sets `n`, and that position holds a sentinel (code 0):
@@ -36,7 +46,8 @@
 //!   the difference is in `0..2^32`); `key <= 0` exactly when `score <= 0`; and the best's length
 //!   is `-best & 0xffff_ffff` (`i + 1` for a best at step `i`, 0 for none), its score
 //!   `(best + length) >> 32`. The walk keeps no offset of the best beside the key. The word loop
-//!   is three such steps from 0 without a stop (its `right_d` is the length of its best).
+//!   is `W` such steps (the word size) from 0 without a stop (its `right_d` is the length of its
+//!   best).
 //! * blastp's query block is kept as `u16` codes shifted by 5 (`q << 5`, [`XQueryCode`]), so that a
 //!   step's index into the keys is one OR with the subject's code; BLASTX's buffers stay bytes.
 //! * No score wraps (a wrapped score could step over a sentinel without stopping): a block on the
@@ -53,8 +64,9 @@
 //! A matrix other than BLOSUM62 (item SC2c, [`XSentQuery::new_of`]) takes the same walks with its
 //! byte table (`x_ungapped_fast::matrix_table`). The argument holds with the matrix's largest score
 //! `M` for 11 and the table's -128 for the sentinel: the path takes a matrix whose table gives the
-//! sentinel -128 against every code and whose `M` is at most 31, and a block of at most
-//! `i32::MAX / 32` letters, so a score stays below `31 * (len + 7)`.
+//! sentinel -128 against every code and whose `M` is at most 31, a block of at most
+//! `i32::MAX / 32` letters, so a score stays below `31 * (len + 7)`, and a word of at most
+//! `127 / M` letters, so the word loop's bound above holds (`(W - 1) * M <= 127 - M < 128`).
 //!
 //! In a replay of the closure on 4.3 million captured candidates of an OrthoFinder job (line F,
 //! `v4-F/results/s1/p2`, arm V6) every result equalled the reference's, at 204.7 instead of 264.7
@@ -64,7 +76,7 @@
 //! per BLOSUM50 candidate, 472 instead of 648 instructions).
 
 use super::extension::{BlastpTwoHitUngappedResult, BlastpUngappedData};
-use super::x_ungapped_fast::Table;
+use super::x_ungapped_fast::{MatrixTable, Table};
 // The key walks (`walk`, `best_of`), their keys (`KeyTable`) and the query codes they read
 // (`XQueryCode`) are in algorithm/common (`x_key_walk.rs`), where TBLASTX's sentinel walks take
 // them too.
@@ -198,9 +210,11 @@ impl XSentQuery {
 impl XSentQuery {
     /// [`XSentQuery::new`] for a matrix other than BLOSUM62 (item SC2c): the walks score with the
     /// matrix's byte table (`x_ungapped_fast::matrix_table`), on the path only where that table
-    /// gives the sentinel -128 against every code and the matrix's largest score is at most 31
-    /// (`MatrixTable::sent_table`), with the same checks and at most `i32::MAX / 32` letters (no
-    /// score wraps: the module comment with 31 for 11).
+    /// gives the sentinel -128 against every code and the matrix's largest score `M` is at most
+    /// 31 (`MatrixTable::sent_table`), with the same checks, at most `i32::MAX / 32` letters (no
+    /// score wraps: the module comment with 31 for 11) and a word of at most `127 / M` letters
+    /// (`MatrixTable::takes_word`: the word loop's bound of the module comment, the check of the
+    /// reference closure `x_ungapped_fast::two_hit_of`).
     // No NCBI counterpart: chooses between two LOSAT code paths with the same result.
     pub(crate) fn new_of(
         matrix: crate::config::ScoringMatrix,
@@ -211,21 +225,33 @@ impl XSentQuery {
         if !state().on {
             return None;
         }
-        let keys = keys_of(matrix)?;
-        if !fits_of(query, x_drops, word_size, MAX_BLOCK_LEN_OF) {
-            return None;
-        }
-        Some(Self {
-            padded: padded_rows(query),
-            keys,
-            word_size,
-        })
+        let table = super::x_ungapped_fast::matrix_table(matrix)?;
+        Self::of_table(table, keys_of(matrix)?, query, x_drops, word_size)
+    }
+
+    /// The checks of [`XSentQuery::new_of`] with the matrix's table `table` and its keys `keys`.
+    // No NCBI counterpart: chooses between two LOSAT code paths with the same result.
+    fn of_table(
+        table: &MatrixTable,
+        keys: &'static KeyTable,
+        query: &[u8],
+        x_drops: &[i32],
+        word_size: usize,
+    ) -> Option<Self> {
+        (table.takes_word(word_size) && fits_of(query, x_drops, word_size, MAX_BLOCK_LEN_OF)).then(
+            || Self {
+                padded: padded_rows(query),
+                keys,
+                word_size,
+            },
+        )
     }
 }
 
 /// The keys of another matrix's table for the walks (`MatrixTable::sent_table`), built at the first
 /// call for the matrix; `None` where that table is not on the path. BLASTX's walks take them too
-/// (`blastx/x_ungap_sent.rs` `XSent::new_of`, item SC6b).
+/// (`blastx/x_ungap_sent.rs` `XSent::new_of`, item SC6b), for words of 2 to 4 letters, which every
+/// such table takes; blastp's word size is checked by [`XSentQuery::new_of`].
 // No NCBI counterpart: chooses between two LOSAT code paths with the same result.
 pub(crate) fn keys_of(matrix: crate::config::ScoringMatrix) -> Option<&'static KeyTable> {
     static KEYS: [OnceLock<Option<Box<KeyTable>>>; crate::config::ScoringMatrix::ALL.len()] =
@@ -337,10 +363,11 @@ pub(crate) unsafe fn two_hit_of<const W: usize>(
 /// [`two_hit`] on two buffers that start with a sentinel and end with one: the reference's
 /// sequences are `query[1..query.len() - TAIL + 1]` and the same of `subject` (`TAIL` 2: blastp's
 /// query block and `subject_raw`, without the last sentinel; 1: BLASTX's six-frame query and
-/// subject, which keep it), for the word size `W` (the reference's `word_size` argument: blastp
-/// 1 to 7, BLASTX 2 to 4). A const per caller keeps each caller's instance its own, and a const
-/// `W` makes the word loop's length the instance's, chosen once per subject by the caller (never
-/// per candidate); nothing else in the function reads `W` (the module comment of
+/// subject, which keep it), for the word size `W` (the reference's `word_size` argument: blastp's
+/// instance [`two_hit_of`] takes only 3, the default, its other word sizes reading it at run
+/// time, [`two_hit`]; BLASTX 2 to 4). A const per caller keeps each caller's instance its own,
+/// and a const `W` makes the word loop's length the instance's, chosen once per subject by the
+/// caller (never per candidate); nothing else in the function reads `W` (the module comment of
 /// `blastx/x_ungap_sent.rs` gives the argument for `W` other than 3).
 ///
 /// SAFETY: as [`two_hit_word`] with `word_size` `W`.
@@ -376,7 +403,8 @@ pub(crate) unsafe fn two_hit_in<const TAIL: usize, Q: XQueryCode, const W: usize
 /// largest score `M`, `M * (len + word_size) < i32::MAX` for the `len` letters of `query`
 /// (BLOSUM62's 11 and at most `i32::MAX / 16` letters, or `M <= 31` and at most
 /// `i32::MAX / 32`, with `word_size` at most `MAX_WORD_SIZE`: module comment); fewer than
-/// `i32::MAX` bytes in `subject`; `TAIL` is 1 or 2; and `word_size` is 1 to `MAX_WORD_SIZE`.
+/// `i32::MAX` bytes in `subject`; `TAIL` is 1 or 2; and `word_size` is 1 to `MAX_WORD_SIZE` with
+/// `word_size * M <= 127` (the word loop's bound, module comment).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1155 `s_BlastAaExtendTwoHit`.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]

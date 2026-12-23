@@ -109,32 +109,52 @@ pub(crate) struct MatrixTable {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:804-883 `matrix[q[i]][s[i]]`; the scores are those of the
 // function the reference walks call for a matrix other than BLOSUM62 (`protein_score`).
 fn build_matrix_table(matrix: ScoringMatrix) -> Option<MatrixTable> {
-    let mut table = Box::new([0i8; TABLE_LEN]);
-    let mut max_score = 1i32;
-    for q in 0..CODES {
-        for s in 0..CODES {
-            let v = protein_score(matrix, q as u8, s as u8);
-            table[q << 5 | s] = if v == BLAST_SCORE_MIN {
-                -128
-            } else if (-127..=127).contains(&v) {
-                max_score = max_score.max(v);
-                v as i8
-            } else {
-                return None;
-            };
-        }
-    }
-    Some(MatrixTable {
-        table,
-        max_word_size: (WORD_SCORE_ROOM / max_score) as usize,
-    })
+    MatrixTable::of_scores(|q, s| protein_score(matrix, q, s))
 }
 
 impl MatrixTable {
+    /// The table of the scores `score(q, s)` of the codes below 32 (`build_matrix_table`: a
+    /// matrix's `protein_score`), `None` if a score other than `BLAST_SCORE_MIN` does not fit a
+    /// byte.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:804-883 `matrix[q[i]][s[i]]` (the scores the walks add).
+    pub(crate) fn of_scores(score: impl Fn(u8, u8) -> i32) -> Option<Self> {
+        let mut table = Box::new([0i8; TABLE_LEN]);
+        let mut max_score = 1i32;
+        for q in 0..CODES {
+            for s in 0..CODES {
+                let v = score(q as u8, s as u8);
+                table[q << 5 | s] = if v == BLAST_SCORE_MIN {
+                    -128
+                } else if (-127..=127).contains(&v) {
+                    max_score = max_score.max(v);
+                    v as i8
+                } else {
+                    return None;
+                };
+            }
+        }
+        Some(MatrixTable {
+            table,
+            max_word_size: (WORD_SCORE_ROOM / max_score) as usize,
+        })
+    }
+
+    /// Whether the walks with this table take a word of `word_size` residues: 1 to
+    /// `max_word_size` (module comment: a sentinel in the word, -128 here where the reference
+    /// adds -32768, is not made up by the scores after it). `two_hit_of` checks it on every call,
+    /// and `x_ungapped_sent.rs` (`XSentQuery::new_of`) once per query block.
+    // No NCBI counterpart: chooses between two LOSAT code paths with the same result.
+    #[inline]
+    pub(crate) fn takes_word(&self, word_size: usize) -> bool {
+        (1..=self.max_word_size).contains(&word_size)
+    }
+
     // No NCBI counterpart: chooses between two LOSAT code paths with the same result.
     /// The table for the sentinel walks of `x_ungapped_sent.rs` (item SC2c): `None` unless the
     /// sentinel (code 0) scores -128 against every code below 32, both ways, and the matrix's
-    /// largest score is at most 31 (`max_word_size` at least 4).
+    /// largest score is at most 31 (`max_word_size` at least 4, so that the table takes BLASTX's
+    /// words of 2 to 4 residues; blastp's word sizes, 1 to 7, are checked with
+    /// [`Self::takes_word`]).
     pub(crate) fn sent_table(&self) -> Option<&Table> {
         let sentinel = (0..CODES).all(|c| self.table[c] == -128 && self.table[c << 5] == -128);
         (sentinel && self.max_word_size >= 4).then_some(&*self.table)
@@ -412,7 +432,7 @@ pub(crate) fn two_hit_of(
         return Some(None);
     }
     if !((1..=MAX_DROPOFF).contains(&dropoff)
-        && (1..=matrix.max_word_size).contains(&word_size)
+        && matrix.takes_word(word_size)
         && query.len() <= i32::MAX as usize
         && subject.len() <= i32::MAX as usize)
     {

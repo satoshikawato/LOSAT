@@ -12,8 +12,9 @@
 //! shows that the default run took the path (new side). blastp-fast (word size 5, the compressed
 //! tables) and the other word sizes (`-word_size` 2, 4, 6, 7) take the same path; so do queries
 //! and subjects with the letters of the highest codes (U, *, O, J: 24 to 27, below the path's
-//! bound of 32), and X-drops on either side of the path's bound of 127 (`-xdrop_ungap`), where
-//! the default and `=0` runs must still agree.
+//! bound of 32; a query's O is read as X, with a warning, so the query's highest code is J's 27,
+//! and the subjects keep O), and X-drops on either side of the path's bound of 127
+//! (`-xdrop_ungap`), where the default and `=0` runs must still agree.
 //!
 //! The queries are the first 30 proteins of AP027131 (a query block of 30 contexts), the subjects
 //! the first 150 proteins of the related AP027133, so there are long walks and HSPs; the variants
@@ -215,6 +216,8 @@ fn reports_do_not_depend_on_the_sentinel_extension() {
 
 /// `text` with every `every`-th letter of its sequence lines replaced in turn by the letters of
 /// the highest codes (U 24, * 25, O 26, J 27; NCBIstdaa), the closest to the path's bound of 32.
+/// In a query, O is read as X (21, with a warning), so a query's highest code is J's; a subject
+/// keeps O.
 fn with_high_codes(text: &str, every: usize) -> String {
     let mut out = String::new();
     let mut at = 0usize;
@@ -237,11 +240,13 @@ fn with_high_codes(text: &str, every: usize) -> String {
 }
 
 /// The default run and the run of `LOSAT_X_BPUNGAPSENT=0` give the same report, standard error
-/// and exit status; `taken` (when given) is whether the default run took the path.
+/// and exit status; `taken` (when given) is whether the default run took the path. The default
+/// run reports hits (an empty report would compare nothing).
 fn assert_same(what: &str, args: &[&str], taken: Option<bool>) {
     let reach = reach_support::Reach::new("bpungapsent-v");
     let on = blastp(args, &[reach.var()]);
     assert_eq!(on.code, Some(0), "{what}: {}", on.stderr);
+    assert!(!on.stdout.is_empty(), "{what}: an empty report");
     if let Some(taken) = taken {
         let (new, _) = reach.sides("LOSAT_X_BPUNGAPSENT");
         assert_eq!(new, taken, "{what}: the path taken");

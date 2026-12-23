@@ -494,6 +494,53 @@ fn other_matrices_take_the_sentinel_walks() {
     assert!(!fits_of(&block, &x_drops, 3, block.len() - 1));
 }
 
+/// The word loop's bound for another matrix (module comment): a table whose largest score `M`
+/// makes `(W - 1) * M >= 128` for a word size `W` of a search is refused at that `W`, where a
+/// sentinel in the word could be made up by the letters after it (a sentinel and six letters of
+/// 22: -128 + 132 = 4 > 0, where the reference's -32768 keeps the sum below 0), and taken at the
+/// word sizes of at most `127 / M` letters (`MatrixTable::takes_word`, the check of the reference
+/// closure). Every matrix LOSAT reads takes every word size of a search.
+#[test]
+fn another_matrix_takes_only_the_words_its_table_takes() {
+    // a matrix of no search: the sentinel's BLAST_SCORE_MIN, 22 for a pair of equal letters
+    const M: i32 = 22;
+    let table = MatrixTable::of_scores(|q, s| {
+        if q == 0 || s == 0 {
+            crate::utils::matrix::BLAST_SCORE_MIN
+        } else if q == s {
+            M
+        } else {
+            -1
+        }
+    })
+    .expect("the scores fit bytes");
+    let sent = table
+        .sent_table()
+        .expect("M <= 31: the table is on the path");
+    let keys: &'static KeyTable = Box::leak(key_table(sent));
+    let block: Vec<u8> = (1..=20).chain([0]).collect();
+    let x_drops = [16, 127, 1];
+    for w in 1..=MAX_WORD_SIZE {
+        let taken = XSentQuery::of_table(&table, keys, &block, &x_drops, w).is_some();
+        // the reference closure's rule, `w * M <= 127`
+        assert_eq!(taken, w as i32 * M <= 127, "w={w}");
+        // which keeps every word size the word loop is not exact for off the path
+        if (w as i32 - 1) * M >= 128 {
+            assert!(!taken, "w={w}");
+        }
+    }
+    // refused at 7 ((7 - 1) * 22 = 132), taken at 5 (127 / 22)
+    assert!(XSentQuery::of_table(&table, keys, &block, &x_drops, 7).is_none());
+    assert!(XSentQuery::of_table(&table, keys, &block, &x_drops, 5).is_some());
+    // the matrices LOSAT reads (largest score 17, PAM250's: 7 * 17 = 119 <= 127)
+    for matrix in ScoringMatrix::ALL {
+        let table = super::super::x_ungapped_fast::matrix_table(matrix).expect("fits bytes");
+        for w in 1..=MAX_WORD_SIZE {
+            assert!(table.takes_word(w), "{matrix:?} w={w}");
+        }
+    }
+}
+
 /// The other matrices' tables on random, related and boundary inputs, as for BLOSUM62.
 #[test]
 fn sentinel_extension_of_other_matrices_equals_the_reference() {

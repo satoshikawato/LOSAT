@@ -585,6 +585,74 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     assert_eq!((group.subject_hits[&5].len(), group.own_hsps(5)), (8, 3));
 }
 
+// Review 5 B1 of line DBID item s7v: NCBI groups its sorted hits again (`previous_id`,
+// `previousId`: a Seq-align whose subject id `Match`es that of the one before it continues its
+// hit), the group only before the sort. `sorted_rejoin` names the first two HSPs of the sorted
+// group where the two differ, in its first `shown` hits: a hit's first HSP whose subject joins
+// that of the HSP before it (a join), or an HSP inside a hit whose subject joins neither that of
+// the HSP before it nor is it (a split); none where the sort makes no such neighbours.
+#[test]
+fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
+    // Query 0's subjects in the search's order, one HSP each with bit score `bits`.
+    let scored = |subjects: &[(u32, f64)]| -> Vec<PairwiseHit> {
+        subjects
+            .iter()
+            .map(|&(s_idx, bits)| {
+                let mut row = hit(0, s_idx, 10);
+                row.hit.bit_score = bits;
+                row
+            })
+            .collect()
+    };
+    let rejoin = |rows: &[PairwiseHit], sort, shown, joins: fn(u32, u32) -> bool| {
+        let indexed: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
+        QueryGroup::sorted(&indexed, &[], joins, sort, (false, &[]))
+            .unwrap()
+            .sorted_rejoin(shown, joins)
+    };
+    let by_score = crate::report::hit_sort::ReportSort {
+        hits: Some(1),
+        hsps: None,
+    };
+    // Subjects 0 and 2 join (as `X` and `X.1`, either way round); 1 joins neither.
+    let zero_two: fn(u32, u32) -> bool = |a, b| a.min(b) == 0 && a.max(b) == 2;
+    // Join: 2, 0, 1 by score puts 0 after 2, one hit in NCBI's report (hit 0 changes).
+    let rows = scored(&[(0, 50.0), (1, 40.0), (2, 60.0)]);
+    assert_eq!(rejoin(&rows, by_score, 1, zero_two), Some((2, 0)));
+    assert_eq!(rejoin(&rows, by_score, 500, zero_two), Some((2, 0)));
+    // Past the shown hits, no line differs.
+    assert_eq!(rejoin(&rows, by_score, 0, zero_two), None);
+    // Unsorted, the search's order keeps 0 and 2 apart.
+    assert_eq!(rejoin(&rows, Default::default(), 500, zero_two), None);
+    // A join of the second hit with the third: hit 1 changes.
+    let rows = scored(&[(1, 60.0), (0, 50.0), (3, 30.0), (2, 40.0)]);
+    assert_eq!(rejoin(&rows, by_score, 1, zero_two), None);
+    assert_eq!(rejoin(&rows, by_score, 2, zero_two), Some((0, 2)));
+    // No neighbours: 0, 2, 3, 1 by score keeps 0 and 3 apart, the sort changed the order.
+    let zero_three: fn(u32, u32) -> bool = |a, b| a.min(b) == 0 && a.max(b) == 3;
+    let rows = scored(&[(0, 60.0), (1, 30.0), (2, 50.0), (3, 40.0)]);
+    assert_eq!(rejoin(&rows, by_score, 500, zero_three), None);
+    // Split: a chain X.1 (0), X (1), X.2 (2) is one hit (0 joins 1, 1 joins 2, 0 not 2);
+    // `-sorthsps 1` puts 2's HSP before 0's, where NCBI starts a hit (hit 0 changes).
+    let chain: fn(u32, u32) -> bool = |a, b| a.abs_diff(b) == 1;
+    let rows = scored(&[(0, 50.0), (1, 40.0), (2, 60.0)]);
+    let hsps_by_score = crate::report::hit_sort::ReportSort {
+        hits: None,
+        hsps: Some(1),
+    };
+    assert_eq!(rejoin(&rows, hsps_by_score, 1, chain), Some((2, 0)));
+    assert_eq!(rejoin(&rows, hsps_by_score, 0, chain), None);
+    assert_eq!(rejoin(&rows, Default::default(), 500, chain), None);
+    // The report's own question: none without a sort, the query's rows alone.
+    let sorted_rejoin = |sort, q_idx, rows: &[PairwiseHit]| {
+        crate::report::pairwise::sorted_rejoin(sort, (500, false), q_idx, rows, zero_two)
+    };
+    let rows = scored(&[(0, 50.0), (1, 40.0), (2, 60.0)]);
+    assert_eq!(sorted_rejoin(by_score, 0, &rows), Some((2, 0)));
+    assert_eq!(sorted_rejoin(Default::default(), 0, &rows), None);
+    assert_eq!(sorted_rejoin(by_score, 1, &rows), None);
+}
+
 // Review 3 of line RG T3a, D1; review 2 of line DBID pfoff-3, M1, and review 1's H1: the
 // subjects whose description lines a report shows, which NCBI looks up (by their display ids,
 // and where the batch's prefetch is off by their Seq-align ids): the first

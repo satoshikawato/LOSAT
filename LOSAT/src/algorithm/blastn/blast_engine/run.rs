@@ -6042,11 +6042,8 @@ fn post_process_hits_and_write(
         &|queries| rows_of(queries, None),
         (rows.as_ref(), found_records),
     )?;
-    // The queries' result warnings that a structured first format does not write are each later
-    // format's that writes them, to the caller's receiver of that format's
-    // (`ReportOutputs::later_warnings`).
-    // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-    let keeps_later = outputs.keeps_later_query_warnings();
+    // What each format's reports write to standard error also goes to the caller's receiver of
+    // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
@@ -6089,20 +6086,27 @@ fn post_process_hits_and_write(
         let mut probe = observer
             .as_deref_mut()
             .map(|observer| FormatProbe::new(observer, format_index));
-        // The taxonomy database's messages of XML2 and JSON go to the diagnostics at every
-        // format.
+        // The taxonomy database's messages of XML2 and JSON go to the format's standard error
+        // (`stderr`: the diagnostics, or a later format's receiver where the caller gives one) at
+        // every format.
         // So do those of the formatters of a tabular field list that shows a taxonomy name
         // (`x_CheckTaxDB`, `algorithm::blastn::tabular`), and the Seq-annots' posts of the bytes
         // that NCBI's stream replaces (`seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let crate::api::local_blast::LaterReceivers {
-            warnings: later,
-            archive_posts,
-        } = format.later_receivers(
-            keeps_later,
+        let receivers = format.later_receivers(
             &mut outputs.later_warnings,
             format_index,
             later_search,
+            warning_lines.is_some(),
+        );
+        // On while the first format writes the search's posts before a query's report, which
+        // its receiver's copy leaves out (`LaterReceivers::stderr`).
+        let shared_posts = std::cell::Cell::new(false);
+        let received = receivers.received();
+        let (mut stderr, later_lines) = receivers.stderr(
+            &mut *outputs.diagnostics,
+            output_format == BlastnOutputFormat::Archive,
+            &shared_posts,
         );
         // NCBI's posts of each read of a subject's definition line by a table's rows or the
         // pairwise report (`BlastnDatabase::title_decodes`), made where the database has a title that
@@ -6113,7 +6117,7 @@ fn post_process_hits_and_write(
             None => Default::default(),
         };
         let mut format_warnings = (warning_lines.is_some()
-            || later.is_some()
+            || received
             || !title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
@@ -6127,10 +6131,10 @@ fn post_process_hits_and_write(
             let warnings = crate::report::query_warnings::QueryWarnings::of_posts(
                 first.unwrap_or(&[]),
                 report.archive,
-                &mut *outputs.diagnostics,
+                &mut stderr,
             )
-            .with_later(query_warnings, later)
-            .with_archive_posts(archive_posts)
+            .with_later_lines(query_warnings, later_lines)
+            .with_shared_posts(&shared_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs

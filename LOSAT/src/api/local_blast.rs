@@ -943,10 +943,15 @@ impl<'s> LaterReceivers<'s> {
     /// `diagnostics` of the call, and the receiver of the queries' result warnings that the
     /// format writes apart from that stream (`QueryWarnings::with_later`): `None` where they go to
     /// that stream (a later format with a receiver) or nowhere.
+    ///
+    /// `shared_posts` is on while the format writes the search's posts before a query's report
+    /// (`QueryWarnings::with_shared_posts`): the lines that the run of every format writes, which
+    /// a copy to the format's receiver leaves out (`ReportStderr::Copied`).
     pub(crate) fn stderr<'d>(
         self,
         diagnostics: &'d mut dyn Write,
         archive: bool,
+        shared_posts: &'d std::cell::Cell<bool>,
     ) -> (ReportStderr<'d>, LaterLines<'d>)
     where
         's: 'd,
@@ -959,6 +964,7 @@ impl<'s> LaterReceivers<'s> {
                 ReportStderr::Copied {
                     diagnostics,
                     receiver,
+                    shared_posts: Some(shared_posts),
                 },
                 LaterLines::None,
             ),
@@ -1009,10 +1015,13 @@ pub(crate) enum LaterLines<'s> {
 pub(crate) enum ReportStderr<'s> {
     /// The diagnostics (no receiver: the command line, a caller without receivers).
     Diagnostics(&'s mut dyn Write),
-    /// The diagnostics, each byte written there also copied to the format's receiver.
+    /// The diagnostics, each byte written there also copied to the format's receiver, except
+    /// while `shared_posts` is on (the search's posts that the run of every format writes,
+    /// `QueryWarnings::with_shared_posts`).
     Copied {
         diagnostics: &'s mut dyn Write,
         receiver: &'s mut Vec<u8>,
+        shared_posts: Option<&'s std::cell::Cell<bool>>,
     },
     /// The format's receiver alone.
     Own(&'s mut Vec<u8>),
@@ -1025,9 +1034,12 @@ impl Write for ReportStderr<'_> {
             ReportStderr::Copied {
                 diagnostics,
                 receiver,
+                shared_posts,
             } => {
                 let written = diagnostics.write(buf)?;
-                receiver.extend_from_slice(&buf[..written]);
+                if !shared_posts.is_some_and(std::cell::Cell::get) {
+                    receiver.extend_from_slice(&buf[..written]);
+                }
                 Ok(written)
             }
             ReportStderr::Own(receiver) => receiver.write(buf),
@@ -1036,8 +1048,9 @@ impl Write for ReportStderr<'_> {
 
     fn flush(&mut self) -> std::io::Result<()> {
         match self {
-            ReportStderr::Diagnostics(diagnostics)
-            | ReportStderr::Copied { diagnostics, .. } => diagnostics.flush(),
+            ReportStderr::Diagnostics(diagnostics) | ReportStderr::Copied { diagnostics, .. } => {
+                diagnostics.flush()
+            }
             ReportStderr::Own(_) => Ok(()),
         }
     }

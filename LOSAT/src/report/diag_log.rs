@@ -404,6 +404,37 @@ impl Posts {
         diagnostics: &mut dyn std::io::Write,
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> std::io::Result<()> {
+        self.write_with(diagnostics, archive, None)
+    }
+
+    /// `write`, with `shared_posts` on while the posts other than the first format's own
+    /// (`first_format`) are written: those are the lines that the run of every format writes,
+    /// which the copy of the first format's standard error to its receiver leaves out
+    /// (`api::local_blast::ReportStderr::Copied`; line WQA's walk F2, plan C', 2026-12-24).
+    pub(crate) fn write_with(
+        &self,
+        diagnostics: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+        shared_posts: Option<&std::cell::Cell<bool>>,
+    ) -> std::io::Result<()> {
+        let shared = |on: bool| {
+            if let Some(shared_posts) = shared_posts {
+                shared_posts.set(on);
+            }
+        };
+        shared(true);
+        let written = self.write_posts(diagnostics, archive, &shared);
+        shared(false);
+        written
+    }
+
+    /// `write_with`'s posts, `shared` turned off around the first format's own.
+    fn write_posts(
+        &self,
+        diagnostics: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+        shared: &dyn Fn(bool),
+    ) -> std::io::Result<()> {
         for post in &self.0 {
             match (post, archive) {
                 (Post::Request(mark), _) => {
@@ -441,9 +472,17 @@ impl Posts {
                         .cerr(text)?
                 }
                 (Post::FirstFormat(posts), Some(handle)) => {
-                    handle.unheld(|| posts.write(&mut *diagnostics, archive))?
+                    shared(false);
+                    let written = handle.unheld(|| posts.write(&mut *diagnostics, archive));
+                    shared(true);
+                    written?
                 }
-                (Post::FirstFormat(posts), None) => posts.write(&mut *diagnostics, None)?,
+                (Post::FirstFormat(posts), None) => {
+                    shared(false);
+                    let written = posts.write(&mut *diagnostics, None);
+                    shared(true);
+                    written?
+                }
                 (Post::Lines(text) | Post::Whole { text, .. }, _) => diagnostics.write_all(text)?,
             }
         }

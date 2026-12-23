@@ -1188,25 +1188,28 @@ fn write_run(
             // receiver, else to the diagnostics (the archive after the first format of a call
             // without receivers too).
             let received = receivers.copy.is_some() || receivers.own.is_some();
-            let (warnings, report_posts): (&mut dyn Write, Option<&mut dyn Write>) =
-                match receivers {
-                    crate::api::local_blast::LaterReceivers {
-                        copy: Some(receiver),
-                        ..
-                    } => {
-                        copied = crate::api::local_blast::ReportStderr::Copied {
-                            diagnostics: &mut shared,
-                            receiver,
-                        };
-                        (&mut copied, caller_posts.take())
-                    }
-                    crate::api::local_blast::LaterReceivers {
-                        own: Some(receiver),
-                        ..
-                    } => (receiver, caller_posts.take()),
-                    _ if warns || seq_annot => (&mut shared, caller_posts.take()),
-                    _ => (&mut quiet, Some(caller_posts.take().unwrap_or(&mut shared))),
-                };
+            let (warnings, report_posts): (&mut dyn Write, Option<&mut dyn Write>) = match receivers
+            {
+                crate::api::local_blast::LaterReceivers {
+                    copy: Some(receiver),
+                    ..
+                } => {
+                    // BLASTX's reports write none of the search's posts: every format
+                    // writes the queries' warnings and its reads' texts.
+                    copied = crate::api::local_blast::ReportStderr::Copied {
+                        diagnostics: &mut shared,
+                        receiver,
+                        shared_posts: None,
+                    };
+                    (&mut copied, caller_posts.take())
+                }
+                crate::api::local_blast::LaterReceivers {
+                    own: Some(receiver),
+                    ..
+                } => (receiver, caller_posts.take()),
+                _ if warns || seq_annot => (&mut shared, caller_posts.take()),
+                _ => (&mut quiet, Some(caller_posts.take().unwrap_or(&mut shared))),
+            };
             // The values of a custom tabular field list are each format's (`reported_batch`
             // read the first format's).
             if let (Some(run), Some(reported), Some(spec), true) =

@@ -2819,8 +2819,9 @@ fn write_tblastx_outputs(
     let query_titles: Vec<&[u8]> = query_lines.iter().map(|line| line.as_ref()).collect();
     let unsearched: Vec<bool> = run.searched.iter().map(|&searched| !searched).collect();
     // The warnings of each query are written before its report, once, with the first format
-    // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
-    // diagnostics at every format.
+    // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the format's
+    // standard error (the diagnostics, or a later format's receiver where the caller gives one)
+    // at every format.
     let mut warning_lines = Some(run.warnings);
     // What each format's reports write to standard error also goes to the caller's receiver of
     // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
@@ -2877,10 +2878,14 @@ fn write_tblastx_outputs(
             later_search,
             warning_lines.is_some(),
         );
+        // On while the first format writes the search's posts before a query's report, which
+        // its receiver's copy leaves out (`LaterReceivers::stderr`).
+        let shared_posts = std::cell::Cell::new(false);
         let received = receivers.received();
         let (mut stderr, later_lines) = receivers.stderr(
             &mut *outputs.diagnostics,
             output_format == report::TblastxOutputFormat::Archive,
+            &shared_posts,
         );
         let mut warnings = (warning_lines.is_some()
             || received
@@ -2903,6 +2908,7 @@ fn write_tblastx_outputs(
                 &mut stderr,
             )
             .with_later_lines(run.warnings, later_lines)
+            .with_shared_posts(&shared_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs

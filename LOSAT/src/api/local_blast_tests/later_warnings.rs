@@ -269,7 +269,10 @@ fn each_receiver_holds_what_its_formats_reports_write_the_first_formats_too() {
         ] {
             let given = search.run(formats, true);
             let first = search.run(&formats[..1], false);
-            assert_eq!(given.diagnostics, first.diagnostics, "{program} {formats:?}");
+            assert_eq!(
+                given.diagnostics, first.diagnostics,
+                "{program} {formats:?}"
+            );
             let expected: Vec<String> = formats.iter().map(|outfmt| own(outfmt)).collect();
             assert_eq!(given.later, expected, "{program} {formats:?}");
         }
@@ -384,7 +387,10 @@ fn archive_posts_go_to_the_receiver_of_an_archive_after_the_first_format() {
         // Outfmt 0, 6 and 7 give the result warning of the query without residues, which their
         // reports write (outfmt 0, the first, to the diagnostics too; plan C', 2026-12-24).
         let warning = format!("Warning: [{program}] Query_1 qempty: Sequence contains no data \n");
-        assert!(given.diagnostics.ends_with(&warning), "{program}: {given:?}");
+        assert!(
+            given.diagnostics.ends_with(&warning),
+            "{program}: {given:?}"
+        );
         assert!(
             given.later[..3].iter().all(|later| *later == warning),
             "{program}: {given:?}"

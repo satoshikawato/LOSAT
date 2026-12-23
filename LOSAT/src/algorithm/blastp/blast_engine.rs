@@ -15531,23 +15531,32 @@ fn report_call(
         // The caller's receiver of the side files of outfmt 13 and 14, if it gives one.
         let side_sink = format.sink.side_files().cloned();
         // The taxonomy database's messages of XML2 and JSON, and of the organism report's
-        // lookups, go to the diagnostics at every format, and the archive saves the warnings of
-        // its batches' queries; so do the Seq-annots' posts of the bytes that NCBI's stream
-        // replaces (`seqalign::write_query_to`).
+        // lookups, go to the format's standard error at every format (`stderr`: the diagnostics,
+        // or a later format's receiver where the caller gives one), and the archive saves the
+        // warnings of its batches' queries; so do the Seq-annots' posts of the bytes that NCBI's
+        // stream replaces (`seqalign::write_query_to`). What each format's reports write to
+        // standard error also goes to the caller's receiver of the format
+        // (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
         // The first format's writer also writes the texts of the subjects that the reports
         // read one by one (`ReportedPrefetch::subject_reads`).
         let first_lines = warning_lines.take();
-        let crate::api::local_blast::LaterReceivers {
-            warnings: own,
-            archive_posts,
-        } = format.later_receivers(
-            kept.is_some(),
+        let receivers = format.later_receivers(
             &mut outputs.later_warnings,
             format_index,
             later_search,
+            first_lines.is_some(),
+        );
+        // On while the first format writes the search's posts before a query's report, which
+        // its receiver's copy leaves out (`LaterReceivers::stderr`).
+        let shared_posts = std::cell::Cell::new(false);
+        let received = receivers.received();
+        let (mut stderr, later_lines) = receivers.stderr(
+            &mut *outputs.diagnostics,
+            outfmt == BlastpReport::Archive,
+            &shared_posts,
         );
         let mut warnings = (first_lines.is_some()
-            || own.is_some()
+            || received
             || !prefetched.title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
@@ -15562,10 +15571,10 @@ fn report_call(
             let warnings = crate::report::query_warnings::QueryWarnings::of_posts(
                 first_lines.unwrap_or(&[]),
                 args.archive.as_ref(),
-                &mut *outputs.diagnostics,
+                &mut stderr,
             )
-            .with_later(&query_posts, own)
-            .with_archive_posts(archive_posts)
+            .with_later_lines(&query_posts, later_lines)
+            .with_shared_posts(&shared_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs

@@ -36,6 +36,9 @@ pub struct QueryWarnings<'a> {
     /// The format's receiver of the posts that the BLAST archive's writer makes while it writes
     /// the archive (`with_archive_posts`), `None`: `sink`.
     archive_posts: Option<&'a mut Vec<u8>>,
+    /// On while the posts before each query's report other than the first format's own are
+    /// written (`with_shared_posts`).
+    shared_posts: Option<&'a std::cell::Cell<bool>>,
     /// Where a `-html` report's own posts go apart from `sink` (`with_html_posts`), `None`: to
     /// `sink`.
     html_posts: Option<&'a mut dyn Write>,
@@ -1483,6 +1486,7 @@ impl<'a> QueryWarnings<'a> {
             held: &[],
             later: None,
             archive_posts: None,
+            shared_posts: None,
             html_posts: None,
             report: 0,
             phi_batch: false,
@@ -1598,6 +1602,16 @@ impl<'a> QueryWarnings<'a> {
         if on {
             self.later = Some((posts, None));
         }
+        self
+    }
+
+    /// These warnings with `shared_posts` on while the posts before each query's report other
+    /// than the first format's own (`Posts::first_format`) are written to `sink`: the search's
+    /// posts that the run of every format writes, which the copy of the first format's standard
+    /// error to its receiver leaves out (`api::local_blast::ReportStderr::Copied`; line WQA's
+    /// walk F2, plan C', 2026-12-24).
+    pub(crate) fn with_shared_posts(mut self, shared_posts: &'a std::cell::Cell<bool>) -> Self {
+        self.shared_posts = Some(shared_posts);
         self
     }
 
@@ -1725,13 +1739,14 @@ impl<'a> QueryWarnings<'a> {
             &mut *self.sink,
         )?;
         let archive = self.archive;
+        let shared_posts = self.shared_posts;
         let sink = &mut *self.sink;
         let write = || -> io::Result<()> {
             let Some(posts) = placed else {
                 return Ok(());
             };
             // `report` is flushed before the first diagnostic byte (`cerr`'s tie).
-            write_tied(&posts, &mut || report.flush(), sink, archive)
+            write_tied(&posts, &mut || report.flush(), sink, archive, shared_posts)
         };
         // The BLAST archive's handle saves the query's posts where a run of the archive alone
         // saves them: where the archive reaches the query (`ArchiveHandle::at_query`).
@@ -1791,19 +1806,20 @@ impl Drop for PhiBatchWarnings<'_, '_> {
 /// `SaveSearchStrategy` does not flush `cout`) leave it unrun. `sink` is flushed after the posts
 /// where `tie` ran. The one owner of the tie for posts written before a report: a query's
 /// (`QueryWarnings::before_query`) and a later batch's of BLASTN's report stream
-/// (`x_rpt_stream::Stream::posts_before_wait`).
+/// (`x_rpt_stream::Stream::posts_before_wait`). `shared_posts`: `Posts::write_with`.
 pub(crate) fn write_tied(
     posts: &Posts,
     tie: &mut dyn FnMut() -> io::Result<()>,
     sink: &mut dyn Write,
     archive: Option<&ArchiveHandle>,
+    shared_posts: Option<&std::cell::Cell<bool>>,
 ) -> io::Result<()> {
     let mut tied = TiedDiagnostics {
         tie,
         sink,
         flushed: false,
     };
-    posts.write(&mut tied, archive)?;
+    posts.write_with(&mut tied, archive, shared_posts)?;
     if tied.flushed {
         tied.sink.flush()?;
     }

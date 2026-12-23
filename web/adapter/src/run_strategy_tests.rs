@@ -2130,11 +2130,8 @@ fn the_archive_adds_its_posts_on_top_of_the_lines_that_the_strategy_file_posts()
     };
     // The CLI's `-outfmt 11` of the argv: the strategy's posts, then the archive's (its 0, 6 and
     // 7 add nothing: the query has residues).
-    let (result, own_11) = run_inputs_of(
-        &[&words[..], &["-outfmt", "11"]].concat(),
-        &query,
-        &subject,
-    );
+    let (result, own_11) =
+        run_inputs_of(&[&words[..], &["-outfmt", "11"]].concat(), &query, &subject);
     result.unwrap();
     let own_11 = stream_3(&own_11);
     let title = own_11

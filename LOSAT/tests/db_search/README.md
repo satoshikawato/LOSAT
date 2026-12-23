@@ -3953,9 +3953,10 @@ handle that the id matches weakly (`IsBetter`), and every report shows that quer
   letters of its second record, which report `kcb3` only (rows `db.x72g.ps.wver_12b.*`, `db.x72g.dl.wver_12b.*`): one
   query a batch (psiblast; deltablast with `BATCH_SIZE=100`), the first query's report shows `gb|KCW91004.1|`, the one
   query of NCBI's scope when that report looks the id up; deltablast's one batch shows `gb|KCW91004.2|`. With
-  `-num_iterations 2` both rounds show the same: psiblast `gb|KCW91004.1|` (row `db.x72g.ps.wver_12b.it2.f5`, LOSAT's
-  refusal until the merge of #2022, whose rounds that make a PSSM write these finds), deltablast's one batch
-  `gb|KCW91004.2|` (row `db.x72g.dl.wver_12b.it2.f5`).
+  `-num_iterations 2`, one query a batch in deltablast too, both rounds show `gb|KCW91004.1|` (rows
+  `db.x72g.ps.wver_12b.it2.f5`, LOSAT's refusal until the merge of #2022, whose rounds that make a PSSM write these
+  finds, and `db.x72g.dl.wver_12b.it2.f5`); deltablast's `-num_iterations 0` keeps the one batch, and each round of the
+  first query shows `gb|KCW91004.2|`, whose letters round 1's PSSM reads (row `db.x72g.dl.wver_12b.it0.f5`).
 - `qpp_wname_ab.faa`: `gb||KCNAMEE` twice (`qpp_weak_name_2` then `_1`), which `gb|KCW91005.1|KCNAMEE` matches weakly.
 - `qpp_disp_ab.faa`, `qnn_disp_ab.fna`: `lcl|kcd8` twice (`../x76/qpp_disp_2` then `_1`, `../kb12c/qnn_disp_2` then
   `_1`), the display id of `gi|91008|lcl|kcd8`: its description line (outfmt 0) writes the first query's title.

@@ -3212,10 +3212,10 @@ pub(crate) fn set_row_masks(
         let query_loc = query_row.map(|row| LocRow {
             letters: row.as_bytes(),
             // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
-            // residue).
+            // residue, or in blast_formatter a column that the Seq-align gives the row past the
+            // end of the Bioseq read for it).
             residue: move |column: usize| {
-                row.as_bytes()[column] != b'-'
-                    || query_stored.binary_search(&(column as u32)).is_ok()
+                row.as_bytes()[column] != b'-' || query_stored.contains(column as u32)
             },
             seq_range: (hit.hit.q_start as u64 - 1, hit.hit.q_end as u64 - 1),
             plus: true,
@@ -3241,7 +3241,7 @@ pub(crate) fn set_row_masks(
                 letters: row.as_bytes(),
                 // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
                 residue: move |column: usize| {
-                    row.as_bytes()[column] != b'-' || subject_stored.contains(&(column as u32))
+                    row.as_bytes()[column] != b'-' || subject_stored.contains(column as u32)
                 },
                 seq_range,
                 plus,
@@ -4108,7 +4108,12 @@ fn phi_gap_past_the_end<const PHI: bool>() -> Option<u8> {
 /// The columns (0-based) of the rows of `hit` whose letter on `side` is a gap character, a
 /// residue `gap` of `sequence` (`row_letters::stored_gap_columns`): the subject's stored residues
 /// and `STORED_GAP`, or the query record's letters and `-` (a PSSM query's gap residue).
-fn stored_gap_columns(sequence: &[u8], gap: u8, hit: &Hit, side: RowSide) -> Vec<u32> {
+fn stored_gap_columns(
+    sequence: &[u8],
+    gap: u8,
+    hit: &Hit,
+    side: RowSide,
+) -> crate::report::row_letters::ColumnRuns {
     let implicit = [GapEditOp::Sub(hit.length as u32)];
     let ops = hit.gap_info.as_deref().unwrap_or(&implicit);
     crate::report::row_letters::stored_gap_columns(sequence, gap, row_start(hit, side), ops, side)
@@ -4269,7 +4274,10 @@ fn pairwise_row(
             stored_gap_columns(subject, STORED_GAP, &hit, RowSide::Subject),
         ]
     } else {
-        [Vec::new(), Vec::new()]
+        [
+            crate::report::row_letters::ColumnRuns::new(),
+            crate::report::row_letters::ColumnRuns::new(),
+        ]
     };
 
     Ok(PairwiseHit {
@@ -5425,7 +5433,6 @@ fn answers_at_open(
     };
     Some(report_prep::run_answers(
         resolved,
-        outputs.other_outfmts,
         &report_prep::read_outfmts_of(&outputs.formats, &plans),
         |format| by_other.get(format) == Some(&true),
     ))
@@ -10045,6 +10052,7 @@ fn write_reports_without_queries(
                     global: false,
                     table_values: Vec::new(),
                     seq_scores: Vec::new(),
+                    strandless_query_rows: Vec::new(),
                     seq_align_ids: Vec::new(),
                     rows_nucleotide: None,
                 };
@@ -14765,9 +14773,18 @@ fn prefetch_call<'a>(
                     BlastpReport::CustomTabular(spec) => Some(*spec),
                     _ => None,
                 },
-                args.sort,
                 crate::blastinput::app::Program::Blastp,
             );
+            // A batch's reads in its reports' order (`SeqAlignReads::of_batch`): a pairwise
+            // report that sorts its hits, in the sorted order of the model of the `-db` reports'
+            // loads (`report_prep::pairwise_read_order`, by the call's record indices, the run's
+            // from `first_subject`, as `RecordReads::numbered_from`; psiblast and deltablast
+            // never sort), the others in the Seq-aligns' (`RecordReads::format_loads`). The
+            // archive is no pairwise report: its reads are the Seq-aligns'.
+            let reading = report_prep::pairwise_reading(&args, *outfmt);
+            let first_subject = reports
+                .delta_result
+                .map_or(0, |result| result.first_subject);
             let archive = lookups == Some(crate::report::db_subject::RecordLookups::Archive);
             // A PSSM search's archive with `-subject` is NCBI's engine error, which lists no
             // record and ends the run: nothing of the call is checked.
@@ -14787,8 +14804,27 @@ fn prefetch_call<'a>(
                         batches.report_batches().map(|(batch, one_by_one)| {
                             (
                                 one_by_one,
-                                crate::report::db_subject::SeqAlignReads::of_report(
+                                crate::report::db_subject::SeqAlignReads::of_batch(
+                                    reading,
+                                    one_by_one,
+                                    batch.clone(),
                                     reads.format_loads(batch.clone(), rows),
+                                    |query, reading| {
+                                        let mut order = report_prep::pairwise_read_order(
+                                            &records_parsed,
+                                            std::slice::from_ref(&hit_lists[query]),
+                                            query,
+                                            &engine_counts,
+                                            reading,
+                                            None,
+                                        );
+                                        for hit in &mut order.hits {
+                                            for subject in hit {
+                                                *subject += first_subject;
+                                            }
+                                        }
+                                        Ok(order)
+                                    },
                                 ),
                                 reads.pssm_reads(batch, archive),
                             )

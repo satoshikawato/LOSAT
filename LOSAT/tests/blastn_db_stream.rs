@@ -8,7 +8,9 @@
 //! with the switch off (rounds) and on (megablast, blastn and dc-megablast, tabular and pairwise,
 //! with the blocks of LOSAT_X_BNDBCUT and of 1 MiB) with the report at one thread, and read the
 //! sides of the switch's decision (`LOSAT_X_REACH`) to show that the window ran at 2 threads and
-//! more and not at one.
+//! more and not at one. One test does the same for `LOSAT_X_BNQGANY` (the gapped stages of the
+//! sequences the stream's blocks search, per query on the pool, and the traceback's listed
+//! sequences claimed most kept HSPs first, `src/algorithm/blastn/blast_engine/x_qgroup_par.rs`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413,1553-1554
 
@@ -393,6 +395,51 @@ fn a_database_of_volumes_reports_with_the_window_are_the_reports_with_rounds() {
     for extra in [&[][..], &[CUT_OFF][..]] {
         let sides = same_reports("megablast", &db, 4, "6", extra, &one_thread);
         assert!(sides.0, "{extra:?}: sides {sides:?}");
+    }
+    let _ = std::fs::remove_dir_all(db.parent().unwrap());
+}
+
+// EXPERIMENT (LOSAT_X_BNQGANY): with the switch on (the default) and off, megablast, blastn and
+// dc-megablast at 2, 4 and 16 threads give one thread's report and the same standard error. The
+// pool searches the database's sequences in parallel, so the switch's own side runs at every
+// thread count above one; with `=0` it marks nothing. With three queries one of them always holds
+// more than a quarter of a sequence's HSPs, so each sequence's stages keep the owner loop
+// (`x_qgroup_par::choose`): what runs here is the traceback's claim of the listed sequences by
+// weight and the gate inside the stream's blocks (the per-query stages of subjects searched in
+// parallel: `LOSAT/tests/blastn_qgroup_par.rs`).
+#[test]
+fn reports_with_every_subject_per_query_are_the_reports_without() {
+    const QGANY_OFF: (&str, &str) = ("LOSAT_X_BNQGANY", "0");
+    let db = database("qgany", 0, 10_000, &[]);
+    for task in ["megablast", "blastn", "dc-megablast"] {
+        let one_thread = blastn(task, &db, 1, &[], "6");
+        assert!(
+            !one_thread.stdout.is_empty(),
+            "{task}: the queries have hits"
+        );
+        for threads in [2u32, 4, 16] {
+            let what = format!("{task} threads {threads}");
+            let on_reach = reach_support::Reach::new("bnqgany-on");
+            let off_reach = reach_support::Reach::new("bnqgany-off");
+            let on = blastn(task, &db, threads, &[on_reach.var()], "6");
+            let off = blastn(task, &db, threads, &[QGANY_OFF, off_reach.var()], "6");
+            assert!(
+                on.stdout == one_thread.stdout,
+                "{what}: the report differs from one thread's"
+            );
+            assert!(
+                off.stdout == one_thread.stdout,
+                "{what}: the report differs from one thread's with the switch off"
+            );
+            assert_eq!(on.stderr, off.stderr, "{what}: standard error differs");
+            let sides = on_reach.sides("LOSAT_X_BNQGANY");
+            assert!(sides.0, "{what}: sides {sides:?}");
+            assert_eq!(
+                off_reach.sides("LOSAT_X_BNQGANY"),
+                (false, false),
+                "{what}: the switch off marks no side"
+            );
+        }
     }
     let _ = std::fs::remove_dir_all(db.parent().unwrap());
 }

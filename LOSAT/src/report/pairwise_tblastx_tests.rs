@@ -245,8 +245,8 @@ fn tblastx_hit(sum_n: i32) -> PairwiseHit {
         subject_title: None,
         comp_adjust_method: None,
         sum_n: Some(SumN::Linked(sum_n)),
-        subject_stored_gaps: Vec::new(),
-        query_stored_gaps: Vec::new(),
+        subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+        query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
         query_case: Default::default(),
         seqalign_num_ident: 60,
         edge: crate::report::pairwise::PairwiseEdge::Normal,
@@ -1745,6 +1745,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        strandless_query_rows: Vec::new(),
         seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };

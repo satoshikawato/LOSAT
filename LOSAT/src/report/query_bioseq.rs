@@ -117,7 +117,7 @@ impl<'r> QueryRecordRef<'r> {
     /// reads them ([`QueryRecordRef::found_titles`]).
     pub(crate) fn bioseq_record(self, ids: &BelievedIds) -> Option<ParsedSubject> {
         let record = ParsedSubject::of_record(ids, self.title);
-        let replaced = || crate::report::db_subject::replaces_an_id(&ids.ids);
+        let replaced = || crate::seqid::defline_set::replaces_an_id(&ids.ids);
         Some(match self.found_titles(replaced).ok()? {
             Some(titles) => record.with_bioseq_titles(titles.clone()),
             None => record,
@@ -137,7 +137,7 @@ impl<'r> QueryRecordRef<'r> {
     ) -> Option<Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>>
     {
         let replaced = || {
-            crate::report::db_subject::replaces_an_id(
+            crate::seqid::defline_set::replaces_an_id(
                 &crate::blastinput::fasta_reader::believed::generated_ids(self.local_id),
             )
         };
@@ -161,7 +161,7 @@ impl<'r> QueryRecordRef<'r> {
     /// Bioseq, `blast_formatter::tabular::TitlesRead`): where no report of the run writes the
     /// found query's title (`ReadSource::titles_read`) and no Seq-id of the record is one that the
     /// title's first word replaces in the tables' ids (`replaced`: a `lcl|Subject_` or
-    /// `gnl|BL_ORD_ID` id, `db_subject::replaces_an_id`, which `ParsedSubject::tabular_ids` makes
+    /// `gnl|BL_ORD_ID` id, `defline_set::replaces_an_id`, which `ParsedSubject::tabular_ids` makes
     /// for every found record), no report reads them, and the record keeps its title's.
     fn found_titles(
         self,
@@ -196,7 +196,7 @@ impl<'r> QueryRecordRef<'r> {
     /// `None` where it makes them or the record has no Seq-ids of its own.
     fn unmade_titles(self) -> Option<&'static str> {
         let ids = self.believed?;
-        self.found_titles(|| crate::report::db_subject::replaces_an_id(&ids.ids))
+        self.found_titles(|| crate::seqid::defline_set::replaces_an_id(&ids.ids))
             .err()
     }
 }

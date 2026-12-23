@@ -2789,15 +2789,21 @@ impl<'db> Subjects<'db> {
         Ok(index)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1082-1084
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1551
     /// `index_of` of the Seq-align subject id `id` of a hit that NCBI's report never looks up
     /// (the pairwise report's hits past its description table and alignments, without the
-    /// prefetch): the subject, placed as `index_of` places it (`loaded_source`), but without
-    /// the handles of the lookup, without a moment (`looked_at`) and without a load in the
-    /// loaders or the handles, which only NCBI's lookups make; a later read of the id
-    /// (`index_of`, another query's shown hit) looks it up anew, at its own moment, and loads
-    /// it then (line RG-F3 item WKF, review R-WKF-1 H1 and H2, archives MTL and MU).
+    /// prefetch): the subject that the id's lookup gives (`source_of`), but without the handles
+    /// of the lookup, without a moment (`looked_at`) and without a load, neither in the loaders
+    /// and the handles nor in the scope's places (`ScopeWalk`, whose load a later lookup of
+    /// another id would find), which only NCBI's lookups make. So no answer of those places
+    /// refuses it either (`loaded_source`: another sequence there, or none where `x_GetOid`
+    /// does not keep the lookup's sequence): NCBI never asks its scope, its loader or its
+    /// servers for such a hit. A later read of the id (`index_of`, another query's shown hit)
+    /// looks it up anew, at its own moment, and loads it then (line RG-F3 item WKF, review
+    /// R-WKF-1 H1 and H2, archives MTL and MU; line RG-KB item 12i-d2, review rvi12d4 R4-1 and
+    /// R4-2: `kb12ic/al9`'s one hit under `-num_descriptions 0 -num_alignments 0`, and an
+    /// unread hit whose load would answer another query's read hit that `x_GetOid` does not keep).
     pub(super) fn index_unread(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -2810,17 +2816,17 @@ impl<'db> Subjects<'db> {
         if let Some(&index) = self.unread_at.get(id) {
             return Ok(index);
         }
-        let source = inputs
+        let (source, _) = inputs
             .loaders
-            .unregistered(|| self.loaded_source(inputs, scope, id))?;
+            .unregistered(|| self.source_of(inputs, scope, id))?;
         let index = self.subject_index(inputs, scope, source, Note::Unread)?;
         self.unread_at.insert(id.clone(), index);
         Ok(index)
     }
 
     /// `source_of` of `id` and its load where it is a database sequence (`ScopeWalk::report_load`,
-    /// with whether `x_GetOid` keeps it): refused where the scope's places give another sequence,
-    /// or none where the loader would be asked.
+    /// with whether `x_GetOid` keeps it) by a read of the hit (`index_of`): refused where the
+    /// scope's places give another sequence, or none where the loader would be asked.
     fn loaded_source(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -3381,9 +3387,10 @@ fn asks_no_server(id: &ParsedSeqId) -> bool {
 /// the name `AB12` of its `lcl|AB12`; NCBI BLAST+ 2.17.0 writes the description line
 /// `pir|AB12| Unknown` and stops), not the other sequence that holds `id`; but only once the
 /// scope's places before the loader (its cache, its index of the Bioseqs that it holds, the
-/// loader's map) give no Bioseq for `id`, which a report's load asks
-/// ([`ScopeWalk::report_load`]), and which no other lookup of this module reaches before the
-/// loader ([`kept_or_refused`]).
+/// loader's map) give no Bioseq for `id`, which the load of a hit that a report reads asks
+/// ([`ScopeWalk::report_load`]); the other lookups of this module ask only their caller's own
+/// places before the loader, where they have any ([`kept_or_refused`]), and a hit that NCBI's
+/// report never reads makes no load and so no such test (`Subjects::index_unread`).
 fn database_sequence_of(
     db: &SeqDb,
     headers: &HeaderReader<'_>,

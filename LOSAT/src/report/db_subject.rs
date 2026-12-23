@@ -3708,7 +3708,10 @@ impl ScopeWalk {
     /// index, the loader's `m_Ids`) answer as for a load, so that a Bioseq that the scope already
     /// holds is found first (line RG-KB item 12i-d2, review 3, R3-1); where none gives a blob, the
     /// loader serves nothing for the id and NCBI's scope asks its next loader, GenBank's, which
-    /// asks NCBI's servers (`None`, refused by the caller).
+    /// asks NCBI's servers, or for an id that it does not process (a local id, `gnl|SRA|...`:
+    /// `tabular::asks_no_server`) gives none (`None` either way, refused by the caller). Only the
+    /// load of a hit that the report reads asks this (a hit that NCBI's report never reads makes
+    /// no load: `tabular::Subjects::index_unread`).
     pub fn report_load(&mut self, subject: &ParsedSubject, kept: bool) -> Option<HitLoad> {
         match self.load_place(subject, kept) {
             (HitLoad::Loaded | HitLoad::Placed, None) if !kept => None,

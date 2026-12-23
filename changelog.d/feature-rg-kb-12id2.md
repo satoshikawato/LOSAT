@@ -10,7 +10,8 @@
   sequence none of whose ids is that subject id (`pir|ABCDE12|` finding `lcl|ABCDE12|gb||ABCDE12`),
   NCBI BLAST+ 2.17.0 does not take that sequence and asks NCBI's servers for the subject; LOSAT now
   stops with a named error there instead of writing that other sequence's report. Where an earlier
-  hit of the same query already loaded that sequence by its own id and `PRE_FETCH_SEQS_LIMIT=0` is
+  hit of the same query already loaded that sequence by its own id (a hit that the report writes: a
+  hit past `-num_descriptions` and `-num_alignments` loads nothing) and `PRE_FETCH_SEQS_LIMIT=0` is
   set, NCBI BLAST+ asks no server and writes that sequence for both hits; LOSAT gives the same report
   there, also for a name that NCBI BLAST+ reads as an accession (`pir|AB12|` with
   `lcl|AB12|gb||AB12`), where it stopped with an error before.

@@ -378,7 +378,7 @@ pub(crate) fn duplicate_id(
                      end, or its scope picks among partial or split id matches"
                 }
                 ("query", _) => "NCBI BLAST+'s scope picks among partial or split id matches",
-                _ => "NCBI BLAST+ shows the first for both",
+                _ => subject_pair_reason(ids, id),
             };
             return Some(anyhow::anyhow!(
                 "two {role} records have the Seq-id {} under -parse_deflines{scope} ({why}); this \
@@ -480,6 +480,35 @@ pub(crate) fn refuse_range_in_archive(role: &str, program: &str) -> anyhow::Erro
 /// The local id `id_prefix` + `n` that `GenerateID` makes for a record without ids.
 pub(crate) fn generated_ids(id: &str) -> Vec<ParsedSeqId> {
     vec![ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec()))]
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:463 (a record's
+// Seq-loc id: `FindBestChoice` of its ids with `CSeq_id::BestRank`) and
+// c++/src/objects/seqloc/Seq_id.cpp:3080-3093 (`BaseBestRankScore`: a gi 51, an accession 60)
+/// What NCBI BLAST+ 2.17.0 shows of two `-subject` records that `duplicate_id` refuses for the id
+/// `id` of the second's ids `ids` (the first of them whose key a record read before has), in the
+/// refusal (probes of line RG-XT item subj-pair-other-handle, 2026-12-24; pairs of one accession
+/// in BLASTP, BLASTN, BLASTX, TBLASTN, TBLASTX and PSIBLAST, outfmt 0, 5, 6 and 11):
+/// - a gi before `id`, which no record read before has (each id before `id` passed the check), is
+///   the record's Seq-loc id, a gi ranking above an accession: NCBI shows each record as its own in
+///   every format;
+/// - else an `id` with an accession: NCBI shows one record in the other's place, by the pair and
+///   the format: the first's Seq-id, title, length and letters for both under each one's scores
+///   (another name of one Seq-id type, or a name on one only), the second's title, length and
+///   letters (one handle: the same Seq-id, a name in another case, `gb` and `emb` without a name),
+///   one hit with the first's heading in outfmt 0 and 5 (another type of `gb`, `emb` and `dbj`
+///   with a name, an accession without a version under two names), or the first for both in the
+///   archive alone (`gb` and `ref`, a gi on the first only);
+/// - else (a local id, a gi): the first for both (`dropin-survey-20261029/DI7/DECISIONS.md` 12).
+fn subject_pair_reason(ids: &[ParsedSeqId], id: &ParsedSeqId) -> &'static str {
+    let mut before = ids.iter().take_while(|&other| !std::ptr::eq(other, id));
+    if before.any(|other| matches!(other, ParsedSeqId::Gi(_))) {
+        "NCBI BLAST+ tells them apart by the gi"
+    } else if id.textseq().is_some_and(|text| text.accession.is_some()) {
+        "NCBI BLAST+ may show one in the other's place"
+    } else {
+        "NCBI BLAST+ shows the first for both"
+    }
 }
 
 #[cfg(test)]

@@ -243,6 +243,65 @@ fn the_invalid_letters_message_names_the_molecule_of_the_accession() {
         .starts_with("FASTA-Reader: Ignoring invalid residues"));
 }
 
+// NCBI BLAST+ 2.17.0, `-subject -parse_deflines` (line RG-XT item subj-pair-other-handle,
+// 2026-12-24: SPH1's probe of 21 pairs in six programs and outfmt 0, 5, 6 and 11, SPH2's of 9 more
+// pairs in BLASTP): what NCBI shows of two subjects that LOSAT refuses for one id. Another name of
+// one accession (the first's Seq-id, title, length and letters for both), one handle (the
+// second's), another type (one hit in outfmt 0 and 5, each its own in the tables) and a gi on the
+// first only (the first for both in the archive) show one in the other's place; a gi on the second
+// that the first lacks tells them apart in every format; two records of one local id or gi show
+// the first for both.
+#[test]
+fn the_reason_of_two_subjects_of_one_id_is_what_ncbi_shows() {
+    let may = "(NCBI BLAST+ may show one in the other's place)";
+    let gi = "(NCBI BLAST+ tells them apart by the gi)";
+    let first = "(NCBI BLAST+ shows the first for both)";
+    for (fasta, reason) in [
+        (
+            &b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNB b\nACGT\n"[..],
+            may,
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1| b\nACGT\n",
+            may,
+        ),
+        (b">gb|KCW99999.1| a\nACGT\n>emb|KCW99999.1| b\nACGT\n", may),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>dbj|KCW99999.1|KCNB b\nACGT\n",
+            may,
+        ),
+        (b">gb|KCW99999.1| a\nACGT\n>ref|KCW99999.1| b\nACGT\n", may),
+        (
+            b">gi|900001|gb|KCW99999.1|KCNA a\nACGT\n>gb|KCW99999.1|KCNB b\nACGT\n",
+            may,
+        ),
+        (
+            b">gb|KCW99999.1|KCNA a\nACGT\n>gi|900002|gb|KCW99999.1|KCNB b\nACGT\n",
+            gi,
+        ),
+        (
+            b">gi|900001|gb|KCW99999.1|KCNA a\nACGT\n>gi|900002|gb|KCW99999.1|KCNA b\nACGT\n",
+            gi,
+        ),
+        (b">lcl|a a\nACGT\n>lcl|a b\nACGT\n", first),
+        (b">gi|900001 a\nACGT\n>gi|900001 b\nACGT\n", first),
+    ] {
+        for program in ["BLASTP", "BLASTN"] {
+            let config = ReaderConfig::subject(program, program == "BLASTP", false)
+                .with_parse_deflines(true);
+            let mut source = FastaInputSource::from_bytes(fasta, config);
+            let error = read_all(&mut source, &mut |_| Ok(()))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("two subject records have the Seq-id") && error.contains(reason),
+                "{}: {error}",
+                String::from_utf8_lossy(fasta)
+            );
+        }
+    }
+}
+
 #[test]
 fn a_geninfo_import_id_is_refused() {
     let error = read(b">gim|123 a\nACGT\n", false).unwrap_err();

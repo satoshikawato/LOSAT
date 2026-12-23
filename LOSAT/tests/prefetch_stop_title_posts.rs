@@ -441,30 +441,64 @@ fn tblastn_drops_the_reported_title_refusals_of_a_batch_after_a_load_that_ends_t
 /// Where no batch before stops, the run reaches the batch whose title reads, or whose posts before
 /// NCBI's reader error, LOSAT refuses: the refusal is the run's, before any byte (`tc_qv5z` in
 /// `tc_v5z_n`, where w1 hits nothing, and `tc_qv5du` in `tc_du5_n`; NCBI writes V5Z's row with
-/// the posts of its id, exit status 0, and fails at `v2`, exit status 255).
+/// the posts of its id, exit status 0, and fails at `v2`, exit status 255), also where a batch
+/// before writes rows (`multidb/mix2_qt`'s P69905 in `multidb/na`, then V5Z's z1; `tc_qh2`'s qc,
+/// which hits `tc_h2`'s clean k2, then `tc_qdu` in the version 4 list `tc_h2_n tc_du_n`; ws probes
+/// `rgxt76dev_u10/p7` and `p8`, cells `pin_pz_6t` and `pin_hdu4_6t`: NCBI writes that batch's rows
+/// first): LOSAT's refusal is held with the batch (`CallReads::failed_titled`), not the batch's
+/// error after the reports of the batches before.
 #[test]
 fn tblastn_refuses_the_title_reads_of_a_batch_that_the_run_reaches() {
     let dir = temp_dir("tblastn-title-refusal-reached");
-    for (query, db, refusal) in [
+    // The lines of `file` (a path under `tests/db_search/`) after its first `skip`, `take` of them.
+    let lines = |file: &str, skip: usize, take: usize| -> String {
+        std::fs::read_to_string(fixtures().join(file))
+            .unwrap()
+            .split_inclusive('\n')
+            .skip(skip)
+            .take(take)
+            .collect()
+    };
+    let z1 = lines("tchar/tc_qv5z.faa", 2, 2);
+    const SEQ_ID: &str =
+        "has a stored Seq-id with a byte outside ' ' to '~' (NCBI BLAST+ shows it as '#' and \
+         writes an error message each time it reads the definition line)";
+    const ORDER: &str =
+        "has a stored title with a byte outside ' ' to '~', in a query batch whose reads also \
+         post NCBI BLAST+'s warning of a UTF8String header (803.10), whose order among their \
+         error messages LOSAT does not reproduce";
+    for (name, text, db, refusal) in [
         (
             "tc_qv5z.faa",
-            "tchar/tc_v5z_n",
-            "database sequence 0 has a stored Seq-id with a byte outside ' ' to '~' (NCBI BLAST+ \
-             shows it as '#' and writes an error message each time it reads the definition line)",
+            lines("tchar/tc_qv5z.faa", 0, 4),
+            &["tchar/tc_v5z_n"][..],
+            format!("database sequence 0 {SEQ_ID}"),
         ),
         (
             "tc_qv5du.faa",
-            "tchar/tc_du5_n",
-            "database sequence 1 has a stored title with a byte outside ' ' to '~', in a query \
-             batch whose reads also post NCBI BLAST+'s warning of a UTF8String header (803.10), \
-             whose order among their error messages LOSAT does not reproduce",
+            lines("tchar/tc_qv5du.faa", 0, 4),
+            &["tchar/tc_du5_n"][..],
+            format!("database sequence 1 {ORDER}"),
+        ),
+        (
+            "pz.faa",
+            lines("multidb/mix2_qt.faa", 4, 4) + &z1,
+            &["multidb/na", "tchar/tc_v5z_n"][..],
+            format!("database sequence 8 {SEQ_ID}"),
+        ),
+        (
+            "hdu.faa",
+            lines("tchar/tc_qh2.faa", 0, 2) + &lines("tchar/tc_qdu.faa", 0, 2),
+            &["tchar/tc_h2_n", "tchar/tc_du_n"][..],
+            format!("database sequence 1 {ORDER}"),
         ),
     ] {
-        let path = tchar(query);
-        let output = tchar_run(&dir, "tblastn", (&path, &[]), &[db], (BATCH_50, ROWS));
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        let output = tchar_run(&dir, "tblastn", (&path, &[]), db, (BATCH_50, ROWS));
         let stderr = format!("Error: {refusal}; this is not supported by LOSAT's TBLASTN\n");
         check_cell(
-            &format!("tblastn {query}"),
+            &format!("tblastn {name}"),
             output,
             stderr.as_bytes(),
             b"",

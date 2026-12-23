@@ -1,0 +1,77 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: al10
+           2 sequences; 44 total letters
+
+
+
+Query= lcl|zzq other query
+
+Length=24
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+ABCDE12 other loc                                                     51.2    3e-17
+ABCDE12 other loc                                                     42.0    1e-13
+
+
+>ABCDE12 other loc
+Length=24
+
+ Score = 51.2 bits (121),  Expect = 3e-17, Method: Compositional matrix adjust.
+ Identities = 24/24 (100%), Positives = 24/24 (100%), Gaps = 0/24 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHKKWWGV  24
+           KTPAIRLLDKAKIPYELHKKWWGV
+Sbjct  1   KTPAIRLLDKAKIPYELHKKWWGV  24
+
+
+>ABCDE12 other loc
+Length=24
+
+ Score = 42.0 bits (97),  Expect = 1e-13, Method: Compositional matrix adjust.
+ Identities = 20/20 (100%), Positives = 20/20 (100%), Gaps = 0/20 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELHKK  20
+           KTPAIRLLDKAKIPYELHKK
+Sbjct  1   KTPAIRLLDKAKIPYELHKK  20
+
+
+
+Lambda      K        H
+   0.321    0.140    0.491 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 1056
+
+
+  Database: al10
+    Posted date:  Dec 24, 2026  12:58 AM
+  Number of letters in database: 44
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

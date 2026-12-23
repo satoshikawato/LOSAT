@@ -1310,9 +1310,13 @@ const keyAt = (key, value = '') => new RegExp(String.raw`${KEY_START}(?:[&!]\S*[
 
 /**
  * A key that `keyAt` does not read, which could be any key: an explicit one (`? key`, its colon on the next line), an
- * alias (`*a : v`), or a double-quoted one with an escape (`"k\x65y": v`).
+ * alias (`*a : v`), or a double-quoted one with an escape (`"k\x65y": v`), with or without an anchor or a tag before it
+ * (`&a "k\x65y": v`). A double-quoted value with an escape (`- "a\tb"`, a `run:` line that starts with one) is no key:
+ * the closed scalar must be followed by the key's colon.
  */
-const UNREAD_KEY = new RegExp(String.raw`${KEY_START}(?:\?(?:[ \t]|$)|\*[^\s,[\]{}]+[ \t]*:(?:[ \t]|$)|"[^"\n]*\\)`);
+const UNREAD_KEY = new RegExp(
+  String.raw`${KEY_START}(?:\?(?:[ \t]|$)|\*[^\s,[\]{}]+[ \t]*:(?:[ \t]|$)|(?:[&!]\S*[ \t]+)*"(?:[^"\\\n]|\\.)*\\.(?:[^"\\\n]|\\.)*"[ \t]*:)`,
+);
 
 /** The value of each `uses:` key of a workflow (`keyAt`), on its line or on the next one. */
 const usesOf = (text) => [...uncommented(text).matchAll(keyAt('uses', String.raw`\s*([^\s#,}\]]+)`))].map((match) => match[2]);
@@ -1507,9 +1511,22 @@ test('each workflow of a run of web.yml names Playwright\'s image, and none give
   assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk.replace('  walk:\n', '  walk:\n    name: &a-key secrets\n')}    *a-key : inherit\n`), [
     '.github/workflows/web.yml: a key in a form that this check does not read: *a-key : inherit',
   ]);
-  assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk}    "secr\\x65ts": inherit\n`), [
-    '.github/workflows/web.yml: a key in a form that this check does not read: "secr\\x65ts": inherit',
+  for (const key of ['"secr\\x65ts": inherit', '&s "secr\\x65ts": inherit', '!!str "secr\\x65ts": inherit', '"se\\"crets": inherit']) {
+    assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk}    ${key}\n`), [
+      `.github/workflows/web.yml: a key in a form that this check does not read: ${key}`,
+    ]);
+  }
+  assert.deepEqual(defects('.github/workflows/called.yml', '      - run: npx playwright test\n', '      - &u "us\\x65s": actions/cache@v4\n'), [
+    '.github/workflows/called.yml: a key in a form that this check does not read: - &u "us\\x65s": actions/cache@v4',
   ]);
+  // A double-quoted value with an escape is no key.
+  for (const step of [
+    '      - shell: pwsh\n        run: |\n          "C:\\Program Files\\Git\\usr\\bin" | Out-File -FilePath $env:GITHUB_PATH -Append\n',
+    `      - run: awk -F, '{print $1, "\\t" $2}' /dev/null\n`,
+    '      - run: echo\n        env:\n          LIST: ["a\\tb"]\n',
+  ]) {
+    assert.deepEqual(defects('.github/workflows/called.yml', '      - run: npx playwright test\n', `      - run: npx playwright test\n${step}`), [], step);
+  }
 });
 
 test('`changes` runs `deploy-tools` on a change of any file that the checks of the workflows read', () => {

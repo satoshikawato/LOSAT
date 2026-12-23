@@ -690,8 +690,9 @@ pub(super) struct QueryEntry<'r> {
     /// Whether the query is a nucleotide sequence (`bioseq_protein` false).
     pub(super) nucleotide: bool,
     /// outfmt 7's `# Query:` text before its spaces are cut (`x_AcknowledgeBlastSequence`), the
-    /// pairwise report's `Query=` text.
-    pub(super) title: Vec<u8>,
+    /// pairwise report's `Query=` text (`title`): of a query Bioseq of the request made at its
+    /// first read, so a scope that only finds the request's Bioseqs makes none.
+    title: OnceLock<Vec<u8>>,
     /// The header of a query location's database sequence as the data loader reads it for the
     /// location's Seq-id, whose load each query block makes (`Subjects::load_query`).
     loaded: Option<std::sync::Arc<ParsedSubject>>,
@@ -749,7 +750,7 @@ impl<'r> QueryEntry<'r> {
             believe,
             length: bioseq.length().unwrap_or(0),
             nucleotide: !bioseq_protein(bioseq),
-            title: acknowledged_title(bioseq, believe),
+            title: OnceLock::new(),
             loaded: None,
             location: None,
             request_bioseq: true,
@@ -770,6 +771,17 @@ impl<'r> QueryEntry<'r> {
             ),
             QuerySequence::Database(_) | QuerySequence::Unresolved => {
                 unreachable!("a database or unresolved query's ids are made with it")
+            }
+        })
+    }
+
+    /// outfmt 7's `# Query:` text before its spaces are cut, the pairwise report's `Query=` text
+    /// (`acknowledged_title`): a query Bioseq's made at the first read.
+    pub(super) fn title(&self) -> &[u8] {
+        self.title.get_or_init(|| match self.sequence {
+            QuerySequence::Bioseq(bioseq) => acknowledged_title(bioseq, self.believe),
+            QuerySequence::Database(_) | QuerySequence::Unresolved => {
+                unreachable!("a database or unresolved query's title is made with it")
             }
         })
     }
@@ -853,7 +865,7 @@ impl<'r> QueryEntry<'r> {
             believe,
             length: i64::from(u32::MAX),
             nucleotide,
-            title: acknowledged_text(ids, [], believe),
+            title: OnceLock::from(acknowledged_text(ids, [], believe)),
             loaded: None,
             location: Some(id.clone()),
             request_bioseq: false,
@@ -4581,7 +4593,7 @@ pub(super) fn print_object(
         writer.header_of(
             &mut out,
             iteration,
-            &checks.lookups.block(&queries, q).title,
+            checks.lookups.block(&queries, q).title(),
             target,
             Some(plan.count),
         )?;
@@ -4989,7 +5001,7 @@ fn database_query<'r>(
         believe,
         length,
         nucleotide: !protein,
-        title: acknowledged_text(&defline.ids, [title], believe),
+        title: OnceLock::from(acknowledged_text(&defline.ids, [title], believe)),
         loaded: Some(subject.clone()),
         location: None,
         request_bioseq: false,

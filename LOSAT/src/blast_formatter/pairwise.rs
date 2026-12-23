@@ -770,7 +770,7 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
         queries
             .iter()
             .map(|query| BlastnPairwiseQuery {
-                query_name: query.title.clone(),
+                query_name: query.title().to_vec(),
                 query_length: usize::try_from(query.length).unwrap_or(0),
                 karlin: None,
                 effective_search_space: 0,
@@ -808,7 +808,7 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
                 .map(|query| BlastpPairwiseQuery {
                     // BLASTX's writer reads its `Query=` text here, the others by query index.
                     query_name: if rows == Some(Translated::Blastx) {
-                        query.title.to_vec()
+                        query.title().to_vec()
                     } else {
                         Vec::new()
                     },
@@ -843,7 +843,7 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
         queries
             .iter()
             .map(|query| TblastxPairwiseQuery {
-                query_name: query.title.clone(),
+                query_name: query.title().to_vec(),
                 query_length: usize::try_from(query.length).unwrap_or(0),
                 ancillary,
             })
@@ -1545,7 +1545,7 @@ pub(super) fn print_object(
     };
     let query_titles: Vec<Arc<[u8]>> = block_queries
         .iter()
-        .map(|query| Arc::from(query.title.as_slice()))
+        .map(|query| Arc::from(query.title()))
         .collect();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2187-2250
@@ -1878,7 +1878,7 @@ fn stopped_query_end(
 ) -> anyhow::Error {
     let length = usize::try_from(query.length).unwrap_or(0);
     let written = if preamble {
-        crate::report::pairwise::write_query_preamble(out, section, &query.title, length, html)
+        crate::report::pairwise::write_query_preamble(out, section, query.title(), length, html)
     } else {
         crate::report::pairwise::write_section_heading(out, section)
     };

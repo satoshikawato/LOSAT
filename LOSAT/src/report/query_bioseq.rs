@@ -4286,8 +4286,8 @@ impl HeldBioseq {
     /// does not know it; `fetch`: which rows of the report read the subject,
     /// `TabularSpec::subject_fetch`; `first_round`: the report is of its batch's first round;
     /// `pssm_read`: an earlier round of the query read the sequence for its PSSM, as one of its
-    /// inclusion set (`IterationState::ever_found`); `before`: the prefetch of
-    /// `-db` that runs in the batch's scope before the report, [`PrefetchBefore`]).
+    /// inclusion set (`IterationState::ever_found`); `before`: the prefetch that runs in the
+    /// batch's scope before the report besides its own, [`PrefetchBefore`]).
     /// The PSSM of a round reads the aligned subject of each Hit that it includes through the
     /// run's scope (`PsiBlastComputePssmFromAlignment` takes it, and
     /// `CPsiBlastInputData::x_GetSubjectSequence` reads each subject by its Seq-align id there),

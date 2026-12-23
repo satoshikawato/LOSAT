@@ -303,6 +303,48 @@ impl Segments {
         &self.strands
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1823-1861
+    /// Puts back the segments of an archive's Dense-seg without letters in either row that its
+    /// edit script left out (`unlettered`: each with its HSP's index, its index among the
+    /// Dense-seg's segments and its length, in their order; `PairwiseConfig::unlettered_of`),
+    /// between these segments, which are the Dense-seg's others: outfmt 0's `CAlnVec` is of the
+    /// Seq-align's own segments. Each is a gap in both rows with the strands of the segments (the
+    /// rows' first, as `set_dense_seg`'s). No segment for every search's HSP: nothing is moved.
+    pub(crate) fn insert_unlettered(&mut self, unlettered: &[(u32, u32, u32)]) {
+        if unlettered.is_empty() {
+            return;
+        }
+        let pairs: Vec<[SubjectPos; 2]> = self.stored_starts().pairs().collect();
+        let lens = std::mem::take(&mut self.lens);
+        let strands = std::mem::take(&mut self.strands);
+        let gap_strands = [
+            strands.first().copied().unwrap_or(Strand::Plus),
+            strands.get(1).copied().unwrap_or(Strand::Plus),
+        ];
+        self.clear();
+        let mut kept = pairs.into_iter().zip(lens).zip(strands.chunks_exact(2));
+        let mut gaps = unlettered.iter().peekable();
+        loop {
+            let segment = self.lens.len();
+            if let Some(&&(_, _, len)) = gaps.next_if(|&&(_, at, _)| at as usize == segment) {
+                self.push_starts([GAP_VALUE, GAP_VALUE]);
+                self.lens.push(len as i32);
+                self.strands.extend(gap_strands);
+            } else if let Some(((pair, len), pair_strands)) = kept.next() {
+                self.push_starts(pair);
+                self.lens.push(len);
+                self.strands.extend_from_slice(pair_strands);
+            } else if let Some(&(_, _, len)) = gaps.next() {
+                // After the Dense-seg's last segment with letters.
+                self.push_starts([GAP_VALUE, GAP_VALUE]);
+                self.lens.push(len as i32);
+                self.strands.extend(gap_strands);
+            } else {
+                break;
+            }
+        }
+    }
+
     /// The segments of a Dense-seg of two rows read from a BLAST archive (`ds`): its starts (2
     /// per segment), its lengths (each below 2^31) and the rows' strands in the first segment,
     /// which every segment takes (the SAM formatter reads the first segment's).

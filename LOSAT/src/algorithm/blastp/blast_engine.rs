@@ -10067,6 +10067,7 @@ fn write_reports_without_queries(
                     table_values: Vec::new(),
                     seq_scores: Vec::new(),
                     strandless_query_rows: Vec::new(),
+                    unlettered_segments: Vec::new(),
                     seq_align_ids: Vec::new(),
                     rows_nucleotide: None,
                 };

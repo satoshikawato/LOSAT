@@ -1541,6 +1541,7 @@ pub(super) fn print_object(
         table_values: Vec::new(),
         seq_scores: Vec::new(),
         strandless_query_rows: Vec::new(),
+        unlettered_segments: Vec::new(),
         seq_align_ids: Vec::new(),
     };
     let query_titles: Vec<Arc<[u8]>> = block_queries
@@ -1764,6 +1765,7 @@ pub(super) fn print_object(
                 &mut q_hits,
                 &mut config.seq_scores,
                 &mut config.strandless_query_rows,
+                &mut config.unlettered_segments,
             ),
         )?;
         config.table_values = given.into_inner();
@@ -2942,6 +2944,7 @@ fn object_query_reads<'r>(
     let mut hits = Vec::new();
     let mut seq = Vec::new();
     let mut strandless = Vec::new();
+    let mut unlettered = Vec::new();
     for pq in planned {
         build_query_hits(
             pq,
@@ -2959,7 +2962,7 @@ fn object_query_reads<'r>(
             matrix,
             (usize::MAX, 0),
             None,
-            (&mut hits, &mut seq, &mut strandless),
+            (&mut hits, &mut seq, &mut strandless, &mut unlettered),
         )?;
         let scores = |i: usize| {
             crate::report::hit_sort::HspScores::of(&hits[i])
@@ -3288,6 +3291,7 @@ fn validate_object_hits<'r>(
         // the sections modelled here are sorted as the writer's (`PairwiseConfig::seq_scores`).
         let mut q_seq = Vec::new();
         let mut q_strandless = Vec::new();
+        let mut q_unlettered = Vec::new();
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
         let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
         let mut q_found: Vec<bool> = Vec::new();
@@ -3360,7 +3364,12 @@ fn validate_object_hits<'r>(
                 matrix,
                 (usize::MAX, 0),
                 None,
-                (&mut q_hits, &mut q_seq, &mut q_strandless),
+                (
+                    &mut q_hits,
+                    &mut q_seq,
+                    &mut q_strandless,
+                    &mut q_unlettered,
+                ),
             )?;
             section_found_proteins(
                 &pq.runs,
@@ -3445,7 +3454,8 @@ fn pairwise_reads(
 /// `seq_out`: under `-sorthits 3`, the `seq_` scores of the HSPs kept (`PlannedQuery::seq_scores`),
 /// which the writer's sort compares. `strandless_out`: the HSPs, by index in `out`, whose
 /// translated query row has a strand other than plus and minus
-/// (`PairwiseConfig::strandless_query_rows`).
+/// (`PairwiseConfig::strandless_query_rows`). `unlettered_out`: the segments without letters in
+/// either row of the HSPs, by index in `out` (`PairwiseConfig::unlettered_segments`).
 #[allow(clippy::too_many_arguments)]
 fn build_query_hits<'r>(
     pq: &PlannedQuery<'_>,
@@ -3463,15 +3473,17 @@ fn build_query_hits<'r>(
     matrix: ScoringMatrix,
     (keep_s_idx_end, align_s_idx_end): (usize, usize),
     given: Option<&RefCell<Vec<(u32, TableValues)>>>,
-    (out, seq_out, strandless_out): (
+    (out, seq_out, strandless_out, unlettered_out): (
         &mut Vec<PairwiseHit>,
         &mut Vec<(u32, [f64; 2])>,
         &mut Vec<u32>,
+        &mut Vec<(u32, u32, u32)>,
     ),
 ) -> Result<()> {
     out.clear();
     seq_out.clear();
     strandless_out.clear();
+    unlettered_out.clear();
     // Under a sort, `validate_object_hits` refused the Seq-aligns whose `seq_` scores do not read
     // that NCBI reads (`sorted_unread_refusal`): the others are read without them.
     let unread = RefCell::new(Vec::new());
@@ -3596,6 +3608,11 @@ fn build_query_hits<'r>(
         } else {
             pairwise_hit(align, &ds, q_idx, s_idx, &context, None, scratch).map_err(read_stop)?
         };
+        // The segments that the HSP's edit script left out (`hsp_core`), for outfmt 0.
+        if !scratch.unlettered.is_empty() {
+            let at = u32::try_from(out.len()).unwrap_or(u32::MAX);
+            unlettered_out.extend(scratch.unlettered.iter().map(|&(seg, len)| (at, seg, len)));
+        }
         out.push(hit);
     }
     Ok(())
@@ -5136,6 +5153,10 @@ struct HspScratch {
     denseg: Denseg,
     map: MapBuffers,
     ops: Vec<GapEditOp>,
+    /// The HSP's Dense-seg segments without letters in either row, which `ops` leaves out: each
+    /// its index among the Dense-seg's segments and its length (`hsp_core`; empty for every
+    /// Seq-align that BLAST writes).
+    unlettered: Vec<(u32, u32)>,
     segments: Segments,
 }
 
@@ -5145,6 +5166,7 @@ impl HspScratch {
             denseg: Denseg::new_pair([SeqKey::Query, SeqKey::Subject(0)]),
             map: MapBuffers::default(),
             ops: Vec::new(),
+            unlettered: Vec::new(),
             segments: Segments::default(),
         }
     }
@@ -5531,21 +5553,34 @@ fn hsp_core<'s>(
         (true, false) => 1,
         (false, _) => 0,
     };
-    // The edit script of the Seq-align's segments, in their order (BLAST's: the query context's
-    // for a minus-strand HSP).
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmatch.cpp:115-135
+    // The edit script of the Seq-align's segments with letters in a row, in their order (BLAST's:
+    // the query context's for a minus-strand HSP). A segment without letters in either row, which
+    // no BLAST program writes (a crafted archive's), has no edit: the query-anchored formats make
+    // a match of each segment where both rows have letters (`CAlnMixMatches::Add`), so it is in
+    // none of their rows, and outfmt 0, which shows the Seq-align's own segments, gets it back
+    // (`scratch.unlettered`, `PairwiseConfig::unlettered_segments`). NCBI BLAST+ 2.17.0's reports
+    // of one are frozen for BLASTN's rows; those of the other programs' rows are refused.
     scratch.ops.clear();
+    scratch.unlettered.clear();
     scratch.ops.reserve(ds.numseg());
     for (seg, &len) in ds.lens().iter().enumerate() {
-        let op = match (ds.has_letters(seg * 2), ds.has_letters(seg * 2 + 1)) {
-            (true, true) => GapEditOp::Sub(len),
-            (false, true) => GapEditOp::Del(len),
-            (true, false) => GapEditOp::Ins(len),
-            (false, false) => {
-                return Err(ReadStop::Unsupported(
-                    "a Dense-seg segment without letters in either row",
-                ))
-            }
-        };
+        let op =
+            match (ds.has_letters(seg * 2), ds.has_letters(seg * 2 + 1)) {
+                (true, true) => GapEditOp::Sub(len),
+                (false, true) => GapEditOp::Del(len),
+                (true, false) => GapEditOp::Ins(len),
+                (false, false) if nucleotide && translated.is_none() => {
+                    scratch
+                        .unlettered
+                        .push((u32::try_from(seg).unwrap_or(u32::MAX), len));
+                    continue;
+                }
+                (false, false) => return Err(ReadStop::Unsupported(
+                    "a Dense-seg segment without letters in either row of a Seq-align of protein \
+                     or translated rows",
+                )),
+            };
         scratch.ops.push(op);
     }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:304-335,2576-2613
@@ -5604,13 +5639,29 @@ fn hsp_core<'s>(
     // Both tables store each start by `subject_pos::narrow` at its cell, with one side-list entry
     // for each escaped cell in the order of the cells: equal starts are equal cells and side
     // lists, a slice compare.
-    let same = scratch.segments.stored_starts() == ds.stored_starts()
-        && scratch
-            .segments
-            .lens()
-            .iter()
-            .map(|&len| len as u32)
-            .eq(ds.lens().iter().copied());
+    // Those of a Dense-seg with segments without letters in either row are its other segments.
+    let same = if scratch.unlettered.is_empty() {
+        scratch.segments.stored_starts() == ds.stored_starts()
+            && scratch
+                .segments
+                .lens()
+                .iter()
+                .map(|&len| len as u32)
+                .eq(ds.lens().iter().copied())
+    } else {
+        let lettered = |seg: usize| ds.has_letters(seg * 2) || ds.has_letters(seg * 2 + 1);
+        let starts = ds.stored_starts().pairs().enumerate();
+        let lens = ds.lens().iter().copied().enumerate();
+        scratch.segments.stored_starts().pairs().eq(starts
+            .filter(|&(seg, _)| lettered(seg))
+            .map(|(_, pair)| pair))
+            && scratch
+                .segments
+                .lens()
+                .iter()
+                .map(|&len| len as u32)
+                .eq(lens.filter(|&(seg, _)| lettered(seg)).map(|(_, len)| len))
+    };
     if !same {
         return Err(ReadStop::Unsupported(
             "a Dense-seg whose segments are not those of an edit script of BLAST's",

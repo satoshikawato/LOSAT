@@ -1,0 +1,12 @@
+# Rows of line RG-KB item aln-bothgap (ad-RG-KB-83, 2026-12-24): a Seq-align whose Dense-seg has segments without letters in either row (starts -1 and -1) beside its other segments, which no BLAST program writes. NCBI BLAST+ 2.17.0 blast_formatter (ws, env_blast, the conda build), every run three times with the same bytes, under unshare -rn (probe of agent alnag1 of ad-RG-KB-75, 2026-12-23, remaining-gaps-20261112/K/kb/m75/alnag1/ws_probe.sh).
+# in/aln_bothgap_mid.asn: in/bn.asn with its HSP's one segment of 120 cut into 60, a segment of 5 without letters and 60 (starts 0 100 -1 -1 60 160); in/aln_bothgap_ends.asn: segments of 7 and 9 without letters before and after the 120 (both by remaining-gaps-20261112/K/kb/m75/alnag1/mk.py). Outfmt 1 to 4 are the reports of in/bn.asn (qa1_subject to qa4_subject): the query-anchored formats leave the segment out. Outfmt 0 shows it: '-' in both rows inside the alignment, the end character (a space) at its ends, '|' between, with its columns in the counts of the score lines.
+aln_bothgap_mid_0	-archive in/aln_bothgap_mid.asn -outfmt 0
+aln_bothgap_mid_1	-archive in/aln_bothgap_mid.asn -outfmt 1
+aln_bothgap_mid_2	-archive in/aln_bothgap_mid.asn -outfmt 2
+aln_bothgap_mid_3	-archive in/aln_bothgap_mid.asn -outfmt 3
+aln_bothgap_mid_4	-archive in/aln_bothgap_mid.asn -outfmt 4
+aln_bothgap_ends_0	-archive in/aln_bothgap_ends.asn -outfmt 0
+aln_bothgap_ends_1	-archive in/aln_bothgap_ends.asn -outfmt 1
+aln_bothgap_ends_2	-archive in/aln_bothgap_ends.asn -outfmt 2
+aln_bothgap_ends_3	-archive in/aln_bothgap_ends.asn -outfmt 3
+aln_bothgap_ends_4	-archive in/aln_bothgap_ends.asn -outfmt 4

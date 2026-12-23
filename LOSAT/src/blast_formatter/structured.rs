@@ -2465,10 +2465,12 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:433-435
         // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-681
         // The masks map their positions through the query row's range in the Dense-seg
-        // (`GetSeqStart` of its first segment with letters, `GetSeqStop` of its last, both
-        // compared as signed positions): a row whose segments run from its high end without a
-        // minus strand (a hand-made BLASTX archive) starts past its stop, so no position lies in
-        // it and no mask is shown (`XmlHsp::query_step` 0).
+        // (`GetSeqStart` of its first segment with letters, `GetSeqStop` of its last, which NCBI
+        // compares as `TSignedSeqPos`, a 32-bit `int`, and this code as 64-bit values: the same
+        // order for every query position, which lies below 2^31, `HspRecord::q_offset`): a query
+        // row whose segments run from its high end without a minus strand (an archive's, of any
+        // program; no search makes one) starts past its stop, so no position lies in it and no
+        // mask is shown (`XmlHsp::query_step` 0).
         if aln.seq_start(0) as i64 > aln.seq_stop(0) as i64 {
             hsp.query_step = 0;
         }

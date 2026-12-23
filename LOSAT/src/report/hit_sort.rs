@@ -128,17 +128,13 @@ pub(crate) enum FailedRead {
 }
 
 impl HspScores {
-    /// The values of the HSP of `hit` (its 1-based coordinates as the report shows them, from
-    /// <= to after `GetSeqRange`'s swap of a minus strand, or the `TSeqPos` range of a BLASTN
-    /// `-db` HSP whose Seq-align query start is below 0).
+    /// The values of the HSP of `hit`: the range of each row that `GetSeqRange` reads of its
+    /// Seq-align (`seqalign::row_seq_range` of the 1-based coordinates that the report shows,
+    /// from <= to after the swap of a minus strand; a translated row of a plus frame that runs
+    /// from its high end, the least and greatest nucleotide of its Std-seg's intervals), or the
+    /// `TSeqPos` range of a BLASTN `-db` HSP whose Seq-align query start is below 0.
     pub(crate) fn of(hit: &PairwiseHit) -> Self {
-        if let Some(untranslated) = hit.edge.as_unconverted() {
-            return Self {
-                unconverted: true,
-                untranslated,
-                ..Self::of_hit(&hit.hit, hit.seqalign_num_ident)
-            };
-        }
+        use crate::report::serial::seqalign::{row_residues, row_seq_range, AlignRow};
         if let Some(left) = hit.left_of_record() {
             return Self::of_left_of_record(
                 hit.hit.bit_score,
@@ -149,7 +145,29 @@ impl HspScores {
                 (hit.hit.s_start, hit.hit.s_end),
             );
         }
-        Self::of_hit(&hit.hit, hit.seqalign_num_ident)
+        let h = &hit.hit;
+        let ops = h.gap_info.as_deref().unwrap_or(&[]);
+        // A plus frame is a translated row's or a protein row's (blastp's rows carry frame 1):
+        // only a translated row runs from its high end, as no protein row does (`hsp_core`).
+        let range = |ends: (usize, usize), frame: Option<i8>, row: AlignRow| {
+            row_seq_range(ends, frame.is_some_and(|f| f > 0), row_residues(ops, row))
+        };
+        let values = Self::of_values(
+            h.bit_score,
+            h.e_value,
+            hit.seqalign_num_ident,
+            h.length,
+            range((h.q_start, h.q_end), hit.query_frame, AlignRow::Query),
+            range((h.s_start, h.s_end), hit.subject_frame, AlignRow::Subject),
+        );
+        match hit.edge.as_unconverted() {
+            Some(untranslated) => Self {
+                unconverted: true,
+                untranslated,
+                ..values
+            },
+            None => values,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_diag.hpp:98-121
@@ -197,7 +215,8 @@ impl HspScores {
     /// The values of the HSP `h` of a report's hit list whose Seq-align carries the identities
     /// `seqalign_num_ident` (`PairwiseHit::seqalign_num_ident`): [`Self::of`] of the report's row
     /// of it, which the models of the reads read before the rows are made
-    /// (`x_pairwise_par::QueryGroup::read_order`).
+    /// (`x_pairwise_par::QueryGroup::read_order`). A search's hit has no row that runs from its
+    /// high end (`seqalign::row_seq_range`): its ends are its rows' ranges.
     pub(crate) fn of_hit(h: &crate::common::Hit, seqalign_num_ident: i64) -> Self {
         Self::of_values(
             h.bit_score,
@@ -212,7 +231,7 @@ impl HspScores {
     /// The values of an HSP of the report whose row has the bit score `bits`, the E-value
     /// `e_value`, the Seq-align identities `seqalign_num_ident`, `length` columns and the 1-based
     /// coordinates `query` and `subject` (start, end) as the row's `Hit` holds them
-    /// ([`Self::of_hit`]).
+    /// ([`Self::of_hit`]), or the rows' ranges ([`Self::of`]).
     pub(crate) fn of_values(
         bits: f64,
         e_value: f64,

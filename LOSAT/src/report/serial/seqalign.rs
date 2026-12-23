@@ -499,9 +499,10 @@ pub(crate) fn nucleotide_row_segments(
 /// (`s_Frame2Strand`); the query frame is the query's group (`query_anchored::Hsps`).
 ///
 /// A row of a plus frame whose start lies above its end runs from its high end
-/// (`blast_formatter`'s row of a strand other than plus and minus whose segments are in the order
-/// of a minus-strand HSP's, `descending_row`): its segments are a minus-strand row's over the same
-/// nucleotides, with the plus strand that NCBI gives such a row (`IsPositiveStrand`).
+/// (`blast_formatter`'s row of a strand other than minus whose segments are in the order of a
+/// minus-strand HSP's, gapped or not, `descending_row`): its segments are a minus-strand row's
+/// over the same nucleotides, with the plus strand that NCBI gives such a row
+/// (`IsPositiveStrand`).
 pub(crate) fn translated_row_segments(
     hit: &crate::common::Hit,
     query: Option<(i8, usize)>,
@@ -612,14 +613,10 @@ pub(crate) fn translated_row_segments(
 
 // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-680
 /// The nucleotides of a translated row (`translated`: its frame and its record's length) of a plus
-/// frame whose shown start `ends.0` lies above its shown end `ends.1`: `blast_formatter`'s row of
-/// a strand other than plus and minus whose segments run from its high end (the order of a
-/// minus-strand HSP's), whose start and end are `CAlnMap::GetSeqStart` and `GetSeqStop` of a row
-/// on the plus strand, its first segment's start and its last segment's stop (no search makes
-/// such a row). Its high end is its first segment's stop, the start and that segment's codons in
-/// `ops` past it, and its low end lies its codons below: `(high, low, frame)` (1-based) with the
-/// minus frame of the high end in the record, in which the row's segments are a minus-strand
-/// row's. `None` for any other row.
+/// frame whose shown start `ends.0` lies above its shown end `ends.1` (`high_end_row`): `(high,
+/// low, frame)` (1-based) with the minus frame of the high end in the record
+/// (`minus_frame_of_high_end`), in which the row's segments are a minus-strand row's. `None` for
+/// any other row.
 fn descending_row(
     ops: &[GapEditOp],
     row: AlignRow,
@@ -627,27 +624,83 @@ fn descending_row(
     translated: Option<(i8, usize)>,
 ) -> Option<(usize, usize, i8)> {
     let (frame, length) = translated?;
-    if frame <= 0 || ends.0 <= ends.1 {
+    let (high, low) = high_end_row(ends, frame > 0, row_residues(ops, row))?;
+    Some((high, low, minus_frame_of_high_end(high, length, row)))
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-680
+/// The high and low ends `(high, low)` (1-based) of a translated row of a plus frame (`plus_frame`)
+/// whose shown start `ends.0` lies above its shown end `ends.1`: `blast_formatter`'s row of a
+/// strand other than minus (plus, unknown, both, both-rev, other or none, which an archive can
+/// hold) whose segments run from its high end (the order of a minus-strand HSP's), gapped or not,
+/// whose start and end are `CAlnMap::GetSeqStart` and `GetSeqStop` of a row on the plus strand,
+/// its first segment's start and its last segment's stop (no search makes such a row; a protein
+/// row never runs from its high end, as `hsp_core`'s rebuild of its segments refuses it). Its high
+/// end is its first segment's stop, the start and that segment's codons past it, and its low end
+/// lies its codons below; `residues` are the row's residues in each segment (`row_residues`), 0
+/// where it has a gap. `None` for any other row (and for a row without residues).
+fn high_end_row(
+    ends: (usize, usize),
+    plus_frame: bool,
+    residues: impl Iterator<Item = usize> + Clone,
+) -> Option<(usize, usize)> {
+    if !plus_frame || ends.0 <= ends.1 {
         return None;
     }
-    let codons = ops.iter().map(|op| match (op, row) {
+    let first = residues.clone().find(|&n| n > 0)?;
+    let total: usize = residues.sum();
+    let codon = CODON_LENGTH as usize;
+    let high = ends.0 - 1 + codon * first;
+    let low = (high + 1).checked_sub(codon * total)?;
+    Some((high, low))
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1460
+/// The 1-based range `(from, to)` of a row whose shown start and end are `ends` (`Hit`'s, or the
+/// `AlnMap`'s of a Dense-seg plus one): what NCBI's sorts and coverage read of the row of the
+/// Seq-align (`CSeq_align::GetSeqRange`, `GetSeqStart` and `GetSeqStop`). A translated row of a
+/// plus frame (`plus_frame`) that runs from its high end (`high_end_row`, `residues` its residues
+/// in each segment, `row_residues`) is the Std-seg's, whose range is the least and greatest
+/// nucleotide of its intervals: `(low, high)`, where its ends say only its first and last
+/// segments' starts. Every other row's range lies between its ends, from the lower to the higher
+/// (a minus-strand row's start is its high end).
+pub(crate) fn row_seq_range(
+    ends: (usize, usize),
+    plus_frame: bool,
+    residues: impl Iterator<Item = usize> + Clone,
+) -> (usize, usize) {
+    match high_end_row(ends, plus_frame, residues) {
+        Some((high, low)) => (low, high),
+        None => (ends.0.min(ends.1), ends.0.max(ends.1)),
+    }
+}
+
+/// The residues of row `row` in each operation of the edit script `ops`: both rows' in a `Sub`,
+/// the query's in an `Ins`, the subject's in a `Del`, 0 where the row has a gap.
+pub(crate) fn row_residues(
+    ops: &[GapEditOp],
+    row: AlignRow,
+) -> impl Iterator<Item = usize> + Clone + '_ {
+    ops.iter().map(move |op| match (op, row) {
         (GapEditOp::Sub(n), _)
         | (GapEditOp::Ins(n), AlignRow::Query)
         | (GapEditOp::Del(n), AlignRow::Subject) => *n as usize,
         _ => 0,
-    });
-    let first = codons.clone().find(|&n| n > 0)?;
-    let total: usize = codons.sum();
-    let codon = CODON_LENGTH as usize;
-    let high = ends.0 - 1 + codon * first;
-    let low = (high + 1).checked_sub(codon * total)?;
-    let frame = crate::report::tabular_seqalign::frame(
+    })
+}
+
+/// The minus frame of the high end `high` (1-based) of a translated row `row` in its record of
+/// `length` nucleotides (`tabular_seqalign::frame`, a record that holds the row): the frame of a
+/// row that runs from its high end (`descending_row`), whose segments are a minus-strand row's,
+/// and the query-anchored group of a strandless query row (`HspStrands::strandless_query`).
+pub(crate) fn minus_frame_of_high_end(high: usize, length: usize, row: AlignRow) -> i8 {
+    crate::report::tabular_seqalign::frame(
         high as i64 - 1,
         Strand::Minus,
         length.max(high) as i64,
         row,
-    );
-    Some((high, low, frame as i8))
+    ) as i8
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:820-842

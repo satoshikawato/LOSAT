@@ -3521,7 +3521,7 @@ impl ScopeWalk {
     /// ([`ParsedSubject::own`]) enters the scope by the subject's line of the handle; another
     /// sequence's, also the holder that the lookup gives, by its first line that holds the handle
     /// ([`ScopeWalk::held_blob`]). Where `x_GetOid` does not keep the sequence that the lookup
-    /// gives (`kept` false, [`ScopeWalk::load_unkept`]), the lookup serves nothing: no blob, no
+    /// gives (`kept` false, [`ScopeWalk::report_load`]), the lookup serves nothing: no blob, no
     /// handle added.
     fn loader(
         &mut self,
@@ -3701,16 +3701,17 @@ impl ScopeWalk {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-842
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-417
-    /// [`ScopeWalk::load`] of a report's load of `subject` whose sequence `x_GetOid` does not keep
-    /// for its Seq-align id (none of its ids compares equal to the id's, and the loader's map of
-    /// ids does not give it: `tabular::database_sequence_of`): the places before the lookup (the
-    /// cache, the scope's index, the loader's `m_Ids`) answer as for a load, so that a Bioseq that
-    /// the scope already holds is found first (line RG-KB item 12i-d2, review 3, R3-1); where none
-    /// gives a blob, the loader serves nothing for the id and NCBI's scope asks its next loader,
-    /// GenBank's, which asks NCBI's servers (`None`, refused by the caller).
-    pub fn load_unkept(&mut self, subject: &ParsedSubject) -> Option<HitLoad> {
-        match self.load_place(subject, false) {
-            (HitLoad::Loaded | HitLoad::Placed, None) => None,
+    /// [`ScopeWalk::load`] of a report's load of `subject`; `kept`: whether `x_GetOid` keeps its
+    /// sequence for its Seq-align id (one of its ids compares equal to the id's, or the loader's
+    /// map of ids gives it: `tabular::database_sequence_of`). Where it keeps it, the answer of
+    /// [`ScopeWalk::load`]. Where it does not, the places before the lookup (the cache, the scope's
+    /// index, the loader's `m_Ids`) answer as for a load, so that a Bioseq that the scope already
+    /// holds is found first (line RG-KB item 12i-d2, review 3, R3-1); where none gives a blob, the
+    /// loader serves nothing for the id and NCBI's scope asks its next loader, GenBank's, which
+    /// asks NCBI's servers (`None`, refused by the caller).
+    pub fn report_load(&mut self, subject: &ParsedSubject, kept: bool) -> Option<HitLoad> {
+        match self.load_place(subject, kept) {
+            (HitLoad::Loaded | HitLoad::Placed, None) if !kept => None,
             (answer, _) => Some(answer),
         }
     }
@@ -3718,7 +3719,7 @@ impl ScopeWalk {
     /// [`ScopeWalk::load`] and the Bioseq that it gives: its sequence (the subject's own, a copy's
     /// or another sequence's) and the line by which it was loaded ([`NO_LINE`] where LOSAT does
     /// not know it); `None` where it gives none, or where two walks give two sequences. `kept`:
-    /// whether `x_GetOid` keeps the sequence that the lookup gives ([`ScopeWalk::load_unkept`]).
+    /// whether `x_GetOid` keeps the sequence that the lookup gives ([`ScopeWalk::report_load`]).
     fn load_place(
         &mut self,
         subject: &ParsedSubject,

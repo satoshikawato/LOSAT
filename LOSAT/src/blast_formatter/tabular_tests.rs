@@ -1267,7 +1267,7 @@ fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
 /// `pir|AB12|` gives `aAo` (`lcl|AB12|gb||AB12`, no `pir` line) by the name `AB12`, which
 /// `x_GetOid` does not keep for it (`loader_keeps`: none of its ids compares equal), so LOSAT
 /// refuses the load where no place before the loader answers (`kept_or_refused`; a report's load
-/// asks them, `ScopeWalk::load_unkept`) even where the scope's handles leave the name open. `aA`,
+/// asks them, `ScopeWalk::report_load`) even where the scope's handles leave the name open. `aA`,
 /// whose second line is `pir|AB12`, is kept, and `aAo` is for its own `lcl|AB12`.
 #[test]
 fn a_database_sequence_that_the_loader_does_not_keep_is_refused() {

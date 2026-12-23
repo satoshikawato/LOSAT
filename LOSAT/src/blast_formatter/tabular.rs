@@ -2818,9 +2818,9 @@ impl<'db> Subjects<'db> {
         Ok(index)
     }
 
-    /// `source_of` of `id` and its load where it is a database sequence (`ScopeWalk::load`, or
-    /// `ScopeWalk::load_unkept` where `x_GetOid` does not keep it): refused where the scope's
-    /// places give another sequence, or none where the loader would be asked.
+    /// `source_of` of `id` and its load where it is a database sequence (`ScopeWalk::report_load`,
+    /// with whether `x_GetOid` keeps it): refused where the scope's places give another sequence,
+    /// or none where the loader would be asked.
     fn loaded_source(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -2837,11 +2837,10 @@ impl<'db> Subjects<'db> {
         ) = (&source, inputs.database)
         {
             let (_, _, walk) = self.readers(db)?;
-            let load = match kept {
-                true => Some(walk.load(subject)),
-                false => walk.load_unkept(subject),
-            };
-            if !matches!(load, Some(HitLoad::Loaded | HitLoad::Placed)) {
+            if !matches!(
+                walk.report_load(subject, kept),
+                Some(HitLoad::Loaded | HitLoad::Placed)
+            ) {
                 return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
             }
         }
@@ -3323,8 +3322,8 @@ fn lookup_database_oid(
 /// pair `loaders`, unknown where there is none yet) are refused; an id that an earlier load
 /// registered gives that load's OID (`LoaderRun::resolve`, refused where the map may have dropped
 /// it). With the sequence, whether `x_GetOid` keeps it for `id` ([`database_sequence_of`]; true
-/// for no sequence). The scope's places ([`ScopeWalk::load`], or [`ScopeWalk::load_unkept`] where
-/// `x_GetOid` does not keep it) are asked at the load, and the load's ids kept for the objects
+/// for no sequence). The scope's places ([`ScopeWalk::report_load`], with whether `x_GetOid` keeps
+/// it) are asked at the load, and the load's ids kept for the objects
 /// after it (`LoaderRun::note_source`), by the caller.
 fn database_sequence(
     (name, db): (&[u8], &SeqDb),
@@ -3383,7 +3382,7 @@ fn asks_no_server(id: &ParsedSeqId) -> bool {
 /// `pir|AB12| Unknown` and stops), not the other sequence that holds `id`; but only once the
 /// scope's places before the loader (its cache, its index of the Bioseqs that it holds, the
 /// loader's map) give no Bioseq for `id`, which a report's load asks
-/// ([`ScopeWalk::load_unkept`]), and which no other lookup of this module reaches before the
+/// ([`ScopeWalk::report_load`]), and which no other lookup of this module reaches before the
 /// loader ([`kept_or_refused`]).
 fn database_sequence_of(
     db: &SeqDb,

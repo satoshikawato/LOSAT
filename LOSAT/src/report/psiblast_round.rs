@@ -156,10 +156,12 @@ struct RoundSections<'a> {
 }
 
 impl<'a> RoundSections<'a> {
-    /// The `-html` inputs of the round's description tables (`PairwiseConfig::html_rows`), of
-    /// the subjects `parsed` as the query's report reads them (`parsed_of`).
+    /// The `-html` inputs of the round's description tables (`PairwiseConfig::html_rows`) of
+    /// `group`'s query, of the subjects `parsed` as the query's report reads them (`parsed_of`),
+    /// with the loads of its report (`HitLoads::in_report`, as `thrown`).
     fn html_rows<'p>(
         &self,
+        group: &QueryGroup<'_>,
         parsed: &'p [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     ) -> Option<HtmlRows<'p>>
     where
@@ -169,7 +171,7 @@ impl<'a> RoundSections<'a> {
             report,
             after,
             parsed,
-            loads: self.loads,
+            loads: self.loads.in_report(super::group_query(group)),
         })
     }
 
@@ -261,7 +263,7 @@ impl<'a> RoundSections<'a> {
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let parsed = self.parsed_of(group);
-        let html = self.html_rows(&parsed);
+        let html = self.html_rows(group, &parsed);
         if html.is_some() {
             place.at(
                 ReportPlace::Html(crate::report::html_ids::HtmlPost::Ncbirc),
@@ -522,7 +524,7 @@ impl QuerySections for RoundSections<'_> {
                 self.config.sort_columns(query.query_length),
                 |s_idx| self.label(group, s_idx),
                 place,
-                self.html_rows(&self.parsed_of(group)),
+                self.html_rows(group, &self.parsed_of(group)),
                 None,
             )?,
         }

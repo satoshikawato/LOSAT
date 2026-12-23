@@ -693,7 +693,7 @@ pub(crate) fn read_ordinals(
         None => shared::one_by_one_query_reads(
             shown.iter().map(|hsp| hsp.hit.s_idx as usize),
             |ordinal| titled_parsed(titles, ordinal),
-            loads,
+            loads.merged(),
             joins_copies,
             false,
         )
@@ -1285,6 +1285,7 @@ pub(crate) fn batches_prefetch(
                 query_hits(ordered, span.clone())
                     .iter()
                     .map(|hsp| (hsp.hit.s_idx, titled_parsed(titles, hsp.hit.s_idx as usize))),
+                std::convert::identity,
                 (seen, span),
             )
         },

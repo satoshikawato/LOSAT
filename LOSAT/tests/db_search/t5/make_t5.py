@@ -442,19 +442,24 @@ HEADER_EDITS_Z = ("title", "utf8")
 HEADER_SEEDS = (11, 22, 33)
 
 
+AMINO = "ACDEFGHIKLMNPQRSTVWY"
+
+
+def lcg_protein(seed, length=120):
+    """`length` amino acids of a linear congruential stream of `seed`."""
+    state, letters_ = seed, []
+    for _ in range(length):
+        state = (state * 1103515245 + 12345) % 2 ** 31
+        letters_.append(AMINO[(state >> 16) % 20])
+    return "".join(letters_)
+
+
 def header_letters():
     """The three proteins of `hd.faa` (120 letters each, a linear congruential stream of each seed)
     and their nucleotides, one codon per letter."""
-    amino = "ACDEFGHIKLMNPQRSTVWY"
-    codon = dict(zip(amino, ["GCT", "TGT", "GAT", "GAA", "TTT", "GGT", "CAT", "ATT", "AAA", "CTG",
+    codon = dict(zip(AMINO, ["GCT", "TGT", "GAT", "GAA", "TTT", "GGT", "CAT", "ATT", "AAA", "CTG",
                              "ATG", "AAT", "CCG", "CAG", "CGT", "AGC", "ACC", "GTG", "TGG", "TAT"]))
-    proteins = []
-    for seed in HEADER_SEEDS:
-        state, letters_ = seed, []
-        for _ in range(120):
-            state = (state * 1103515245 + 12345) % 2 ** 31
-            letters_.append(amino[(state >> 16) % 20])
-        proteins.append("".join(letters_))
+    proteins = [lcg_protein(seed) for seed in HEADER_SEEDS]
     return proteins, ["".join(codon[c] for c in p) for p in proteins]
 
 
@@ -844,9 +849,14 @@ def thr_main():
     (`lcl|qb` hd1 alone: no query holds the id, the lookup throws), `thr_qd` (`gb|DUP00005.1|` hd0, then `lcl|qb`
     hd0: with one query per batch the first batch finds `pds5`'s DUP00005 as its query and the second reads it from
     the databases); `thr_nq.fna` (`lcl|qa` the first 60 codon bases of hd1, x001 hd1's codons) and `thr_nqy.fna`
-    (`lcl|qb` and x001, hd1's codons)."""
+    (`lcl|qb` and x001, hd1's codons). Review 1 of the item (B1, S1), each query in a batch of its own with
+    `BATCH_SIZE=1`: `thr_qm` (`lcl|qc` hd0 and the first 70 letters of hd1, then x001 hd1: qc's report does not find
+    x001, x001's does), `thr_qyr` (`thr_qy` reversed) and `thr_qr` (`thr_q` reversed); `thr_qbig` (x001 hd1, 100
+    fillers of 120 letters, `lcl|qb` hd1: two batches at blastp's default batch size, x001 in the first, qb in the
+    second)."""
     here = os.path.join("tests", "db_search", "t5")
     (p0, p1, _), (_, n1, _) = header_letters()
+    fillers = [(f"lcl|f{at:03} filler", lcg_protein(1000 + at)) for at in range(100)]
     queries = {
         "thr_q.faa": [("lcl|qa query A", p0), ("gnl|PIG|x001 other query", p1)],
         "thr_qx.faa": [("gnl|PIG|x001 other query", p1)],
@@ -856,6 +866,10 @@ def thr_main():
         "thr_qd.faa": [("gb|DUP00005.1| dup query", p0), ("lcl|qb query B", p0)],
         "thr_nq.fna": [("lcl|qa query A", n1[:60]), ("gnl|PIG|x001 other query", n1)],
         "thr_nqy.fna": [("lcl|qb query B", n1), ("gnl|PIG|x001 other query", n1)],
+        "thr_qm.faa": [("lcl|qc chimera", p0 + p1[:70]), ("gnl|PIG|x001 other query", p1)],
+        "thr_qyr.faa": [("gnl|PIG|x001 other query", p1), ("lcl|qb query B", p1)],
+        "thr_qr.faa": [("gnl|PIG|x001 other query", p1), ("lcl|qa query A", p0)],
+        "thr_qbig.faa": [("gnl|PIG|x001 other query", p1), *fillers, ("lcl|qb query B", p1)],
     }
     for name, records in queries.items():
         with open(os.path.join(here, name), "w") as f:

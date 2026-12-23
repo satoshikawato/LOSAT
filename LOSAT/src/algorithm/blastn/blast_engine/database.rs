@@ -841,7 +841,7 @@ impl BlastnDatabase {
                     .filter(|hsp_list| !hsp_list.hsps.is_empty())
                     .map(|hsp_list| hsp_list.oid as usize),
                 |oid| titled_parsed(titles, oid),
-                loads,
+                loads.merged(),
                 joins_copies,
                 false,
             )
@@ -2225,6 +2225,7 @@ pub(super) fn batches_prefetch(
                             titles.and_then(|titles| titled_parsed(titles, hsp_list.oid as usize)),
                         )
                     }),
+                std::convert::identity,
                 (seen, span),
             )
         },

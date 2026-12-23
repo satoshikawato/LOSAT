@@ -3175,11 +3175,12 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
             )
         },
         place,
+        // The call's record (`HitLoads::merged`): BLASTX's call is of one query batch.
         html.map(|((report, after), parsed, loads)| HtmlRows {
             report,
             after,
             parsed,
-            loads,
+            loads: loads.merged(),
         }),
         rows_throw,
     )
@@ -5122,11 +5123,12 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                 )
             },
             place,
+            // In the scope of this query's batch (`HitLoads::thrown_in`).
             self.config.html_rows().map(|(report, after)| HtmlRows {
                 report,
                 after,
                 parsed,
-                loads: self.loads,
+                loads: self.loads.in_report(q_idx),
             }),
             None,
         )?;
@@ -6188,15 +6190,17 @@ struct HtmlRows<'a> {
     /// lines end the run (`AfterThrow::description_end`).
     after: crate::report::db_subject::AfterThrow,
     parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    /// What the report's loads do at each subject, by subject (`HitLoads::thrown`).
-    loads: &'a crate::report::db_subject::HitLoads,
+    /// What the report's loads do at each subject, by subject (`ScopeLoads::thrown`): those of the
+    /// query's report (`HitLoads::in_report`) where the call is of several batches (BLASTP's,
+    /// psiblast's), else the call's record (`HitLoads::merged`).
+    loads: crate::report::db_subject::ScopeLoads<'a>,
 }
 
 impl<'a> HtmlRows<'a> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1588-1611
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3904-3907
     /// Where the `-html` rows of the subjects `described` (in their order) end the run: the
-    /// position of the first whose load throws (`HitLoads::thrown`) and its exception, as the
+    /// position of the first whose load throws (`ScopeLoads::thrown`) and its exception, as the
     /// report's answer says (`AfterThrow::description_end`, which the model of the loads asks
     /// too): the `catch` of the row's load makes the row's link, whose `GetIDUrl` loads the
     /// subject again with the scope, and that throw leaves the report. The writer returns the
@@ -6365,11 +6369,13 @@ fn write_blastn_description_table<W: Write>(
             )
         },
         place,
+        // The call's record (`HitLoads::merged`): BLASTN's and TBLASTX's calls are of one query
+        // batch; TBLASTN refuses a found subject before its reports.
         html.map(|(report, after)| HtmlRows {
             report,
             after,
             parsed,
-            loads,
+            loads: loads.merged(),
         }),
         rows_throw,
     )

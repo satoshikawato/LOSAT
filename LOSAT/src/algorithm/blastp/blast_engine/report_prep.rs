@@ -1852,7 +1852,8 @@ pub(super) fn prefetch_reported_subjects(
                                     crate::algorithm::common::database::one_by_one_query_reads(
                                         database::ListedTitles::fetched_ranks(shown, rows),
                                         |rank| titles.parsed_subject(rank),
-                                        hit_loads,
+                                        // In the scope of the query's batch.
+                                        hit_loads.in_report(query),
                                         joins_copies,
                                         ends_on_throw,
                                     );

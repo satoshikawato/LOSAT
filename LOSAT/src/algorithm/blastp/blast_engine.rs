@@ -2826,7 +2826,7 @@ fn blastp_seq_aligns(hit_lists: &[Option<BlastpHitList>], gapped: bool) -> usize
 /// The default tabular reports (outfmt 6 and 7 with the `std` fields and a tab), from the final
 /// hit lists; the others are written by `tabular::write_blastp_tabular`. A row where NCBI has no
 /// result (`TabularRows::default_stop`) ends the run with `application`'s refusal, which names
-/// its subject as `stopped` says (`report::tabular::row_stop_end`). A subject for which the scope
+/// its subject as `stopped` says of the row's query and subject (`report::tabular::row_stop_end`). A subject for which the scope
 /// of the rows' query finds a query Bioseq (`listed_titles`, `ListedTitles::found_at`; a
 /// `-subject` record's, `subject_seen` by its subject index, line RG-XT item X7-6) shows that
 /// query's `saccver`, as every table does (`tabular::TabularSubjects::values_for`).
@@ -2853,7 +2853,7 @@ fn write_blastp_tabular_hit_lists(
     iteration: Option<u32>,
     query_other_coding: Option<i32>,
     (stopped, application): (
-        &dyn Fn(usize) -> crate::report::tabular::StoppedSubject,
+        &dyn Fn(usize, usize) -> crate::report::tabular::StoppedSubject,
         &str,
     ),
 ) -> Result<()> {
@@ -2933,7 +2933,7 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
     iteration: Option<u32>,
     query_other_coding: Option<i32>,
     (stopped, application): (
-        &dyn Fn(usize) -> crate::report::tabular::StoppedSubject,
+        &dyn Fn(usize, usize) -> crate::report::tabular::StoppedSubject,
         &str,
     ),
 ) -> Result<()> {
@@ -2985,12 +2985,14 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
             } else {
                 None
             };
-            // The subject's load throws where the query's batch has its prefetch off
-            // (`report::db_subject::HitLoads`): each row is written as the catch leaves it.
-            let thrown = hsp_list
-                .hsps
-                .first()
-                .is_some_and(|first| loads.thrown(first.s_idx as usize).is_some());
+            // The subject's load throws in the query's report where its batch has its prefetch
+            // off (`report::db_subject::HitLoads::thrown_in`; none where the scope of its batch
+            // finds the subject as a query): each row is written as the catch leaves it.
+            let thrown = hsp_list.hsps.first().is_some_and(|first| {
+                loads
+                    .thrown_in(first.q_idx as usize, first.s_idx as usize)
+                    .is_some()
+            });
             // The subject's lookups that fail at its rows' `saccver` (`TabularRows::default_stop`).
             let failure = hsp_list.hsps.first().and_then(|first| {
                 crate::algorithm::common::tabular::default_failure(
@@ -3029,7 +3031,7 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                         writer,
                         &written,
                         stop,
-                        stopped(stop.subject),
+                        stopped(hsp.q_idx as usize, stop.subject),
                         application,
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {

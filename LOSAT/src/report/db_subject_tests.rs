@@ -4176,6 +4176,88 @@ fn a_pairwise_report_neither_loads_nor_throws_a_found_subject() {
     }
 }
 
+// Review 1 of line DBID dlz-thr-f0, B1 (NCBI BLAST+ 2.17.0, blastp `mir` and `rev_qy` with
+// `BATCH_SIZE=1`): where a subject whose lookup throws on its id is found as a query by the scope
+// of one query batch and reported unfound in another batch of the same call, its throw is the
+// unfound report's alone (`HitLoads::thrown_in`): the found query's report writes the query's
+// record (no `Unknown`, no end of its report), in either order of the two batches.
+#[test]
+fn a_throw_in_one_batch_is_not_the_throw_of_a_report_whose_batch_finds_the_subject() {
+    let parsed: Vec<ParsedSubject> = vec![ParsedSubject::new(one_defline(vec![gb("AAA00001", 1)]))
+        .unwrap()
+        .found_instead(Some(FoundInstead::ThrowsOnId(
+            crate::ncbi_exception::NcbiException::new(
+                crate::seqdb::isam::OBJECT_ID_GET_ID,
+                "Invalid choice selection",
+            ),
+        )))];
+    let subject = |key: usize| parsed.get(key);
+    let read = |batch: usize| ReportRead {
+        one_by_one: true,
+        batch: Some(batch),
+        prefetch_fails: false,
+    };
+    let report = |batch: usize| {
+        (
+            read(batch),
+            ReportKeys::Pairwise(PairwiseReads {
+                hits: vec![vec![0]],
+                described: vec![0],
+                aligned: 1,
+            }),
+        )
+    };
+    // `found`: the report whose batch's scope finds subject 0; `unfound`: the other.
+    for (found, unfound) in [(1, 0), (0, 1)] {
+        let run = RunLoads::new(Some(RunThrow::every_row(AfterThrow::SkipsAlignment {
+            html: false,
+        })));
+        let loads = run.loads(
+            (
+                LoadsBefore::none(),
+                [(found, 0)].into_iter().collect(),
+                NO_HOLDER_LINES,
+            ),
+            [report(0), report(1)],
+            subject,
+            |_, _| 0,
+        );
+        let case = format!("found in report {found}");
+        // The call's answer keeps the unfound report's throw.
+        assert!(loads.thrown(0).is_some(), "{case}");
+        assert!(loads.thrown_in(unfound, 0).is_some(), "{case}");
+        assert!(loads.describes_thrown_in(unfound, 0), "{case}");
+        assert!(loads.in_report(unfound).thrown(0).is_some(), "{case}");
+        assert!(loads.merged().thrown(0).is_some(), "{case}");
+        // The found report's answers: no throw, no `Unknown` line, no end of the report.
+        assert!(loads.thrown_in(found, 0).is_none(), "{case}");
+        assert!(!loads.describes_thrown_in(found, 0), "{case}");
+        assert!(!loads.stops_report_in(found, 0), "{case}");
+        assert!(loads.in_report(found).thrown(0).is_none(), "{case}");
+        assert!(!loads.in_report(found).stops_report(0), "{case}");
+        assert!(!run.ended(), "{case}");
+    }
+    // Where the throw ends the report (`EndsReport`, outfmt 15 and 16): the unfound report's, not
+    // the found one's.
+    let run = RunLoads::new(Some(RunThrow::every_row(AfterThrow::EndsReport)));
+    let entries = |batch: usize| (read(batch), ReportKeys::Entries(vec![Some(0)]));
+    let loads = run.loads(
+        (
+            LoadsBefore::none(),
+            [(1, 0)].into_iter().collect(),
+            NO_HOLDER_LINES,
+        ),
+        [entries(0), entries(1)],
+        subject,
+        |_, _| 0,
+    );
+    assert!(loads.stops_report(0));
+    assert!(loads.stops_report_in(0, 0));
+    assert!(!loads.stops_report_in(1, 0));
+    assert!(loads.in_report(0).stops_report(0));
+    assert!(!loads.in_report(1).stops_report(0));
+}
+
 // Line RG T4b review b F2 (NCBI BLAST+ 2.17.0, probes `nb.pfo.bpe.na0.f{0,1,3}.rep.h` and
 // `nb2.pfo.bpe.na0.f0.rep.p`): with `-html` the description line of a subject whose load throws
 // ends the run (its `catch` makes the line's link, which loads the subject again outside any

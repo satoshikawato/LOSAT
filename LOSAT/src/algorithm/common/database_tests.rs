@@ -479,7 +479,11 @@ fn a_prefetch_fails_only_at_a_throwing_subject_that_the_scope_does_not_find() {
     let mut seen = crate::report::query_bioseq::FoundShown::default();
     seen.note_generated((1, 4), None, true);
     let fails = |subjects: &[(u32, Option<&ParsedSubject>)], batch: std::ops::Range<usize>| {
-        BatchPrefetch::prefetch_fails_in(subjects.iter().copied(), (seen.numbered_from(0), batch))
+        BatchPrefetch::prefetch_fails_in(
+            subjects.iter().copied(),
+            std::convert::identity,
+            (seen.numbered_from(0), batch),
+        )
     };
     // 4 throws on its id, 5 does not, 6 has no parsed Seq-ids.
     let reported = [(4, Some(&throwing)), (5, Some(&plain)), (6, None)];
@@ -490,6 +494,7 @@ fn a_prefetch_fails_only_at_a_throwing_subject_that_the_scope_does_not_find() {
     // Without finds, as before them (`prefetch_fails_among`).
     assert!(BatchPrefetch::prefetch_fails_in(
         reported,
+        std::convert::identity,
         (Default::default(), 0..3)
     ));
     assert!(BatchPrefetch::prefetch_fails_among(

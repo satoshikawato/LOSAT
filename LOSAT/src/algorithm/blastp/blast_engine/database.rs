@@ -4604,9 +4604,11 @@ impl ListedTitles<'_> {
         lists: &[Option<BlastpHitList>],
         span: std::ops::Range<usize>,
     ) -> bool {
+        // The ordinal of a rank is read only for a subject whose lookup throws on its id (review 1
+        // of line DBID dlz-thr-f0, N3).
         shared::BatchPrefetch::prefetch_fails_in(
-            Self::reported_ranks(lists)
-                .map(|rank| (self.listed.ordinals[rank], self.parsed_subject(rank))),
+            Self::reported_ranks(lists).map(|rank| (rank, self.parsed_subject(rank))),
+            |rank| self.listed.ordinals[rank],
             (self.seen(), span),
         )
     }

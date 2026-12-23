@@ -313,13 +313,14 @@ impl<'a> TabularSubjects<'a> {
         }
     }
 
-    /// How the end of the run at a row of subject `s_idx` where NCBI has no result
-    /// (`report::tabular::RowStop`) names it (`report::tabular::StoppedSubject`): a `-subject`
-    /// record's title
-    /// (`failed_record_title`), or the database sequence and the load that throws
-    /// (`failed_database_subject`).
+    /// How the end of the run at a row of subject `s_idx` in the report of the call's query
+    /// `q_idx` where NCBI has no result (`report::tabular::RowStop`) names it
+    /// (`report::tabular::StoppedSubject`): a `-subject` record's title
+    /// (`failed_record_title`), or the database sequence and the load that throws in that
+    /// report (`failed_database_subject`, `HitLoads::thrown_in`).
     pub(super) fn stopped_subject(
         &self,
+        q_idx: usize,
         s_idx: usize,
         lineless: bool,
     ) -> crate::report::tabular::StoppedSubject {
@@ -335,7 +336,7 @@ impl<'a> TabularSubjects<'a> {
                 ..
             } => crate::report::tabular::StoppedSubject::database(
                 oids.oid(ordinals[s_idx]),
-                loads.thrown(s_idx),
+                loads.thrown_in(q_idx, s_idx),
                 parsed.get(s_idx).and_then(Option::as_deref),
                 lineless,
             ),
@@ -380,13 +381,15 @@ impl<'a> TabularSubjects<'a> {
                 bioseq,
                 spec.needs().all_deflines,
             )),
-            None => self.values(s_idx, spec, app),
+            None => self.values(q_idx, s_idx, spec, app),
         }
     }
 
-    /// The values of subject `s_idx` that the fields of `spec` show.
+    /// The values of subject `s_idx` that the fields of `spec` show in the report of the call's
+    /// query `q_idx` (its throw there, `HitLoads::thrown_in`).
     fn values(
         &self,
+        q_idx: usize,
         s_idx: usize,
         spec: &TabularSpec,
         app: BlastpApp,
@@ -488,7 +491,7 @@ impl<'a> TabularSubjects<'a> {
                 ..
             } => {
                 if let (Some(exception), Some(subject)) = (
-                    loads.thrown(s_idx),
+                    loads.thrown_in(q_idx, s_idx),
                     parsed.get(s_idx).and_then(Option::as_deref),
                 ) {
                     let slen = if shows_length { length(s_idx) } else { 0 };
@@ -1236,7 +1239,8 @@ fn write_tabular_rows<const RPS: bool>(
                         writer,
                         &buf,
                         stop,
-                        tab.subjects.stopped_subject(stop.subject, stop.lineless),
+                        tab.subjects
+                            .stopped_subject(q_idx, stop.subject, stop.lineless),
                         tab.app.name(),
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {

@@ -439,6 +439,54 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1064-1095 (`x_Equals`: a text
+// id's handle compares its name)
+/// Review of line RG-XT item pp-names-distinct-bioseq's store (finding (6) of lead ad-RG-XT-115):
+/// the reader tells two handles apart by the handles themselves, not by a hash of them. The two
+/// names below (`remaining-gaps-20261112/X/xt/x7/x7hc/lead116/PPNF12/collide.py`) make two handles
+/// of one accession whose `mask_handle_key` bytes share their `FxHash` (`rustc-hash` 2 on a 64-bit
+/// target, `seqid::relation::exact_handle_key`): to NCBI's scope they are two Bioseqs, so the
+/// second record counts its own letters, and the third, of the second's handle, the second's.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn two_handles_whose_hashes_are_equal_are_two_bioseqs() {
+    use super::{BatchCount, QueryScopeSpan, QueryScopes};
+    use std::hash::Hasher as _;
+    let first = "gb|AB600001.1|ppn________________________________________8_to2_yf__________";
+    let second = "gb|AB600001.1|ppn________45a4gozwrelwk1th________________tt_t_d4z__________";
+    let records =
+        parsed_records(format!(">{first} x\nMKV\n>{second} y\nMK\n>{second} z\nM\n").as_bytes());
+    // The premise: two handles, one hash.
+    let key = |n: usize| {
+        let id = &records[n].believed().expect("-parse_deflines").ids[0];
+        crate::seqid::mask_handle::mask_handle_key(id)
+            .expect("a text id")
+            .expect("an accession")
+    };
+    let hash = |bytes: &[u8]| {
+        let mut hasher = rustc_hash::FxHasher::default();
+        hasher.write(bytes);
+        hasher.finish()
+    };
+    assert_ne!(key(0), key(1), "two handles");
+    assert_eq!(
+        hash(&key(0)),
+        hash(&key(1)),
+        "one FxHash of the two handles"
+    );
+    for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+        let mut count = BatchCount::new(span, "BLASTP");
+        let counted: Vec<usize> = records
+            .iter()
+            .map(|record| count.count(record.believed(), record.seq().len(), false, None))
+            .collect();
+        assert_eq!(counted, [3, 2, 2], "{span:?}");
+        let mut scopes = QueryScopes::new(span, "BLASTP");
+        let added = scopes.add_batch(&records, &[false, false, false], 0);
+        assert!(added.is_ok(), "{span:?}: {added:?}");
+    }
+}
+
 /// What a batch's count read of its records (`CountedBatch`, line RG-XT item
 /// pp-names-distinct-bioseq, the cost round of its p4ab: the records' one reader): the batch's
 /// scope takes it instead of reading the records again (`add_counted_batch`), and answers as a

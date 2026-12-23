@@ -1421,6 +1421,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// What XML2/JSON's one scope binds the query data sources' Seq-ids to across objects
     /// ([`Self::bind_queries`]); empty elsewhere.
     query_binds: QueryBinds,
+    /// The prefetch's read of the object's Seq-aligns that [`Self::replay_subjects`] made, which
+    /// `prefetch_object` takes instead of reading the same Seq-aligns again.
+    prefetch_read: Option<PrefetchRead>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216, 1115-1126, 2117-2157
@@ -1456,6 +1459,39 @@ impl QueryBinds {
         }
         (self.conflicts.iter())
             .find_map(|(held, at)| (compare(held, id) == Sic::Yes).then_some(*at))
+    }
+}
+
+/// The prefetch's read of an object's Seq-aligns (`prefetch_reads`, [`family_firsts`]) as
+/// [`ScopeBioseqs::replay_subjects`] made it from the object's plan: every driver hands
+/// `prefetch_object` the `sets` and `alignments` of that plan, and the read is a function of
+/// them alone, so `prefetch_object` takes it instead of reading them again.
+struct PrefetchRead {
+    /// The subject id of each Seq-align, in order.
+    ids: Vec<ParsedSeqId>,
+    /// Whether each id of `ids` is the first of its family ([`family_firsts`]).
+    first: Vec<bool>,
+}
+
+impl PrefetchRead {
+    /// The read `ids` with its family firsts `firsts` (`family_firsts(ids)`: references into
+    /// `ids`, in their order).
+    fn of(ids: &[&ParsedSeqId], firsts: &[&ParsedSeqId]) -> Self {
+        let mut firsts = firsts.iter().peekable();
+        Self {
+            first: (ids.iter())
+                .map(|&id| firsts.next_if(|&&first| std::ptr::eq(first, id)).is_some())
+                .collect(),
+            ids: ids.iter().map(|&id| id.clone()).collect(),
+        }
+    }
+
+    /// The ids and their family firsts, as `prefetch_reads` and `family_firsts` give them.
+    fn ids_and_firsts(&self) -> (Vec<&ParsedSeqId>, Vec<&ParsedSeqId>) {
+        let firsts = (self.ids.iter().zip(&self.first))
+            .filter_map(|(id, &first)| first.then_some(id))
+            .collect();
+        (self.ids.iter().collect(), firsts)
     }
 }
 
@@ -1605,6 +1641,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             bioseqs_found: Vec::new(),
             subject_scope: queries.iter().find_map(|query| query.subject_scope.clone()),
             query_binds: QueryBinds::default(),
+            prefetch_read: None,
         };
         // After every add: what the scope finds for each query Bioseq's two ids asked above (none
         // for a query location or a query without its Bioseq in the request). No handle blocks
@@ -2284,7 +2321,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             queries: self.queries,
             queries_hold: Some(&queries_hold),
         };
-        scope.replay(held, Some(plan), &[], format)?;
+        let (_, read) = scope.replay(held, Some(plan), &[], format)?;
+        self.prefetch_read = read.map(|(ids, firsts)| PrefetchRead::of(&ids, &firsts));
         self.subject_scope = Some(Arc::new(scope));
         Ok(())
     }
@@ -5553,7 +5591,7 @@ fn located_in<'r>(
         if let Some(kept) = plan.and_then(|plan| plan.kept) {
             scope.seed(kept);
         }
-        let answers = scope.replay(held, plan, &locations, format)?;
+        let (answers, _) = scope.replay(held, plan, &locations, format)?;
         let mut out = Vec::new();
         for ((&id, answer), loc) in locations.iter().zip(answers).zip(queries.seq_locs()) {
             // A location that two copies of the `-subject` Bioseqs hold (an XML2/JSON object
@@ -5735,6 +5773,16 @@ pub(super) struct SubjectScope {
     before: ScopeIndex,
     found: Vec<bool>,
     resolved: FxHashMap<FoundKey, (ScopeAnswer, u32)>,
+    /// The query Bioseqs that the query data source gave for each handle that it answered
+    /// ([`Self::queries_found`]): the binding of that handle for the rest of the object, as
+    /// `resolved` is of a `-subject` Bioseq's.
+    queries_bound: FxHashMap<FoundKey, Finds>,
+    /// The bytes of the last [`FoundKey`] made (`write_found_key`), reused by each lookup.
+    key: Vec<u8>,
+    /// The binding (`resolved`, else `queries_bound`) of each Seq-id looked up whose handle has
+    /// one, by the Seq-id itself: an equal Seq-id has the same handle, and a handle's binding
+    /// does not change, so a later lookup of it reads this without making its key.
+    by_id: FxHashMap<ParsedSeqId, Bound>,
     /// Whether the object is an XML2/JSON object 2..N, before which NCBI added the `-subject`
     /// Bioseqs again ([`Self::seed`]).
     readded: bool,
@@ -5747,6 +5795,24 @@ pub(super) struct SubjectScope {
     /// that asked (`turn`): the document's one scope binds each that one object's data source
     /// alone holds (`structured.rs` `ScopeBindings::single_binds`, [`Self::queried`]).
     queried: FxHashMap<FoundKey, (ParsedSeqId, u32)>,
+}
+
+/// The binding of a handle in [`SubjectScope`]: the query Bioseqs that the query data source gave
+/// (`queries_bound`), or the `-subject` Bioseqs' answer kept (`resolved`).
+#[derive(Clone)]
+enum Bound {
+    Queries(Finds),
+    Subjects(ScopeAnswer),
+}
+
+impl Bound {
+    /// The answer of [`SubjectScope::find_after_queries`] that the binding gives.
+    fn answer(self) -> std::result::Result<ScopeAnswer, Finds> {
+        match self {
+            Bound::Queries(queries) => Err(queries),
+            Bound::Subjects(answer) => Ok(answer),
+        }
+    }
 }
 
 /// The Seq-ids of each Seq-align that a format's rows look up, in order ([`PrefetchAligns`]).
@@ -6035,6 +6101,9 @@ impl SubjectScope {
             before: ScopeIndex::default(),
             found: vec![false; count],
             resolved: FxHashMap::default(),
+            queries_bound: FxHashMap::default(),
+            key: Vec::new(),
+            by_id: FxHashMap::default(),
             readded: false,
             turn: 0,
             handles,
@@ -6205,27 +6274,91 @@ impl SubjectScope {
         held: ScopeHeld<'_, '_>,
         id: &ParsedSeqId,
     ) -> std::result::Result<ScopeAnswer, Finds> {
-        let key = FoundKey::of(id);
-        if let Some((answer, _)) = key.as_ref().and_then(|key| self.resolved.get(key)) {
-            return Ok(answer.clone());
+        // A Seq-id looked up before (`by_id`) adds nothing to `queried` either: its first lookup
+        // noted its handle there at a turn no later than this one (turns only grow).
+        if let Some(bound) = self.by_id.get(id) {
+            return bound.clone().answer();
+        }
+        let keyed = self.key_of(id);
+        if keyed {
+            let bound = match self.resolved.get(self.key.as_slice()) {
+                Some((answer, _)) => Some(Bound::Subjects(answer.clone())),
+                None => (self.queries_bound.get(self.key.as_slice())).map(|&q| Bound::Queries(q)),
+            };
+            if let Some(bound) = bound {
+                if matches!(bound, Bound::Queries(_)) {
+                    self.note_queried(id);
+                }
+                self.by_id.insert(id.clone(), bound.clone());
+                return bound.answer();
+            }
         }
         if let Some(handles) = &mut self.handles {
             handles.add_ids([id]);
         }
         let own = OwnKeys::of(id);
-        let queries = (held.queries_hold).and_then(|holds| holds(&own, id, self.blockers()));
-        if let Some(queries) = queries {
-            if let Some(key) = key.filter(|_| self.readded) {
-                let turn = self.turn;
-                (self.queried.entry(key))
-                    .and_modify(|(_, first)| *first = (*first).min(turn))
-                    .or_insert_with(|| (id.clone(), turn));
+        if let Some(queries) = self.queries_found(held, keyed, &own, id) {
+            if keyed {
+                self.note_queried(id);
+                self.by_id.insert(id.clone(), Bound::Queries(queries));
             }
             return Err(queries);
         }
         let answer = self.unresolved(held, &own, id, self.blockers());
+        if keyed {
+            self.by_id
+                .insert(id.clone(), Bound::Subjects(answer.clone()));
+        }
+        let key = keyed.then(|| FoundKey(self.key.clone()));
         self.keep(held.subjects, key, &answer);
         Ok(answer)
+    }
+
+    /// Writes the [`FoundKey`] bytes of `id` into `self.key` (`write_found_key`); `false` for an
+    /// id without one (each of its lookups is made again).
+    fn key_of(&mut self, id: &ParsedSeqId) -> bool {
+        self.key.clear();
+        write_found_key(id, &mut self.key)
+    }
+
+    /// Notes in `queried` the single lookup of `id` (its key in `self.key`) that the query data
+    /// source answers in an XML2/JSON object 2..N ([`Self::readded`]), with the first turn of its
+    /// handle: the lookups that the document's one scope binds (`structured.rs`
+    /// `ScopeBindings::single_binds`), whether `queries_bound` or the data source answers it.
+    fn note_queried(&mut self, id: &ParsedSeqId) {
+        if !self.readded {
+            return;
+        }
+        let turn = self.turn;
+        match self.queried.get_mut(self.key.as_slice()) {
+            Some((_, first)) => *first = (*first).min(turn),
+            None => {
+                self.queried
+                    .insert(FoundKey(self.key.clone()), (id.clone(), turn));
+            }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2195-2240
+    /// The query Bioseqs that the query data source, which the scope asks first, finds for `id`
+    /// (own keys `own`; `held.queries_hold`, none in a run of query locations), kept as the
+    /// binding of its handle where it has one (`keyed`, its key in `self.key`): NCBI's scope binds
+    /// a handle at its first resolution (`x_GetBioseq_Info` keeps the `CBioseq_ScopeInfo` found),
+    /// so a later lookup of the handle reads the binding ([`Self::find_after_queries`]), as it
+    /// reads a `-subject` Bioseq's (`resolved`).
+    fn queries_found(
+        &mut self,
+        held: ScopeHeld<'_, '_>,
+        keyed: bool,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+    ) -> Option<Finds> {
+        let queries = (held.queries_hold).and_then(|holds| holds(own, id, self.blockers()))?;
+        if keyed {
+            self.queries_bound
+                .insert(FoundKey(self.key.clone()), queries);
+        }
+        Some(queries)
     }
 
     /// The `-subject` Bioseqs' answer of [`Self::find_after_queries`]: none where a query Bioseq
@@ -6241,11 +6374,15 @@ impl SubjectScope {
     /// the match of the data source, whatever was found before). Returns whether no `-subject`
     /// Bioseq holds it.
     fn find_by_source(&mut self, held: ScopeHeld<'_, '_>, own: &OwnKeys, id: &ParsedSeqId) -> bool {
-        let key = FoundKey::of(id);
-        if let Some((answer, _)) = key.as_ref().and_then(|key| self.resolved.get(key)) {
+        let keyed = self.key_of(id);
+        if let Some((answer, _)) = keyed
+            .then(|| self.resolved.get(self.key.as_slice()))
+            .flatten()
+        {
             return matches!(answer, Ok(None));
         }
         let answer = self.finds_in(held, false, own, id, self.blockers());
+        let key = keyed.then(|| FoundKey(self.key.clone()));
         self.keep(held.subjects, key, &answer);
         matches!(answer, Ok(None))
     }
@@ -6262,6 +6399,9 @@ impl SubjectScope {
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> ScopeAnswer {
+        if let Some(Bound::Subjects(answer)) = self.by_id.get(id) {
+            return answer.clone();
+        }
         match FoundKey::of(id).and_then(|key| self.resolved.get(&key)) {
             Some((answer, _)) => answer.clone(),
             None => self.unresolved(held, own, id, blockers),
@@ -6305,29 +6445,34 @@ impl SubjectScope {
     /// sets' lookups alone, where the query data source answers first (`held.queries_hold`,
     /// [`Self::find_after_queries`]; the prefetch resolves by the `-subject` Bioseqs' data source
     /// only the family firsts that no query Bioseq holds).
-    fn replay(
+    fn replay<'a>(
         &mut self,
         held: ScopeHeld<'_, '_>,
-        plan: Option<&PrefetchAligns<'_, '_>>,
+        plan: Option<&PrefetchAligns<'_, 'a>>,
         locations: &[&ParsedSeqId],
         format: FormatsName,
-    ) -> Result<Vec<ScopeAnswer>> {
+    ) -> Result<(Vec<ScopeAnswer>, Option<PrefetchIds<'a>>)> {
         let Some(plan) = plan else {
-            return Ok((locations.iter()).map(|id| self.find(held, id)).collect());
+            return Ok((
+                (locations.iter()).map(|id| self.find(held, id)).collect(),
+                None,
+            ));
         };
+        let mut read = None;
         if plan.runs {
-            if let Some(firsts) = prefetch_handles(plan.sets, plan.alignments, format) {
+            if let Some((ids, firsts)) = prefetch_handles(plan.sets, plan.alignments, format) {
                 if let Some(handles) = &mut self.handles {
                     handles.add_ids(firsts.iter().copied());
                 }
-                for id in firsts {
-                    let own = OwnKeys::of(id);
+                for &id in &firsts {
                     // `GetBlobs` asks the data sources by priority: the query data source's ids
-                    // are not asked of the `-subject` Bioseqs'.
-                    if held
-                        .queries_hold
-                        .is_some_and(|holds| holds(&own, id, self.blockers()).is_some())
-                    {
+                    // are not asked of the `-subject` Bioseqs' (and their handles are bound).
+                    let keyed = self.key_of(id);
+                    if keyed && self.queries_bound.contains_key(self.key.as_slice()) {
+                        continue;
+                    }
+                    let own = OwnKeys::of(id);
+                    if self.queries_found(held, keyed, &own, id).is_some() {
                         continue;
                     }
                     // NCBI's servers are asked for an unheld id ([`PREFETCH_ELSEWHERE`]).
@@ -6335,6 +6480,7 @@ impl SubjectScope {
                         return Err(refused_in(format, PREFETCH_ELSEWHERE));
                     }
                 }
+                read = Some((ids, firsts));
             }
         }
         let mut answers = Vec::with_capacity(locations.len());
@@ -6388,7 +6534,7 @@ impl SubjectScope {
                 .map(|id| self.lookup(held, &OwnKeys::of(id), id, self.blockers()))
                 .collect();
         }
-        Ok(answers)
+        Ok((answers, read))
     }
 
     /// The lookups of the Seq-ids that the rows `rows` make of each Seq-align (each segment where
@@ -6869,18 +7015,24 @@ fn prefetch_reads<'a>(
     Ok(Some(ids))
 }
 
-/// The Seq-ids that the prefetch's bulk lookup asks of the Seq-aligns of `sets` among
-/// `alignments` ([`family_firsts`] of [`prefetch_reads`]), in a format `format`; `None` where one
-/// of NCBI's exceptions ends the reads, or where LOSAT refuses a read (`prefetch_object` refuses
-/// it): the replay's prefetch and XML2/JSON's binding of the query data sources' Seq-ids
-/// (`structured.rs` `ScopeBindings::prefetch_binds`) read these.
+/// The prefetch's read of an object's Seq-aligns: the subject id of each (`prefetch_reads`) and
+/// the family firsts among them (`family_firsts`), as [`SubjectScope::replay`] made it.
+pub(super) type PrefetchIds<'a> = (Vec<&'a ParsedSeqId>, Vec<&'a ParsedSeqId>);
+
+/// The prefetch's read of the Seq-aligns of `sets` among `alignments` ([`prefetch_reads`]) and
+/// the Seq-ids that its bulk lookup asks ([`family_firsts`] of the read), in a format `format`;
+/// `None` where one of NCBI's exceptions ends the reads, or where LOSAT refuses a read
+/// (`prefetch_object` refuses it): the replay's prefetch (which keeps the read for
+/// `prefetch_object`, `PrefetchRead`) and XML2/JSON's binding of the query data sources' Seq-ids
+/// (`structured.rs` `ScopeBindings::prefetch_binds`, the family firsts) read these.
 pub(super) fn prefetch_handles<'a>(
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'a>],
     format: FormatsName,
-) -> Option<Vec<&'a ParsedSeqId>> {
+) -> Option<PrefetchIds<'a>> {
     let ids = prefetch_reads(sets, alignments, format).ok()??;
-    Some(family_firsts(&ids))
+    let firsts = family_firsts(&ids);
+    Some((ids, firsts))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:666-697
@@ -7517,21 +7669,38 @@ pub(super) fn prefetch_object<'db, 'r>(
     made: Option<&mut MadeMaps>,
 ) -> Result<PrefetchRun> {
     let formats = inputs.formats();
-    let Some(mut ids) = prefetch_reads(sets, alignments, formats)? else {
-        return Ok(PrefetchRun::THREW);
-    };
     // `s_ExtractSeqidsAndRanges` makes the handles of the first subject id of each family before
     // the lookups (line RG-F3 item WKF, probe B7L: a later row's id blocks an earlier row's
     // lookup); the other ids' handles come at their rows' lookups (design check C1, cell `Qn`).
-    let firsts = family_firsts(&ids);
+    // The replay of the object's lookups read the same Seq-aligns before (`PrefetchRead`).
+    let (mut ids, firsts) = match &scope.prefetch_read {
+        Some(read) => read.ids_and_firsts(),
+        None => {
+            let Some(ids) = prefetch_reads(sets, alignments, formats)? else {
+                return Ok(PrefetchRun::THREW);
+            };
+            let firsts = family_firsts(&ids);
+            (ids, firsts)
+        }
+    };
     scope.note_handles(firsts.iter().copied());
     // Without a database, `GetBioseqHandles` asks NCBI's servers for a first id that no Bioseq
     // of the request holds, before any null handle throws (design check C2, cells `Pa2_m2` and
     // `Pa3_m2`; [`PREFETCH_ELSEWHERE`]). An id whose holder the other handles decide is refused
     // at its turn below, not here.
+    // The first ids found held here are held at the null handles' pass below too (each by the
+    // reference read, which that pass takes): nothing between the two changes the scope.
+    let mut firsts_held: FxHashSet<*const ParsedSeqId> = FxHashSet::default();
     if inputs.database.is_none()
-        && (firsts.iter())
-            .any(|&id| !asks_no_server(id) && matches!(scope.holds_none(id, formats), Ok(true)))
+        && firsts.iter().any(|&id| {
+            !asks_no_server(id)
+                && scope.holds_none(id, formats).is_ok_and(|none| {
+                    if !none {
+                        firsts_held.insert(std::ptr::from_ref(id));
+                    }
+                    none
+                })
+        })
     {
         return Err(refused_in(formats, PREFETCH_ELSEWHERE));
     }
@@ -7556,7 +7725,13 @@ pub(super) fn prefetch_object<'db, 'r>(
         && !keep_held(
             &mut ids,
             aligns(),
-            |id| scope.holds_none(id, formats),
+            |id| {
+                if firsts_held.contains(&std::ptr::from_ref(id)) {
+                    Ok(false)
+                } else {
+                    scope.holds_none(id, formats)
+                }
+            },
             flipped,
         )?
     {

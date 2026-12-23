@@ -1084,7 +1084,7 @@ impl Document {
             .then(|| prefetches(prefetch_limit, sets))
             .filter(|&runs| runs)
             .and_then(|_| prefetch_handles(sets, alignments, STRUCTURED_FORMATS));
-        if let Some(ids) = prefetch_ids {
+        if let Some((_, ids)) = prefetch_ids {
             let scope = QueryScope::new(
                 self.obj1_queries.as_ref(),
                 &self.obj1_located,

@@ -239,6 +239,13 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
         None,
     );
     let titles = DatabaseTitles::new();
+    // Line DBID item s7sort, review 2 note a: subjects 0 and 1 as two `-subject` records whose
+    // Seq-align ids match, which the writer joins in one hit (`db_subject::joins_in_hit`), and so
+    // does the model; two hits where it joined copies of one record only.
+    let parsed = crate::report::db_subject::records_joined_in_hit();
+    let in_hit = |previous: u32, ordinal: u32| {
+        crate::report::db_subject::rank_joins_in_hit(&parsed, previous as usize, ordinal as usize)
+    };
     for hits in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
         for hsps in [None, Some(0), Some(1), Some(2), Some(3), Some(4)] {
             for (descriptions, alignments) in [(0, 0), (1, 2), (2, 1), (500, 500)] {
@@ -250,7 +257,11 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     },
                 };
                 assert_eq!(
-                    pairwise_read_order(&ordered, &titles, reading),
+                    pairwise_read_order(
+                        &ordered,
+                        |ordinal| titled_parsed(&titles, ordinal),
+                        reading
+                    ),
                     crate::report::x_pairwise_par::writer_reads(
                         &rows,
                         |_, _| false,
@@ -260,6 +271,17 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     ),
                     "{reading:?}"
                 );
+                let joined = pairwise_read_order(
+                    &ordered,
+                    |ordinal| parsed.get(ordinal).and_then(Option::as_deref),
+                    reading,
+                );
+                assert_eq!(
+                    joined,
+                    crate::report::x_pairwise_par::writer_reads(&rows, in_hit, reading, true, None),
+                    "{reading:?}"
+                );
+                assert!(joined.hits.contains(&vec![0, 1]), "{reading:?}");
             }
         }
     }

@@ -9548,9 +9548,8 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
         fields: parse_fields(fields),
         delimiter: b"\t".to_vec(),
     };
-    let unsorted = crate::report::hit_sort::ReportSort::default();
     let of = |format: ReportFormat, spec: Option<&TabularSpec>, program: Program| {
-        RecordLookups::of(Some(format), spec, unsorted, program)
+        RecordLookups::of(Some(format), spec, program)
     };
     assert_eq!(
         of(ReportFormat::ArchiveFormat, None, Program::Blastp),
@@ -9619,42 +9618,19 @@ fn record_lookups_are_the_archives_and_those_of_the_reports_that_read_the_subjec
         of(ReportFormat::Tabular, Some(&identities), Program::Blastp),
         Some(RecordLookups::PrefetchOff)
     );
-    assert_eq!(
-        RecordLookups::of(None, None, unsorted, Program::Blastp),
-        None
-    );
-    // A pairwise report (outfmt 0 to 4) that sorts its hits (`-sorthits` 1 to 4) reads them in
-    // that order; `-sorthits 0` and `-sorthsps` alone keep the Seq-aligns' order.
-    let sort =
-        |hits: Option<u8>, hsps: Option<u8>| crate::report::hit_sort::ReportSort { hits, hsps };
+    assert_eq!(RecordLookups::of(None, None, Program::Blastp), None);
+    // A pairwise report (outfmt 0 to 4) looks the records up one by one whatever its sort: the
+    // order of its reads is its batch's `SeqAlignReads` (`SeqAlignReads::of_batch`).
     for format in [
         ReportFormat::Pairwise,
         ReportFormat::FlatQueryAnchoredNoIdentities,
     ] {
-        for hits in 1..=4 {
-            assert_eq!(
-                RecordLookups::of(Some(format), None, sort(Some(hits), None), Program::Blastx),
-                Some(RecordLookups::PrefetchOffSorted),
-                "{format:?} {hits}"
-            );
-        }
-        for unsorted in [sort(Some(0), None), sort(None, Some(3))] {
-            assert_eq!(
-                RecordLookups::of(Some(format), None, unsorted, Program::Blastx),
-                Some(RecordLookups::PrefetchOff),
-                "{format:?} {unsorted:?}"
-            );
-        }
+        assert_eq!(
+            of(format, None, Program::Blastx),
+            Some(RecordLookups::PrefetchOff),
+            "{format:?}"
+        );
     }
-    assert_eq!(
-        RecordLookups::of(
-            Some(ReportFormat::Tabular),
-            Some(&read),
-            sort(Some(3), None),
-            Program::Blastp
-        ),
-        Some(RecordLookups::PrefetchOff)
-    );
 }
 
 /// `archive_listed`'s listing of `records` as the list of the record that the archive lists in
@@ -9996,7 +9972,7 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
             earlier,
             batches
                 .into_iter()
-                .map(|(one_by_one, reads)| (one_by_one, SeqAlignReads::of_report(reads))),
+                .map(|(one_by_one, reads)| (one_by_one, Ok(SeqAlignReads::of_report(reads)))),
             "blastp",
         )
     };
@@ -10057,7 +10033,7 @@ fn reports_without_a_prefetch_refuse_a_weak_family_against_the_runs_earlier_batc
             &mut RecordHits::default(),
             batches
                 .into_iter()
-                .map(|(one_by_one, reads)| (one_by_one, SeqAlignReads::of_report(reads))),
+                .map(|(one_by_one, reads)| (one_by_one, Ok(SeqAlignReads::of_report(reads)))),
             "blastp",
         )
     };
@@ -10155,7 +10131,6 @@ fn a_run_whose_records_find_no_other_refuses_no_read() {
     let lookups = [
         (None, true),
         (Some(RecordLookups::PrefetchOff), true),
-        (Some(RecordLookups::PrefetchOffSorted), true),
         (Some(RecordLookups::Archive), true),
         (Some(RecordLookups::Archive), false),
     ];
@@ -10183,11 +10158,7 @@ fn a_run_whose_records_find_no_other_refuses_no_read() {
         let old = refuse_weak_records(&records, |_| true, RecordLookups::PrefetchOff, "blastp");
         assert!(old.is_ok() || finds, "{set:?}");
         for with_hits in 0..1usize << n {
-            for lookups in [
-                RecordLookups::PrefetchOff,
-                RecordLookups::PrefetchOffSorted,
-                RecordLookups::Archive,
-            ] {
+            for lookups in [RecordLookups::PrefetchOff, RecordLookups::Archive] {
                 let refused = refuse_weak_records(
                     &records,
                     |index| (with_hits >> index) & 1 == 1,
@@ -10224,7 +10195,7 @@ fn a_run_whose_records_find_no_other_refuses_no_read() {
                                 &mut earlier,
                                 [(
                                     one_by_one,
-                                    SeqAlignReads::of_report(reads.iter().copied()),
+                                    Ok(SeqAlignReads::of_report(reads.iter().copied())),
                                     pssm.iter().copied(),
                                 )],
                                 "deltablast",
@@ -10302,7 +10273,7 @@ fn a_run_whose_records_find_no_other_refuses_no_read() {
         ArchiveListing::own(),
         true,
         &mut earlier,
-        [(true, SeqAlignReads::of_report([0]), std::iter::empty())],
+        [(true, Ok(SeqAlignReads::of_report([0])), std::iter::empty())],
         "blastp",
     )
     .is_err());
@@ -10328,7 +10299,7 @@ fn deltablast_results_read_one_by_one_find_the_records_of_earlier_results_weakly
                     RecordLookups::PrefetchOff,
                     ArchiveListing::own(),
                     &mut earlier,
-                    [(one_by_one, SeqAlignReads::of_report(subject))],
+                    [(one_by_one, Ok(SeqAlignReads::of_report(subject)))],
                     "deltablast",
                 )?;
                 earlier.add(subject);
@@ -10422,9 +10393,9 @@ fn a_pssm_reads_after_the_reports_in_its_order_whatever_the_format() {
                   lookups: Option<RecordLookups>,
                   earlier: &mut RecordHits,
                   batches: Vec<Batch>| {
-        let batches = batches
-            .into_iter()
-            .map(|(one_by_one, reads, pssm)| (one_by_one, SeqAlignReads::of_report(reads), pssm));
+        let batches = batches.into_iter().map(|(one_by_one, reads, pssm)| {
+            (one_by_one, Ok(SeqAlignReads::of_report(reads)), pssm)
+        });
         let listing = archive_listed(records);
         refuse_weak_reads(
             records, lookups, &listing, true, earlier, batches, "PSIBLAST",
@@ -10440,15 +10411,9 @@ fn a_pssm_reads_after_the_reports_in_its_order_whatever_the_format() {
     // finds nothing (NCBI's bytes); the other way round (p2m2i1), `pir||ABCD` finds the earlier.
     assert!(refuse(&p1, off, &mut none, vec![(true, vec![0, 1], vec![])]).is_ok());
     assert!(refuse(&p1, off, &mut none, vec![(true, vec![1, 0], vec![])]).is_err());
-    // Reports that sort the hits (`-sorthits` 1 to 4, `RecordLookups::PrefetchOffSorted`) read
-    // them in the sorted order (probes of line DBID item s7wk-dl fix 1, `R/ad72/s7dl/fix1b/p/`
-    // b1s3, b2s3), which LOSAT does not take: a pair is refused either way.
-    let sorted = Some(RecordLookups::PrefetchOffSorted);
-    assert!(refuse(&p1, sorted, &mut none, vec![(true, vec![0, 1], vec![])]).is_err());
     // p2: the reports read pir||ABCD, then the PSSM pir|ABCD|, which finds it.
     let p2 = [Some(&pir_name), Some(&pir_acc)];
     assert!(refuse(&p2, off, &mut none, vec![(true, vec![1, 0], vec![])]).is_ok());
-    assert!(refuse(&p2, sorted, &mut none, vec![(true, vec![1, 0], vec![])]).is_err());
     let error = refuse(&p2, off, &mut none, vec![(true, vec![0], vec![0, 1])])
         .unwrap_err()
         .to_string();
@@ -10527,7 +10492,7 @@ fn the_archive_refuses_the_reads_around_it() {
          earlier: &mut RecordHits,
          batches: Vec<Batch>| {
             let batches = batches.into_iter().map(|(one_by_one, reads, pssm)| {
-                (one_by_one, SeqAlignReads::of_report(reads), pssm)
+                (one_by_one, Ok(SeqAlignReads::of_report(reads)), pssm)
             });
             refuse_weak_reads(
                 records,
@@ -10644,7 +10609,7 @@ fn the_archive_refuses_the_reads_around_it() {
     let batches = |batches: Vec<(bool, Vec<usize>)>| {
         batches
             .into_iter()
-            .map(|(one_by_one, reads)| (one_by_one, SeqAlignReads::of_report(reads)))
+            .map(|(one_by_one, reads)| (one_by_one, Ok(SeqAlignReads::of_report(reads))))
     };
     let archive = RecordLookups::Archive;
     let listing = archive_listed(&b_shape);
@@ -10790,7 +10755,7 @@ fn an_archive_without_a_prefetch_holds_no_earlier_batch() {
             earlier,
             batches
                 .into_iter()
-                .map(|(one_by_one, reads)| (one_by_one, SeqAlignReads::of_report(reads))),
+                .map(|(one_by_one, reads)| (one_by_one, Ok(SeqAlignReads::of_report(reads)))),
             "BLASTN",
         )
     };
@@ -10860,7 +10825,7 @@ fn a_delta_batchs_archive_follows_the_loads_of_all_of_its_results() {
             run,
             [(
                 false,
-                SeqAlignReads::of_report(loads.clone()),
+                Ok(SeqAlignReads::of_report(loads.clone())),
                 Vec::<usize>::new(),
             )],
             "DELTABLAST",
@@ -11868,4 +11833,198 @@ fn a_record_set_takes_back_what_the_set_before_put() {
     one.enter(FormatAnswers::FIRST, &mut now[..]);
     assert_eq!(now, ['a', 'x', 'c', 'd']);
     assert!(one.kept.is_empty());
+}
+
+// Line DBID item s7sort (probes `blastdb-ids-20261021/R/ad73/s7sort/p/`, blastp, blastn, blastx,
+// tblastn and tblastx): a batch that reads one by one with a pairwise report that sorts its hits
+// (`-sorthits` 1 to 4) reads each query's records in the sorted order, the queries in theirs; the
+// other reports (none, `-sorthits 0`, `-sorthsps` alone) and a batch that prefetches leave the
+// order to the Seq-aligns'. In the sorted order, `pir||ABCD` read before `pir|ABCD|` is found by
+// it (b1s3: refused); `pir|ABCD|` first finds nothing after it (b1s1, b2s3: NCBI's bytes).
+#[test]
+fn a_pairwise_report_that_sorts_its_hits_reads_them_in_the_sorted_order() {
+    use crate::report::hit_sort::ReportSort;
+    use crate::report::pairwise::PairwiseReading;
+    let reading = |hits: Option<u8>, hsps: Option<u8>| PairwiseReading {
+        sort: ReportSort { hits, hsps },
+        shown: Shown {
+            descriptions: 500,
+            alignments: 250,
+        },
+    };
+    // Query 0 reads subjects 3 then 1, query 1 reads 0, query 2 reads 2 then 3; the Seq-aligns'
+    // order is 1, 3, 0, 3, 2.
+    let order = |query: usize| match query {
+        0 => vec![3, 1],
+        1 => vec![0],
+        _ => vec![2, 3],
+    };
+    let seq_aligns = [1, 3, 0, 3, 2];
+    let mut asked = Vec::new();
+    let reads = SeqAlignReads::of_batch(
+        Some(reading(Some(1), None)),
+        true,
+        0..3,
+        seq_aligns,
+        |query, read| {
+            asked.push(query);
+            assert_eq!(read, reading(Some(1), None));
+            let hits: Vec<Vec<usize>> = order(query).into_iter().map(|s| vec![s]).collect();
+            Ok(PairwiseReads {
+                described: (0..hits.len()).collect(),
+                hits,
+                aligned: 0,
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(asked, [0, 1, 2]);
+    assert_eq!(reads.iter().collect::<Vec<_>>(), [3, 1, 0, 2, 3]);
+    for (unsorted, one_by_one) in [
+        (None, true),
+        (Some(reading(None, None)), true),
+        (Some(reading(Some(0), None)), true),
+        (Some(reading(None, Some(3))), true),
+        (Some(reading(Some(2), None)), false),
+    ] {
+        assert_eq!(
+            SeqAlignReads::of_batch(unsorted, one_by_one, 0..3, seq_aligns, |_, _| {
+                unreachable!("{unsorted:?} {one_by_one}")
+            })
+            .unwrap(),
+            SeqAlignReads::of_report(seq_aligns),
+            "{unsorted:?} {one_by_one}"
+        );
+    }
+    let error = SeqAlignReads::of_batch(Some(reading(Some(4), None)), true, 0..1, [0], |_, _| {
+        Err(anyhow::anyhow!("read order"))
+    });
+    assert!(error.is_err());
+    // The refusal takes the reads in that order, and the error of making them.
+    let pir_acc = believed(vec![ParsedSeqId::Pir(crate::seqid::model::TextseqId {
+        accession: Some(b"ABCD".to_vec()),
+        ..Default::default()
+    })]);
+    let pir_name = believed(vec![name_alone(ParsedSeqId::Pir, "ABCD")]);
+    let records = [Some(&pir_acc), Some(&pir_name)];
+    let refuse = |reads: anyhow::Result<SeqAlignReads>| {
+        refuse_weak_batches(
+            &records,
+            RecordLookups::PrefetchOff,
+            ArchiveListing::own(),
+            &mut RecordHits::default(),
+            [(true, reads)],
+            "BLASTP",
+        )
+    };
+    assert!(refuse(Ok(SeqAlignReads::of_report([0, 1]))).is_ok());
+    assert!(refuse(Ok(SeqAlignReads::of_report([1, 0]))).is_err());
+    assert_eq!(refuse(error).unwrap_err().to_string(), "read order");
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// Line DBID item s7sort, review 1 S1 (`blastdb-ids-20261021/R/ad115/s7sort/rv1/review.md`): the
+// sorted reads join two `-subject` records whose Seq-align ids match (S7's `emb||LOCUSY x` and
+// `gb||LOCUSY y`, other definition lines) in one hit, as the writer joins them
+// (`rank_joins_in_hit`) and NCBI's sort does (consecutive Seq-aligns whose ids match,
+// `HspListToHitList`): the hit reads its records in turn wherever the sort puts it. Joined as
+// copies only (`rank_joins_as_copy`), the two would be two hits that `-sorthits 3` puts apart.
+#[test]
+fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
+    use crate::report::hit_sort::{HspScores, ReportSort};
+    use crate::report::pairwise::{PairwiseHit, PairwiseReading};
+    use crate::report::x_pairwise_par::{writer_reads, QueryGroup};
+    let record =
+        |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId, name: &str, title: &[u8]| {
+            Some(std::sync::Arc::new(ParsedSubject::of_record(
+                &believed(vec![name_alone(kind, name)]),
+                title,
+            )))
+        };
+    let parsed = vec![
+        record(ParsedSeqId::Embl, "LOCUSY", b"x"),
+        record(ParsedSeqId::Genbank, "LOCUSY", b"y"),
+        record(ParsedSeqId::Genbank, "MIDDLE", b"z"),
+    ];
+    assert!(rank_joins_in_hit(&parsed, 0, 1));
+    assert!(!rank_joins_as_copy(&parsed, 0, 1));
+    assert!(!rank_joins_in_hit(&parsed, 1, 2));
+    // The Seq-aligns in E-value order: subject 0 (50 % identity), 1 (100 %), 2 (80 %).
+    let rows: Vec<PairwiseHit> = [
+        (0u32, 90.0, 1e-20, 5u32),
+        (1, 60.0, 1e-10, 10),
+        (2, 30.0, 1e-5, 8),
+    ]
+    .into_iter()
+    .map(|(s_idx, bit_score, e_value, num_ident)| {
+        PairwiseHit::from(crate::common::Hit {
+            identity: f64::from(num_ident) * 10.0,
+            length: 10,
+            mismatch: 10 - i64::from(num_ident),
+            gapopen: 0,
+            q_start: 1,
+            q_end: 10,
+            s_start: 1,
+            s_end: 10,
+            e_value,
+            bit_score,
+            num_ident: num_ident as usize,
+            query_frame: 1,
+            query_length: 0,
+            q_idx: 0,
+            s_idx,
+            raw_score: 25,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: None,
+            num_positives: num_ident as usize,
+        })
+    })
+    .collect();
+    let in_hit =
+        |previous: u32, s_idx: u32| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize);
+    let as_copy =
+        |previous: u32, s_idx: u32| rank_joins_as_copy(&parsed, previous as usize, s_idx as usize);
+    for hits in 1..=4 {
+        let reading = PairwiseReading {
+            sort: ReportSort {
+                hits: Some(hits),
+                hsps: None,
+            },
+            shown: Shown {
+                descriptions: 500,
+                alignments: 250,
+            },
+        };
+        let model = |joins: &dyn Fn(u32, u32) -> bool| {
+            SeqAlignReads::of_batch(Some(reading), true, 0..1, [0, 1, 2], |_, reading| {
+                Ok(QueryGroup::read_order(
+                    rows.iter().map(|row| (row.hit.s_idx, row)),
+                    |row| HspScores::of(row),
+                    joins,
+                    reading,
+                    false,
+                    None,
+                ))
+            })
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>()
+        };
+        let reads = model(&in_hit);
+        assert_eq!(
+            reads,
+            writer_reads(&rows, in_hit, reading, false, None).subjects(),
+            "-sorthits {hits}"
+        );
+        // The hit of the two records reads them in turn, the first one's first.
+        let at = reads.iter().position(|&s| s == 0).unwrap();
+        assert_eq!(reads[at..at + 2], [0, 1], "-sorthits {hits}");
+        if hits == 3 {
+            assert_eq!(model(&as_copy), [1, 2, 0]);
+        }
+    }
 }

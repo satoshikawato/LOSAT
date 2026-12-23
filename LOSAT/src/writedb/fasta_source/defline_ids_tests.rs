@@ -124,3 +124,20 @@ fn the_full_id_check_and_the_codes_of_the_errors() {
     assert_eq!(error.code, ErrCode::NoIds);
     assert_eq!(warnings.len(), 2, "{warnings:?}");
 }
+
+// Line RG-XT item per-query-rss-sam-pd: the ids are given at their own count. A record of
+// `-parse_deflines` holds them for the whole search (`believed::BelievedIds::ids`), and a record
+// of one id had room for four (512 bytes for one 128-byte `ParsedSeqId`: DHAT of blastn
+// `-outfmt 17 -parse_deflines`, 2026-12-24).
+#[test]
+fn the_ids_are_given_at_their_own_count() {
+    for (id, count) in [
+        ("rd0000000001", 1),
+        ("lcl|q1", 1),
+        ("gi|5|lcl|q1", 2),
+        ("a,b", 1),
+    ] {
+        let ids = check(id, false).0.unwrap();
+        assert_eq!((ids.len(), ids.capacity()), (count, count), "{id}");
+    }
+}

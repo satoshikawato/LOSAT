@@ -195,6 +195,11 @@ use std::ops::RangeInclusive;
 /// `LOSAT_X_QGROUPPAR` (BLASTN's preliminary gapped loop and traceback of a subject searched on one
 /// thread run per query on the pool, `blastn/blast_engine/x_qgroup_par.rs`) joined the set in the
 /// pull request that added it, after it was verified and timed with it on and off.
+/// `LOSAT_X_BNQGANY` (BLASTN's gapped stages of every subject run per query on the pool, also
+/// while the pool searches subjects in parallel or a long subject's chunks as tasks, and a
+/// database's listed sequences traced most kept HSPs first, `blastn/blast_engine/x_qgroup_par.rs`)
+/// joined the set in the pull request that added it, after it was verified and timed with it on
+/// and off.
 /// `LOSAT_X_BXCHUNKFLOW` (BLASTX's chunks of a split query searched one after another, each chunk's
 /// subjects as the subject flow on the whole pool, where each chunk has enough tasks for the pool,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
@@ -307,6 +312,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_BNMAPPED",
     "LOSAT_X_BNPOPCNT",
     "LOSAT_X_BNPVONCE",
+    "LOSAT_X_BNQGANY",
     "LOSAT_X_BNQPACK",
     "LOSAT_X_BNQPARTS",
     "LOSAT_X_BNRANKONCE",

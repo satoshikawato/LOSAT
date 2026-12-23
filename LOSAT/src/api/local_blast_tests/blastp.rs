@@ -8,9 +8,9 @@ use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
     assert_later_batch_find_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
-    assert_tabular_ranges, field, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
-    run_formats_with, search_refusing, search_refusing_posts, temp_path, with_padded_first_record,
-    Run, TempFasta,
+    assert_tabular_ranges, field, fixture_letters, pdbnorm_1ab8_letters, read_records,
+    reader_records, run_formats, run_formats_with, search_refusing, search_refusing_posts,
+    temp_path, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -1723,17 +1723,17 @@ fn a_format_searched_apart_in_later_rounds_adds_no_records_to_the_call() {
     }
 }
 
-// A library call of psiblast whose searches by hit list size refuse a lookup that throws together
-// (outfmt 0 beside the organism report, `FormatThrow::of_search`) gives that refusal to the answers
-// of formats that read the subjects only: outfmt 8, which reads none, by batches of its own that
-// read one by one beside formats that prefetch (after them or first), keeps its own answer, whose
-// run alone loads no subject in its reports (`FormatAnswers::refused`). Its PSSM then reads each
-// included subject as that run does; the walk of the refusal, which loads every subject in an
-// order LOSAT does not know, made the read of `prf||NM1_X`, which database sequences 12 and 26 both
-// hold, a refusal of the call (line RG item X7-2h, FIX2 of ad-RG-XT-97; the archive's cases are
-// `psiblast_archive_join`'s `held_*_18_11`).
+// A library call of psiblast of outfmt 0 beside the organism report and outfmt 8 (searched apart,
+// `api::run::search_groups`) writes each format as its call alone: each search answers a lookup
+// that throws as its own formats' runs alone (`blastp::report_prep::run_answers`), so outfmt 8,
+// which reads none, by batches of its own that read one by one beside formats that prefetch
+// (after them or first), keeps the walk of its run alone, which loads no subject in its reports.
+// Its PSSM then reads each included subject as that run does; a walk that loads every subject in
+// an order LOSAT does not know (`HitLoads::unordered`) made the read of `prf||NM1_X`, which
+// database sequences 12 and 26 both hold, a refusal of the call (the archive's cases are
+// `psiblast_archive_join`'s `held_*_18_11` and `pairwise_after_archive`).
 #[test]
-fn a_format_that_reads_no_subject_keeps_its_own_run_beside_formats_that_refuse_a_throw_together() {
+fn a_format_beside_the_formats_of_other_searches_keeps_its_own_run() {
     let directory =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/psiblast_held_reads/prf");
     let options = [
@@ -2636,17 +2636,32 @@ fn a_psiblast_format_that_failed_alone_is_no_format_beside_outfmt_13_to_16() {
 // error of a database sequence whose Bioseq load throws).
 #[test]
 fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
-    // Outfmt 15 and outfmt 5 alone refuse the database sequence that holds a query's Seq-id in
-    // the second round, and the first round reports a database sequence whose load throws (row
-    // `db.pdbchain.dltx.psiblast.xb.13` with two rounds).
+    // The query `gb|AB600001.1|`, the Seq-id of `pdbdualx`'s record `first`, of the letters of
+    // `pdbchain/q_pdb1ab1.faa`, which also find the dual record. Under `-query_loc` outfmt 15 and
+    // outfmt 5 alone refuse the find of `first` at the check of the first round's reported
+    // sequences, before the round's prefetch (`resolve_seen_queries`: LOSAT writes a found query
+    // only for the whole query, `can_show`). Without `-query_loc` the run reaches the prefetch,
+    // whose load of the dual record fails as NCBI BLAST+'s does (`oid headers do not contain
+    // target gi/seq_id`, exit 2; as rows `db.pdbchain.pf9.*`). The two-round run of
+    // `q_dualxb.faa`, which this test read before, now writes outfmt 5 and 13 to 16, where the
+    // rounds' PSSM searches write the found query, and its outfmt 0 and 1 refuse only at their
+    // reports, after the prefetch (`FoundBefore::refuse_unsure_shown`).
+    let letters = fixture_letters("tests/db_search/pdbchain/q_pdb1ab1.faa");
+    let fasta = TempFasta::new(
+        "psiblast_all_failed_no_prefetch.fa",
+        &[("gb|AB600001.1| q1", &letters)],
+    );
+    let query = fasta.0.display().to_string();
     let argv = [
         "losat",
         "psiblast",
         "-db",
         "tests/db_search/pdbchain/pdbdualx",
         "-query",
-        "tests/db_search/pdbchain/q_dualxb.faa",
+        &query,
         "-parse_deflines",
+        "-query_loc",
+        "1-200",
         "-num_iterations",
         "2",
     ];

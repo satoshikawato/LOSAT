@@ -4912,7 +4912,7 @@ fn reported_header(
                     // failed read of the header ends the batch too: a failed rank of a `gi` ends
                     // it there, after the reports of the batches before and, for the first batch,
                     // the start of the XML2 and JSON documents (NCBI BLAST+ 2.17.0, rows
-                    // `db.sre.bp.db.lcl.*` of `blastp.sre.tsv`).
+                    // `db.sre.<bp|bn|tn|bx|tx|ps|dl>.db.lcl.*` of `<program>.sre.tsv`).
                     crate::report::db_subject::SubjectRefusal::Rank(error) => seq_align_failure(
                         NativeError::rank(program, &error).into(),
                         query,

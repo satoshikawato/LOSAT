@@ -6099,7 +6099,8 @@ impl<'r> LetterCache<'r> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1278-1283
     /// The reads of the letters of every row of the alignment `aln` that the display's
     /// `x_PrepareRowData` makes (`GetWholeAlnSeqString` of row 0, then of each next row,
-    /// `AlnMap::seq_string_reads`), the Bioseq of the request of row `row` being `key(row)` (none
+    /// `AlnMap::seq_string_reads`: none of an insertion where `aln` has an anchor, as in the
+    /// anchored query-anchored views), the Bioseq of the request of row `row` being `key(row)` (none
     /// for a database sequence or a query location: no read throws there): each row reads
     /// through its own vector (`CAlnVec::x_GetSeqVector`), made at its first read from its
     /// Bioseq's sequence map, so that the throw of the map's constructor or of a read is NCBI's

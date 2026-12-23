@@ -302,20 +302,61 @@ fn unread_groups_lists_the_groups_whose_read_throws() {
     let (probe, rows) = f0616();
     let hsps = hsps(&probe, rows);
     let mut asked = 0;
-    let unread = unread_groups(&hsps, |_| {
+    let unread = unread_groups(&hsps, false, |_| {
         asked += 1;
         Ok::<_, ()>(matches!(asked, 2 | 3))
     });
     assert_eq!(unread, Ok(vec![2, 3]));
     assert_eq!(asked, 5);
     assert_eq!(
-        unread_groups(&hsps, |_| Err::<bool, _>("refused")),
+        unread_groups(&hsps, false, |_| Err::<bool, _>("refused")),
         Err("refused")
     );
-    let none = unread_groups(&Hsps::of_translated_query(), |_| -> Result<bool, ()> {
-        panic!("a section without HSPs reads nothing")
-    });
+    let none = unread_groups(
+        &Hsps::of_translated_query(),
+        false,
+        |_| -> Result<bool, ()> { panic!("a section without HSPs reads nothing") },
+    );
     assert_eq!(none, Ok(Vec::new()));
+}
+
+// Review r4 N1 of D64-x5 (line WQA, agent I-D64x5x, 2026-12-23): the anchored views' map
+// (outfmt 1 and 2, `SetAnchor(0)`, showalign.cpp:1206-1208) reads no letter of a row where the
+// query's row has a gap: `GetWholeAlnSeqString` records that insertion (alnvec.cpp:252-275), whose
+// letters the display reads later, block by block; the flat views' map reads every segment. The
+// segments of probe rv4/stage2/ins2_3050.asn of review r4: q2 0..99 = q1 0..99, q1 100..1999
+// against a query gap, q2 100..199 = q1 2000..2099.
+#[test]
+fn the_anchored_views_read_no_insertion_before_the_group_s_lines() {
+    let ds = Denseg {
+        ids: vec![SeqKey::Query, SeqKey::Subject(0)],
+        lens: vec![100, 1900, 100],
+        starts: vec![0, 0, DENSEG_GAP, 100, 100, 2000],
+        wide: WidePositions::default(),
+        plus: vec![true; 2],
+        widths: Vec::new(),
+    };
+    let reads = |anchored: bool| -> Vec<Vec<(u64, u64)>> {
+        let mut buffers = aln_vec::MapBuffers::default();
+        let map = group_map(&ds, &mut buffers, anchored).expect("a map");
+        (0..2)
+            .map(|row| {
+                let mut reads = Vec::new();
+                map.seq_string_reads(row, |from, to| {
+                    reads.push((from, to));
+                    Ok::<_, ()>(())
+                })
+                .expect("no read fails");
+                reads
+            })
+            .collect()
+    };
+    let query = vec![(0, 99), (100, 199)];
+    assert_eq!(
+        reads(false),
+        [query.clone(), vec![(0, 99), (100, 1999), (2000, 2099)]]
+    );
+    assert_eq!(reads(true), [query, vec![(0, 99), (2000, 2099)]]);
 }
 
 // f0616.d.nd0.f3: the flat view translates that query row (row 1) with BLASTX's database code 0, which throws `Unable to find genetic code number 0` after the group's heading: the group shows nothing more, the others as without it.

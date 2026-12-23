@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { Markers, NetworkLog } from './network-log';
 import { checked, fasta, waitStatus, type CheckedPanel } from './search';
-import { test as base } from './test';
+import { test as base, withStepTime } from './test';
 
 /** The strings that the tests plant in all that a user can give the app, and that no request may hold in any form. */
 export const MARKER = {
@@ -58,11 +58,19 @@ export const jobTitle = (page: Page) => page.getByTestId('job-title').fill(`${MA
 /** When each download of the tests came. */
 const downloads: number[] = [];
 
+/**
+ * How long a test waits for the download that a click starts (`downloaded`), which it adds to the test's time limit while
+ * it waits (withStepTime), as the waits of support/search.ts do theirs.
+ */
+export const DOWNLOAD_TIMEOUT = 60_000;
+
 /** The text (latin1) of the file that a click on `button` downloads. */
 export async function downloaded(page: Page, button: Locator): Promise<string> {
   // Chromium drops, without a word, what a page downloads after ten files within a second: the eleventh waits for its turn.
   await expect.poll(() => Date.now() - (downloads.at(-10) ?? 0), { intervals: [50] }).toBeGreaterThan(1000);
-  const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), button.click()]);
+  const [file] = await withStepTime(DOWNLOAD_TIMEOUT, () =>
+    Promise.all([page.waitForEvent('download', { timeout: DOWNLOAD_TIMEOUT }), button.click()]),
+  );
   downloads.push(Date.now());
   return readFileSync((await file.path())!, 'latin1');
 }

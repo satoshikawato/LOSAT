@@ -717,11 +717,11 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
         .all(|id| !same(&ids[13], id) && !same(id, &ids[13])));
 }
 
-// No NCBI counterpart: a `MatchIndex` lookup tests an entry exactly where `compare` finds the two
-// Seq-ids the same (`Sic::Yes`), so entries that share a `match_keys` key without matching the id
-// (chains of one PDB molecule, versions of one accession, a name of an id with an accession
-// against an id with another accession, RefSeq against GenBank, a patent's number against its
-// application number) are not walked.
+// No NCBI counterpart: a `MatchIndex` lookup tests an entry after the first of a key exactly where
+// `compare` finds the two Seq-ids the same (`Sic::Yes`), so entries that share a `match_keys` key
+// without matching the id (chains of one PDB molecule, versions of one accession, a name of an id
+// with an accession against an id with another accession, RefSeq against GenBank, a patent's
+// number against its application number) are not walked beyond the key's first.
 #[test]
 fn match_index_tests_only_entries_that_match() {
     use crate::seqid::model::IdPat;
@@ -783,12 +783,15 @@ fn match_index_tests_only_entries_that_match() {
     }));
     let mut tested = 0;
     for entry in &ids {
+        // The entry under test comes after the first of each of its keys (an entry of the same
+        // id), which a lookup of the key tests.
         let mut index = MatchIndex::default();
         index.add(entry, 0);
+        index.add(entry, 1);
         for probe in &ids {
             let mut walked = false;
-            index.first(probe, |_| {
-                walked = true;
+            index.first(probe, |at| {
+                walked |= at == 1;
                 false
             });
             let same = compare(entry, probe) == Sic::Yes;

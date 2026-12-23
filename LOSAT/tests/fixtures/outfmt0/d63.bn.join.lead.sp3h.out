@@ -1,0 +1,113 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=10890397&dopt=Citation">Reference</a>:</b>
+Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb Miller (2000),
+"A greedy algorithm for aligning DNA sequences", J Comput Biol 2000;
+7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input:
+tests/fasta/outfmt0/d63_join_lead.fna).
+           2 sequences; 600 total letters
+
+
+
+<b>Query=</b> qry
+
+Length=870
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for LOCUSY" href="https://www.ncbi.nlm.nih.gov/nucleotide/LOCUSY?report=genbank&log$=nucltop&blast_rank=1&RID=" >LOCUSY </a>y                                                              <a href=#LOCUSY>654</a>     0.0  
+
+
+><a title="Show report for LOCUSY" href="https://www.ncbi.nlm.nih.gov/nucleotide/LOCUSY?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >LOCUSY</a><a name=LOCUSY></a> y
+Length=150
+
+ Score = 278 bits (150),  Expect = 9e-79
+ Identities = 150/150 (100%), Gaps = 0/150 (0%)
+ Strand=Plus/Plus
+
+Query  721  GAATGGGACTTCTGGACCTACCTGGCTACCGACTGCCCGATGCCGCACCCGTGGTGGCTG  780
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    GAATGGGACTTCTGGACCTACCTGGCTACCGACTGCCCGATGCCGCACCCGTGGTGGCTG  60
+
+Query  781  CTGGAAGCTGACATCTGGCTGCGTCTGTTCCTGTGGTCTTCTCCGGGTAACGTTCGTGAA  840
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   CTGGAAGCTGACATCTGGCTGCGTCTGTTCCTGTGGTCTTCTCCGGGTAACGTTCGTGAA  120
+
+Query  841  ATGGACACCAAAGACTGGATCTACCCGTGC  870
+            ||||||||||||||||||||||||||||||
+Sbjct  121  ATGGACACCAAAGACTGGATCTACCCGTGC  150
+
+
+ Score = 654 bits (354),  Expect = 0.0
+ Identities = 416/447 (93%), Gaps = 0/447 (0%)
+ Strand=Plus/Plus
+
+Query  1    TCTGCTAACGACCACGGTGAAACCGTTCACAACGGTGTTATGGCTAACGACTGGAACGGT  60
+            ||||||||||||||| | |||||||||||||||||||||||||||||||||   ||||||
+Sbjct  1    TCTGCTAACGACCACTGGGAAACCGTTCACAACGGTGTTATGGCTAACGACGCTAACGGT  60
+
+Query  61   CCGTGGGCTCGTACCGTTCCGCACGCTTGGCTGAAAGGTTCTTGCTGGCACGACGCTAAA  120
+            |||||||||||||||||||||||||||   ||||||||||||||||||||||||||||||
+Sbjct  61   CCGTGGGCTCGTACCGTTCCGCACGCTGCTCTGAAAGGTTCTTGCTGGCACGACGCTAAA  120
+
+Query  121  TGGTGGCACCCGCACTACGTTATCTTCGCTGACTGCCGTATCATCTCTAAATACTCTGGT  180
+            |||   |||||||||||||||||||||||||||||||||   ||||||||||||||||||
+Sbjct  121  TGGGCTCACCCGCACTACGTTATCTTCGCTGACTGCCGTTGGATCTCTAAATACTCTGGT  180
+
+Query  181  GCTATCAACGGTACCATGGGTATCGAATGCTGGGAAAACTACTTCTGCTCTCTGTGGGTT  240
+            |||||||||||||||  ||||||||||||||||||||||||||||||||||  |||||||
+Sbjct  181  GCTATCAACGGTACCTGGGGTATCGAATGCTGGGAAAACTACTTCTGCTCTTGGTGGGTT  240
+
+Query  241  TGGACCATCGCTAAAATCCACCAGAAAGTTTGGATCCAGAAAATCGGTGGTTGCCAGGAA  300
+            |||||||||||||||||||||||||||   ||||||||||||||||||||||||||||||
+Sbjct  241  TGGACCATCGCTAAAATCCACCAGAAATGGTGGATCCAGAAAATCGGTGGTTGCCAGGAA  300
+
+Query  301  ACCCCGATGCTGCTGCGTTACGACGAAGTTCAGCCGAACCAGAAACAGCGTCAGAACGAC  360
+            |||  ||||||||||||||||||||||||||||||||||  |||||||||||||||||||
+Sbjct  301  ACCTGGATGCTGCTGCGTTACGACGAAGTTCAGCCGAACTGGAAACAGCGTCAGAACGAC  360
+
+Query  361  TCTTACATGCAGTACGCTATGGACTTCCTGATCGGTCGTGCTACCCACTCTGTTAACCAC  420
+            |||||||||||||||   |||||||||||||||||||||||||||||||||   ||||||
+Sbjct  361  TCTTACATGCAGTACTGGATGGACTTCCTGATCGGTCGTGCTACCCACTCTTGGAACCAC  420
+
+Query  421  GACCAGATGGCTCCGCGTCACTACGGT  447
+            |||||||||||||||||||||||||||
+Sbjct  421  GACCAGATGGCTCCGCGTCACTACGGT  447
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 494208
+
+
+  Database: User specified sequence set (Input:
+tests/fasta/outfmt0/d63_join_lead.fna).
+    Posted date:  Unknown
+  Number of letters in database: 600
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5
+</PRE>
+</BODY>
+</HTML>

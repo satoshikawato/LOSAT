@@ -2188,11 +2188,15 @@ fn bioseq_subject_names<'s>(
             Ok(set) => taxonomy_of(&set.deflines)?,
             Err(_) => Vec::new(),
         };
-        let names = SubjectNames::of_bioseq_deflines(deflines, &ids, catch_fasta, &taxonomy)
-            .map_err(|what| refused(&what))?;
+        let (names, stopped) =
+            SubjectNames::of_bioseq_deflines(deflines, &ids, catch_fasta, &taxonomy)
+                .map_err(|what| refused(&what))?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:372,401
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:357,414
-        if several && (names.defline_thrown || names.unloaded) {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:357,412-415
+        // Each `Hit`'s `catch`, and XML2's and JSON's stop of the walk of the lines (a taxid
+        // the taxonomy database lacks, a line without a Seq-id), write that Hit's own Seq-align
+        // id; LOSAT names a subject once, by the first.
+        if several && (names.defline_thrown || names.unloaded || (is_xml2 && stopped)) {
             return Err(refused(
                 "a subject Bioseq found by more than one Seq-align id, whose definition lines \
                  NCBI BLAST+ names in each Hit by that Hit's id",

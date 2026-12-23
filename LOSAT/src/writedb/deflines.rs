@@ -730,8 +730,12 @@ pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, Requ
                 RequestDeflinesError::Refused("whose definition lines hold a NULL line or Seq-id"),
             ),
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1233-1259
-            // Each read of the lines posts the reader's messages (a title byte replaced, a
-            // `UTF8String` tag), which LOSAT does not write where the formatters read them.
+            // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1869
+            // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:306-308
+            // NCBI's reader posts a message and goes on: at each read of a title byte that it
+            // replaces (803.7), once per process for a `UTF8String` tag (803.10). blast_formatter
+            // writes neither, on this path nor on the database path (`tabular::database_sequence_of`
+            // refuses a header that holds a UTF8String): refused.
             Ok(_) if !posts.is_empty() => Err(RequestDeflinesError::Refused(
                 "whose definition lines NCBI BLAST+'s reader posts a message about",
             )),

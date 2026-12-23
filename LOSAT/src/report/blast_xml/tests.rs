@@ -1120,13 +1120,14 @@ fn request_deflines_throw_has_the_catch_names_of_the_seq_align_id() {
     use crate::writedb::deflines::RequestDeflinesError;
 
     let ids = [ParsedSeqId::Local(ObjectId::Str(b"s1".to_vec()))];
-    let names = SubjectNames::of_bioseq_deflines(
+    let (names, stopped) = SubjectNames::of_bioseq_deflines(
         Err(RequestDeflinesError::Throws),
         &ids,
         b"lcl|Subject_1".to_vec(),
         &[],
     )
     .expect("the catch's names");
+    assert!(!stopped);
     assert_eq!(names.id, b"lcl|Subject_1");
     assert_eq!(names.title, b"Unknown");
     assert_eq!(names.accession, b"Unknown");

@@ -10949,10 +10949,10 @@ pub(crate) fn subject_taxonomy<'s>(
             found: Some(false),
         };
     };
-    let path = SearchPath::from_environment(setting.0.as_deref());
-    let found = path.resolve_file(b"taxdb.bti").is_some();
+    let path = setting.taxdb_search_path();
+    let found = path.is_some();
     // The organism report's lookups open the run's own database.
-    let taxdb = (tax_report && found).then(|| {
+    let taxdb = path.filter(|_| tax_report).map(|path| {
         SubjectTaxdb(std::sync::Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(
             path,
         )))

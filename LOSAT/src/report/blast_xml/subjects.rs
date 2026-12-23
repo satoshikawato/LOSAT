@@ -439,29 +439,38 @@ impl SubjectNames {
     /// 5, no taxid, or no `taxdb.bti` on the search path). Where NCBI's reader throws on the
     /// lines, each document's `catch` names the subject (`of_unknown`: outfmt 5's `Unknown` and
     /// `Hit_len` 0, XML2's and JSON's `HitDescr` of the Seq-align id alone with the Bioseq's
-    /// length). `Err` names what LOSAT does not write as NCBI (`RequestDeflinesError::Refused`, `ParsedSubject::new`).
+    /// length). With the names, whether the walk of the lines stopped (`of_parsed_with`): the
+    /// last of XML2's and JSON's `HitDescr` is then the Seq-align id alone. `Err` names what
+    /// LOSAT does not write as NCBI (`RequestDeflinesError::Refused`, `ParsedSubject::new`).
     pub(crate) fn of_bioseq_deflines(
         deflines: Result<crate::seqid::DeflineSet, crate::writedb::deflines::RequestDeflinesError>,
         ids: &[crate::seqid::ParsedSeqId],
         catch_fasta: Vec<u8>,
         taxonomy: &[HitTaxonomy],
-    ) -> Result<Self, String> {
+    ) -> Result<(Self, bool), String> {
         use crate::writedb::deflines::RequestDeflinesError;
         let set = match deflines {
             Ok(set) => set,
-            Err(RequestDeflinesError::Throws) => return Ok(Self::of_unknown(catch_fasta)),
+            Err(RequestDeflinesError::Throws) => return Ok((Self::of_unknown(catch_fasta), false)),
             Err(RequestDeflinesError::Refused(what)) => {
                 return Err(format!("a subject Bioseq {what}"));
             }
         };
         let subject = ParsedSubject::of_request(set)
             .map_err(|problem| format!("a subject Bioseq whose definition lines {problem}"))?;
-        let mut names = Self::of_parsed_with(&subject, taxonomy, || catch_fasta.clone());
+        let stopped = std::cell::Cell::new(false);
+        let mut names = Self::of_parsed_with(&subject, taxonomy, || {
+            stopped.set(true);
+            catch_fasta.clone()
+        });
         names.volume_taxids = Vec::new();
         if !names.defline_thrown && !names.unloaded {
             names.accession = ParsedSubject::accession_of(ids);
         }
-        Ok(names)
+        // The `catch` of an unloaded or thrown `Hit` also writes the Seq-align id: those are
+        // `unloaded` and `defline_thrown`, the stop is the rest.
+        let stopped = stopped.get() && !names.defline_thrown && !names.unloaded;
+        Ok((names, stopped))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:370-371

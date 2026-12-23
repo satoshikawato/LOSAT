@@ -3676,6 +3676,10 @@ impl BioseqRecords {
                 // taxonomy database (`catch`: the next line): no line is listed, as LOSAT lists
                 // none of a Bioseq.
                 (Some(Ok(_)), TitlesRead::Every { taxdb_found }) if !taxdb_found() => None,
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:999-1029
+                // An empty list takes the branch of a Bioseq without lines, whose lookup of
+                // taxid 0 throws (`catch`: the next subject): nothing is listed of it.
+                (Some(Ok(set)), TitlesRead::Every { .. }) if set.deflines.is_empty() => None,
                 // Where it is found, the report lists each line by its taxid's names as a
                 // database sequence's lines (`ParsedSubject::tax_deflines`).
                 (Some(Ok(set)), TitlesRead::Every { .. }) => Some(set),
@@ -3688,10 +3692,19 @@ impl BioseqRecords {
                         .deflines
                         .iter()
                         .any(|defline| crate::seqid::defline_set::replaces_an_id(&defline.ids));
-                    if replaces && titles.is_none() {
+                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:967-971
+                    // The organism report titles a line whose title is unset or empty by
+                    // `GenerateDefline` of the request's Bioseq (`ParsedSubject::tax_deflines`).
+                    let untitled = matches!(read, TitlesRead::Every { .. })
+                        && set
+                            .deflines
+                            .iter()
+                            .any(|defline| defline.title.as_deref().is_none_or(<[u8]>::is_empty));
+                    let bioseq_titled = replaces || untitled;
+                    if bioseq_titled && titles.is_none() {
                         titles = Some(bioseq_titles(bioseq, &ids));
                     }
-                    if let (true, Some(&Err(what))) = (replaces, titles.as_ref()) {
+                    if let (true, Some(&Err(what))) = (bioseq_titled, titles.as_ref()) {
                         return Err(refused(&format!("a subject Bioseq {what}")));
                     }
                     let subject = ParsedSubject::of_request(set).map_err(|problem| {
@@ -3700,7 +3713,9 @@ impl BioseqRecords {
                         ))
                     })?;
                     Some(Arc::new(match titles.as_ref() {
-                        Some(Ok(titles)) if replaces => subject.with_bioseq_titles(titles.clone()),
+                        Some(Ok(titles)) if bioseq_titled => {
+                            subject.with_bioseq_titles(titles.clone())
+                        }
                         _ => subject,
                     }))
                 }

@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 194] = [
+static REFUSED_ROWS: [RefusedRow; 196] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2601,9 +2601,10 @@ static REFUSED_ROWS: [RefusedRow; 194] = [
         losat_err: "a blastn alignment whose query id names a protein query sequence",
     },
     // A subject Bioseq whose own definition lines (an `ASN1_BlastDefLine` user object) NCBI's
-    // reader posts a message about at each read (a title byte outside ' ' to '~', a UTF8String
-    // title), and unreadable lines of a subject that two Seq-aligns find by different ids, whose
-    // Hits NCBI names each by its own id: NCBI's bytes, LOSAT's refusal.
+    // reader posts a message about (at each read for a title byte outside ' ' to '~', once per
+    // process for a UTF8String title), and a subject that two Seq-aligns find by different ids
+    // whose Hits NCBI names by each Hit's own id (unreadable lines; in XML2 and JSON also a taxid
+    // that the taxonomy database lacks or a line without a Seq-id): NCBI's bytes, LOSAT's refusal.
     RefusedRow {
         program: "blast_formatter",
         name: "d74_r_bad_f5",
@@ -2655,6 +2656,21 @@ static REFUSED_ROWS: [RefusedRow; 194] = [
     RefusedRow {
         program: "blast_formatter",
         name: "d74_r_hit2_f15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "found by more than one Seq-align id, whose definition lines NCBI BLAST+ names in each Hit by that Hit's id",
+    },    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_h2ux_tax_f15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "found by more than one Seq-align id, whose definition lines NCBI BLAST+ names in each Hit by that Hit's id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_h2lx_f15",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",

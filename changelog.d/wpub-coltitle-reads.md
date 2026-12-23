@@ -8,8 +8,9 @@
   Chromium and 6.8 s instead of 13.5 s in Firefox with `-max_target_seqs 1000`, and 5.3 s instead
   of 6.3 s in Chromium with `-max_target_seqs 100` (6.1 s in Firefox, as before); one query
   against the 16S rRNA database took 0.74 s instead of 1.07 s in Chromium and 0.82 s instead of
-  1.05 s in Firefox, and blast_formatter (`-outfmt 0`) of its archive 0.22 s instead of 1.66 s in
-  Chromium and 0.27 s instead of 0.76 s in Firefox. On a workstation, blast_formatter
-  (`-outfmt 0 -num_alignments 1000`) of the archive of the 10-query search with
+  1.05 s in Firefox, and blast_formatter (`-num_descriptions 0 -num_alignments 500`) of its
+  archive 0.22 s instead of 1.66 s in Chromium and 0.27 s instead of 0.76 s in Firefox. On a
+  workstation, blast_formatter (`-num_descriptions 0 -num_alignments 1000`) of the archive of the
+  10-query search with
   `-max_target_seqs 1000` took 9.9 s instead of 71 s in Chromium and 17 s instead of 205 s in
   Firefox. The reports do not change.

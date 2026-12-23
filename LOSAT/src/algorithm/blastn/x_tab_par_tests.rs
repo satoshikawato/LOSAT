@@ -1537,13 +1537,13 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:632-658
 // A query whose `InsertSubjectScores` throws (`qcovus` of a gapped search's list headed by an
 // HSP outside its query context, left of its record: `CDense_seg::GetSeqStop(): Row is empty`)
-// ends the run after its header and before any of its rows, whatever its pieces: on the pool
-// each of its pieces ends with the exception before any coverage is made (none reaches
-// `uniq_seq_coverage`'s throw), and the calling thread writes only the first piece's end. The
-// pool's log is the serial writer's (the queries before it, the header, the exception's text),
-// with the throwing list after the query's first, pieces of one row and small windows that hold
-// the query's first piece and the piece of that list's first row, outfmt 6 and 7, at 2 and 3
-// threads.
+// ends the run after its header and before any of its rows, whatever its pieces: the query's
+// coverages, made once for the query (`list_coverages`), are `uniq_seq_coverage`'s exception,
+// with which each of its pieces on the pool ends before any row, and the calling thread writes
+// only the first piece's end. The pool's log is the serial writer's (the queries before it, the
+// header, the exception's text), with the throwing list after the query's first, pieces of one
+// row and small windows that hold the query's first piece and the piece of that list's first
+// row, outfmt 6 and 7, at 2 and 3 threads.
 #[test]
 fn a_query_whose_coverage_throws_ends_the_run_in_each_of_its_pieces() {
     const SEED: u64 = 0xc0_5e;

@@ -153,8 +153,10 @@ fn blastn_hsp_scores_handles_left_of_record_and_wrapping() {
 }
 
 #[test]
-fn gapped_insert_subject_scores_throw_matches_qcovs_and_qcovus() {
+fn list_coverages_throw_matches_qcovs_and_qcovus_per_group() {
     use crate::algorithm::blastn::hsp::BlastnHspList;
+    use crate::algorithm::blastn::tabular::{list_coverages, ListCoverage, QueryCoverage};
+    use crate::report::tabular::{SubjectCoverage, TabularNeeds};
 
     let make = |q_off: i32, q_end: i32, s_start: usize, s_end: usize| BlastnHsp {
         identity: 100.0,
@@ -181,63 +183,114 @@ fn gapped_insert_subject_scores_throw_matches_qcovs_and_qcovus() {
         gap_info: None,
         num_positives: 0,
     };
-
-    // Normal HSP first covering subject 1..=200, then class N HSP overlapping subject 50..=150:
-    // qcovs checks every HSP -> throws Dense_seg.cpp:235;
-    // qcovus skips the subject-covered second HSP -> does not throw.
-    let mut list_covered = BlastnHitList::new(10);
-    list_covered.update(BlastnHspList {
+    let list = |hsps: Vec<BlastnHsp>| BlastnHspList {
         oid: 0,
         query_index: 0,
-        hsps: vec![make(0, 200, 1, 200), make(-500, -400, 50, 150)],
+        hsps,
         best_evalue: 1e-20,
-    });
-    let exc = gapped_insert_subject_scores_throw(&list_covered, 0, 300, true, false).unwrap();
-    assert_eq!(exc.site().line, 235);
-    assert!(gapped_insert_subject_scores_throw(&list_covered, 0, 300, false, true).is_none());
-    assert!(gapped_insert_subject_scores_throw(&list_covered, 0, 0, true, true).is_none());
+    };
+    let qcovs = TabularNeeds {
+        qcovs: true,
+        ..Default::default()
+    };
+    let qcovus = TabularNeeds {
+        qcovus: true,
+        ..Default::default()
+    };
+    let both = TabularNeeds {
+        qcovs: true,
+        qcovus: true,
+        ..Default::default()
+    };
+    // A gapped search's query of 300 letters at offset 0.
+    let coverages = |lists: &[BlastnHspList], groups: &[SubjectCoverage], needs: TabularNeeds| {
+        list_coverages(lists, groups, needs, 0, 300, false)
+    };
+    let thrown_line = |coverage: QueryCoverage| coverage.expect_err("throws").site().line;
+    // `qcovus` of query letters 0..=99 (every normal HSP of `make`) in a query of 300.
+    let normal = ListCoverage {
+        qcovs: -1,
+        qcovus: 33,
+    };
+    let one = [SubjectCoverage::Group(0..1)];
 
-    // Disjoint second HSP with class N throws for qcovus too.
-    let mut list_disjoint = BlastnHitList::new(10);
-    list_disjoint.update(BlastnHspList {
-        oid: 0,
-        query_index: 0,
-        hsps: vec![make(0, 200, 1, 200), make(-500, -400, 300, 400)],
-        best_evalue: 1e-20,
-    });
-    let exc2 = gapped_insert_subject_scores_throw(&list_disjoint, 0, 300, false, true).unwrap();
-    assert_eq!(exc2.site().line, 235);
+    // One list: a normal HSP first covering subject 1..=200, then a class N HSP over subject
+    // 50..=150: qcovs reads every HSP -> throws Dense_seg.cpp:235; qcovus skips the second
+    // HSP, whose subject letters the first covers -> does not throw. A query of no letters
+    // throws nothing and shows neither coverage.
+    let covered = [list(vec![make(0, 200, 1, 200), make(-500, -400, 50, 150)])];
+    assert_eq!(thrown_line(coverages(&covered, &one, qcovs)), 235);
+    assert_eq!(coverages(&covered, &one, qcovus), Ok(vec![normal]));
+    assert_eq!(
+        list_coverages(&covered, &one, both, 0, 0, false),
+        Ok(vec![ListCoverage::UNSET])
+    );
+
+    // A disjoint class N second HSP throws for qcovus too.
+    let disjoint = [list(vec![make(0, 200, 1, 200), make(-500, -400, 300, 400)])];
+    assert_eq!(thrown_line(coverages(&disjoint, &one, qcovus)), 235);
 
     // Partially covered B (51..=150) adds its uncovered subject range (101..=150) to
     // `subj_rng_coll`, so class N C (121..=200) is partly covered and goes through `CAlnMap`
-    // without calling `GetSeqRange` on row 0 -> does not throw for `qcovus` (still throws for `qcovs`).
-    let mut list_chained_partial = BlastnHitList::new(10);
-    list_chained_partial.update(BlastnHspList {
-        oid: 0,
-        query_index: 0,
-        hsps: vec![
-            make(0, 100, 1, 100),
-            make(100, 200, 51, 150),
-            make(-500, -420, 121, 200),
-        ],
-        best_evalue: 1e-20,
-    });
-    assert!(
-        gapped_insert_subject_scores_throw(&list_chained_partial, 0, 300, false, true).is_none()
-    );
-    let exc3 =
-        gapped_insert_subject_scores_throw(&list_chained_partial, 0, 300, true, false).unwrap();
-    assert_eq!(exc3.site().line, 235);
+    // without calling `GetSeqRange` on row 0 -> does not throw for `qcovus` (still throws for
+    // `qcovs`).
+    let chained_partial = [list(vec![
+        make(0, 100, 1, 100),
+        make(100, 200, 51, 150),
+        make(-500, -420, 121, 200),
+    ])];
+    assert!(coverages(&chained_partial, &one, qcovus).is_ok());
+    assert_eq!(thrown_line(coverages(&chained_partial, &one, qcovs)), 235);
 
-    // Class N as the first HSP calls `GetSeqRange` on row 0 immediately -> throws for `qcovus`.
-    let mut list_first_class_n = BlastnHitList::new(10);
-    list_first_class_n.update(BlastnHspList {
-        oid: 0,
-        query_index: 0,
-        hsps: vec![make(-500, -400, 1, 100), make(0, 100, 1, 100)],
-        best_evalue: 1e-20,
-    });
-    let exc4 =
-        gapped_insert_subject_scores_throw(&list_first_class_n, 0, 300, false, true).unwrap();
-    assert_eq!(exc4.site().line, 235);
+    // Class N as the first HSP calls `GetSeqRange` on row 0 at once -> throws for `qcovus`.
+    let first_class_n = [list(vec![make(-500, -400, 1, 100), make(0, 100, 1, 100)])];
+    assert_eq!(thrown_line(coverages(&first_class_n, &one, qcovus)), 235);
+
+    // Two lists of one group (the copies of a record in two databases): the group's HSPs are
+    // those of both lists in order, as in NCBI's `InsertSubjectScores`. A second list whose
+    // class N HSP lies inside the first list's subject range does not throw for `qcovus`, and
+    // both lists' rows show the group's coverage (the second keeps it); `qcovs` throws.
+    let group = [SubjectCoverage::Group(0..2), SubjectCoverage::Kept];
+    let copies = [
+        list(vec![make(0, 200, 1, 200)]),
+        list(vec![make(-500, -400, 50, 150)]),
+    ];
+    assert_eq!(coverages(&copies, &group, qcovus), Ok(vec![normal, normal]));
+    assert_eq!(thrown_line(coverages(&copies, &group, qcovs)), 235);
+    assert_eq!(thrown_line(coverages(&copies, &group, both)), 235);
+    // A later list of the group that forgets the coverage shows `N/A`.
+    let forgotten = [SubjectCoverage::Group(0..2), SubjectCoverage::Unset];
+    assert_eq!(
+        coverages(&copies, &forgotten, qcovus),
+        Ok(vec![normal, ListCoverage::UNSET])
+    );
+
+    // The second list's class N HSP partly inside the first's subject range: no throw.
+    let partial = [
+        list(vec![make(0, 200, 1, 200)]),
+        list(vec![make(-500, -400, 150, 250)]),
+    ];
+    assert!(coverages(&partial, &group, qcovus).is_ok());
+
+    // The group's first list starts with a class N HSP -> throws for `qcovus`.
+    let first_list_class_n = [
+        list(vec![make(-500, -400, 1, 100)]),
+        list(vec![make(0, 100, 1, 100)]),
+    ];
+    assert_eq!(
+        thrown_line(coverages(&first_list_class_n, &group, qcovus)),
+        235
+    );
+
+    // Each list its own group: the second group's class N HSP, outside the first group, is its
+    // first HSP -> the pass throws there, after the first group's coverage.
+    let own_groups = [SubjectCoverage::Group(0..1), SubjectCoverage::Group(1..2)];
+    assert_eq!(thrown_line(coverages(&copies, &own_groups, qcovus)), 235);
+    assert_eq!(coverages(&copies[..1], &one, qcovus), Ok(vec![normal]));
+
+    // A query of no letters throws nothing for any group and shows `N/A`.
+    assert_eq!(
+        list_coverages(&first_list_class_n, &group, both, 0, 0, false),
+        Ok(vec![ListCoverage::UNSET, ListCoverage::UNSET])
+    );
 }

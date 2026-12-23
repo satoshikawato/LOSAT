@@ -151,7 +151,14 @@ fn uniq_coverage_skips_subject_letters_covered_before() {
     // A partly covered HSP: only its uncovered subject part maps to query letters.
     let partial = hsp((501, 600), (51, 150), false, None);
     assert_eq!(uniq_seq_coverage(&[a, partial], 0, true).unwrap(), 100 + 50);
-    assert_eq!(uniq_subject_coverage(&[], 100, 0, true), -1);
+    // No HSP covers no letter (`N/A`), and a query without lists has no coverage to show.
+    assert_eq!(uniq_seq_coverage(&[] as &[BlastnHsp], 0, true), Ok(0));
+    assert_eq!(coverage_percent(0, 100), -1);
+    let needs = TabularNeeds {
+        qcovus: true,
+        ..Default::default()
+    };
+    assert_eq!(list_coverages(&[], &[], needs, 0, 100, true), Ok(vec![]));
 }
 
 /// One write, flush or NCBI flush of the report (`r`) or of the warnings' standard error (`e`),
@@ -367,11 +374,18 @@ fn a_query_written_in_parts_makes_the_writes_of_the_whole_query() {
     };
     // The query's own coverages (one group per list), and lists 0 and 1 as one group whose
     // second list keeps the first's coverages.
-    let joined: QueryCoverage = Ok(vec![
-        SubjectCoverage::Group(0..2),
-        SubjectCoverage::Kept,
-        SubjectCoverage::Group(2..3),
-    ]);
+    let joined: QueryCoverage = list_coverages(
+        &hit_list.hsplist_array,
+        &[
+            SubjectCoverage::Group(0..2),
+            SubjectCoverage::Kept,
+            SubjectCoverage::Group(2..3),
+        ],
+        spec.needs(),
+        tab.query_offset(0),
+        tab.query_length(0),
+        tab.ungapped,
+    );
     let d0 = title_posts("D0").1;
     for coverage in [None, Some(&joined)] {
         let whole = part_events(&tab, &hit_list, coverage, &[QueryPart::WHOLE]);

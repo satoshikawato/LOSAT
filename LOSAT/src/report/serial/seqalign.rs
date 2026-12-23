@@ -326,7 +326,7 @@ impl Segments {
         let mut gaps = unlettered.iter().peekable();
         loop {
             let segment = self.lens.len();
-            if let Some(&&(_, _, len)) = gaps.next_if(|&&(_, at, _)| at as usize == segment) {
+            if let Some(&(_, _, len)) = gaps.next_if(|&&(_, at, _)| at as usize == segment) {
                 self.push_starts([GAP_VALUE, GAP_VALUE]);
                 self.lens.push(len as i32);
                 self.strands.extend(gap_strands);

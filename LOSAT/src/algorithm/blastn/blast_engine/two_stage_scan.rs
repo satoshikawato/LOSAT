@@ -508,7 +508,7 @@ pub(super) fn scan_two_stage_lookup<N: NegSteps>(
         // A word's run is the one of the head's element the ring hands over with it
         // (`XHead::run_at`; a packed head's word is ranked once, where it enters the ring; the
         // form of LOSAT_X_BNCSR's and LOSAT_X_MBCSR's scans, LOSAT_X_BNRANKONCE before
-        // 2026-12-24). The ring's methods are called as `XRing`'s, not as those of `Ring` itself (a head of
+        // #2294). The ring's methods are called as `XRing`'s, not as those of `Ring` itself (a head of
         // one element per cell), whose `emit` gets the word only.
         // `x_scan_csr!(head, |k| test)`: the scan of `head` whose per-word closure
         // keeps a word `k` for the ring when `test` holds (`XWordBatch`).

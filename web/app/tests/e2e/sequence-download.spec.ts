@@ -666,8 +666,8 @@ test.describe('engine build', () => {
       }
     };
     // Download on the row of Previous and Next (their tops within 1 px), also where the button of the candidates goes
-    // to a line of its own: Download and the button of the candidates went down together and then broke, so at 390 and
-    // 440 px Download stood alone on a row between them.
+    // to a line of its own: as one box with that button, Download went down to a second row at 440 px and stood alone
+    // on it at 390 px.
     const expectWithNext = async (when: string) => {
       const [next, download] = await Promise.all(
         ['alignments-next-subject', 'alignments-download'].map(async (id) => (await page.getByTestId(id).boundingBox())!),

@@ -2540,9 +2540,10 @@ label.inline {
   gap: 6px;
 }
 
-/* In the row, "Download" and the button of the candidates (the span of FastaDownload.vue) wrap each on its own: as one
-   box they went down together where both did not fit after Next, and then broke, so "Download" stood alone on a row
-   between Previous and Next and the button of the candidates (390-440 px). The DOM and the Tab order stay. */
+/* In the row, "Download" and the button of the candidates (the span of FastaDownload.vue) wrap each on its own, so
+   "Download" stays beside Next where it fits there. As one box they went down to a second row where both did not fit
+   after Next (588 px and less in Chromium), and below 440 px broke, "Download" alone on a row between Previous and Next
+   and the button of the candidates. The DOM and the Tab order stay. */
 .alignments-button-row > .band-buttons {
   display: contents;
 }

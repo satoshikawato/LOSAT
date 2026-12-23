@@ -10158,6 +10158,9 @@ fn run_in_pool(
     // The subjects as the reports show them, and the stored titles of the database
     // sequences that the final hit lists of the batches name (`database::read_titles`).
     let shown = ShownSubjects::new(&args, source);
+    // The subjects' numbers (`SubjectSource::metadata`), read once for the run: the search of
+    // every batch takes them (`search_query_batch`).
+    let subject_metadata = source.metadata();
     // The archive's listing of the `-subject` records, made once before the search
     // (`db_subject::archive_listed`); the run's refusal of the archive raises its refusal.
     let listing = match source {
@@ -10232,7 +10235,7 @@ fn run_in_pool(
         shown
             .database
             .as_ref()
-            .map_or(source.metadata().db_len_total, |database| {
+            .map_or(subject_metadata.db_len_total, |database| {
                 database.total_letters
             })
     });
@@ -10802,6 +10805,7 @@ fn run_in_pool(
                         &lower_case_before,
                         &masks_outside,
                         source,
+                        &subject_metadata,
                         Some((&mut *outputs, &output_formats[..])),
                         parallel_pool,
                         batching,
@@ -10832,6 +10836,7 @@ fn run_in_pool(
                 &args,
                 batch_records.batch_queries(subject_finds.kept_letters()),
                 source,
+                &subject_metadata,
                 Some((&mut *outputs, &output_formats)),
                 parallel_pool,
                 batching,
@@ -10854,6 +10859,7 @@ fn run_in_pool(
                 &args,
                 batch_records.batch_queries(subject_finds.kept_letters()),
                 source,
+                &subject_metadata,
                 Some((&mut *outputs, &output_formats)),
                 parallel_pool,
                 batching,
@@ -12717,6 +12723,7 @@ fn chunk_part_masks<'a>(
 /// which ends before the search (`setup_only`), or `None` where the set-up succeeds, no chosen
 /// record has a valid context, or a split batch stops at an empty chunk (`CQuerySplitter::Split`):
 /// the refusal then comes (`query_batch::refused_batch_error`; line WQA D10 round 5, 2026-11-20).
+/// `subject_metadata`: the run's numbers of the subjects (`search_query_batch`).
 #[allow(clippy::too_many_arguments)]
 fn refused_batch_setup_error(
     args: &BlastnArgs,
@@ -12728,6 +12735,7 @@ fn refused_batch_setup_error(
     lower_case_before: &[bool],
     masks_outside: &[MasksOutside],
     subjects: SubjectSource<'_>,
+    subject_metadata: &SubjectMetadata,
     mut outputs: BatchOutputs<'_, '_>,
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
     batching: QueryBatching,
@@ -12801,6 +12809,7 @@ fn refused_batch_setup_error(
             args,
             queries,
             subjects,
+            subject_metadata,
             reborrow_outputs(&mut outputs),
             parallel_pool,
             batching,
@@ -12815,6 +12824,7 @@ fn refused_batch_setup_error(
             args,
             queries,
             subjects,
+            subject_metadata,
             reborrow_outputs(&mut outputs),
             parallel_pool,
             batching,
@@ -12883,6 +12893,7 @@ fn refused_batch_setup_error(
             args,
             x_query_drop::BatchQueries::Shared(&parts),
             subjects,
+            subject_metadata,
             reborrow_outputs(&mut outputs),
             parallel_pool,
             batching,
@@ -12975,12 +12986,16 @@ fn run_chunk_split_steps(
 /// megablast table is built on and goes back to (`lookup::x_mb_lut_keep`). `posts`: what NCBI has
 /// posted for the batch so far (the batch loop's warnings before its first query), to which the
 /// search adds what NCBI posts while it searches it (the masks of a split batch's chunks,
-/// `search_query_chunks`), also when the search then fails.
+/// `search_query_chunks`), also when the search then fails. `subject_metadata`: the subjects'
+/// numbers (`SubjectSource::metadata`), which `run_in_pool` reads once for the run and hands to
+/// every batch and chunk as the plain value that the batch's sequence data takes
+/// (`prepare_sequence_data`).
 #[allow(clippy::too_many_arguments)]
 fn search_query_batch<const UNGAPPED: bool>(
     args: &BlastnArgs,
     query_records: x_query_drop::BatchQueries<'_>,
     subjects: SubjectSource<'_>,
+    subject_metadata: &SubjectMetadata,
     outputs: BatchOutputs<'_, '_>,
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
     batching: QueryBatching,
@@ -12994,6 +13009,7 @@ fn search_query_batch<const UNGAPPED: bool>(
         args,
         query_records,
         subjects,
+        subject_metadata,
         outputs,
         parallel_pool,
         batching,
@@ -13011,6 +13027,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     args: &BlastnArgs,
     mut query_records: x_query_drop::BatchQueries<'_>,
     subjects: SubjectSource<'_>,
+    subject_metadata: &SubjectMetadata,
     mut outputs: BatchOutputs<'_, '_>,
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
     batching: QueryBatching,
@@ -13051,7 +13068,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1401-1427
     let subject_records: Option<&[FastaRecord]> =
         subjects.prepared().map(|prepared| prepared.records);
-    let subject_metadata = subjects.metadata();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1475
     //
@@ -13088,7 +13104,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         BatchStage::ChunkPrelim { query_masks, .. } => query_masks.to_vec(),
     };
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::Seg, t_seg);
-    let seq_data = prepare_sequence_data(queries, masks, subject_metadata);
+    let seq_data = prepare_sequence_data(queries, masks, subject_metadata.clone());
 
     // The subjects as the reports show them (the outfmt 0 prolog of an error below).
     let shown = ShownSubjects::new(args, subjects);
@@ -13419,6 +13435,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
             option_spaces.as_ref().unwrap_or(&query_eff_searchsp),
             &query_context_offsets,
             subjects,
+            subject_metadata,
             reborrow_outputs(&mut outputs),
             parallel_pool,
             batching,
@@ -13972,6 +13989,7 @@ fn search_query_chunks(
     batch_eff_searchsp: &[i64],
     context_offsets: &[i32],
     subjects: SubjectSource<'_>,
+    subject_metadata: &SubjectMetadata,
     mut outputs: BatchOutputs<'_, '_>,
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
     batching: QueryBatching,
@@ -14036,6 +14054,7 @@ fn search_query_chunks(
             args,
             x_query_drop::BatchQueries::Shared(&parts),
             subjects,
+            subject_metadata,
             reborrow_outputs(&mut outputs),
             parallel_pool,
             batching,

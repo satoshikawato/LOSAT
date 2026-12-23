@@ -292,8 +292,9 @@ pub use crate::report::archive::strategy::StrategyFile;
 
 /// What LOSAT Web reads of the arguments of a search that may write `-export_search_strategy`
 /// (`search_files`): the name of the strategy file, the program's label in NCBI's messages, the
-/// files that the search reads, `-query`, `-subject`, the PSSM inputs (`-in_pssm`, `-in_msa`) and
-/// BLASTN's `-window_masker_db`, and what the search reads from the run's working directory: the
+/// files that the search reads, `-query`, `-subject`, the PSSM inputs (`-in_pssm`, `-in_msa`),
+/// psiblast's PHI-BLAST pattern file (`-phi_pattern`) and BLASTN's `-window_masker_db`, and what the
+/// search reads from the run's working directory: the
 /// filters of the database of `-db` (`filter`, `None` without `-db`) and BLASTN's `-filtering_db`
 /// (`repeats`). The files that the run writes (`-logfile`, `-out_pssm`, `-out_ascii_pssm`) are
 /// files of its table, which the strategy file shares as on the command line (line WQA D37).
@@ -304,6 +305,7 @@ struct SearchFiles<'a> {
     subject: Option<&'a std::path::Path>,
     in_pssm: Option<&'a std::path::Path>,
     in_msa: Option<&'a std::path::Path>,
+    phi_pattern: Option<&'a std::path::Path>,
     masker: Option<&'a std::ffi::OsStr>,
     filter: Option<&'a crate::blastinput::db_filter::DbFilterArgs>,
     repeats: Option<&'a std::ffi::OsStr>,
@@ -324,6 +326,7 @@ impl<'a> SearchFiles<'a> {
             subject,
             in_pssm: None,
             in_msa: None,
+            phi_pattern: None,
             masker: None,
             filter,
             repeats: None,
@@ -350,6 +353,7 @@ fn search_files(command: &Commands) -> Option<SearchFiles<'_>> {
             if let Some(pssm) = args.psiblast_pssm.as_ref() {
                 files.in_pssm = pssm.in_pssm.as_deref();
                 files.in_msa = pssm.in_msa.as_ref().map(|m| m.path.as_path());
+                files.phi_pattern = pssm.phi_pattern.as_deref();
             }
             Some(files)
         }
@@ -357,6 +361,7 @@ fn search_files(command: &Commands) -> Option<SearchFiles<'_>> {
             let mut files = base_files!("PSIBLAST", args);
             files.in_pssm = args.in_pssm.as_deref();
             files.in_msa = args.in_msa.as_deref();
+            files.phi_pattern = args.phi_pattern.as_deref();
             Some(files)
         }
         Commands::Blastn(args) => {
@@ -383,7 +388,8 @@ fn search_files(command: &Commands) -> Option<SearchFiles<'_>> {
 /// open, also a name in a folder that the run's files do not have); the file is named as the
 /// command line's file (`s.asn` for `./s.asn`). The files that the search reads, which the command
 /// line's strategy file empties before the search reads them and LOSAT Web refuses under their
-/// option, are its `-query`, `-subject`, the PSSM inputs (`-in_pssm`, `-in_msa`), BLASTN's
+/// option, are its `-query`, `-subject`, the PSSM inputs (`-in_pssm`, `-in_msa`), psiblast's
+/// `-phi_pattern` (the command line then reads no pattern: `PHI pattern not read`), BLASTN's
 /// `-window_masker_db`, and the files of the run's working directory that the search reads (`-db`,
 /// the lists of its filters, BLASTN's `-filtering_db`); any other file of the run's files and a
 /// file that the search reads or checks, present or missing, is LOSAT Web's refusal of a file of
@@ -413,6 +419,10 @@ pub fn open_strategy_file(
     others.extend(files.in_msa.map(|in_msa| RunFileName {
         option: "in_msa",
         name: in_msa.as_os_str(),
+    }));
+    others.extend(files.phi_pattern.map(|pattern| RunFileName {
+        option: "phi_pattern",
+        name: pattern.as_os_str(),
     }));
     others.extend(files.masker.map(|masker| RunFileName {
         option: "window_masker_db",

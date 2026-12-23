@@ -44,8 +44,11 @@ const shownSubject = computed<readonly number[]>(() => (subject.value === undefi
 const place = computed(() => (subject.value === undefined ? '' : subjectPlace(props.state, subject.value.sIdx)));
 /** Its button gets the focus back from the file's Cancel. */
 const download = ref<{ focus(): void }>();
-/** The box of the band's buttons: their row, and under it the open list of "Download" (FastaDownload `listIn`). */
-const buttons = ref<HTMLElement>();
+/**
+ * The box of the band's buttons: their row, and under it the open list of "Download" (FastaDownload `listIn`); null once
+ * it left the page (Vue's template ref).
+ */
+const buttons = ref<HTMLElement | null>();
 const ranges = computed(() => props.state.ranges);
 const selectedAt = computed(() => ranges.value.findIndex((range) => sameHsp(range.id, props.state.hsp)));
 const detail = computed(() => props.state.detail);

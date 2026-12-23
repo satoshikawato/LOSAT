@@ -120,7 +120,7 @@ export const KEEP_PIECES = KEEP_BYTES / BLOCK_BYTES;
  * and the index offsets and sequences that a search fetches again (M1B: 62-82 % of 3,749-51,762 reads, with a median of
  * 572-4,156 reads between). One bound for the run, which its threads share, as an OS has one cache for a program's
  * threads (line WPUB-COLTITLE, DECISIONS 80, 2026-12-23): blast_formatter of a 10-query -max_target_seqs 1000 archive on a
- * 66 MiB database held 89.7 MiB asked again in its one thread, and a 16-thread search of that database 89 MiB for the
+ * 99 MiB database held 89.7 MiB asked again in its one thread, and a 16-thread search of that database 89 MiB for the
  * whole run, 31 MiB in one thread and at most 6 MiB in each other (RS2B: the formatter took 8,982 reads of the Blobs
  * instead of 21,340 with 120 MiB per thread instead of 24, 55.9 % less time in Chromium and 55.2 % in Firefox; 56 MiB
  * gave about half). 120 MiB holds both, and a run of T threads keeps at most 120 MiB plus T times KEEP_BYTES, where 120 MiB per
@@ -303,7 +303,7 @@ export class KeptStore {
   /** The run's threads: with one, no piece is shared. */
   private readonly threads: number;
   private readonly piecesAt: number;
-  /** The pieces of the table: KEEP_PIECES shared ones, then OWN_SLOTS own ones of each place. */
+  /** The pieces of the table: KEEP_PIECES shared ones, then OWN_SLOTS own ones of each place, then the run's AGAIN_PIECES. */
   private readonly pieceCount: number;
   private readonly nextAt: number;
   private readonly blockCount: number;

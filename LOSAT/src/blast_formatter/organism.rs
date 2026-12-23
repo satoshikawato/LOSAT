@@ -449,7 +449,7 @@ pub(super) fn print_object(
         .map(|(q, hsps)| {
             let block = lookups.entry(&queries, blocks[q]);
             TaxQuery {
-                title: &block.title,
+                title: block.title(),
                 length: usize::try_from(block.length).unwrap_or(0),
                 hsps: Some(hsps),
             }

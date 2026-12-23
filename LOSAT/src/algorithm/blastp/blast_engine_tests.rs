@@ -4633,6 +4633,7 @@ fn a_batchs_one_prefetch_fails_for_every_call_where_one_calls_subject_fails_it()
 // reads one batch at a time); a run that searches no batch, and the other programs, give `Unknown`.
 #[test]
 fn the_archive_queries_are_the_input_records_of_the_first_batch() {
+    use crate::blastinput::query_batch::QueryBatches;
     use crate::report::db_subject::ArchiveQueries;
     let records: Vec<FastaRecord> = (0..5)
         .map(|index| FastaRecord::new(&format!("q{index}"), b"", b"MKV"))

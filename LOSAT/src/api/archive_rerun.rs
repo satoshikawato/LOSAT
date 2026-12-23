@@ -9,13 +9,10 @@
 //!
 //! The rerun is the archive's call alone, a call of `-outfmt 11` with the call's options, as the
 //! command line runs each format in a run of its own:
-//! - its search has no other format (`ReportOutputs::other_outfmts` empty): the call's refusal of
-//!   a lookup's throw over all of its formats (`report::db_subject::FormatThrow::of_search`) is
-//!   made by the searches that write the other formats, which ran before it; the archive looks no
-//!   subject up (`FormatThrow::Unread`), so its run never ends at such a throw, and the other
-//!   formats would only make its PSSM reads walk the subjects out of their order
-//!   (`HitLoads::unordered`), where a read whose id another subject holds is refused that its own
-//!   run makes;
+//! - its search has no other format (`ReportOutputs::other_outfmts` empty), as every search of
+//!   psiblast's calls answers a lookup's throw with its own formats' runs alone
+//!   (`blastp::report_prep::run_answers`); the archive looks no subject up
+//!   (`FormatThrow::Unread`), so its run never ends at such a throw;
 //! - its command keeps every option of the call's and writes no PSSM file (`rerun_command`).
 //!
 //! No NCBI counterpart: NCBI's psiblast writes one format per run.

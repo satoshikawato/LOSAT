@@ -3966,6 +3966,11 @@ kb12h_tn7_db_15	-archive in/kb12g_tn_d7_db.asn -outfmt 15
 kb12h_tn_b351_db_6	-archive in/kb12h_tn_b351_db.asn -outfmt '6 qseqid sseqid sframe sseq btop'
 kb12h_tn_b351_db_5	-archive in/kb12h_tn_b351_db.asn -outfmt 5
 kb12h_tn_b351_db_15	-archive in/kb12h_tn_b351_db.asn -outfmt 15
+# Rows kb12h_mfr_1 to kb12h_mfr_4 (line RG-KB item 12h-mfr, ad-RG-KB-57, 2026-12-09): NCBI BLAST+ 2.17.0, the official release build on ws (blastx; blast_formatter of the same release), every NCBI run under env -i, prlimit 8 GiB, timeout 60 and unshare -rn, in this directory, by remaining-gaps-20261112/K/kb/m57/mfr/ws/frz_mfr.sh: in/db/nestaa is tests/db_search/swgap/nestaa, in/kb12h_mfr.fna is tests/fasta/swgap/f101m2n.fna (f101m2: AC and f101m, 572 bases; f101n: 570 bases), in/kb12h_mfr.asn by blastx -db in/db/nestaa -query in/kb12h_mfr.fna -use_sw_tback -seg "12 2.5 2.8" -soft_masking true -outfmt 11. Each query's Smith-Waterman HSP whose query row starts with a gap (frames -1 and +1) is in the group of frame -(length % 3 + 1), -3 and -1; -num_descriptions 0 keeps it out of the description table, which throws on it. In that group NCBI lowers the query masks of the frame that s_GetFrame gives the query's row: on the minus strand the frame of its last position counted from the record's end (-1; LOSAT lowered the group's frame -3 masks before 12h-mfr), on the plus strand that of its first position (+1). The same search's -outfmt 1 to 4 are the db_search rows db.swgap.blastx.dbm2.*. Each row's bytes are the same in three NCBI runs.
+kb12h_mfr_1	-archive in/kb12h_mfr.asn -num_descriptions 0 -outfmt 1
+kb12h_mfr_2	-archive in/kb12h_mfr.asn -num_descriptions 0 -outfmt 2
+kb12h_mfr_3	-archive in/kb12h_mfr.asn -num_descriptions 0 -outfmt 3
+kb12h_mfr_4	-archive in/kb12h_mfr.asn -num_descriptions 0 -outfmt 4
 # Rows of item WKF (line RG-F3, agents WKF-1 to WKF-7 of ad-RG-F3-56/57, 2026-12-06): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes. in/wkf_*.asn (tmp/wkf/tools/mk_stage.py and mk_extra*.py) hold a pir|/prf| Seq-align id whose packed accession finds a query or -subject Bioseq by name alone (gb||AB12) only where no handle of the scope holds an unpacked accession of that prefix in the same tree at the moment of the lookup (NCBI's m_ByAcc lower_bound, any letter case; the prefetch's pieces of 100 ids above 200, the description's display-id lookup right after its line's load); db/ holds their databases. Rows wkf_<x>_np<f> run with PRE_FETCH_SEQS_LIMIT=0.
 wkf_a1l_0	-archive in/wkf_a1l.asn -outfmt 0
 wkf_a1l_6c	-archive in/wkf_a1l.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
@@ -4429,6 +4434,98 @@ wkf_r9_pi_nd1na1_sh3_pf	-archive in/wkf_r9_pi.asn -num_descriptions 1 -num_align
 # Rows from d65_bm2_11 on (line WQA-AR item D65, 2026-12-08): NCBI BLAST+ 2.17.0 blast_formatter (the conda build of 2.17.0 on ws), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false. New inputs in/d65_bm2.xml and in/d65_bctrl2.xml: ncbi/bad_title_1_11_xml.out (NCBI's XML archive of in/bad1.asn) with the DefLine user field `>q1 query one` as `a&#xA;&#xA;b` and the first query's title `q1 query#one` as `q1 query&#x9;one` (in/d65_bctrl2.xml: `q1 queryXone`), made by web-qa-20261119/fix-d65/p/mk_b.py (probe P-D65). NCBI's ASN.1 text writer writes the UTF8String's two ends of line as they are and leaves them out of its line count: its 803.7 post of the TAB names line 23 of physical line 25; d65_bctrl2_11 has no post.
 d65_bm2_11	-archive in/d65_bm2.xml -outfmt 11
 d65_bctrl2_11	-archive in/d65_bctrl2.xml -outfmt 11
+# Rows from d60_g_f0 on (line WQA items D60-global and D60-swgap, ad-WQA-63, 2026-12-09): NCBI BLAST+ 2.17.0 blast_formatter (ws, env_blast, the conda build), every NCBI run under timeout 60 unshare -cn prlimit with BLAST_USAGE_REPORT=false and NCBI_CONFIG_PATH = this directory, twice with identical bytes (web-qa-20261119/fix-d60g/impl/freeze/freeze.sh). Inputs by web-qa-20261119/fix-d60g/impl/mk_new.py: in/d60_<name>.asn are the probe's archives (web-qa-20261119/fix-d60g/mk_d60g.py from NCBI 2.17.0 blastp, blastn, blastn -ungapped and tblastx searches of small FASTA): their Seq-aligns of `type global` (all, the first, a later one, the first of a query, the lowest-scoring hit first so that -sorthits puts a local or a global one first, a Std-seg alone, a Disc-seg, matrix-only scoring), and Dense-segs with end gaps in the query row (bp_endgap_l, bn_endgap_l: local; _g: global). in/d60_global.asn = in/bx_subj.asn (blastx) and in/d60_global_broken.asn = in/d43n_broken.asn (a Std-seg whose Seq-ids do not convert) with every Seq-align `type global` (web-qa-20261119/fix-d43/u3/mk_global.py). in/d60_tn_gall.asn = in/tn_subj.asn (tblastn) and in/d60_ps_gall.asn = in/ps.asn (psiblast, two rounds) with every Seq-align `type global`, in/d60_ps_g2.asn = in/ps.asn with round 2's first Seq-align `type global`. in/d60_swgap_subp.asn and in/d60_swgap_dbp.asn are NCBI 2.17.0's own blastp -use_sw_tback -outfmt 11 archives (query ../fasta/swgap/f101.faa; -subject ../fasta/rps/nest.faa, -db ../db_search/swgap/nestaa, the database path made relative to this directory): a Smith-Waterman alignment that starts with 95 gaps in the query row. NCBI's report of a query whose first Seq-align (after -sorthits or -sorthsps) is `type global` has no description table and each HSP's score line is `NW Score = <raw score>`, its Gaps every gap column (blast_format.cpp, showalign.cpp); every HSP header's Identities, Positives and Gaps count all columns of the alignment, the query row's end gaps included.
+d60_g_f0	-archive in/d60_global.asn -outfmt 0
+d60_g_f1	-archive in/d60_global.asn -outfmt 1
+d60_g_html	-archive in/d60_global.asn -outfmt 0 -html
+d60_g_nd0	-archive in/d60_global.asn -num_descriptions 0
+d60_g_na0	-archive in/d60_global.asn -num_alignments 0
+d60_gb_f0	-archive in/d60_global_broken.asn -outfmt 0
+d60_bp_g1_f0	-archive in/d60_bp_g1.asn -outfmt 0
+d60_bp_g2_f0	-archive in/d60_bp_g2.asn -outfmt 0
+d60_bp_gq2_f0	-archive in/d60_bp_gq2.asn -outfmt 0
+d60_bp_lowg_sh0	-archive in/d60_bp_lowg.asn -sorthits 0
+d60_bp_lowg_sh1	-archive in/d60_bp_lowg.asn -sorthits 1
+d60_bp_lowl_sh1	-archive in/d60_bp_lowl.asn -sorthits 1
+d60_bp_endgap_g_f0	-archive in/d60_bp_endgap_g.asn -outfmt 0
+d60_bp_endgap_l_f0	-archive in/d60_bp_endgap_l.asn -outfmt 0
+d60_bp_endgap_l_sh3	-archive in/d60_bp_endgap_l.asn -sorthits 3
+d60_bp_endgap_l_hs3	-archive in/d60_bp_endgap_l.asn -sorthsps 3
+d60_bp_gall_f6x	-archive in/d60_bp_gall.asn -outfmt '6 qseqid sseqid pident length mismatch gapopen gaps evalue bitscore score qstart qend sstart send'
+d60_bn_endgap_g_f0	-archive in/d60_bn_endgap_g.asn -outfmt 0
+d60_bn_endgap_l_f0	-archive in/d60_bn_endgap_l.asn -outfmt 0
+d60_bn_endgap_l_sh3	-archive in/d60_bn_endgap_l.asn -sorthits 3
+d60_bn_endgap_l_hs3	-archive in/d60_bn_endgap_l.asn -sorthsps 3
+d60_bn_gall_f0	-archive in/d60_bn_gall.asn -outfmt 0
+d60_bn_hsp_f0	-archive in/d60_bn_hsp.asn -outfmt 0
+d60_bn_hsp_hs1	-archive in/d60_bn_hsp.asn -sorthsps 1
+d60_bn_discg_sh1	-archive in/d60_bn_discg.asn -sorthits 1
+d60_bn_mo_g1_f0	-archive in/d60_bn_mo_g1.asn -outfmt 0
+d60_bnu_gall_f0	-archive in/d60_bnu_gall.asn -outfmt 0
+d60_tx_gall_f0	-archive in/d60_tx_gall.asn -outfmt 0
+d60_tx_g1std_f0	-archive in/d60_tx_g1std.asn -outfmt 0
+d60_tn_gall_f0	-archive in/d60_tn_gall.asn
+d60_ps_gall_f0	-archive in/d60_ps_gall.asn
+d60_ps_g2_f0	-archive in/d60_ps_g2.asn
+d60_swgap_subp_f0	-archive in/d60_swgap_subp.asn
+d60_swgap_dbp_f0	-archive in/d60_swgap_dbp.asn
+# Rows from d60_bx_g1_f0 on (line WQA items D60-global and D60-swgap, review r1, ad-WQA-66, 2026-12-09): NCBI BLAST+ 2.17.0 blast_formatter as the rows from d60_g_f0 on, twice with identical bytes (web-qa-20261119/fix-d60g/impl/freeze4.sh). Inputs from web-qa-20261119/fix-d60g/rv1/mk_rv.py: in/d60_bx_g1.asn = in/bx_subj.asn (blastx) with its first Seq-align `type global`; in/d60_bp_hs3pin.asn = fix-d60g/in/bp_endgap_l.asn (blastp) with a copy of fix-d60g/in/bp_local.asn's first Seq-align after the first, `type global` and its num_ident 88, so that -sorthsps 3 (percent identity over every column) puts the global one first and a sort over the query range would not; in/d60_sn_tn.asn, d60_sn_bx.asn and d60_sn_bp.asn = in/tn_subj.asn, in/bx_subj.asn and fix-d60g/in/bp_local.asn with a "sum_n" score of 1 after the first Seq-align's "blast_score", in/d60_sn_tx.asn = fix-d60g/in/tx_local.asn (tblastx) with its first "sum_n" score 1 (was 2). NCBI writes `Expect(1)` for a Seq-align whose "sum_n" score is 1 (showalign.cpp), which its searches never write (blast_seqalign.cpp). Rows d60_sn2_tx_f0 and d60_cam_tx_f0 (review r2, ad-WQA-72, 2026-12-14): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine under timeout 60 unshare -cn prlimit, twice with identical bytes (web-qa-20261119/fix-d60g/impl/r9/freeze9.sh); inputs from web-qa-20261119/fix-d60g/impl/r9/mk_r9.py: in/d60_sn2_tx.asn = fix-d60g/in/tx_local.asn (tblastx) with a "sum_n" score of 1 after its first Seq-align's "blast_score", before that Seq-align's "sum_n" score of 2 (fix-d60g/rv1/mk_rv.py), and NCBI writes `Expect(2)`: of two scores of one name the last one counts (align_format_util.cpp); in/d60_cam_tx.asn = in/d60_sn_tx.asn with a "comp_adjustment_method" score of 2 after the second Seq-align's "num_ident", and NCBI adds `, Method: Compositional matrix adjust.` to that HSP's score line in a TBLASTX report too (showalign.cpp).
+d60_bx_g1_f0	-archive in/d60_bx_g1.asn -outfmt 0
+d60_g_sh1	-archive in/d60_global.asn -sorthits 1
+d60_hs3pin_hs3	-archive in/d60_bp_hs3pin.asn -sorthsps 3
+d60_hs3pin_f0	-archive in/d60_bp_hs3pin.asn -outfmt 0
+d60_sn_tx_f0	-archive in/d60_sn_tx.asn -outfmt 0
+d60_sn_tn_f0	-archive in/d60_sn_tn.asn -outfmt 0
+d60_sn_bx_f0	-archive in/d60_sn_bx.asn -outfmt 0
+d60_sn_bp_f0	-archive in/d60_sn_bp.asn -outfmt 0
+d60_sn2_tx_f0	-archive in/d60_sn2_tx.asn -outfmt 0
+d60_cam_tx_f0	-archive in/d60_cam_tx.asn -outfmt 0
+# Rows from subjid_sg_ntsrc_6 on (2026-12-09): a -subject Bioseq without a Blast-def-line set whose Seq-ids are lcl|Subject_1 beside a gi (subjid_sg_*), gnl|BL_ORD_ID|7 (subjid_so_*), gnl|TESTDB|x1 (subjid_sn_*) or gb|AB000001.1| (subjid_sb_*, and before it subjid_bs_*), or the local id s1 beside a gi or gb|AB000001.1| (subjid_lg_*, subjid_lb_*), or gnl|BL_ORD_ID|7 alone (subjid_ord); each with its title (_t), a BioSource of Homo sapiens (_src), no title (_nt) or no title and the BioSource (_ntsrc); subjidp_* the same on in/bp_subject.asn. NCBI BLAST+ 2.17.0 blast_formatter (the official release build), every NCBI run under unshare -cn with BLAST_USAGE_REPORT=false (the subjid_*_6, _6p and _0 rows run twice, identical). Inputs: edits of in/bn.asn and in/bp_subject.asn (Subject_1's ids, title and BioSource; the Seq-align's subject id lcl|Subject_1, s1 in subjid_lg_*, gb|AB000001.1| in subjid_lb_*, gnl|BL_ORD_ID|7 in subjid_ord). The tabular sseqid puts the first word of the Bioseq's generated title in the place of a lcl|Subject_ or gnl|BL_ORD_ID id (s_ReplaceLocalId, then GetSeqIdList: `Homo` of the BioSource where the Bioseq has no title, the id kept where that title is empty); the outfmt 0 heading of such a Bioseq (x_PrintDefLine without def-lines) hides a best id holding lcl|Subject_ or gnl|BL_ORD_ID, keeps `gi|N|` with -show_gis and the -html anchor, and always writes the space before the title.
+subjid_sg_ntsrc_6	-archive in/subjid_sg_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_sg_ntsrc_6p	-archive in/subjid_sg_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid' -parse_deflines
+subjid_sg_ntsrc_0	-archive in/subjid_sg_ntsrc.asn -outfmt 0
+subjid_sg_t_0	-archive in/subjid_sg_t.asn -outfmt 0
+subjid_sg_src_0	-archive in/subjid_sg_src.asn -outfmt 0
+subjid_sg_nt_0	-archive in/subjid_sg_nt.asn -outfmt 0
+subjid_so_ntsrc_6	-archive in/subjid_so_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_so_ntsrc_6p	-archive in/subjid_so_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid' -parse_deflines
+subjid_so_ntsrc_0	-archive in/subjid_so_ntsrc.asn -outfmt 0
+subjid_so_t_0	-archive in/subjid_so_t.asn -outfmt 0
+subjid_so_src_0	-archive in/subjid_so_src.asn -outfmt 0
+subjid_so_nt_0	-archive in/subjid_so_nt.asn -outfmt 0
+subjid_sn_ntsrc_6	-archive in/subjid_sn_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_sn_ntsrc_6p	-archive in/subjid_sn_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid' -parse_deflines
+subjid_sn_ntsrc_0	-archive in/subjid_sn_ntsrc.asn -outfmt 0
+subjid_sn_t_0	-archive in/subjid_sn_t.asn -outfmt 0
+subjid_sn_src_0	-archive in/subjid_sn_src.asn -outfmt 0
+subjid_sn_nt_0	-archive in/subjid_sn_nt.asn -outfmt 0
+subjid_sg_t_0g	-archive in/subjid_sg_t.asn -outfmt 0 -show_gis
+subjid_sg_t_0h	-archive in/subjid_sg_t.asn -outfmt 0 -html
+subjid_so_t_0g	-archive in/subjid_so_t.asn -outfmt 0 -show_gis
+subjid_so_t_0h	-archive in/subjid_so_t.asn -outfmt 0 -html
+subjid_sg_nt_0g	-archive in/subjid_sg_nt.asn -outfmt 0 -show_gis
+subjid_sg_nt_0h	-archive in/subjid_sg_nt.asn -outfmt 0 -html
+subjid_ord_0	-archive in/subjid_ord.asn -outfmt 0
+subjid_ord_0g	-archive in/subjid_ord.asn -outfmt 0 -show_gis
+subjid_sg_nt_6	-archive in/subjid_sg_nt.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_sg_src_6	-archive in/subjid_sg_src.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_sb_ntsrc_6	-archive in/subjid_sb_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_sb_ntsrc_0	-archive in/subjid_sb_ntsrc.asn -outfmt 0
+subjid_lg_ntsrc_6	-archive in/subjid_lg_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_lg_ntsrc_0	-archive in/subjid_lg_ntsrc.asn -outfmt 0
+subjid_bs_ntsrc_6	-archive in/subjid_bs_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_bs_ntsrc_0	-archive in/subjid_bs_ntsrc.asn -outfmt 0
+subjid_lb_t_0	-archive in/subjid_lb_t.asn -outfmt 0
+subjidp_so_ntsrc_6	-archive in/subjidp_so_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjidp_so_ntsrc_6p	-archive in/subjidp_so_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid' -parse_deflines
+subjidp_sb_ntsrc_6	-archive in/subjidp_sb_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+# Rows subjidp_so_ntsrcf_6 and subjidp_sg_ntsrcf_6 (2026-12-23): in/subjidp_so_ntsrc.asn with a protein feature on Subject_1 (a Seq-annot ftable, Prot-ref name "hemoglobin alpha", location whole lcl|Subject_1), and the same with gi 123456 in place of gnl|BL_ORD_ID|7 (subjidp_sg_ntsrcf). The title NCBI generates for such a protein Bioseq comes from the feature, not `unnamed protein product`, so the tabular sseqid puts `hemoglobin` in the place of lcl|Subject_1 (`gi|123456|hemoglobin` beside the gi). NCBI BLAST+ 2.17.0 blast_formatter (the official release build) on the local machine, run in this directory as the tests run LOSAT, twice (identical), under unshare -rn with BLAST_USAGE_REPORT=false.
+subjidp_so_ntsrcf_6	-archive in/subjidp_so_ntsrcf.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjidp_sg_ntsrcf_6	-archive in/subjidp_sg_ntsrcf.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjid_lg_t_0g	-archive in/subjid_lg_t.asn -outfmt 0 -show_gis
+subjid_lg_t_0h	-archive in/subjid_lg_t.asn -outfmt 0 -html
+subjid_ord_0h	-archive in/subjid_ord.asn -outfmt 0 -html
+subjid_ord_6	-archive in/subjid_ord.asn -outfmt '6 sseqid stitle salltitles sallseqid'
 # Rows of item 6j (agents 6J-2 and 6J-2b of ad-RG-F3-72, 2026-12-08; impl_6j.md): the tables (-outfmt 6, 7, 10) of the item 6h archives in/6h_{bn,bp,tn,tx,bnf,bnt,bpacc}.asn, whose rows include subjects that no Bioseq holds (a local or SRA Seq-id that neither the request nor the database holds). NCBI BLAST+ 2.17.0 ran twice on each row (by remaining-gaps-20261112/F/f3/tmp/6j2/tools/ncbi6j.py) with identical bytes except 6j_bp_tax. Such a row prints the values of an empty Bioseq handle: where a subject field is asked ('Unknown', 0, the Seq-ids of the rows before it), the row ends at the subject block; where none is, slen is 4294967295 and the alignment block reads the row (6j_bn_n, 6j_bp_n); reading its letters (qseq, sseq, btop, positive; nident, mismatch and pident outside blastn) throws NCBI's alignment exception at the subject's Bioseq handle (exit 255, the rows before it written). The accession fields (sacc, saccver; the default tables), the minus-strand frame of a translated subject and the staxid of a query's first row have no NCBI result (a null pointer with a stack trace of run addresses, or an uninitialised taxid): LOSAT writes NCBI's bytes up to that field and refuses by name.
 6j_bn_g	-archive in/6h_bn.asn -outfmt '6 qseqid sseqid sgi sallseqid sallgi sallacc slen sstrand qstart qend sstart send length pident nident mismatch gaps evalue bitscore qcovs qcovhsp'
 6j_bn_gseq	-archive in/6h_bn.asn -outfmt '6 qseqid sseqid qseq sseq nident positive'
@@ -4455,6 +4552,30 @@ d65_bctrl2_11	-archive in/d65_bctrl2.xml -outfmt 11
 # Rows x76c_bp_own1_0 and x76c_bp_own1_6 (line RG-XT item X7-6c, agent I6c-14 of ad-RG-XT-68, 2026-12-15): NCBI BLAST+ 2.17.0 blast_formatter (the official release build on the local machine), each run twice with identical bytes under unshare -rn, BLAST_USAGE_REPORT=false. in/x76c_bp_own1.asn = ../fixtures/db_search/db.x76.blastp.own_lcl.p1.f11.out, NCBI's archive of `blastp -subject ../db_search/x76/kcp.fa -query ../db_search/x76/qpp_own_lcl_1.faa -evalue 1e-10 -parse_deflines -outfmt 11` (manifest row db.x76.blastp.own_lcl.p1.f11), which LOSAT writes byte for byte since X7-6c: NCBI's scope finds the subject record lcl|kco1 as the query lcl|kco1 by its own id, so the archive holds the query's Bioseq (title `q own_lcl pos1`) in that record's place, and the formatter's subject lines read that Bioseq.
 x76c_bp_own1_0	-archive in/x76c_bp_own1.asn -outfmt 0
 x76c_bp_own1_6	-archive in/x76c_bp_own1.asn -outfmt 6
+# Rows kb12id_n_s1_0 to kb12id_n_s1_np6 (line RG-KB item 12i-d, PR #2067, agent ws2067 of ad-RG-KB-65, 2026-12-22): NCBI BLAST+ 2.17.0 blast_formatter on ws (the conda build env_blast; the official release build gave the same bytes), every NCBI run under env -i, prlimit 8 GiB, timeout 60 and unshare -rn, in this directory, by remaining-gaps-20261112/K/kb/m65/ws2067/frz.py. in/kb12id_n_s1.asn is the archive that NCBI BLAST+ 2.17.0 writes for `blastp -query q.faa -subject s1.faa -parse_deflines -outfmt 11` (the same bytes on ws and on the local machine), with the query `>q1` and the -subject records `>lcl|AB12|gb||AB12 name rec` and `>pir|AB12| pir rec`, all three MKVLAAGIVGLLLAAPALAQEKTPEQ: the packed accession of pir|AB12| finds the Bioseq of gb||AB12 by its name alone (no handle of the run holds an unpacked accession of that prefix in the GenBank tree), so the archive lists that Bioseq twice and NCBI writes both alignments with it (gb||AB12). LOSAT gives NCBI's bytes in every format but -outfmt 1 to 4 and 18, which it refuses (refused/, REFUSED_ROWS of tests/masker_fixtures.rs: two hits name one Bioseq under Seq-ids that do not match; line RG-F3 item F-2HIT). Rows kb12id_n_s1_np<f> run with PRE_FETCH_SEQS_LIMIT=0. Each row's bytes are the same in three NCBI runs.
+kb12id_n_s1_0	-archive in/kb12id_n_s1.asn -outfmt 0
+kb12id_n_s1_0h	-archive in/kb12id_n_s1.asn -html -outfmt 0
+kb12id_n_s1_1	-archive in/kb12id_n_s1.asn -outfmt 1
+kb12id_n_s1_2	-archive in/kb12id_n_s1.asn -outfmt 2
+kb12id_n_s1_3	-archive in/kb12id_n_s1.asn -outfmt 3
+kb12id_n_s1_4	-archive in/kb12id_n_s1.asn -outfmt 4
+kb12id_n_s1_5	-archive in/kb12id_n_s1.asn -outfmt 5
+kb12id_n_s1_6	-archive in/kb12id_n_s1.asn -outfmt 6
+kb12id_n_s1_6c	-archive in/kb12id_n_s1.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id_n_s1_7	-archive in/kb12id_n_s1.asn -outfmt 7
+kb12id_n_s1_7c	-archive in/kb12id_n_s1.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id_n_s1_10	-archive in/kb12id_n_s1.asn -outfmt 10
+kb12id_n_s1_10c	-archive in/kb12id_n_s1.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id_n_s1_13	-archive in/kb12id_n_s1.asn -outfmt 13 -out @OUT@/o.json
+kb12id_n_s1_14	-archive in/kb12id_n_s1.asn -outfmt 14 -out @OUT@/o.xml
+kb12id_n_s1_15	-archive in/kb12id_n_s1.asn -outfmt 15
+kb12id_n_s1_16	-archive in/kb12id_n_s1.asn -outfmt 16
+kb12id_n_s1_17	-archive in/kb12id_n_s1.asn -outfmt 17
+kb12id_n_s1_17sqsr	-archive in/kb12id_n_s1.asn -outfmt "17 SQ SR"
+kb12id_n_s1_18	-archive in/kb12id_n_s1.asn -outfmt 18
+kb12id_n_s1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id_n_s1.asn -outfmt 0
+kb12id_n_s1_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id_n_s1.asn -outfmt 5
+kb12id_n_s1_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id_n_s1.asn -outfmt 6
 # Rows of item XSUB (line RG-F3, agent XSUB-1 of ad-RG-F3-77, 2026-12-09): the subjects of the XML2 and JSON search target (-outfmt 13 to 16) of -subject archives whose definition lines carry two Seq-ids. NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each row run twice with identical bytes. The archives were written by NCBI BLAST+ 2.17.0's own searches with -parse_deflines -outfmt 11 (by remaining-gaps-20261112/F/f3/tmp/xsub/tools/mk_stage.py): in/xsub_bp_gA.asn (blastp, subject gi|123|gb|AAA00001.1|), in/xsub_bn_two.asn (blastn, subjects gi|123|gb|AAA00001.1| and ref|NM_000002.1|gb|AAB00002.1|), in/xsub_tn_gG.asn (tblastn, subject gi|123|gnl|mydb|abc1), in/xsub_bp_rA.asn (blastp, subject ref|NP_000001.1|gb|AAA00001.1|), in/xsub_bp_gL.asn (blastp, subject gi|123|lcl|loc1). NCBI names each subject by the id of its Seq-loc, the BestRank best of the Bioseq's ids (a gi before an accession, a GenBank accession before a RefSeq one), as its searches do.
 xsub_bp_gA_13	-archive in/xsub_bp_gA.asn -outfmt 13 -out @OUT@/o
 xsub_bp_gA_14	-archive in/xsub_bp_gA.asn -outfmt 14 -out @OUT@/o
@@ -4470,3 +4591,6 @@ xsub_bp_rA_15	-archive in/xsub_bp_rA.asn -outfmt 15
 xsub_bp_rA_16	-archive in/xsub_bp_rA.asn -outfmt 16
 xsub_bp_gL_15	-archive in/xsub_bp_gL.asn -outfmt 15
 xsub_bp_gL_16	-archive in/xsub_bp_gL.asn -outfmt 16
+# Rows of5_sh_bx_d1_pf0 and of15_sh_bx_d1_pf0 (2026-12-22): NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine, each run twice with identical bytes under unshare -cn and prlimit, with NCBI_CONFIG_PATH = this directory and BLAST_USAGE_REPORT=false; the official Linux x64 release wrote the same bytes. in/sh_bx_d1.asn (the blastx -subject archive whose protein subject p1 declares 4294967295 letters) with BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 at 5 and 15, as of5_sh_tx_d1f_pf0 to of15_sh_tn_d1_pf0 for a nucleotide subject: NCBI writes the Hit length of p1 as its int, -1 (line 32 of of5_sh_bx_d1_pf0, line 53 of of15_sh_bx_d1_pf0), where its tabular slen of the first HSP of p1, on the same archive with the prefetch off, is 4294967295; the harness expects the two rows with that line true (TRUE_LENGTH_ROWS of tests/masker_fixtures.rs).
+of5_sh_bx_d1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_bx_d1.asn -outfmt 5
+of15_sh_bx_d1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_bx_d1.asn -outfmt 15

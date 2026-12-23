@@ -1,0 +1,484 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/nz_p"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "sM_nz_p",
+              "query_title": "subject sM",
+              "query_len": 141,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "sM_nz_p",
+                      "title": "subject sM"
+                    }
+                  ],
+                  "len": 141,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 178.584,
+                      "score": 452,
+                      "evalue": 2.35529e-63,
+                      "identity": 141,
+                      "positive": 141,
+                      "query_from": 1,
+                      "query_to": 141,
+                      "hit_from": 1,
+                      "hit_to": 141,
+                      "align_len": 141,
+                      "gaps": 0,
+                      "qseq": "MVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYWWWWWWWWWWWWWWWWWWWWFFYEQYGQLGRYMGGALKMCSDSWGSGVPESKVQCTWSCSRQYNYFIEIAYTCHTDPLPC",
+                      "hseq": "MVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYWWWWWWWWWWWWWWWWWWWWFFYEQYGQLGRYMGGALKMCSDSWGSGVPESKVQCTWSCSRQYNYFIEIAYTCHTDPLPC",
+                      "midline": "MVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYWWWWWWWWWWWWWWWWWWWWFFYEQYGQLGRYMGGALKMCSDSWGSGVPESKVQCTWSCSRQYNYFIEIAYTCHTDPLPC"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "sI_nz_p",
+                      "accession": "sI_nz_p",
+                      "title": "subject sI",
+                      "taxid": 562
+                    }
+                  ],
+                  "len": 61,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 105.781,
+                      "score": 263,
+                      "evalue": 1.14386e-35,
+                      "identity": 60,
+                      "positive": 60,
+                      "query_from": 82,
+                      "query_to": 141,
+                      "hit_from": 2,
+                      "hit_to": 61,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "FFYEQYGQLGRYMGGALKMCSDSWGSGVPESKVQCTWSCSRQYNYFIEIAYTCHTDPLPC",
+                      "hseq": "FFYEQYGQLGRYMGGALKMCSDSWGSGVPESKVQCTWSCSRQYNYFIEIAYTCHTDPLPC",
+                      "midline": "FFYEQYGQLGRYMGGALKMCSDSWGSGVPESKVQCTWSCSRQYNYFIEIAYTCHTDPLPC"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "sZ_nz_p",
+                      "accession": "sZ_nz_p",
+                      "title": "subject sZ",
+                      "taxid": 9606
+                    }
+                  ],
+                  "len": 83,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 68.0313,
+                      "score": 165,
+                      "evalue": 1.30812e-20,
+                      "identity": 61,
+                      "positive": 61,
+                      "query_from": 1,
+                      "query_to": 61,
+                      "hit_from": 1,
+                      "hit_to": 61,
+                      "align_len": 61,
+                      "gaps": 0,
+                      "qseq": "MVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "hseq": "MVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "midline": "MVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY"
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 64.1793,
+                      "score": 155,
+                      "evalue": 3.95425e-19,
+                      "identity": 58,
+                      "positive": 58,
+                      "query_from": 2,
+                      "query_to": 61,
+                      "hit_from": 6,
+                      "hit_to": 65,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "hseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYCCVY",
+                      "midline": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY  VY"
+                    },
+                    {
+                      "num": 3,
+                      "bit_score": 64.1793,
+                      "score": 155,
+                      "evalue": 3.95425e-19,
+                      "identity": 58,
+                      "positive": 58,
+                      "query_from": 2,
+                      "query_to": 61,
+                      "hit_from": 10,
+                      "hit_to": 69,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "hseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYCCVYVYVY",
+                      "midline": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY  VYVYVY"
+                    },
+                    {
+                      "num": 4,
+                      "bit_score": 64.1793,
+                      "score": 155,
+                      "evalue": 3.95425e-19,
+                      "identity": 58,
+                      "positive": 58,
+                      "query_from": 2,
+                      "query_to": 61,
+                      "hit_from": 14,
+                      "hit_to": 73,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "hseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYCCVYVYVYVYVY",
+                      "midline": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY  VYVYVYVYVY"
+                    },
+                    {
+                      "num": 5,
+                      "bit_score": 64.1793,
+                      "score": 155,
+                      "evalue": 3.95425e-19,
+                      "identity": 58,
+                      "positive": 58,
+                      "query_from": 2,
+                      "query_to": 61,
+                      "hit_from": 18,
+                      "hit_to": 77,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "hseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYCCVYVYVYVYVYVYVY",
+                      "midline": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY  VYVYVYVYVYVYVY"
+                    },
+                    {
+                      "num": 6,
+                      "bit_score": 64.1793,
+                      "score": 155,
+                      "evalue": 3.95425e-19,
+                      "identity": 58,
+                      "positive": 58,
+                      "query_from": 2,
+                      "query_to": 61,
+                      "hit_from": 22,
+                      "hit_to": 81,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "hseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYCCVYVYVYVYVYVYVYVYVY",
+                      "midline": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY  VYVYVYVYVYVYVYVYVY"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 4,
+                "db_len": 326,
+                "hsp_len": 20,
+                "eff_space": 29766,
+                "kappa": 0.0456730184671622,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/nz_p"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "qserp",
+              "query_title": "mutated serpin consensus",
+              "query_len": 364,
+              "hits": [
+              ],
+              "stat": {
+                "db_num": 4,
+                "db_len": 326,
+                "hsp_len": 27,
+                "eff_space": 73466,
+                "kappa": 0.0614651420748347,
+                "lambda": 0.267,
+                "entropy": 0.14
+              },
+              "message": "No hits found"
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "deltablast",
+      "version": "DELTABLAST 2.17.0+",
+      "reference": "Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and Thomas L. Madden (2012) \"Domain enhanced lookup time accelerated BLAST\", Biology Direct 7:12.",
+      "search_target": {
+        "db": "tests/db_search/nz_p"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1
+      },
+      "results": {
+        "iterations": [
+          {
+            "iter_num": 1,
+            "search": {
+              "query_id": "sM_nz_p",
+              "query_title": "subject sM",
+              "query_len": 141,
+              "hits": [
+                {
+                  "num": 1,
+                  "description": [
+                    {
+                      "id": "sM_nz_p",
+                      "accession": "sM_nz_p",
+                      "title": "subject sM",
+                      "taxid": 10090
+                    }
+                  ],
+                  "len": 141,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 178.584,
+                      "score": 452,
+                      "evalue": 2.35529e-63,
+                      "identity": 141,
+                      "positive": 141,
+                      "query_from": 1,
+                      "query_to": 141,
+                      "hit_from": 1,
+                      "hit_to": 141,
+                      "align_len": 141,
+                      "gaps": 0,
+                      "qseq": "MVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYWWWWWWWWWWWWWWWWWWWWFFYEQYGQLGRYMGGALKMCSDSWGSGVPESKVQCTWSCSRQYNYFIEIAYTCHTDPLPC",
+                      "hseq": "MVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYWWWWWWWWWWWWWWWWWWWWFFYEQYGQLGRYMGGALKMCSDSWGSGVPESKVQCTWSCSRQYNYFIEIAYTCHTDPLPC",
+                      "midline": "MVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYWWWWWWWWWWWWWWWWWWWWFFYEQYGQLGRYMGGALKMCSDSWGSGVPESKVQCTWSCSRQYNYFIEIAYTCHTDPLPC"
+                    }
+                  ]
+                },
+                {
+                  "num": 2,
+                  "description": [
+                    {
+                      "id": "sI_nz_p",
+                      "accession": "sI_nz_p",
+                      "title": "subject sI",
+                      "taxid": 562
+                    }
+                  ],
+                  "len": 61,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 105.781,
+                      "score": 263,
+                      "evalue": 1.14386e-35,
+                      "identity": 60,
+                      "positive": 60,
+                      "query_from": 82,
+                      "query_to": 141,
+                      "hit_from": 2,
+                      "hit_to": 61,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "FFYEQYGQLGRYMGGALKMCSDSWGSGVPESKVQCTWSCSRQYNYFIEIAYTCHTDPLPC",
+                      "hseq": "FFYEQYGQLGRYMGGALKMCSDSWGSGVPESKVQCTWSCSRQYNYFIEIAYTCHTDPLPC",
+                      "midline": "FFYEQYGQLGRYMGGALKMCSDSWGSGVPESKVQCTWSCSRQYNYFIEIAYTCHTDPLPC"
+                    }
+                  ]
+                },
+                {
+                  "num": 3,
+                  "description": [
+                    {
+                      "id": "sZ_nz_p",
+                      "accession": "sZ_nz_p",
+                      "title": "subject sZ",
+                      "taxid": 9606
+                    }
+                  ],
+                  "len": 83,
+                  "hsps": [
+                    {
+                      "num": 1,
+                      "bit_score": 68.0313,
+                      "score": 165,
+                      "evalue": 1.30812e-20,
+                      "identity": 61,
+                      "positive": 61,
+                      "query_from": 1,
+                      "query_to": 61,
+                      "hit_from": 1,
+                      "hit_to": 61,
+                      "align_len": 61,
+                      "gaps": 0,
+                      "qseq": "MVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "hseq": "MVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "midline": "MVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY"
+                    },
+                    {
+                      "num": 2,
+                      "bit_score": 64.1793,
+                      "score": 155,
+                      "evalue": 3.95425e-19,
+                      "identity": 58,
+                      "positive": 58,
+                      "query_from": 2,
+                      "query_to": 61,
+                      "hit_from": 6,
+                      "hit_to": 65,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "hseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYCCVY",
+                      "midline": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY  VY"
+                    },
+                    {
+                      "num": 3,
+                      "bit_score": 64.1793,
+                      "score": 155,
+                      "evalue": 3.95425e-19,
+                      "identity": 58,
+                      "positive": 58,
+                      "query_from": 2,
+                      "query_to": 61,
+                      "hit_from": 10,
+                      "hit_to": 69,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "hseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYCCVYVYVY",
+                      "midline": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY  VYVYVY"
+                    },
+                    {
+                      "num": 4,
+                      "bit_score": 64.1793,
+                      "score": 155,
+                      "evalue": 3.95425e-19,
+                      "identity": 58,
+                      "positive": 58,
+                      "query_from": 2,
+                      "query_to": 61,
+                      "hit_from": 14,
+                      "hit_to": 73,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "hseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYCCVYVYVYVYVY",
+                      "midline": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY  VYVYVYVYVY"
+                    },
+                    {
+                      "num": 5,
+                      "bit_score": 64.1793,
+                      "score": 155,
+                      "evalue": 3.95425e-19,
+                      "identity": 58,
+                      "positive": 58,
+                      "query_from": 2,
+                      "query_to": 61,
+                      "hit_from": 18,
+                      "hit_to": 77,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "hseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYCCVYVYVYVYVYVYVY",
+                      "midline": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY  VYVYVYVYVYVYVY"
+                    },
+                    {
+                      "num": 6,
+                      "bit_score": 64.1793,
+                      "score": 155,
+                      "evalue": 3.95425e-19,
+                      "identity": 58,
+                      "positive": 58,
+                      "query_from": 2,
+                      "query_to": 61,
+                      "hit_from": 22,
+                      "hit_to": 81,
+                      "align_len": 60,
+                      "gaps": 0,
+                      "qseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY",
+                      "hseq": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYCCVYVYVYVYVYVYVYVYVY",
+                      "midline": "VYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVYVY  VYVYVYVYVYVYVYVYVY"
+                    }
+                  ]
+                }
+              ],
+              "stat": {
+                "db_num": 4,
+                "db_len": 326,
+                "hsp_len": 20,
+                "eff_space": 29766,
+                "kappa": 0.0456730184671622,
+                "lambda": 0.267,
+                "entropy": 0.14
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

@@ -71,37 +71,63 @@ fn failed_and_missing_values_are_0_as_the_stream_reads_them() {
     assert_eq!(binary("##pct: 1 5 6 7"), vec![5.0, 6.0]);
 }
 
+// Numbers that libc++ (NCBI's macOS builds) reads otherwise are read as libstdc++ (NCBI's Linux
+// builds) reads them, on every platform: the values of NCBI 2.17.0's Linux windowmasker, which
+// `-convert` writes back (probe of 2026-12-23, `tests/windowmasker` rows `v_pct_lib` and
+// `v_pct_lib_a` to `v_pct_lib_c`). A binary line's read that fails (`inf`, the `x` left by `5x`,
+// `1e999`) stores its value and leaves the rest of the table 0.
 #[test]
-fn words_that_c_plus_plus_libraries_read_differently_are_refused() {
-    for line in [
-        "##pct: 1 -nan",
-        "##pct: 1 INF",
-        "##pct: 1 infinity",
-        "##pct: 1 0x10",
-        "##pct: 1 5x",
-        "##pct: 1 2.5f",
-        "##pct: 1 1e5e",
-        "##pct: 1 1e999",
-        "##pct: 1 1e-320",
-    ] {
-        assert!(
-            matches!(
-                count_map(&lines(&[line]), StatType::Ascii),
-                Err(WinMaskError::PctLine { .. })
-            ),
-            "{line}"
-        );
-    }
+fn numbers_that_cpp_libraries_read_differently_are_read_as_ncbis_linux_build_reads_them() {
+    let words = [
+        ("-nan", 0.0),
+        ("INF", 0.0),
+        ("infinity", 0.0),
+        ("0x10", 0.0),
+        ("5x", 5.0),
+        ("2.5f", 2.5),
+        ("1e5e", 1e5),
+        ("1e999", f64::MAX),
+        ("-1e999", -f64::MAX),
+        ("1e-320", 1e-320),
+        ("nan", 0.0),
+        ("2.5e-308", 2.5e-308),
+        ("0e999x", 0.0),
+        ("1P3", 1.0),
+    ];
+    let md: Vec<Vec<u8>> = words
+        .iter()
+        .enumerate()
+        .map(|(i, (word, _))| format!("##pct: {i} {word}").into_bytes())
+        .collect();
+    let want: Vec<f64> = words.iter().map(|&(_, value)| value).collect();
+    assert_eq!(count_map(&md, StatType::Ascii).unwrap(), want);
+    let binary = |line: &str| count_map(&lines(&[line]), StatType::Binary).unwrap();
+    assert_eq!(
+        binary("##pct: 5 0 1e-320 5x 7 8"),
+        vec![0.0, 1e-320, 5.0, 0.0, 0.0, 0.0]
+    );
+    assert_eq!(
+        binary("##pct: 4 0 50 1e999 99 100"),
+        vec![0.0, 50.0, f64::MAX, 0.0, 0.0]
+    );
+    assert_eq!(binary("##pct: 3 0 inf 50 60"), vec![0.0; 4]);
     // Not reached: the count failed, so the percentage is not read.
     assert_eq!(
         count_map(&lines(&["##pct: x inf"]), StatType::Ascii).unwrap(),
         vec![0.0]
     );
+}
+
+#[test]
+fn a_binary_largest_count_of_u32_max_is_refused() {
     for line in ["##pct: 4294967295 1", "##pct: 99999999999"] {
         assert!(
             matches!(
                 count_map(&lines(&[line]), StatType::OBinary),
-                Err(WinMaskError::PctLine { .. })
+                Err(WinMaskError::PctLine {
+                    why: PctWhy::MaxCountWraps,
+                    ..
+                })
             ),
             "{line}"
         );

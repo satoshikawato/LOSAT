@@ -21,7 +21,8 @@
 
 use crate::seqdb::DbSequence;
 use crate::seqid::defline_set::{
-    alignment_line_id, compare, description_id, seq_id_list, tabular_id, Sic, TabularId,
+    alignment_line_id, compare, description_id, replaces_an_id, seq_id_list, tabular_id, Sic,
+    TabularId,
 };
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{find_best, text_score};
@@ -353,7 +354,7 @@ impl GivenBuild {
 /// The key of a `CSeq_id_Handle` (`seqid::mask_handle::mask_handle_key`) in NCBI's places that
 /// [`ScopeWalk`] keeps: 128 bits of the key's bytes (two 64-bit SipHash values), so a run keeps
 /// small keys. Two handles share a key with a chance below 2^-100 per pair.
-type HandleKey = u128;
+pub(crate) type HandleKey = u128;
 
 /// A subject of a batch's prefetch ([`ScopeWalk::bulk`]): its place in NCBI's pass (the piece,
 /// then its handle's order in the piece, [`pass_places`]), its handle, its key and the subject.
@@ -566,7 +567,7 @@ fn made_order<'p>(
 /// [`HandleKey`] of the handle of `id`; `None` for an id that no handle holds again (a
 /// Textseq-id with neither accession nor name) or whose handle depends on a tree's state (a
 /// `giim` id, which NCBI's handles never take for another).
-fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
+pub(crate) fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
     use std::hash::{Hash, Hasher};
     crate::seqid::mask_handle::with_handle_key(id, |key| {
         let mut low = std::hash::DefaultHasher::new();
@@ -7046,7 +7047,9 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3166-3183
     /// The definition-line lines of the outfmt 0 alignment of the subject (each ending with a
     /// newline; `Length=` follows): the definition lines (`heading_shows`), the first after `>`
-    /// and the others after a space, with its id (`alignment_line_id`) and its title wrapped at
+    /// and the others after a space, with its id (`alignment_line_id`: a `-subject` record's
+    /// as a Bioseq without a Blast-def-line set, which hides a `lcl|Subject_` or `gnl|BL_ORD_ID`
+    /// id and always writes the space) and its title wrapped at
     /// 60 bytes. `every_line`: the Seq-align has no `ext` when the report is made, so nothing
     /// limits the lines: a Seq-align of an ungapped search with two or more HSPs, which the
     /// formatter splits into new ones (`PrepareBlastUngappedSeqalign` above). The generated title
@@ -7484,12 +7487,6 @@ pub struct AllTabularIds {
     pub failed: bool,
 }
 
-/// Whether `GetSeqIdList` replaces one of `ids` with the first word of the generated title
-/// (`seq_id_list`: a `gnl|BL_ORD_ID` or `lcl|Subject_` id).
-pub(crate) fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
-    matches!(seq_id_list(ids, b"x"), std::borrow::Cow::Owned(_))
-}
-
 /// The tabular ids of one definition line after `seq_id_list` with `word`.
 fn defline_tabular_ids(defline: &BlastDefline, word: &[u8]) -> super::tabular::DeflineIds {
     let ids = seq_id_list(&defline.ids, word);
@@ -7656,6 +7653,35 @@ pub fn rank_joins_in_hit(
     }
 }
 
+/// Subjects 0 and 1 for the tests of each program's `pairwise_read_order`: the `-subject`
+/// records `emb||LOCUSY x` and `gb||LOCUSY y` read with `-parse_deflines` (one name under two
+/// types), which the writer shows in one hit (`joins_in_hit`) and which are no copies of one
+/// record (`joins_as_copy`: other titles). A model that joined them as copies only would read
+/// two hits (review 2 of line DBID item s7sort, note a).
+#[cfg(test)]
+pub fn records_joined_in_hit() -> Vec<Option<std::sync::Arc<ParsedSubject>>> {
+    let record = |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId, title: &[u8]| {
+        let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            vec![kind(crate::seqid::model::TextseqId {
+                name: Some(b"LOCUSY".to_vec()),
+                ..Default::default()
+            })],
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        Some(std::sync::Arc::new(ParsedSubject::of_record(&ids, title)))
+    };
+    let records = vec![
+        record(ParsedSeqId::Embl, b"x"),
+        record(ParsedSeqId::Genbank, b"y"),
+    ];
+    assert!(rank_joins_in_hit(&records, 0, 1));
+    assert!(!joins_as_copy(
+        records[0].as_deref().unwrap(),
+        records[1].as_deref().unwrap()
+    ));
+    records
+}
+
 /// Whether subject `index` of `parsed` (the subjects with parsed Seq-ids) is a `-subject` record
 /// (`ParsedSubject::of_record`).
 pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: usize) -> bool {
@@ -7674,15 +7700,9 @@ pub enum RecordLookups {
     Archive,
     /// The reports of a query batch whose prefetch `PRE_FETCH_SEQS_LIMIT` turns off, or whose
     /// prefetch fails, read the batch's records with hits one by one: a family of records shows
-    /// the one that the scope finds first.
+    /// the one that the scope finds first. A pairwise report (outfmt 0 to 4) that sorts its hits
+    /// reads them in the sorted order (`SeqAlignReads::of_batch`).
     PrefetchOff,
-    /// `PrefetchOff` of a pairwise report (outfmt 0 to 4) that sorts its hits (`-sorthits` 1 to
-    /// 4, `hit_sort::ReportSort`): NCBI reads a batch's records in the sorted order (probes of
-    /// line DBID item s7wk-dl fix 1, `blastdb-ids-20261021/R/ad72/s7dl/fix1b/p/`: b1s3, whose
-    /// sort puts `pir||ABCD` before `pir|ABCD|`, shows the one for the other; b2s3, the other way
-    /// round, NCBI's bytes), which LOSAT's refusals do not take: the batch's records are refused
-    /// where one finds another either way (`refuse_batch_reads`).
-    PrefetchOffSorted,
 }
 
 impl RecordLookups {
@@ -7700,14 +7720,11 @@ impl RecordLookups {
     /// unlike `TabularSpec::reads_subject`), but outfmt 18, whose
     /// report of the subjects' taxids shows NCBI's bytes there (line DBID item S7,
     /// `blastdb-ids-20261021/R/ad63/s7wk/p1/`, o18pf); `None` for the others and for a `format`
-    /// of `None` (an outfmt that NCBI's reading refuses, which writes no report). A pairwise
-    /// report (outfmt 0 to 4) whose program's formatter sorts its hits (`sort`, the program's
-    /// `ReportSort`, none for psiblast's and deltablast's) reads them in that order
-    /// (`RecordLookups::PrefetchOffSorted`).
+    /// of `None` (an outfmt that NCBI's reading refuses, which writes no report). The order of a
+    /// batch's reads is its `SeqAlignReads`' (`SeqAlignReads::of_batch`).
     pub fn of(
         format: Option<crate::blastinput::app::ReportFormat>,
         spec: Option<&crate::report::tabular::TabularSpec>,
-        sort: crate::report::hit_sort::ReportSort,
         program: crate::blastinput::app::Program,
     ) -> Option<Self> {
         use crate::blastinput::app::ReportFormat;
@@ -7719,13 +7736,6 @@ impl RecordLookups {
                 | ReportFormat::AsnBinary
                 | ReportFormat::JsonSeqalign,
             ) => None,
-            Some(
-                ReportFormat::Pairwise
-                | ReportFormat::QueryAnchoredIdentities
-                | ReportFormat::QueryAnchoredNoIdentities
-                | ReportFormat::FlatQueryAnchoredIdentities
-                | ReportFormat::FlatQueryAnchoredNoIdentities,
-            ) if sort.hits.is_some_and(|hits| hits > 0) => Some(RecordLookups::PrefetchOffSorted),
             Some(_)
                 if spec.is_none_or(|spec| {
                     spec.subject_fetch(program) != crate::report::tabular::SubjectFetch::Never
@@ -7743,15 +7753,16 @@ impl RecordLookups {
 /// The `-subject` records that the reports of one query batch read (or its prefetch loads), in
 /// NCBI's read order: the subjects of the batch's Seq-aligns in the order of its reports (queries
 /// in order, each query's final hit list in the order that its writers write it), each record once
-/// where it follows itself (a subject's HSPs follow each other in its list). The one form in which
-/// the refusals take a batch's reads (`refuse_weak_batches`, `refuse_weak_reads`), whose rule is
-/// in order (`refuse_batch_reads`: a read finds the records held before it, never one read after
-/// it). Each program makes it from the hit lists that its writers write, after its last step that
-/// orders or cuts them (`SeqAlignReads::of_report`), never from a set of subject indices or a
-/// sorted one: line DBID item s7wk-pscut, combined review B1 (`blastdb-ids-20261021/R/ad73/
-/// s7cmbrv/`): tblastx's sorted (query, subject) pairs and blastn's hit lists before their final
-/// sort gave the file's order, and the in-order rule wrote a weakly found record's bytes where
-/// NCBI shows the other.
+/// where it follows itself (a subject's HSPs follow each other in its list); where the batch reads
+/// one by one and its pairwise report sorts its hits, the order of the sorted reports'
+/// reads (`SeqAlignReads::of_batch`). The one form in which the refusals take a batch's reads
+/// (`refuse_weak_batches`, `refuse_weak_reads`), whose rule is in order (`refuse_batch_reads`: a
+/// read finds the records held before it, never one read after it). Each program makes it from
+/// the hit lists that its writers write, after its last step that orders or cuts them
+/// (`SeqAlignReads::of_batch`), never in another order than its reports': line DBID item
+/// s7wk-pscut, combined review B1 (`blastdb-ids-20261021/R/ad73/s7cmbrv/`): tblastx's sorted
+/// (query, subject) pairs and blastn's hit lists before their final sort gave the file's order,
+/// and the in-order rule wrote a weakly found record's bytes where NCBI shows the other.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SeqAlignReads(Vec<usize>);
 
@@ -7761,6 +7772,48 @@ impl SeqAlignReads {
         let mut reads = SeqAlignReads::default();
         reads.extend(subjects);
         reads
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530 (cited at
+    // `hit_sort::ReportSort::sorts`)
+    /// The reads of a query batch of the queries `queries` (by query index) whose Seq-aligns'
+    /// subjects are `seq_aligns` (in the reports' order, `of_report`) and which reads its records
+    /// one by one or not (`one_by_one`), for a format whose report reads them as `reading` (its
+    /// `report::pairwise::PairwiseReading` where it is a pairwise one, outfmt 0 to 4; `None` for
+    /// the others). Where the batch reads one by one and the report sorts its hits
+    /// (`ReportSort::sorts_hits`, `-sorthits` 1 to 4), each query's report's reads in their order,
+    /// `read_order` of the query (the program's model of what the writer reads,
+    /// `x_pairwise_par::QueryGroup::read_order`, the one that its `-db` reports' loads take), in
+    /// `PairwiseReads::subjects`' order, the queries in theirs: NCBI's formatter sorts each
+    /// query's Seq-aligns before its description lines and alignments, which read the records, so
+    /// a record is looked up in the sorted order, and one whose id finds a record looked up before
+    /// it shows that one (`refuse_batch_reads`; probes of line DBID item s7sort,
+    /// `blastdb-ids-20261021/R/ad73/s7sort/p/`: blastp, blastn, blastx, tblastn and tblastx, b1s3,
+    /// sorted `pir||ABCD` before `pir|ABCD|`, shows the one for the other; b1s1 and b2s3, the
+    /// finder first, NCBI's bytes). Otherwise the Seq-aligns' order (`of_report`): the reports'
+    /// where they do not sort the hits, and a batch that prefetches loads its records at once,
+    /// before its reports (`refuse_weak_batches`). `read_order` runs only for a batch that reads
+    /// one by one with a report that sorts its hits.
+    pub fn of_batch(
+        reading: Option<crate::report::pairwise::PairwiseReading>,
+        one_by_one: bool,
+        queries: std::ops::Range<usize>,
+        seq_aligns: impl IntoIterator<Item = usize>,
+        mut read_order: impl FnMut(
+            usize,
+            crate::report::pairwise::PairwiseReading,
+        ) -> anyhow::Result<PairwiseReads>,
+    ) -> anyhow::Result<Self> {
+        match reading.filter(|reading| one_by_one && reading.sort.sorts_hits()) {
+            Some(reading) => {
+                let mut reads = SeqAlignReads::default();
+                for query in queries {
+                    reads.extend(read_order(query, reading)?.subjects());
+                }
+                Ok(reads)
+            }
+            None => Ok(SeqAlignReads::of_report(seq_aligns)),
+        }
     }
 
     /// Adds the subjects `subjects`, read after those before, each once where it follows itself.
@@ -7869,10 +7922,11 @@ impl FormatRecordHits {
 /// BLASTX's `native::BatchPrefetch::loads_one_by_one`) and its records with hits that the scope
 /// reads (by subject index, a record maybe more than once: one that reads one by one, those that
 /// its reports read; another, those that its prefetch loads, psiblast's also beyond the
-/// formatter's cut, blastp's `ReportValues::record_reads`): in a batch that reads one by one, of
-/// its records that had no hits in the earlier batches, each in the order of the batch's reads
-/// against the batch's records read before it and the records of the earlier batches (`earlier`
-/// and those of the batches before it in `batches`; `refuse_batch_reads`). NCBI's
+/// formatter's cut, blastp's `ReportValues::record_reads`; `SeqAlignReads::of_batch`, whose error,
+/// that of a model of the batch's sorted reports, is the refusal's): in a batch that reads one by
+/// one, of its records that had no hits in the earlier batches, each in the order of the batch's
+/// reads against the batch's records read before it and the records of the earlier batches
+/// (`earlier` and those of the batches before it in `batches`; `refuse_batch_reads`). NCBI's
 /// prefetch counts the Seq-aligns of one batch, so a batch whose own count stays within the limit
 /// reads each record by its own id (probe `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/`,
 /// xye_b1pf); its scope keeps the records loaded in the run's earlier batches, by their prefetch
@@ -7903,10 +7957,10 @@ pub fn refuse_weak_batches(
     lookups: RecordLookups,
     listing: &ArchiveListing,
     earlier: &mut RecordHits,
-    batches: impl IntoIterator<Item = (bool, SeqAlignReads)>,
+    batches: impl IntoIterator<Item = (bool, anyhow::Result<SeqAlignReads>)>,
     program: &str,
 ) -> anyhow::Result<()> {
-    let batches: Vec<(bool, SeqAlignReads)> = batches.into_iter().collect();
+    let batches: Vec<(bool, anyhow::Result<SeqAlignReads>)> = batches.into_iter().collect();
     // Nothing held, but whether the run's first archive is written (`RecordHits::archived`).
     let mut none_held = RecordHits {
         archived: earlier.archived,
@@ -7938,10 +7992,10 @@ pub fn refuse_weak_batches(
 /// reports NCBI's scope does not look up or whose bytes do not change by it, such as outfmt 8, 9,
 /// 12 and 18 and a table of fields that read no subject). Each batch of `batches` (the call's, in
 /// order) comes with whether it reads one by one, the records that its reports read or its
-/// prefetch loads (in the Seq-aligns' order where it reads one by one) and those that its PSSM
-/// reads, every subject that it includes, in their order (none where the call makes no PSSM; in
-/// a batch that prefetches, records that the prefetch loaded, which only the archive's check
-/// reads, `refuse_archive_reads`). NCBI makes a batch's PSSM after its
+/// prefetch loads (`SeqAlignReads::of_batch`, or its error, as `refuse_weak_batches`) and those
+/// that its PSSM reads, every subject that it includes, in their order (none where the call makes
+/// no PSSM; in a batch that prefetches, records that the prefetch loaded, which only the
+/// archive's check reads, `refuse_archive_reads`). NCBI makes a batch's PSSM after its
 /// reports (`PrintOneResultSet`, then `ComputePssmForNextIteration`), whatever the format, and
 /// reads each subject's letters by its Seq-align id (`refuse_batch_reads`): in a batch that reads
 /// one by one, the reports' records are refused as `refuse_weak_batches` does (where `lookups`
@@ -7972,10 +8026,10 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
     listing: &ArchiveListing,
     archive_written: bool,
     earlier: &mut RecordHits,
-    batches: impl IntoIterator<Item = (bool, SeqAlignReads, P)>,
+    batches: impl IntoIterator<Item = (bool, anyhow::Result<SeqAlignReads>, P)>,
     program: &str,
 ) -> anyhow::Result<()> {
-    let batches: Vec<(bool, SeqAlignReads, Vec<usize>)> = batches
+    let batches: Vec<(bool, anyhow::Result<SeqAlignReads>, Vec<usize>)> = batches
         .into_iter()
         .map(|(one_by_one, reads, pssm)| (one_by_one, reads, pssm.into_iter().collect()))
         .collect();
@@ -8001,6 +8055,7 @@ pub fn refuse_weak_reads<P: IntoIterator<Item = usize>>(
     }
     let mut held = HeldBefore::of(earlier.keyed(records));
     for (one_by_one, reads, pssm) in batches {
+        let reads = reads?;
         if let Some(archive) = archive.as_mut() {
             refuse_archive_reads(
                 records,
@@ -8267,14 +8322,14 @@ fn weak_key_records(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:420-450 (cited at
 // `refuse_weak_reads`)
 /// LOSAT's refusal of the reads of one query batch that reads its records one by one, in NCBI's
-/// order: its reports' (`reports.0`, in the Seq-aligns' order, `SeqAlignReads`; refused where
-/// `reports.1`, the format's lookups, says that its reports show them; in either order where the
-/// reports sort the hits, `RecordLookups::PrefetchOffSorted`: each is held before any is read),
-/// then its PSSM's (`pssm`, in their order), each against the records that NCBI's scope holds
-/// before it (`held`, those of the earlier calls and batches, and the batch's reads before it that
-/// found none): a read of a record that the scope does not hold that finds a held record weakly
-/// (`seqid::relation::weak_keys` of its ids among the other's `kind_keys`) shows that record in
-/// its place, or the PSSM takes its letters.
+/// order: its reports' (`reports.0`, in the order of the reports' reads, `SeqAlignReads`: the
+/// Seq-aligns' or, for a pairwise report that sorts its hits, the sorted one,
+/// `SeqAlignReads::of_batch`; refused where `reports.1`, the format's lookups, says that its
+/// reports show them), then its PSSM's (`pssm`, in their order), each against the records that
+/// NCBI's scope holds before it (`held`, those of the earlier calls and batches, and the batch's
+/// reads before it that found none): a read of a record that the scope does not hold that finds a
+/// held record weakly (`seqid::relation::weak_keys` of its ids among the other's `kind_keys`)
+/// shows that record in its place, or the PSSM takes its letters.
 /// The lookups are one-way for some ids (`pir|ABCD|` finds `pir||ABCD`, not the reverse), so a
 /// read never finds a record read after it (probes of line DBID item s7wk-pscut review 2,
 /// `blastdb-ids-20261021/R/ad72/pscutrv2/work/p/`: p1m2i1, p1m2, bp1m2, bp1m2f0 NCBI's bytes,
@@ -8293,16 +8348,6 @@ fn refuse_batch_reads(
     let mut holds = std::collections::HashSet::new();
     let (reports, lookups) = reports;
     let shown = lookups.is_some();
-    let sorted = lookups == Some(RecordLookups::PrefetchOffSorted);
-    if sorted {
-        // Each of the reports' records is held before any is read (a record held before the batch
-        // too: the lookups find it there first, `HeldKinds::finds`).
-        for index in reports.iter() {
-            if let Some(ids) = records.get(index).copied().flatten() {
-                scope.hold(index, ids);
-            }
-        }
-    }
     let reads = reports
         .iter()
         .map(|index| (false, index))
@@ -8329,11 +8374,7 @@ fn refuse_batch_reads(
                     records,
                     index,
                     found,
-                    if sorted {
-                        PREFETCH_OFF_SORTED
-                    } else {
-                        PREFETCH_OFF_SHOWN
-                    },
+                    PREFETCH_OFF_SHOWN,
                     program,
                 ));
             }
@@ -8357,10 +8398,6 @@ const PREFETCH_BEFORE_ARCHIVE: &str = "where the prefetch of a query batch (PRE_
 
 /// Where NCBI's PSSM made after the archive takes a record found weakly (`refuse_archive_reads`).
 const PSSM_AFTER_ARCHIVE: &str = "where the archive (-outfmt 11) lists one as the other and a PSSM made after it and written to -out_pssm or -out_ascii_pssm (the next round's, -num_iterations, or the last round's, -save_pssm_after_last_round) reads that one, the PSSM takes the letters of";
-
-/// `PREFETCH_OFF_SHOWN` of a pairwise report that sorts its hits
-/// (`RecordLookups::PrefetchOffSorted`).
-const PREFETCH_OFF_SORTED: &str = "where both have hits in a query batch whose prefetch is off (PRE_FETCH_SEQS_LIMIT) or fails, or one there and the other in an earlier batch, the reports, reading them in the order of -sorthits, may show";
 
 /// Whether one of the `-subject` records `records` (as `refuse_weak_records`, by subject index)
 /// has an id by which NCBI's scope may find another of them weakly, whatever the order of their
@@ -8462,7 +8499,6 @@ pub fn refuse_weak_records(
     let where_ = match lookups {
         RecordLookups::Archive => return archive_listed(records).check(program),
         RecordLookups::PrefetchOff => PREFETCH_OFF_SHOWN,
-        RecordLookups::PrefetchOffSorted => PREFETCH_OFF_SORTED,
     };
     let considered: Vec<usize> = (0..records.len())
         .filter(|&index| with_hits(index))
@@ -10329,6 +10365,64 @@ impl CallScopes {
     }
 }
 
+// No NCBI counterpart: indexing only.
+/// The subjects that a call's walk leaves out of its loads, by report and key
+/// ([`CallReads::found`], [`HitLoads::found`]), held as (key, report) pairs in order: whether the
+/// scope of some report of a range finds a key ([`HitLoads::found_in`], asked for each subject
+/// of a batch's reports with the batch's range) is one binary search, not a test per report of
+/// the range (line PAUD PRE-FOUNDIN: a self-search, whose batches find their own queries among
+/// the subjects, tested each subject against every report of its batch). The one record of the
+/// found subjects in the loads: made from `CallReads::found` (`HitLoads::after_in`) and renamed
+/// with the keys (`HitLoads::renamed`) by [`FoundSubjects::new`] alone. 16 bytes a pair, at most
+/// the pairs of `CallReads::found` (whose hash set holds 17 bytes a pair and its free slots);
+/// empty, with nothing allocated, where no reported subject is found.
+#[derive(Debug, Default)]
+struct FoundSubjects(Vec<(usize, usize)>);
+
+impl FoundSubjects {
+    /// The subjects `found` (report, key), in any order, each pair kept once.
+    fn new(found: impl IntoIterator<Item = (usize, usize)>) -> Self {
+        let mut by_key: Vec<(usize, usize)> = found
+            .into_iter()
+            .map(|(report, key)| (key, report))
+            .collect();
+        by_key.sort_unstable();
+        by_key.dedup();
+        FoundSubjects(by_key)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether the scope of report `report` finds the subject `key`.
+    fn has(&self, report: usize, key: usize) -> bool {
+        self.0.binary_search(&(key, report)).is_ok()
+    }
+
+    /// Whether the scope of some report of `reports` finds the subject `key`: the first pair of
+    /// `key` at or after the range's start is before its end (none in an empty range).
+    fn has_in(&self, reports: std::ops::Range<usize>, key: usize) -> bool {
+        let first = self.0.partition_point(|&pair| pair < (key, reports.start));
+        self.0
+            .get(first)
+            .is_some_and(|&(found, report)| found == key && report < reports.end)
+    }
+
+    /// The pairs (report, key), by key and then report.
+    fn pairs(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.0.iter().map(|&(key, report)| (report, key))
+    }
+
+    /// The subjects with each key renamed by `key` (one that `key` does not name is dropped).
+    fn renamed(self, key: impl Fn(usize) -> Option<usize>) -> Self {
+        FoundSubjects::new(
+            self.pairs()
+                .filter_map(|(report, old)| Some((report, key(old)?))),
+        )
+    }
+}
+
 /// [`HitLoad`] of each subject of a call's reports, by the key that the caller gives its subjects
 /// (a rank, or an ordinal id): those whose lookup throws where a report reaches them, with the
 /// exception, those for which a load gives another sequence ([`ScopeWalk`]), and those that no
@@ -10428,8 +10522,9 @@ pub struct HitLoads {
     /// (`HitLoads::unordered`, whose holders are only possible).
     writes_shown: bool,
     /// The subjects that the walk leaves out of its loads, by report and key
-    /// ([`CallReads::found`], [`HitLoads::found`]): empty where no reported subject is found.
-    found: std::collections::HashSet<(usize, usize)>,
+    /// ([`CallReads::found`], [`HitLoads::found`], by key for [`HitLoads::found_in`]): empty
+    /// where no reported subject is found.
+    found: FoundSubjects,
     /// The subjects that the scope of every report that reaches them finds as a query and that
     /// no report or read loads ([`HitLoads::loaded`]: not loaded): empty where no reported
     /// subject is found.
@@ -11065,7 +11160,7 @@ impl HitLoads {
         scopes: Option<rustc_hash::FxHashSet<usize>>,
     ) -> Self {
         let mut loads = HitLoads {
-            found: call.found.clone(),
+            found: FoundSubjects::new(call.found.iter().copied()),
             domain: call.domain.clone(),
             ..HitLoads::default()
         };
@@ -12673,11 +12768,7 @@ impl HitLoads {
             made: self.made,
             carried: self.carried,
             held_out: self.held_out,
-            found: self
-                .found
-                .into_iter()
-                .filter_map(|(report, old)| Some((report, key(old)?)))
-                .collect(),
+            found: self.found.renamed(&key),
             found_only: self.found_only.into_iter().filter_map(&key).collect(),
             made_reads: self.made_reads.into_iter().filter_map(&key).collect(),
             domain: self.domain.into_iter().filter_map(&key).collect(),
@@ -12878,14 +12969,15 @@ impl HitLoads {
     /// header, no taxonomy text of a blob: `common::database::subject_read_texts`), and its rows,
     /// the found query's, look no taxid up ([`HitLoads::loaded_in`]).
     pub fn found(&self, report: usize, key: usize) -> bool {
-        !self.found.is_empty() && self.found.contains(&(report, key))
+        self.found.has(report, key)
     }
 
     /// Whether the scope of the batch of some report of `reports` finds the subject `key` as a
     /// query ([`HitLoads::found`]): for a batch's reports, NCBI's data loader loaded nothing of
-    /// it for the batch (the run's record of the batch's loads leaves it out).
-    pub fn found_in(&self, mut reports: std::ops::Range<usize>, key: usize) -> bool {
-        !self.found.is_empty() && reports.any(|report| self.found.contains(&(report, key)))
+    /// it for the batch (the run's record of the batch's loads leaves it out). One search of the
+    /// found subjects by key ([`FoundSubjects::has_in`]), whatever the range's length.
+    pub fn found_in(&self, reports: std::ops::Range<usize>, key: usize) -> bool {
+        self.found.has_in(reports, key)
     }
 
     /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`).
@@ -13247,7 +13339,7 @@ impl HitLoads {
     /// scope of the report's query finds as a query ([`HitLoads::found_in`]).
     #[cfg(test)]
     pub(crate) fn finding(mut self, found: &[(usize, usize)]) -> Self {
-        self.found.extend(found);
+        self.found = FoundSubjects::new(self.found.pairs().chain(found.iter().copied()));
         self
     }
 

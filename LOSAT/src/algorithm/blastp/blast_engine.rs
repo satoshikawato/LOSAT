@@ -12388,9 +12388,16 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     let source = batch_scopes
         .in_pssm()
         .and_then(|psi| psi.query_source.as_deref());
+    // The holders of a call of psiblast's or deltablast's rounds (`all_queries`): the run's
+    // queries up to the call's last, which NCBI's scope holds at its report (a batch of one
+    // query a round, `ResolvedBlastpArgs::query_batch_size`), as `held` gives a batch's below:
+    // not a later query's record, which NCBI reads after (probes p1 and d1 of decision
+    // KB-84-2011-B1: at the first query NCBI writes `gb|KCW91004.1|` where a walk of every
+    // query takes the second's `.2`).
+    let held_end = scopes.first() + query_records.len();
     let record = |query: usize| {
         let found = match all_queries {
-            Some(all) => all.get(query)?,
+            Some(all) => all.get(query).filter(|_| query < held_end)?,
             None => query_records.get(query.checked_sub(scopes.first())?)?,
         };
         Some(crate::report::query_bioseq::QueryRecordRef::of(found).with_source(source))

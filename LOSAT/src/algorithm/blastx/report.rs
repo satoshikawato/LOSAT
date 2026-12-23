@@ -1486,13 +1486,15 @@ pub(super) fn pairwise_hits(
 // by the row's width (three nucleotides a residue here), counted from the segment's end on the
 // minus strand.
 /// The outfmt 0 query row `row` of a display alignment (`DisplayAlignment::qseq`, of the 1-based
-/// record positions `ends`, `qstart` and `qend`, on the frame `frame`) with its masks in lower
-/// case, which it sets as row 0 of `masks` (`HspMasks`, the rows' builder's, which keeps its
-/// buffers from row to row): the query's masks of the row's frame (`query_masks`,
-/// `masks_by_frame`; record positions) at the row's columns of `x_FillLocList`
-/// (`query_anchored::fill_row_loc_list`: the row's nucleotides from its first to its last, three
-/// a residue, on the frame's strand), in the masks' order, which `x_OutputSeq` puts in lower
-/// case. A mask of another frame never shows on the row (`x_OutputSeq` passes over it), so the
+/// record positions `ends`, `qstart` and `qend`, on the plus strand where `plus`, shown on the
+/// frame `frame`) with its masks in lower case, which it sets as row 0 of `masks` (`HspMasks`,
+/// the rows' builder's, which keeps its buffers from row to row): the query's masks of the row's
+/// shown frame (`query_masks`, `masks_by_frame`; record positions) at the row's columns of
+/// `x_FillLocList` (`query_anchored::fill_row_loc_list`: the row's nucleotides from its first to
+/// its last, three a residue, on the row's strand), in the masks' order, which `x_OutputSeq` puts
+/// in lower case. The shown frame is the row's but on a minus row past the end of
+/// blast_formatter's query record read now shorter than the one searched
+/// (`report::pairwise::shown_frame`), whose masks are those of that frame. A mask of another frame never shows on the row (`x_OutputSeq` passes over it), so the
 /// row does not hold it. The row comes back so, as the hit records that the library API and
 /// LOSAT Web hand out show it. An HSP without query letters (an ungapped HSP of length 0,
 /// `-window_size 0`) has no mask. `subject` is the subject's row where the rows' Seq-ids match: a
@@ -1501,7 +1503,7 @@ pub(super) fn pairwise_hits(
 fn query_row_masks<R: Fn(usize) -> bool>(
     row: String,
     ends: (i32, i32),
-    frame: i8,
+    (frame, plus): (i8, bool),
     query_masks: &[(i8, MaskSeek<u32>)],
     subject: Option<crate::report::query_anchored::LocRow<'_, R>>,
     masks: &mut crate::report::query_anchored::HspMasks,
@@ -1534,7 +1536,7 @@ fn query_row_masks<R: Fn(usize) -> bool>(
             letters,
             residue: |column: usize| letters[column] != b'-',
             seq_range: (u64::from(range.0), u64::from(range.1)),
-            plus: frame > 0,
+            plus,
             width: 3,
         },
         subject,
@@ -1549,8 +1551,10 @@ fn query_row_masks<R: Fn(usize) -> bool>(
 
 /// One row's step of the pairwise rows' masks, as BLASTX's search (`pairwise_hits`) and
 /// blast_formatter take it: the hit's query row of its record positions (`q_start`, `q_end`) and
-/// frame with its masks in lower case (`query_row_masks`, through the subject's row where `pair`
-/// says the rows' Seq-ids match); the rows' one `HspMasks` (`row_masks`) is cleared at each row
+/// frame with the masks of its shown frame in its record of `query_length` nucleotides
+/// (`PairwiseHit::shown_query_frame`; the search's row lies inside its record, where it is the
+/// row's frame) in lower case (`query_row_masks`, through the subject's row where `pair` says the
+/// rows' Seq-ids match); the rows' one `HspMasks` (`row_masks`) is cleared at each row
 /// under `-html`, where the row's masks then go to `html_masks` (the rows' order). The lists are
 /// otherwise left to the next row (`query_anchored::output_seq`).
 #[inline]
@@ -1580,13 +1584,16 @@ pub(crate) fn lower_row_masks(
             plus: true,
             width: 1,
         });
-    if let Some(frame) = hit.query_frame {
+    if let Some((frame, shown)) = hit
+        .query_frame
+        .zip(hit.shown_query_frame(hit.hit.query_length))
+    {
         if let Some(row) = hit.query_seq.take() {
             let ends = (hit.hit.q_start as i32, hit.hit.q_end as i32);
             hit.query_seq = Some(query_row_masks(
                 row,
                 ends,
-                frame,
+                (shown, frame > 0),
                 query_masks,
                 subject_row,
                 row_masks,

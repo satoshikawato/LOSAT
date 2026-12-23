@@ -4596,3 +4596,8 @@ of15_sh_bx_d1_pf0	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_bx_d1.as
 6i_qx_1	-archive in/6i_qx.asn -outfmt 1
 6i_qx_0h	-archive in/6i_qx.asn -outfmt 0 -html
 6i_tnd_0h	-archive in/6i_tnd.asn -outfmt 0 -html
+# Rows from 6i_tnd_B_0 on (item 6i, review R-6I-1b of PR #1997, 2026-12-08, and agent 6I-R2 of ad-RG-F3-93, 2026-12-23; remaining-gaps-20261112/F/f3/tmp/r6i1/REVIEW.md M2 and L1): in/6i_tnd_B.asn and in/6i_tnd_C.asn are in/6i_tnd.asn with its Seq-aligns reordered by hand (the review's r6i1/p5/tnd_B.asn and tnd_C.asn). 6i_tnd_B: the "nowhere" run is nowhere#2, nowhere#3, then nowhere#1 renamed lcl|NOWHERE, the HSP whose row ends inside a codon past the current end of the in/db/6i_d150 record: its skip line names that Seq-align's own id text (NOWHERE). 6i_tnd_C: the Seq-aligns nowhere#2, AB000012#1 (skipped), nowhere#3, AB000012#2, fill1: no subject heading after the skipped Seq-align (the subject before it stays the previous one), and the -html heading ranks count no subject whose every alignment is skipped. NCBI's blast_formatter (the official release build on the local machine, under unshare -rn) ran twice on each row with identical bytes and rc 0, on 2026-12-08 and again on 2026-12-23 with the same bytes.
+6i_tnd_B_0	-archive in/6i_tnd_B.asn -outfmt 0
+6i_tnd_B_0h	-archive in/6i_tnd_B.asn -outfmt 0 -html
+6i_tnd_C_0	-archive in/6i_tnd_C.asn -outfmt 0
+6i_tnd_C_0h	-archive in/6i_tnd_C.asn -outfmt 0 -html

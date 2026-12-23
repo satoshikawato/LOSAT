@@ -7719,16 +7719,13 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
     // Only a report with HSPs that NCBI cannot convert (`unconverted`) throws in the `-html`
     // Dense-segs, so ordinary reports skip allocating Seq-id texts.
     fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.config
-            .unconverted
-            .is_some()
-            .then(|| {
-                subject_alignment_id_texts(
-                    &self.report.parsed_subjects,
-                    self.report.subject_oids.as_deref(),
-                    s_idx,
-                )
-            })
+        self.config.unconverted.is_some().then(|| {
+            subject_alignment_id_texts(
+                &self.report.parsed_subjects,
+                self.report.subject_oids.as_deref(),
+                s_idx,
+            )
+        })
     }
 
     fn view(&self) -> PairwiseView {

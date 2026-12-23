@@ -25,7 +25,7 @@ use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
 use super::refusals::{self, Refusal};
-use super::search_program::{blast_type, program_type};
+use super::search_program::{blast_type, program_type, ProgramType};
 use super::{Options, PROGRAM};
 use crate::algorithm::common::database::{
     database_error, database_error_of, list_warning_line, open_search_database, pairwise_database,
@@ -171,15 +171,18 @@ pub(crate) struct ArchiveDatabases {
     /// Those options name a filtering algorithm (`db_filtering_algorithm_id` other than -1),
     /// whose description `opened_database` reads of each database.
     filtering: bool,
+    /// The program of those options (`program_type`), which decides what SAM and the organism
+    /// report read of each database (`SubjectReads::of`); none where they were not read.
+    program: Option<ProgramType>,
 }
 
 impl ArchiveDatabases {
     /// What the run of `run_use` (the command line's, `log_inputs::db_use`) can open of the
-    /// files of each database: that, and what the archive's options ask
+    /// files of each database: that, and what the archive's options ask and their program decides
     /// (`DbUse::note_archive_options`).
     pub(crate) fn use_of(&self, run_use: DbUse) -> DbUse {
         let mut db_use = run_use;
-        db_use.note_archive_options(self.taxid_list, self.filtering);
+        db_use.note_archive_options(self.taxid_list, self.filtering, self.program);
         db_use
     }
 }
@@ -221,6 +224,7 @@ pub(crate) fn archive_databases(path: &OsStr) -> ArchiveDatabases {
             }
             found.taxid_list = is_set(&options.taxid_list);
             found.filtering = options.db_filtering_algorithm_id.is_some_and(|id| id != -1);
+            found.program = Some(program_type(options.program));
         }
         if let Subject::Database(name) = &request.subject {
             let seqtype = if request.db_is_protein() {
@@ -933,7 +937,7 @@ impl<'r, 'o> Run<'r, 'o> {
         // A negative hit list size (an archive that NCBI's searches do not write, probes
         // P9.005, P9.009): `ExtractAlgorithmOptions` keeps it where no option sets the size, and
         // posts its warning (`hitlist_size < 5`) as for 0, which the handler reads in its place.
-        let formatting = extract_formatting(self.options, self.hitlist.max(0) as usize)?;
+        let formatting = extract_formatting(self.options, self.hitlist)?;
         post_line(&mut self.output, diag, &formatting.warnings);
         let set_hitlist = self.options_set_hitlist(formatting.choice.number);
         if self.hitlist >= 0 || set_hitlist {
@@ -1126,10 +1130,14 @@ impl<'r, 'o> Run<'r, 'o> {
                 subject_index: &self.subject_index,
             };
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
-            // The `@PG` line's command line: the process's arguments on the command line, none
-            // in a library or LOSAT Web run (the search programs' rule).
-            let command_line =
-                (sam && self.output.files.command_line()).then(crate::cli::command_line_bytes);
+            // The `@PG` line's command line, the run's (`OpenFiles::cmdline_args`): the process's
+            // arguments on the command line, `losat blast_formatter ` and the words in LOSAT Web,
+            // none in a library call.
+            let command_line = if sam {
+                self.output.files.cmdline_args()
+            } else {
+                None
+            };
             let mut sink = TabularSink {
                 output: &mut self.output,
                 diag,

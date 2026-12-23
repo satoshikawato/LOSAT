@@ -212,7 +212,10 @@ test('a -logfile name follows the run directory files, and /dev/stderr is the Wa
       await expect(page.getByTestId('run-diagnostics')).toHaveText(warning.trimEnd());
       await expect(page.getByTestId('run-diagnostics-place')).toHaveCount(0);
       if (native !== undefined) {
-        expect(native.stderr.toString('utf8'), `${id} -logfile ${name}: the CLI's standard error`).toBe(warning);
+        // The page is the command line on Linux. On macOS the file system of /dev reports no free space, where NCBI
+        // BLAST+ writes no message (LOSAT/src/blastinput/ncbi_environment.rs, diag_target).
+        const said = name.startsWith('/dev/') && process.platform === 'darwin' ? '' : warning;
+        expect(native.stderr.toString('utf8'), `${id} -logfile ${name}: the CLI's standard error`).toBe(said);
         expect(native.file, `${id} -logfile ${name}: no file`).toBeUndefined();
       }
       continue;
@@ -419,9 +422,9 @@ test("TBLASTX with -logfile: the outputs that could not be written point to wher
     await chooseRun(page, run);
     await expect(notice(kind)).toHaveText(text);
     await page.getByTestId('results-view-outputs').click();
-    await page.getByTestId('format-6').click();
+    await page.getByTestId('output-format').selectOption('6');
     await expect(page.getByTestId('outputs-not-written')).toHaveText(`outfmt 6 could not be written: its error is ${place}.`);
-    await page.getByTestId('format-0').click();
+    await page.getByTestId('output-format').selectOption('0');
     await expect(page.getByTestId('outputs-not-written')).toHaveCount(0);
     if (file === undefined) {
       await expect(page.getByTestId('format-run-files')).toHaveCount(0);

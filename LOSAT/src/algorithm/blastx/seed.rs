@@ -220,6 +220,15 @@ impl Diagonals {
         );
         Ok(n)
     }
+    // No NCBI counterpart: `new`'s check of the length without its table. The flow across query
+    // chunks (blastx/x_subject_flow.rs) checks a chunk's length where the serial loop makes its
+    // table, and a thread makes a table of that length when it first searches a task of the chunk
+    // (most chunks have the length of the table the thread has).
+    /// `Err` exactly where `new(query_length, window)` returns one.
+    #[cfg(feature = "parallel")]
+    pub(crate) fn x_check_length(query_length: usize, window: i32) -> Result<()> {
+        Self::array_length(query_length, window).map(drop)
+    }
     // No NCBI counterpart: buffer reuse only (LOSAT_X_BXDIAGKEEP, blastx/x_bx_mem.rs). The entries,
     // offset and window `new(query_length, window)` gives, in this table's own allocation, which
     // `reserve_exact` grows where it is short (a reallocation, as `x_lut_direct::x_zeroed` grows

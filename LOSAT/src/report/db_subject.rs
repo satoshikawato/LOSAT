@@ -5818,6 +5818,18 @@ impl ParsedSubject {
         self.resolution.found.as_ref()
     }
 
+    /// Whether, in an API call after the first, another sequence may hold this subject's
+    /// Seq-align id from the calls before, or LOSAT cannot list them ([`ScopeHolders`]).
+    pub fn has_unrecorded_holders(&self) -> bool {
+        self.resolution.unrecorded.loader.first().is_some()
+            || self.resolution.unrecorded.scope.first().is_some()
+    }
+
+    /// The definition lines as a set.
+    pub(crate) fn defline_set(&self) -> &DeflineSet {
+        &self.set
+    }
+
     /// Whether unrecorded-call holders for this subject could not be listed
     /// (`Holders::Unknown`).
     pub fn holders_unknown(&self) -> bool {
@@ -7082,7 +7094,7 @@ impl ParsedSubject {
             let start = out.len();
             out.push(if first { b'>' } else { b' ' });
             match html {
-                None => alignment_line_id(defline, self.show_gis, &mut out),
+                None => alignment_line_id(defline, self.show_gis, self.record, &mut out),
                 Some(html) => {
                     if max_lines > html_ids::MAX_SHOWN_LINES && shown == html_ids::SHOWN_LINES + 1 {
                         let hidden = max_lines - html_ids::SHOWN_LINES;
@@ -7096,7 +7108,7 @@ impl ParsedSubject {
                             defline.gi(),
                             defline.taxid.unwrap_or(0),
                             !self.record,
-                            |out| alignment_line_id(defline, self.show_gis, out),
+                            |out| alignment_line_id(defline, self.show_gis, self.record, out),
                             &mut out,
                         ) {
                             Ok(label) => id_label = label,
@@ -7108,7 +7120,10 @@ impl ParsedSubject {
                     }
                 }
             }
-            if !first || out.len() - start > 1 {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2361, 2461-2463
+            // The line of a Bioseq without definition lines (`self.record`) always has the space,
+            // also after a bare `>` whose id is left out (`alignment_line_id`).
+            if self.record || !first || out.len() - start > 1 {
                 out.push(b' ');
             }
             first = false;
@@ -9593,6 +9608,235 @@ impl From<Option<RunThrow>> for FormatThrow {
     }
 }
 
+/// One throw answer of a call ([`FormatAnswers`]): what decides the loads of its formats' NCBI
+/// run alone, so that formats of equal answers load alike (lead decision L19 (1)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FormatAnswer {
+    /// What the formats do where a subject's lookup throws.
+    pub throw: FormatThrow,
+    /// Whether the query batches of the formats' run prefetch by the other answer of NCBI's
+    /// `s_PreFetchSeqs` than those of the call's first format (outfmt 6 after outfmt 8, or the
+    /// reverse): `common::database::FormatBatches::by_other`, a call having two kinds of batches
+    /// at most.
+    pub by_other: bool,
+}
+
+/// The answer of a format whose batches prefetch as those of the call's first.
+impl From<FormatThrow> for FormatAnswer {
+    fn from(throw: FormatThrow) -> Self {
+        FormatAnswer {
+            throw,
+            by_other: false,
+        }
+    }
+}
+
+/// The throw answers of a call's formats (line RG item X7-2h, lead answer L14): each format's
+/// own [`FormatAnswer`], the answer of its NCBI run alone, the formats whose answers are equal
+/// sharing one, in the order of their first format. A call walks its reports' loads once per
+/// answer, with that answer's batches (`blastp::report_prep::AnswerBatches`) and run record
+/// (`common::database::TaxdbRun::loads_before`), and each format reads the walk, the records and
+/// the checks of its own answer (`query_bioseq::per_answer`, [`RecordSets`]). A call of one format, or of formats that answer
+/// alike, has one answer: the one walk of the ordinary path. A call with no format has the answer
+/// of a format that reads nothing ([`FormatThrow::Unread`]), so that every call has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FormatAnswers {
+    /// The distinct answers, in the order of their first format; never empty.
+    answers: Vec<FormatAnswer>,
+    /// Each format's answer (an index of `answers`), by its position in the call's format list;
+    /// empty where the call has one answer, which is every format's.
+    of_format: Vec<usize>,
+    /// The refusal of a lookup that throws of a call whose formats refuse it together
+    /// ([`FormatAnswers::refused`]); `None` elsewhere.
+    refusal: Option<ThrowRefusal>,
+}
+
+impl FormatAnswers {
+    /// The answer of the call's first format: the one answer of a call whose formats agree, and
+    /// the walk that the run-wide reads take (the posts and texts of the first format's own).
+    pub const FIRST: usize = 0;
+
+    /// The call's one answer `answer`, which every format reads.
+    pub fn one(answer: FormatThrow) -> Self {
+        FormatAnswers {
+            answers: vec![answer.into()],
+            of_format: Vec::new(),
+            refusal: None,
+        }
+    }
+
+    /// The answers of a call whose formats answer `formats` (each its own, in the call's order),
+    /// equal answers kept once, at their first format.
+    pub fn of_formats(formats: impl IntoIterator<Item = FormatAnswer>) -> Self {
+        let mut answers: Vec<FormatAnswer> = Vec::new();
+        let of_format: Vec<usize> = formats
+            .into_iter()
+            .map(
+                |answer| match answers.iter().position(|known| *known == answer) {
+                    Some(index) => index,
+                    None => {
+                        answers.push(answer);
+                        answers.len() - 1
+                    }
+                },
+            )
+            .collect();
+        match answers.len() {
+            0 => Self::one(FormatThrow::Unread),
+            1 => Self::one(answers[0].throw),
+            _ => FormatAnswers {
+                answers,
+                of_format,
+                refusal: None,
+            },
+        }
+    }
+
+    /// The answers of a call whose formats answer `formats` (each its own) and refuse a lookup
+    /// that throws together (`refusal`: their runs end apart after it, where the call has one
+    /// result; `blastp::report_prep::run_answers`): the refusal is every format's answer, each kind
+    /// of batches an answer of its own, but that of an answer none of whose formats reads the
+    /// subjects ([`FormatThrow::Unread`]: the archive, the Seq-annots, a table of no field of the
+    /// subject), which keeps theirs. No load of their runs meets the throw, which the walks of the
+    /// formats that read find, and their walk stays their runs' alone (no report loads a subject),
+    /// not the refusal's, which loads every subject in an order that LOSAT does not know
+    /// (`HitLoads::unordered`, whose holders the PSSM's reads would refuse where those runs read
+    /// the subject's own letters). The formats share the answers that the refusal gives them, so
+    /// the call walks no more than with the refusal alone.
+    pub fn refused(formats: &[FormatAnswer], refusal: ThrowRefusal) -> Self {
+        let mut answers = Self::of_formats(formats.iter().map(|answer| FormatAnswer {
+            throw: FormatThrow::Refused(refusal),
+            ..*answer
+        }));
+        let FormatAnswers {
+            answers: made,
+            of_format,
+            ..
+        } = &mut answers;
+        for (index, answer) in made.iter_mut().enumerate() {
+            // `of_format` is empty where the call has one answer, every format's.
+            let reads = formats.iter().enumerate().any(|(at, format)| {
+                of_format.get(at).copied().unwrap_or(Self::FIRST) == index
+                    && format.throw != FormatThrow::Unread
+            });
+            if !reads {
+                answer.throw = FormatThrow::Unread;
+            }
+        }
+        answers.refusal = Some(refusal);
+        answers
+    }
+
+    /// The distinct answers, in the order of their first format (index = answer).
+    pub fn answers(&self) -> &[FormatAnswer] {
+        &self.answers
+    }
+
+    /// The call's answer to a lookup that throws, which its held XML2 and JSON report takes to
+    /// the next call (`HeldCarry::run`): the refusal of a call whose formats refuse it together
+    /// ([`FormatAnswers::refused`]), else the answer of the call's first format
+    /// ([`Self::FIRST`]), whose batches are the call's.
+    pub fn run_throw(&self) -> FormatThrow {
+        self.refusal
+            .map_or(self.answers[Self::FIRST].throw, FormatThrow::Refused)
+    }
+
+    /// The answer (an index of [`Self::answers`]) of the format at position `format` of the
+    /// call's format list.
+    pub fn answer_of(&self, format: usize) -> usize {
+        if self.answers.len() == 1 {
+            Self::FIRST
+        } else {
+            self.of_format[format]
+        }
+    }
+}
+
+/// Places that a [`RecordSets`] fills: each place, by its index, holds a value that a set puts
+/// there and takes back.
+pub trait RecordPlaces<V> {
+    /// Puts `value` at `place` and returns what was there; `None` (and nothing put) where there
+    /// is no such place.
+    fn swap(&mut self, place: usize, value: V) -> Option<V>;
+}
+
+impl<V> RecordPlaces<V> for [V] {
+    fn swap(&mut self, place: usize, value: V) -> Option<V> {
+        self.get_mut(place)
+            .map(|slot| std::mem::replace(slot, value))
+    }
+}
+
+/// The record sets of a call's throw answers (line RG item X7-2h, lead answer L14;
+/// [`FormatAnswers`]): what each answer's walk puts in the subjects' places before a format of
+/// that answer is written (the holders' records, by the subject's rank), answers whose lists are
+/// equal (`==` of each place and value: an `Arc`'s contents, not its address) sharing one set.
+/// [`RecordSets::enter`] puts a set in, after taking back what the set entered before put there,
+/// so that every format's writers read its own answer's records where they read them today. A
+/// call with one set enters it once and keeps nothing to take back.
+#[derive(Debug)]
+pub struct RecordSets<V> {
+    /// The distinct sets, each a list of (place, value).
+    sets: Vec<Vec<(usize, V)>>,
+    /// Each answer's set (an index of `sets`).
+    of_answer: Vec<usize>,
+    /// The set in the places now, if any.
+    entered: Option<usize>,
+    /// What the entered set replaced, in the order it was put (with two sets or more).
+    kept: Vec<(usize, V)>,
+}
+
+impl<V: Clone + PartialEq> RecordSets<V> {
+    /// The sets of answers whose walks give the (place, value) lists `lists`, by answer.
+    pub fn of_answers(lists: impl IntoIterator<Item = Vec<(usize, V)>>) -> Self {
+        let mut sets: Vec<Vec<(usize, V)>> = Vec::new();
+        let of_answer = lists
+            .into_iter()
+            .map(|list| match sets.iter().position(|set| *set == list) {
+                Some(index) => index,
+                None => {
+                    sets.push(list);
+                    sets.len() - 1
+                }
+            })
+            .collect();
+        RecordSets {
+            sets,
+            of_answer,
+            entered: None,
+            kept: Vec::new(),
+        }
+    }
+
+    /// The number of distinct sets.
+    #[cfg(test)]
+    pub fn sets(&self) -> usize {
+        self.sets.len()
+    }
+
+    /// Puts the set of answer `answer` in `places`: nothing where it is in already; else what
+    /// the set entered before replaced is put back (last put first), then each value of the set
+    /// is put at its place.
+    pub fn enter<P: RecordPlaces<V> + ?Sized>(&mut self, answer: usize, places: &mut P) {
+        let set = self.of_answer[answer];
+        if self.entered == Some(set) {
+            return;
+        }
+        while let Some((place, value)) = self.kept.pop() {
+            places.swap(place, value);
+        }
+        let keep = self.sets.len() > 1;
+        for (place, value) in &self.sets[set] {
+            if let Some(before) = places.swap(*place, value.clone()) {
+                if keep {
+                    self.kept.push((*place, before));
+                }
+            }
+        }
+        self.entered = Some(set);
+    }
+}
+
 /// The report and field list of the `-outfmt` value `outfmt` as NCBI reads it
 /// (`app::parse_formatting_string`) and `app`'s formatter writes it (`TabularSpec::of_app`);
 /// `None` for a value that NCBI refuses.
@@ -10085,6 +10329,64 @@ impl CallScopes {
     }
 }
 
+// No NCBI counterpart: indexing only.
+/// The subjects that a call's walk leaves out of its loads, by report and key
+/// ([`CallReads::found`], [`HitLoads::found`]), held as (key, report) pairs in order: whether the
+/// scope of some report of a range finds a key ([`HitLoads::found_in`], asked for each subject
+/// of a batch's reports with the batch's range) is one binary search, not a test per report of
+/// the range (line PAUD PRE-FOUNDIN: a self-search, whose batches find their own queries among
+/// the subjects, tested each subject against every report of its batch). The one record of the
+/// found subjects in the loads: made from `CallReads::found` (`HitLoads::after_in`) and renamed
+/// with the keys (`HitLoads::renamed`) by [`FoundSubjects::new`] alone. 16 bytes a pair, at most
+/// the pairs of `CallReads::found` (whose hash set holds 17 bytes a pair and its free slots);
+/// empty, with nothing allocated, where no reported subject is found.
+#[derive(Debug, Default)]
+struct FoundSubjects(Vec<(usize, usize)>);
+
+impl FoundSubjects {
+    /// The subjects `found` (report, key), in any order, each pair kept once.
+    fn new(found: impl IntoIterator<Item = (usize, usize)>) -> Self {
+        let mut by_key: Vec<(usize, usize)> = found
+            .into_iter()
+            .map(|(report, key)| (key, report))
+            .collect();
+        by_key.sort_unstable();
+        by_key.dedup();
+        FoundSubjects(by_key)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Whether the scope of report `report` finds the subject `key`.
+    fn has(&self, report: usize, key: usize) -> bool {
+        self.0.binary_search(&(key, report)).is_ok()
+    }
+
+    /// Whether the scope of some report of `reports` finds the subject `key`: the first pair of
+    /// `key` at or after the range's start is before its end (none in an empty range).
+    fn has_in(&self, reports: std::ops::Range<usize>, key: usize) -> bool {
+        let first = self.0.partition_point(|&pair| pair < (key, reports.start));
+        self.0
+            .get(first)
+            .is_some_and(|&(found, report)| found == key && report < reports.end)
+    }
+
+    /// The pairs (report, key), by key and then report.
+    fn pairs(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.0.iter().map(|&(key, report)| (report, key))
+    }
+
+    /// The subjects with each key renamed by `key` (one that `key` does not name is dropped).
+    fn renamed(self, key: impl Fn(usize) -> Option<usize>) -> Self {
+        FoundSubjects::new(
+            self.pairs()
+                .filter_map(|(report, old)| Some((report, key(old)?))),
+        )
+    }
+}
+
 /// [`HitLoad`] of each subject of a call's reports, by the key that the caller gives its subjects
 /// (a rank, or an ordinal id): those whose lookup throws where a report reaches them, with the
 /// exception, those for which a load gives another sequence ([`ScopeWalk`]), and those that no
@@ -10184,8 +10486,9 @@ pub struct HitLoads {
     /// (`HitLoads::unordered`, whose holders are only possible).
     writes_shown: bool,
     /// The subjects that the walk leaves out of its loads, by report and key
-    /// ([`CallReads::found`], [`HitLoads::found`]): empty where no reported subject is found.
-    found: std::collections::HashSet<(usize, usize)>,
+    /// ([`CallReads::found`], [`HitLoads::found`], by key for [`HitLoads::found_in`]): empty
+    /// where no reported subject is found.
+    found: FoundSubjects,
     /// The subjects that the scope of every report that reaches them finds as a query and that
     /// no report or read loads ([`HitLoads::loaded`]: not loaded): empty where no reported
     /// subject is found.
@@ -10821,7 +11124,7 @@ impl HitLoads {
         scopes: Option<rustc_hash::FxHashSet<usize>>,
     ) -> Self {
         let mut loads = HitLoads {
-            found: call.found.clone(),
+            found: FoundSubjects::new(call.found.iter().copied()),
             domain: call.domain.clone(),
             ..HitLoads::default()
         };
@@ -12429,11 +12732,7 @@ impl HitLoads {
             made: self.made,
             carried: self.carried,
             held_out: self.held_out,
-            found: self
-                .found
-                .into_iter()
-                .filter_map(|(report, old)| Some((report, key(old)?)))
-                .collect(),
+            found: self.found.renamed(&key),
             found_only: self.found_only.into_iter().filter_map(&key).collect(),
             made_reads: self.made_reads.into_iter().filter_map(&key).collect(),
             domain: self.domain.into_iter().filter_map(&key).collect(),
@@ -12634,14 +12933,15 @@ impl HitLoads {
     /// header, no taxonomy text of a blob: `common::database::subject_read_texts`), and its rows,
     /// the found query's, look no taxid up ([`HitLoads::loaded_in`]).
     pub fn found(&self, report: usize, key: usize) -> bool {
-        !self.found.is_empty() && self.found.contains(&(report, key))
+        self.found.has(report, key)
     }
 
     /// Whether the scope of the batch of some report of `reports` finds the subject `key` as a
     /// query ([`HitLoads::found`]): for a batch's reports, NCBI's data loader loaded nothing of
-    /// it for the batch (the run's record of the batch's loads leaves it out).
-    pub fn found_in(&self, mut reports: std::ops::Range<usize>, key: usize) -> bool {
-        !self.found.is_empty() && reports.any(|report| self.found.contains(&(report, key)))
+    /// it for the batch (the run's record of the batch's loads leaves it out). One search of the
+    /// found subjects by key ([`FoundSubjects::has_in`]), whatever the range's length.
+    pub fn found_in(&self, reports: std::ops::Range<usize>, key: usize) -> bool {
+        self.found.has_in(reports, key)
     }
 
     /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`).
@@ -13003,7 +13303,7 @@ impl HitLoads {
     /// scope of the report's query finds as a query ([`HitLoads::found_in`]).
     #[cfg(test)]
     pub(crate) fn finding(mut self, found: &[(usize, usize)]) -> Self {
-        self.found.extend(found);
+        self.found = FoundSubjects::new(self.found.pairs().chain(found.iter().copied()));
         self
     }
 

@@ -228,18 +228,20 @@ use std::ops::RangeInclusive;
 /// and timed with it on and off.
 /// `LOSAT_X_BXBUILDPAR` (BLASTX's lookup table of a capped unit built on the threads the cap
 /// leaves it, in parts by ranges of source cells, `blastx/x_bx_mem.rs`,
-/// `tblastx/lookup/x_lut_direct.rs`)
+/// `tblastx/lookup/x_lut_direct.rs`; in the flow across chunks, each chunk's table and its
+/// contexts' Karlin blocks as passes on the flow's build board)
 /// joined the set in the pull request that added it, after it was verified and timed with it on
 /// and off.
 /// `LOSAT_X_BXCTXONCE` (BLASTX's context table of a query batch made once per lookup table and kept
 /// with it instead of once per thread, `blastx/x_seed_diag.rs`) joined the set in the pull request
 /// that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCHUNKCROSS` (BLASTX's chunks of a split query searched one after another with the
-/// subject flow run as one flow of tasks across the chunks, each chunk's setup made once by the
-/// first thread that needs it or ahead by a helper, `blastx/x_subject_flow.rs`) joined the set in
-/// the pull request that added it, after it was verified and timed with it on and off; it left the
-/// set with #2077, folded into `LOSAT_X_BXCHUNKFLOW` (line SPD-S3: the flow across chunks is
-/// that switch's own path; the chunks' flows one after another are gone).
+/// subject flow run as one flow of tasks across the chunks, each chunk's setup made by the loop's
+/// thread when it reaches the chunk, one alive at a time, its lookup table built in parts on a
+/// build board by that thread and the helpers waiting for the setup, `blastx/x_subject_flow.rs`)
+/// joined the set in the pull request that added it, after it was verified and timed with it on
+/// and off; it left the set with #2077, folded into `LOSAT_X_BXCHUNKFLOW` (line SPD-S3: the flow
+/// across chunks is that switch's own path; the chunks' flows one after another are gone).
 /// `LOSAT_X_BXTASKRES` (BLASTX's subject flow cutting its tasks by residues as well as by subjects,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
 /// verified and timed with it on and off.
@@ -404,6 +406,7 @@ pub(crate) const STRICT_SET: &[&str] = &[
     "LOSAT_X_MBLUTKEEP",
     "LOSAT_X_MBLUTONCE",
     "LOSAT_X_MBLUTPREFAULT",
+    "LOSAT_X_MBONCEBAR",
     "LOSAT_X_NEWTONBATCH",
     "LOSAT_X_NEWTONDROP",
     "LOSAT_X_PAIRPARDISC",

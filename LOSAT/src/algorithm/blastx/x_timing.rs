@@ -39,12 +39,15 @@
 //!   busy`. A wave ends with its last task: `longest` near `wall` with `busy` well below `wall x
 //!   threads` is uneven work, `latest_start` the time workers take to begin, `wall - last_end` the
 //!   join.
-//! - `[TIMING] blastx_subject_flow: loops=N tasks=N ahead=N taken=N wall ..s`: with
+//! - `[TIMING] blastx_subject_flow: loops=N tasks=N ahead=N taken=N board=N wall ..s`: with
 //!   `LOSAT_X_BXSUBJFLOW` (instead of the waves), the subject loops run as a flow, their tasks,
 //!   the tasks searched ahead of the loop (by a helper, or by the loop's thread while it waited
 //!   for a helper's task) and those of them the loop took (it searched the others itself at their
-//!   turn), and the loops' wall time, the hand-over to the sink included (it is also the
-//!   `scan_par` of the batch line, whose `replay` is then 0).
+//!   turn), the passes posted on the build board of the flow across chunks, per chunk the pass of
+//!   its contexts' Karlin blocks and the passes of its table's build (`LOSAT_X_BXCHUNKFLOW` with
+//!   `LOSAT_X_BXBUILDPAR`; 0 for a flow over one chunk or a build in one part), and
+//!   the loops' wall time, the hand-over to the sink included (it is also the `scan_par` of the
+//!   batch line, whose `replay` is then 0).
 //! - `[TIMING] blastx_batch_<mode>: batches=N ka_once=N query_setup .. setup .. chunks_par ..
 //!   lookup .. scan_par .. scan_inline .. replay .. chunk_end .. batch_end .. sum ..`: the stages
 //!   of `search::search_core`, per query batch, in the order they run. `ka_once` counts the batches
@@ -141,6 +144,7 @@ pub(crate) enum Run {
     FlowTasks,
     FlowAhead,
     FlowTaken,
+    FlowBoard,
     FlowWall,
 }
 const RUN_LEN: usize = Run::FlowWall as usize + 1;
@@ -293,7 +297,12 @@ impl SubjectWave {
 
 // No NCBI counterpart: adds one subject flow (`x_subject_flow::run`) to the run's counters.
 #[cfg(feature = "parallel")]
-pub(crate) fn subject_flow(start: Option<Instant>, tasks: u64, (ahead, taken): (u64, u64)) {
+pub(crate) fn subject_flow(
+    start: Option<Instant>,
+    tasks: u64,
+    (ahead, taken): (u64, u64),
+    board: u64,
+) {
     if start.is_none() {
         return;
     }
@@ -302,6 +311,7 @@ pub(crate) fn subject_flow(start: Option<Instant>, tasks: u64, (ahead, taken): (
         (Run::FlowTasks, tasks),
         (Run::FlowAhead, ahead),
         (Run::FlowTaken, taken),
+        (Run::FlowBoard, board),
         (Run::FlowWall, since(start)),
     ] {
         RUN[stage as usize].fetch_add(value, Ordering::Relaxed);
@@ -452,11 +462,12 @@ pub(crate) fn write(out: &mut dyn Write, threads: usize) -> io::Result<()> {
     )?;
     writeln!(
         out,
-        "[TIMING] blastx_subject_flow: loops={} tasks={} ahead={} taken={} wall {:.3}s",
+        "[TIMING] blastx_subject_flow: loops={} tasks={} ahead={} taken={} board={} wall {:.3}s",
         n(r(Run::FlowLoops)),
         n(r(Run::FlowTasks)),
         n(r(Run::FlowAhead)),
         n(r(Run::FlowTaken)),
+        n(r(Run::FlowBoard)),
         s(r(Run::FlowWall)),
     )?;
     for (m, name) in [(0, "side"), (1, "alone")] {

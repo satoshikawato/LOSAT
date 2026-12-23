@@ -3519,6 +3519,42 @@ fn records_read_with_parse_deflines_follow_the_ncbi_oracle() {
     }
 }
 
+// NCBI BLAST+ 2.17.0 -parse_deflines (review RR3-a B1 of line RG X7-6, probes `E3.multi*`,
+// `E3.multi2*`, `E3.multiown*`, `E3.multidb*`, 2026-12-09): a sequence without definition lines
+// (a `-subject` record, or a query found in a subject's place) whose display id is
+// `lcl|Subject_1` among other ids, in either order, has the heading `> later`, `>gi|5| later`
+// with `-show_gis`: the id is left out (showalign.cpp:2335-2336). A database sequence with the
+// same ids keeps its `lcl|Subject_` label (showalign.cpp:2421-2422).
+#[test]
+fn a_record_heading_leaves_out_a_subject_id_among_others() {
+    let heading = |subject: &ParsedSubject| {
+        text(&subject.heading(true, false, None).unwrap().unwrap()).to_owned()
+    };
+    for defline in [">gi|5|lcl|Subject_1 later", ">lcl|Subject_1|gi|5 later"] {
+        let record = record_subject(defline, true);
+        assert!(!record.shown_as_record(), "{defline}");
+        assert_eq!(heading(&record), "> later\n", "{defline}");
+        assert_eq!(
+            heading(&record.showing_gis(true)),
+            ">gi|5| later\n",
+            "{defline}"
+        );
+    }
+    let stored = ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            ids: vec![
+                ParsedSeqId::Gi(5),
+                ParsedSeqId::Local(ObjectId::Str(b"Subject_1".to_vec())),
+            ],
+            title: Some(b"later".to_vec()),
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap();
+    assert_eq!(heading(&stored), ">Subject_1 later\n");
+}
+
 // NCBI BLAST+ 2.17.0 `blastp -num_threads 1` on the version 5 database `psfx` of line RG
 // T5c (`tests/db_search/t5/make_t5.py --suffix-only`; rows `db.t5.sfx.blastp.*`): the heading
 // of an untitled line, outfmt 18 and the tabular word of `lcl|Subject_9nn` show the target's
@@ -8331,6 +8367,95 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
     );
 }
 
+// Line PAUD PRE-FOUNDIN: the found subjects by key (`FoundSubjects`) give `found`, `found_in` and
+// `loaded_in` the answers of the scan of the reports that they replace (a test of the pair per
+// report of the range), for generated sets (empty, one pair, many reports of one key, random)
+// and every range of the reports around them (empty ones and a start past the end too; the
+// start inclusive, the end exclusive), keys absent too, and after `renamed`, which can give
+// two keys one name and drop others.
+#[test]
+fn found_subjects_by_key_answer_as_the_scan_of_the_reports() {
+    type Found = std::collections::HashSet<(usize, usize)>;
+    let scan_found = |found: &Found, report: usize, key: usize| {
+        !found.is_empty() && found.contains(&(report, key))
+    };
+    let scan_in = |found: &Found, mut reports: std::ops::Range<usize>, key: usize| {
+        !found.is_empty() && reports.any(|report| found.contains(&(report, key)))
+    };
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move |bound: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 33) as usize) % bound
+    };
+    let mut sets: Vec<Found> = vec![
+        Found::new(),
+        Found::from([(0, 0)]),
+        Found::from([(11, 5)]),
+        (0..12).map(|report| (report, 2)).collect(),
+        (0..12).step_by(3).map(|report| (report, 4)).collect(),
+    ];
+    for _ in 0..60 {
+        let pairs = 1 + next(40);
+        sets.push((0..pairs).map(|_| (next(12), next(7))).collect());
+    }
+    let check = |found: &Found, loads: &HitLoads, case: &str| {
+        for key in 0..9 {
+            assert!(loads.loaded(key), "{case} key {key}");
+            for report in 0..14 {
+                assert_eq!(
+                    loads.found(report, key),
+                    scan_found(found, report, key),
+                    "{case} report {report} key {key}"
+                );
+            }
+            for start in 0..14 {
+                for end in 0..14 {
+                    let old = scan_in(found, start..end, key);
+                    assert_eq!(
+                        loads.found_in(start..end, key),
+                        old,
+                        "{case} {start}..{end} key {key}"
+                    );
+                    assert_eq!(
+                        loads.loaded_in(start..end, key),
+                        !old,
+                        "{case} {start}..{end} key {key}"
+                    );
+                }
+            }
+        }
+    };
+    for (index, found) in sets.iter().enumerate() {
+        let pairs: Vec<(usize, usize)> = found.iter().copied().collect();
+        check(
+            found,
+            &HitLoads::default().finding(&pairs),
+            &format!("set {index}"),
+        );
+        // Given twice, in two parts: each pair kept once.
+        let (first, second) = pairs.split_at(pairs.len() / 2);
+        let loads = HitLoads::default()
+            .finding(&pairs)
+            .finding(second)
+            .finding(first);
+        check(found, &loads, &format!("set {index} twice"));
+        // Renamed: keys 0 and 1 named 1, key 3 dropped, the others kept.
+        let rename = |key: usize| match key {
+            0 | 1 => Some(1),
+            3 => None,
+            key => Some(key),
+        };
+        let renamed: Found = found
+            .iter()
+            .filter_map(|&(report, old)| Some((report, rename(old)?)))
+            .collect();
+        let loads = HitLoads::default().finding(&pairs).renamed(rename);
+        check(&renamed, &loads, &format!("set {index} renamed"));
+    }
+}
+
 // Line RG item X7-2a-2, step 0 (rows `db.hr2.bp.gmi3.b1.*`): batch 0 loads S2, whose second line
 // registers X in the loader's `m_Ids`; batch 1's scope finds S3 (Seq-align id X) as a query, batch
 // 2's does not. The found batch loads nothing of S3 and notes nothing for it (one by one and in its
@@ -11273,9 +11398,9 @@ fn a_subjects_record_is_checked_in_each_scope_that_reads_it() {
         [(Some(0), Some(h)), (Some(1), None)]
     );
     assert_eq!(record_scopes(&loads, 7, 0..2), [(None, None)]);
-    loads.found.insert((1, 0));
+    loads = loads.finding(&[(1, 0)]);
     assert_eq!(record_scopes(&loads, 0, 0..2), [(Some(0), Some(h))]);
-    loads.found.insert((0, 0));
+    loads = loads.finding(&[(0, 0)]);
     assert_eq!(record_scopes(&loads, 0, 0..2), [(None, None)]);
     // The holder in the first scope; the second's loads never read the subject.
     let mut loads = writing_loads();
@@ -11588,4 +11713,95 @@ fn batch_end_gives_what_the_rescan_of_the_reports_between_gave() {
         let one_by_one: Vec<bool> = (0..len).map(|_| next() % 4 == 0).collect();
         check(&batches, &one_by_one);
     }
+}
+
+// Line RG item X7-2h, lead answer L14: each format's own throw answer, equal answers kept once
+// at their first format; one answer (a call of one format, or of formats that answer alike, or
+// with no format) is every format's.
+#[test]
+fn a_calls_answers_are_its_formats_own_in_the_order_of_their_first_format() {
+    use crate::blastinput::app::Program;
+    let answer = |outfmt: &str| {
+        FormatAnswer::from(FormatThrow::of_outfmt(
+            outfmt,
+            Program::Blastp,
+            RequestKind::Blastp,
+            false,
+        ))
+    };
+    let (table, pairwise, json) = (answer("6"), answer("0"), answer("15"));
+    assert!(table != pairwise && table != json && pairwise != json);
+    // [6, 0, 7, 15, 0]: outfmt 7's default answer is outfmt 6's.
+    let answers = FormatAnswers::of_formats([table, pairwise, answer("7"), json, answer("0")]);
+    assert_eq!(answers.answers(), [table, pairwise, json]);
+    assert_eq!(answers.run_throw(), table.throw);
+    let of_format: Vec<usize> = (0..5).map(|format| answers.answer_of(format)).collect();
+    assert_eq!(of_format, [0, 1, 0, 2, 1]);
+    // [0, 6]: the first format's answer comes first.
+    assert_eq!(
+        FormatAnswers::of_formats([pairwise, table]).answers(),
+        [pairwise, table]
+    );
+    // One answer: every format's, whatever its position.
+    for one in [
+        FormatAnswers::of_formats([table, answer("7"), table]),
+        FormatAnswers::one(table.throw),
+    ] {
+        assert_eq!(one.answers(), [table]);
+        assert!((0..8).all(|format| one.answer_of(format) == FormatAnswers::FIRST));
+    }
+    assert_eq!(
+        FormatAnswers::of_formats(std::iter::empty()),
+        FormatAnswers::one(FormatThrow::Unread)
+    );
+    // Formats of one throw whose batches prefetch apart (lead decision L19 (1)): two answers; a
+    // later format of the first's batches shares the first.
+    let other = FormatAnswer {
+        by_other: true,
+        ..table
+    };
+    let answers = FormatAnswers::of_formats([table, other, table, other]);
+    assert_eq!(answers.answers(), [table, other]);
+    let of_format: Vec<usize> = (0..4).map(|format| answers.answer_of(format)).collect();
+    assert_eq!(of_format, [0, 1, 0, 1]);
+}
+
+// Line RG item X7-2h, lead answer L14: an answer's record set is put in the places before its
+// formats are written, the set entered before taken back first; answers with equal lists share
+// one set, and a call of one set enters it once.
+#[test]
+fn a_record_set_takes_back_what_the_set_before_put() {
+    let places = || vec!['a', 'b', 'c', 'd'];
+    // Answers 0 and 2 have equal lists; place 9 is none of the places.
+    let mut sets = RecordSets::of_answers([
+        vec![(0, 'x'), (2, 'y')],
+        vec![(1, 'z'), (2, 'w'), (9, 'q')],
+        vec![(0, 'x'), (2, 'y')],
+    ]);
+    assert_eq!(sets.sets(), 2);
+    let mut now = places();
+    sets.enter(0, &mut now[..]);
+    assert_eq!(now, ['x', 'b', 'y', 'd']);
+    sets.enter(1, &mut now[..]);
+    assert_eq!(now, ['a', 'z', 'w', 'd']);
+    sets.enter(2, &mut now[..]);
+    assert_eq!(now, ['x', 'b', 'y', 'd']);
+    sets.enter(0, &mut now[..]);
+    assert_eq!(now, ['x', 'b', 'y', 'd']);
+    sets.enter(1, &mut now[..]);
+    assert_eq!(now, ['a', 'z', 'w', 'd']);
+    // A place that one set names twice is taken back to what it held before the set.
+    let mut twice = RecordSets::of_answers([vec![(1, 'x'), (1, 'y')], vec![(3, 'z')]]);
+    let mut now = places();
+    twice.enter(0, &mut now[..]);
+    assert_eq!(now, ['a', 'y', 'c', 'd']);
+    twice.enter(1, &mut now[..]);
+    assert_eq!(now, ['a', 'b', 'c', 'z']);
+    // One set: entered once, as the call's one walk puts its records today.
+    let mut one = RecordSets::of_answers([vec![(1, 'x')]]);
+    let mut now = places();
+    one.enter(FormatAnswers::FIRST, &mut now[..]);
+    one.enter(FormatAnswers::FIRST, &mut now[..]);
+    assert_eq!(now, ['a', 'x', 'c', 'd']);
+    assert!(one.kept.is_empty());
 }

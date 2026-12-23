@@ -2298,11 +2298,13 @@ impl BlastpReport {
     /// deltablast's archive 11, `database::prefetches_subjects`): as the call's first
     /// report, the posts of that prefetch go with the query warnings. The archive of the other
     /// applications fetches nothing; the XML2 and JSON `Hit`s write only the texts of their own
-    /// lookups (`database::RowLookups::Taxids`).
-    fn prefetches_subjects(self, archive_after_prefetch: bool) -> bool {
-        crate::algorithm::common::database::prefetches_subjects(Some(
-            self.prefetch_format(archive_after_prefetch),
-        ))
+    /// lookups (`database::RowLookups::Taxids`). At the call's limit `limit`
+    /// (`BlastpReports::prefetch_limit`), which every reader of the call's prefetch takes.
+    fn prefetches_subjects(self, archive_after_prefetch: bool, limit: Option<i32>) -> bool {
+        crate::algorithm::common::database::prefetches_subjects_at(
+            Some(self.prefetch_format(archive_after_prefetch)),
+            limit,
+        )
     }
 
     /// Whether the report reads the sequence that NCBI's formatters find by a subject's Seq-align
@@ -2364,8 +2366,10 @@ impl BlastpReport {
     /// Whether the call's reports `formats` resolve the subjects' Seq-align ids in NCBI's scope
     /// (`common::database::ParsedShown::resolves_subject`), where a query of the batch that holds
     /// such an id takes the subject's place (`ListedTitles::refuse_ids_of_queries`): a report
-    /// reads their Bioseqs, or the batches' prefetch loads them (the first format's, unless
-    /// `PRE_FETCH_SEQS_LIMIT` turns it off for every batch). psiblast's and deltablast's rounds
+    /// reads their Bioseqs, or the batches' prefetch loads them (the first format's, unless the
+    /// call's `PRE_FETCH_SEQS_LIMIT`, `limit`, turns it off for every batch: 0 for a domain section
+    /// with rounds, which NCBI formats with no prefetch, `BlastpReports::prefetch_limit`; review 6
+    /// of line DBID item dlzpdb, row `db.dlz.x7.ql.pd.it2.f6e`). psiblast's and deltablast's rounds
     /// read the aligned letters of the subjects from that scope for a PSSM, whatever the format,
     /// where the call can make one (`psi_reads`, `psi_reads_scope`; review 3 of line RG-KB item
     /// 12, F1).
@@ -2373,15 +2377,16 @@ impl BlastpReport {
         formats: &[BlastpReport],
         app: BlastpApp,
         archive_after_prefetch: bool,
-        psi_reads: bool,
+        (psi_reads, limit): (bool, Option<i32>),
     ) -> bool {
         (app.is_psi() && psi_reads)
             || formats.iter().any(|format| format.reads_subjects())
             || (formats
                 .first()
-                .is_some_and(|format| format.prefetches_subjects(archive_after_prefetch))
-                && !crate::algorithm::common::database::prefetch_always_off(
+                .is_some_and(|format| format.prefetches_subjects(archive_after_prefetch, limit))
+                && !crate::algorithm::common::database::prefetch_always_off_at(
                     report_prep::prefetch_format(archive_after_prefetch, formats),
+                    limit,
                 ))
     }
 
@@ -10857,8 +10862,12 @@ struct DomainResults<'a> {
     gapped_k: Option<&'a [f64]>,
     /// `-db`, whose loader NCBI's scope asks after the domain database's for a subject's
     /// Seq-align id (`ListedTitles::section_shown`), where the scope has a domain loader of its
-    /// own (`DeltaRun::scope_domain`); `None` where `-rpsdb` names `-db` (one loader).
-    scope_next: Option<&'a database::BlastpDatabase>,
+    /// own (`DeltaRun::scope_domain`), with the run's answers of the two loaders
+    /// (`delta_hooks::DomainSide::answers`); `None` where `-rpsdb` names `-db` (one loader).
+    scope_next: Option<(
+        &'a database::BlastpDatabase,
+        &'a std::sync::Mutex<database::LoaderAnswers>,
+    )>,
     /// NCBI formats the section before its batch's `-db` results are prefetched (with rounds,
     /// `deltablast_app.cpp:405-417`; with one round after them, 364-375): the `-db` `Hit`s of the
     /// report that its arrival makes are made before that prefetch (`HeldCarry::made_first`).
@@ -10872,6 +10881,27 @@ struct DomainResults<'a> {
         &'a [crate::report::db_subject::HeldMade],
         &'a [crate::algorithm::blastp::held_report::MadeRecord],
     )>,
+    /// NCBI's prefetch of the batch's domain results, which the section's reports read
+    /// (`BlastpReports::batch_seq_aligns`, `BlastpReports::prefetch_limit`).
+    prefetch: DomainPrefetch,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:741-749
+/// NCBI's prefetch of the domain results of a deltablast batch with `-show_domain_hits`
+/// (`DomainResults::prefetch`): one prefetch of the whole set of the batch's domain results with
+/// one round, none with rounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DomainPrefetch {
+    /// One round: after the round's prefetch, one of all of the batch's domain results, whose
+    /// count of Seq-aligns is that of all of them (`s_PreFetchSeqs`), so every section of the
+    /// batch prefetches, or reads its subjects one by one, together (review 6 of line DBID item
+    /// dlzpdb, S1: `1b.ab.f15.pf1`, two sections of one Seq-align each, read one by one at a
+    /// limit of 1).
+    Batch(usize),
+    /// Rounds: NCBI formats the sections with no prefetch of their results.
+    None,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-166
@@ -11005,23 +11035,43 @@ struct BlastpReports<'a> {
     /// handle of each Seq-align id that it resolves, in their `CSeq_id::CompareOrdered` order
     /// (`db_subject::CallReads::pass_made`); false elsewhere.
     pass_made: bool,
-    /// deltablast's round 1 of a batch of several queries: what the batch's other calls give its
-    /// one prefetch ([`BatchOthers`]); none elsewhere.
+    /// deltablast's round 1 of a batch of several queries, and its domain sections of one round:
+    /// what the batch's other calls give its one prefetch ([`BatchOthers`]); none elsewhere.
     batch_others: BatchOthers,
 }
 
 /// What the other calls of a deltablast batch of several queries give the batch's one prefetch of
-/// its round-1 results, where LOSAT holds a call for each query (`psi_round`'s `batch_pass`), so
+/// its round-1 results, or of its domain results with one round (`DomainPrefetch::Batch`), where
+/// LOSAT holds a call for each query (`psi_round`'s `batch_pass`, `shared_prefetch`), so
 /// that every call of the batch takes NCBI's one answer (`shared::BatchPrefetch` of
 /// `report_prep`). The batch's count of Seq-aligns, which `PRE_FETCH_SEQS_LIMIT` counts, is
 /// `DeltaResult::batch_seq_aligns` (`BlastpReports::batch_seq_aligns`), the one count of a
-/// `-db` and a `-subject` batch.
+/// `-db` and a `-subject` batch. The warning of the batch's failed prefetch, also where a load
+/// throws because a file of the taxonomy database does not open, is the call's titles'
+/// (`shared::PrefetchWarning`, which `shared_prefetch` sets by
+/// `shared::BatchPrefetch::warns_among` of each later call, with its finds: `call_share`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct BatchOthers {
-    /// Whether a subject of theirs fails the prefetch (a lookup that throws on the id,
-    /// `shared::BatchPrefetch::prefetch_fails_among`): the reports of every call of the batch then
-    /// load what it did not (`shared::BatchPrefetch::loads_one_by_one`).
+    /// Whether a subject of theirs throws on its id at the prefetch
+    /// (`shared::BatchPrefetch::prefetch_fails_among`): the reports of every call of the batch then
+    /// load what it did not (`shared::BatchPrefetch::loads_one_by_one`). A load that throws on the
+    /// taxonomy database changes no call's loads (it writes no text; each call's own
+    /// `shared::BatchPrefetch` leaves it out too).
     pub(super) prefetch_fails: bool,
+}
+
+impl BatchOthers {
+    /// What the other calls of such a batch give each call's prefetch, of whether each call's own
+    /// subjects fail it (`own`, 1:1 with the calls): a failure of another call's subject
+    /// (`psi_round`'s `shared_prefetch`).
+    pub(super) fn of_calls(own: &[bool]) -> Vec<BatchOthers> {
+        let failing = own.iter().filter(|&&fails| fails).count();
+        own.iter()
+            .map(|&fails| BatchOthers {
+                prefetch_fails: failing > usize::from(fails),
+            })
+            .collect()
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
@@ -11197,10 +11247,30 @@ impl<'a> BlastpReports<'a> {
 
     /// The Seq-aligns that NCBI's prefetch counts for a batch of the call whose own count is
     /// `own` (`report_prep::report_values`): those of deltablast's whole batch for a call of its
-    /// round 1 (`DeltaResult::batch_seq_aligns`), else the batch's own.
+    /// round 1 (`DeltaResult::batch_seq_aligns`) and for a domain section of one round
+    /// (`DomainPrefetch::Batch`), else the batch's own.
     fn batch_seq_aligns(&self, own: impl FnOnce() -> usize) -> usize {
-        self.delta_result
-            .map_or_else(own, |result| result.batch_seq_aligns)
+        match (
+            self.delta_result,
+            self.domain_results.map(|domain| domain.prefetch),
+        ) {
+            (Some(result), _) => result.batch_seq_aligns,
+            (None, Some(DomainPrefetch::Batch(seq_aligns))) => seq_aligns,
+            _ => own(),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-737
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:764-766
+    /// The `PRE_FETCH_SEQS_LIMIT` of the call's prefetch, of the run's `limit`
+    /// (`report_prep::refuse_prefetch_environment`): 0 for a domain section with rounds, whose
+    /// results NCBI formats with no prefetch (`DomainPrefetch::None`), as a prefetch at the limit 0
+    /// loads nothing (`s_PreFetchSeqs`, the one reader of the limit), else `limit`.
+    fn prefetch_limit(&self, limit: Option<i32>) -> Option<i32> {
+        match self.domain_results.map(|domain| domain.prefetch) {
+            Some(DomainPrefetch::None) => Some(0),
+            _ => limit,
+        }
     }
 
     /// The database whose walk loads the call's `Hit`s of its held reports
@@ -12223,7 +12293,9 @@ fn live_reports(
 /// same scope, refusing formats where NCBI's scope reads letters of the query Bioseq as a subject.
 /// Each format of the call is judged as its command line alone (`query_bioseq::per_format`, line
 /// RG item X7-2h): `refusals`, 1:1 with `requested_formats`, fail the call or the format alone;
-/// where every format has then failed alone, the call ends (`FormatsAllFailed`).
+/// where every format has then failed alone, the call ends (`FormatsAllFailed`). `prefetch_limit`
+/// is the call's limit, as its prefetch reads it (`prefetch_call`'s, read once for the call): the
+/// run's, or 0 for a domain section with rounds (`BlastpReports::prefetch_limit`).
 fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>(
     (listed_titles, database): (
         Option<&mut database::ListedTitles<'_>>,
@@ -12233,7 +12305,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     query_records: &[FastaRecord],
     args: &ResolvedBlastpArgs,
     (requested_formats, refusals): (&[BlastpReport], &mut R),
-    batch_scopes: report_prep::BatchScopes<'_>,
+    (batch_scopes, prefetch_limit): (report_prep::BatchScopes<'_>, Option<i32>),
     can_show: bool,
 ) -> Result<()> {
     let reports = batch_scopes.reports;
@@ -12248,7 +12320,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             &BlastpReport::read_plans(requested_formats, args),
             args.app,
             args.archive_after_prefetch(),
-            psi_reads,
+            (psi_reads, prefetch_limit),
         ),
     ) else {
         return Ok(());
@@ -13743,36 +13815,64 @@ fn search_call<'a>(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364,489-490
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678
-/// deltablast's round 1 of a batch of several queries, where NCBI's one prefetch of the batch's
-/// results (`BlastFormatter_PreFetchSequenceData`) loads the subjects of every query's results
-/// in one pass: the subjects of `searched`'s results (a later call of the batch than the one that
-/// takes them, `db_subject::CallReads::batch_pass`) that the call's own prefetch would load from
-/// `-db` (`ListedTitles::pass_subjects`), but those of ordinal ids in `skip` (taken by a call
-/// before), which it takes. The call's finds are the call's own steps' (`resolve_seen_queries`,
-/// `report_prep::note_generated_ids`, `ListedTitles::found_keys`, `ListedTitles::domain_shown`,
-/// as `prefetch_call` and `report_prep::call_domain_records` ask them), asked before them on the
-/// same values (`xml`: whether a format of the run is XML, as `prefetch_call` gives it); the
-/// query Bioseqs they note are given back after (`ListedTitles::restore_seen`),
-/// so that the call's own steps run as before. They read the run's formats (`formats`) as the
-/// call's own steps do: a format that fails alone is left out of the walks that note the finds
-/// (`query_bioseq::HeldRefusals`, whose held errors the call's own step makes again); where a
-/// format fails the call, the call's own step refuses the same before any report: no subject of
-/// the call is taken.
-fn pass_subjects(
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
+/// What a later call of a deltablast batch whose one prefetch LOSAT holds as a call for each query
+/// (`psi_round`'s `batch_pass` of the round-1 calls, and its domain sections of one round) gives
+/// that prefetch, asked with the finds of that prefetch (`resolve_seen_queries`,
+/// `report_prep::note_generated_ids`, on the values that `prefetch_call` gives them; `xml`: whether
+/// a format of the run is XML). NCBI prefetches the batch's results before any report of the batch
+/// (deltablast_app.cpp:364-368), while its scope holds every query of the batch: so these finds
+/// are made also for a `-show_domain_hits` domain section whose every live report is an XML2 or
+/// JSON report, which its own `prefetch_call` writes after NCBI's scope dropped the queries and
+/// makes without them. The query Bioseqs they note are given back after
+/// (`ListedTitles::restore_seen`), so that the call's own steps run as before. Returns:
+/// - whether the call's subjects fail the batch's prefetch, so that the batch's writer writes the
+///   warning (`ListedTitles::prefetch_warns`, `shared::BatchPrefetch::warns_among`): of the
+///   subjects that the call's own prefetch reaches, not one that a query of the batch's scope
+///   takes (NCBI's one scope finds it; line DBID item dlzpdb, fix round 9: rows btd.dl.fa,
+///   btd.dl.fb, btd.dl.mfa, btd.dl.mfb, where the writer had written the warning of a subject
+///   that only another call reported, found as a query);
+/// - with `pass` (`skip`: the ordinal ids taken by a call before, which it takes), the subjects of
+///   the call's results (`db_subject::CallReads::batch_pass`) that its own prefetch would load from
+///   `-db` (`ListedTitles::pass_subjects`): not those that the scope finds as a query
+///   (`ListedTitles::found_keys`) or that the domain database serves
+///   (`ListedTitles::domain_served`, the walk of the `ListedTitles::domain_shown` that
+///   `report_prep::call_domain_records` asks, without its asks of the run's `LoaderAnswers`, which
+///   that call records once).
+///
+/// Where the call's reported subjects cannot fail the prefetch (no lookup throws on an id and no
+/// load throws: `ListedTitles::prefetch_may_warn`), its warning is false without being asked, and a
+/// call without `pass` makes no finds.
+/// The finds read the run's formats (`formats`) as the call's own steps do: a format that fails
+/// alone is left out of the walks that note the finds (`query_bioseq::HeldRefusals`, whose held
+/// errors the call's own step makes again); where a format fails the call, the call's own step
+/// refuses the same before any report: no subject of the call is taken, and its warning is asked
+/// with no find noted. LOSAT's refusal where an earlier ask of a subject's handle shows another
+/// sequence (`ListedTitles::joined_ask`) is the call's report's alone.
+fn call_share(
     searched: &mut SearchedCall<'_>,
     query_records: &[FastaRecord],
     (database, xml): (&database::BlastpDatabase, bool),
     (ranges, reports): (&BlastpRanges<'_>, &BlastpReports<'_>),
     formats: &[crate::api::local_blast::FormatOutput<'_>],
-    skip: &mut std::collections::HashSet<u32>,
-) -> Vec<crate::report::db_subject::PassSubject> {
+    pass: Option<&mut std::collections::HashSet<u32>>,
+) -> Result<(bool, Vec<crate::report::db_subject::PassSubject>)> {
     let Some(listed) = searched.listed_subjects.as_ref() else {
-        return Vec::new();
+        return Ok((false, Vec::new()));
     };
     let Some(held) = searched.titles.take() else {
-        return Vec::new();
+        return Ok((false, Vec::new()));
     };
     let mut titles = held.listed(listed, database);
+    // Whether the call's reported subjects can fail the batch's prefetch at all
+    // (`ListedTitles::prefetch_may_warn`, before the finds: the selection only leaves some out).
+    // Where they cannot, the warning is not asked, and a call that takes no subject (`pass` is
+    // `None`) gives nothing: its finds decide nothing and are not made.
+    let may_warn = titles.prefetch_may_warn(database, &searched.hit_lists, &searched.query_batches);
+    if pass.is_none() && !may_warn {
+        searched.titles = Some(titles.held());
+        return Ok((false, Vec::new()));
+    }
     let seen = titles.seen_state();
     let hit_lists = &searched.hit_lists;
     let args = &searched.args;
@@ -13783,41 +13883,58 @@ fn pass_subjects(
         query_batches: &searched.query_batches,
         xml,
     };
+    // The call's limit, as its own `prefetch_call` reads it (`BlastpReports::prefetch_limit` of
+    // the run's).
+    let prefetch_limit =
+        reports.prefetch_limit(crate::algorithm::common::database::prefetch_seqs_limit());
     // The refusals of the run's formats as the call's own step reads them (`prefetch_call`): a
     // format that fails the call leaves no subject taken; one that fails alone is left out.
     let mut refusals = crate::report::query_bioseq::HeldRefusals::of(formats);
-    let mut pass = || -> Result<Vec<crate::report::db_subject::PassSubject>> {
-        resolve_seen_queries(
-            (Some(&mut titles), Some(database)),
-            hit_lists,
-            query_records,
-            args,
-            (&searched.requested_formats, &mut refusals),
-            batch_scopes,
-            ranges.query_input.range_length.is_none(),
-        )?;
+    let noted = resolve_seen_queries(
+        (Some(&mut titles), Some(database)),
+        hit_lists,
+        query_records,
+        args,
+        (&searched.requested_formats, &mut refusals),
+        (batch_scopes, prefetch_limit),
+        ranges.query_input.range_length.is_none(),
+    )
+    .is_ok();
+    if noted {
         report_prep::note_generated_ids(Some(&mut titles), hit_lists, batch_scopes);
-        let found = titles.found_keys(hit_lists, &[]);
-        let (records, ordinals) = match args.delta.as_deref().and_then(DeltaRun::scope_domain) {
-            Some(side) => {
-                titles.domain_shown(hit_lists, (&[], &[]), (side.database(), database))?
-            }
-            None => Default::default(),
-        };
-        let domain = |rank: usize| {
-            records
-                .binary_search_by_key(&rank, |&(shown, _)| shown)
-                .is_ok()
-                || ordinals
+    } else {
+        titles.restore_seen(seen.clone());
+    }
+    let subjects = match pass.filter(|_| noted) {
+        Some(skip) => (|| -> Result<Vec<crate::report::db_subject::PassSubject>> {
+            let found = titles.found_keys(hit_lists, &[]);
+            let (records, ordinals) = match args.delta.as_deref().and_then(DeltaRun::scope_domain) {
+                Some(side) => {
+                    titles.domain_served(hit_lists, (&[], &[]), (side.database(), database))?
+                }
+                None => Default::default(),
+            };
+            let domain = |rank: usize| {
+                records
                     .binary_search_by_key(&rank, |&(shown, _)| shown)
                     .is_ok()
-        };
-        Ok(titles.pass_subjects(hit_lists, (&found, &domain), skip))
+                    || ordinals
+                        .binary_search_by_key(&rank, |&(shown, _)| shown)
+                        .is_ok()
+            };
+            Ok(titles.pass_subjects(hit_lists, (&found, &domain), skip))
+        })()
+        .unwrap_or_default(),
+        None => Vec::new(),
     };
-    let subjects = pass().unwrap_or_default();
+    let warns = if may_warn {
+        titles.prefetch_warns(database, hit_lists, batch_scopes)
+    } else {
+        Ok(false)
+    };
     titles.restore_seen(seen);
     searched.titles = Some(titles.held());
-    subjects
+    Ok((warns?, subjects))
 }
 
 /// A call's prefetch (`run_call`): NCBI's `BlastFormatter_PreFetchSequenceData` before its
@@ -13918,12 +14035,12 @@ fn prefetch_call<'a>(
     let first_batch_searched = split_steps::searched_batches(&query_batches, &query_batch_skipped)
         .next()
         .is_some_and(|(_, searched)| searched);
-    let prefetch_limit = report_prep::refuse_prefetch_environment(
+    let prefetch_limit = reports.prefetch_limit(report_prep::refuse_prefetch_environment(
         &setup,
         outputs,
         reads.utf8(),
         (first_batch_hits, first_batch_searched),
-    )?;
+    )?);
     let batch_scopes = report_prep::BatchScopes {
         args: &args,
         reports,
@@ -13964,7 +14081,7 @@ fn prefetch_call<'a>(
             query_records,
             &args,
             (&requested_formats, &mut outputs.formats[..]),
-            batch_scopes,
+            (batch_scopes, prefetch_limit),
             ranges.query_input.range_length.is_none(),
         )?;
     }
@@ -14426,7 +14543,8 @@ fn prefetch_call<'a>(
             prefetched.domain.as_ref(),
             reports
                 .domain_results
-                .and_then(|results| results.scope_next),
+                .and_then(|results| results.scope_next)
+                .map(|(main, _)| main),
         ),
         (&mut hit_lists, &mut engine_counts),
         phi_call.as_mut(),
@@ -14464,7 +14582,8 @@ fn prefetch_call<'a>(
                 database,
                 reports
                     .domain_results
-                    .and_then(|results| results.scope_next),
+                    .and_then(|results| results.scope_next)
+                    .map(|(main, _)| main),
             ),
             &mut phi_call,
             (query_records, &args, shown_subjects),

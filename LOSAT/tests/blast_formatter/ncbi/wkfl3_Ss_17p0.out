@@ -1,0 +1,5 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:Query_1	LN:120
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/wkfl3_Ss.asn -outfmt 17 	PN:blastn
+AB12	0	Query_1	1	255	100H120M180H	*	0	0	*	*	AS:i:117	EV:f:1.82103e-61	NM:i:0	PI:f:99.17	BS:f:217.178
+AB000001.1	0	Query_1	11	255	110H110M180H	*	0	0	*	*	AS:i:90	EV:f:1e-40	NM:i:0	PI:f:99.99	BS:f:166.5

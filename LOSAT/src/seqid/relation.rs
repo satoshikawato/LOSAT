@@ -1427,9 +1427,11 @@ fn group_picks(
 /// order the handles of one `m_Packed` in NCBI's set of matching handles ([`weak_pick`]): each
 /// record is made by the first Seq-id of its info (`mask_info_key`: a packed accession's record is
 /// its family's), and those made in the run's first archive object lie in memory in the order
-/// made (rule 2 of line RG-F3 item WKF-L3). A record that a later archive object makes has none,
-/// nor has one that no Bioseq's add makes (a query location's Seq-id alone: no Bioseq holds it,
-/// so it is never the handle a lookup takes).
+/// made (rule 2 of line RG-F3 item WKF-L3); where a later object's scope keeps them (XML2/JSON's
+/// one scope, decision D93-4), a handle of that object that takes one of those records has its
+/// rank there too. A record that a later archive object makes has none, nor has one that no
+/// Bioseq's add makes (a query location's Seq-id alone: no Bioseq holds it, so it is never the
+/// handle a lookup takes).
 #[derive(Debug, Default)]
 pub(crate) struct HandleRanks {
     /// The rank of each info key.

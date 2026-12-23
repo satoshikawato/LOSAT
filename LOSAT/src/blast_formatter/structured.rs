@@ -1046,6 +1046,11 @@ impl Document {
             .as_ref()
             .map(Subject::bioseqs)
             .unwrap_or_default();
+        // XML2/JSON objects 2..N: the one scope keeps object 1's query and `-subject` Bioseqs, so
+        // the ranks of their records order this object's handles too (D93-4).
+        if let Some(obj1) = &self.obj1_queries {
+            args.run.loaders.keep_first_ranks(obj1, &subject_bioseqs);
+        }
         let inputs = self.head.object_inputs(args.run);
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
         // The queries of a `seq-loc-list` are the sequences that NCBI's scope gives for their

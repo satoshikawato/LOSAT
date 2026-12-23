@@ -22,11 +22,13 @@ use crate::report::archive::read::Stop;
 use crate::report::db_subject::{forced_accession, is_acc_ver};
 use crate::report::record::{QueryRecord, SubjectRecord, NO_USE_THIS_SEQID};
 use crate::report::sam::{
-    SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores, SamSequence, SamSpec,
+    MasterStart, SamAlign, SamDocument, SamId, SamKey, SamLetters, SamRow, SamScores, SamSequence,
+    SamSpec,
 };
 use crate::report::seqid::SeqId;
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadStop};
+use crate::report::serial::seqalign::Segments;
+use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb};
 use crate::seqid::ParsedSeqId;
 
@@ -72,6 +74,46 @@ struct Slots<'a> {
     lengths: SubjectLengths,
     /// By subject index, its first slot.
     first_of_source: Vec<Option<usize>>,
+}
+
+/// The e-value that the default mode's sort reads of the Seq-align `align` (`GetAlnScores` of
+/// `SortHspByMasterStartAscending`, which reads the scores of two records of the same start only;
+/// `MasterStart`), `None` where it does not read.
+fn sort_evalue(align: &ReadAlign<'_>) -> Option<f64> {
+    align.sam_aln_scores().ok().map(|scores| scores.evalue)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-65
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187, 208-210
+/// One query's Seq-aligns `set` in the order of the records of NCBI's SAM report, which its
+/// formatter makes one by one (`AddRow` looks the reference's Seq-id up, then the target's;
+/// `RowIds::RefTarget`, whose lookups the object's scope replays in this order): in the default
+/// mode the order of its sort before the first record (`MasterStart::order`, the order in which
+/// `SamDocument::query_aligns` writes them), with `SR` (`subject_reference`) the archive's.
+/// `None` where that sort throws, or a Seq-align's Dense-seg does not read: the report ends in the
+/// query before its first lookup (`print_object` refuses or ends there). Line RG-F3 item WKF-L3,
+/// review 7 L-1: cell `Ss_17p0` (NCBI BLAST+ 2.17.0 rc 0, twice).
+pub(super) fn record_order<'a>(
+    set: &[V<'a>],
+    subject_reference: bool,
+) -> Option<Vec<ReadAlign<'a>>> {
+    let aligns = read_set(set, false);
+    if subject_reference {
+        return Some(aligns);
+    }
+    let mut segments = Segments::default();
+    let records = (aligns.iter())
+        .map(|align| {
+            let dense_seg = align.pair_dense_seg().ok()?;
+            Some(MasterStart::of_archive(
+                &dense_seg,
+                sort_evalue(align),
+                &mut segments,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let order = MasterStart::order(&records)?;
+    Some(order.into_iter().map(|at| aligns[at]).collect())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-755, 2460-2466
@@ -230,9 +272,7 @@ pub(super) fn print_object(
                 slot,
                 dense_seg: align.pair_dense_seg().map_err(read_stop)?,
                 scores: align.sam_tags().map_err(read_stop)?,
-                // `GetAlnScores` of the sort (`SortHspByMasterStartAscending`), which reads
-                // the scores of two records of the same start only.
-                sort_evalue: align.sam_aln_scores().ok().map(|scores| scores.evalue),
+                sort_evalue: sort_evalue(align),
             });
         }
         let (query_id, row) = query_id.expect("a result set with alignments");

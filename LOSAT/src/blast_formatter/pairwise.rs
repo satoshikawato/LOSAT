@@ -949,6 +949,19 @@ pub(super) fn print_object(
     let prefetches = prefetch_limit
         .as_ref()
         .is_ok_and(|limit| prefetches(*limit, sets));
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-656
+    let view = ReportFormat::from_number(inputs.choice.number)
+        .and_then(PairwiseView::of)
+        .unwrap_or_default();
+    let sort = view.report_sort(formatting.formatting.report_sort());
+    let tblastx = translated == Some(Translated::Tblastx);
+    // The order in which the report reads each query's Seq-aligns: of its lookups (the scope's
+    // replay) and of the hits it reads (`ReadHits`).
+    let order = ReportOrder {
+        ungapped,
+        sort,
+        tblastx,
+    };
     let aligns = super::tabular::PrefetchAligns {
         sets,
         alignments,
@@ -961,6 +974,7 @@ pub(super) fn print_object(
                 false => formatting.counts.num_descriptions,
             },
             alignments: formatting.counts.num_alignments,
+            order,
         },
         cut: inputs.hitlist,
         headers: None,
@@ -993,12 +1007,6 @@ pub(super) fn print_object(
     let prefetched = prefetch.loaded;
     let prefetched_subjects = subjects.sources.len();
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-656
-    let view = ReportFormat::from_number(inputs.choice.number)
-        .and_then(PairwiseView::of)
-        .unwrap_or_default();
-    let sort = view.report_sort(formatting.formatting.report_sort());
-
     // Each query's Seq-aligns as the report reads them (`PrepareBlastUngappedSeqalign` where the
     // search is ungapped), their subjects and the per-query runs of their subject ids, up to a
     // Seq-align whose Seq-ids do not read (`ids_stop`) or the first read of the description
@@ -1021,7 +1029,6 @@ pub(super) fn print_object(
     // before the error.
     let mut stopped: Option<(usize, anyhow::Error, bool)> = None;
     let num_descriptions = formatting.counts.num_descriptions;
-    let tblastx = translated == Some(Translated::Tblastx);
     let deferred = (&formatting.counts, sort, tblastx);
     // The hits that NCBI's report reads (its description table, then its alignments): without a
     // sort the first `shown` of each query, the later ones from `unread_from` on.
@@ -1131,9 +1138,7 @@ pub(super) fn print_object(
         // The hits that the report reads (and so loads), known before the lookups.
         let read_hits = ReadHits::of_query(
             &alignments[set.clone()],
-            ungapped && !set.is_empty(),
-            (sort, prefetched),
-            tblastx,
+            (order, prefetched),
             (shown_hits, unread_from),
         );
         for align in iter_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
@@ -5918,19 +5923,27 @@ struct ReadHits {
 }
 
 impl ReadHits {
-    /// The hits that the report reads of the Seq-aligns `set` of one query (`iter_set` of
-    /// `set`, `ungapped`), under the sort `sort` (`prefetched`: after the prefetch) and TBLASTX
-    /// (`tblastx`): the first `shown` (`max(-num_descriptions, -num_alignments)`) in the sorted
-    /// order, or without a sort those before `unread_from`.
+    /// The hits that the report reads of the Seq-aligns `set` of one query, in the report's
+    /// order `order` (`prefetched`: after the prefetch): the first `shown`
+    /// (`max(-num_descriptions, -num_alignments)`) in the sorted order, or without a sort those
+    /// before `unread_from`.
     fn of_query(
         set: &[crate::report::serial::asn_types::view::V<'_>],
-        ungapped: bool,
-        (sort, prefetched): (crate::report::hit_sort::ReportSort, bool),
-        tblastx: bool,
+        (order, prefetched): (ReportOrder, bool),
         (shown, unread_from): (usize, usize),
     ) -> Self {
+        let ReportOrder {
+            ungapped,
+            sort,
+            tblastx,
+        } = order;
         let sorted = if sort.sorts() && !prefetched {
-            sorted_read_hits(iter_set(set, ungapped), sort, tblastx, shown)
+            sorted_read_hits(
+                iter_set(set, ungapped && !set.is_empty()),
+                sort,
+                tblastx,
+                shown,
+            )
         } else {
             None
         };
@@ -5966,23 +5979,67 @@ impl ReadHits {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1517-1530
+/// The order in which NCBI's pairwise and query-anchored reports read one query's Seq-aligns
+/// (`PrintOneResultSet`): those of `PrepareBlastUngappedSeqalign` where the search is ungapped
+/// (`ungapped`), sorted where `-sorthits` or `-sorthsps` is above 0 (`sort`, of TBLASTX's
+/// `tblastx`: `SortSeqalignForSortableFormat`, [`sorted_hits`]) before the description table and
+/// the alignment display read them. The one order of the hits that the report reads and looks up
+/// ([`ReadHits`]) and of the lookups of the object's scope (`SubjectScope::pairwise_rows`; line
+/// RG-F3 item WKF-L3, review 7 L-1: cell `Sh2_0s`, NCBI BLAST+ 2.17.0 rc 0, twice).
+#[derive(Clone, Copy)]
+pub(super) struct ReportOrder {
+    pub(super) ungapped: bool,
+    pub(super) sort: ReportSort,
+    pub(super) tblastx: bool,
+}
+
+impl ReportOrder {
+    /// The Seq-aligns of the result set `set` in that order; `None` where the report ends in this
+    /// query at its sort or before it ([`sorted_hits`]' `None`), before any lookup of its hits.
+    pub(super) fn of_set<'a>(
+        self,
+        set: &[crate::report::serial::asn_types::view::V<'a>],
+    ) -> Option<Vec<ReadAlign<'a>>> {
+        let ungapped = self.ungapped && !set.is_empty();
+        if !self.sort.sorts() {
+            return Some(crate::report::serial::seqalign_read::read_set(
+                set, ungapped,
+            ));
+        }
+        let sorted = sorted_hits(iter_set(set, ungapped), self.sort, self.tblastx)?;
+        Some(
+            (sorted.groups.iter().flatten())
+                .map(|&at| sorted.aligns[at])
+                .collect(),
+        )
+    }
+}
+
+/// One query's Seq-aligns under `-sorthits` or `-sorthsps` and the report's sort of their hits
+/// ([`sorted_hits`]).
+struct SortedHits<'a> {
+    /// The Seq-aligns in the set's order.
+    aligns: Vec<ReadAlign<'a>>,
+    /// By Seq-align, its run of matching subject ids (its hit) in the set's order.
+    s_idxs: Vec<u32>,
+    /// The hits in the sorted order, each the indices in `aligns` of its Seq-aligns in their
+    /// sorted order (`sorted_order`).
+    groups: Vec<Vec<usize>>,
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
-/// Under `-sorthits` or `-sorthsps`, the hits of one query's Seq-aligns `set` (the runs of their
-/// subject ids, by index) that NCBI's report looks up: its first `shown` in the sorted order
-/// (`max(-num_descriptions, -num_alignments)`; the description table, then the alignments of
-/// the sorted set), in the order of the report's sort (`sorted_order`, of the reads that fail as
-/// the plan notes them, `sorted_std_reads`). A hit that the report never reads is not looked up,
-/// whatever its Seq-aligns hold (scores or a conversion that do not read: line WQA item D63,
-/// review r9m H1 and H2). `None` (every hit read) only where the report ends in the query, whose
-/// stops the planning decides: a Seq-id that does not read, a Disc-seg (line RG-F3 item WKF,
-/// review R-WKF-1 H1), a range that LOSAT does not read, or a sort that does not reach its end.
-fn sorted_read_hits<'a>(
+/// Under `-sorthits` or `-sorthsps`, one query's Seq-aligns `set` and their hits in the order of
+/// the report's sort (`sorted_order`, of the reads that fail as the plan notes them,
+/// `sorted_std_reads`), before any lookup of the planning. `None` only where the report ends in
+/// the query, whose stops the planning decides: a Seq-id that does not read, a Disc-seg (line
+/// RG-F3 item WKF, review R-WKF-1 H1), a range that LOSAT does not read, or a sort that does not
+/// reach its end.
+fn sorted_hits<'a>(
     set: impl Iterator<Item = ReadAlign<'a>>,
-    sort: crate::report::hit_sort::ReportSort,
+    sort: ReportSort,
     tblastx: bool,
-    shown: usize,
-) -> Option<Vec<bool>> {
+) -> Option<SortedHits<'a>> {
     let mut aligns = Vec::new();
     let mut s_idxs: Vec<u32> = Vec::new();
     let mut failed = SortFailures::default();
@@ -6010,9 +6067,32 @@ fn sorted_read_hits<'a>(
         sort,
         tblastx,
     })?;
-    let mut read = vec![false; hits as usize];
-    for group in groups.iter().take(shown) {
-        read[s_idxs[group[0]] as usize] = true;
+    Some(SortedHits {
+        aligns,
+        s_idxs,
+        groups,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
+/// Under `-sorthits` or `-sorthsps`, the hits of one query's Seq-aligns `set` (the runs of their
+/// subject ids, by index) that NCBI's report looks up: its first `shown` in the sorted order
+/// (`max(-num_descriptions, -num_alignments)`; the description table, then the alignments of
+/// the sorted set, [`sorted_hits`]). A hit that the report never reads is not looked up,
+/// whatever its Seq-aligns hold (scores or a conversion that do not read: line WQA item D63,
+/// review r9m H1 and H2). `None` (every hit read) where the report ends in the query
+/// ([`sorted_hits`]' `None`).
+fn sorted_read_hits<'a>(
+    set: impl Iterator<Item = ReadAlign<'a>>,
+    sort: ReportSort,
+    tblastx: bool,
+    shown: usize,
+) -> Option<Vec<bool>> {
+    let sorted = sorted_hits(set, sort, tblastx)?;
+    let hits = sorted.s_idxs.last().map_or(0, |&last| last as usize + 1);
+    let mut read = vec![false; hits];
+    for group in sorted.groups.iter().take(shown) {
+        read[sorted.s_idxs[group[0]] as usize] = true;
     }
     Some(read)
 }

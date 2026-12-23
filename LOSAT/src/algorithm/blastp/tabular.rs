@@ -43,8 +43,14 @@ use crate::report::tabular::{
 #[derive(Clone, Copy)]
 pub(super) struct BlastpTabular<'a> {
     pub spec: &'a TabularSpec,
-    /// blastp or psiblast: NCBI's messages name it (`ncbi_name`), LOSAT's refusals too (`name`).
+    /// The call's application: rpsblast for a domain section of deltablast's `-show_domain_hits`
+    /// (its domain search's call), whose rows its gate reads (`needs_rows`); NCBI's messages name
+    /// it (`ncbi_name`).
     pub app: BlastpApp,
+    /// The program that LOSAT's refusals name (`ResolvedBlastpArgs::program_name`): `app`'s, or
+    /// DELTABLAST for a domain section of `-show_domain_hits`, as every refusal of a deltablast
+    /// run names it.
+    pub program: &'static str,
     /// The application whose formatter writes the report (`ResolvedBlastpArgs::formatter_app`):
     /// `app`, or deltablast for a domain section of `-show_domain_hits` (an rpsblast report
     /// that deltablast's formatter writes: its matrix counts the positives, its warnings name
@@ -403,7 +409,7 @@ impl<'a> TabularSubjects<'a> {
         q_idx: usize,
         s_idx: usize,
         spec: &TabularSpec,
-        app: BlastpApp,
+        program: &str,
         iteration: Option<u32>,
     ) -> Result<SubjectValues<'a>> {
         match self.seen_at(q_idx, s_idx) {
@@ -411,20 +417,21 @@ impl<'a> TabularSubjects<'a> {
                 bioseq,
                 spec.needs().all_deflines,
             )),
-            None => self.values(q_idx, s_idx, spec, app, iteration),
+            None => self.values(q_idx, s_idx, spec, program, iteration),
         }
     }
 
     /// The values of subject `s_idx` that the fields of `spec` show in the report of the call's
     /// query `q_idx` (a load that throws there, `HitLoads::thrown_in`: none where that query's
     /// scope finds the subject as a query, by a generated id too), of psiblast's round `iteration`
-    /// (`BlastpTabular::iteration`; `None`: blastp, or deltablast's one round).
+    /// (`BlastpTabular::iteration`; `None`: blastp, or deltablast's one round); LOSAT's refusals
+    /// name `program` (`BlastpTabular::program`).
     fn values(
         &self,
         q_idx: usize,
         s_idx: usize,
         spec: &TabularSpec,
-        app: BlastpApp,
+        program: &str,
         iteration: Option<u32>,
     ) -> Result<SubjectValues<'a>> {
         let needs = spec.needs();
@@ -457,7 +464,7 @@ impl<'a> TabularSubjects<'a> {
                                 "the subject record {} has {problem}, which is not supported by \
                                  LOSAT's {}",
                                 String::from_utf8_lossy(&subject.alignment_fasta()),
-                                app.name()
+                                program
                             )
                         })?
                     } else {
@@ -535,7 +542,7 @@ impl<'a> TabularSubjects<'a> {
                     // (`TabularSpec::light_length`; the others print 0, the `catch`'s), so the
                     // domain database is asked for those rows alone.
                     let slen = if spec.light_length() {
-                        caught.thrown(subject, length(s_idx), app.name())?
+                        caught.thrown(subject, length(s_idx), program)?
                     } else {
                         0
                     };
@@ -579,7 +586,7 @@ impl<'a> TabularSubjects<'a> {
                                 crate::algorithm::common::database::parsed_refusal(
                                     oid(),
                                     &format!("has {problem}"),
-                                    app.name(),
+                                    program,
                                 )
                             })?
                         } else {
@@ -607,13 +614,13 @@ impl<'a> TabularSubjects<'a> {
                             // Bioseq's that the scope of the report's batch holds, else the domain
                             // database's first (`CaughtLengthRead::light`).
                             length: if spec.light_length() && subject.bioseq_load_throws() {
-                                caught.thrown(subject, length, app.name())?
+                                caught.thrown(subject, length, program)?
                             } else if spec.light_length() {
                                 caught.light(
                                     subject.alignment_id(),
                                     subject.read_length(length),
                                     &held,
-                                    app.name(),
+                                    program,
                                 )?
                             } else if shows_length {
                                 subject.read_length(length)
@@ -643,7 +650,7 @@ impl<'a> TabularSubjects<'a> {
                                 &crate::algorithm::common::database::bl_ord_id(oid().get()),
                                 length,
                                 &held,
-                                app.name(),
+                                program,
                             )?
                         } else {
                             length
@@ -838,7 +845,7 @@ pub(super) fn write_blastp_tax_report(
         true,
         loads,
         tab.names,
-        tab.app.name(),
+        tab.program,
         Some(tab.app.ncbi_name()),
         html,
         Some(&seen),
@@ -963,7 +970,7 @@ pub(super) fn write_phi_tax_report(
         true,
         loads,
         tab.names,
-        tab.app.name(),
+        tab.program,
         Some(tab.app.ncbi_name()),
         html,
         Some(&seen),
@@ -1074,7 +1081,7 @@ fn write_tabular_rows<const RPS: bool>(
                         q_idx,
                         first.s_idx as usize,
                         spec,
-                        tab.app,
+                        tab.program,
                         tab.iteration,
                     )?;
                 }
@@ -1199,7 +1206,7 @@ fn write_tabular_rows<const RPS: bool>(
             let s_idx = first.s_idx as usize;
             let values = tab
                 .subjects
-                .values_for(q_idx, s_idx, spec, tab.app, tab.iteration)?;
+                .values_for(q_idx, s_idx, spec, tab.program, tab.iteration)?;
             let qcovs = match coverage.get(list_index) {
                 Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
                     query_ranges.clear();
@@ -1224,7 +1231,7 @@ fn write_tabular_rows<const RPS: bool>(
                 Some(kept) if table.fails(&subject) => {
                     Some(
                         tab.subjects
-                            .values_for(q_idx, kept, spec, tab.app, tab.iteration)?,
+                            .values_for(q_idx, kept, spec, tab.program, tab.iteration)?,
                     )
                 }
                 _ => None,
@@ -1336,7 +1343,7 @@ fn write_tabular_rows<const RPS: bool>(
                         &buf,
                         stop,
                         tab.subjects.stopped_subject(stop.subject, stop.lineless),
-                        tab.app.name(),
+                        tab.program,
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {
                                 warnings.end_run();

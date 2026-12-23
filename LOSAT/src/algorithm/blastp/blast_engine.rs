@@ -2090,7 +2090,7 @@ fn blastp_for_each_offset_pair_of<F>(
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4209-4319
 fn validate_requested_blastp_support(args: &ResolvedBlastpArgs) -> Result<()> {
-    let program = args.app.name();
+    let program = args.program_name();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:137,162-172
     // A negative `-window_size` (a search strategy's; the command line takes none) runs in
     // BLASTP's scan, one-hit, on NCBI's one table; PSI-BLAST's and RPS-BLAST's scans (a later
@@ -2195,7 +2195,7 @@ fn check_identity_compressed_lookup_of(args: &ResolvedBlastpArgs) -> Result<()> 
         args.lookup_table_type == BlastpLookupTableType::CompressedAaLookupTable,
         args.word_size as i32,
         args.app.ncbi_name(),
-        args.app.name(),
+        args.program_name(),
     )
 }
 
@@ -5918,7 +5918,7 @@ fn search_pssm_query(
     outputs: &mut ReportOutputs<'_>,
     xinclude: Option<&crate::blastinput::app::FormatChoice>,
 ) -> Result<()> {
-    let program = resolved.app.name();
+    let program = resolved.program_name();
     // The PSSM files of round 1 (written back from the input PSSM, or the engine's), which a run
     // that never reaches round 1 does not write (NCBI BLAST+ 2.17.0 leaves `-out_pssm` and
     // `-out_ascii_pssm` alone when the object manager ends the run: line RG D3-1 fix 3 S1, fix 4;
@@ -6571,7 +6571,7 @@ fn check_pairwise_shown_titles(
                 described,
                 view.listed_parsed,
                 true,
-                view.args.app.name(),
+                view.args.program_name(),
             )
         }
     }
@@ -7060,10 +7060,10 @@ fn psiblast_stop_at_invalid_query(
         // `CPsiBlast`'s.
         _ if read_stop && args.phi.is_some() => read_failure
             .expect("the first read's failure")
-            .local_blast_error(args.app.name()),
+            .local_blast_error(args.program_name()),
         _ if read_stop => read_failure
             .expect("the first read's failure")
-            .error(args.app.name()),
+            .error(args.program_name()),
         // A PSSM query (`-in_pssm`, never split: `search_split_query_batches`) whose letters give no
         // Karlin-Altschul parameters: NCBI's psiblast crashes (2.17.0, exit 139) where
         // `PsiBlastSetupScoreBlock` reads the `kbp_psi` block that `Blast_ScoreBlkKbpUngappedCalc`
@@ -7460,7 +7460,7 @@ fn check_held_xml2_reports(
              the next query makes (a domain section's report with its query's results; with \
              rounds, the batch's first domain section makes the report held before it, before \
              the batch's prefetch); this is not supported by LOSAT's {}",
-            args.app.name()
+            args.program_name()
         );
     }
     if !crate::report::blast_xml2::queries_dropped(
@@ -7471,7 +7471,7 @@ fn check_held_xml2_reports(
     ) {
         return Ok(());
     }
-    let program = args.app.name();
+    let program = args.program_name();
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
     // The databases of the scope in its order, whose sequences the finds read.
     use crate::report::query_bioseq::{ScopeLookups, DATABASE_SEQUENCE, DOMAIN_DATABASE_SEQUENCE};
@@ -7781,7 +7781,7 @@ fn resolve_subject_finds(
             &parsed,
             input,
             (&writers, &mut outputs.formats[..]),
-            args.app.name(),
+            args.program_name(),
         )
         .map(Arc::new)
 }
@@ -7807,7 +7807,7 @@ fn blastp_query_scopes(
             && crate::blastinput::query_batch::outfmts_have_xml(
                 outputs.formats.iter().map(|format| format.outfmt),
             ),
-        args.app.name(),
+        args.program_name(),
     )
     .map(|scopes| {
         scopes
@@ -7910,7 +7910,7 @@ fn search(
             database.seqdb(),
             database.name(),
             option,
-            args.app.name(),
+            args.program_name(),
             args.app.ncbi_name(),
             archive,
             args.strategy.as_ref(),
@@ -7978,7 +7978,7 @@ fn search(
     if let (Some(database), Some(mask)) = (database, args.db_mask_resolved.as_ref()) {
         mask.check_losat_limits(
             database.seqdb(),
-            args.app.name(),
+            args.program_name(),
             crate::blastinput::db_mask::HardScan::Protein {
                 word: args.word_size as i32,
                 window: args.window_size,
@@ -10129,7 +10129,7 @@ fn preliminary_search_error(
             return anyhow::anyhow!(
                 "a search of {searched} that fails with NCBI BLAST+'s error \"{}\" without a query batch that NCBI BLAST+ searches is not supported by LOSAT's {}",
                 crate::wording::quoted_ncbi_message(text),
-                args.app.name()
+                args.program_name()
             );
         };
         return reports_then_batch_error(
@@ -11367,7 +11367,7 @@ fn search_split_query_batches(
                     .as_deref()
                     .is_none_or(|psi| psi.split_setup.is_none()),
                 "internal error of LOSAT's {}: a later round set up as split has no query chunk",
-                args.app.name()
+                args.program_name()
             );
             continue;
         };
@@ -11379,7 +11379,8 @@ fn search_split_query_batches(
         // failures and the reads (`split_steps::call_steps` puts them where a split batch meets
         // them first), so the steps have none: a chunk's validity is read only where D13 decides.
         let stop = |refusal: anyhow::Error| split_steps::batch_failure(args, range.start, refusal);
-        let mut steps = SplitBatchSteps::new(args.app.name(), &chunks, sizes, None, Ok(()), &stop)?;
+        let mut steps =
+            SplitBatchSteps::new(args.program_name(), &chunks, sizes, None, Ok(()), &stop)?;
         let mut merged: Vec<Option<BlastpHitList>> = (0..range.len()).map(|_| None).collect();
         // The options' search spaces of the batch's contexts (one per query), which every chunk
         // reads by its own context index (`SplitQuery_SetEffectiveSearchSpace`, cited at
@@ -12544,7 +12545,7 @@ fn check_subject_finds(
                         },
                         &crate::blastinput::query_batch::BatchQueries::Shown(scopes.run()),
                         run,
-                        args.app.name(),
+                        args.program_name(),
                     )?;
                 }
             }
@@ -14523,8 +14524,8 @@ fn prefetch_call<'a>(
                  queries against a database show that sequence's letters, which NCBI BLAST+ \
                  makes after it drops the query from its scope, where the other reports show the \
                  query's; this is not supported by LOSAT's {}",
-                args.app.name(),
-                args.app.name()
+                args.program_name(),
+                args.program_name()
             );
         }
         finding = None;
@@ -14739,7 +14740,7 @@ fn prefetch_call<'a>(
                     .check(crate::report::db_subject::check_pairwise_records(
                         &records_parsed,
                         true,
-                        args.app.name(),
+                        args.program_name(),
                     ))?;
             }
             let (Some((record_reads, believed, archive_believed, archive_written)), Some(held)) =
@@ -14792,7 +14793,7 @@ fn prefetch_call<'a>(
                                 reads.pssm_reads(batch, archive),
                             )
                         }),
-                        args.app.name(),
+                        args.program_name(),
                     ))?;
             }
             // The format's run holds what its batches read (`db_subject::FormatRecordHits`): the
@@ -14833,7 +14834,7 @@ fn prefetch_call<'a>(
             match (listed_titles.as_ref(), x_meta) {
                 (None, _) if !records_parsed.is_empty() => {
                     let (ids, accessions) =
-                        record_tabular_ids(set_records, &records_parsed, args.app.name())?;
+                        record_tabular_ids(set_records, &records_parsed, args.program_name())?;
                     subject_accessions = accessions;
                     ids.into()
                 }

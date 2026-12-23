@@ -93,3 +93,37 @@ fn archive_after_prefetch_matches_iteration_count() {
     };
     assert!(!bp.archive_after_prefetch());
 }
+
+// LOSAT's refusals name the program the user ran (`ResolvedBlastpArgs::program_name`): deltablast's
+// domain search is an rpsblast call (`DeltaOptions::domain`), whose arguments the domain sections of
+// `-show_domain_hits` report (`DeltaRun::domain_reports`, the tabular writer's
+// `BlastpTabular::program`), and its refusals and theirs name DELTABLAST; rpsblast's name RPSBLAST.
+#[test]
+fn the_domain_search_and_its_sections_refuse_as_deltablast_and_rpsblast_as_itself() {
+    use crate::algorithm::blastp::args::BlastpApp;
+    let blastp = parse_deltablast(&["-show_domain_hits"])
+        .into_blastp_args()
+        .expect("converts deltablast args");
+    let domain = blastp
+        .delta
+        .as_ref()
+        .expect("deltablast's options")
+        .domain
+        .resolve()
+        .expect("resolves the domain search's args");
+    assert_eq!(domain.app, BlastpApp::Rpsblast);
+    assert_eq!(domain.program_name(), "DELTABLAST");
+    let rpsblast = match crate::cli::try_parse_from(["losat", "rpsblast", "-db", "cdd"])
+        .expect("parses rpsblast args")
+        .command
+    {
+        Commands::Rpsblast(args) => args
+            .into_blastp_args()
+            .expect("converts rpsblast args")
+            .resolve()
+            .expect("resolves rpsblast args"),
+        other => panic!("expected Rpsblast, got {other:?}"),
+    };
+    assert_eq!(rpsblast.app, BlastpApp::Rpsblast);
+    assert_eq!(rpsblast.program_name(), "RPSBLAST");
+}

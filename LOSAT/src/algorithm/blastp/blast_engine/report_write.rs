@@ -2380,6 +2380,7 @@ pub(super) fn write_custom_tabular(
     let tab = tabular::BlastpTabular {
         spec,
         app: args.app,
+        program: args.program_name(),
         formatter_app: args.formatter_app(),
         program_version: &program_version,
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1458
@@ -2750,7 +2751,7 @@ pub(super) fn write_phi_text(
                     0,
                     Some(1),
                     None,
-                    (&stopped, view.args.app.name()),
+                    (&stopped, view.args.program_name()),
                 )
             });
             if let Err(err) = written {

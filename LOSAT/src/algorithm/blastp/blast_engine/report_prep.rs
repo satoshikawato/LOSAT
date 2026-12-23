@@ -2704,8 +2704,8 @@ fn held_made_records(
         return Ok(Vec::new());
     };
     // A domain section's walk (`held_of`): the `-db` `Hit`s of its report were made before.
-    let others_made =
-        (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain).then(|| args.app.name());
+    let others_made = (held_of == crate::algorithm::blastp::held_report::HeldOf::Domain)
+        .then(|| args.program_name());
     let making = database::HeldMaking { arrival };
     database.check_held_in(&call_reads.held_in, hit_loads, others_made, Some(&making))
 }
@@ -3469,10 +3469,10 @@ fn check_answer_reports(
             bioseq.ordinal(),
             bioseq.record.replaced_title_bytes(),
             title_reads,
-            args.app.name(),
+            args.program_name(),
         )?;
     }
-    refuse_scoped_records(titles, &shown_records, format_plans, args.app.name())?;
+    refuse_scoped_records(titles, &shown_records, format_plans, args.program_name())?;
     Ok(shown_records)
 }
 
@@ -4444,7 +4444,7 @@ impl HeldLetters {
     where
         F: Fn(usize, usize) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
     {
-        let program = args.app.name();
+        let program = args.program_name();
         let (mut found, mut found_records, own) = found.map_or_else(Default::default, |found| {
             Self::found_pairs(hit_lists, found, args.show_gis)
         });

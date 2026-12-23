@@ -92,6 +92,7 @@ fn report_with(
     let tab = BlastpTabular {
         spec: &spec,
         app,
+        program: app.name(),
         formatter_app: app,
         program_version: "PSIBLAST 2.17.0+",
         iteration: (app == BlastpApp::Psiblast).then_some(1),
@@ -465,7 +466,7 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
         };
         let spec = custom_tabular_spec(fields, BlastpApp::Deltablast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects.values(0, 0, spec, BlastpApp::Deltablast, iteration);
+        let values = subjects.values(0, 0, spec, "DELTABLAST", iteration);
         values
             .map(|values| values.length)
             .map_err(|refusal| refusal.to_string())
@@ -701,7 +702,7 @@ fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid
         };
         let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Deltablast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects.values(0, 0, spec, BlastpApp::Deltablast, iteration);
+        let values = subjects.values(0, 0, spec, "DELTABLAST", iteration);
         values
             .map(|values| values.length)
             .map_err(|refusal| refusal.to_string())
@@ -792,8 +793,9 @@ fn the_slen_of_a_domain_sections_light_row_reads_the_domain_database_first() {
             seen: Default::default(),
         };
         let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Rpsblast).unwrap();
-        // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects.values(0, 0, spec, BlastpApp::Rpsblast, None);
+        // A local, dropped before the subjects and the lookups that its values borrow. The
+        // section's writer names the program the user ran (`BlastpTabular::program`).
+        let values = subjects.values(0, 0, spec, "DELTABLAST", None);
         values
             .map(|values| values.length)
             .map_err(|refusal| refusal.to_string())
@@ -822,7 +824,8 @@ fn the_slen_of_a_domain_sections_light_row_reads_the_domain_database_first() {
         assert!(
             refusal.contains("(20 in the -db database)")
                 && refusal.contains("(18)")
-                && refusal.contains("which runs before this domain report"),
+                && refusal.contains("which runs before this domain report")
+                && refusal.ends_with("this is not supported by LOSAT's DELTABLAST"),
             "{refusal}"
         );
     }
@@ -895,7 +898,7 @@ fn a_db_reports_light_row_takes_what_the_domain_prefetch_loaded() {
         };
         let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Deltablast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects.values(0, 0, spec, BlastpApp::Deltablast, None);
+        let values = subjects.values(0, 0, spec, "DELTABLAST", None);
         values
             .map(|values| values.length)
             .map_err(|refusal| refusal.to_string())

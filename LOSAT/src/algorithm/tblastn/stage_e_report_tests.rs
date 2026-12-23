@@ -347,9 +347,11 @@ fn found_query_rows_translate_found_letters() {
                 title: b"q",
                 length: letters.len(),
                 letters,
+                source: None,
             },
             true,
         )
+        .expect("LOSAT makes the titles of a record without a title source")
     };
     let rows = |found: &FoundBioseq, query: &[u8], record, plus, ops: &[GapEditOp]| {
         let (rows, frame, length) =

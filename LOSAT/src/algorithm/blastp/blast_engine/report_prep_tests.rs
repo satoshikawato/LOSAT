@@ -274,6 +274,7 @@ fn the_check_and_the_writer_read_one_producers_subject_finds() {
             title: b"q",
             length: 3,
             letters: b"MKV",
+            source: None,
         })
     };
     let subjects = [believed("gi|123"), believed("ref|NP_000001.1|")];

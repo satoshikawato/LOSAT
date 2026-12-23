@@ -40,7 +40,9 @@ use crate::report::shown_bioseq::FoundBioseq;
 /// A query record as the programs give it to [`FoundShown::note_found`] and
 /// [`FoundShown::note_generated`]: its ids (`-parse_deflines`; `None` without the option: its
 /// generated local id `local_id` then, `Query_N` or a PSSM query's local id), title, the length
-/// and the letters of the whole record (empty where the caller has none).
+/// and the letters of the whole record (empty where the caller has none), and what its Bioseq
+/// gives beyond its letters and titles as the run's reports read it ([`ReadSource`]; `None` for a
+/// FASTA record, whose Bioseq has none).
 #[derive(Clone, Copy, Debug)]
 pub struct QueryRecordRef<'r> {
     pub believed: Option<&'r BelievedIds>,
@@ -48,6 +50,18 @@ pub struct QueryRecordRef<'r> {
     pub title: &'r [u8],
     pub length: usize,
     pub letters: &'r [u8],
+    pub source: Option<ReadSource<'r>>,
+}
+
+/// What a query's Bioseq gives beyond its letters and titles ([`QuerySource`]), with whether a
+/// report of the run writes the title of that whole Bioseq where NCBI's scope finds the query for
+/// a database sequence (`titles_read`, [`FoundWriters::reads_found_title`]).
+#[derive(Clone, Copy, Debug)]
+pub struct ReadSource<'r> {
+    pub source: &'r QuerySource,
+    /// `true` unless the caller knows that no report of the run writes it
+    /// ([`QueryRecordRef::titles_read`]).
+    pub titles_read: bool,
 }
 
 impl<'r> QueryRecordRef<'r> {
@@ -59,7 +73,165 @@ impl<'r> QueryRecordRef<'r> {
             title: &record.title,
             length: record.seq().len(),
             letters: record.seq(),
+            source: None,
         }
+    }
+
+    /// This record with what its Bioseq gives beyond its letters and titles, `source` (the PSSM's
+    /// query of `-in_pssm`: `pssm_search::PsiSearch::query_source`, the one query of its scope).
+    pub fn with_source(self, source: Option<&'r QuerySource>) -> Self {
+        QueryRecordRef {
+            source: source.map(|source| ReadSource {
+                source,
+                titles_read: true,
+            }),
+            ..self
+        }
+    }
+
+    /// This record in a run whose reports write the title of its whole Bioseq where NCBI's scope
+    /// finds it for a database sequence where `read` ([`FoundWriters::reads_found_title`], the
+    /// same for every call of a run): the one rule of the found record's titles that LOSAT does
+    /// not make ([`QueryRecordRef::bioseq_record`]).
+    pub(crate) fn titles_read(self, read: bool) -> Self {
+        QueryRecordRef {
+            source: self.source.map(|source| ReadSource {
+                titles_read: read,
+                ..source
+            }),
+            ..self
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:156-190,498
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
+    /// The Bioseq of this query with the Seq-ids `ids` as NCBI's scope holds it for a database
+    /// sequence that the scope finds it for: a record without a Blast-def-line
+    /// (`ParsedSubject::of_record`) whose titles `GenerateDefline` makes of the whole Bioseq
+    /// (`ParsedSubject::with_bioseq_titles`, [`QuerySource::titles`]) where it holds more than
+    /// titles, else of its title. The one maker of the found query's record and titles in every
+    /// report: `report::shown_bioseq::FoundBioseq` and the held XML2 and JSON `Hit` of
+    /// `report::blast_xml::SubjectNames::of_found_query`
+    /// ([`QueryRecordRef::generated_bioseq_title`] is its title where the ids are generated).
+    /// `None` where LOSAT does not make those titles ([`QuerySource::titles`] `Err`) and the run
+    /// reads them ([`QueryRecordRef::found_titles`]).
+    pub(crate) fn bioseq_record(self, ids: &BelievedIds) -> Option<ParsedSubject> {
+        let record = ParsedSubject::of_record(ids, self.title);
+        let replaced = || crate::seqid::defline_set::replaces_an_id(&ids.ids);
+        Some(match self.found_titles(replaced).ok()? {
+            Some(titles) => record.with_bioseq_titles(titles.clone()),
+            None => record,
+        })
+    }
+
+    /// `GenerateDefline` of this query's Bioseq whose one Seq-id is generated (`believed`
+    /// `None`; a local id sets none of the generator's flags): the title of
+    /// [`QueryRecordRef::bioseq_record`] of that id (`bioseq_title`), for the alignment heading
+    /// (`leave_prefix_suffix` false, no flags) or the description table (true,
+    /// `fLeavePrefixSuffix`), without making the record. `None` where LOSAT does not make it
+    /// ([`QuerySource::titles`] `Err`) and the run reads it ([`QueryRecordRef::found_titles`]).
+    pub(crate) fn generated_bioseq_title(
+        self,
+        protein: bool,
+        leave_prefix_suffix: bool,
+    ) -> Option<Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>>
+    {
+        let replaced = || {
+            crate::seqid::defline_set::replaces_an_id(
+                &crate::blastinput::fasta_reader::believed::generated_ids(self.local_id),
+            )
+        };
+        Some(match self.found_titles(replaced).ok()? {
+            Some(titles) => titles.get(leave_prefix_suffix),
+            None => crate::report::defline::generate_bioseq_defline(
+                self.title,
+                protein,
+                leave_prefix_suffix,
+                &crate::report::defline::BioseqFacts::default(),
+            ),
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-567,828-840
+    /// The titles of this query's whole Bioseq as its found record holds them
+    /// ([`QuerySource::titles`]): `Ok(None)` where they are those of its title (a FASTA record's,
+    /// or a Bioseq of titles alone), `Err` with LOSAT's reason where LOSAT does not make them and
+    /// the run reads them. NCBI makes a title only where its report reads it (as for a subject
+    /// Bioseq, `blast_formatter::tabular::TitlesRead`): where no report of the run writes the
+    /// found query's title (`ReadSource::titles_read`) and no Seq-id of the record is one that the
+    /// title's first word replaces in the tables' ids (`replaced`: a `lcl|Subject_` or
+    /// `gnl|BL_ORD_ID` id, `defline_set::replaces_an_id`, which `ParsedSubject::tabular_ids` makes
+    /// for every found record), no report reads them, and the record keeps its title's.
+    fn found_titles(
+        self,
+        replaced: impl FnOnce() -> bool,
+    ) -> Result<Option<&'r crate::report::defline::BioseqTitles>, &'static str> {
+        let Some(read) = self.source else {
+            return Ok(None);
+        };
+        let source: &'r QuerySource = read.source;
+        match &source.titles {
+            None => Ok(None),
+            Some(Ok(titles)) => Ok(Some(titles)),
+            Some(Err(_)) if !read.titles_read && !replaced() => Ok(None),
+            Some(Err(reason)) => Err(*reason),
+        }
+    }
+
+    /// Whether a report of the run reads the titles of this query's whole Bioseq where LOSAT does
+    /// not make them ([`QuerySource::titles`] `Err` and `ReadSource::titles_read`): the one part
+    /// of [`QueryRecordRef::found_titles`] that differs between the walks of one call's formats
+    /// (`per_format`), the rest being the query's own record. A walk where it holds makes no
+    /// Bioseq of the query beside the query ([`FoundShown`]: both makers give none then), so the
+    /// Bioseq made once per query is that of the walks where it does not.
+    fn reads_unmade_titles(self) -> bool {
+        self.source
+            .is_some_and(|read| read.titles_read && matches!(read.source.titles, Some(Err(_))))
+    }
+
+    /// LOSAT's reason, after "a PSSM query", where it does not make the titles of this query's
+    /// whole Bioseq that the run reads in the found record of its own Seq-ids
+    /// ([`QueryRecordRef::found_titles`], which ends [`QueryRecordRef::bioseq_record`] then):
+    /// `None` where it makes them or the record has no Seq-ids of its own.
+    fn unmade_titles(self) -> Option<&'static str> {
+        let ids = self.believed?;
+        self.found_titles(|| crate::seqid::defline_set::replaces_an_id(&ids.ids))
+            .err()
+    }
+}
+
+/// What a query Bioseq that holds more than its letters and titles gives the reports of a
+/// database sequence that NCBI's scope finds it for (`FoundBioseq`) and the reports' titles of
+/// that query: a PSSM's query of `-in_pssm` may hold a BioSource or an Org-ref, whose taxids
+/// NCBI's tables read (`writedb::deflines::descr_taxonomy`), and other descriptors or
+/// annotations from which NCBI makes its titles; a FASTA query's Bioseq holds none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuerySource {
+    /// `staxid` and `staxids` of the Bioseq.
+    pub taxonomy: crate::report::tabular::TabularTaxonomy,
+    /// The titles that `GenerateDefline` makes of the whole Bioseq
+    /// (`writedb::asn_source::lone_bioseq_titles`, the one maker of a Bioseq of a request's
+    /// titles): the found record's in every report (`ParsedSubject::with_bioseq_titles`) and the
+    /// query's own in the XML and JSON reports. `None` where the Bioseq holds titles alone,
+    /// whose titles are those of the record's title as a FASTA record's; `Err` with LOSAT's
+    /// reason (`LoneTitleEnd::reason`, after "a PSSM query") where LOSAT does not make them.
+    pub titles: Option<Result<crate::report::defline::BioseqTitles, &'static str>>,
+}
+
+impl QuerySource {
+    /// The titles of the whole query Bioseq of `source`, where LOSAT makes them and they are not
+    /// those of its title ([`QuerySource::titles`]).
+    pub fn titles_of(
+        source: Option<&QuerySource>,
+    ) -> Option<&crate::report::defline::BioseqTitles> {
+        source.and_then(|source| source.titles.as_ref()?.as_ref().ok())
+    }
+
+    /// LOSAT's reason where it does not make the titles of the whole query Bioseq of `source`
+    /// ([`QuerySource::titles`] `Err`).
+    pub fn titles_refusal(source: Option<&QuerySource>) -> Option<&'static str> {
+        source.and_then(|source| source.titles.as_ref()?.as_ref().err().copied())
     }
 }
 
@@ -113,7 +285,10 @@ pub struct FoundShown {
     /// walks each query once; read again from the first by a walk that reads the call's batches
     /// again ([`FoundShown::walk_again`]).
     holders: rustc_hash::FxHashMap<std::ops::Range<usize>, SpanHolders>,
-    /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses).
+    /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses, or whose
+    /// own ids are replaced in the tables where LOSAT does not make its titles), by a walk that
+    /// does not read the titles that LOSAT does not make
+    /// ([`QueryRecordRef::reads_unmade_titles`]).
     made: rustc_hash::FxHashMap<usize, Option<Arc<FoundBioseq>>>,
     /// The pairs of a searched query and a database sequence that the query's scope finds by a
     /// generated id (`query_batch::GeneratedQueries::found`, noted by `check`); those whose
@@ -121,8 +296,9 @@ pub struct FoundShown {
     /// ([`FoundShown::note_generated`]).
     generated: rustc_hash::FxHashSet<(usize, u32)>,
     /// The Bioseqs made of queries found by a generated id, by that local id (`Query_N`, unique
-    /// in the run; or the PSSM query's): one per found query, shared by its pairs.
-    made_generated: rustc_hash::FxHashMap<Box<str>, Arc<FoundBioseq>>,
+    /// in the run; or the PSSM query's): one per found query, shared by its pairs, made as `made`
+    /// is.
+    made_generated: rustc_hash::FxHashMap<Box<str>, Option<Arc<FoundBioseq>>>,
     /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence's
     /// ordinal id, which answers in O(1) expected time which queries find a sequence without a
     /// walk of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
@@ -146,6 +322,10 @@ pub enum NotNoted {
     NoHolder,
     /// LOSAT does not write the holder's tabular ids as NCBI (`FoundBioseq::of_query`).
     Refused,
+    /// LOSAT does not make the titles of the holder's whole Bioseq that a report of the run reads:
+    /// its reason, after "a PSSM query" ([`QueryRecordRef::unmade_titles`]), which the refusal
+    /// names ([`untitled_effect`]).
+    Untitled(&'static str),
 }
 
 impl FoundShown {
@@ -252,28 +432,37 @@ impl FoundShown {
     /// Notes that the scope of the run's searched query `query` finds a query for the database
     /// sequence `ordinal` by a generated id (`query_batch::GeneratedQueries::found`, `check`),
     /// with that query's Bioseq (line RG item X7-2b) where the caller gives its record `found`
-    /// (`GeneratedQueries::found_record`), a protein query where `protein`.
+    /// (`GeneratedQueries::found_record`), a protein query where `protein`. Returns whether the
+    /// pair holds that Bioseq: `false` without a record, and where LOSAT does not make the
+    /// titles of the query's whole Bioseq that a report of the run reads
+    /// ([`QueryRecordRef::titles_read`]).
     pub fn note_generated(
         &mut self,
         (query, ordinal): (usize, u32),
         found: Option<QueryRecordRef<'_>>,
         protein: bool,
-    ) {
+    ) -> bool {
         self.generated.insert((query, ordinal));
         self.note_ordinal(ordinal, query);
-        let Some(found) = found else {
-            return;
+        // No pair where LOSAT does not make the query's titles that a report reads: `check`
+        // gives the effects of a generated-id find without a kept Bioseq.
+        let Some(found) = found.filter(|found| !found.reads_unmade_titles()) else {
+            return false;
         };
         let made = match self.made_generated.get(found.local_id) {
             Some(made) => made.clone(),
             None => {
-                let made = Arc::new(FoundBioseq::of_generated(found, protein));
+                let made = FoundBioseq::of_generated(found, protein).map(Arc::new);
                 self.made_generated
                     .insert(found.local_id.into(), made.clone());
                 made
             }
         };
+        let Some(made) = made else {
+            return false;
+        };
         self.pairs.insert((query, ordinal), made);
+        true
     }
 
     /// Notes that the scope of the run's searched query `query` (whose span of searched queries
@@ -457,10 +646,12 @@ impl FoundShown {
 
     /// The Bioseq of the query `holder` (`span_holder`'s number, `record(holder)` its record) that
     /// the scope finds for the reported id `reported` (`weak`: weakly), made once per query: `Err` where a weak or name-only find is
-    /// not one that NCBI's exact rule surely takes, or LOSAT refuses the query's tabular ids.
+    /// not one that NCBI's exact rule surely takes, or LOSAT refuses the query's tabular ids, or
+    /// does not make the titles of its whole Bioseq that a report reads ([`NotNoted::Untitled`]).
     /// A holder whose record the caller does not give is none of this walk (`NoHolder`, nothing
     /// made): `made` keeps only what the query's own record decides, which every walk of the call
-    /// reads alike (`per_format`).
+    /// reads alike (`per_format`), but for whether the walk reads the titles that LOSAT does not
+    /// make ([`QueryRecordRef::reads_unmade_titles`]), which makes nothing.
     fn holder_bioseq<'r>(
         &mut self,
         (holder, weak): (usize, bool),
@@ -474,11 +665,18 @@ impl FoundShown {
         if !holder_taken(weak, reported, found.believed) {
             return Err(NotNoted::NoHolder);
         }
+        let not_made = || match found.unmade_titles() {
+            Some(reason) => NotNoted::Untitled(reason),
+            None => NotNoted::Refused,
+        };
+        if found.reads_unmade_titles() {
+            return Err(not_made());
+        }
         self.made
             .entry(holder)
             .or_insert_with(|| FoundBioseq::of_query(found, protein).map(Arc::new))
             .clone()
-            .ok_or(NotNoted::Refused)
+            .ok_or_else(not_made)
     }
 
     /// Before a walk that reads the call's batches again from its first (`per_format`'s walks
@@ -624,6 +822,21 @@ impl<'a> FoundFrom<'a> {
     #[inline]
     pub fn of(&self, query: usize, ordinal: u32) -> Option<&'a FoundBioseq> {
         self.seen?.of(self.first + query, ordinal)
+    }
+
+    /// The taxonomies of the query Bioseqs that the scopes of the call's queries find for
+    /// database sequences ([`FoundFrom::of`]), in any order: the taxids that their rows look up
+    /// in the taxonomy database (`report::tabular::TabularNames::look_up`), as NCBI's
+    /// `x_SetTaxInfo` and `x_SetTaxInfoAll` do for the found Bioseq.
+    pub fn taxonomies(&self) -> impl Iterator<Item = &'a crate::report::tabular::TabularTaxonomy> {
+        let calls = self.first..self.end;
+        self.seen.into_iter().flat_map(move |seen| {
+            let calls = calls.clone();
+            seen.pairs
+                .iter()
+                .filter(move |((query, _), _)| calls.contains(query))
+                .map(|(_, found)| found.taxonomy())
+        })
     }
 
     /// The query Bioseq of [`FoundFrom::of`], with whether it is the call's query `query`'s own
@@ -919,9 +1132,7 @@ pub(crate) enum WrittenFinds {
     /// Finds by the query's own, weak and generated ids.
     All,
     /// Finds by a generated id only; a find by an own or weak id keeps LOSAT's refusal:
-    /// psiblast's PSSM searches (`-in_pssm`, `-in_msa` and the rounds after the first, whose one
-    /// query is the PSSM's, found by its id through the generated path; `Refused` where the PSSM
-    /// query's Bioseq letters are not its record's).
+    /// RPSTBLASTN's (`blastx::report`).
     GeneratedOnly,
     /// Only reports that read no letters of the found query (`tabular_shows`, the organism report
     /// and Seq-annots) write an own or weak find; letter-reading tables and generated-id finds
@@ -937,6 +1148,25 @@ pub(crate) enum WrittenFinds {
     /// item). A find by a generated id then takes the comparison of
     /// [`FoundWriters::generated_effect`] (LOSAT's refusal where a report differs).
     Refused,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451
+impl WrittenFinds {
+    /// Whether psiblast's and deltablast's PSSM reads of a reported sequence that the scope of
+    /// the reading query finds as a query take the letters of the found query's Bioseq that
+    /// LOSAT holds (`FoundBioseq::letters`), as NCBI's read takes them by the Seq-align id: every
+    /// program's rule but [`WrittenFinds::Refused`], whose found Bioseq's letters NCBI holds
+    /// otherwise than LOSAT's found query (a PSSM query in lower case, decision XT-115-6). Its one
+    /// reader is `check`, which gives no refusal of the PSSM ([`AfterRoundReport`]) where the rule
+    /// holds and `seen` keeps the found Bioseq, and refuses the PSSM after the round's report
+    /// where it does not and the PSSM's letters differ. The read itself
+    /// (`blastp::blast_engine::database::ListedTitles::pssm_holds`) takes the letters of every
+    /// find that `seen` keeps (`FoundShown::of`) without asking the rule: where the rule does not
+    /// hold, `check` refuses the run after the round's report wherever the PSSM's letters would
+    /// differ, so a PSSM that is written reads the same letters either way.
+    pub(crate) fn pssm_reads_found(self) -> bool {
+        !matches!(self, WrittenFinds::Refused)
+    }
 }
 
 /// A run's reports as one owner of what they show for a reported database sequence that NCBI's
@@ -1006,6 +1236,32 @@ impl FoundWriters<'_> {
             }
             FoundWriter::Sam { target_letters } => target_letters,
             FoundWriter::TaxReport | FoundWriter::Annots | FoundWriter::SubjectArchive => false,
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:925-926
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-567,828-840
+    /// Whether a writer in `self` writes the title that NCBI makes of the whole Bioseq of a query
+    /// that the scope finds for a reported database sequence (`QuerySource::titles`): the
+    /// pairwise report, the query-anchored formats, the XML and JSON family and the organism
+    /// report (its line's title). The tables write none (`stitle` and `salltitles` read a
+    /// Blast-def-line set alone, which the found Bioseq does not have: `N/A`; their ids read the
+    /// title only for a `lcl|Subject_` or `gnl|BL_ORD_ID` id, which the found record's own rule
+    /// keeps, `QueryRecordRef::found_titles`), nor do SAM (the Seq-ids) and the Seq-ids of the
+    /// Seq-annots and the archive. The same for every call of a run: the run's formats.
+    pub(crate) fn reads_found_title(&self) -> bool {
+        self.writers.iter().any(|writer| match *writer {
+            FoundWriter::Pairwise
+            | FoundWriter::Anchored
+            | FoundWriter::Xml
+            | FoundWriter::Structured
+            | FoundWriter::TaxReport => true,
+            FoundWriter::Table(spec) => {
+                spec.is_some_and(|spec| spec.kind == crate::report::tabular::TabularKind::TaxReport)
+            }
+            // The `-subject` archive writes the found query's Bioseq, not a title made of it.
+            FoundWriter::Sam { .. } | FoundWriter::Annots | FoundWriter::SubjectArchive => false,
         })
     }
 }
@@ -1105,15 +1361,12 @@ impl FoundWriters<'_> {
     /// gives [`WrittenFinds::All`] (line RG item X7-3), or every report writes the found query
     /// ([`Self::writes_found`]), in a program
     /// that writes own-id finds ([`WrittenFinds::All`]). A call whose search reads the found
-    /// letters for a PSSM (`search_reads`) refuses an own-id find at once, where a generated-id
-    /// find writes the round and refuses the next PSSM only where the letters differ over an HSP
-    /// (`check`, [`AfterRoundReport`]): psiblast's and deltablast's own-id check compares no
-    /// found letters over the HSPs (`blastp::blast_engine::resolve_seen_queries`, whose
-    /// `SeenRun::found` is [`NOT_COMPARED`]). The callers add the run's conditions
-    /// (`-query_loc`, the taxonomy database's texts of a load). The verdict is the AND of
-    /// [`Self::shows_one`] over the writers (line RG item X7-2h): each report shows NCBI's bytes
-    /// as its own command line would, whatever the other formats of the call are; [`per_format`]
-    /// asks the formats apart where the call's set fails.
+    /// letters for a PSSM (`search_reads`) reads those of the noted find
+    /// ([`WrittenFinds::pssm_reads_found`]), as NCBI's PSSM reads the found query's Bioseq. The
+    /// callers add the run's conditions (`-query_loc`, the taxonomy database's texts of a load).
+    /// The verdict is the AND of [`Self::shows_one`] over the writers (line RG item X7-2h): each
+    /// report shows NCBI's bytes as its own command line would, whatever the other formats of the
+    /// call are; [`per_format`] asks the formats apart where the call's set fails.
     pub(crate) fn shows_shown(&self) -> bool {
         self.finds_gate() && self.writers.iter().all(|writer| self.shows_one(writer))
     }
@@ -1127,12 +1380,11 @@ impl FoundWriters<'_> {
         self.finds_gate() && (self.writes_one(writer) || self.shows_per_writer(writer))
     }
 
-    /// The program's rule and the call's search that every writer's own-id verdict shares: the
-    /// program writes own-id and weak finds ([`WrittenFinds::All`] or [`WrittenFinds::WithoutRows`])
-    /// and its search makes no PSSM of the found letters.
+    /// The program's rule that every writer's own-id verdict shares: the program writes own-id and
+    /// weak finds ([`WrittenFinds::All`] or [`WrittenFinds::WithoutRows`]). A search that reads the
+    /// found letters for a PSSM reads those of the noted find ([`WrittenFinds::pssm_reads_found`]).
     fn finds_gate(&self) -> bool {
         matches!(self.finds, WrittenFinds::All | WrittenFinds::WithoutRows)
-            && !self.search_reads.reads()
     }
 
     /// The writer's own arm of [`Self::shows_one`] where it does not write the found query's
@@ -2555,24 +2807,31 @@ pub(crate) fn no_skipped<'r>(_: usize) -> Vec<(usize, QueryRecordRef<'r>)> {
 ///   scope's one lookup, `QueryIndex::found`), unless
 ///   the scope finds a query of its batch for it by its own Seq-align id and the run's reports
 ///   show NCBI's bytes for such a sequence (`run.shows`, `SeenRun`): that query is then noted in
-///   `seen` ([`FoundShown::note_found`]) and the reports take its Bioseq for the sequence. LOSAT
-///   keeps its refusal where the run loads the sequence (`SeenRun::loads_found`) and its load
-///   posts the warning of a UTF8String header (`ParsedSubject::scope_utf8_read`: NCBI loads
-///   nothing of a sequence that its scope finds as a query) or throws in a report that reads it
-///   (`ParsedSubject::lookup_throws`, `FoundWriters::reads_found_loads`), where the id matches a query
+///   `seen` ([`FoundShown::note_found`]) and the reports take its Bioseq for the sequence (and
+///   psiblast's and deltablast's next or saved PSSM its letters,
+///   `blastp::blast_engine::database::ListedTitles::pssm_holds`). LOSAT keeps its refusal where
+///   the run loads the sequence and its load writes a text ([`found_load_effect`], as for a
+///   generated id: NCBI loads nothing of a sequence that its scope finds as a query) or throws in
+///   a report that reads it (`ParsedSubject::lookup_throws`, `FoundWriters::reads_found_loads`),
+///   where the id matches a query
 ///   weakly or is a name-only text id and NCBI's exact rule of the pair does not surely take
 ///   that query (`relation::weak_match_holds`), and where the holder is not one searched query
 ///   of the scope that the caller has,
-///   or LOSAT does not write its tabular ids ([`NotNoted`]).
+///   or LOSAT does not write its tabular ids, or the title of its whole Bioseq where a report
+///   writes that title ([`NotNoted`], [`QueryRecordRef::titles_read`]).
 /// - A generated id (`BatchQueries::Generated`), for the HSPs `hsps` of the sequence: noted in
-///   `seen` ([`FoundShown::note_generated`]: no holder is written for it); LOSAT's
-///   refusal where a report differs for it (`FoundWriters::generated_effect`, with whether the
+///   `seen` ([`FoundShown::note_generated`]: no holder is written for it); LOSAT's refusal where
+///   a report writes the title of the found query's whole Bioseq, which LOSAT does not make
+///   ([`note_generated_titled`]), and where a report differs for it
+///   (`FoundWriters::generated_effect`, with whether the
 ///   found query spells the id so, `GeneratedQueries::spells`), and where the run loads the
 ///   sequence (`SeenRun::loads_found`; NCBI loads nothing of it) where it has a taxid and the
 ///   run's loads write the taxonomy database's texts (`SeenRun::load_texts`; probe
 ///   `bp.tax.badmagic` of `x71/fix2/ev2`) or where its load posts the warning of a UTF8String
-///   header; then [`AfterRoundReport`] where only psiblast's next PSSM differs; else nothing
-///   (every report is NCBI's bytes).
+///   header ([`found_load_effect`]); then [`AfterRoundReport`] where only psiblast's next PSSM
+///   differs and that PSSM does not read the found query's letters
+///   ([`WrittenFinds::pssm_reads_found`]: no found Bioseq is kept for it); else nothing (every
+///   report is NCBI's bytes).
 /// - Either way, beside outfmt 5, whose scope NCBI keeps for the run, a find of an earlier batch's
 ///   query that a report of one batch's scope shows apart from the sequence itself
 ///   (`earlier_batch`), or that is not noted: [`earlier_batch_refusal`], one text whether the
@@ -2595,12 +2854,17 @@ pub(crate) fn check(
     program: &str,
 ) -> anyhow::Result<()> {
     use crate::blastinput::query_batch::BatchQueries;
+    // A found query whose whole Bioseq's titles LOSAT does not make is noted only where no
+    // report of the run writes them (`QueryRecordRef::titles_read`); asked only after a find.
+    let titles_read = || run.writers.is_none_or(FoundWriters::reads_found_title);
     let scopes = match queries {
         BatchQueries::Shown(scopes) => scopes,
         BatchQueries::Generated(generated) => {
-            if !note_generated_find(seen, subject, (query, ordinal), generated) {
+            let Some(untitled) =
+                note_generated_titled(seen, subject, (query, ordinal), generated, titles_read)
+            else {
                 return Ok(());
-            }
+            };
             let Some(writers) = run.writers else {
                 debug_assert!(
                     false,
@@ -2619,6 +2883,9 @@ pub(crate) fn check(
                     || writers.alone && generated.earlier_batch(subject))
             {
                 return Ok(());
+            }
+            if let Some(reason) = untitled {
+                return Err(named.generated_refusal(subject, program, &untitled_effect(reason)));
             }
             // Whether the found query spells the id so, and how its record compares with the
             // sequence over the HSPs (asked once, where a report reads it).
@@ -2647,28 +2914,18 @@ pub(crate) fn check(
             ) {
                 return Err(named.earlier_batch_refusal(subject, program, EarlierFind::Generated));
             }
-            let load_effect = (run.loads_found
-                && run.load_texts
-                && subject.first_source_taxid().is_some())
-            .then_some(LOAD_EFFECT)
-            .or_else(|| {
-                (run.loads_found && subject.scope_utf8_read().is_some())
-                    .then_some("loads nothing of it where LOSAT posts the warning of its header")
-            });
+            let load_effect = found_load_effect(run, subject);
+            // psiblast's and deltablast's next or saved PSSM, made after the round's reports,
+            // reads the letters of the found query's Bioseq where `seen` holds it (X7-2d,
+            // `WrittenFinds::pssm_reads_found`).
+            let pssm_reads_found =
+                writers.finds.pssm_reads_found() && seen.of(query, ordinal).is_some();
             // The reports write the found query's Bioseq (line RG item X7-2b): its round's
-            // reports are NCBI's bytes; psiblast's and deltablast's next or saved PSSM, made
-            // after them, reads its letters (X7-2d).
-            if writers.writes_found() && seen.of(query, ordinal).is_some() {
-                if let Some(effect) = load_effect {
-                    return Err(named.generated_refusal(subject, program, effect));
-                }
-                let Some(effect) = writers.search_reads.effect() else {
-                    return Ok(());
-                };
-                return if (run.found)(subject, ordinal, &(hsps.ranges)(), true).aligned {
-                    Ok(())
-                } else {
-                    Err(AfterRoundReport(named.generated_refusal(subject, program, effect)).into())
+            // reports are NCBI's bytes, and so is the PSSM.
+            if writers.writes_found() && pssm_reads_found {
+                return match load_effect {
+                    Some(effect) => Err(named.generated_refusal(subject, program, effect)),
+                    None => Ok(()),
                 };
             }
             let effect = writers.generated_effect(
@@ -2684,11 +2941,11 @@ pub(crate) fn check(
             return match (report_effect, effect) {
                 (Some(effect), _) => Err(named.generated_refusal(subject, program, effect)),
                 // psiblast's / deltablast's next PSSM, or the one it saves, made after the
-                // round's report.
-                (None, Some(effect)) => {
+                // round's report, of letters that are not the found query's.
+                (None, Some(effect)) if !pssm_reads_found => {
                     Err(AfterRoundReport(named.generated_refusal(subject, program, effect)).into())
                 }
-                (None, None) => Ok(()),
+                (None, _) => Ok(()),
             };
         }
     };
@@ -2758,24 +3015,25 @@ pub(crate) fn check(
     // query's letters and length count as apart, as LOSAT compares none for such a find). A
     // pair noted before that refusal is one that the call's outfmt 5 alone notes too
     // (`per_format`).
-    if run.shows
+    let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
+    let noted = (run.shows
         && !matches!(found, crate::seqid::relation::Found::Several { .. })
-        && (!run.loads_found
-            || subject.scope_utf8_read().is_none()
-                && !(run.writers.is_some_and(FoundWriters::reads_found_loads)
-                    && subject.lookup_throws().is_some()))
-        && seen
-            .note_found(
-                query,
-                ordinal,
-                (keys, subject.alignment_id()),
-                Some(found.weak()),
-                (span, run.known.clone()),
-                (run.record, run.skipped),
-                run.protein,
-            )
-            .is_ok()
-    {
+        && found_load_effect(run, subject).is_none()
+        && !(run.loads_found
+            && run.writers.is_some_and(FoundWriters::reads_found_loads)
+            && subject.lookup_throws().is_some()))
+    .then(|| {
+        seen.note_found(
+            query,
+            ordinal,
+            (keys, subject.alignment_id()),
+            Some(found.weak()),
+            (span, run.known.clone()),
+            (&record, run.skipped),
+            run.protein,
+        )
+    });
+    if noted == Some(Ok(())) {
         if !earlier_batch(
             named,
             run,
@@ -2830,14 +3088,31 @@ pub(crate) fn check(
         return Err(named.earlier_batch_refusal(subject, program, find));
     }
     match named {
-        Named::Database(oid) => crate::algorithm::common::database::refuse_id_of_a_query(
-            subject,
-            oid,
-            Some(found),
-            program,
-        ),
+        Named::Database(oid) => {
+            // A query that LOSAT does not note for the titles of its whole Bioseq that a report
+            // reads: the words of that query's find by a generated id.
+            let effect = match noted {
+                Some(Err(NotNoted::Untitled(reason))) => Some(untitled_effect(reason)),
+                _ => None,
+            };
+            crate::algorithm::common::database::refuse_id_of_a_query(
+                subject,
+                oid,
+                Some(found),
+                program,
+                effect.as_deref(),
+            )
+        }
         Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
     }
+}
+
+/// What NCBI does with a found PSSM query whose whole Bioseq's titles LOSAT does not make
+/// (`reason`, after "a PSSM query": [`QuerySource::titles`] `Err`) where a report of the run
+/// writes them: the one text of the refusals of a sequence that the scope finds as that query,
+/// by a generated id ([`note_generated_titled`]) or by its own ([`NotNoted::Untitled`]).
+pub(crate) fn untitled_effect(reason: &str) -> String {
+    format!("writes that query in its place with its title, a PSSM query {reason}")
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:707-740, 2295-2314
@@ -2997,6 +3272,26 @@ fn earlier_batch(
         && run.writers.is_some_and(|writers| {
             writers.keeps_batch_scope() && of_earlier() && apart(&writers.batch_view())
         })
+}
+
+/// What NCBI does that LOSAT does not for the reported database sequence `subject`, which the
+/// scope of the reporting query finds as a query, where the run `run` loads it
+/// (`SeenRun::loads_found`: psiblast's and deltablast's next or saved PSSM, whose read LOSAT
+/// still makes after the round's report, X7-2d), of which NCBI loads nothing: the taxonomy
+/// database's texts of a load of a sequence with a taxid (`SeenRun::load_texts`), or the warning
+/// of a UTF8String header. The one rule of both kinds of finds in `check`: `None` where the run
+/// does not load it or its load writes nothing.
+fn found_load_effect(run: &SeenRun<'_, '_>, subject: &ParsedSubject) -> Option<&'static str> {
+    if !run.loads_found {
+        return None;
+    }
+    if run.load_texts && subject.first_source_taxid().is_some() {
+        return Some(LOAD_EFFECT);
+    }
+    subject
+        .scope_utf8_read()
+        .is_some()
+        .then_some("loads nothing of it where LOSAT posts the warning of its header")
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
@@ -4267,18 +4562,36 @@ pub(crate) fn note_generated_find(
     (query, ordinal): (usize, u32),
     generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
 ) -> bool {
-    let Some(found) = generated.found(subject) else {
-        return false;
-    };
-    if generated.held_at_prefetch(subject) {
-        let record = generated.found_record(found);
-        seen.note_generated(
-            (query, ordinal),
-            record.map(|(record, _)| record),
-            record.is_some_and(|(_, protein)| protein),
-        );
+    note_generated_titled(seen, subject, (query, ordinal), generated, || true).is_some()
+}
+
+/// [`note_generated_find`] in a run whose reports write the title of the found query's whole
+/// Bioseq where `titles_read` ([`FoundWriters::reads_found_title`]; else the record is noted with
+/// the titles of its title, [`QueryRecordRef::titles_read`]): `None` where the scope finds no
+/// query for `subject`; else LOSAT's reason, after "a PSSM query", where `seen` does not note the
+/// found query's Bioseq because LOSAT does not make the titles that a report of the run reads
+/// ([`QuerySource::titles`] `Err`): the reports would write the sequence's own record in the
+/// place of the query that NCBI writes.
+fn note_generated_titled(
+    seen: &mut FoundShown,
+    subject: &ParsedSubject,
+    (query, ordinal): (usize, u32),
+    generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
+    titles_read: impl FnOnce() -> bool,
+) -> Option<Option<&'static str>> {
+    let found = generated.found(subject)?;
+    if !generated.held_at_prefetch(subject) {
+        return Some(None);
     }
-    true
+    let record = generated.found_record(found);
+    let record = record.map(|(record, protein)| (record.titles_read(titles_read()), protein));
+    let noted = seen.note_generated(
+        (query, ordinal),
+        record.map(|(record, _)| record),
+        record.is_some_and(|(_, protein)| protein),
+    );
+    let source = record.and_then(|(record, _)| record.source);
+    Some(QuerySource::titles_refusal(source.map(|read| read.source)).filter(|_| !noted))
 }
 
 /// What the refusals of a sequence found by a generated id call that id: the local id that LOSAT

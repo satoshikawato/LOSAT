@@ -893,6 +893,7 @@ fn found_ids_read_a_subject_search_by_subject_index() {
         title: b"query one",
         length: 179,
         letters: &[],
+        source: None,
     };
     seen.note_generated((0, 2), Some(record), false);
     let subjects = FoundIds::of(ReportedFinds::new(seen.numbered_from(0), None, &[]));

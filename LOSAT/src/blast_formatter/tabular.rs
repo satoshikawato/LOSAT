@@ -3680,7 +3680,7 @@ impl BioseqRecords {
                     let replaces = set
                         .deflines
                         .iter()
-                        .any(|defline| crate::report::db_subject::replaces_an_id(&defline.ids));
+                        .any(|defline| crate::seqid::defline_set::replaces_an_id(&defline.ids));
                     if replaces && titles.is_none() {
                         titles = Some(bioseq_titles(bioseq, &ids));
                     }

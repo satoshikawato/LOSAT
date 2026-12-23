@@ -808,8 +808,8 @@ impl ScopeIndex {
     /// adds ([`QueryIndex::of_shown`]) or takes more Bioseqs after a lookup: a scope of the run
     /// (`query_batch::QueryScopeSpan::Run`, and `query_batch::BatchCount`'s), whose last batch
     /// may leave open fewer keys than an eighth of the sorted ones. A scope of one batch does not
-    /// settle: once its batch is added it keeps only its keys ([`QueryIndex::finish`];
-    /// `BatchCount`'s, none).
+    /// settle: once its batch is added it keeps only its keys ([`QueryIndex::finish`], also where
+    /// `BatchCount` made it).
     pub(crate) fn settle(&mut self) {
         if self.open.is_empty() || self.open.len() * 8 < self.sorted.len() {
             return;
@@ -1110,8 +1110,8 @@ fn exact_handle_key(id: &ParsedSeqId) -> Option<u64> {
 /// apart ([`QueryHandles`]): [`exact_handle_key`] where the own key of `id` also holds other
 /// handles ([`own_key_merges`]; every such id has one), else `None`, the own key being its
 /// handle. The one maker of the handles that `QueryHandles` keeps and is asked with; a record's
-/// are made once for both readers of the record (`query_batch::BatchCount`, which counts it, and
-/// `query_batch::QueryScopes`, which adds its batch: `query_batch::CountedHandles`).
+/// are made once, by its one reader (`query_batch::BatchCount`, which counts it and adds it to
+/// its scope for the scopes of the queries too: `query_batch::CountedBatch`).
 pub(crate) fn query_handle(id: &ParsedSeqId) -> Option<u64> {
     if !own_key_merges(id) {
         return None;
@@ -2227,11 +2227,10 @@ impl QueryIndex {
 /// records' order (`first_records` beside `first_handles`: 12 bytes an entry, added with no lookup,
 /// as every record of distinct ids adds its handles), and in a table only the first record of each
 /// other handle (`others`: a record adds to it only where an earlier record holds its own key by
-/// another handle). The handles come made: a record's are made once for both of its readers, the
-/// count of the batches and the batch's scope (`query_batch::CountedHandles`). Kept apart from the
-/// scope's [`QueryIndex`], whose keys a scope of one batch keeps for the run
-/// ([`QueryIndex::finish`]): these go with the scope, and with the reading of a scope of the run
-/// (`query_batch::QueryScopes::end_reading`).
+/// another handle). The handles come made, once a record, by the records' one reader
+/// (`query_batch::BatchCount`), whose scope alone keeps this store. Kept apart from the scope's
+/// [`QueryIndex`], whose keys a scope of one batch keeps for the run ([`QueryIndex::finish`]):
+/// these go with the scope.
 ///
 /// `AddedHandles` is the lookups' store of the same rule of `x_GetSeqMatch`, that the first added
 /// Bioseq that holds the handle is taken. It is a separate store because the lookups ask after the
@@ -2310,14 +2309,6 @@ impl QueryHandles {
             return Some(first);
         }
         self.others.get(&handle).copied()
-    }
-
-    /// Room for the handles of `ids` more ids that may be first with their own keys (the ids of
-    /// a batch whose handles the count made, `query_batch::CountedHandles`), so that the lists
-    /// of a batch grow once.
-    pub(crate) fn reserve(&mut self, ids: usize) {
-        self.first_records.reserve(ids);
-        self.first_handles.reserve(ids);
     }
 }
 

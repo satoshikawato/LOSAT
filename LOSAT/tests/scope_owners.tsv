@@ -80,7 +80,6 @@ typed	note	QueryBioseqs::note (notes the query the scope finds for a database se
 not-a-site	QueryScopesFrom::first	the index of a call's first query (a getter); std's name (about 320 calls)	-
 not-a-site	QueryScopesFrom::run	the run's scopes (a getter); a common name of other types	-
 not-a-site	QueryScopes::read_items	the scope's numbers of the queries read, from the end of the run's first batch (a getter of a range); it decides nothing (SubjectFinds::resolve decides with it)	feature/rg-xt-x76
-not-a-site	QueryScopes::end_reading	the end of the reading of the query records: it drops the reader's store of the handles of a scope of the run (QueryScope::handles) before the search, asks nothing and decides no holder (the reader's lookups count where they are made)	feature/rg-xt-pp-names
 typed	read	ScopeWalk::read (the lookup's answer for a read); std's name (about 190 calls in LOSAT/src)	-
 typed	peek	ScopeWalk::peek (the lookup's answer without a load); the readers' name (about 90 calls in LOSAT/src)	-
 typed	display	ScopeWalk::display (the sequence a title is shown instead of); std's Path::display (about 200 calls in LOSAT/src)	-
@@ -113,6 +112,7 @@ not-a-site	with_parse_deflines().with_strand	the FASTA reader configuration's ow
 not-a-site	config.with_strand	the FASTA reader configuration's own `with_strand`	-
 not-a-site	shown.named	the shown record's own `named`	-
 not-a-site	self.named	a non-owner type's own `named` (the Seq-align reader)	-
+not-a-site	count.named	query_batch::BatchCount's own `named`, the builder of the name in its refusals (QueryScopes::named's, which it copies): it asks nothing and decides no holder	feature/rg-xt-pp-names
 not-a-site	self.unordered	a non-owner type's own `unordered` (db_subject.rs's NoteUses)	-
 not-a-site	lines.bulk	the FASTA reader's lines' own `bulk`	-
 not-a-site	showing_gis().after_calls	the search databases' own `after_calls` (BlastnDatabase, BlastpDatabase, BlastxDatabase, TblastnDatabase and TblastxDatabase: whether a later call's database record holds the taxdb loads of the calls before), counted by the name of QueryScopes::after_calls	feature/rg-xt-x76

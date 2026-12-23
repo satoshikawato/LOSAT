@@ -56,18 +56,17 @@ impl BatchTake<'_> {
     /// RPSTBLASTN's window takes it after the batches read behind it, so LOSAT's refusal of a
     /// batch comes there, after the reports of the batches before it, as it did. A searched query
     /// whose ids repeat an earlier record's (`RepeatQuery`) is delivered as NCBI's set-up holds it
-    /// (`views`). Every other batch is delivered as it was read, without a copy. `counted`: the
-    /// handles of the records' ids that the reader's count made (`query_batch::CountedHandles`),
-    /// which the scopes take; they go before the batch's search.
+    /// (`views`). Every other batch is delivered as it was read, without a copy. `counted`: what
+    /// the reader's count read of the records (`query_batch::CountedBatch`), which the scopes take
+    /// instead of reading them again; it goes before the batch's search.
     pub(in crate::algorithm::blastx) fn deliver_views(
         &self,
         queries: &[FastaRecord],
-        counted: Option<crate::blastinput::query_batch::CountedHandles>,
+        counted: Option<crate::blastinput::query_batch::CountedBatch>,
         deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
     ) -> Result<()> {
         // An empty batch is NCBI's `Empty CBlastQueryVector`, before it is taken.
         if queries.is_empty() || self.query_scopes.borrow().is_none() {
-            drop(counted);
             return deliver(queries);
         }
         let (queries_before, input_before) = self.delivered.counts.get();
@@ -81,10 +80,8 @@ impl BatchTake<'_> {
             self.subjects,
             self.search_error,
             (self.subject_finds.as_ref(), self.delivered.earlier.as_ref()),
-            counted.as_ref(),
+            counted,
         )?;
-        // The scopes took the handles that the count made: they go before the batch's search.
-        drop(counted);
         let inputs = queries.len() + queries[0].skipped.as_deref().map_or(0, <[_]>::len);
         self.delivered
             .counts

@@ -942,6 +942,9 @@ fn write_run(
     let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
                     warn: &mut dyn FnMut(&[u8]) -> Result<()>|
      -> Result<()> {
+        // NCBI's count of the records, with the scopes' span, program and name (a statement of
+        // its own: the scopes are borrowed again as each batch joins them).
+        let count = crate::blastinput::query_batch::BatchCount::of(query_scopes.borrow().as_ref());
         reader_batches(
             query_records,
             query_end,
@@ -951,12 +954,7 @@ fn write_run(
             keep_whole,
             around,
             keep_skipped,
-            crate::blastinput::query_batch::BatchCount::of_search(
-                parse_deflines,
-                database.is_none(),
-                xml,
-                "BLASTX",
-            ),
+            count,
             &mut |queries, counted| batch_take.deliver_views(queries, counted, deliver),
             warn,
         )

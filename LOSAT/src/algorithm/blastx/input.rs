@@ -205,15 +205,6 @@ impl FastaRecord {
         self.source.as_ref()?.believed.as_deref()
     }
 
-    /// `believed`, shared (for the count of the records into the reader batches,
-    /// `query_batch::BatchCount::count`, which keeps each record's ids with the handles it makes
-    /// of them for the batch's scopes).
-    pub(crate) fn believed_shared(
-        &self,
-    ) -> Option<std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>> {
-        self.source.as_ref()?.believed.clone()
-    }
-
     /// The Seq-ids whose best is the id of the record's Seq-loc (`None`: its local id): `believed`,
     /// but a repeated query's own record's (`fasta_reader::FastaRecord::seq_loc_believed`).
     pub fn seq_loc_believed(

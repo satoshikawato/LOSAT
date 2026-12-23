@@ -4449,7 +4449,7 @@ fn add_batch_to_scopes(
     skipped: &[bool],
     start: usize,
     export: bool,
-    counted: Option<&crate::blastinput::query_batch::CountedHandles>,
+    counted: Option<crate::blastinput::query_batch::CountedBatch>,
 ) -> (Option<anyhow::Error>, bool) {
     let mut scopes = query_scopes.borrow_mut();
     let Some(scopes) = scopes.as_mut() else {
@@ -4917,8 +4917,8 @@ fn run_batch_loop(
             &input.skipped[input_start..input_end],
             start,
             args.strategy.is_some(),
-            // The handles of the batch's records that its count made, which go with the add.
-            count.as_mut().map(BatchCount::take_counted).as_ref(),
+            // What the batch's count read of its records, which the add takes (read once).
+            count.as_mut().map(BatchCount::take_counted),
         );
         // The `-subject` records that the run's scope finds as a query with other contents, once
         // the batch's records joined it (line RG-XT item X7-6): LOSAT's refusal of one comes where

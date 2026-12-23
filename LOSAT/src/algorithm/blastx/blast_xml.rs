@@ -1374,7 +1374,7 @@ pub(super) fn scan_queries(
                     .iter()
                     .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
                 written,
-                counted.as_ref(),
+                counted,
             );
             if let Some((ids, subjects, refusals)) = subject_finds.as_mut() {
                 if subjects

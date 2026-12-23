@@ -9123,7 +9123,7 @@ fn add_batch_to_scopes<'a>(
     (query_input, skipped): (&QueryInput, &[bool]),
     (input, searched): (std::ops::Range<usize>, std::ops::Range<usize>),
     request: bool,
-    counted: Option<&crate::blastinput::query_batch::CountedHandles>,
+    counted: Option<crate::blastinput::query_batch::CountedBatch>,
 ) -> (
     Option<anyhow::Error>,
     Vec<Option<crate::blastinput::query_batch::RepeatQuery>>,
@@ -10480,8 +10480,8 @@ fn run_in_pool(
             (query_input, &batch_skipped),
             (input_start..input_end, start..end),
             args.strategy.is_some(),
-            // The handles of the batch's records that its count made, which go with the add.
-            batch_count.as_mut().map(BatchCount::take_counted).as_ref(),
+            // What the batch's count read of its records, which the add takes (read once).
+            batch_count.as_mut().map(BatchCount::take_counted),
         );
         // `-subject` records that NCBI's scope finds as a query of the run with other contents
         // (line RG-XT item X7-6): a refusal stops the run where the read's refusal of such a

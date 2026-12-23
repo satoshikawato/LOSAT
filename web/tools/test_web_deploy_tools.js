@@ -1301,11 +1301,12 @@ const uncommented = (text) => text.replace(/^[ \t]*#.*$/gm, '');
 const KEY_START = String.raw`(?:^[ \t]*(?:-[ \t]*)?|[[{,][ \t]*)`;
 
 /**
- * The anchors and tags before a key (`&a`, `!!str`, `!<tag:yaml.org,2002:str>`), each followed by a space. An anchor or a
- * shorthand tag stops at a flow indicator (`,`, `[`, `]`, `{`, `}`), as YAML's anchor and tag characters do, and a verbatim
- * tag at its `>`: so the pattern reads a line in linear time, also a long one of flow starts (`,&,&...`).
+ * The anchors and shorthand tags before a key (`&a`, `!!str`), each followed by a space. Each stops at a flow indicator
+ * (`,`, `[`, `]`, `{`, `}`), as YAML's anchor and tag characters do: so the pattern reads a line in linear time, also a
+ * long one of flow starts (`,&,&...`). A verbatim tag (`!<tag:yaml.org,2002:str>`) can hold flow indicators: it is not
+ * read here, and `UNREAD_KEY` refuses it.
  */
-const PROPERTIES = String.raw`(?:(?:&[^\s,[\]{}]+|!<[^<>\s]*>|![^\s,[\]{}<]*)[ \t]+)*`;
+const PROPERTIES = String.raw`(?:(?:&[^\s,[\]{}]+|![^\s,[\]{}<]*)[ \t]+)*`;
 
 /**
  * The places where a workflow's text has the key `key`, spelled out (plain, or quoted without an escape): in a block
@@ -1317,13 +1318,14 @@ const keyAt = (key, value = '') => new RegExp(String.raw`${KEY_START}${PROPERTIE
 
 /**
  * A key that `keyAt` does not read, which could be any key: an explicit one (`? key`, its colon on the next line), an
- * alias (`*a : v`), or a double-quoted one with an escape (`"k\x65y": v`), with or without an anchor or a tag before it
- * (`&a "k\x65y": v`). A double-quoted value with an escape (`- "a\tb"`, a `run:` line that starts with one) is no key:
- * the closed scalar must be followed by the key's colon. Its first escape is the one the pattern requires, so a long
- * quoted text with many escapes is read in linear time.
+ * alias (`*a : v`), one with a verbatim tag (`!<tag:yaml.org,2002:str> key: v`), or a double-quoted one with an escape
+ * (`"k\x65y": v`), with or without an anchor or a tag before it (`&a "k\x65y": v`). A double-quoted value with an
+ * escape (`- "a\tb"`, a `run:` line that starts with one) is no key: the closed scalar must be followed by the key's
+ * colon. Its first escape is the one the pattern requires, so a long quoted text with many escapes is read in linear
+ * time.
  */
 const UNREAD_KEY = new RegExp(
-  String.raw`${KEY_START}(?:\?(?:[ \t]|$)|\*[^\s,[\]{}]+[ \t]*:(?:[ \t]|$)|${PROPERTIES}"[^"\\\n]*\\.(?:[^"\\\n]|\\.)*"[ \t]*:)`,
+  String.raw`${KEY_START}(?:\?(?:[ \t]|$)|\*[^\s,[\]{}]+[ \t]*:(?:[ \t]|$)|${PROPERTIES}(?:!<|"[^"\\\n]*\\.(?:[^"\\\n]|\\.)*"[ \t]*:))`,
 );
 
 /** The value of each `uses:` key of a workflow (`keyAt`), on its line or on the next one. */
@@ -1519,7 +1521,7 @@ test('each workflow of a run of web.yml names Playwright\'s image, and none give
   assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk.replace('  walk:\n', '  walk:\n    name: &a-key secrets\n')}    *a-key : inherit\n`), [
     '.github/workflows/web.yml: a key in a form that this check does not read: *a-key : inherit',
   ]);
-  for (const key of ['"secr\\x65ts": inherit', '&s "secr\\x65ts": inherit', '!!str "secr\\x65ts": inherit', '"se\\"crets": inherit']) {
+  for (const key of ['"secr\\x65ts": inherit', '&s "secr\\x65ts": inherit', '!!str "secr\\x65ts": inherit', '"se\\"crets": inherit', '!<tag:yaml.org,2002:str> secrets: inherit', '&s !<tag:yaml.org,2002:str> secrets: inherit']) {
     assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk}    ${key}\n`), [
       `.github/workflows/web.yml: a key in a form that this check does not read: ${key}`,
     ]);

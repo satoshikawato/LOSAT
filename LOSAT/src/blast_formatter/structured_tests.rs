@@ -245,16 +245,16 @@ fn stale_query_keeps_the_results_id_only_where_it_differs_from_the_best_id() {
     let equal = gb(Some(1));
     let other = gb(None);
     for result in [&best, &equal] {
-        let query = StaleQuery::new(identity(Some(&best)), 1, Some(result), None);
+        let query = StaleQuery::new(identity(Some(&best)), 1, Some(result), None, false);
         assert!(query.result_id.is_none());
         assert_eq!(query.result_id(), Some(&equal));
     }
-    let query = StaleQuery::new(identity(Some(&best)), 1, Some(&other), None);
+    let query = StaleQuery::new(identity(Some(&best)), 1, Some(&other), None, false);
     assert_eq!(query.result_id.as_deref(), Some(&other));
     assert_eq!(query.result_id(), Some(&other));
-    let query = StaleQuery::new(identity(None), 1, Some(&other), None);
+    let query = StaleQuery::new(identity(None), 1, Some(&other), None, false);
     assert_eq!(query.result_id(), Some(&other));
-    let query = StaleQuery::new(identity(Some(&best)), 1, None, None);
+    let query = StaleQuery::new(identity(Some(&best)), 1, None, None, false);
     assert_eq!(query.result_id(), Some(&best));
 }
 

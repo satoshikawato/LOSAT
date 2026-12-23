@@ -2197,12 +2197,14 @@ fn ascending_distinct(ids: impl IntoIterator<Item = u32>) -> Vec<u32> {
 
 /// The set of `ids`, inserted one at a time, so that its table grows with the distinct ids
 /// only: `collect` (`extend` on an empty set) would first make room for the iterator's length
-/// hint, which counts every item where the length is known.
+/// hint, which counts every item where the length is known. `for_each` lets the callers'
+/// flattened hit lists walk each list in a loop of its own, as `collect` does; a `for` loop asks
+/// the flattening for every item in turn.
 fn distinct_ids(ids: impl IntoIterator<Item = u32>) -> rustc_hash::FxHashSet<u32> {
     let mut distinct = rustc_hash::FxHashSet::default();
-    for id in ids {
+    ids.into_iter().for_each(|id| {
         distinct.insert(id);
-    }
+    });
     distinct
 }
 

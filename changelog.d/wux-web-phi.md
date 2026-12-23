@@ -7,8 +7,9 @@
   Per. Ident) taken from that occurrence's HSPs, and an occurrence that found nothing shows "No hits found for this
   pattern occurrence.". Per. Ident is 0.00 % in every row of that round, as NCBI's description table gives it:
   PHI-BLAST's search keeps no identity count, which that table reads (the HSP table and the alignments count each HSP's
-  identities). If the first occurrence found nothing, the page says that outfmt 0 then writes "No hits found" for the
-  query, while outfmt 6 and 7 hold the HSPs of the later occurrences. The Graphic Summary, the Alignments and the Dot
-  Plot show the whole round. In the npm package, the HSP records of that round name the pattern occurrence that found
-  each HSP (`occurrence`) and the positions of every occurrence in the query (`occurrences`), and the subjects' table
-  values of that round (stream 15) name their occurrence too.
+  identities). If the first occurrence found nothing and outfmt 0 is written by the same search as outfmt 6 and 7, the
+  page says that outfmt 0 then writes "No hits found" for the query, while outfmt 6 and 7 hold the HSPs of the later
+  occurrences. The Graphic Summary, the Alignments and the Dot Plot show the whole round. In the npm package, the HSP
+  records of that round name the pattern occurrence that found each HSP (`occurrence`) and the positions of every
+  occurrence in the query (`occurrences`), and the subjects' table values of that round (stream 15) name their
+  occurrence too.

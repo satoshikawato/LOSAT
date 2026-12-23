@@ -151,9 +151,10 @@ fn a_database_search_gives_the_same_report_at_every_thread_count() {
 // Line RG-KB item dbsm: the NCBI-frozen rows `db.x73.bn.dbsm.*`
 // (`tests/db_search_manifest/blastn.x73.tsv`, `tests/db_search/kbx73/dbsm1`, `dbsm2`): a query
 // found as the masked database's record, whose subject row shows the found letters and then `-`
-// past their end at positions that the Seq-align's row holds. NCBI places a stored DUST mask there
-// (`-db_soft_mask`), so `-html` draws its font tag on those `-` columns. The db_search rows run on
-// ws only; here each runs at one and four threads and writes the bytes that NCBI froze.
+// past their end at positions that the Seq-align's row holds (on the minus strand, rows `a2m`,
+// `-` in every column). NCBI places a stored DUST mask there (`-db_soft_mask`), so `-html` draws
+// its font tag on those `-` columns. The db_search rows run on ws only; here each runs at one and
+// four threads and writes the bytes that NCBI froze.
 #[test]
 fn a_found_rows_database_masks_past_its_letters_are_ncbis() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

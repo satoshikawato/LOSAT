@@ -202,20 +202,10 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
                         Ok(())
                     },
                     &mut || {
-                        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
-                        // The batch's RPS search built its OID list at the read of a hit's
-                        // Seq-ids that failed (a read of a header that the alias files filter,
-                        // which marks the run's database's list built; `RpsBatchPosts::read`):
-                        // its lines before the error, none for a failure before (its set-up;
-                        // probes of line DBID dlz-alias-sl). Its `start` followed the request.
-                        let db = database.x_seqdb();
-                        crate::algorithm::common::database::rps_batch_posts(
-                            db,
-                            db.oid_list_built(),
-                            false,
-                        )
-                        .read
-                        .write(&mut **diagnostics.borrow_mut(), None)?;
+                        // What the batch's RPS search wrote before its error.
+                        database
+                            .rps_failed_read_posts()
+                            .write(&mut **diagnostics.borrow_mut(), None)?;
                         Ok(())
                     },
                 )

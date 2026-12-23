@@ -259,8 +259,8 @@ export function madeCommandWords(
   ];
 }
 
-/** The `BLASTDB=<folders>` before `losat`, where the run has one. */
-function envWords(env: CommandEnv | undefined): readonly string[] {
+/** The `BLASTDB=<folders>` before `losat`, where the run has one (also of a tool's command, `toolCommandWords`). */
+export function envWords(env: CommandEnv | undefined): readonly string[] {
   return env?.blastdb !== undefined && env.blastdb !== '' ? [`BLASTDB=${env.blastdb}`] : [];
 }
 

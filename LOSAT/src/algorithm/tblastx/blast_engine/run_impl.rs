@@ -4438,8 +4438,8 @@ fn unreadable_batch_error(
     crate::algorithm::common::database::batch_read_error(error)
 }
 
-/// The batch's records join the run's scopes (`QueryScopes::add_batch`, `start` its first searched
-/// query): LOSAT's refusal of the batch (`run_batch_loop`), and whether, with
+/// The batch's records join the run's scopes (`QueryScopes::add_counted_batch`, `start` its first
+/// searched query): LOSAT's refusal of the batch (`run_batch_loop`), and whether, with
 /// `-export_search_strategy` (`export`), the refused batch is one whose set-up NCBI fails after its
 /// request (`QueryScopes::view_failing_batch`): its repeats join the scopes, so that the views hold
 /// them and the request is written, and the set-up's error comes after (`refused_batch_error`).
@@ -4449,12 +4449,15 @@ fn add_batch_to_scopes(
     skipped: &[bool],
     start: usize,
     export: bool,
+    counted: Option<&crate::blastinput::query_batch::CountedHandles>,
 ) -> (Option<anyhow::Error>, bool) {
     let mut scopes = query_scopes.borrow_mut();
     let Some(scopes) = scopes.as_mut() else {
         return (None, false);
     };
-    let refusal = scopes.add_batch(records, skipped, start).err();
+    let refusal = scopes
+        .add_counted_batch(records, skipped, start, counted)
+        .err();
     let viewed = export
         && refusal
             .as_ref()
@@ -4914,6 +4917,8 @@ fn run_batch_loop(
             &input.skipped[input_start..input_end],
             start,
             args.strategy.is_some(),
+            // The handles of the batch's records that its count made, which go with the add.
+            count.as_mut().map(BatchCount::take_counted).as_ref(),
         );
         // The `-subject` records that the run's scope finds as a query with other contents, once
         // the batch's records joined it (line RG-XT item X7-6): LOSAT's refusal of one comes where

@@ -1066,7 +1066,7 @@ fn run_inner(
             args.lcase_masking,
             batch_size,
             query_range.as_ref(),
-            &mut |queries| batch_take.deliver_views(queries, deliver),
+            &mut |queries, counted| batch_take.deliver_views(queries, counted, deliver),
             warn,
             &mut || Ok(crate::report::ostream::before_read(from_cin)?),
         )
@@ -2237,7 +2237,8 @@ pub(crate) type BatchRender<'r> = dyn FnMut(
 /// counts as `query_batch::BatchCount`; line WQA D10 round 6, 2026-11-20). `-subject` under
 /// `-parse_deflines` (`subject_finds`): the batch's finds of the records, whose found records that
 /// `-query_loc` skipped the run's reading again of its query input reads (`earlier`,
-/// `SubjectRecords::resolve`).
+/// `SubjectRecords::resolve`). `counted`: the handles of the records' ids that the reader's count
+/// made (`query_batch::CountedHandles`; `None` where the batch comes without them).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn add_batch_scope(
     query_scopes: &std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScopes>>,
@@ -2252,6 +2253,7 @@ pub(super) fn add_batch_scope(
         Option<&SubjectFinding<'_>>,
         Option<&EarlierRecords<'_, super::held_record::HeldRecord>>,
     ),
+    counted: Option<&crate::blastinput::query_batch::CountedHandles>,
 ) -> Result<Option<SetUpStop>> {
     use crate::blastinput::query_batch::ScopeRefusal;
     if taken.get().is_some_and(|added| added >= queries_before) {
@@ -2269,6 +2271,7 @@ pub(super) fn add_batch_scope(
             .iter()
             .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
         queries_before,
+        counted,
     );
     // `-subject`: the batch's finds of the records (line RG-XT item X7-6), whose refusal comes
     // before the batch's own, as the read of the query stopped before its batch.
@@ -2770,6 +2773,7 @@ impl<'a> BatchTake<'a> {
             self.subjects,
             self.search_error,
             (self.subject_finds.as_ref(), self.delivered.earlier.as_ref()),
+            None,
         )?;
         self.write_request(diagnostics, queries, queries_before)?;
         if let Some(stop) = stop {

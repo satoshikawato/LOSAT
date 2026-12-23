@@ -325,7 +325,7 @@ fn query_handles_find_an_earlier_record_by_its_handle_alone() {
     let mut add = |item: usize, added: &ParsedSeqId| {
         let own = OwnKeys::of(added);
         let earlier = index.add_keys(item, own.keys(), added);
-        handles.add(item, added, earlier)
+        handles.add(item, query_handle(added), earlier)
     };
     let str5 = ParsedSeqId::Local(ObjectId::Str(b"5".to_vec()));
     assert!(!add(0, &id("gb|KCW99999.1|KCNA")));
@@ -343,7 +343,7 @@ fn query_handles_find_an_earlier_record_by_its_handle_alone() {
     // As the reader asks: the first record of the id's own key, then the handle.
     let first_holder = |held: &ParsedSeqId| {
         let first = index.first_holder(OwnKeys::of(held).keys()[0])?;
-        handles.first_holder(held, first)
+        handles.first_holder(query_handle(held), first)
     };
     for (held, first) in [
         (id("gb|KCW99999.1|KCNA"), Some(0)),
@@ -359,7 +359,8 @@ fn query_handles_find_an_earlier_record_by_its_handle_alone() {
     // An id whose own key is its handle: the own key's first record.
     for alone in ["gb||KCNA", "lcl|abc", "lcl|05"] {
         assert!(!own_key_merges(&id(alone)), "{alone}");
-        assert_eq!(handles.first_holder(&id(alone), 7), Some(7), "{alone}");
+        assert_eq!(query_handle(&id(alone)), None, "{alone}");
+        assert_eq!(handles.first_holder(None, 7), Some(7), "{alone}");
     }
 }
 
@@ -373,7 +374,7 @@ fn query_handles_of_records_past_32_bits() {
     let mut add = |item: usize, added: &ParsedSeqId| {
         let own = OwnKeys::of(added);
         let earlier = index.add_keys(item, own.keys(), added);
-        handles.add(item, added, earlier)
+        handles.add(item, query_handle(added), earlier)
     };
     let far = 1 << 32;
     assert!(!add(far, &id("gb|KCW99998.1|KCNA")), "no earlier own key");
@@ -387,7 +388,11 @@ fn query_handles_of_records_past_32_bits() {
     ] {
         let own = index.first_holder(OwnKeys::of(&held).keys()[0]);
         assert_eq!(own, Some(far), "{held:?}");
-        assert_eq!(handles.first_holder(&held, far), first, "{held:?}");
+        assert_eq!(
+            handles.first_holder(query_handle(&held), far),
+            first,
+            "{held:?}"
+        );
     }
 }
 

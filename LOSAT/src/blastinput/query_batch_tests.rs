@@ -217,6 +217,12 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     let gb_name = ParsedSeqId::Genbank(text(None, Some(b"NAMEA"), None));
     let gb_unversioned = ParsedSeqId::Genbank(text(Some(b"AAA00007"), None, None));
     let one = std::slice::from_ref::<ParsedSeqId>;
+    // The handles of the ids `ids`, as the count makes them (`CountedHandles`).
+    let made = |ids: &[ParsedSeqId]| -> Vec<Option<u64>> {
+        ids.iter()
+            .map(crate::seqid::relation::query_handle)
+            .collect()
+    };
     // The ids of a record with the one id `id`.
     let believed = |id: &ParsedSeqId| {
         crate::blastinput::fasta_reader::believed::BelievedIds::new(
@@ -229,9 +235,11 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     let holding = |held: &ParsedSeqId, program: &str, refused: bool| {
         let mut scope = QueryScope::default();
         if refused {
-            assert!(!scope.add_after_refusal(one(held), (0, 2)));
+            assert!(!scope.add_after_refusal(one(held), &made(one(held)), (0, 2)));
         } else {
-            assert!(!scope.add(one(held), (0, 2), program, program).unwrap());
+            assert!(!scope
+                .add(one(held), &made(one(held)), (0, 2), program, program)
+                .unwrap());
         }
         scope
     };
@@ -257,30 +265,59 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             for (held, id) in [(&pir_name, &pir_accession), (&pir_accession, &pir_name)] {
                 let mut scope = holding(held, program, refused);
                 assert_eq!(
-                    scope.meets_with_keys(&believed(id), program, &mut Vec::new()),
+                    scope.meets_with_keys(&believed(id), &made(one(id)), program, &mut Vec::new()),
                     Meets::New,
                     "{id:?} {refused}"
                 );
-                assert!(!scope.add(one(id), (1, 2), program, program).unwrap());
+                assert!(!scope
+                    .add(one(id), &made(one(id)), (1, 2), program, program)
+                    .unwrap());
             }
             let scope = holding(&pir_accession, program, refused);
             assert_eq!(
-                scope.meets_with_keys(&believed(&pir_accession), program, &mut Vec::new()),
+                scope.meets_with_keys(
+                    &believed(&pir_accession),
+                    &made(one(&pir_accession)),
+                    program,
+                    &mut Vec::new()
+                ),
                 Meets::Repeat {
                     first: Some((0, 2))
                 }
             );
             let mut scope = holding(&gb_named, program, refused);
             assert_eq!(
-                scope.meets_with_keys(&believed(&gb_name), program, &mut Vec::new()),
+                scope.meets_with_keys(
+                    &believed(&gb_name),
+                    &made(one(&gb_name)),
+                    program,
+                    &mut Vec::new()
+                ),
                 Meets::Other
             );
-            let error = scope.add(one(&gb_name), (1, 2), program, program);
+            let error = scope.add(
+                one(&gb_name),
+                &made(one(&gb_name)),
+                (1, 2),
+                program,
+                program,
+            );
             let error = error.unwrap_err().to_string();
             assert!(error.contains("with and without an accession"), "{error}");
             let mut scope = holding(&gb_named, program, refused);
-            let meets = scope.meets_with_keys(&believed(&gb_unversioned), program, &mut Vec::new());
-            let added = scope.add(one(&gb_unversioned), (1, 2), program, program);
+            let meets = scope.meets_with_keys(
+                &believed(&gb_unversioned),
+                &made(one(&gb_unversioned)),
+                program,
+                &mut Vec::new(),
+            );
+            let added = scope.add(
+                one(&gb_unversioned),
+                &made(one(&gb_unversioned)),
+                (1, 2),
+                program,
+                program,
+            );
             if program == "BLASTN" {
                 assert_eq!(meets, Meets::Other);
                 let error = added.unwrap_err().to_string();
@@ -345,7 +382,7 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
             let mut count = BatchCount::new(span, "BLASTP");
             let counted: Vec<usize> = records
                 .iter()
-                .map(|record| count.count(record.believed(), record.seq().len(), false))
+                .map(|record| count.count(record.believed_shared(), record.seq().len(), false))
                 .collect();
             let expected = if repeat { [3, 3] } else { [3, 2] };
             assert_eq!(counted, expected, "{first} {second} {span:?}");
@@ -366,7 +403,7 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
     let mut count = BatchCount::new(QueryScopeSpan::Batch, "BLASTP");
     let counted: Vec<usize> = other
         .iter()
-        .map(|record| count.count(record.believed(), record.seq().len(), false))
+        .map(|record| count.count(record.believed_shared(), record.seq().len(), false))
         .collect();
     assert_eq!(counted, [3, 2]);
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
@@ -385,9 +422,68 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
         let mut count = BatchCount::new(QueryScopeSpan::Batch, "BLASTP");
         let counted: Vec<usize> = three
             .iter()
-            .map(|record| count.count(record.believed(), record.seq().len(), false))
+            .map(|record| count.count(record.believed_shared(), record.seq().len(), false))
             .collect();
         assert_eq!(counted, [3, 2, letters], "{third}");
+    }
+}
+
+/// The handles that a batch's count made of its records' ids (`CountedHandles`, line RG-XT item
+/// pp-names-distinct-bioseq, the cost round of its p4ab): the batch's scope takes them for each
+/// record that holds the very ids counted, in the order counted (`CountedWalk::take`), and makes
+/// them itself for any other (a copy of the ids, a record out of that order); a scope that takes
+/// them answers as one that makes them all.
+#[test]
+fn a_batch_s_scope_takes_the_handles_its_count_made() {
+    use super::{BatchCount, QueryScopeSpan, QueryScopes};
+    let records = parsed_records(
+        concat!(
+            ">gb|KCW99999.1|KCNA x\nMKV\n>gb|KCW99999.1|KCNB y\nMK\n",
+            ">gb|KCW99999.1|kcna z\nM\n>lcl|q4 w\nMKVL\n"
+        )
+        .as_bytes(),
+    );
+    let believed = |n: usize| records[n].believed().expect("ids of its own");
+    let mut count = BatchCount::new(QueryScopeSpan::Batch, "BLASTP");
+    let counted: Vec<usize> = records
+        .iter()
+        .map(|record| count.count(record.believed_shared(), record.seq().len(), false))
+        .collect();
+    // The third record has the first's handle (a name in another case): the first's letters.
+    assert_eq!(counted, [3, 2, 3, 4]);
+    let made = count.take_counted();
+    assert_eq!(made.records.len(), 4);
+    assert_eq!(made.some, 3, "the local id's own key is its handle");
+    let mut walk = made.walk();
+    let copy = believed(0).clone();
+    assert_eq!(walk.take(&copy), None, "a copy of the ids counted");
+    assert_eq!(
+        walk.take(believed(0)),
+        Some(&[crate::seqid::relation::query_handle(&believed(0).ids[0])][..])
+    );
+    assert_eq!(walk.take(believed(2)), None, "not the next record counted");
+    assert!(walk.take(believed(1)).is_some());
+    assert!(walk.take(believed(2)).is_some());
+    assert_eq!(walk.take(believed(3)), Some(&[None][..]));
+    assert_eq!(walk.take(believed(3)), None, "past the records counted");
+    for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+        let mut taking = QueryScopes::new(span, "BLASTP");
+        let mut making = QueryScopes::new(span, "BLASTP");
+        let skipped = [false; 4];
+        let taken = taking.add_counted_batch(&records, &skipped, 0, Some(&made));
+        assert!(taken.is_ok(), "{span:?}: {taken:?}");
+        assert!(making.add_batch(&records, &skipped, 0).is_ok());
+        for query in 0..records.len() {
+            assert_eq!(
+                QueryScopes::repeat(Some(&taking), query),
+                QueryScopes::repeat(Some(&making), query),
+                "{span:?} {query}"
+            );
+        }
+        assert!(QueryScopes::repeat(Some(&taking), 2).is_some(), "{span:?}");
+        // The reading ends: the reader's handles go, the repeats stay.
+        taking.end_reading();
+        assert!(QueryScopes::repeat(Some(&taking), 2).is_some(), "{span:?}");
     }
 }
 
@@ -802,7 +898,7 @@ fn batch_count_scope_of_a_million_queries() {
     let records = parsed_records(&text);
     let mut count = BatchCount::new(QueryScopeSpan::Run, "BLASTP");
     for record in &records {
-        count.count(record.believed(), record.seq().len(), false);
+        count.count(record.believed_shared(), record.seq().len(), false);
     }
     count.end_batch();
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
@@ -1759,19 +1855,33 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     let fasta: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000002.1| b\nMKV\n>ref|np_000001| c\nMKV\n>pdb|1ABC|A d\nMKV\n>pdb|1ABC|B e\nMKV\n>pdb|1ABC| f\nMKV\n>ref|NP_000002.2| g\nMKV\n>h x\nMKV\n";
     let records = parsed_records(fasta);
     let ids = |n: usize| &records[n].believed().unwrap().ids;
+    let made = |n: usize| -> Vec<Option<u64>> {
+        ids(n)
+            .iter()
+            .map(crate::seqid::relation::query_handle)
+            .collect()
+    };
     let mut scope = super::QueryScope::default();
     let others: Vec<bool> = (0..records.len())
-        .map(|n| scope.add(ids(n), (n, 3), "BLASTP", "BLASTP").unwrap())
+        .map(|n| {
+            scope
+                .add(ids(n), &made(n), (n, 3), "BLASTP", "BLASTP")
+                .unwrap()
+        })
         .collect();
     assert_eq!(
         others,
         [false, false, true, false, false, true, false, false]
     );
     let mut first = super::QueryScope::default();
-    assert!(!first.add(ids(2), (0, 3), "BLASTP", "BLASTP").unwrap());
+    assert!(!first
+        .add(ids(2), &made(2), (0, 3), "BLASTP", "BLASTP")
+        .unwrap());
     let mut first = super::QueryScope::default();
-    first.add(ids(0), (0, 3), "BLASTP", "BLASTP").unwrap();
-    assert!(first.add_after_refusal(ids(2), (1, 3)));
+    first
+        .add(ids(0), &made(0), (0, 3), "BLASTP", "BLASTP")
+        .unwrap();
+    assert!(first.add_after_refusal(ids(2), &made(2), (1, 3)));
 }
 
 /// A run whose queries' Seq-ids all differ keeps nothing per query for the XML family formats

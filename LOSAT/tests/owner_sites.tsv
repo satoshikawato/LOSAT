@@ -486,7 +486,7 @@ scope	LOSAT/src/report/query_bioseq.rs	query_refusal	1	1
 scope	LOSAT/src/report/query_bioseq.rs	subject_keys	3	1	#1875 (deltablast -outfmt 13-16: refuse_found_dropped_query builds ReportedKeys::of(query_id, None) for the dropped query's own and weak scope keys; c++/src/algo/blast/format/blastxml2_format.cpp:586-594, c++/src/objects/seq/seq_id_tree.cpp:1494-1507); feature/rg-xt-x72c (X7-2c, round fixF12b): DroppedReport::hit reads a reported sequence's own keys (`reported_keys().own`) to tie it to a dropped query whose Seq-loc id it holds in another letter case, whose Seq-id handle NCBI's scope shares, so the report's `Hit` is the catch's (c++/src/objects/seq/seq_id_tree.hpp:767, c++/src/algo/blast/format/blastxml2_format.cpp:411-416; LOSAT/src/scope/ does not yet own query-batch scopes)
 scope	LOSAT/src/report/tax_report.rs	lookup	1	1	
 scope	LOSAT/src/seqid/id_scope.rs	scope_index	1	1	
-scope	LOSAT/src/seqid/relation.rs	scope_index	5	4	feature/rg-xt-pp-names (RG-XT pp-names-distinct-bioseq): QueryHandles keeps the handles of a query scope's ids whose own key holds other handles in a ScopeIndex of its own, beside the scope's QueryIndex, whose keys a scope of one batch keeps for the run (NCBI's reader finds an earlier record by the handle, c++/src/objmgr/data_source.cpp:1439-1447); the reader's own store, no lookup of another holder
+scope	LOSAT/src/seqid/relation.rs	scope_index	4	4	
 scope	LOSAT/src/writedb/asn_defline.rs	lookup	13	13	
 web-wait	web/app/tests/e2e/announce.spec.ts	waitForTimeout	1	1	
 web-wait	web/app/tests/e2e/dotplot-touch.spec.ts	waitForTimeout	5	5	

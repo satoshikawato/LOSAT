@@ -10,7 +10,7 @@ use super::input::{attach_skipped, FastaRecord, SkippedRecord};
 use crate::blastinput::fasta_reader::{
     self, FastaInputSource, ParseErrorCode, ReadError, ReaderConfig,
 };
-use crate::blastinput::query_batch::BatchCount;
+use crate::blastinput::query_batch::{BatchCount, CountedHandles};
 use crate::blastinput::seq_range::{record_interval, RecordInterval, SequenceRange};
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1082-1090
@@ -111,7 +111,11 @@ pub(crate) struct CutSettings<'r> {
     pub(crate) blank_batch: bool,
 }
 
-type Deliver<'d> = &'d mut dyn FnMut(&[FastaRecord]) -> Result<()>;
+/// Where a reader batch goes: its records, with the handles of their ids that the count made
+/// under `-parse_deflines` (`CountedHandles`, `BatchCount::take_counted`; `None` without a count),
+/// which the batch's scopes take instead of making them again, and drop before its search.
+pub(crate) type Deliver<'d> =
+    &'d mut dyn FnMut(&[FastaRecord], Option<CountedHandles>) -> Result<()>;
 
 /// The run's wait before a read of its query input that may block (`ostream::before_read`):
 /// whether the input can still be read (false: `cin`'s tie failed, `cin` is bad).
@@ -170,7 +174,7 @@ impl<'r> BatchCutter<'r> {
         let skipped = matches!(interval, Some(RecordInterval::PastEnd));
         // A skipped record counts 0 and joins the scope (`BatchCount::count`).
         self.letters += match settings.count.as_mut() {
-            Some(count) => count.count(record.believed(), length, skipped),
+            Some(count) => count.count(record.believed_shared(), length, skipped),
             None if skipped => 0,
             None => length,
         };
@@ -227,8 +231,9 @@ impl<'r> BatchCutter<'r> {
         // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:931-938
         // NCBI's batch is local to one turn of the loop: the batch read for the next turn
-        // replaces it.
-        let result = deliver(&self.batch);
+        // replaces it. The handles of its records that the count made go with it.
+        let counted = self.settings.count.as_mut().map(BatchCount::take_counted);
+        let result = deliver(&self.batch, counted);
         self.batch.clear();
         result
     }
@@ -431,7 +436,7 @@ pub(crate) fn read_source_batches<R: Read>(
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-171
     if settings.batch_size == 0 {
-        return deliver(&[]);
+        return deliver(&[], None);
     }
     let mut cutter = BatchCutter::new(settings);
     while !source.end() {

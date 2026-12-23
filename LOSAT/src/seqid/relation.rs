@@ -1106,6 +1106,19 @@ fn exact_handle_key(id: &ParsedSeqId) -> Option<u64> {
     with_handle_key(id, hash_handle_bytes)
 }
 
+/// The handle of the id `id` by which a query scope's reader tells the records of one own key
+/// apart ([`QueryHandles`]): [`exact_handle_key`] where the own key of `id` also holds other
+/// handles ([`own_key_merges`]; every such id has one), else `None`, the own key being its
+/// handle. The one maker of the handles that `QueryHandles` keeps and is asked with; a record's
+/// are made once for both readers of the record (`query_batch::BatchCount`, which counts it, and
+/// `query_batch::QueryScopes`, which adds its batch: `query_batch::CountedHandles`).
+pub(crate) fn query_handle(id: &ParsedSeqId) -> Option<u64> {
+    if !own_key_merges(id) {
+        return None;
+    }
+    exact_handle_key(id)
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1845-1890, 1893-1909, 2038-2058
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:2696-2766
 /// The handle that NCBI's `FindMatch` adds to the handle of a local or general id: the same
@@ -2191,9 +2204,9 @@ impl QueryIndex {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 463
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1447
-/// The handles ([`exact_handle_key`]) of the ids of a query scope's records whose own key also
-/// holds the ids of other handles ([`own_key_merges`]), by which the first record that holds each
-/// is found (line RG-XT item pp-names-distinct-bioseq). NCBI's reader adds each record to its scope
+/// The handles ([`query_handle`]) of the ids of a query scope's records whose own key also holds
+/// the ids of other handles ([`own_key_merges`]), by which the first record that holds each is
+/// found (line RG-XT item pp-names-distinct-bioseq). NCBI's reader adds each record to its scope
 /// (`AddTopLevelSeqEntry`) before it reads the length of the record's Seq-loc id, the best of its
 /// ids (`FindBestChoice` with `BestRank`), in the scope (`GetLength`); the scope finds the Bioseq
 /// of an id by its handle first (`x_FindBestTSE` of the exact handle, the first added of the
@@ -2214,8 +2227,11 @@ impl QueryIndex {
 /// records' order (`first_records` beside `first_handles`: 12 bytes an entry, added with no lookup,
 /// as every record of distinct ids adds its handles), and in a table only the first record of each
 /// other handle (`others`: a record adds to it only where an earlier record holds its own key by
-/// another handle). Kept apart from the scope's [`QueryIndex`], whose keys a scope of one batch
-/// keeps for the run ([`QueryIndex::finish`]): these go with the scope.
+/// another handle). The handles come made: a record's are made once for both of its readers, the
+/// count of the batches and the batch's scope (`query_batch::CountedHandles`). Kept apart from the
+/// scope's [`QueryIndex`], whose keys a scope of one batch keeps for the run
+/// ([`QueryIndex::finish`]): these go with the scope, and with the reading of a scope of the run
+/// (`query_batch::QueryScopes::end_reading`).
 ///
 /// `AddedHandles` is the lookups' store of the same rule of `x_GetSeqMatch`, that the first added
 /// Bioseq that holds the handle is taken. It is a separate store because the lookups ask after the
@@ -2234,17 +2250,15 @@ pub(crate) struct QueryHandles {
 }
 
 impl QueryHandles {
-    /// Adds the handle of the id `id` of the record `item` (not below a record added before):
-    /// nothing where its own key is its handle. `earlier`: the first record before `item` that
-    /// holds the own key of `id` ([`QueryIndex::add_keys`] as it adds the id), `None` where none
-    /// does. Whether such a record does not hold the handle of `id`, nor any other record before
-    /// `item`: a record of another handle, whose id `CSeq_id::Match` may still take for `id`
+    /// Adds `handle`, the handle of an id of the record `item` (not below a record added before;
+    /// [`query_handle`] of the id): nothing for `None`, an id whose own key is its handle.
+    /// `earlier`: the first record before `item` that holds the own key of the id
+    /// ([`QueryIndex::add_keys`] as it adds the id), `None` where none does. Whether such a record
+    /// does not hold the handle, nor any other record before `item`: a record of another handle,
+    /// whose id `CSeq_id::Match` may still take for the id
     /// (`query_batch::QueryScope::add_version_form` notes the other forms so).
-    pub(crate) fn add(&mut self, item: usize, id: &ParsedSeqId, earlier: Option<usize>) -> bool {
-        if !own_key_merges(id) {
-            return false;
-        }
-        let Some(handle) = exact_handle_key(id) else {
+    pub(crate) fn add(&mut self, item: usize, handle: Option<u64>, earlier: Option<usize>) -> bool {
+        let Some(handle) = handle else {
             return false;
         };
         match earlier {
@@ -2284,18 +2298,26 @@ impl QueryHandles {
             .any(|(_, &held)| held == handle)
     }
 
-    /// The first record that holds `id` itself, an id whose own key the record `first` holds
-    /// first ([`QueryIndex::first_holder`]): `first` where the own key is the id's handle or
-    /// `first` holds the handle, else the first record added with the handle, if any.
-    pub(crate) fn first_holder(&self, id: &ParsedSeqId, first: usize) -> Option<usize> {
-        if !own_key_merges(id) {
+    /// The first record that holds an id itself whose handle is `handle` ([`query_handle`] of
+    /// the id) and whose own key the record `first` holds first ([`QueryIndex::first_holder`]):
+    /// `first` where the own key is the id's handle (`None`) or `first` holds the handle, else
+    /// the first record added with the handle, if any.
+    pub(crate) fn first_holder(&self, handle: Option<u64>, first: usize) -> Option<usize> {
+        let Some(handle) = handle else {
             return Some(first);
-        }
-        let handle = exact_handle_key(id)?;
+        };
         if self.first_holds(first, handle) {
             return Some(first);
         }
         self.others.get(&handle).copied()
+    }
+
+    /// Room for the handles of `ids` more ids that may be first with their own keys (the ids of
+    /// a batch whose handles the count made, `query_batch::CountedHandles`), so that the lists
+    /// of a batch grow once.
+    pub(crate) fn reserve(&mut self, ids: usize) {
+        self.first_records.reserve(ids);
+        self.first_handles.reserve(ids);
     }
 }
 

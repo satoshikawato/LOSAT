@@ -97,6 +97,9 @@ impl StackKeyBuf {
 trait KeySink {
     fn push(&mut self, byte: u8);
     fn extend_from_slice(&mut self, bytes: &[u8]);
+    /// `extend_from_slice` of the bytes in lower case (ASCII), written as one run: the same bytes
+    /// as a `push` of each byte's `to_ascii_lowercase`, without a `push` per byte.
+    fn extend_lower(&mut self, bytes: &[u8]);
 }
 
 impl KeySink for Vec<u8> {
@@ -108,6 +111,13 @@ impl KeySink for Vec<u8> {
     #[inline]
     fn extend_from_slice(&mut self, bytes: &[u8]) {
         Vec::extend_from_slice(self, bytes);
+    }
+
+    #[inline]
+    fn extend_lower(&mut self, bytes: &[u8]) {
+        let start = self.len();
+        Vec::extend_from_slice(self, bytes);
+        self[start..].make_ascii_lowercase();
     }
 }
 
@@ -143,6 +153,26 @@ impl KeySink for StackKeyBuf {
                 *self = Self::Heap(vec);
             }
             Self::Heap(vec) => vec.extend_from_slice(bytes),
+        }
+    }
+
+    #[inline]
+    fn extend_lower(&mut self, bytes: &[u8]) {
+        match self {
+            Self::Stack { buf, len } if bytes.len() <= buf.len() - *len => {
+                for (to, &byte) in buf[*len..*len + bytes.len()].iter_mut().zip(bytes) {
+                    *to = byte.to_ascii_lowercase();
+                }
+                *len += bytes.len();
+            }
+            _ => {
+                self.extend_from_slice(bytes);
+                let Self::Heap(vec) = self else {
+                    unreachable!("a key past the stack buffer spills to the heap")
+                };
+                let start = vec.len() - bytes.len();
+                vec[start..].make_ascii_lowercase();
+            }
         }
     }
 }
@@ -1008,9 +1038,7 @@ fn push_bytes(key: &mut impl KeySink, bytes: &[u8]) {
 /// `push_bytes` of the bytes in lower case (ASCII).
 fn push_lower(key: &mut impl KeySink, bytes: &[u8]) {
     key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-    for &byte in bytes {
-        key.push(byte.to_ascii_lowercase());
-    }
+    key.extend_lower(bytes);
 }
 
 /// `push_opt_bytes` of the bytes in lower case (ASCII).

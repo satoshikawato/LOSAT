@@ -476,8 +476,15 @@ impl Batches<'_> {
 
     /// The records of the next batch, and whether the batch reached its size. A batch size of 0
     /// reads no record: the rest goes to the program, which fails as the command line fails (no
-    /// batch follows either way).
-    fn next_range(&mut self) -> (Range<usize>, bool) {
+    /// batch follows either way). With them, the handles of the records' ids that the count made
+    /// (`query_batch::CountedHandles`), for the run's scope too.
+    fn next_range(
+        &mut self,
+    ) -> (
+        Range<usize>,
+        bool,
+        Option<crate::blastinput::query_batch::CountedHandles>,
+    ) {
         let start = self.next_query;
         let query = self.inputs.query;
         let (end, reached) = BatchCount::next_batch(
@@ -488,10 +495,11 @@ impl Batches<'_> {
             start,
             self.sizes.current(),
         );
+        let counted = self.count.as_mut().map(BatchCount::take_counted);
         if end > start {
-            (start..end, reached)
+            (start..end, reached, counted)
         } else {
-            (start..self.lengths.len(), false)
+            (start..self.lengths.len(), false, counted)
         }
     }
 
@@ -505,6 +513,7 @@ impl Batches<'_> {
         &mut self,
         range: Range<usize>,
         reads_on: bool,
+        counted: Option<crate::blastinput::query_batch::CountedHandles>,
     ) -> Result<(Batch, bool), Error> {
         let ends_reading = reads_on && range.end == self.lengths.len();
         let batch_query_end = self.inputs.query_end.filter(|_| ends_reading);
@@ -534,6 +543,7 @@ impl Batches<'_> {
                             (record.believed(), record.seq().len(), !skipped)
                         }),
                     first_searched,
+                    counted.as_ref(),
                 )
             }) {
                 Some(Err(error)) => match ScopeRefusal::of(&error) {
@@ -543,6 +553,8 @@ impl Batches<'_> {
                 _ => None,
             }
         };
+        // The scope took the handles that the count made: they go before the batch's search.
+        drop(counted);
         let (viewed_queries, scope_repeats) = if !batch_reader_error && scope_refusal.is_none() {
             self.run_scopes.as_ref().map_or_else(
                 || (None, Vec::new()),
@@ -758,9 +770,9 @@ impl Iterator for Batches<'_> {
             }
             return self.log_end();
         }
-        let (range, reached) = self.next_range();
+        let (range, reached, counted) = self.next_range();
         self.next_query = range.end;
-        let batch = self.search_batch(range, !reached);
+        let batch = self.search_batch(range, !reached, counted);
         self.searched_one = true;
         // A run that ends with an error keeps it (`RunLog::end`).
         self.log_end_due &= batch.is_ok();

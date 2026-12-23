@@ -1347,7 +1347,7 @@ pub(super) fn scan_queries(
             &crate::blastinput::earlier_records::EarlierRecords<'_, super::held_record::HeldRecord>,
         >,
     ),
-    read: &mut dyn FnMut(&mut dyn FnMut(&[FastaRecord]) -> Result<()>) -> Result<()>,
+    read: &mut dyn FnMut(super::input_source::Deliver<'_>) -> Result<()>,
 ) -> Result<QueryScan> {
     let mut scan = QueryScan::default();
     // The queries of the batches that the run writes, and the checks of the queries of the report
@@ -1363,7 +1363,7 @@ pub(super) fn scan_queries(
     // on, and the one that ends it.
     let mut batches = 0usize;
     let mut refusals = Vec::new();
-    let scanned = read(&mut |batch| {
+    let scanned = read(&mut |batch, counted| {
         if !super::archive::written_batch(batch, options) {
             anyhow::bail!("NCBI stops the run at this batch");
         }
@@ -1374,6 +1374,7 @@ pub(super) fn scan_queries(
                     .iter()
                     .map(|&(believed, length, place)| (believed, length, place.kept().is_some())),
                 written,
+                counted.as_ref(),
             );
             if let Some((ids, subjects, refusals)) = subject_finds.as_mut() {
                 if subjects

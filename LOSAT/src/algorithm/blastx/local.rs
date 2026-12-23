@@ -551,7 +551,7 @@ fn reader_batches(
     around: usize,
     keep_skipped: bool,
     count: Option<crate::blastinput::query_batch::BatchCount>,
-    deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
+    deliver: super::input_source::Deliver<'_>,
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
     let mut cutter = BatchCutter::new(CutSettings {
@@ -957,7 +957,7 @@ fn write_run(
                 xml,
                 "BLASTX",
             ),
-            &mut |queries| batch_take.deliver_views(queries, deliver),
+            &mut |queries, counted| batch_take.deliver_views(queries, counted, deliver),
             warn,
         )
     };

@@ -464,9 +464,10 @@ async function finger(canvas: Locator, pointerId: number, points: readonly (read
 // --- WA2-OP-01: the HSP table's Identity and Orientation ---------------------------------------------
 
 for (const width of [1280, 375]) {
-  test(`at ${width} px, the HSP table shows Identity and Orientation whole: 100.000 and "Not in the record"`, async ({ page }) => {
+  test(`at ${width} px, the HSP table shows Identity and Orientation whole: 100.000 (with the engine) and "Not in the record"`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    // A one-letter BLASTN HSP (results.spec.ts's): its record has no orientation, and its identity is 100.000.
+    // A one-letter BLASTN HSP (results.spec.ts's): its record has no orientation, and its identity is 100.000 with the
+    // engine (FAKE with the FakeEngine).
     const qIdx = BUILD_HAS_ENGINE ? 0 : 2;
     await program(page, 'blastn');
     await task(page, 'blastn');
@@ -484,10 +485,11 @@ for (const width of [1280, 375]) {
     await expect(single).toBeVisible();
     await expect(single.locator('[data-field="orientation"]')).toHaveText('Not in the record');
     if (BUILD_HAS_ENGINE) await expect(single.locator('[data-field="pident"]')).toHaveText('100.000');
-    // The cells of the two columns: no text is cut. Identity is as wide as the identities listed
-    // (useColumnWidths), so its widest text is checked where it is listed: here with the engine,
-    // and with the FakeEngine (which writes FAKE here) by results.spec.ts's test of NCBI's wide
-    // outfmt 6 values at 1280 and 390 px.
+    // The cells of the two columns: no text is cut. Identity is as wide as the widest of the
+    // identities listed and of its header's words (useColumnWidths; on a wide screen at least 8ch),
+    // so its widest text is checked where it is listed: here with the engine, and with the
+    // FakeEngine (which writes FAKE here) by results.spec.ts's test of NCBI's wide outfmt 6 values
+    // at 1280 and 390 px.
     const cut = await single.evaluate((row) =>
       [...row.querySelectorAll<HTMLElement>('[data-field="pident"], [data-field="orientation"]')]
         .filter((cell) => cell.scrollWidth > cell.clientWidth)

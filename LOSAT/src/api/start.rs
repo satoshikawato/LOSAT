@@ -184,9 +184,9 @@ pub(crate) struct CallStart {
 // application's environment, registry and working directory: the command line looks it up with
 // its settings (each program's run), a search of `-db` with the settings of its database entry,
 // and a search of records of the library or of LOSAT Web with its run's, given here, the one
-// place that gives them (line RG-XT web-matrix-search-path: LOSAT Web gave none, so a `-subject`
-// search of a run whose directory holds the file failed with NCBI's error of a name without a
-// file, where its `-db` search and the command line refuse the run for the file).
+// place that gives them (line RG-XT web-matrix-search-path: LOSAT Web gave none, so its
+// `-subject` search failed with NCBI's error of a name without a file where its `-db` search and
+// the command line find the file and refuse the run).
 /// Gives the search of records `command` the settings `settings` of its run's start by which it
 /// looks up the file of a `-matrix` that NCBI's tables do not have (`MatrixSearch`, as
 /// `ApplicationSettings::matrix_file`): `api::run`'s call (`CallStart`) and LOSAT Web's run

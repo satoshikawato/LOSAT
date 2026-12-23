@@ -307,3 +307,78 @@ fn a_cut_record_is_marked_with_its_whole_letters() {
         );
     }
 }
+
+// Line RG-XT item lib-two-read-tx-anchored: the queries of two readings, one of each, that one
+// reading of both marks as one record with a subject (`BelievedIds::shared`) are searched with that
+// mark (`run::CallQueries`) by a call of a query-anchored format: a query of the subject's defline
+// and letters, also after a query of another id, and the first of two queries of its id (the
+// second, of other letters, is neither marked nor refused); not records of generated ids (no
+// mark) nor of another id. A weak find is refused, as one reading refuses it. A call of no
+// query-anchored format, and records of one reading, are searched as the caller gives them.
+#[test]
+fn two_readings_mark_what_one_reading_marks() {
+    use crate::blastinput::app::output_format::{QUERY_ANCHORED_IDENTITIES, TABULAR};
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let own: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
+    let other: &[u8] = b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n";
+    let distinct: &[u8] = b">lcl|k2 d\nMKTAYIAKQRQISFVKSHFSRQ\n";
+    let (own_first, distinct_first) = ([own, other].concat(), [distinct, own].concat());
+    let generated: [&[u8]; 2] = [
+        b">\nMKTAYIAKQRQISFVKSHFSRQ\n",
+        b">\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n",
+    ];
+    let marks = |records: &[FastaRecord]| -> Vec<bool> {
+        records
+            .iter()
+            .map(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
+            .collect()
+    };
+    let check = |inputs: Inputs<'_>, number: i32| {
+        crate::api::run::check_inputs(&search, inputs, &[number]).map_err(|(refusal, _)| refusal)
+    };
+    let cases: [(&[u8], &[u8], &[bool]); 5] = [
+        (own, own, &[true]),
+        (&own_first, own, &[true, false]),
+        (&distinct_first, own, &[false, true]),
+        (generated[0], generated[1], &[false]),
+        (distinct, own, &[false]),
+    ];
+    for (query, subject, expected) in cases {
+        let context = String::from_utf8_lossy(query);
+        let (one_queries, one_subjects) = read_inputs(&search, query, subject).unwrap();
+        assert_eq!(marks(&one_queries), expected, "{context}: one reading");
+        let (queries, _) = read_inputs(&search, query, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
+        assert!(
+            !marks(&queries).contains(&true),
+            "{context}: the queries alone"
+        );
+        let two = Inputs::new(&queries, &subjects);
+        let anchored = check(two, QUERY_ANCHORED_IDENTITIES).unwrap();
+        assert_eq!(
+            marks(anchored.of(two).query),
+            expected,
+            "{context}: outfmt 1"
+        );
+        let tabular = check(two, TABULAR).unwrap();
+        assert!(
+            std::ptr::eq(tabular.of(two).query, two.query),
+            "{context}: outfmt 6"
+        );
+        let one = Inputs::new(&one_queries, &one_subjects);
+        let kept = check(one, QUERY_ANCHORED_IDENTITIES).unwrap();
+        assert!(
+            std::ptr::eq(kept.of(one).query, one.query),
+            "{context}: one reading"
+        );
+    }
+    let weak: [&[u8]; 2] = [
+        b">pir||KCWEAK q\nMKTAYIAKQRQISFVKSHFSRQ\n",
+        b">pir|KCWEAK| s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n",
+    ];
+    assert!(read_inputs(&search, weak[0], weak[1]).is_err());
+    let (queries, _) = read_inputs(&search, weak[0], b"").unwrap();
+    let (_, subjects) = read_inputs(&search, b"", weak[1]).unwrap();
+    let refused = check(Inputs::new(&queries, &subjects), QUERY_ANCHORED_IDENTITIES);
+    assert!(matches!(refused, Err(Error::Input(_))), "{refused:?}");
+}

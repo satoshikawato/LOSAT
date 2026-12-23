@@ -447,10 +447,13 @@ fn the_chunks_of_a_split_query_take_the_flow_one_after_another() {
 // table, its partitioned passes) and with `-word_size 5` (the compressed table: the bucket fill in
 // parts, and with LOSAT_X_BPFFILL=0 the count-and-fill builder in parts), give the one-thread
 // report of the same arguments and take one flow across the chunks, each search within a time
-// bound, so that a deadlock fails the test instead of hanging it. Every chunk's build in parts
-// posts its passes on the board (`board=` of the flow's LOSAT_TIMING line, at least one per chunk;
-// each chunk is about 20,000 letters, below `X_U16_LETTERS`: the compressed table's `u16` offsets);
-// with LOSAT_X_BXBUILDPAR=0 (one part) none is posted.
+// bound, so that a deadlock fails the test instead of hanging it. Every chunk's setup posts on the
+// board the pass of its contexts' Karlin blocks and the passes of its table's build in parts
+// (`board=` of the flow's LOSAT_TIMING line: at least 12 for the 6 chunks, one Karlin pass and one
+// or more build passes per chunk, so that the later chunks' tables built in one part or off the
+// board fail it, as the Karlin passes alone would meet a bound of 6; each chunk is about 20,000
+// letters, below `X_U16_LETTERS`: the compressed table's `u16` offsets); with
+// LOSAT_X_BXBUILDPAR=0 (one part, the Karlin blocks on the loop's thread) none is posted.
 #[test]
 fn every_chunk_of_the_flow_builds_its_table_on_the_flows_threads() {
     let dir = std::env::temp_dir().join(format!(
@@ -542,8 +545,9 @@ fn every_chunk_of_the_flow_builds_its_table_on_the_flows_threads() {
             );
         } else {
             assert!(
-                passes >= 6,
-                "threads {threads} {words:?} {env:?}: {passes} passes on the board for 6 chunks"
+                passes >= 12,
+                "threads {threads} {words:?} {env:?}: {passes} passes on the board for 6 chunks \
+                 (one Karlin pass and at least one build pass per chunk)"
             );
         }
     }

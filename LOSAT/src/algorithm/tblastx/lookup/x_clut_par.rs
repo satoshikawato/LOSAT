@@ -1051,7 +1051,10 @@ impl XGang {
         // Closes the pass and waits for the helpers in it (each marks `unwound` before it leaves).
         drop(open);
         if self.unwound.load(Ordering::Acquire) {
-            panic!("an item of a pass of the table's build panicked on another thread");
+            panic!(
+                "an item of a pass of a table's build or of a chunk's Karlin blocks panicked on \
+                 another thread"
+            );
         }
     }
 
@@ -1221,8 +1224,8 @@ fn x_with_board<R>(f: impl FnOnce(Option<&XGang>) -> R) -> R {
 /// reachable there; a context's Karlin block runs no pass at all) and depends only on its inputs,
 /// and a joiner takes only items of a pass that is open. An item that panics on a joiner makes the
 /// building thread panic too once the pass has closed (`XGang::post`). A thread that finds no pass
-/// to take waits on the board (`wait`) instead of spinning: a pass posted, or the end of the build
-/// it waits for (`wake`), wakes it.
+/// to take spins a little (`XSetups::get`, 128 rounds), then waits on the board (`wait`): a pass
+/// posted, or the end of the build it waits for (`wake`), wakes it.
 pub(crate) struct XBuildBoard(XGang, AtomicUsize);
 
 impl XBuildBoard {

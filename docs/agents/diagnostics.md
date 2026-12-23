@@ -215,8 +215,9 @@ LOSAT_X_NEWTONEXACT_PROF
   `[TIMING] blastx_subject_flow: loops=N tasks=N ahead=N taken=N board=N wall ..` (`LOSAT_X_BXSUBJFLOW`, below: the
   subject loops run as a flow, their tasks, those searched ahead of the loop (by a helper, or by the loop's thread while
   it waited for a helper's task) and those of them the loop took (it searched the others itself at their turn), the
-  passes of the chunks' table builds posted on the build board of the flow across chunks (`LOSAT_X_BXCHUNKCROSS` with
-  `LOSAT_X_BXBUILDPAR`, `x_clut_par.rs` `XBuildBoard`; 0 for a flow over one chunk or a build in one part), and
+  passes posted on the build board of the flow across chunks, per chunk the pass of its contexts' Karlin blocks and
+  the passes of its table's build (`LOSAT_X_BXCHUNKCROSS` with `LOSAT_X_BXBUILDPAR`, `x_clut_par.rs` `XBuildBoard`;
+  0 for a flow over one chunk or a build in one part), and
   the wall time, which is the batch line's `scan_par`, the hand-over to the sink included);
   `[TIMING] blastx_batch_side:` / `blastx_batch_alone: batches=N query_setup .. setup .. chunks_par .. lookup .. scan_par .. scan_inline .. replay .. chunk_end .. batch_end .. sum ..`
   (the stages of a query batch in the order they run; `side` = batches searched on one thread beside others, times
@@ -7853,15 +7854,18 @@ Scheduling (each value computed by one thread with the original function; order 
   search up to 16 tasks per thread ahead of the loop's thread within its chunk (before the switch: one
   `utils::xahead` loop per chunk with 4 tasks per thread ahead, then the next chunk's Karlin blocks and lookup table
   on that thread alone). A chunk's setup (the loop's statements before its subject loop: `score_block`, the lookup
-  table, the loop thread's diagonal table, `subject_parameters`; a function of the chunk alone) is made by the loop's
-  thread when it reaches the chunk, once it has ended the chunk before, so one chunk's setup is alive at a time. The
+  table, the check of its diagonal tables' length, `subject_parameters`; a function of the chunk alone; each thread
+  makes its diagonal table when it first searches a task of a chunk of another length) is made by the loop's thread
+  when it reaches the chunk, once it has ended the chunk before, so one chunk's setup is alive at a time. The
   tasks offered are those of the loop thread's chunk only, offered once its setup is being made: the helpers stop at
   each chunk's end while the loop's thread hands the chunk's last tasks to the sink, and those that take the next
-  chunk's first tasks wait for its setup. Every chunk's lookup table is built in one part per thread (at most 8; the
-  partitioned build of `LOSAT_X_BXBUILDPAR`): the build's passes are posted on a build board (`x_clut_par.rs`
-  `XBuildBoard`), whose items the loop's thread and the helpers waiting for the setup take, in place of tasks of the
-  pool, so no helper loop not yet started runs inside the build and waits there for the setup it is building; the
-  `board=N` field of the flow's `LOSAT_TIMING` line counts the passes posted (item M8-FIX-DPPX7 of line RG-X, pull
+  chunk's first tasks wait for its setup. Every chunk's contexts' Karlin blocks (one item per context) and its lookup
+  table, built in one part per thread (at most 8; the partitioned build of `LOSAT_X_BXBUILDPAR`), are passes posted on
+  a build board (`x_clut_par.rs` `XBuildBoard`), whose items the loop's thread and the helpers waiting for the setup
+  take, in place of tasks of the pool, so no helper loop not yet started runs inside the build and waits there for the
+  setup it is building; a helper that finds no item spins a little, then sleeps on the board until a pass is posted or
+  the setup is made. The `board=N` field of the flow's `LOSAT_TIMING` line counts the passes posted, one Karlin pass
+  and the build's passes per chunk (item M8-FIX-DPPX7 of line RG-X, pull
   request #2229; before it a chunk's setup was made by the first thread that needed it or ahead by a helper within
   2 x threads tasks of the end of the loop thread's chunk, at most two setups alive at a time, and only the first
   chunk's table was built in parts, so a split query's later tables were built on one thread; the measurements below

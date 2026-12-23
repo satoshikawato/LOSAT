@@ -43,8 +43,9 @@
 //!   `LOSAT_X_BXSUBJFLOW` (instead of the waves), the subject loops run as a flow, their tasks,
 //!   the tasks searched ahead of the loop (by a helper, or by the loop's thread while it waited
 //!   for a helper's task) and those of them the loop took (it searched the others itself at their
-//!   turn), the passes of the chunks' table builds posted on the build board of the flow across
-//!   chunks (`LOSAT_X_BXCHUNKCROSS` with `LOSAT_X_BXBUILDPAR`; 0 for a flow over one chunk), and
+//!   turn), the passes posted on the build board of the flow across chunks, per chunk the pass of
+//!   its contexts' Karlin blocks and the passes of its table's build (`LOSAT_X_BXCHUNKCROSS` with
+//!   `LOSAT_X_BXBUILDPAR`; 0 for a flow over one chunk or a build in one part), and
 //!   the loops' wall time, the hand-over to the sink included (it is also the `scan_par` of the
 //!   batch line, whose `replay` is then 0).
 //! - `[TIMING] blastx_batch_<mode>: batches=N query_setup .. setup .. chunks_par .. lookup ..

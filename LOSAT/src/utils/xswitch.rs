@@ -227,7 +227,8 @@ use std::ops::RangeInclusive;
 /// and timed with it on and off.
 /// `LOSAT_X_BXBUILDPAR` (BLASTX's lookup table of a capped unit built on the threads the cap
 /// leaves it, in parts by ranges of source cells, `blastx/x_bx_mem.rs`,
-/// `tblastx/lookup/x_lut_direct.rs`)
+/// `tblastx/lookup/x_lut_direct.rs`; in the flow across chunks, each chunk's table and its
+/// contexts' Karlin blocks as passes on the flow's build board)
 /// joined the set in the pull request that added it, after it was verified and timed with it on
 /// and off.
 /// `LOSAT_X_BXCTXONCE` (BLASTX's context table of a query batch made once per lookup table and kept

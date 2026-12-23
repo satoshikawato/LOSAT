@@ -36,7 +36,6 @@ use crate::algorithm::blastx::{
     subjects::Subjects,
 };
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::XBuildBoard;
-use crate::utils::xahead::x_with_helpers_idle;
 use anyhow::Result;
 use std::sync::OnceLock;
 
@@ -281,7 +280,7 @@ fn search_task(
     };
     let subjects = subjects.x_with_block(x_block.as_ref());
     for oid in first..end {
-        match search_subject(
+        match compute_subject_any(
             subjects,
             batch,
             params,
@@ -292,41 +291,15 @@ fn search_task(
             oid,
             x_containment,
         ) {
-            Ok(Some(computed)) => kept.push((oid, computed)),
-            Ok(None) => {}
+            Ok(computed) => {
+                if !computed.is_empty() {
+                    kept.push((oid, computed));
+                }
+            }
             Err(error) => return (kept, Some((oid, error))),
         }
     }
     (kept, None)
-}
-
-/// No NCBI counterpart: one subject of a task (`search_task`, and a part of a task in the flow
-/// across chunks, `XSplit`): `compute_subject_any`, `None` for a subject without results (a task
-/// keeps only the subjects with results).
-#[allow(clippy::too_many_arguments)]
-fn search_subject(
-    subjects: Subjects<'_>,
-    batch: &PreparedQueryBatch,
-    params: &[ContextParameters],
-    options: &ResolvedOptions,
-    lookup: &BxLookup,
-    diagonals: &mut Diagonals,
-    xdrop: i32,
-    oid: usize,
-    x_containment: bool,
-) -> Result<Option<SubjectComputation>> {
-    let computed = compute_subject_any(
-        subjects,
-        batch,
-        params,
-        options,
-        lookup,
-        diagonals,
-        xdrop,
-        oid,
-        x_containment,
-    )?;
-    Ok((!computed.is_empty()).then_some(computed))
 }
 
 /// EXPERIMENT (LOSAT_X_BXSUBJFLOWSHADOW): tasks compared so far.
@@ -680,282 +653,6 @@ impl XCrossScratch {
     }
 }
 
-/// No NCBI counterpart (scheduling only, item M8-FIX-DPPX7 of line RG-X): one part of a task in
-/// `XSplit`: the subjects `first..end` searched in oid order by one thread, `next` the first not
-/// started.
-struct XPart<V> {
-    first: usize,
-    next: usize,
-    /// Lowered when another thread takes the tail of the part (`XSplit::split`), or after a subject
-    /// of this part or of one before it met an error (no later subject of the task is needed).
-    end: usize,
-    /// Whether a thread searches the part (not after it was left, `XSplit::leave`).
-    taken: bool,
-    /// The part's value once searched: its subjects with results, and the first error.
-    value: Option<XValue<V>>,
-}
-
-/// No NCBI counterpart: a task's value as `Task` with values of type `V` (`SubjectComputation`).
-type XValue<V> = (Vec<(usize, V)>, Option<(usize, anyhow::Error)>);
-
-/// No NCBI counterpart: the parts of an `XSplit` and what its subjects are searched with, which the
-/// task's own thread takes away once every part has its value (`XSplit::finish`).
-struct XParts<W, V> {
-    with: Option<std::sync::Arc<W>>,
-    parts: Vec<XPart<V>>,
-}
-
-/// No NCBI counterpart (scheduling only, item M8-FIX-DPPX7 of line RG-X): a task of the flow across
-/// chunks while it is searched (`run_chunks`), with what its subjects are searched with (`W`: the
-/// chunk, its setup and the subjects' block), in parts. The thread that took the task searches its
-/// first part; a thread with no task to take (a helper, or the task's own thread once its part is
-/// searched) splits the part with the most subjects not yet started and takes the second half of
-/// those as a part of its own (`split`). A task's last subjects are then searched on several
-/// threads, so that at a chunk's end the helpers do not wait while one thread each searches the
-/// chunk's last tasks (the next chunk's setup waits for that end: one lookup table at a time). The
-/// task's value is its parts' values in oid order, up to the first part with an error: the value
-/// of the task searched on one thread, as each subject's value depends on the subject and its chunk
-/// alone (module comment) and a task ends at its first error. A thread lets go of `W` before it
-/// sets its part's value, and the task's own thread takes `W` away once every part has its value,
-/// so no thread holds the chunk's setup once the task's value is returned.
-struct XSplit<W, V> {
-    parts: std::sync::Mutex<XParts<W, V>>,
-    /// Told when a part's value is set or a part is left.
-    ended: std::sync::Condvar,
-}
-
-impl<W, V> XSplit<W, V> {
-    // No NCBI counterpart: a task of the subjects `range`, one part, taken by the caller.
-    fn new(with: std::sync::Arc<W>, range: std::ops::Range<usize>) -> Self {
-        Self {
-            parts: std::sync::Mutex::new(XParts {
-                with: Some(with),
-                parts: vec![XPart {
-                    first: range.start,
-                    next: range.start,
-                    end: range.end,
-                    taken: true,
-                    value: None,
-                }],
-            }),
-            ended: std::sync::Condvar::new(),
-        }
-    }
-
-    // No NCBI counterpart: the most subjects not started in one part of the task (0: none, or the
-    // task's value is being returned).
-    fn left(&self) -> usize {
-        let parts = x_lock(&self.parts);
-        if parts.with.is_none() {
-            return 0;
-        }
-        parts
-            .parts
-            .iter()
-            .map(|part| part.end - part.next)
-            .max()
-            .unwrap_or(0)
-    }
-
-    // No NCBI counterpart: takes a part for this thread: for the task's own thread (`own`), a part
-    // no thread searches (left, `leave`) if there is one; else the second half of the subjects not
-    // started of the part with the most of them (the first such part), as a new part. Its index with
-    // `W`, or `None` when no part has a subject not started.
-    fn split_in(parts: &mut XParts<W, V>, own: bool) -> Option<(usize, std::sync::Arc<W>)> {
-        let with = std::sync::Arc::clone(parts.with.as_ref()?);
-        let parts = &mut parts.parts;
-        if let Some(left) = parts
-            .iter()
-            .position(|part| own && !part.taken && part.value.is_none())
-        {
-            parts[left].taken = true;
-            return Some((left, with));
-        }
-        let (widest, _) = parts
-            .iter()
-            .enumerate()
-            .map(|(index, part)| (index, part.end - part.next))
-            .filter(|&(_, left)| left > 0)
-            .fold(
-                None,
-                |best: Option<(usize, usize)>, (index, left)| match best {
-                    Some((_, most)) if most >= left => best,
-                    _ => Some((index, left)),
-                },
-            )?;
-        let part = &mut parts[widest];
-        let (mid, end) = (part.next + (part.end - part.next) / 2, part.end);
-        part.end = mid;
-        parts.push(XPart {
-            first: mid,
-            next: mid,
-            end,
-            taken: true,
-            value: None,
-        });
-        Some((parts.len() - 1, with))
-    }
-
-    // No NCBI counterpart: `split_in` on this task's parts for a thread with no task to take.
-    fn split(&self) -> Option<(usize, std::sync::Arc<W>)> {
-        Self::split_in(&mut x_lock(&self.parts), false)
-    }
-
-    // No NCBI counterpart: a thread lets go of part `part` without its value (its search unwound,
-    // or the thread has no diagonal table for it): the task's own thread searches it, from its first
-    // subject (`finish`).
-    fn leave(&self, part: usize) {
-        let part = &mut x_lock(&self.parts).parts[part];
-        (part.next, part.taken) = (part.first, false);
-        self.ended.notify_all();
-    }
-
-    // No NCBI counterpart: searches part `part` in oid order with `subject` (one subject's value,
-    // `None` without results), up to its end as other threads lower it, lets go of `with`, and sets
-    // the part's value. A part whose search unwinds is left (`leave`), after `with` is let go.
-    fn search(
-        &self,
-        part: usize,
-        with: std::sync::Arc<W>,
-        mut subject: impl FnMut(&W, usize) -> Result<Option<V>>,
-    ) {
-        // Holds `W` while the part is searched; if the search unwinds, lets go of it, then of the
-        // part.
-        struct Leave<'a, W, V>(&'a XSplit<W, V>, usize, Option<std::sync::Arc<W>>);
-        impl<W, V> Drop for Leave<'_, W, V> {
-            fn drop(&mut self) {
-                if let Some(with) = self.2.take() {
-                    drop(with);
-                    self.0.leave(self.1);
-                }
-            }
-        }
-        let mut leave = Leave(self, part, Some(with));
-        let (mut kept, mut error) = (Vec::new(), None);
-        loop {
-            let oid = {
-                let part = &mut x_lock(&self.parts).parts[part];
-                if part.next >= part.end {
-                    break;
-                }
-                part.next += 1;
-                part.next - 1
-            };
-            let with = leave
-                .2
-                .as_deref()
-                .expect("held until the part's value is set");
-            match subject(with, oid) {
-                Ok(Some(value)) => kept.push((oid, value)),
-                Ok(None) => {}
-                Err(failed) => {
-                    // `next` is `oid + 1`, and no thread lowers `end` below `next`. The parts after
-                    // `oid` are not in the task's value (`finish`): none starts another subject.
-                    let parts = &mut x_lock(&self.parts).parts;
-                    for later in parts.iter_mut().filter(|later| later.first > oid) {
-                        later.end = later.end.min(later.next);
-                    }
-                    parts[part].end = oid + 1;
-                    error = Some((oid, failed));
-                    break;
-                }
-            }
-        }
-        leave.2 = None;
-        x_lock(&self.parts).parts[part].value = Some((kept, error));
-        self.ended.notify_all();
-    }
-
-    // No NCBI counterpart: the task's own thread once its first part is searched: it searches the
-    // parts it takes (`split_in`, with `search`) while one is left, then waits for the parts other
-    // threads search, takes `W` away, and returns the task's value (its parts' values in oid order
-    // up to the first error).
-    fn finish(&self, mut search: impl FnMut(usize, std::sync::Arc<W>)) -> XValue<V> {
-        let mut parts = x_lock(&self.parts);
-        loop {
-            if let Some((part, with)) = Self::split_in(&mut parts, true) {
-                drop(parts);
-                search(part, with);
-                parts = x_lock(&self.parts);
-            } else if parts.parts.iter().all(|part| part.value.is_some()) {
-                break;
-            } else {
-                parts = self
-                    .ended
-                    .wait(parts)
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-            }
-        }
-        parts.with = None;
-        let parts = &mut parts.parts;
-        parts.sort_unstable_by_key(|part| part.first);
-        let mut kept = Vec::new();
-        for part in parts.drain(..) {
-            let (values, error) = part.value.expect("every part has its value");
-            kept.extend(values);
-            if error.is_some() {
-                return (kept, error);
-            }
-        }
-        (kept, None)
-    }
-}
-
-/// No NCBI counterpart: what the parts of a task of the flow across chunks are searched with
-/// (`XSplit`): its chunk, the chunk's setup, and the task's subjects read at once (`search_task`).
-struct XWith {
-    chunk: usize,
-    ready: std::sync::Arc<XChunkReady>,
-    block: Option<crate::algorithm::blastx::x_db_stream::XBlock>,
-}
-
-/// No NCBI counterpart (scheduling only): the tasks of a flow across chunks being searched
-/// (`XSplit`), for the threads with no task to take.
-struct XSplits<W, V>(std::sync::Mutex<Vec<std::sync::Arc<XSplit<W, V>>>>);
-
-/// No NCBI counterpart: takes a task off `XSplits` when its own thread is done with it, also when
-/// that thread unwinds.
-struct XListed<'a, W, V>(&'a XSplits<W, V>, std::sync::Arc<XSplit<W, V>>);
-
-impl<W, V> Drop for XListed<'_, W, V> {
-    fn drop(&mut self) {
-        let mut tasks = x_lock(&(self.0).0);
-        if let Some(at) = tasks
-            .iter()
-            .position(|task| std::sync::Arc::ptr_eq(task, &self.1))
-        {
-            tasks.swap_remove(at);
-        }
-    }
-}
-
-impl<W, V> XSplits<W, V> {
-    // No NCBI counterpart: an empty list.
-    fn new() -> Self {
-        Self(std::sync::Mutex::new(Vec::new()))
-    }
-
-    // No NCBI counterpart: lists `task` until the guard returned is dropped.
-    fn list(&self, task: &std::sync::Arc<XSplit<W, V>>) -> XListed<'_, W, V> {
-        x_lock(&self.0).push(std::sync::Arc::clone(task));
-        XListed(self, std::sync::Arc::clone(task))
-    }
-
-    // No NCBI counterpart: the listed task with the most subjects not started in one part (the
-    // first listed of those), if any has one.
-    fn widest(&self) -> Option<std::sync::Arc<XSplit<W, V>>> {
-        let tasks = x_lock(&self.0);
-        let mut best: Option<(usize, &std::sync::Arc<XSplit<W, V>>)> = None;
-        for task in tasks.iter() {
-            let left = task.left();
-            if left > best.map_or(0, |(most, _)| most) {
-                best = Some((left, task));
-            }
-        }
-        best.map(|(_, task)| std::sync::Arc::clone(task))
-    }
-}
-
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:237-271
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
 /// EXPERIMENT (LOSAT_X_BXCHUNKCROSS, in the strict set): the chunk loop of a split query whose chunks
@@ -964,9 +661,9 @@ impl<W, V> XSplits<W, V> {
 /// (at most `k` subjects, `XTasks`) of chunk `c`. This thread makes each chunk's setup (`make(c)`:
 /// `search_core`'s statements before the chunk's subject loop, a function of the chunk alone) when
 /// it reaches the chunk, once it has ended the chunk before, so one chunk's setup is alive at a
-/// time; the parts of its lookup table's build (`LOSAT_X_BXBUILDPAR`) are taken by this thread and
-/// by the helpers that wait for the setup, on a build board (`XBuildBoard`, `x_clut_par.rs`), for
-/// every chunk alike. The helpers search up to a window ahead of this thread within its chunk: the
+/// time; its contexts' Karlin blocks and the parts of its lookup table's build
+/// (`LOSAT_X_BXBUILDPAR`) are taken by this thread and by the helpers that wait for the setup, on a
+/// build board (`XBuildBoard`, `x_clut_par.rs`), for every chunk alike. The helpers search up to a window ahead of this thread within its chunk: the
 /// tasks offered are those of this thread's chunk only, offered once its setup is being made, so
 /// that the helpers that take the first of them wait for the setup there and take its parts. This
 /// thread makes the sink calls of the loop in its order: per chunk `chunk_start`, the subjects as
@@ -1000,32 +697,6 @@ pub(super) fn run_chunks(
         board: XBuildBoard::new(),
     };
     let window = options.window_size;
-    // The tasks being searched, in parts (`XSplit`): with the chunk's index, its setup and the
-    // subjects' block.
-    let splits = XSplits::new();
-    // Searches part `part` of `task` with `with` on `table`.
-    let search_part = |task: &XSplit<XWith, SubjectComputation>,
-                       part: usize,
-                       with: std::sync::Arc<XWith>,
-                       table: &mut Diagonals| {
-        crate::algorithm::blastx::seed::x_seed_diag::x_take_table_ratio(
-            &with.ready.lookup,
-            with.ready.ratio,
-        );
-        task.search(part, with, |with, oid| {
-            search_subject(
-                subjects.x_with_block(with.block.as_ref()),
-                &chunks[with.chunk].prepared,
-                &with.ready.params,
-                options,
-                &with.ready.lookup,
-                table,
-                with.ready.xdrop,
-                oid,
-                x_containment,
-            )
-        });
-    };
     let compute = |index: usize, scratch: &mut XCrossScratch| -> Task {
         let (c, task) = (index / tasks, index % tasks);
         // A chunk without a valid context (or whose setup failed) has no task to search; the loop
@@ -1039,43 +710,17 @@ pub(super) fn run_chunks(
             Ok(table) => table,
             Err(error) => return (Vec::new(), Some((range.start, error))),
         };
-        // The task's subjects, read at once when the subjects are read in blocks (`search_task`);
-        // an error stops the flow at the task's first subject.
-        let block = match subjects.x_read_range(range.start, range.end) {
-            Ok(block) => block,
-            Err(error) => return (Vec::new(), Some((range.start, error))),
-        };
-        let with = std::sync::Arc::new(XWith {
-            chunk: c,
-            ready,
-            block,
-        });
-        let task = std::sync::Arc::new(XSplit::new(std::sync::Arc::clone(&with), range));
-        let _listed = splits.list(&task);
-        search_part(&task, 0, with, table);
-        task.finish(|part, with| search_part(&task, part, with, table))
-    };
-    // A helper with no task to take searches part of a task another thread searches (`XSplit`):
-    // the task with the most subjects not started in one part, if this thread has a diagonal table
-    // for its chunk.
-    let idle = |scratch: &mut XCrossScratch| -> bool {
-        let Some(task) = splits.widest() else {
-            return false;
-        };
-        let Some((part, with)) = task.split() else {
-            return false;
-        };
-        match scratch.get(with.ready.length, window) {
-            Ok(table) => {
-                search_part(&task, part, with, table);
-                true
-            }
-            Err(_) => {
-                drop(with);
-                task.leave(part);
-                false
-            }
-        }
+        search_task(
+            range,
+            subjects,
+            &chunks[c].prepared,
+            &ready.params,
+            options,
+            &ready.lookup,
+            table,
+            ready.xdrop,
+            x_containment,
+        )
     };
     // Sixteen tasks per thread ahead of this thread (`run` keeps four): a task much slower than
     // the others (a subject with many hits) holds this thread at its place in the order while the
@@ -1097,7 +742,7 @@ pub(super) fn run_chunks(
         .collect();
     let x_t = super::super::x_timing::lap();
     let mut own = XCrossScratch::Owned(0, None);
-    let result = x_with_helpers_idle(Some(&ahead), scratches, &compute, &idle, || {
+    let result = crate::utils::xahead::with_helpers(Some(&ahead), scratches, &compute, || {
         for (c, chunk) in chunks.iter().enumerate() {
             sink.chunk_start(chunk)?;
             // The tasks offered are this chunk's only (`x_announce_until`), so that no thread

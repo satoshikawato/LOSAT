@@ -681,8 +681,8 @@ pub struct ResolvedBlastpArgs {
     /// series NP, M4b).
     pub db_mask: Option<crate::blastinput::db_mask::DbMaskOption>,
     /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
-    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `search`); `None` before, and
-    /// for a search without it.
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `make_formatter`); `None`
+    /// before, and for a search without it.
     pub db_mask_resolved: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// `-dbsize` (`eff_len_options->db_length`; 0 when it is not given).
     pub dbsize: i64,

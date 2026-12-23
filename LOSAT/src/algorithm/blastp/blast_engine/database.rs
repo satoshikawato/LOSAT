@@ -606,7 +606,8 @@ impl BlastpDatabase {
     /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
     /// the check of its Seq-ids; a database with parsed Seq-ids, line DBID: BLASTP (ID2a) and
     /// psiblast read it): once, right after the search's check of the XInclude formats
-    /// (`search`), or where deltablast opens its domain database (`delta_hooks::open_side`).
+    /// (`make_formatter`), or where deltablast opens its domain database
+    /// (`delta_hooks::open_side`).
     pub(super) fn read_at_formatter(&self) -> Result<()> {
         self.formatter_reads.read(&self.db, self.program)
     }

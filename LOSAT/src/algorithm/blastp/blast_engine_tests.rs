@@ -539,7 +539,7 @@ fn test_merge_blastp_subject_results_replays_subject_index_order() {
 // Line RG item X7-2h, lead decision L19 (1): an answer's key is what its formats do at a throw and
 // whether their batches prefetch as the first format's. For each call (formats, the limit, the
 // formats of the call's other searches): the answer of each format, and whether the answer's
-// batches are the other's.
+// batches are the other's; the other searches' formats change neither.
 #[test]
 fn the_answers_of_a_run_are_keyed_by_the_throw_and_the_batches() {
     use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
@@ -609,40 +609,26 @@ fn the_answers_of_a_run_are_keyed_by_the_throw_and_the_batches() {
         [false, false, true]
     );
     assert!(throws[0] != throws[1] && throws[1] != throws[2] && throws[0] != throws[2]);
-    // A call whose searches' formats refuse the throw together: the refusal is every format's
-    // throw, each kind of batches still an answer of its own, but an answer none of whose formats
-    // reads the subjects (outfmt 8 by its own batches) keeps its own; one that shares the batches
-    // of formats that read (outfmt 8 at the limit INT_MAX, `NO_READ`) takes the refusal with
-    // them. The call's answer to a throw is the refusal (`FormatAnswers::run_throw`).
-    for (formats, limit, of_format, refused) in [
-        (&["6", "0"][..], None, &[0, 0][..], &[true][..]),
-        (&["6", "0", "8"], None, &[0, 0, 1], &[true, false]),
-        (&["8", "6", "0"], None, &[0, 1, 1], &[false, true]),
-        (&["6", NO_READ, "0"], None, &[0, 0, 0], &[true]),
-        (&["6", "0", "8"], Some(i32::MAX), &[0, 0, 0], &[true]),
+    // A search of a call of several searches is a run of its own formats: the formats of the
+    // call's other searches (outfmt 13, 11 or 0 beside formats that end apart from them at a
+    // throw) change none of its answers, which are each format's run alone, and the call's answer
+    // to a throw is its first format's (`FormatAnswers::run_throw`).
+    for (formats, limit) in [
+        (&["6", "0"][..], None),
+        (&["6", "0", "8"], None),
+        (&["8", "6", "0"], None),
+        (&["6", NO_READ, "0"], None),
+        (&["6", "0", "8"], Some(i32::MAX)),
+        (&["0"], None),
+        (&["8"], None),
     ] {
-        let answers = answers_of(formats, limit, &["13"]);
-        let (positions, refusals) = (
-            (0..formats.len())
-                .map(|format| answers.answer_of(format))
-                .collect::<Vec<_>>(),
-            (answers.answers().iter())
-                .map(|a| matches!(a.throw, FormatThrow::Refused(_)))
-                .collect::<Vec<_>>(),
-        );
-        assert_eq!(
-            (&positions[..], &refusals[..]),
-            (of_format, refused),
-            "{formats:?} {limit:?}"
-        );
+        let alone = answers_of(formats, limit, &[]);
+        for others in [&["13"][..], &["11"], &["0"], &["11", "6", "13"]] {
+            let answers = answers_of(formats, limit, others);
+            assert_eq!(answers, alone, "{formats:?} {limit:?} beside {others:?}");
+        }
         assert!(
-            (answers.answers().iter())
-                .filter(|a| !matches!(a.throw, FormatThrow::Refused(_)))
-                .all(|a| a.throw == FormatThrow::Unread),
-            "{formats:?} {limit:?}"
-        );
-        assert!(
-            matches!(answers.run_throw(), FormatThrow::Refused(_)),
+            (alone.answers().iter()).all(|a| !matches!(a.throw, FormatThrow::Refused(_))),
             "{formats:?} {limit:?}"
         );
     }
@@ -3588,7 +3574,12 @@ fn the_rows_read_each_residue_by_the_operations() {
     // The search's row shows the gap residue as `-` and the O as X.
     let shown = restore_displayed_o(Some("A-XK".to_string()), record, &hit, RowSide::Query);
     assert_eq!(shown.as_deref(), Some("A-OK"));
-    assert_eq!(stored_gap_columns(b"A-OK", b'-', &hit, RowSide::Query), [1]);
+    assert_eq!(
+        stored_gap_columns(b"A-OK", b'-', &hit, RowSide::Query)
+            .columns()
+            .collect::<Vec<_>>(),
+        [1]
+    );
     assert_eq!(record.case(), QueryCase::Masked);
     // A PSSM query's Bioseq letters show as they are; its record's capitals are searched.
     let bioseq = ShownLetters::query(b"MKV", Some(b"mKv"));
@@ -3612,7 +3603,9 @@ fn the_rows_read_each_residue_by_the_operations() {
     );
     assert_eq!(shown.as_deref(), Some("A-O"));
     assert_eq!(
-        stored_gap_columns(&residues, STORED_GAP, &hit, RowSide::Subject),
+        stored_gap_columns(&residues, STORED_GAP, &hit, RowSide::Subject)
+            .columns()
+            .collect::<Vec<_>>(),
         [1]
     );
 }

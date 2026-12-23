@@ -106,8 +106,8 @@ impl HspStrands {
     /// minus frame of the row's high end `high` (1-based) in the query's record of `length`
     /// nucleotides (`seqalign::minus_frame_of_high_end`). A row that starts with a gap keeps the
     /// minus frame of the record's length (`master_frame`; its first interval reads no strand):
-    /// the frame that the plus frame of the row gave is negative only there. NCBI BLAST+ 2.17.0 groups such BLASTX and TBLASTX HSPs
-    /// under -1, -2 and -3.
+    /// the frame that the plus frame of the row gave is negative only there. NCBI BLAST+ 2.17.0
+    /// groups such BLASTX and TBLASTX HSPs under -1, -2 and -3.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:427-438
     pub(crate) fn strandless_query(self, high: usize, length: usize) -> Self {

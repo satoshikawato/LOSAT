@@ -45,9 +45,10 @@ pub enum MaskLetter {
 /// maps to the column of the residue that holds it
 /// (the delta is `seq_pos` less `start`, divided by `GetWidth` of the row, alnmap.cpp:593-595), and
 /// to -1 outside the row's residues. `step` 0: the row's range is empty (`GetSeqStart` past
-/// `GetSeqStop`, alnmap.cpp:410-412 and 433-435: a row of a hand-made archive whose segments run
-/// from its high end without a minus strand), so every position maps to -1 and the row is
-/// written as it is. The masked row is written to `out`; `columns` is scratch.
+/// `GetSeqStop` as NCBI's `TSignedSeqPos`, alnmap.cpp:410-412 and 433-435: a query row that ends
+/// at 2^31 or past it, or a row of a hand-made archive whose segments run from its high end
+/// without a minus strand), so every position maps to -1 and the row is written as it is. The
+/// masked row is written to `out`; `columns` is scratch.
 #[allow(clippy::too_many_arguments)]
 pub fn mask_query_row(
     row: &[u8],

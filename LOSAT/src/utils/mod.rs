@@ -47,6 +47,11 @@ pub(crate) mod std_shuffle;
 // it on the platform (`test_dir::ncbi_platform_path`, cited there).
 #[cfg(test)]
 pub(crate) mod test_dir;
+// No NCBI counterpart: test plumbing; a test thread's wait for a step of another thread, which
+// gives up only after a minute and then fails the test (`thread_wait_tests::Signal`), for the
+// thread-loop tests.
+#[cfg(all(test, feature = "parallel"))]
+pub(crate) mod thread_wait_tests;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:177-188
 pub mod threading;
 pub mod winmask;

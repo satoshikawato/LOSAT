@@ -917,7 +917,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 184] = [
+const REFUSED_ROWS: [RefusedRow; 192] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1495,6 +1495,76 @@ const REFUSED_ROWS: [RefusedRow; 184] = [
     RefusedRow {
         program: "blast_formatter",
         name: "kb12id_n_s1_18",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "Seq-aligns of one subject under ids that do not match",
+    },
+    // NCBI's own archive of `blastp -db ../db_search/kb12ic/al3 -outfmt 11` whose hits pir|AB12|
+    // and lcl|AB12 name one database sequence (aAh's, which holds both ids): NCBI writes each
+    // hit's description line by its own Seq-align id (`CShowBlastDefline`), LOSAT one subject per
+    // sequence (`Subjects`). NCBI writes every row (exit status 0, its bytes stay in `ncbi/`);
+    // LOSAT refuses -outfmt 0 by `refuse_hit_of_another_line` (line RG-KB item 12i-d2), 1 to 4 by
+    // `refuse_bioseq_in_hits` and 18 by the organism report's `check_skips`, as kb12id_n_s1.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "another id of a database sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_0h",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "another id of a database sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_np0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "another id of a database sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_4",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al3_18",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",

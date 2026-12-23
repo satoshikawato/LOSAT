@@ -1,0 +1,6 @@
+# BLASTP 2.17.0+
+# Query: local query nine
+# Database: db/r_d_mt
+# Fields: query id, subject id, q. end
+# 2 hits found
+local	pir|CD99|	78

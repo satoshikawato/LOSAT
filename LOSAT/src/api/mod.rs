@@ -179,6 +179,7 @@
 //!   [`run_blast_formatter`]
 //! - The failures: [`Error`]
 //! - The engine's version: [`VERSION`]
+//! - The allocator: [`LosatAlloc`]
 
 pub(crate) mod archive_rerun;
 mod batches;
@@ -220,6 +221,9 @@ pub use tools::{
     run_makembindex, run_segmasker, run_windowmasker,
 };
 pub use view::{QueryHits, SubjectHits};
+// No NCBI counterpart: the global allocator of the `losat` binary (`src/main.rs`), for a program
+// that searches through this API with the command line's memory (`pylosat`, `python/src/lib.rs`).
+pub use crate::utils::x_alloc::LosatAlloc;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/version.hpp:49-57
 /// The version of the engine: what `losat --version` prints after the name.

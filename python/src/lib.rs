@@ -11,6 +11,12 @@ use losat::api::{self, Program, ValueKind};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
+// No NCBI counterpart: the global allocator of the `losat` binary (`LOSAT/src/main.rs`), so that a
+// search through Python holds the command line's memory (`PD-LOSAT-PYTHON-BINDING-BOUNDARY #2241`).
+// It holds this extension's Rust allocations only; the interpreter's own stay the interpreter's.
+#[global_allocator]
+static ALLOC: losat::api::LosatAlloc = losat::api::LosatAlloc;
+
 pyo3::create_exception!(
     pylosat,
     LosatError,

@@ -3,7 +3,7 @@
 
 // No NCBI counterpart: LOSAT maps its large blocks itself (`utils/x_alloc.rs`).
 #[global_allocator]
-static ALLOC: losat::LosatAlloc = losat::LosatAlloc;
+static ALLOC: losat::api::LosatAlloc = losat::api::LosatAlloc;
 
 fn main() -> anyhow::Result<()> {
     losat::main_entry()

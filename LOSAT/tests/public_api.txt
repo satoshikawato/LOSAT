@@ -373,6 +373,19 @@ impl<'a> core::marker::Unpin for losat::api::Inputs<'a>
 impl<'a> core::marker::UnsafeUnpin for losat::api::Inputs<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for losat::api::Inputs<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for losat::api::Inputs<'a>
+pub struct losat::api::LosatAlloc
+impl core::alloc::global_alloc::GlobalAlloc for losat::api::LosatAlloc
+pub unsafe fn losat::api::LosatAlloc::alloc(&self, core::alloc::layout::Layout) -> *mut u8
+pub unsafe fn losat::api::LosatAlloc::alloc_zeroed(&self, core::alloc::layout::Layout) -> *mut u8
+pub unsafe fn losat::api::LosatAlloc::dealloc(&self, *mut u8, core::alloc::layout::Layout)
+pub unsafe fn losat::api::LosatAlloc::realloc(&self, *mut u8, core::alloc::layout::Layout, usize) -> *mut u8
+impl core::marker::Freeze for losat::api::LosatAlloc
+impl core::marker::Send for losat::api::LosatAlloc
+impl core::marker::Sync for losat::api::LosatAlloc
+impl core::marker::Unpin for losat::api::LosatAlloc
+impl core::marker::UnsafeUnpin for losat::api::LosatAlloc
+impl core::panic::unwind_safe::RefUnwindSafe for losat::api::LosatAlloc
+impl core::panic::unwind_safe::UnwindSafe for losat::api::LosatAlloc
 #[non_exhaustive] pub struct losat::api::Outcome
 pub losat::api::Outcome::diagnostics: alloc::vec::Vec<u8>
 pub losat::api::Outcome::hsps: alloc::vec::Vec<losat::api::HspRecord>

@@ -392,6 +392,7 @@ engine の変更は 2 つで、どちらも CLI の出力に触れない：統�
 | Ctrl-C | `Batches.__next__` と、報告なしの `run` の各バッチの前に `check_signals` | 決定 1。報告なしの `run` は `run_batches` で動かす（§11.4 で全項目一致）。報告ありは `run_collect` 1 回で、戻るまで効かない |
 | GIL | 入力の読み込み、検索、表の作成、IPC を `Python::detach` の中で | 検索中も他の Python スレッドが動く |
 | panic | `python/Cargo.toml` の release profile は LOSAT の写しで `panic = "unwind"` だけ違う | §4.3 |
+| allocator | `python/src/lib.rs` の `#[global_allocator]` は `losat::api::LosatAlloc`（`LOSAT/src/main.rs` と同じ。PR #2241、Owner への問い Q-TBS-PYALLOC の案 A、2026-12-23） | engine の memory は 1 つ：Python からの検索も CLI と同じ確保で、PR #2241 が engine から外した glibc 向けの pad と pool に頼らない。cdylib の global allocator はその拡張の Rust の確保だけを持ち、interpreter と他の拡張の確保は変わらない。`tests/test_boundary.py` が 2 つを同じに保つ |
 | wheel | `abi3-py310` | wheel が Python の版ごとに要らない |
 
 ### 12.2 gbdraw とノートブックで見つかった API の不足

@@ -26,6 +26,13 @@ def test_the_process_stays_the_hosts():
             assert word not in text, f"{word} in {path}"
 
 
+def test_the_allocator_is_the_command_lines():
+    allocator = re.compile(r"#\[global_allocator\]\s*static \w+: ([\w:]+) = \1;")
+    command = allocator.findall((LOSAT / "src/main.rs").read_text())
+    binding = allocator.findall((PYTHON / "src/lib.rs").read_text())
+    assert command == binding == ["losat::api::LosatAlloc"]
+
+
 def test_the_build_is_losats_but_for_panics():
     binding = toml(PYTHON / "Cargo.toml")["profile"]["release"]
     engine = toml(LOSAT / "Cargo.toml")["profile"]["release"]

@@ -132,10 +132,6 @@ pub(crate) mod cli;
 // The body of the `losat` binary (`src/main.rs`): the one item of this crate that the binary names.
 #[doc(hidden)]
 pub use cli::main_entry::main_entry;
-// No NCBI counterpart: the global allocator of the `losat` binary (`src/main.rs`), which maps its
-// large blocks itself (`utils/x_alloc.rs`); also installed by `tests/losat_alloc.rs`.
-#[doc(hidden)]
-pub use utils::x_alloc::LosatAlloc;
 // No NCBI counterpart: the sides that the conditional switches took (`LOSAT_X_REACH`), written
 // into its directory. The command line writes them at a run's end (`utils::xexit::write`); a
 // process that searches through `api` writes none, so the tests of a switch whose rule only the

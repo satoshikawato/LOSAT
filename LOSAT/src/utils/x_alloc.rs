@@ -1,6 +1,6 @@
-//! The global allocator of the `losat` binary (`src/main.rs`). The Python module keeps the system
-//! allocator: `LosatAlloc` is not part of `losat::api`, its only way into the engine
-//! (`PD-LOSAT-PYTHON-BINDING-BOUNDARY`).
+//! The global allocator of the `losat` binary (`src/main.rs`) and of the Python module
+//! (`python/src/lib.rs`), which takes it from `losat::api`, its only way into the engine
+//! (`PD-LOSAT-PYTHON-BINDING-BOUNDARY #2241`).
 //!
 //! No NCBI counterpart: where LOSAT's blocks live; no value NCBI computes changes.
 //!
@@ -37,7 +37,12 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 
-/// No NCBI counterpart: the global allocator of the `losat` binary (`src/main.rs`).
+/// No NCBI counterpart: the global allocator of the `losat` binary (`src/main.rs`) and of the
+/// Python module `pylosat`. A program that searches through `losat::api` holds the command line's
+/// memory when it installs it too:
+/// `#[global_allocator] static ALLOC: losat::api::LosatAlloc = losat::api::LosatAlloc;`.
+/// On 64-bit Linux with glibc it maps blocks of 128 KiB and more itself and keeps the freed ones
+/// for reuse only within what the run has itself needed; on every other target it is `System`.
 pub struct LosatAlloc;
 
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
@@ -734,8 +739,8 @@ fn owned(size: usize, align: usize) -> bool {
 
 /// No NCBI counterpart: whether LOSAT's allocator maps a block of `size` bytes aligned to `align`
 /// itself, so that a freed one goes to its idle list, whose bounds hold it: `false` where `System`
-/// holds every block, and in a process whose global allocator is not `LosatAlloc` (the Python
-/// module, the crate's unit tests).
+/// holds every block, and in a process whose global allocator is not `LosatAlloc` (the crate's
+/// unit tests, a program of the library that keeps its own).
 pub(crate) fn x_alloc_maps(size: usize, align: usize) -> bool {
     #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
     return owned(size, align) && large::MAPPED.load(std::sync::atomic::Ordering::Relaxed);

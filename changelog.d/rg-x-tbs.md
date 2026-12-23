@@ -4,5 +4,6 @@
   glibc's per-thread arenas. A tblastx search with `-subject` between two sets of three bacterial
   genomes (1.9 Mbp each; measured on the prototype of this change) peaked at 338 MiB instead of
   585 MiB at 16 threads (42 % less), 269 MiB instead of 424 MiB at 8 threads (37 % less) and
-  135 MiB instead of 162 MiB at 1 thread (17 % less), in the same time. Outputs do not change;
-  macOS, Windows, musl, LOSAT Web and the Python module `pylosat` keep the system allocator.
+  135 MiB instead of 162 MiB at 1 thread (17 % less), in the same time. Outputs do not change.
+  The Python module `pylosat` uses the same allocator; macOS, Windows, musl and LOSAT Web keep the
+  system allocator.

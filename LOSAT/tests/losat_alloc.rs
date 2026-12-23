@@ -1,4 +1,4 @@
-//! No NCBI counterpart: LOSAT's global allocator (`losat::LosatAlloc`, `src/utils/x_alloc.rs`)
+//! No NCBI counterpart: LOSAT's global allocator (`losat::api::LosatAlloc`, `src/utils/x_alloc.rs`)
 //! installed as this process's, as in the `losat` binary: blocks keep their bytes across a
 //! `realloc` over and under its large-block size (128 KiB), blocks asked for zeroed read zero after
 //! the allocator reuses a freed block, blocks aligned past a page are served, and threads that
@@ -11,7 +11,7 @@
 use std::alloc::{alloc, alloc_zeroed, dealloc, realloc, Layout};
 
 #[global_allocator]
-static ALLOC: losat::LosatAlloc = losat::LosatAlloc;
+static ALLOC: losat::api::LosatAlloc = losat::api::LosatAlloc;
 
 const KIB: usize = 1 << 10;
 const MIB: usize = 1 << 20;

@@ -140,9 +140,14 @@ fn picks_end_at_an_unpacked_handle_after_the_packed_ones() {
 /// The walk drops a packed handle that an unpacked one always comes after: a name alone that a
 /// name of the location finds (`gb||FOO883` after `tpg|AB000883.1|`, row `t_wdb_w7`) or that a
 /// `prf` accession alone finds as a name (`prf||PRF885` after `gb|PRF885.1|`, `t_wdb_w8`) ends
-/// it; after a packed handle of each of two trees, the named handle that one of them is better
-/// than is skipped (`t_wdb_w5`); two named handles of two trees both remain (`t_wdb_w6`). The
-/// rule before it gave every Bioseq in each case (item wm-wdb of line RG-KB).
+/// it; after the packed handles of two trees (`tpg|AB000879.1|`, `gb|AB000879.2|`, in either
+/// order), the named handle of the `gb` tree is skipped where `gb|AB000879.2|` came last and
+/// taken where `tpg|AB000879.1|` did, so the walk never ends at the `tpg` one (`t_wdb_w5`); after
+/// `gb|AB000881.1|`, either of two named handles of two trees may end it (`t_wdb_w6`). The rule
+/// before it gave every Bioseq in each case (item wm-wdb of line RG-KB). In NCBI 2.17.0's rows the
+/// NM holds the first Seq-id of each case (Bioseq 0 here, where the walk never ends) and its title
+/// reads the CDS's empty part on another Bioseq; in `t_wdb_w5` and `t_wdb_w6` both ends give the
+/// same title.
 #[test]
 fn picks_drop_a_packed_handle_that_an_unpacked_one_follows() {
     let ids = |texts: &[&str]| texts.iter().map(|text| seq_id(text)).collect::<Vec<_>>();

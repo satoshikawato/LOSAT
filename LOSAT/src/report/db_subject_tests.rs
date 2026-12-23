@@ -9914,13 +9914,14 @@ fn the_archive_listing_keeps_the_records_listed_in_another_s_place_and_its_refus
 }
 
 // Line RG-KB item 12i-d3 (NCBI BLAST+ 2.17.0, blastp -parse_deflines -outfmt 11; the `na_*` rows
-// of `tests/outfmt11_blastp.rs`): the archive lists
-// `pir|AB12|` as the record `lcl|AB12|gb||AB12` before it where no handle of the run holds an
-// unpacked AB.. accession in the GenBank tree, and as itself where a `-subject` record (before or
-// after it, with hits or not) or a query read by the first batch holds `gb|AB34|NAMEX`; where only
-// a query of a later batch holds it, the batch decides (refused).
+// of `tests/outfmt11_blastp.rs`): the archive lists `pir|AB12|` as the record `lcl|AB12|gb||AB12`
+// before it where no handle of the run's first archive holds an unpacked AB.. accession in the
+// GenBank tree, and as itself where a `-subject` record (before or after it, with hits or not) or
+// a query that the first batch reads holds `gb|AB34|NAMEX`; a query of a later batch changes
+// nothing (b20_qqn_s1: NCBI lists `gb||AB12` in both archives, as the first archive's lookup found
+// it).
 #[test]
-fn a_name_alone_is_listed_by_the_handles_of_the_subject_records_and_the_queries() {
+fn a_name_alone_is_listed_by_the_handles_of_the_subject_records_and_the_first_batch() {
     use crate::blastinput::fasta_reader::FastaRecord;
     let text_id = |text: &str| {
         crate::seqid::parse::seq_id_from_text(
@@ -9939,45 +9940,44 @@ fn a_name_alone_is_listed_by_the_handles_of_the_subject_records_and_the_queries(
     let query = |text: &str| FastaRecord::new(text, b"", b"MKV").believing(vec![text_id(text)]);
     let local = [query("lcl|q1")];
     let blocking = [query("gb|AB34|NAMEX")];
-    fn read(records: &[FastaRecord], first_batch: usize) -> ArchiveQueries<'_> {
-        ArchiveQueries::Read {
-            records,
-            first_batch,
-        }
-    }
     let both = [local[0].clone(), blocking[0].clone()];
-    // q-s1: the name's record twice.
-    for queries in [read(&local, 1), read(&[], 0)] {
-        let listing = archive_listed(&[Some(&name), Some(&pir)], queries);
+    // q-s1, also where the first batch reads no record with ids or where the blocking query comes
+    // in a later batch (the first batch reads `lcl|q1` alone): the name's record twice.
+    for first_batch in [&local[..], &local[..0], &both[..1]] {
+        let listing = archive_listed(
+            &[Some(&name), Some(&pir)],
+            ArchiveQueries::FirstBatch(first_batch),
+        );
         assert_eq!(listing.others(), &[(1, 0)]);
         assert!(listing.check("BLASTP").is_ok());
     }
-    // q-s3a and q-s3b: a third record `gb|AB34|NAMEX` after or before; qn-s1: the query.
-    for (records, queries) in [
-        (vec![Some(&name), Some(&pir), Some(&namex)], read(&local, 1)),
-        (vec![Some(&namex), Some(&name), Some(&pir)], read(&local, 1)),
-        (vec![Some(&name), Some(&pir)], read(&blocking, 1)),
-        (vec![Some(&name), Some(&pir)], read(&both, 2)),
+    // q-s3a and q-s3b: a third record `gb|AB34|NAMEX` after or before; qn-s1: the query; the
+    // blocking query last in the first batch.
+    for (records, first_batch) in [
+        (vec![Some(&name), Some(&pir), Some(&namex)], &local[..]),
+        (vec![Some(&namex), Some(&name), Some(&pir)], &local[..]),
+        (vec![Some(&name), Some(&pir)], &blocking[..]),
+        (vec![Some(&name), Some(&pir)], &both[..]),
     ] {
-        let listing = archive_listed(&records, queries);
+        let listing = archive_listed(&records, ArchiveQueries::FirstBatch(first_batch));
         assert!(listing.lists_own(), "{listing:?}");
     }
-    // A blocking query of a later batch: the first batch's archive takes the name, the later
-    // one's does not.
-    for queries in [read(&both, 1), ArchiveQueries::Unknown] {
-        let error = archive_listed(&[Some(&name), Some(&pir)], queries)
-            .check("BLASTP")
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains(crate::seqid::relation::UNSURE_FIND) && error.contains("pir|AB12|"),
-            "{error}"
-        );
-    }
+    // Handles not known: refused.
+    let error = archive_listed(&[Some(&name), Some(&pir)], ArchiveQueries::Unknown)
+        .check("BLASTP")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(crate::seqid::relation::UNSURE_FIND) && error.contains("pir|AB12|"),
+        "{error}"
+    );
     // Records whose lookups ask no handles are listed alike either way.
     let v1 = believed(vec![text_id("gb|LOCUSV.1|")]);
     let unversioned = believed(vec![text_id("gb|LOCUSV|")]);
-    for queries in [read(&blocking, 1), ArchiveQueries::Unknown] {
+    for queries in [
+        ArchiveQueries::FirstBatch(&blocking),
+        ArchiveQueries::Unknown,
+    ] {
         let listing = archive_listed(&[Some(&v1), Some(&unversioned)], queries);
         assert_eq!(listing.others(), &[(1, 0)]);
     }

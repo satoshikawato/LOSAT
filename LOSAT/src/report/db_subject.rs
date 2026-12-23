@@ -8538,18 +8538,19 @@ pub fn refuse_weak_records(
 ///
 /// That name match is decided by the handles that NCBI's process holds at the lookup
 /// (`seqid::relation::NameBlockers`): those of every `-subject` record (the reader's scope holds
-/// the whole file from the start) and of every query record read so far (the queries' scope is
-/// never reset in a `-subject` search, `CBlastFormat::ResetScopeHistory`), so a lookup of the
-/// run's first batch holds those of the records of that batch and one of its last batch those of
-/// every query record. Where the caller gives the query records (`ArchiveQueries::Read`), the
-/// listing asks the handles at both ends (`UnpackedAccessions` with the first batch's at moment
-/// 0, the rest at moment 1): a tree that blocks the match at the first batch blocks it at every
-/// batch, one that leaves it open at the last leaves it open at every batch, and where the two
-/// ends disagree the batch decides, which LOSAT refuses as before (line RG-KB item 12i-d3: NCBI
-/// BLAST+ 2.17.0 lists `pir|AB12|` as the record `lcl|AB12|gb||AB12` before it, and as itself
-/// where another `-subject` record, after it too, or the query is `gb|AB34|NAMEX`; probes
-/// `remaining-gaps-20261112/K/kb/m65/ws2067/R/probe`). With `ArchiveQueries::Unknown` the
-/// handles are not known and such a match is refused.
+/// the whole file from the start) and of every query record read so far (NCBI's reader adds each
+/// record that it reads to the scope, one batch at a time, and a `-subject` search never resets
+/// that scope, `CBlastFormat::ResetScopeHistory`). The run's first archive looks every record up,
+/// and an id's first lookup fixes the record that it finds for the rest of the run, so a later
+/// archive repeats the first one's listing (`refuse_weak_batches`): the listing is made with the
+/// handles of the `-subject` records and of the query records that the run's first batch reads
+/// (`ArchiveQueries::FirstBatch`), and those of a later batch's queries change none of it (line
+/// RG-KB item 12i-d3: NCBI BLAST+ 2.17.0 lists `pir|AB12|` as the record `lcl|AB12|gb||AB12`
+/// before it, and as itself where another `-subject` record, after it too, or a query of the
+/// first batch is `gb|AB34|NAMEX`, and lists `gb||AB12` in both archives where that query is the
+/// first of the second batch; probes `remaining-gaps-20261112/K/kb/m65/ws2067/R/probe`,
+/// `K/kb/m79/i12d3c`, `K/kb/m82/i12d3f`). With `ArchiveQueries::Unknown` the handles are not
+/// known and such a match is refused.
 ///
 /// The one producer of a run's listing: the run makes it once, after its `-subject` records are
 /// read and before its search, where a format writes the archive (`ArchiveListing::of_run`). Its
@@ -8563,45 +8564,34 @@ pub fn archive_listed(
         asks_name_blockers, kind_keys, weak_keys_with, weak_match_choice, weak_match_holds_with,
         LoadedFind, NameBlockers,
     };
-    // The handles' unpacked accessions at the run's first archive (moment 0) and at its last
-    // (`now`), made only where a record's lookup asks them.
+    // The handles' unpacked accessions at the run's first archive, made only where a record's
+    // lookup asks them.
     let handles = match queries {
-        ArchiveQueries::Read {
-            records: query_records,
-            first_batch,
-        } if records
-            .iter()
-            .flatten()
-            .any(|ids| asks_name_blockers(&ids.best)) =>
+        ArchiveQueries::FirstBatch(first_batch)
+            if records
+                .iter()
+                .flatten()
+                .any(|ids| asks_name_blockers(&ids.best)) =>
         {
-            /// The ids that `-parse_deflines` read of the query records `read`.
-            fn ids_of(
-                read: &[crate::blastinput::fasta_reader::FastaRecord],
-            ) -> impl Iterator<Item = &crate::seqid::ParsedSeqId> {
-                read.iter()
-                    .filter_map(crate::blastinput::fasta_reader::FastaRecord::believed)
-                    .flat_map(|ids| ids.ids.iter())
-            }
-            let (first, later) = query_records.split_at(first_batch.min(query_records.len()));
-            let mut held = crate::seqid::mask_handle::UnpackedAccessions::of(
+            Some(crate::seqid::mask_handle::UnpackedAccessions::of(
                 records
                     .iter()
                     .flatten()
+                    .copied()
+                    .chain(
+                        first_batch
+                            .iter()
+                            .filter_map(crate::blastinput::fasta_reader::FastaRecord::believed),
+                    )
                     .flat_map(|ids| ids.ids.iter())
-                    .chain(ids_of(first))
                     .filter_map(crate::seqid::mask_handle::unpacked_accession),
-            );
-            held.add_ids(ids_of(later));
-            Some(held)
+            ))
         }
         _ => None,
     };
-    let (first, last) = match &handles {
-        Some(held) => (
-            NameBlockers::Known(held, 0),
-            NameBlockers::Known(held, held.now()),
-        ),
-        None => (NameBlockers::Unknown, NameBlockers::Unknown),
+    let blockers = match &handles {
+        Some(held) => NameBlockers::Known(held, held.now()),
+        None => NameBlockers::Unknown,
     };
     // The kind keys of every record with ids, each with its record, sorted: a key's records in
     // file order.
@@ -8632,8 +8622,7 @@ pub fn archive_listed(
             continue;
         };
         weak.clear();
-        // The keys at the first archive: a superset of those at any later one.
-        weak_keys_with(&ids.best, first, &mut weak);
+        weak_keys_with(&ids.best, blockers, &mut weak);
         // The records read before this one (listed as themselves) that hold one of its weak keys.
         found.clear();
         for &key in &weak {
@@ -8657,29 +8646,25 @@ pub fn archive_listed(
         for &read in &found {
             let before = handles.len();
             let read_ids = &records[read].expect("a read record has ids").ids;
-            // Whether the exact rule's answer for an id differs between the first archive and the
-            // last: the batch decides.
-            let mut by_batch = false;
-            for id in read_ids {
-                let holds = weak_match_holds_with(&ids.best, id, last);
-                by_batch |= holds != weak_match_holds_with(&ids.best, id, first);
-                if holds {
-                    handles.push((id, read));
-                }
-            }
-            if by_batch || handles.len() == before {
+            handles.extend(
+                read_ids
+                    .iter()
+                    .filter(|id| weak_match_holds_with(&ids.best, id, blockers))
+                    .map(|id| (id, read)),
+            );
+            if handles.len() == before {
                 // The keys alone take it: NCBI's scope does not find it, or finds it or not by
                 // the other handles of the run (`loaded_find`, with the handles of the read
-                // records' ids, which the scope holds, where the run's are not known), or the
-                // batch decides; refused in those words.
+                // records' ids, which the scope holds, where the run's are not known); refused in
+                // those words.
                 let registered = || {
                     (0..index)
                         .filter(|&other| listing.listed(other) == other)
                         .filter_map(|other| records[other])
                         .flat_map(|other| other.ids.iter())
                 };
-                let unsure = by_batch
-                    || crate::seqid::relation::loaded_find(read_ids, registered, &ids.best, last)
+                let unsure =
+                    crate::seqid::relation::loaded_find(read_ids, registered, &ids.best, blockers)
                         == LoadedFind::Unsure;
                 listing.refuse(name(index), name(read), unsure);
                 return listing;
@@ -8694,23 +8679,19 @@ pub fn archive_listed(
     listing
 }
 
-/// The query records whose handles NCBI's process holds at the archive writer's lookups of a
-/// run's `-subject` records (`archive_listed`), where they decide a `pir` or `prf` accession's
-/// name match (`seqid::relation::NameBlockers`).
+/// The query records whose handles NCBI's process holds at the run's first archive, whose
+/// lookups of the run's `-subject` records fix every archive's listing (`archive_listed`), where
+/// they decide a `pir` or `prf` accession's name match (`seqid::relation::NameBlockers`).
 #[derive(Clone, Copy, Debug)]
 pub enum ArchiveQueries<'q> {
     /// Not known to the caller: a lookup that they decide is refused (`UNSURE_FIND`).
     Unknown,
-    /// The run's query records in input order (each with the ids that `-parse_deflines` read of
-    /// it, `FastaRecord::believed`; a record without them holds no text Seq-id), every one of
-    /// which the queries' scope holds at the run's last archive, and the number of them that its
-    /// first batch reads, which it holds at every archive (NCBI adds each record that its reader
-    /// reads to the scope, `CBlastFastaInputSource::x_FastaToSeqLoc`, and a `-subject` search
-    /// never resets it).
-    Read {
-        records: &'q [crate::blastinput::fasta_reader::FastaRecord],
-        first_batch: usize,
-    },
+    /// The input records that the run's first query batch reads, in input order (each with the
+    /// ids that `-parse_deflines` read of it, `FastaRecord::believed`; a record without them
+    /// holds no text Seq-id): NCBI's reader adds each record that it reads to the scope
+    /// (`CBlastFastaInputSource::x_FastaToSeqLoc`), one batch at a time, before the batch's
+    /// archive.
+    FirstBatch(&'q [crate::blastinput::fasta_reader::FastaRecord]),
 }
 
 /// `archive_listed`'s answer for a run's `-subject` records: the records that the archive lists in

@@ -11147,26 +11147,28 @@ impl RunRecords {
 
     /// The query records whose handles the archive's lookups of the run's records know
     /// (`of_run`'s `queries`), of a run of `app` that reads `query_records` in the batches
-    /// `batches`: blastp's archives look the records up with the handles of the query records
-    /// read by each batch (`db_subject::ArchiveQueries`: those of the first batch,
-    /// `batches.starts`, at every archive); the other programs' runs (psiblast's and
-    /// deltablast's lookups come in other loops) are not known (line RG-KB item 12i-d3).
+    /// `batches`: blastp's first archive looks the records up with the handles of the input records
+    /// of its first batch (`QueryBatches::input_span`), and that lookup fixes every later archive's
+    /// listing (`db_subject::ArchiveQueries::FirstBatch`). Not known (`Unknown`, as before line RG-KB
+    /// item 12i-d3): a run that searches no batch (`batches.starts` empty), whose stop in its first
+    /// batch leaves where NCBI's reading of that batch ended unknown, and the other programs' runs
+    /// (psiblast's and deltablast's lookups come in other loops).
     fn archive_queries<'q>(
         app: BlastpApp,
         query_records: &'q [FastaRecord],
         batches: &crate::blastinput::query_batch::QueryBatches,
     ) -> crate::report::db_subject::ArchiveQueries<'q> {
         match app {
-            BlastpApp::Blastp => crate::report::db_subject::ArchiveQueries::Read {
-                records: query_records,
-                first_batch: batches
-                    .starts
-                    .get(1)
-                    .map_or(batches.input_done, |&(input, _)| input),
-            },
-            BlastpApp::Psiblast | BlastpApp::Rpsblast | BlastpApp::Deltablast => {
-                crate::report::db_subject::ArchiveQueries::Unknown
+            BlastpApp::Blastp if !batches.starts.is_empty() => {
+                query_records.get(batches.input_span(0)).map_or(
+                    crate::report::db_subject::ArchiveQueries::Unknown,
+                    crate::report::db_subject::ArchiveQueries::FirstBatch,
+                )
             }
+            BlastpApp::Blastp
+            | BlastpApp::Psiblast
+            | BlastpApp::Rpsblast
+            | BlastpApp::Deltablast => crate::report::db_subject::ArchiveQueries::Unknown,
         }
     }
 }

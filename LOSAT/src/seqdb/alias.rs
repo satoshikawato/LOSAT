@@ -1382,6 +1382,11 @@ struct Resolver<'a, 'r> {
     /// and reads only the components below it of a volume in a directory under it
     /// ([`normalize_path_under`]).
     settled_dir: Option<Vec<u8>>,
+    /// The directories that [`Self::normal_dir`] has normalised in this resolution, by their
+    /// bytes, with the result and whether it is settled: the same bytes normalise to the same
+    /// result while the files stay as they are (the ground of [`Self::settled_dir`]), so the later
+    /// volumes of one directory take it as it is, wherever the directory lies.
+    normal_dirs: rustc_hash::FxHashMap<Vec<u8>, (Vec<u8>, bool)>,
 }
 
 /// Where the volumes that an alias file names are looked for.
@@ -1469,7 +1474,7 @@ impl Resolver<'_, '_> {
     /// The name under which NCBI records the volume `base`: its directory
     /// normalised, with symbolic links followed. `resolve_one_name` keeps
     /// the name as it is.
-    fn normal_name(&self, base: &[u8]) -> Vec<u8> {
+    fn normal_name(&mut self, base: &[u8]) -> Vec<u8> {
         if self.search.is_none() {
             return base.to_vec();
         }
@@ -1479,16 +1484,22 @@ impl Resolver<'_, '_> {
         name
     }
 
-    /// [`normalize_path_settled`] of `dir`, read from a settled directory that holds it where
-    /// there is one ([`normalize_path_from`]): the directory of the name being expanded
+    /// [`normalize_path_settled`] of `dir`: the result of the same bytes earlier in this resolution
+    /// ([`Self::normal_dirs`]), else read from a settled directory that holds it where there is
+    /// one ([`normalize_path_from`]): the directory of the name being expanded
     /// ([`Self::settled_dir`]), else the working directory's ([`SearchPath::settled_cwd`]).
-    fn normal_dir(&self, dir: &[u8]) -> (Vec<u8>, bool) {
+    fn normal_dir(&mut self, dir: &[u8]) -> (Vec<u8>, bool) {
+        if let Some(known) = self.normal_dirs.get(dir) {
+            return known.clone();
+        }
         let cwd = self.search.and_then(SearchPath::settled_cwd);
-        [self.settled_dir.as_deref(), cwd]
+        let normal = [self.settled_dir.as_deref(), cwd]
             .into_iter()
             .flatten()
             .find_map(|settled| normalize_path_from(settled, dir))
-            .unwrap_or_else(|| normalize_path_settled(dir))
+            .unwrap_or_else(|| normalize_path_settled(dir));
+        self.normal_dirs.insert(dir.to_vec(), normal.clone());
+        normal
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:203-222
@@ -2028,6 +2039,7 @@ pub(super) fn resolve_in_recording(
         display_dir: None,
         written,
         settled_dir: None,
+        normal_dirs: Default::default(),
     };
 
     // Every name is resolved before any is expanded; the first one not found
@@ -2213,6 +2225,7 @@ fn resolve_one_found<T>(
         display_dir,
         written: None,
         settled_dir: None,
+        normal_dirs: Default::default(),
     };
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127).

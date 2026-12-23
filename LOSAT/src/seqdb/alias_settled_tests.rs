@@ -2,7 +2,9 @@
 //! unchanged, which lets `Resolver::normal_name` take the volumes in the directory of a resolved
 //! name without normalising that directory a second time (`resolve_in_recording`), and read only
 //! the components below it of a directory under it (`normalize_path_under`), as it reads those
-//! below the working directory's normal form of a name found from the working directory.
+//! below the working directory's normal form of a name found from the working directory. A
+//! directory that the resolution has normalised once is not normalised again
+//! (`Resolver::normal_dirs`).
 
 #[cfg(unix)]
 use super::{normalize_path, normalize_path_settled, normalize_path_under};
@@ -129,7 +131,8 @@ fn a_path_under_a_settled_directory_normalises_as_the_whole_path() {
 
 /// Each way a database name is found (as given, from the working directory, from `BLASTDB`,
 /// through an alias file: in its directory, under it, as the local copy in the working directory,
-/// from the working directory along the search path) gives the volume names that the
+/// from the working directory along the search path, by absolute paths in a third directory, two
+/// of them in one directory) gives the volume names that the
 /// normalisation of each whole directory gives, as NCBI names them: for a working directory that
 /// is its own normal form, one reached through a link (whose spelling is the local copy's), one
 /// past the link depth limit (whose normal form is not settled), and one whose name holds the
@@ -153,6 +156,18 @@ fn a_name_found_each_way_is_named_as_its_whole_directory_normalises() {
     std::fs::write(data.join("al.nal"), "DBLIST n0 sub/n2\n").unwrap();
     std::fs::write(data.join("al2.nal"), "DBLIST ../../link/n1\n").unwrap();
     symlink(&data, root.join("link")).unwrap();
+    std::fs::create_dir_all(root.join("als")).unwrap();
+    let link_at = |tail: &str| format!("{}/link/{tail}", root.display());
+    std::fs::write(
+        root.join("als/abs.nal"),
+        format!(
+            "DBLIST {} {} {}\n",
+            link_at("n0"),
+            link_at("n1"),
+            link_at("sub/n2")
+        ),
+    )
+    .unwrap();
     symlink("data", root.join("x")).unwrap();
     // The normalisation of `l0` stops at the depth limit on `l1024`, a link to `data` that the
     // system's look-up follows (it follows at most 40 links in a path).
@@ -167,7 +182,7 @@ fn a_name_found_each_way_is_named_as_its_whole_directory_normalises() {
     let (link_n0, al2, link) = (s("link/n0"), s("data/al2"), s("link"));
     let blastdb_two = format!("{}:{}", s("work"), s("x"));
     // (working directory, BLASTDB, -db, volumes)
-    let cases: [(&str, Option<&str>, &str, Vec<Vec<u8>>); 13] = [
+    let cases: [(&str, Option<&str>, &str, Vec<Vec<u8>>); 14] = [
         ("work", None, link_n0.as_str(), vec![n0.clone()]),
         ("data", None, "n0", vec![n0.clone()]),
         ("link", None, "n0", vec![n0.clone()]),
@@ -180,7 +195,8 @@ fn a_name_found_each_way_is_named_as_its_whole_directory_normalises() {
         ("work", Some(blastdb_two.as_str()), "n0", vec![n0.clone()]),
         ("link", None, "al", vec![n0.clone(), n2.clone()]),
         ("data", None, "al", vec![n0.clone(), n2.clone()]),
-        ("work/deep", None, al2.as_str(), vec![n1]),
+        ("work/deep", None, al2.as_str(), vec![n1.clone()]),
+        ("work/deep", None, "../../als/abs", vec![n0, n1, n2]),
     ];
     for (cwd, blastdb, db, want) in cases {
         let search = SearchPath::new(&root.join(cwd), blastdb.map(std::ffi::OsStr::new), None);
@@ -188,4 +204,43 @@ fn a_name_found_each_way_is_named_as_its_whole_directory_normalises() {
             .unwrap_or_else(|error| panic!("{cwd} {blastdb:?} {db}: {error}"));
         assert_eq!(tree.volumes, want, "{cwd} {blastdb:?} {db}");
     }
+}
+
+/// The resolution normalises a directory once (`Resolver::normal_dirs`): a later volume in the
+/// directory of the same bytes takes the first result, wherever the directory lies (here neither
+/// under the name's directory nor under the working directory), and other bytes are normalised.
+/// The link is changed between the two only to show which result the second volume takes: in a
+/// search the files stay as they are while the database is opened.
+#[cfg(unix)]
+#[test]
+fn a_directory_is_normalised_once_in_a_resolution() {
+    use super::super::SeqType;
+    use super::{Resolver, SearchPath};
+    use std::os::unix::fs::symlink;
+    let dir = crate::utils::test_dir::TempDir::unique("alias-once");
+    let root = dir.canonicalize().unwrap();
+    for sub in ["a/sub", "b/sub", "work"] {
+        std::fs::create_dir_all(root.join(sub)).unwrap();
+    }
+    symlink("a", root.join("via")).unwrap();
+    let r = |tail: &str| [bytes(&root), b"/".to_vec(), tail.as_bytes().to_vec()].concat();
+    let search = SearchPath::new(&root.join("work"), None, None);
+    let mut resolver = Resolver {
+        seqtype: SeqType::Nucleotide,
+        recurse: Vec::new(),
+        local_dir: None,
+        search: Some(&search),
+        record: None,
+        display_dir: None,
+        written: None,
+        settled_dir: None,
+        normal_dirs: Default::default(),
+    };
+    let via = r("via/sub");
+    assert_eq!(resolver.normal_dir(&via), (r("a/sub"), true));
+    std::fs::remove_file(root.join("via")).unwrap();
+    symlink("b", root.join("via")).unwrap();
+    assert_eq!(normalize_path_settled(&via), (r("b/sub"), true));
+    assert_eq!(resolver.normal_dir(&via), (r("a/sub"), true));
+    assert_eq!(resolver.normal_dir(&r("via/./sub")), (r("b/sub"), true));
 }

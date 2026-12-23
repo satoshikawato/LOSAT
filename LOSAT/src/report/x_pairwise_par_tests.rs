@@ -1483,7 +1483,7 @@ fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> 
             })
         })
         .collect();
-    let same_ids = |a: HspIndex, b: HspIndex| matches!((&parsed[a], &parsed[b]), (Some(a), Some(b)) if compare(a, b) == Sic::Yes);
+    let same_ids = |a: ShownHsp, b: ShownHsp| matches!((&parsed[a.1], &parsed[b.1]), (Some(a), Some(b)) if compare(a, b) == Sic::Yes);
     let group = QueryGroup::new(&query_hits, &titles(), |_, _| false).unwrap();
     let starts_of = |_: HitKey, s: u32| {
         let s = s as usize;
@@ -1492,11 +1492,15 @@ fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> 
             Some(_) => starts[s],
         }
     };
+    // The hit's one HSP (index `s`) is shown and the display asks no heading for it.
     (0..ids.len() as u32)
         .map(|s| {
-            group
-                .heading(HitKey::of_subject(s), same_ids, starts_of)
-                .continued
+            let key = HitKey::of_subject(s);
+            let shown = group.heading(key, same_ids, starts_of).shown;
+            !skips[s as usize]
+                && HeadingState::after(shown)
+                    .tries((s, s as HspIndex), || starts_of(key, s), same_ids)
+                    .is_none()
         })
         .collect()
 }
@@ -1595,17 +1599,88 @@ fn each_hsp_tries_its_own_subject_s_heading_until_one_is_made() {
     let mut owned: Vec<PairwiseHit> = [0, 1, 1, 2, 3].into_iter().map(|s| hit(0, s, 10)).collect();
     owned[2].edge = crate::report::pairwise::PairwiseEdge::QueryLeftOfRecord;
     let hits: Vec<&PairwiseHit> = owned.iter().collect();
-    let state = |at| heading_state(&hits, at, |s| starts[s as usize]);
+    let indices: Vec<HspIndex> = (0..hits.len()).collect();
+    // One hit of subjects whose ids `Match`.
+    let state = |at| {
+        let state = heading_state(
+            (&hits, &indices),
+            at,
+            None,
+            |s| starts[s as usize],
+            |_, _| true,
+        );
+        (state.started, state.shown, state.tried)
+    };
     assert_eq!(
         (0..=hits.len()).map(state).collect::<Vec<_>>(),
         [
-            HeadingState::Tried(0, None),
-            HeadingState::Tried(0, Some(0)),
-            HeadingState::Tried(1, Some(1)),
-            HeadingState::Tried(1, Some(1)),
-            HeadingState::Made(2),
-            HeadingState::Made(2),
+            (0, None, None),
+            (0, None, Some(0)),
+            (1, None, Some(1)),
+            (1, None, Some(1)),
+            (2, Some((2, 3)), None),
+            (2, Some((3, 4)), None),
         ]
+    );
+}
+
+// Line WQA item D63-mid (showalign.cpp:1941-1984): `previousId` is the id of the alignment the
+// display showed last, compared at every Seq-align, inside a hit too. One run [X.1, X, X.2] whose
+// X is skipped before the display: X.2 does not `Match` X.1 and tries a heading of its own (one
+// more start). A hit after an alignment of `X.1` whose first HSP (`X.2`) does not `Match` it and
+// whose heading throws (`EachAlignment`): its second HSP (`X`) `Match`es `X.1` and is shown under
+// the heading before, without a try (NCBI's line for the first only).
+#[test]
+fn each_hsp_compares_its_id_with_the_alignment_shown_last() {
+    use crate::seqid::defline_set::{compare, Sic};
+    use HeadingStarts::{EachAlignment, Once};
+    let parse = |text: &str| {
+        crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+            .clone()
+            .unwrap()
+    };
+    let (x1, x, x2) = (
+        parse("gb|AAA00001.1|"),
+        parse("gb|AAA00001|"),
+        parse("gb|AAA00001.2|"),
+    );
+    // Mid-run heading: one subject, HSPs 0..3 with ids X.1, X (skipped), X.2.
+    let ids = [&x1, &x, &x2];
+    let same_ids = |a: ShownHsp, b: ShownHsp| compare(ids[a.1], ids[b.1]) == Sic::Yes;
+    let mut owned: Vec<PairwiseHit> = (0..3).map(|_| hit(0, 0, 10)).collect();
+    owned[1].edge = crate::report::pairwise::PairwiseEdge::QueryLeftOfRecord;
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let indices: Vec<HspIndex> = (0..3).collect();
+    let before_x2 = heading_state((&hits, &indices), 2, None, |_| Once, same_ids);
+    assert_eq!((before_x2.started, before_x2.shown), (1, Some((0, 0))));
+    assert_eq!(before_x2.tries((0, 2), || Once, same_ids), Some(Once));
+    assert_eq!(
+        heading_state((&hits, &indices), 3, None, |_| Once, same_ids).started,
+        2
+    );
+    // EachAlignment mid-run: an alignment of X.1 (subject 0, HSP 0) shown before a hit of
+    // subject 1 with HSPs 1 (X.2) and 2 (X).
+    let ids = [&x1, &x2, &x];
+    let same_ids = |a: ShownHsp, b: ShownHsp| compare(ids[a.1], ids[b.1]) == Sic::Yes;
+    let owned: Vec<PairwiseHit> = (0..2).map(|_| hit(0, 1, 10)).collect();
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let indices: Vec<HspIndex> = vec![1, 2];
+    let entry = Some((0, 0));
+    let first = HeadingState::after(entry);
+    assert_eq!(
+        first.tries((1, 1), || EachAlignment, same_ids),
+        Some(EachAlignment)
+    );
+    let second = heading_state((&hits, &indices), 1, entry, |_| EachAlignment, same_ids);
+    assert_eq!(
+        (second.started, second.shown, second.tried),
+        (1, entry, Some(1))
+    );
+    assert_eq!(second.tries((1, 2), || EachAlignment, same_ids), None);
+    let after = heading_state((&hits, &indices), 2, entry, |_| EachAlignment, same_ids);
+    assert_eq!(
+        (after.started, after.shown, after.tried),
+        (1, Some((1, 2)), None)
     );
 }
 

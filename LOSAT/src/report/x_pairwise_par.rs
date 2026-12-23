@@ -118,45 +118,107 @@ pub(crate) enum HeadingStarts {
     Never,
 }
 
-/// Where NCBI's display stands, before one HSP of a hit that does not continue the alignment it
-/// showed last (`QueryGroup::heading`), with the hit's headings (`heading_state`).
+/// One HSP of a query in NCBI's display: its subject and its index in the query's hits (the
+/// subject of `CAlnVec::GetSeqId` of row 1 and its Seq-align).
+pub(crate) type ShownHsp = (u32, HspIndex);
+
+/// Where NCBI's display stands before one HSP of a hit (`heading_state`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HeadingState {
-    /// No heading made yet: each heading tried threw (the HSPs' `starts` were `EachAlignment`, or
-    /// `Never` for those whose load throws), `.0` of them started (NCBI's `m_cur_align` counts
-    /// them), `.1` the subject of the last one tried. The HSP tries its own subject's heading.
-    Tried(usize, Option<u32>),
-    /// A heading was made, at the `.0`-th start: the HSP is shown without one (its Seq-align id
-    /// `Match`es `previousId`, the id of the hit's HSP shown before it).
-    Made(usize),
+pub(crate) struct HeadingState {
+    /// The headings started in the hit before the HSP (NCBI's `m_cur_align` counts each, one
+    /// that throws too, `EachAlignment`; not a load that throws, `Never`).
+    pub(crate) started: usize,
+    /// NCBI's `previousId`: the HSP whose alignment the display showed last, in this hit or a hit
+    /// before (`HeadingPlace::shown`); `None` before the first.
+    pub(crate) shown: Option<ShownHsp>,
+    /// The subject of the HSP before where its heading or its load threw and no alignment was
+    /// shown since: the writer's probe marks the tries of one subject once.
+    pub(crate) tried: Option<u32>,
+}
+
+impl HeadingState {
+    /// The state at the first HSP of a hit whose display follows the alignment `shown`.
+    pub(crate) fn after(shown: Option<ShownHsp>) -> Self {
+        Self {
+            started: 0,
+            shown,
+            tried: None,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+    /// Whether the display tries the heading of HSP `hsp` (one not skipped before the display,
+    /// `PairwiseHit::skips_pairwise_hsp`), and how it starts (`starts` of its subject): NCBI's
+    /// `showDefLine`, where no alignment was shown or the HSP's Seq-align id does not `Match` that
+    /// of the one shown last (`same_ids`), or a load that throws before it (`Never`, NCBI's line
+    /// in place of the alignment either way). `None`: the alignment is shown under the heading
+    /// before it. `starts` is asked only where the HSP's subject is not that of the alignment
+    /// shown last (whose load did not throw).
+    pub(crate) fn tries(
+        &self,
+        hsp: ShownHsp,
+        starts: impl FnOnce() -> HeadingStarts,
+        same_ids: impl Fn(ShownHsp, ShownHsp) -> bool,
+    ) -> Option<HeadingStarts> {
+        match self.shown {
+            Some(shown) if same_ids(shown, hsp) => (shown.0 != hsp.0)
+                .then(starts)
+                .filter(|&s| s == HeadingStarts::Never),
+            _ => Some(starts()),
+        }
+    }
+
+    /// The state after HSP `hsp`, whose heading the display tried as `tried` (`tries`: `Once`, a
+    /// heading made; `EachAlignment`, one that throws; `Never`, a load that throws) or not
+    /// (`None`, its alignment shown under the heading before it). A heading made or an alignment
+    /// shown sets `previousId`; one that throws leaves it.
+    pub(crate) fn then(self, hsp: ShownHsp, tried: Option<HeadingStarts>) -> Self {
+        let started = self.started + usize::from(tried.is_some_and(|s| s != HeadingStarts::Never));
+        match tried {
+            None | Some(HeadingStarts::Once) => Self {
+                started,
+                shown: Some(hsp),
+                tried: None,
+            },
+            Some(_) => Self {
+                started,
+                tried: Some(hsp.0),
+                ..self
+            },
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
-/// NCBI's display before the HSP `at` of the hit `hits` (`HeadingState`): each Seq-align of the
-/// display tries the heading of its own subject (the Bioseq of `CAlnVec::GetSeqId` of row 1) while
-/// `previousId` does not `Match` it; a heading that throws (the HSP's subject's `starts`, `starts`
-/// by subject index: its title cannot be made, `EachAlignment`, or its load throws, `Never`) sets
-/// no `previousId`, so the next Seq-align tries its own subject's heading again, another
-/// subject's in a hit of subjects whose ids `Match` (`QuerySections::joins`); the first heading
-/// made sets it, and the hit's later Seq-aligns `Match` it and are shown without a heading. HSPs
-/// skipped before the display (`PairwiseHit::skips_pairwise_hsp`) try none. The one owner of the
-/// hit's headings: its writer (`pairwise::write_subject_alignments_part`) and its ranks (`heading`)
-/// ask it.
+/// NCBI's display before the HSP `at` of a hit (`hits`, their indices in the query's hits
+/// `indices`) whose first HSP follows the alignment `entry` (`HeadingState`): each Seq-align
+/// compares its own id with `previousId`, that of the alignment the display showed last
+/// (`same_ids`), and where they do not `Match` tries the heading of its own subject (the Bioseq
+/// of `CAlnVec::GetSeqId` of row 1; `starts` by subject index: made, `Once`, or its title
+/// cannot be made, `EachAlignment`, or its load throws, `Never`); a heading made or an alignment
+/// shown sets `previousId`, a heading or a load that throws leaves it. So inside one hit an HSP
+/// whose id does not `Match` the one shown last starts a heading of its own (one run `X.1`,
+/// `X` skipped, `X.2`: `Match` is not transitive; line WQA item D63-mid), and an HSP whose id
+/// `Match`es it is shown without one after a heading that throws. HSPs skipped before the
+/// display (`PairwiseHit::skips_pairwise_hsp`) try none and leave it. The one owner of the
+/// display's headings: its writer (`pairwise::write_subject_alignments_part`) and its ranks
+/// (`QueryGroup::heading`) fold this step (`HeadingState::tries`, `HeadingState::then`).
 pub(crate) fn heading_state(
-    hits: &[&PairwiseHit],
+    (hits, indices): (&[&PairwiseHit], &[HspIndex]),
     at: usize,
+    entry: Option<ShownHsp>,
     starts: impl Fn(u32) -> HeadingStarts,
+    same_ids: impl Fn(ShownHsp, ShownHsp) -> bool,
 ) -> HeadingState {
-    let (mut started, mut last) = (0, None);
-    for hit in hits[..at].iter().filter(|hit| !hit.skips_pairwise_hsp()) {
-        match starts(hit.hit.s_idx) {
-            HeadingStarts::Once => return HeadingState::Made(started + 1),
-            HeadingStarts::EachAlignment => started += 1,
-            HeadingStarts::Never => {}
-        }
-        last = Some(hit.hit.s_idx);
-    }
-    HeadingState::Tried(started, last)
+    hits[..at]
+        .iter()
+        .zip(indices)
+        .filter(|(hit, _)| !hit.skips_pairwise_hsp())
+        .fold(HeadingState::after(entry), |state, (hit, &index)| {
+            let hsp = (hit.hit.s_idx, index);
+            let tried = state.tries(hsp, || starts(hsp.0), &same_ids);
+            state.then(hsp, tried)
+        })
 }
 
 /// One hit of a query's report (`QueryGroup`): its subject's index (`QueryGroup::subject`), or,
@@ -230,9 +292,10 @@ pub(crate) struct QueryGroup<'h> {
 pub(crate) struct HeadingPlace {
     /// NCBI's `m_cur_align` at the heading, the `blast_rank` of its `-html` links.
     pub(crate) rank: usize,
-    /// No heading: the subject's Seq-align id `Match`es `previousId`, that of the alignment the
-    /// display showed last.
-    pub(crate) continued: bool,
+    /// NCBI's `previousId` at the hit's first HSP: the HSP whose alignment the display showed
+    /// last in the hits before (`HeadingState::shown`); the hit's first shown HSP whose Seq-align
+    /// id `Match`es it has no heading.
+    pub(crate) shown: Option<ShownHsp>,
 }
 
 impl<'h> QueryGroup<'h> {
@@ -415,69 +478,47 @@ impl<'h> QueryGroup<'h> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1929, 1941-1984, 2307
-    /// Hit `key`'s alignment heading in NCBI's display (`heading_subject`'s). `rank`:
-    /// NCBI's `m_cur_align`, the `blast_rank` of its `-html` links, from 1 for each query:
-    /// `x_PrintDefLine` counts each
-    /// heading it starts (`starts` of the hit and an HSP's subject, `heading_state`): once for a
-    /// subject, once for each alignment of a subject whose heading throws (its title cannot be
-    /// made, or with `-html` the registry's read; NCBI tries again at each alignment, the heading
-    /// of the alignment's own subject, which in a hit of subjects whose ids `Match` can be
-    /// another's whose heading is made), and never for a subject
-    /// whose load throws (the display's load of the alignment's subject fails before the heading
-    /// is started; line RG T4a2 review N1), nor for its HSPs skipped before the display
-    /// (`PairwiseHit::skips_pairwise_hsp`, which throw in the same `try` before
-    /// `x_PrintDefLine`). `continued`: the display asks for no heading where the alignment's
-    /// Seq-align id `Match`es `previousId`, the id of the alignment it showed last
-    /// (`same_ids(a, b)`, of two HSPs by their index in the query's hits): set after each
-    /// alignment it shows and kept over the alignments it skips, those whose load, row or
-    /// heading throws, so a later run of one subject of an archive continues the alignments of
-    /// an earlier one (`blast_formatter`; a continued subject neither starts a heading nor counts
-    /// one). The alignment asked is the subject's first shown HSP, `previousId` the last shown
-    /// HSP of the subjects before it (of a subject whose heading was made or that continued);
-    /// the subject's later HSPs follow its first (`### New finding` of line WQA F-D63L4: a
-    /// heading inside one subject's HSPs, where an HSP between two is skipped and their ids do
-    /// not `Match`, is not made). Where every heading throws (`starts` is `EachAlignment`, also
-    /// for each subject where the `-html` registry's read throws), no alignment shows one, so
-    /// `previousId` stays unset and no subject continues another. Made once, at the first call
-    /// (`-html` headings, and the subjects of a query whose ids may `Match`).
+    /// Hit `key`'s place in NCBI's display (`HeadingPlace`), from the walk of every HSP of the
+    /// query's hits before it (`heading_state`, the one owner of the display's headings, with
+    /// `same_ids` and `starts` of each hit and subject). `rank`: NCBI's `m_cur_align` + 1, the
+    /// `blast_rank` of its `-html` links, from 1 for each query: `x_PrintDefLine` counts each
+    /// heading it starts, once for each HSP whose heading the display tries (one inside a hit too,
+    /// line WQA item D63-mid), also one that throws (its title cannot be made, or with `-html` the
+    /// registry's read), never for a load that throws (line RG T4a2 review N1) nor for HSPs
+    /// skipped before the display (`PairwiseHit::skips_pairwise_hsp`, which throw in the same
+    /// `try` before `x_PrintDefLine`). `shown`: `previousId` at the hit, set after each alignment
+    /// shown and kept over those whose load, row or heading throws, so a later run of one subject
+    /// of an archive continues the alignments of an earlier one (`blast_formatter`). Where every
+    /// heading throws (also for each subject where the `-html` registry's read throws), no
+    /// alignment is shown, so `previousId` stays unset. Made once, at the first call (`-html`
+    /// headings, and the subjects of a query whose ids may `Match`).
     pub(crate) fn heading(
         &self,
         key: HitKey,
-        same_ids: impl Fn(HspIndex, HspIndex) -> bool,
+        same_ids: impl Fn(ShownHsp, ShownHsp) -> bool,
         starts: impl Fn(HitKey, u32) -> HeadingStarts,
     ) -> HeadingPlace {
         let headings = self.headings.get_or_init(|| {
-            let (mut started, mut shown_last) = (0, None);
+            let (mut started, mut shown) = (0, None);
             self.subject_order
                 .iter()
                 .map(|&hit| {
-                    let rank = started + 1;
-                    let hits = &self.subject_hits[&hit];
-                    let mut shown = hits
-                        .iter()
-                        .zip(&self.subject_hit_indices[&hit])
-                        .filter(|(hit, _)| !hit.skips_pairwise_hsp())
-                        .map(|(hsp, &index)| (hsp.hit.s_idx, index));
-                    let first = shown.next();
-                    let last = shown.next_back().or(first).map(|(_, index)| index);
-                    let continued = first.zip(shown_last).is_some_and(|((s_idx, first), last)| {
-                        starts(hit, s_idx) != HeadingStarts::Never && same_ids(last, first)
-                    });
-                    let made = continued
-                        || match heading_state(hits, hits.len(), |s_idx| starts(hit, s_idx)) {
-                            HeadingState::Made(count) => {
-                                started += count;
-                                true
-                            }
-                            HeadingState::Tried(count, _) => {
-                                started += count;
-                                false
-                            }
-                        };
-                    if made {
-                        shown_last = last.or(shown_last);
-                    }
-                    (hit, HeadingPlace { rank, continued })
+                    let place = HeadingPlace {
+                        rank: started + 1,
+                        shown,
+                    };
+                    let (hits, indices) =
+                        (&self.subject_hits[&hit], &self.subject_hit_indices[&hit]);
+                    let state = heading_state(
+                        (hits, indices),
+                        hits.len(),
+                        shown,
+                        |s_idx| starts(hit, s_idx),
+                        &same_ids,
+                    );
+                    started += state.started;
+                    shown = state.shown;
+                    (hit, place)
                 })
                 .collect()
         });

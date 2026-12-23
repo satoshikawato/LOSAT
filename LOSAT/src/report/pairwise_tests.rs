@@ -2431,6 +2431,7 @@ fn after_a_heading_that_throws_the_next_subject_s_hsp_tries_its_own_heading() {
                 AlignIds::NONE,
                 (&hits, &indices),
                 part.clone(),
+                (None, &|_, _| true),
                 None,
                 &mut hook,
                 |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
@@ -2454,8 +2455,8 @@ fn after_a_heading_that_throws_the_next_subject_s_hsp_tries_its_own_heading() {
 // (`PairwiseHit::skips_pairwise_hsp`) writes NCBI's line with the id of its own Seq-align's
 // subject. In a hit of two `-subject` records whose ids `Match`, where the report holds no
 // Seq-align ids (a search, `AlignIds::NONE`), the second record's skipped HSP names that record
-// (`Subject_2`), not the hit's heading subject (`Subject_1`, before the fix), under a heading
-// (`write_subject_alignments_part`) and without one (`write_continued_subject_part`).
+// (`Subject_2`), not the hit's heading subject (`Subject_1`, before the fix), under a heading and
+// without one (the hit follows an alignment whose id `Match`es its own).
 #[test]
 fn a_skipped_hsp_of_a_joined_hit_names_its_own_subject() {
     let owned: Vec<PairwiseHit> = [0, 1]
@@ -2481,36 +2482,99 @@ fn a_skipped_hsp_of_a_joined_hit_names_its_own_subject() {
                   _: &mut Vec<u8>|
      -> io::Result<()> { Ok(()) };
     let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
-    write_subject_alignments_part(
-        &mut out,
-        None,
-        &heading_of,
-        true,
-        (&[], None),
-        AlignIds::NONE,
-        (&hits, &indices),
-        0..2,
-        None,
-        &mut hook,
-        |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
-    )
-    .unwrap();
+    let mut write = |entry| {
+        let mut out = Vec::new();
+        write_subject_alignments_part(
+            &mut out,
+            None,
+            &heading_of,
+            true,
+            (&[], None),
+            AlignIds::NONE,
+            (&hits, &indices),
+            0..2,
+            (entry, &|_, _| true),
+            None,
+            &mut hook,
+            |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
+        )
+        .unwrap();
+        String::from_utf8(out).unwrap()
+    };
     assert_eq!(
-        String::from_utf8_lossy(&out),
+        write(None),
         format!("> one\nLength=59\n\n<hsp 0>\n{skipped}")
     );
-    let mut out = Vec::new();
-    write_continued_subject_part(
-        &mut out,
-        None,
-        (AlignIds::NONE, (&[], None)),
-        &hits,
-        &indices,
-        0..2,
-        |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
-    )
-    .unwrap();
-    assert_eq!(String::from_utf8_lossy(&out), format!("<hsp 0>\n{skipped}"));
+    assert_eq!(write(Some((0, 9))), format!("<hsp 0>\n{skipped}"));
+}
+
+// Line WQA item D63-mid (showalign.cpp:1941-1984): NCBI compares each Seq-align's id with
+// `previousId`, that of the alignment it showed last, not with the run's first. In one run
+// [X.1, X, X.2] of a subject whose X is skipped before the display (`blast_formatter`'s
+// `NullbSkipTranslate`: an integer bit_score), X.2 is compared with X.1 and does not `Match` it:
+// NCBI 2.17.0 writes a second heading before X.2 (row pw0_l4_y_mid_nd0; LOSAT wrote one heading
+// per run before the fix). Every split of the run into parts writes the same bytes.
+#[test]
+fn an_hsp_whose_id_does_not_match_the_one_shown_last_starts_a_heading_inside_a_run() {
+    use crate::seqid::defline_set::{compare, Sic};
+    let owned: Vec<PairwiseHit> = (0..3)
+        .map(|at| {
+            let mut hit = PairwiseHit::from(make_hit());
+            hit.subject_length = Some(40);
+            if at == 1 {
+                hit.edge = PairwiseEdge::NullbSkipTranslate;
+            }
+            hit
+        })
+        .collect();
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let indices: Vec<HspIndex> = (0..hits.len()).collect();
+    let ids: Vec<crate::seqid::ParsedSeqId> = ["gb|AAA00001.1|", "gb|AAA00001|", "gb|AAA00001.2|"]
+        .iter()
+        .map(|text| {
+            crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).unwrap()[0]
+                .clone()
+                .unwrap()
+        })
+        .collect();
+    let same_ids =
+        |a: (u32, HspIndex), b: (u32, HspIndex)| compare(&ids[a.1], &ids[b.1]) == Sic::Yes;
+    let heading_of = |s_idx: u32| SubjectHeading::Record(RecordTitle::of(b"p1", &[], s_idx));
+    let run_parts = |parts: &[std::ops::Range<usize>]| -> String {
+        let mut out = Vec::new();
+        for part in parts {
+            let mut at = |_: crate::report::query_warnings::ReportPlace,
+                          _: &mut Vec<u8>|
+             -> io::Result<()> { Ok(()) };
+            let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
+            write_subject_alignments_part(
+                &mut out,
+                None,
+                &heading_of,
+                true,
+                (&[], None),
+                AlignIds::NONE,
+                (&hits, &indices),
+                part.clone(),
+                (None, &same_ids),
+                None,
+                &mut hook,
+                |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
+            )
+            .unwrap();
+        }
+        String::from_utf8(out).unwrap()
+    };
+    let skipped = "Sequence with id Subject_1 no longer exists in database...alignment skipped\n";
+    let heading = "> p1\nLength=40\n\n";
+    let serial = run_parts(&[0..3]);
+    assert_eq!(
+        serial,
+        format!("{heading}<hsp 0>\n{skipped}{heading}<hsp 2>\n")
+    );
+    for split in 1..3 {
+        assert_eq!(run_parts(&[0..split, split..3]), serial, "split at {split}");
+    }
 }
 
 // NCBI BLAST+ 2.17.0 tblastn -in_pssm of the molecule `other` -db d63pv/nv6 -sorthits 2 and

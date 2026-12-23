@@ -626,7 +626,7 @@ impl HspAlnVec {
     /// last is before the first. A first column of -1 (the positions start right of the row's
     /// range) is none too, as the query-anchored rows' (`query_feature_columns`): there NCBI
     /// writes one byte before its feature's string (`x_SetFeatureInfo`), undefined behaviour
-    /// (NCBI BLAST+ 2.17.0 aborted in our runs, on rows of 130 columns). A minus-strand row has
+    /// (NCBI BLAST+ 2.17.0 aborted in our runs, on a row of 65 columns). A minus-strand row has
     /// none: PHI-BLAST's sequences are proteins.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4352-4389

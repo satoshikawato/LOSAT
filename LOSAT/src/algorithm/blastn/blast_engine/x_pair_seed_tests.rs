@@ -212,6 +212,49 @@ fn random_dna(rng: &mut Lcg, len: usize) -> Vec<u8> {
     (0..len).map(|_| b"ACGT"[rng.below(4) as usize]).collect()
 }
 
+/// A subject of at least `len` letters: random stretches of 50-449 letters and copies of 30-1,529
+/// letters of the query (`query`, `minus` its reverse complement) with 3 % substitutions and 1 %
+/// deletions, so that the scan finds seeds on both strands and some reach the cutoff.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn subject_of_query(rng: &mut Lcg, query: &[u8], minus: &[u8], len: usize) -> Vec<u8> {
+    let q_len = query.len();
+    let mut subject = Vec::new();
+    while subject.len() < len {
+        if rng.below(3) == 0 {
+            let len = 50 + rng.below(400) as usize;
+            subject.extend(random_dna(rng, len));
+        } else {
+            let src = if rng.below(2) == 0 { query } else { minus };
+            let len = 30 + rng.below(1500) as usize;
+            let at = rng.below((q_len - len.min(q_len - 1)) as u64) as usize;
+            let end = (at + len).min(q_len);
+            for &b in &src[at..end] {
+                let r = rng.below(100);
+                if r < 3 {
+                    subject.push(b"ACGT"[rng.below(4) as usize]);
+                } else if r < 4 {
+                    // an indel
+                } else {
+                    subject.push(b);
+                }
+            }
+        }
+    }
+    subject
+}
+
+/// `subject_of_query` with a generator seeded with `seed` (for the tests of `na`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) fn subject_of_seed(seed: u64, query: &[u8], minus: &[u8], len: usize) -> Vec<u8> {
+    subject_of_query(&mut Lcg(seed), query, minus, len)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1673-1684
 // The whole stage on random sequences (the subject made of mutated copies of query
 // pieces on both strands, query masks on one context) for the scan kernels of every
@@ -253,28 +296,7 @@ fn seed_stage_on_strips_equals_one_scan() {
             query[at..at + 40].copy_from_slice(&motif);
         }
         let minus = reverse_complement(&query);
-        let mut subject = Vec::new();
-        while subject.len() < 40_000 {
-            if rng.below(3) == 0 {
-                let len = 50 + rng.below(400) as usize;
-                subject.extend(random_dna(&mut rng, len));
-            } else {
-                let src = if rng.below(2) == 0 { &query } else { &minus };
-                let len = 30 + rng.below(1500) as usize;
-                let at = rng.below((q_len - len.min(q_len - 1)) as u64) as usize;
-                let end = (at + len).min(q_len);
-                for &b in &src[at..end] {
-                    let r = rng.below(100);
-                    if r < 3 {
-                        subject.push(b"ACGT"[rng.below(4) as usize]);
-                    } else if r < 4 {
-                        // an indel
-                    } else {
-                        subject.push(b);
-                    }
-                }
-            }
-        }
+        let subject = subject_of_query(&mut rng, &query, &minus, 40_000);
         let s_len = subject.len();
         let packed = encode_subject_ncbi2na_packed(&subject);
         let ctx_seqs = [
@@ -605,4 +627,469 @@ fn seed_stage_on_strips_equals_one_scan() {
             }
         }
     }
+}
+
+/// Random scan ranges (NCBI's `seq_ranges`, right end exclusive) from `at` to the subject's end:
+/// most 30-2,029 letters long, one in ten 1-20 letters (shorter than most words: the walk skips
+/// them), with gaps of 1-120 letters, the last perhaps at the subject's end.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn random_ranges(rng: &mut Lcg, mut at: usize, s_len: usize, ranges: &mut Vec<(i32, i32)>) {
+    while at < s_len {
+        let len = if rng.below(10) == 0 {
+            1 + rng.below(20) as usize
+        } else {
+            30 + rng.below(2000) as usize
+        };
+        let end = (at + len).min(s_len);
+        ranges.push((at as i32, end as i32));
+        at = end + 1 + rng.below(120) as usize;
+    }
+}
+
+/// The scan ranges of a subject of `s_len` letters in three layouts, with whether each is
+/// masked: the whole subject; random ranges; ranges stored out of order (600-699 before 100-199,
+/// then short ones at 3-17, 250 and 900-919) before random ranges, whose walk steps back. (Also
+/// for the stages from a point of `na` and `disc`.)
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) fn range_layouts(seed: u64, s_len: usize) -> [(Vec<(i32, i32)>, bool); 3] {
+    let mut rng = Lcg(seed);
+    let mut random = Vec::new();
+    let at = rng.below(30) as usize;
+    random_ranges(&mut rng, at, s_len, &mut random);
+    let mut out_of_order = vec![(600, 700), (100, 200), (3, 18), (250, 251), (900, 920)];
+    random_ranges(&mut rng, 1000, s_len, &mut out_of_order);
+    [
+        (vec![(0, s_len as i32)], false),
+        (random, true),
+        (out_of_order, true),
+    ]
+}
+
+/// The walk's scan ranges by ordinal (`scan_subject_kmers_with_offsets` from
+/// `first_scan_range`): each one's first grid point and the last point a word may start at.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) fn walk_ranges(
+    seq_ranges: &[(i32, i32)],
+    s_len: usize,
+    word_length: usize,
+    lut_word_length: usize,
+    masked: bool,
+) -> Vec<(usize, usize)> {
+    let first = first_scan_range(seq_ranges, s_len, word_length, lut_word_length, masked);
+    let mut ranges = Vec::new();
+    scan_subject_kmers_with_offsets(seq_ranges, word_length, lut_word_length, first, |s, e| {
+        ranges.push((s, e))
+    });
+    ranges
+}
+
+/// The checks at which the tests stop a walk of the ranges `walk` (by step `step`) in segments of
+/// `seg` grid points (`x_bnunits::SplitAt::at`): every one when there are at most 24, else the
+/// first two, the last and nine at random (from `seed`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(super) fn stop_checks(
+    walk: &[(usize, usize)],
+    step: usize,
+    seg: usize,
+    seed: u64,
+) -> Vec<usize> {
+    let checks: usize = walk
+        .iter()
+        .map(|&(s, e)| ((e - s) / step + 1).div_ceil(seg))
+        .sum();
+    let mut points: Vec<usize> = if checks <= 24 {
+        (0..checks).collect()
+    } else {
+        let mut rng = Lcg(seed);
+        let mut v = vec![0, 1, checks - 1];
+        v.extend((0..9).map(|_| rng.below(checks as u64) as usize));
+        v
+    };
+    points.sort_unstable();
+    points.dedup();
+    points
+}
+
+// EXPERIMENT (LOSAT_X_BNUNITS): `plan_strips` from a point cuts the walk from that point
+// (`ScanPoint::clip` by the ranges' ordinals) into strips of at most `per` grid points, `per` set
+// from the grid points that remain, each range part cut from where it starts; from `START` every
+// range is kept from its start (the plan of the whole chunk). Points: `START`, each range's first,
+// second, middle and last grid points, a point past a range's end (that range scans nothing) and
+// a range past the last one (an empty plan); unmasked and masked subjects, ranges out of order.
+// A plan that clipped by offsets instead of ordinals would drop the ranges stored after the
+// point's range that start below the point (100-199 after 600-699); one that kept the ranges
+// before the point would cover them twice.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn plan_from_a_point_cuts_the_rest_of_the_walk() {
+    let mut rng = Lcg(0x91A4_5EED);
+    let s_len = 30_000usize;
+    let layouts = range_layouts(rng.next(), s_len);
+    let mut clipped = 0usize;
+    for (word_length, lut_word_length) in [(28usize, 12usize), (11, 11), (16, 8), (11, 8)] {
+        let step = word_length - lut_word_length + 1;
+        for (li, (seq_ranges, masked)) in layouts.iter().enumerate() {
+            let walk = walk_ranges(seq_ranges, s_len, word_length, lut_word_length, *masked);
+            assert!(walk.iter().all(|&(s, e)| s <= e));
+            let mut points = vec![
+                ScanPoint::START,
+                ScanPoint {
+                    range: walk.len(),
+                    s: 0,
+                },
+            ];
+            for (range, &(s, e)) in walk.iter().enumerate() {
+                let last = s + (e - s) / step * step;
+                let mid = s + (e - s) / step / 2 * step;
+                for s in [s, s + step, mid, last, last + step] {
+                    points.push(ScanPoint { range, s });
+                }
+            }
+            for target in [1usize, 8, 37, 200] {
+                for &p in &points {
+                    let at = format!("word {word_length}/{lut_word_length} layout {li} target {target} from {p:?}");
+                    let jobs: Vec<_> = plan_strips(
+                        seq_ranges,
+                        s_len,
+                        word_length,
+                        lut_word_length,
+                        step,
+                        *masked,
+                        target,
+                        p,
+                    )
+                    .iter()
+                    .map(|j| (j.start, j.end, j.s_range))
+                    .collect();
+                    let parts: Vec<(usize, usize)> = walk
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(r, &(s, e))| p.clip(r, s, e).map(|f| (f, e)))
+                        .collect();
+                    if p == ScanPoint::START {
+                        assert_eq!(parts, walk, "{at}");
+                    } else if parts.len() < walk.len() {
+                        clipped += 1;
+                    }
+                    let total: usize = parts.iter().map(|&(f, e)| (e - f) / step + 1).sum();
+                    let per = total.div_ceil(target).max(512);
+                    let mut want = Vec::new();
+                    for &(f, e) in &parts {
+                        let n = (e - f) / step + 1;
+                        let mut k = 0;
+                        while k < n {
+                            let k2 = (k + per).min(n);
+                            let end = if k2 == n { e } else { f + (k2 - 1) * step };
+                            want.push((f + k * step, end, e + lut_word_length));
+                            k = k2;
+                        }
+                    }
+                    assert_eq!(jobs, want, "{at}");
+                }
+            }
+        }
+    }
+    assert!(clipped > 0);
+}
+
+// EXPERIMENT (LOSAT_X_BNUNITS): the stage from a point where the reference scan stopped
+// (`Inputs::from`), on the table and hits the reference scan left before that point (the scan's
+// pairs up to the stop folded serially, as `seed_stage_on_strips_equals_one_scan` shows the
+// reference kernel folds them), leaves the table (every cell), its level bounds and the hits
+// (element by element, in order) of the reference scan of the whole chunk, and counts the seeds
+// after the point. Points: every check of a walk in segments of 64 grid points (sampled when
+// there are many: the first two, the last and nine at random) and of one in segments of 16,384
+// (a stop before a range); unmasked and masked subjects, ranges out of order (their walk steps
+// back); tables with chains (lookup width 12) and with CSR heads (LOSAT_X_BNCSR, widths 8-11),
+// with and without level bounds; through `run` on 2 and 4 threads (its partitions) and
+// `seed_stage_of` on 1 thread and partitioned (with and without LOSAT_X_BNSEEDLISTS's lists, in
+// pieces of LOSAT_X_SEEDPIECE). A plan that started a stage one grid point after the point would
+// lose the point's words (fewer seeds, other hits); one that kept the ranges before the point
+// would fold their seeds twice (more seeds, another table).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn stage_from_a_stop_point_completes_the_reference_scan() {
+    use super::super::x_bnunits::SplitAt;
+    let mut rng = Lcg(0xB4_0715_5EED);
+    let mut tables = [0usize; 2];
+    let mut stops = 0usize;
+    let configs: [(usize, usize); 6] = [(28, 12), (11, 11), (16, 11), (12, 10), (16, 8), (24, 12)];
+    for (case, &(word_length, lut_word_length)) in configs.iter().enumerate() {
+        let scan_step = word_length - lut_word_length + 1;
+        let q_len = 3000 + rng.below(3000) as usize;
+        let query = random_dna(&mut rng, q_len);
+        let minus = reverse_complement(&query);
+        let subject = subject_of_query(&mut rng, &query, &minus, 30_000);
+        let s_len = subject.len();
+        let packed = encode_subject_ncbi2na_packed(&subject);
+        let ctx_seqs = [
+            encode_iupac_to_blastna(&query),
+            encode_iupac_to_blastna(&minus),
+        ];
+        let offsets = vec![0i32, q_len as i32 + 1];
+        let masks = vec![Vec::new(), Vec::new()];
+        let concat_len = 2 * q_len + 1;
+        let concat_sentinels =
+            build_query_blastna_buffer(&[query.as_slice()][..], &offsets, concat_len);
+        let concat = concat_sentinels[1..concat_len + 1].to_vec();
+        let ctx_refs: Vec<&[u8]> = ctx_seqs.iter().map(Vec::as_slice).collect();
+        let lookup = build_two_stage_lookup(
+            &ctx_refs,
+            &offsets,
+            word_length,
+            lut_word_length,
+            &masks,
+            None,
+            0,
+            2 * q_len,
+            false,
+        );
+        tables[usize::from(lookup.x_mb_csr().is_some())] += 1;
+        let contexts: Vec<QueryContext> = (0..2)
+            .map(|c| QueryContext {
+                query_idx: 0,
+                frame: if c == 0 { 1 } else { -1 },
+                query_offset: offsets[c],
+                len: ctx_seqs[c].len(),
+                masks: Vec::new(),
+            })
+            .collect();
+        let index = QueryContextIndex::new(&contexts, false);
+        let score_matrix = build_blastna_matrix(1, -2);
+        let nucl_score_table = build_nucl_score_table(1, -2);
+        for (li, (seq_ranges, masked)) in range_layouts(rng.next(), s_len).iter().enumerate() {
+            let masked = *masked;
+            let levels = (case + li) % 2 == 1;
+            let diag_offset = 37 + rng.below(1000) as isize;
+            let x = Inputs {
+                two_stage: &lookup,
+                search_seq_packed: &packed,
+                s_len,
+                subject_seq_ranges: seq_ranges,
+                subject_masked: masked,
+                scan_step,
+                query_context_index: &index,
+                query_contexts: &contexts,
+                encoded_query_concat_blastna: &concat,
+                encoded_query_concat_blastna_with_sentinels: &concat_sentinels,
+                cutoff_scores: &[22, 22],
+                x_dropoff_scores: &[16, 16],
+                reduced_cutoff_scores: &[18, 18],
+                score_matrix: &score_matrix,
+                nucl_score_table: &nucl_score_table,
+                exact_ungapped: word_length < 11,
+                diag_offset,
+                diag_hash_window: diag_hash_insert_window(0, 0, word_length),
+                use_array_indexing: false,
+                window_size: 0,
+                scan_range: 0,
+                small_na_word: false,
+                diagnostics: false,
+                one_subject_owner: true,
+                timing: None,
+                from: ScanPoint::START,
+            };
+            let new_hash = || {
+                let mut h = DiagHashTable::new(0);
+                h.offset = diag_offset as i32;
+                if levels {
+                    h.x_lv_start();
+                }
+                h
+            };
+            let kind = select_mb_scan_kind(lut_word_length, scan_step, masked);
+            let fold_serial = |seeds: &[Seed], hash: &mut DiagHashTable, hits: &mut Vec<_>| {
+                fold::<false>(
+                    &x,
+                    seeds,
+                    hash,
+                    hits,
+                    None,
+                    &mut 0,
+                    &mut FoldCounts::default(),
+                    &mut part::PartOut::default(),
+                    &[],
+                );
+            };
+            let key = |h: &UngappedHit| {
+                (
+                    h.context_idx,
+                    h.seed_q_off,
+                    h.seed_s_off,
+                    h.k1,
+                    h.k2,
+                    h.ordinal,
+                )
+            };
+            // the reference: one scan of the chunk, its pairs folded serially
+            let mut seeds = Vec::new();
+            scan_subject_kmers_with_ranges(
+                &packed,
+                s_len,
+                word_length,
+                lut_word_length,
+                scan_step,
+                seq_ranges,
+                masked,
+                kind,
+                (),
+                |kmer_start, s_range, kmer| {
+                    lookup.for_each_hit(kmer, |q_off_1| {
+                        seed_of_pair(&x, q_off_1 as usize - 1, kmer_start, s_range, &mut seeds);
+                    });
+                },
+            );
+            let mut reference = new_hash();
+            let mut reference_hits = Vec::new();
+            fold_serial(&seeds, &mut reference, &mut reference_hits);
+            assert!(
+                reference_hits.len() > 3,
+                "case {case} layout {li}: {} hits",
+                reference_hits.len()
+            );
+            let want = (
+                reference_hits.iter().map(key).collect::<Vec<_>>(),
+                hash_state(&reference),
+                reference.max_level.clone(),
+            );
+            let walk = walk_ranges(seq_ranges, s_len, word_length, lut_word_length, masked);
+            for seg in [64usize, 1 << 14] {
+                for j in stop_checks(&walk, scan_step, seg, rng.next()) {
+                    // the reference scan stopped at check `j`: its pairs before the stop
+                    let mut prefix = Vec::new();
+                    let stop = scan_subject_kmers_with_ranges(
+                        &packed,
+                        s_len,
+                        word_length,
+                        lut_word_length,
+                        scan_step,
+                        seq_ranges,
+                        masked,
+                        kind,
+                        SplitAt {
+                            seg,
+                            at: j,
+                            from: ScanPoint::START,
+                            checks: 0,
+                        },
+                        |kmer_start, s_range, kmer| {
+                            lookup.for_each_hit(kmer, |q_off_1| {
+                                seed_of_pair(
+                                    &x,
+                                    q_off_1 as usize - 1,
+                                    kmer_start,
+                                    s_range,
+                                    &mut prefix,
+                                );
+                            });
+                        },
+                    );
+                    let p = stop.expect("a check below the walk's count stops it");
+                    stops += 1;
+                    let mut prefix_hash = new_hash();
+                    let mut prefix_hits = Vec::new();
+                    fold_serial(&prefix, &mut prefix_hash, &mut prefix_hits);
+                    let xp = Inputs { from: p, ..x };
+                    let rest = (seeds.len() - prefix.len()) as u64;
+                    let at = format!(
+                        "case {case} word {word_length}/{lut_word_length} layout {li} levels {levels} seg {seg} check {j} from {p:?}"
+                    );
+                    let check = |hash: &DiagHashTable, hits: &[UngappedHit], what: &str| {
+                        assert_eq!(
+                            hits.iter().map(key).collect::<Vec<_>>(),
+                            want.0,
+                            "{at} {what}: hits"
+                        );
+                        assert_eq!(hash_state(hash), want.1, "{at} {what}: table");
+                        assert_eq!(hash.max_level, want.2, "{at} {what}: level bounds");
+                    };
+                    for threads in [2usize, 4] {
+                        let pool = rayon::ThreadPoolBuilder::new()
+                            .num_threads(threads)
+                            .build()
+                            .unwrap();
+                        let mut hash = copy_hash(&prefix_hash);
+                        let mut hits = prefix_hits.clone();
+                        let (mut arr_levels, mut arr_lens) = (Vec::new(), Vec::new());
+                        let ran = pool.install(|| {
+                            run(
+                                &xp,
+                                &mut hash,
+                                DiagArray {
+                                    levels: &mut arr_levels,
+                                    lens: &mut arr_lens,
+                                    length: 0,
+                                    mask: 0,
+                                    size: 0,
+                                },
+                                &mut hits,
+                                &mut part::PartScratch::default(),
+                            )
+                        });
+                        assert!(ran, "{at} threads {threads}");
+                        check(&hash, &hits, &format!("run threads {threads}"));
+                    }
+                    for (threads, parts, lists, pieces) in [
+                        (1usize, 0usize, false, 0usize),
+                        (2, 2, false, 0),
+                        (3, 7, true, 0),
+                        (3, 5, true, 3),
+                    ] {
+                        let pool = rayon::ThreadPoolBuilder::new()
+                            .num_threads(threads)
+                            .build()
+                            .unwrap();
+                        let mut hash = copy_hash(&prefix_hash);
+                        let mut hits = prefix_hits.clone();
+                        let mut scratch = part::PartScratch::default();
+                        scratch.x_pieces = Some(pieces);
+                        let stats = pool.install(|| {
+                            seed_stage_of(
+                                &xp,
+                                threads,
+                                &mut hash,
+                                &mut hits,
+                                None,
+                                false,
+                                (parts > 0).then_some(part::FoldPart {
+                                    scratch: &mut scratch,
+                                    parts,
+                                    latest: None,
+                                }),
+                                lists,
+                            )
+                        });
+                        let what = format!(
+                            "threads {threads} parts {parts} lists {lists} pieces {pieces}"
+                        );
+                        assert_eq!(stats.counts.seeds, rest, "{at} {what}: seeds");
+                        check(&hash, &hits, &what);
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        tables[0] > 0 && tables[1] > 0,
+        "chains / CSR heads {tables:?}"
+    );
+    assert!(stops > 100, "{stops} stops");
 }

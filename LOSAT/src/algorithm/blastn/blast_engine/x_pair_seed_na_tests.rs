@@ -315,3 +315,263 @@ fn seed_stage_on_strips_equals_one_scan() {
         }
     }
 }
+
+// EXPERIMENT (LOSAT_X_BNUNITS): the stage from a point where the reference scan stopped
+// (`NaInputs::from`), on the table and hits the reference scan left before that point (its pairs
+// up to the stop folded serially), leaves the table (every cell), its level bounds and the hits
+// (element by element, in order) of the reference scan of the whole chunk, and counts the seeds
+// after the point (`x_pair_seed`'s test of the same name, for the direct table of word sizes 6, 7
+// and 8, whose walk is the kernel's: word length and lookup width `word_length`, step 1). Points:
+// the checks of walks in segments of 64 and 16,384 grid points (`stop_checks`); unmasked and
+// masked subjects, ranges out of order (their walk steps back); with and without level bounds;
+// through `run` on 2 and 4 threads and `seed_stage_of` on 1 thread and partitioned (with and
+// without LOSAT_X_BNSEEDLISTS's lists, in pieces of LOSAT_X_SEEDPIECE), for the strip target of
+// `run` and a small one. A plan that dropped the point's own words, or kept a range before the
+// point, changes the seeds the stage counts.
+#[test]
+fn stage_from_a_stop_point_completes_the_reference_scan() {
+    use super::super::super::x_bnunits::SplitAt;
+    use super::super::tests::{range_layouts, stop_checks, subject_of_seed, walk_ranges};
+    let mut rng = Lcg(0x0B14_5EED);
+    let mut stops = 0usize;
+    for (case, word_length) in [6usize, 7, 8].into_iter().enumerate() {
+        let q_len = 3000 + rng.below(3000) as usize;
+        let query = random_dna(&mut rng, q_len);
+        let minus = reverse_complement(&query);
+        let subject = subject_of_seed(rng.next(), &query, &minus, 30_000);
+        let s_len = subject.len();
+        let packed = encode_subject_ncbi2na_packed(&subject);
+        let ctx_seqs = [
+            encode_iupac_to_blastna(&query),
+            encode_iupac_to_blastna(&minus),
+        ];
+        let offsets = vec![0i32, q_len as i32 + 1];
+        let masks: Vec<Vec<MaskedInterval>> = vec![Vec::new(), Vec::new()];
+        let ctx_refs: Vec<&[u8]> = ctx_seqs.iter().map(Vec::as_slice).collect();
+        let concat: Vec<u8> = [ctx_seqs[0].as_slice(), &[15], ctx_seqs[1].as_slice()].concat();
+        let lookup = build_pv_direct_lookup(
+            &ctx_refs,
+            &offsets,
+            word_length,
+            word_length,
+            &masks,
+            None,
+            0,
+            2 * q_len,
+            false,
+        );
+        let contexts: Vec<QueryContext> = (0..2)
+            .map(|c| QueryContext {
+                query_idx: 0,
+                frame: if c == 0 { 1 } else { -1 },
+                query_offset: offsets[c],
+                len: ctx_seqs[c].len(),
+                masks: Vec::new(),
+            })
+            .collect();
+        let index = QueryContextIndex::new(&contexts, false);
+        let score_matrix = build_blastna_matrix(1, -3);
+        let nucl_score_table = build_nucl_score_table(1, -3);
+        for (li, (seq_ranges, masked)) in range_layouts(rng.next(), s_len).iter().enumerate() {
+            let masked = *masked;
+            let levels = (case + li) % 2 == 1;
+            let diag_offset = 37 + rng.below(1000) as isize;
+            let x = NaInputs {
+                pv_direct_lookup: Some(&lookup),
+                na_lookup: None,
+                use_direct_lookup: true,
+                word_length,
+                search_seq_packed: &packed,
+                s_len,
+                subject_seq_ranges: seq_ranges,
+                subject_masked: masked,
+                scan_step: 1,
+                query_context_index: &index,
+                query_contexts: &contexts,
+                encoded_query_concat_blastna: &concat,
+                cutoff_scores: &[16, 16],
+                x_dropoff_scores: &[20, 20],
+                reduced_cutoff_scores: &[16, 16],
+                score_matrix: &score_matrix,
+                nucl_score_table: &nucl_score_table,
+                exact_ungapped: word_length < 11,
+                diag_offset,
+                diag_hash_window: diag_hash_insert_window(0, 0, word_length),
+                use_array_indexing: false,
+                window_size: 0,
+                scan_range: 0,
+                diagnostics: false,
+                one_subject_owner: true,
+                timing: None,
+                from: ScanPoint::START,
+            };
+            let new_hash = || {
+                let mut h = DiagHashTable::new(0);
+                h.offset = diag_offset as i32;
+                if levels {
+                    h.x_lv_start();
+                }
+                h
+            };
+            let kind = select_mb_scan_kind(word_length, 1, masked);
+            // the pairs of the reference scan of the chunk with `hook`, and where it stopped
+            let scan = |hook: SplitAt| {
+                let mut seeds = Vec::new();
+                let stop = scan_subject_kmers_with_ranges(
+                    &packed,
+                    s_len,
+                    word_length,
+                    word_length,
+                    1,
+                    seq_ranges,
+                    masked,
+                    kind,
+                    hook,
+                    |kmer_start, s_range, kmer| {
+                        for &q_off_1 in x.hits(kmer) {
+                            if q_off_1 == 0 {
+                                continue;
+                            }
+                            let q_off0 = q_off_1 as usize - 1;
+                            seeds.push(Seed {
+                                context: index.context_for_offset(q_off0) as u32,
+                                q: q_off0 as u32,
+                                s: kmer_start as u32,
+                                s_range: s_range as u32,
+                            });
+                        }
+                    },
+                );
+                (seeds, stop)
+            };
+            let fold_serial = |seeds: &[Seed], hash: &mut DiagHashTable, hits: &mut Vec<_>| {
+                fold_na::<false>(
+                    &x,
+                    seeds,
+                    hash,
+                    hits,
+                    None,
+                    &mut 0,
+                    &mut FoldCounts::default(),
+                    &mut part::PartOut::default(),
+                    &[],
+                );
+            };
+            let key = |h: &UngappedHit| {
+                (
+                    h.context_idx,
+                    h.seed_q_off,
+                    h.seed_s_off,
+                    h.k1,
+                    h.k2,
+                    h.ordinal,
+                )
+            };
+            // the reference: one scan of the chunk (a hook that never stops: `x_bnunits`'s tests
+            // show its words are those of `()`), its pairs folded serially
+            let (seeds, end) = scan(SplitAt {
+                seg: usize::MAX,
+                at: usize::MAX,
+                from: ScanPoint::START,
+                checks: 0,
+            });
+            assert_eq!(end, None);
+            let mut reference = new_hash();
+            let mut reference_hits = Vec::new();
+            fold_serial(&seeds, &mut reference, &mut reference_hits);
+            assert!(
+                reference_hits.len() > 3,
+                "word {word_length} layout {li}: {} hits",
+                reference_hits.len()
+            );
+            let want = (
+                reference_hits.iter().map(key).collect::<Vec<_>>(),
+                hash_state(&reference),
+                reference.max_level.clone(),
+            );
+            let walk = walk_ranges(seq_ranges, s_len, word_length, word_length, masked);
+            for seg in [64usize, 1 << 14] {
+                for j in stop_checks(&walk, 1, seg, rng.next()) {
+                    let (prefix, stop) = scan(SplitAt {
+                        seg,
+                        at: j,
+                        from: ScanPoint::START,
+                        checks: 0,
+                    });
+                    let p = stop.expect("a check below the walk's count stops it");
+                    stops += 1;
+                    let mut prefix_hash = new_hash();
+                    let mut prefix_hits = Vec::new();
+                    fold_serial(&prefix, &mut prefix_hash, &mut prefix_hits);
+                    let xp = NaInputs { from: p, ..x };
+                    let rest = (seeds.len() - prefix.len()) as u64;
+                    let at = format!(
+                        "word {word_length} layout {li} levels {levels} seg {seg} check {j} from {p:?}"
+                    );
+                    let check = |hash: &DiagHashTable, hits: &[UngappedHit], what: &str| {
+                        assert_eq!(
+                            hits.iter().map(key).collect::<Vec<_>>(),
+                            want.0,
+                            "{at} {what}: hits"
+                        );
+                        assert_eq!(hash_state(hash), want.1, "{at} {what}: table");
+                        assert_eq!(hash.max_level, want.2, "{at} {what}: level bounds");
+                    };
+                    for threads in [2usize, 4] {
+                        let pool = rayon::ThreadPoolBuilder::new()
+                            .num_threads(threads)
+                            .build()
+                            .unwrap();
+                        let mut hash = super::super::copy_hash(&prefix_hash);
+                        let mut hits = prefix_hits.clone();
+                        let ran = pool.install(|| {
+                            run(&xp, &mut hash, &mut hits, &mut PartScratch::default())
+                        });
+                        assert_eq!(ran, on(), "{at} threads {threads}");
+                        if ran {
+                            check(&hash, &hits, &format!("run threads {threads}"));
+                        }
+                    }
+                    for (threads, target, parts, lists, pieces) in [
+                        (1usize, STRIPS_PER_THREAD * 4, 0usize, false, 0usize),
+                        (2, 3, 2, false, 0),
+                        (3, STRIPS_PER_THREAD * 4, 3, true, 0),
+                        (3, 3, 3, true, 3),
+                    ] {
+                        let pool = rayon::ThreadPoolBuilder::new()
+                            .num_threads(threads)
+                            .build()
+                            .unwrap();
+                        let mut hash = super::super::copy_hash(&prefix_hash);
+                        let mut hits = prefix_hits.clone();
+                        let mut scratch = PartScratch::default();
+                        scratch.x_pieces = Some(pieces);
+                        let stats = pool.install(|| {
+                            seed_stage_of(
+                                &xp,
+                                threads,
+                                target,
+                                &mut hash,
+                                &mut hits,
+                                None,
+                                false,
+                                (parts > 0).then_some(part::FoldPart {
+                                    scratch: &mut scratch,
+                                    parts,
+                                    latest: None,
+                                }),
+                                lists,
+                            )
+                        });
+                        let what = format!(
+                            "threads {threads} target {target} parts {parts} lists {lists} pieces {pieces}"
+                        );
+                        assert_eq!(stats.counts.seeds, rest, "{at} {what}: seeds");
+                        check(&hash, &hits, &what);
+                    }
+                }
+            }
+        }
+    }
+    assert!(stops > 50, "{stops} stops");
+}

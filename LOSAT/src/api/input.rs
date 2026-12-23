@@ -334,7 +334,7 @@ pub fn read_inputs(
     }
     match records.query_end {
         QueryEnd::Error(error) => Err(Error::Input(error.message)),
-        QueryEnd::Input | QueryEnd::BlankLines => Ok((records.query, records.subject)),
+        QueryEnd::Input | QueryEnd::BlankLines { .. } => Ok((records.query, records.subject)),
     }
 }
 
@@ -415,9 +415,11 @@ pub enum QueryEnd {
     #[default]
     Input,
     /// Blank and comment lines where the reader expected a record (`eEOF`): the batch being read
-    /// ends there. An input that has nothing else gives a first batch without a query, NCBI's
-    /// `Empty CBlastQueryVector` (`LOSAT engine error: Empty CBlastQueryVector`).
-    BlankLines,
+    /// ends there, after `warnings`, the reader's messages after the last record (a query defline
+    /// whose rank of a `gi` failed, which the reader skips). An input that has nothing else gives
+    /// a first batch without a query, NCBI's `Empty CBlastQueryVector` (`LOSAT engine error:
+    /// Empty CBlastQueryVector`).
+    BlankLines { warnings: Vec<u8> },
     /// The reader's error on the record after the records read: the run ends with it in that
     /// record's batch.
     Error(QueryError),
@@ -549,7 +551,7 @@ impl QueryEnd {
         use crate::blastinput::fasta_reader::QueryEnd as Read;
         match end {
             Read::Input => QueryEnd::Input,
-            Read::EofError => QueryEnd::BlankLines,
+            Read::EofError { warnings } => QueryEnd::BlankLines { warnings },
             Read::Error { error, warnings } => QueryEnd::Error(QueryError::new(error, warnings)),
         }
     }
@@ -559,7 +561,9 @@ impl QueryEnd {
     pub(crate) fn reading(&self) -> QueryReading {
         match self {
             QueryEnd::Input => QueryReading::Records,
-            QueryEnd::BlankLines => QueryReading::BlankLines,
+            QueryEnd::BlankLines { warnings } => QueryReading::BlankLines {
+                warnings: warnings.clone(),
+            },
             QueryEnd::Error(error) => QueryReading::Error {
                 error: error.read_error(),
                 warnings: error.warnings.clone(),

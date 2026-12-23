@@ -1211,8 +1211,10 @@ pub enum QueryEnd {
     /// `End()`: the line reader is at the end of the input.
     Input,
     /// `eEOF` from the reader (only blank and comment lines were left; no record follows):
-    /// the batch being read ends there.
-    EofError,
+    /// the batch being read ends there, after `warnings`, the messages that the reader wrote
+    /// after the last record (a query defline whose rank of a `gi` failed, which NCBI's batch
+    /// reader skips: `FastaReader::read_one_seq_inner`).
+    EofError { warnings: Vec<u8> },
     /// Another reader error, thrown while reading the record after `records`, with the
     /// messages written before it.
     Error { error: ReadError, warnings: Vec<u8> },
@@ -1278,7 +1280,7 @@ fn read_queries_with<R: Read>(
             }) => {
                 return QueryRecords {
                     records,
-                    end: QueryEnd::EofError,
+                    end: QueryEnd::EofError { warnings },
                 }
             }
             Err(error) => {

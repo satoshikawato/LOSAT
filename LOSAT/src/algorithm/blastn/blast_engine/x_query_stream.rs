@@ -429,6 +429,8 @@ pub(super) struct LiveBatch {
     pub(super) placements: Placements,
     pub(super) ordinals: Vec<usize>,
     pub(super) error: Option<(ReadError, Vec<u8>)>,
+    /// The messages of the `eEOF` that ends the batch (`fasta_reader::QueryEnd::EofError`).
+    pub(super) end_warnings: Vec<u8>,
     pub(super) last: bool,
 }
 
@@ -471,6 +473,7 @@ impl LiveState {
         let mut placements = Vec::new();
         let mut ordinals = Vec::new();
         let mut error = None;
+        let mut end_warnings = Vec::new();
         read_counted_batch(batch_size, &mut || {
             if self.source.end() {
                 self.ended = true;
@@ -487,6 +490,7 @@ impl LiveState {
                     ..
                 }) => {
                     self.ended = true;
+                    end_warnings = warnings;
                     return None;
                 }
                 Err(read_error) => {
@@ -546,6 +550,7 @@ impl LiveState {
             placements: Placements(placements),
             ordinals,
             error,
+            end_warnings,
             last: self.ended,
         }
     }
@@ -554,10 +559,22 @@ impl LiveState {
     /// with 0 subjects that reads the input and searches none).
     fn write_warnings(&mut self, out: &mut (dyn Write + Send)) -> Result<()> {
         while !self.source.end() {
-            match self.source.next_sequence(&mut |_| Ok(())) {
+            let mut warnings = Vec::new();
+            match self.source.next_sequence(&mut |message: &[u8]| {
+                warnings.extend_from_slice(message);
+                Ok(())
+            }) {
                 Ok(record) => {
                     self.read_input += 1;
                     out.write_all(&record.warnings)?;
+                }
+                // An `eEOF`'s messages (`fasta_reader::QueryEnd::EofError`).
+                Err(ReadError::Parse {
+                    code: ParseErrorCode::Eof,
+                    ..
+                }) => {
+                    out.write_all(&warnings)?;
+                    break;
                 }
                 Err(_) => break,
             }
@@ -1642,7 +1659,7 @@ fn same_query_input(got: &QueryInput, old: &QueryInput) -> std::result::Result<(
 fn end_text(end: &QueryEnd) -> String {
     match end {
         QueryEnd::Input => "the end of the input".to_string(),
-        QueryEnd::EofError => "an eEOF".to_string(),
+        QueryEnd::EofError { .. } => "an eEOF".to_string(),
         QueryEnd::Error { error, warnings } => {
             let kind = match error {
                 ReadError::Parse { code, line, .. } => format!("parse {code:?} line {line}"),

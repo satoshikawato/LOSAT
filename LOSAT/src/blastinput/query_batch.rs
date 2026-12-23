@@ -4467,14 +4467,9 @@ fn read_batches(
         let mut stop_error = None;
         if reading_ends_here {
             reading_ended = true;
-            if let QueryReading::Error {
-                error,
-                warnings: error_warnings,
-            } = std::mem::replace(&mut reading, QueryReading::End)
-            {
-                batch_warnings.extend_from_slice(&error_warnings);
-                stop_error = Some(error.into_app_error());
-            }
+            let (end_warnings, error) = reading.take_end();
+            batch_warnings.extend_from_slice(&end_warnings);
+            stop_error = error.map(ReadError::into_app_error);
         }
         if stop_error.is_none() && start == end {
             stop_error = Some(crate::blastinput::app::engine_error(
@@ -4674,8 +4669,9 @@ pub(crate) enum QueryReading {
     /// records, no query batch is read.
     End,
     /// The CLI's reader found only blank and comment lines where it expected a record
-    /// (`eEOF`), which ends the batch being read.
-    BlankLines,
+    /// (`eEOF`), which ends the batch being read, after `warnings` (the messages that the reader
+    /// wrote after the last record: `fasta_reader::QueryEnd::EofError`).
+    BlankLines { warnings: Vec<u8> },
     /// The CLI's reader failed on the record after the last one read (a reader error, or
     /// LOSAT's explicit rejection of a line that NCBI would fetch as a Seq-id), after
     /// writing `warnings`.
@@ -4686,7 +4682,23 @@ impl QueryReading {
     /// Whether NCBI's reader reads on after the last record (`End()` is false): an `eEOF`
     /// or an error then comes in the batch being read.
     pub(crate) fn reads_past_records(&self) -> bool {
-        matches!(self, QueryReading::BlankLines | QueryReading::Error { .. })
+        matches!(
+            self,
+            QueryReading::BlankLines { .. } | QueryReading::Error { .. }
+        )
+    }
+
+    /// The end that the batch being read meets (`reads_past_records`), taken (the reading is
+    /// `End` after it): the messages that the reader wrote after the last record, which come
+    /// after the messages of the batch's records, and the reader error that then stops the run
+    /// (none for an `eEOF`, which ends the batch). The one reading of the end of every batch
+    /// loop.
+    pub(crate) fn take_end(&mut self) -> (Vec<u8>, Option<ReadError>) {
+        match std::mem::replace(self, QueryReading::End) {
+            QueryReading::Error { error, warnings } => (warnings, Some(error)),
+            QueryReading::BlankLines { warnings } => (warnings, None),
+            QueryReading::Records | QueryReading::End => (Vec::new(), None),
+        }
     }
 }
 

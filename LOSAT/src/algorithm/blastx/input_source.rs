@@ -277,11 +277,13 @@ impl QueryStreamSettings {
             keep_skipped: self.parse_deflines,
             hold_skipped: false,
             batch_count: self.batch_count.clone(),
+            rank: None,
         }
     }
 
     /// A stream of the query file for a read before the search: its ids go to a copy of the
-    /// search's (`IdScope::copy`), so that the search reads its records into its ids as before.
+    /// search's (`IdScope::copy`), so that the search reads its records into its ids as before,
+    /// and its reads of the rank of a `gi` read a copy of the run's (`seqid::rank::read_ahead`).
     /// `files` as for `stream`.
     pub(crate) fn stream_before_search(
         &self,
@@ -309,6 +311,8 @@ impl QueryStreamSettings {
             .as_deref()
             .map(|scope| std::sync::Arc::new(scope.copy()));
         stream.source.set_id_scope(copy.clone());
+        // Its rank of a `gi` too is a copy, the run's as at its start (`seqid::rank::read_ahead`).
+        stream.rank = Some(crate::seqid::rank::read_ahead());
         (stream, copy)
     }
 }
@@ -335,6 +339,9 @@ pub(crate) struct QueryStream<R: Read> {
     /// Under `-parse_deflines`, NCBI's count of the records into the reader batches
     /// (`BatchCount`); `None` counts each record by its own letters.
     batch_count: Option<BatchCount>,
+    /// The rank of a `gi` that the reads of a read before the search read (`stream_in_copy`,
+    /// `seqid::rank::read_ahead`); `None`: the run's (the search's stream).
+    rank: Option<crate::seqid::rank::RunRank>,
 }
 
 impl<R: Read + Seek> QueryStream<R> {
@@ -388,6 +395,7 @@ impl<R: Read> QueryStream<R> {
             count: self.batch_count.take(),
             blank_batch: true,
         };
+        let _rank = self.rank.clone().map(crate::seqid::rank::enter);
         read_source_batches(
             &mut self.source,
             lowercase,

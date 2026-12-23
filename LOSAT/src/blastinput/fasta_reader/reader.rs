@@ -470,20 +470,44 @@ impl<R: Read> FastaReader<R> {
         self.read_one_seq_inner(Some(keep_masks), warn)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-155
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:591-593
+    /// A query record whose `-parse_deflines` ids hold a `gi` reads the run's rank in its defline
+    /// (`ParseDefLine`'s `FindBestChoice`); the run's first read of an unreadable `SEQ_ID_*` value
+    /// throws there, after its post (`parse_believed_def_line`), and NCBI's batch reader of the
+    /// queries skips that exception (`catch (const exception&)`, `continue`): it reads on from the
+    /// line after the defline as the start of a record, which every later rank reads with the
+    /// value after the failed read (`seqid::rank::RunRank`). That line is a data line in a usual
+    /// input, the reader's `Input doesn't start with a defline` error (rows `db.sre.bp.db.pj.*`,
+    /// `db.sre.rps.*`, `db.sre.rpt.*`); a defline, a record of its own. Where the input ends after
+    /// the defline, the reader's `eEOF` ends the batch, as NCBI's `End()` does after a batch reader
+    /// that read on (`QueryReading::reads_past_records`). The subjects (`GetAllSeqs`) skip
+    /// nothing: their failed rank ends the run (`ReadError::Rank`).
     fn read_one_seq_inner(
         &mut self,
         upper: Option<bool>,
         warn: Warn<'_>,
     ) -> Result<UpperRecord, ReadError> {
-        if self.config.data_loaders {
-            let (program, role) = (self.config.program, self.config.role);
-            let line = self.lines.next_line();
-            if let Some(rejection) = super::seq_id::reject_seq_id_line(line, program, role) {
-                return Err(ReadError::Unsupported(rejection));
+        loop {
+            if self.config.data_loaders {
+                let (program, role) = (self.config.program, self.config.role);
+                let line = self.lines.next_line();
+                if let Some(rejection) = super::seq_id::reject_seq_id_line(line, program, role) {
+                    return Err(ReadError::Unsupported(rejection));
+                }
+                self.lines.unget_line();
             }
-            self.lines.unget_line();
+            match self.read_fasta_seq(upper, warn) {
+                Err(ReadError::Rank(_)) if self.skips_failed_rank() => {}
+                read => return read,
+            }
         }
-        self.read_fasta_seq(upper, warn)
+    }
+
+    /// Whether this reader reads NCBI's queries, whose batch reader skips a record whose rank
+    /// failed (`read_one_seq_inner`).
+    fn skips_failed_rank(&self) -> bool {
+        self.config.role == "query"
     }
 
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:312-440
@@ -729,13 +753,21 @@ impl<R: Read> FastaReader<R> {
         if let Some(refusal) = refusal {
             return Err(ReadError::Unsupported(refusal));
         }
-        // The running application's name in LOSAT's rejections is NCBI's prefix in upper case.
-        let mut believed = BelievedIds::read(ids, self.config.strand)
-            .map_err(|rank| {
-                let app = self.config.program.to_ascii_lowercase();
-                ReadError::Rank(crate::cli::NativeError::rank(&app, &rank))
-            })?
-            .with_named_molecule(self.believed_molecule);
+        // A query's failed rank is posted here, as NCBI posts it before the exception that its
+        // batch reader skips (`read_one_seq_inner`); a subject's ends the run.
+        let mut believed = match BelievedIds::read(ids, self.config.strand) {
+            Ok(believed) => believed,
+            Err(rank) => {
+                if self.skips_failed_rank() {
+                    warn(&rank.post_line(self.config.program)).map_err(ReadError::Write)?;
+                }
+                return Err(ReadError::Rank(crate::cli::NativeError::rank(
+                    self.config.program,
+                    &rank,
+                )));
+            }
+        }
+        .with_named_molecule(self.believed_molecule);
         believed.written_ids = written_ids && !believed.subject_local();
         believed.ranged = ranged;
         self.local_id = Some(believed.bare_id());

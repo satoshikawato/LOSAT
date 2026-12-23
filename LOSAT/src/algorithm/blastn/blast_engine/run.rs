@@ -7276,7 +7276,7 @@ fn search_cli(
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);
     let reading = match end {
         QueryEnd::Input => QueryReading::End,
-        QueryEnd::EofError => QueryReading::BlankLines,
+        QueryEnd::EofError { warnings } => QueryReading::BlankLines { warnings },
         QueryEnd::Error { error, warnings } => QueryReading::Error { error, warnings },
     };
     // A database has no subject ranges (`-subject_loc` excludes `-db`).
@@ -8962,6 +8962,9 @@ struct LoopBatch<'a> {
     /// `query_input.placements` holds the run's placements.
     live_placements: Option<Placements>,
     error: Option<(crate::blastinput::fasta_reader::ReadError, Vec<u8>)>,
+    /// The messages of the `eEOF` that ends the batch (`QueryReading::take_end`), after its
+    /// records' messages.
+    end_warnings: Vec<u8>,
     last: bool,
 }
 
@@ -9001,6 +9004,7 @@ fn next_loop_batch<'a>(
             ordinals: std::borrow::Cow::Owned(live.ordinals),
             live_placements: Some(live.placements),
             error: live.error,
+            end_warnings: live.end_warnings,
             last: live.last,
         });
     }
@@ -9017,14 +9021,14 @@ fn next_loop_batch<'a>(
         && !reached_size
         && reading.reads_past_records();
     let records = queries.batch_in(input_start..input_end, start..end, parallel_pool)?;
-    let error = if reading_ends_here {
+    let (error, end_warnings) = if reading_ends_here {
         *reading_ended = true;
-        match std::mem::replace(reading, QueryReading::End) {
-            QueryReading::Error { error, warnings } => Some((error, warnings)),
-            _ => None,
+        match reading.take_end() {
+            (warnings, Some(error)) => (Some((error, warnings)), Vec::new()),
+            (warnings, None) => (None, warnings),
         }
     } else {
-        None
+        (None, Vec::new())
     };
     let last = !batches_follow(
         input_end,
@@ -9050,6 +9054,7 @@ fn next_loop_batch<'a>(
         },
         live_placements: None,
         error,
+        end_warnings,
         last,
     })
 }
@@ -10358,6 +10363,7 @@ fn run_in_pool(
             ordinals: batch_ordinals,
             live_placements,
             error: batch_read_error,
+            end_warnings: batch_end_warnings,
             last,
         } = next_loop_batch(
             queries,
@@ -10401,6 +10407,8 @@ fn run_in_pool(
                 .flat_map(|record| record.warnings.iter().copied())
                 .collect(),
         );
+        // An `eEOF`'s messages are the batch's last (`QueryReading::take_end`).
+        batch_title_warnings.lines(&batch_end_warnings);
         // The reports of the batches before a batch at which the run stops (for the first batch,
         // the prologs that come with them), before the batch's messages and its error (`$ends`).
         macro_rules! write_reports_before {

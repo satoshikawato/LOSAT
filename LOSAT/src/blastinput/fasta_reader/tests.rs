@@ -1453,11 +1453,15 @@ fn a_local_id_is_believed_as_parse_deflines_reads_one() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-155
 /// Line DBID item seqrank-junk: a `-parse_deflines` record whose ids hold a `gi` reads the run's
-/// rank where its Seq-loc takes their best (`x_FastaToSeqLoc`, `BelievedIds::read`): with
-/// `SEQ_ID_AVOID_GI=junk` the run's first read fails there and ends the run with the running
-/// application's post (`ReadError::Rank`, `NativeError::rank` of `blastp`); a record without a
-/// `gi` before it reads nothing.
+/// rank in its defline (`BelievedIds::read`): with `SEQ_ID_AVOID_GI=junk` the run's first read
+/// fails there. A subject's ends the run with the running application's post
+/// (`ReadError::Rank`, `NativeError::rank` of `blastp`); a query's post is the reader's message,
+/// and the reader reads on from the line after the defline, as NCBI's batch reader skips the
+/// exception: a data line is its `Input doesn't start with a defline` error, a defline the next
+/// record (the post among its messages), the end of the input an `eEOF` after the post. A record
+/// without a `gi` before it reads nothing.
 #[test]
 fn a_believed_gi_reads_the_run_rank_at_the_input() {
     use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
@@ -1466,20 +1470,68 @@ fn a_believed_gi_reads_the_run_rank_at_the_input() {
     let GiRank::Unreadable(param) = rank else {
         panic!("an unreadable rank");
     };
-    let _run = enter(RunRank::new(rank));
-    let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
-    let mut source =
-        FastaInputSource::from_bytes(b">lcl|q1 one\nMKLV\n>gi|111 two\nMKLV\n", config);
-    let first = source.next_sequence(&mut |_| Ok(()));
-    assert!(first.is_ok(), "{first:?}");
-    let expected = crate::cli::NativeError::rank("blastp", &RankError(param));
-    match source.next_sequence(&mut |_| Ok(())) {
-        Err(ReadError::Rank(error)) => {
-            assert_eq!(
-                (error.exit, error.message),
-                (expected.exit, expected.message)
-            );
+    let post = RankError(param).post_line("BLASTP");
+    assert!(post.starts_with(b"Error: [blastp] "), "{post:?}");
+    let input = b">lcl|q1 one\nMKLV\n>gi|111 two\nMKLV\n";
+    // A subject's failed rank ends the run.
+    {
+        let _run = enter(RunRank::new(rank));
+        let config = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(input, config);
+        let first = source.next_sequence(&mut |_| Ok(()));
+        assert!(first.is_ok(), "{first:?}");
+        let expected = crate::cli::NativeError::rank("blastp", &RankError(param));
+        match source.next_sequence(&mut |_| Ok(())) {
+            Err(ReadError::Rank(error)) => {
+                assert_eq!(
+                    (error.exit, error.message),
+                    (expected.exit, expected.message)
+                );
+            }
+            other => panic!("{other:?}"),
         }
-        other => panic!("{other:?}"),
+    }
+    // A query's: the post, then the data line after the defline is the reader's error.
+    {
+        let _run = enter(RunRank::new(rank));
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(input, config);
+        let first = source.next_sequence(&mut |_| Ok(()));
+        assert!(first.is_ok(), "{first:?}");
+        let mut warnings = Vec::new();
+        match source.next_sequence(&mut |message: &[u8]| {
+            warnings.extend_from_slice(message);
+            Ok(())
+        }) {
+            Err(ReadError::Parse {
+                code: super::ParseErrorCode::NoDefline,
+                message,
+            }) => assert!(message.ends_with("around line 4"), "{message}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(warnings, post);
+    }
+    // A defline after it: the next record, with the post among its messages.
+    {
+        let _run = enter(RunRank::new(rank));
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source =
+            FastaInputSource::from_bytes(b">gi|111 two\n>lcl|q2 three\nMKLV\n", config);
+        let record = source.next_sequence(&mut |_| Ok(())).unwrap();
+        assert_eq!(record.seq(), b"MKLV");
+        assert_eq!(record.warnings, post);
+        assert!(source.end());
+    }
+    // The end of the input after it: an `eEOF` after the post.
+    {
+        let _run = enter(RunRank::new(rank));
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(b">lcl|q1 one\nMKLV\n>gi|111 two\n", config);
+        let read = super::read_queries(&mut source);
+        assert_eq!(read.records.len(), 1);
+        match read.end {
+            super::QueryEnd::EofError { warnings } => assert_eq!(warnings, post),
+            other => panic!("{other:?}"),
+        }
     }
 }

@@ -1597,7 +1597,7 @@ fn search_cli(
     drop(query_source);
     let reading = match end {
         QueryEnd::Input => QueryReading::End,
-        QueryEnd::EofError => QueryReading::BlankLines,
+        QueryEnd::EofError { warnings } => QueryReading::BlankLines { warnings },
         QueryEnd::Error { error, warnings } => QueryReading::Error { error, warnings },
     };
     search(args, &records, reading, query_range, source, outputs)
@@ -4869,15 +4869,15 @@ fn run_batch_loop(
         // batch's records, which are neither searched nor reported.
         if reading_ends_here {
             reading_ended = true;
-            if let QueryReading::Error {
-                error,
-                warnings: error_warnings,
-            } = std::mem::replace(&mut reading, QueryReading::End)
-            {
-                reports.write_before_failed_batch(outputs, done, &warnings)?;
-                batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-                outputs.diagnostics.write_all(&error_warnings)?;
-                return Err(error.into_app_error());
+            match reading.take_end() {
+                (error_warnings, Some(error)) => {
+                    reports.write_before_failed_batch(outputs, done, &warnings)?;
+                    batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+                    outputs.diagnostics.write_all(&error_warnings)?;
+                    return Err(error.into_app_error());
+                }
+                // An `eEOF`'s messages are the batch's last (`QueryReading::take_end`).
+                (end_warnings, None) => batch_warnings.lines(&end_warnings),
             }
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:378-380

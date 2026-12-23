@@ -282,7 +282,7 @@ fn check_live_batches(
             assert_eq!(err.to_string(), error.to_string(), "{path:?}");
             assert_eq!(warns, warnings, "{path:?}");
         }
-        (None, QueryEnd::Input | QueryEnd::EofError) => {}
+        (None, QueryEnd::Input | QueryEnd::EofError { .. }) => {}
         _ => panic!(
             "{path:?}: live error mismatch: {seen_error:?} vs {:?}",
             old.end

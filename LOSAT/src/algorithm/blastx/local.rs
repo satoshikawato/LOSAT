@@ -578,8 +578,13 @@ fn reader_batches(
         }
         return Err(error.app_error());
     }
-    // An input without a line gives no batch; blank lines alone give one without a query.
-    if query_records.is_empty() && !matches!(end, QueryEnd::BlankLines) {
+    // An input without a line gives no batch; blank lines alone give one without a query, after
+    // the messages of the `eEOF` (`QueryEnd::BlankLines`).
+    if let QueryEnd::BlankLines { warnings } = end {
+        if !warnings.is_empty() {
+            warn(warnings)?;
+        }
+    } else if query_records.is_empty() {
         return Ok(());
     }
     cutter.finish(deliver)

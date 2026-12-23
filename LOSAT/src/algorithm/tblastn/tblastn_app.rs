@@ -1064,7 +1064,7 @@ fn search_cli(
     drop(query_source);
     let reading = match end {
         QueryEnd::Input => QueryReading::End,
-        QueryEnd::EofError => QueryReading::BlankLines,
+        QueryEnd::EofError { warnings } => QueryReading::BlankLines { warnings },
         QueryEnd::Error { error, warnings } => QueryReading::Error { error, warnings },
     };
     search(

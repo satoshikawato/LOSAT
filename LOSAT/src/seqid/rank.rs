@@ -113,6 +113,20 @@ impl RankError {
         )
     }
 
+    /// NCBI's post as the application `program` writes it (`Error: [<program>] ...`, its line feed;
+    /// no prefix for an empty name, `ncbi_exception::program_prefix`). NCBI's applications are
+    /// named in lower case (`blastp`, `rpstblastn`), whichever spelling the caller holds (LOSAT's
+    /// refusals name the program in upper case): the one producer of the line
+    /// (`cli::NativeError::rank`, the queries' reader, `blastinput::fasta_reader`).
+    pub fn post_line(&self, program: &str) -> Vec<u8> {
+        let program = program.to_ascii_lowercase();
+        crate::ncbi_exception::error_post_line(
+            None,
+            crate::ncbi_exception::program_prefix(&program),
+            self.post().as_bytes(),
+        )
+    }
+
     /// The exception that NCBI throws after the post.
     pub fn exception(&self) -> &'static crate::ncbi_exception::NcbiException {
         &self.0.exception
@@ -208,6 +222,12 @@ impl RunRank {
                 GiRank::Unreadable(_)
             )
         })
+    }
+
+    /// The run's rank as at its start (`new` of its setting), for a read of LOSAT's own that NCBI
+    /// does not make (`read_ahead`): its reads move only the copy, never the run's.
+    fn at_start(&self) -> Self {
+        Self::new(self.setting)
     }
 }
 
@@ -415,6 +435,24 @@ impl Drop for RankGuard {
 #[cfg(any(feature = "parallel", test))]
 pub fn entered() -> Option<RunRank> {
     CURRENT.with(|current| current.borrow().clone())
+}
+
+/// The rank that a read of the query input of LOSAT's own reads, a read that NCBI does not make
+/// (blastx's read of the query file before the search, `blast_xml::prescan_queries`, and again
+/// for a repeated query, `batch_views::reread_query_records`; the stream of
+/// `QueryStreamSettings::stream_in_copy` enters it for its reads): a copy of the run's rank as at
+/// its start (`RunRank::at_start`), so the read sees the records that the run's read sees, and
+/// the run's own read fails where NCBI's first read fails (a read ahead that took the run's one
+/// failure left the search reading a query that NCBI's read skips: line DBID item seqrank-junk,
+/// sre6 row db.sre.rpt.aj.16). The run's rank stands at its start where its read of the queries
+/// starts: that read alone goes on after a failed read (`FastaReader::read_one_seq_inner`), and
+/// any other failed read ends the run.
+pub fn read_ahead() -> RunRank {
+    CURRENT
+        .with(|current| current.borrow().clone())
+        .or_else(|| PROCESS.get().cloned())
+        .unwrap_or_default()
+        .at_start()
 }
 
 /// A thread made for one search of a run (a worker of its pool, `with_search_pool`) takes that

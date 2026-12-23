@@ -508,7 +508,7 @@ pub fn register_inputs(
                         let text = losat::web_adapter::query_error_text(&error);
                         String::from_utf8_lossy(&text).into_owned()
                     }
-                    QueryEnd::Input | QueryEnd::BlankLines => message,
+                    QueryEnd::Input | QueryEnd::BlankLines { .. } => message,
                 }),
             });
         }

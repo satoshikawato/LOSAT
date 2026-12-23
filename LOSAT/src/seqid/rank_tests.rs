@@ -294,6 +294,41 @@ fn a_noted_making_reads_nothing_and_its_printing_reads_where_it_ranked_a_gi() {
     assert_eq!(read(), Ok(Ranked::Last));
 }
 
+/// A read of LOSAT's own of the query input (`read_ahead`, blastx's read before the search and
+/// its read again for a repeated query) reads a copy of the run's rank as at its start: it fails
+/// where the run's first read fails, before the run's read and after it, and leaves the run's
+/// first read failing (line DBID item seqrank-junk, sre6 row db.sre.rpt.aj.16, whose read before
+/// the search took the run's one failure).
+#[test]
+fn a_read_ahead_reads_a_copy_of_the_run_rank_at_its_start() {
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Last,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let _run = enter(RunRank::new(prefer));
+    {
+        let _ahead = enter(super::read_ahead());
+        assert_eq!(read(), Err(RankError(param)));
+        assert_eq!(read(), Ok(Ranked::Last));
+    }
+    assert_eq!(read(), Err(RankError(param)));
+    {
+        let _again = enter(super::read_ahead());
+        assert_eq!(read(), Err(RankError(param)));
+    }
+    assert_eq!(read(), Ok(Ranked::Last));
+    // A readable value reads the same in the copy.
+    let _readable = enter(RunRank::new(GiRank::Last));
+    let _ahead = enter(super::read_ahead());
+    assert_eq!(read(), Ok(Ranked::Last));
+}
+
 /// NCBI's default where no rank was installed (LOSAT Web, the unit tests).
 #[test]
 fn the_default_rank_is_ncbis_default() {

@@ -843,7 +843,7 @@ fn read_parts_of<R: std::io::Read>(
             Err(ReadError::Parse {
                 code: ParseErrorCode::Eof,
                 ..
-            }) => break QueryEnd::EofError,
+            }) => break QueryEnd::EofError { warnings },
             Err(error) => break QueryEnd::Error { error, warnings },
         }
     };

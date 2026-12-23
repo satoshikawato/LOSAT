@@ -2520,7 +2520,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
         blastp_report_group(
             view.report_sort(sort),
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             section_joins(parsed),
         )
@@ -2537,7 +2537,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
             sort,
             num_alignments,
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             (parsed, FoundRecords::default()),
         )
@@ -2577,7 +2577,11 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
         hsps: None,
     };
     let order = |seq: &[(u32, [f64; 2])]| {
-        blastp_report_group(sort, 0, (&rows, seq), &titles, |_, _| false)
+        let given = crate::report::hit_sort::GivenScores {
+            seq_scores: seq,
+            row_ranges: &[],
+        };
+        blastp_report_group(sort, 0, (&rows, given), &titles, |_, _| false)
             .expect("hits")
             .aligned(3)
             .to_vec()
@@ -2652,8 +2656,16 @@ fn the_crash_models_read_the_found_record_in_a_subjects_place() {
     };
     let sort = crate::report::hit_sort::ReportSort::default();
     let frees = |found: FoundRecords<'_>| {
-        blastp_section_frees(view, sort, 2, 0, (&rows, &[]), &titles, (&parsed, found))
-            .expect("a merge")
+        blastp_section_frees(
+            view,
+            sort,
+            2,
+            0,
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
+            &titles,
+            (&parsed, found),
+        )
+        .expect("a merge")
     };
     let found = [((0, 1), query)];
     assert!(frees(FoundRecords::new(&found)));
@@ -2735,7 +2747,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
         let group = blastp_report_group(
             view.report_sort(sort),
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             section_joins(&parsed),
         )
@@ -2750,7 +2762,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
             sort,
             1,
             0,
-            (&rows, &[]),
+            (&rows, crate::report::hit_sort::GivenScores::NONE),
             &titles,
             &parsed,
             is_query,

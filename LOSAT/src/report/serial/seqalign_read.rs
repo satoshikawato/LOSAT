@@ -257,6 +257,13 @@ pub(crate) struct PairDenseg {
     /// length is NCBI's wrapped `TSeqPos` (`std_dense_seg`): the row's stop is then NCBI's
     /// (`AlignRow::seq_stop`).
     pub(crate) wrapped: [bool; 2],
+    /// Whether the segments of a Std-seg's Dense-seg do not cover a row's intervals
+    /// (`std_dense_seg`): in a segment whose length no width decided, a row whose letters are not
+    /// that length in its width, as a translated row's nucleotides past its last whole codon,
+    /// which NCBI's conversion (`CreateDensegFromStdseg`) drops. The row's ends in the Dense-seg
+    /// (`CAlnMap`'s, which the alignment display shows) are then not its range as stored
+    /// (`GetSeqRange`, which the sorts and the query cover read: `ReadAlign::row_range_of`).
+    pub(crate) truncated: bool,
 }
 
 impl PairDenseg {
@@ -302,6 +309,7 @@ impl PairDenseg {
             translated: false,
             first_minus: false,
             wrapped: [false; 2],
+            truncated: false,
         }
     }
 
@@ -1132,18 +1140,29 @@ impl<'a> ReadAlign<'a> {
             }
         }
         // The lengths of the segments that no width decided, from their first row with letters.
-        let (mut failure, mut success) = (false, false);
+        // Each row with letters in such a segment has its first's letters (above): where the
+        // length in the row's width is not those letters, the Dense-seg does not cover the row's
+        // interval (`PairDenseg::truncated`; a nucleotide row's letters past its last whole
+        // codon, which NCBI drops). A segment that a width decided covers each row exactly, or
+        // throws (`lengths_not_accurate(889)`).
+        let (mut failure, mut success, mut truncated) = (false, false, false);
         for seg in 0..lens.len() {
             if determined[seg] {
                 success = true;
                 continue;
             }
             if let Some(row) = (0..dim).find(|&row| cells[seg * dim + row] != NARROW_NONE) {
+                let letters = u64::from(lens[seg]);
                 match rows[row].width {
                     3 => lens[seg] /= 3,
                     0 => failure = true,
                     _ => {}
                 }
+                truncated |= (0..dim).any(|row| {
+                    cells[seg * dim + row] != NARROW_NONE
+                        && rows[row].width > 0
+                        && u64::from(lens[seg]) * u64::from(rows[row].width) != letters
+                });
             }
         }
         let has_widths = match (failure, success) {
@@ -1209,6 +1228,7 @@ impl<'a> ReadAlign<'a> {
         );
         pair.translated = true;
         pair.wrapped = [rows[0].wrapped, rows[1].wrapped];
+        pair.truncated = truncated;
         Ok(pair)
     }
 }

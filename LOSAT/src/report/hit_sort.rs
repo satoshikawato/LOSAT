@@ -107,14 +107,56 @@ pub(crate) struct HspScores {
     pub(crate) seq_percent_identity: f64,
 }
 
-/// The `seq_evalue` and `seq_percent_identity` of HSP `index` among `given` (by HSP index,
-/// increasing: `pairwise::PairwiseConfig::seq_scores`), `None` where it has neither.
-pub(crate) fn given_seq_scores(given: &[(u32, [f64; 2])], index: usize) -> Option<[f64; 2]> {
-    let index = u32::try_from(index).ok()?;
-    given
-        .binary_search_by_key(&index, |(at, _)| *at)
+/// The 1-based ranges `(from, to)` of an HSP's rows (query, subject) as its Seq-align stores
+/// them, where they are not those of its row (`HspScores::of`), `None` for a row that is.
+pub(crate) type GivenRowRanges = [Option<(usize, usize)>; 2];
+
+/// What the Seq-aligns of an archive give of a query's HSPs that their rows do not hold, each
+/// list by HSP index (`HspIndex`) in increasing order (`blast_formatter`'s
+/// `pairwise::PairwiseConfig::seq_scores` and `PairwiseConfig::row_ranges`); none for a search's
+/// report (`GivenScores::NONE`). [`GivenScores::scores`] is the one reader of an HSP's values for
+/// the report's sorts, the models of their reads and the description table's columns.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct GivenScores<'a> {
+    /// The `seq_evalue` and `seq_percent_identity` of the HSPs whose Seq-aligns carry either
+    /// (`HspScores::seq_evalue`).
+    pub(crate) seq_scores: &'a [(u32, [f64; 2])],
+    /// The ranges of the rows of the HSPs whose Seq-aligns store other ranges than their rows'
+    /// ends say (`seqalign_read::PairDenseg::truncated`).
+    pub(crate) row_ranges: &'a [(u32, GivenRowRanges)],
+}
+
+impl GivenScores<'_> {
+    /// No values given (a search's report).
+    pub(crate) const NONE: GivenScores<'static> = GivenScores {
+        seq_scores: &[],
+        row_ranges: &[],
+    };
+
+    /// The values of the HSP whose row is `hit` and whose index (`HspIndex`) `index` gives (asked
+    /// only where values are given): [`HspScores::of`] its row, with its rows' ranges and its
+    /// `seq_` scores where they are given.
+    pub(crate) fn scores(
+        &self,
+        hit: &PairwiseHit,
+        index: impl FnOnce() -> Option<usize>,
+    ) -> HspScores {
+        if self.seq_scores.is_empty() && self.row_ranges.is_empty() {
+            return HspScores::of(hit);
+        }
+        let Some(index) = index().and_then(|index| u32::try_from(index).ok()) else {
+            return HspScores::of(hit);
+        };
+        let ranges = given_value(self.row_ranges, index).unwrap_or([None; 2]);
+        HspScores::of_rows(hit, ranges).with_seq_scores(given_value(self.seq_scores, index))
+    }
+}
+
+/// The value of HSP `index` in `list` (by HSP index, increasing), `None` where it has none.
+fn given_value<T: Copy>(list: &[(u32, T)], index: u32) -> Option<T> {
+    list.binary_search_by_key(&index, |&(at, _)| at)
         .ok()
-        .map(|at| given[at].1)
+        .map(|at| list[at].1)
 }
 
 /// What a sort's comparator read of an HSP where NCBI's read throws (`SortedHits::unconverted_read`).
@@ -138,8 +180,16 @@ impl HspScores {
     /// Seq-align (`seqalign::row_seq_range` of the 1-based coordinates that the report shows,
     /// from <= to after the swap of a minus strand; a translated row of a plus frame that runs
     /// from its high end, the least and greatest nucleotide of its Std-seg's intervals), or the
-    /// `TSeqPos` range of a BLASTN `-db` HSP whose Seq-align query start is below 0.
+    /// `TSeqPos` range of a BLASTN `-db` HSP whose Seq-align query start is below 0. The report's
+    /// readers read it through [`GivenScores::scores`], which gives an archive's ranges where its
+    /// Seq-align stores other ranges than the row's ends say.
     pub(crate) fn of(hit: &PairwiseHit) -> Self {
+        Self::of_rows(hit, [None; 2])
+    }
+
+    /// [`Self::of`] with the 1-based ranges of the rows that `given` gives in place of the row's
+    /// (`GivenScores::scores`; no BLASTN `-db` HSP whose query start is below 0 has any).
+    fn of_rows(hit: &PairwiseHit, given: GivenRowRanges) -> Self {
         use crate::report::serial::seqalign::{row_residues, row_seq_range, AlignRow};
         if let Some(left) = hit.left_of_record() {
             return Self::of_left_of_record(
@@ -158,13 +208,16 @@ impl HspScores {
         let range = |ends: (usize, usize), frame: Option<i8>, row: AlignRow| {
             row_seq_range(ends, frame.is_some_and(|f| f > 0), row_residues(ops, row))
         };
+        let [query, subject] = given;
         let values = Self::of_values(
             h.bit_score,
             h.e_value,
             hit.seqalign_num_ident,
             h.length,
-            range((h.q_start, h.q_end), hit.query_frame, AlignRow::Query),
-            range((h.s_start, h.s_end), hit.subject_frame, AlignRow::Subject),
+            query.unwrap_or_else(|| range((h.q_start, h.q_end), hit.query_frame, AlignRow::Query)),
+            subject.unwrap_or_else(|| {
+                range((h.s_start, h.s_end), hit.subject_frame, AlignRow::Subject)
+            }),
         );
         match hit.edge.as_unconverted() {
             Some(untranslated) => Self {

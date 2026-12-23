@@ -1539,6 +1539,7 @@ pub(super) fn print_object(
         global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        row_ranges: Vec::new(),
         strandless_query_rows: Vec::new(),
         seq_align_ids: Vec::new(),
     };
@@ -1762,6 +1763,7 @@ pub(super) fn print_object(
             (
                 &mut q_hits,
                 &mut config.seq_scores,
+                &mut config.row_ranges,
                 &mut config.strandless_query_rows,
             ),
         )?;
@@ -2940,6 +2942,7 @@ fn object_query_reads<'r>(
     let mut loaded = vec![false; sources.len()];
     let mut hits = Vec::new();
     let mut seq = Vec::new();
+    let mut ranges = Vec::new();
     let mut strandless = Vec::new();
     for pq in planned {
         build_query_hits(
@@ -2958,12 +2961,13 @@ fn object_query_reads<'r>(
             matrix,
             (usize::MAX, 0),
             None,
-            (&mut hits, &mut seq, &mut strandless),
+            (&mut hits, &mut seq, &mut ranges, &mut strandless),
         )?;
-        let scores = |i: usize| {
-            crate::report::hit_sort::HspScores::of(&hits[i])
-                .with_seq_scores(crate::report::hit_sort::given_seq_scores(&seq, i))
+        let given = crate::report::hit_sort::GivenScores {
+            seq_scores: &seq,
+            row_ranges: &ranges,
         };
+        let scores = |i: usize| given.scores(&hits[i], || Some(i));
         let loads: Vec<_> = pairwise_reads(pq, shown, scores, reading)
             .subjects()
             .into_iter()
@@ -3286,6 +3290,7 @@ fn validate_object_hits<'r>(
         // The `seq_` scores of `q_hits` that `-sorthits 3` compares (`build_query_hits`), so that
         // the sections modelled here are sorted as the writer's (`PairwiseConfig::seq_scores`).
         let mut q_seq = Vec::new();
+        let mut q_ranges = Vec::new();
         let mut q_strandless = Vec::new();
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
         let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
@@ -3359,8 +3364,12 @@ fn validate_object_hits<'r>(
                 matrix,
                 (usize::MAX, 0),
                 None,
-                (&mut q_hits, &mut q_seq, &mut q_strandless),
+                (&mut q_hits, &mut q_seq, &mut q_ranges, &mut q_strandless),
             )?;
+            let q_given = crate::report::hit_sort::GivenScores {
+                seq_scores: &q_seq,
+                row_ranges: &q_ranges,
+            };
             section_found_proteins(
                 &pq.runs,
                 sources,
@@ -3374,7 +3383,7 @@ fn validate_object_hits<'r>(
                 num_alignments,
                 q,
                 (&pq.self_runs, &pq.hsp_queries),
-                (&q_hits, &q_seq),
+                (&q_hits, q_given),
                 &q_strandless,
                 &q_subject_titles,
                 &q_run_parsed,
@@ -3391,7 +3400,7 @@ fn validate_object_hits<'r>(
                 report_sort,
                 num_alignments,
                 q,
-                (&q_hits, &q_seq),
+                (&q_hits, q_given),
                 &q_subject_titles,
                 &q_run_parsed,
                 (nucleotide, rows_nucleotide),
@@ -3414,7 +3423,7 @@ fn validate_object_hits<'r>(
 /// `QueryGroup::read_order` of the writer's groups and sort (`reading`) of the query's HSPs, each
 /// with its subject (`PlannedQuery::subject_of`, its `build_query_hits` row's; parsed as the
 /// subject of its hit, `PlannedQuery::subjects_parsed`). `scores` gives the values of the HSP `i`
-/// (`HspScores::of` its row), which the order reads only where the sort sorts
+/// (`GivenScores::scores` of its row), which the order reads only where the sort sorts
 /// (`reading.sort.sorts()`).
 fn pairwise_reads(
     pq: &PlannedQuery<'_>,
@@ -3442,7 +3451,9 @@ fn pairwise_reads(
 /// read with the table's scores, whose values go there by the HSP's index in `out` where they can
 /// give the table its row (`TableSink`, `report::pairwise::GivenRows`).
 /// `seq_out`: under `-sorthits 3`, the `seq_` scores of the HSPs kept (`PlannedQuery::seq_scores`),
-/// which the writer's sort compares. `strandless_out`: the HSPs, by index in `out`, whose
+/// which the writer's sort compares. `ranges_out`: the ranges of the rows as stored of the HSPs,
+/// by index in `out`, whose Dense-seg does not cover them (`PairDenseg::truncated`;
+/// `PairwiseConfig::row_ranges`). `strandless_out`: the HSPs, by index in `out`, whose
 /// translated query row has a strand other than plus and minus
 /// (`PairwiseConfig::strandless_query_rows`).
 #[allow(clippy::too_many_arguments)]
@@ -3462,14 +3473,16 @@ fn build_query_hits<'r>(
     matrix: ScoringMatrix,
     (keep_s_idx_end, align_s_idx_end): (usize, usize),
     given: Option<&RefCell<Vec<(u32, TableValues)>>>,
-    (out, seq_out, strandless_out): (
+    (out, seq_out, ranges_out, strandless_out): (
         &mut Vec<PairwiseHit>,
         &mut Vec<(u32, [f64; 2])>,
+        &mut Vec<(u32, crate::report::hit_sort::GivenRowRanges)>,
         &mut Vec<u32>,
     ),
 ) -> Result<()> {
     out.clear();
     seq_out.clear();
+    ranges_out.clear();
     strandless_out.clear();
     // Under a sort, `validate_object_hits` refused the Seq-aligns whose `seq_` scores do not read
     // that NCBI reads (`sorted_unread_refusal`): the others are read without them.
@@ -3545,6 +3558,16 @@ fn build_query_hits<'r>(
             }
             Err(other) => return Err(read_stop(other)),
         };
+        // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
+        // A Dense-seg that does not cover a row's intervals (`PairDenseg::truncated`): the hit's
+        // ends are its `CAlnMap`'s, which the display shows; the sorts and the query cover read
+        // the rows as stored (`GetSeqRange`). Each branch below makes one hit, at `out.len()`.
+        if ds.truncated {
+            ranges_out.push((
+                u32::try_from(out.len()).unwrap_or(u32::MAX),
+                [0, 1].map(|row| row_range(align, row, Some(&ds))),
+            ));
+        }
         if empty_rows(&ds, translated) {
             out.push(empty_rows_hit(align, &ds, q_idx, s_idx, &context).map_err(read_stop)?);
             continue;
@@ -4567,7 +4590,7 @@ fn refuse_anchored_aborts(
     num_alignments: usize,
     q: usize,
     (self_runs, hsp_queries): (&[bool], &[SeqKey]),
-    hits: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    hits: (&[PairwiseHit], crate::report::hit_sort::GivenScores<'_>),
     strandless: &[u32],
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<ParsedSubject>>],
@@ -5177,14 +5200,21 @@ impl HspScratch {
 /// intervals, whatever the order of its segments and whether they are whole codons, not the
 /// ends of the Dense-seg that it converts to), `(0, 0)` for a row whose range does not read
 /// (which `SortValues::unread_rows` marks, or which nothing reads); `ds` is the Seq-align's
-/// Dense-seg where the caller has read it (`ReadAlign::row_range_of`). The one reader of these
-/// ranges for the report's Seq-aligns (`sort_values`, `no_bioseq_hit`).
+/// Dense-seg where the caller has read it (`ReadAlign::row_range_of`). Of `row_range`, the one
+/// reader of these ranges for the report's Seq-aligns (`sort_values`, `no_bioseq_hit`, and the
+/// ranges that `build_query_hits` gives a converted hit's sorts and query cover where its
+/// Dense-seg does not cover a row, `PairDenseg::truncated`).
 fn row_ranges(align: &ReadAlign<'_>, ds: Option<&PairDenseg>) -> [(usize, usize); 2] {
-    [0, 1].map(|row| {
-        align
-            .row_range_of(row, ds)
-            .map_or((0, 0), |(from, to)| (from as usize + 1, to as usize + 1))
-    })
+    [0, 1].map(|row| row_range(align, row, ds).unwrap_or((0, 0)))
+}
+
+/// The 1-based range (from, to) of row `row` of `align` (`row_ranges`), `None` where it does not
+/// read.
+fn row_range(align: &ReadAlign<'_>, row: usize, ds: Option<&PairDenseg>) -> Option<(usize, usize)> {
+    align
+        .row_range_of(row, ds)
+        .ok()
+        .map(|(from, to)| (from as usize + 1, to as usize + 1))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4306

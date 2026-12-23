@@ -660,8 +660,10 @@ fn high_end_row(
 /// The 1-based range `(from, to)` of a row of a report's `Hit` whose shown start and end are
 /// `ends`: what NCBI's sorts and coverage read of the row of the Seq-align
 /// (`CSeq_align::GetSeqRange`, `GetSeqStart` and `GetSeqStop`), for a row that a search wrote
-/// or that `hsp_core`'s rebuild of an archive's segments checked (`blast_formatter`'s reads of a
-/// Seq-align read its rows as stored, `blast_formatter::pairwise::row_ranges`). A translated row
+/// or that `hsp_core`'s rebuild of an archive's segments checked, whose Dense-seg covers the
+/// row's intervals (where it does not, `seqalign_read::PairDenseg::truncated`, the report reads
+/// the row as stored, `hit_sort::GivenScores`; `blast_formatter`'s other reads of a Seq-align
+/// read its rows as stored, `blast_formatter::pairwise::row_ranges`). A translated row
 /// of a plus frame (`plus_frame`) that runs from its high end (`high_end_row`, `residues` its
 /// residues in each segment, `row_residues`) is the Std-seg's, whose range is the least and
 /// greatest nucleotide of its intervals: `(low, high)`, where its ends say only its first and

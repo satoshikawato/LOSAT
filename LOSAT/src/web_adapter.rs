@@ -293,11 +293,11 @@ pub use crate::report::archive::strategy::StrategyFile;
 /// What LOSAT Web reads of the arguments of a search that may write `-export_search_strategy`
 /// (`search_files`): the name of the strategy file, the program's label in NCBI's messages, the
 /// files that the search reads, `-query`, `-subject`, the PSSM inputs (`-in_pssm`, `-in_msa`),
-/// psiblast's PHI-BLAST pattern file (`-phi_pattern`) and BLASTN's `-window_masker_db`, and what the
-/// search reads from the run's working directory: the
-/// filters of the database of `-db` (`filter`, `None` without `-db`) and BLASTN's `-filtering_db`
-/// (`repeats`). The files that the run writes (`-logfile`, `-out_pssm`, `-out_ascii_pssm`) are
-/// files of its table, which the strategy file shares as on the command line (line WQA D37).
+/// psiblast's PHI-BLAST pattern file (`-phi_pattern`) and BLASTN's `-window_masker_db`, and what
+/// the search reads from the run's working directory: the filters of the database of `-db`
+/// (`filter`, `None` without `-db`) and BLASTN's `-filtering_db` (`repeats`). The files that the
+/// run writes (`-logfile`, `-out_pssm`, `-out_ascii_pssm`) are files of its table, which the
+/// strategy file shares as on the command line (line WQA D37).
 struct SearchFiles<'a> {
     strategy: Option<&'a std::path::Path>,
     label: &'a str,

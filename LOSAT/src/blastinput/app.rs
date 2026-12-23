@@ -207,7 +207,7 @@ impl ErrorAfterBatchReports {
     /// query of the failing batch (`query`) and that of the batch of its UTF8String read (`utf8`),
     /// so that a step of the run asks both against the run's queries.
     #[cold]
-    pub(crate) fn numbered_from(mut self, start: usize) -> Self {
+    pub(crate) fn in_run_from(mut self, start: usize) -> Self {
         self.query = self.query.map(|query| start + query);
         if let Some(read) = self.utf8.as_mut() {
             read.query += start;

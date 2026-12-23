@@ -9285,7 +9285,7 @@ fn x_search_block_again<'r, 'o>(
 ) -> Result<XBlockFailure> {
     // The block's call numbers its queries from the block's first: the run's numbering from here
     // on, for the failed batch's query and its UTF8String read alike (`write_failed_batch`).
-    let mut failure = failure.numbered_from(block.start);
+    let mut failure = failure.in_run_from(block.start);
     let mut failed = failure.query.expect("a failure of a batch");
     let failed_start = loop {
         let (_, searched_start) = batches.start_of(failed);
@@ -9371,7 +9371,7 @@ fn x_search_block_again<'r, 'o>(
             Err(error) => {
                 match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
                     Ok(earlier) if earlier.query.is_some() => {
-                        failure = earlier.numbered_from(block.start);
+                        failure = earlier.in_run_from(block.start);
                         failed = failure.query.expect("checked above");
                     }
                     Ok(earlier) => return Err(earlier.into()),
@@ -9449,7 +9449,7 @@ fn x_write_block_failure(
 /// query is `searched_start`, after the reports of the batches before it (`again`: the block's
 /// batches before it were searched again, which released the batch's request): `search` writes
 /// the batch's messages and posts and ends with `failure`'s error (in the run's numbering,
-/// `ErrorAfterBatchReports::numbered_from`).
+/// `ErrorAfterBatchReports::in_run_from`).
 #[derive(Debug)]
 struct XBlockFailure {
     failed: usize,

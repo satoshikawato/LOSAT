@@ -2615,7 +2615,7 @@ fn a_subject_released_before_the_first_title_that_posts_is_known_to_the_blocks()
 // Audit B of PR #2201 (2026-12-23; a warning from a query never reached): with three databases
 // (`multidb/pa`, `ids/noacc_v5`, `t5/pdo5_same`) the prefetch of a batch fails (exit 2), and a
 // batch after it in the same block reads a UTF8String title. The failure names its batch and the
-// batch of a UTF8String read in the run's numbering (`ErrorAfterBatchReports::numbered_from`), so
+// batch of a UTF8String read in the run's numbering (`ErrorAfterBatchReports::in_run_from`), so
 // the blocks write NCBI's messages of the queries before the failure only, as the search of all
 // queries: the status, stdout and stderr of `=0`. Queries `in/b_small.faa` of the audit, a batch
 // each, in blocks of 200 letters (two queries each), outfmt 6 and 5.

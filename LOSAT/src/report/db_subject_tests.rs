@@ -4225,6 +4225,12 @@ fn a_throw_in_one_batch_is_not_the_throw_of_a_report_whose_batch_finds_the_subje
         assert!(!loads.stops_report_in(found, 0), "{case}");
         assert!(loads.in_report(found).thrown(0).is_none(), "{case}");
         assert!(!loads.in_report(found).stops_report(0), "{case}");
+        // A report's throw is a throw of the call (`pairwise::group_thrown_load` asks the call's
+        // answer before it reads the report's query; line DBID dlz-thr-f0 fix 3).
+        for (report, key) in [(found, 0), (unfound, 0), (found, 1), (unfound, 1)] {
+            let call = loads.thrown(key).is_some();
+            assert!(call || loads.thrown_in(report, key).is_none(), "{case}");
+        }
         // The run ends at the unfound report's first alignment where that is subject 0's.
         assert_eq!(run.ended(), unfound_hits[0] == 0, "{case}");
     }

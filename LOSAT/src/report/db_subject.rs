@@ -12431,9 +12431,10 @@ impl HitLoads {
             if let Some(done @ (Read::Loads(_) | Read::Shown(_) | Read::Found)) = state[hit] {
                 return done;
             }
-            let now = match first(hit) {
+            let key = reads.hits[hit].first().copied();
+            let now = match key.and_then(parsed) {
                 // The scope finds a query for the hit's id before the data loader is asked.
-                Some(_) if reads.hits[hit].first().is_some_and(|&key| found(key)) => Read::Found,
+                Some(_) if key.is_some_and(found) => Read::Found,
                 Some(subject) => {
                     let (load, place) = walk.borrow_mut().load_place(subject);
                     if let Some(slot) = places.borrow_mut().get_mut(hit) {
@@ -12869,16 +12870,22 @@ impl HitLoads {
     /// gives before its data loader is asked, so that no lookup there throws, though a report of
     /// another batch of the call threw at it (review 1 of line DBID dlz-thr-f0, B1). The one
     /// answer of each report's throw ([`HitLoads::stops_report_in`],
-    /// [`HitLoads::describes_thrown_in`], [`ScopeLoads::thrown`]).
+    /// [`HitLoads::describes_thrown_in`], [`ScopeLoads::thrown`]), which is never a throw where
+    /// the call's answer is none: that is asked first, and the finds are searched only for a throw
+    /// (line DBID dlz-thr-f0 fix 3: a check of a subject that throws in no report, as every check
+    /// of a run where none throws, does what the call's answer alone does; the writers of BLASTP's
+    /// pairwise reports ask the call's answer before they read a group's query,
+    /// `report::pairwise::group_thrown_load`).
     pub fn thrown_in(
         &self,
         report: usize,
         key: usize,
     ) -> Option<&crate::ncbi_exception::NcbiException> {
+        let thrown = self.thrown(key)?;
         if self.found(report, key) {
             return None;
         }
-        self.thrown(key)
+        Some(thrown)
     }
 
     /// Whether the throw at subject `key` ends the query's report or the run
@@ -12890,9 +12897,10 @@ impl HitLoads {
     }
 
     /// [`HitLoads::stops_report`] in the report `report`: never where the scope of its batch finds
-    /// the subject as a query ([`HitLoads::thrown_in`]).
+    /// the subject as a query ([`HitLoads::thrown_in`]); the finds are searched only for a throw
+    /// that ends a report, as `thrown_in` searches them.
     pub fn stops_report_in(&self, report: usize, key: usize) -> bool {
-        !self.found(report, key) && self.stops_report(key)
+        self.stops_report(key) && !self.found(report, key)
     }
 
     /// Whether the load of some subject throws (`HitLoad::Throws`).

@@ -1688,12 +1688,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
                 database,
                 true,
                 // In the scope of this query's batch (`HitLoads::thrown_in`).
-                thrown_load(
-                    loads.in_report(group_query(group)),
-                    parsed_subjects,
-                    subject,
-                )
-                .is_some(),
+                group_thrown_load(loads, group, parsed_subjects, subject).is_some(),
                 subject,
             )
         },
@@ -2126,10 +2121,10 @@ impl<'a> DatabaseHeading<'a> {
 }
 
 /// `x_pairwise_par::QuerySections::thrown` of a report whose subjects' loads are `loads` (those of
-/// the query's report, `HitLoads::in_report`, or the call's record of a call of one batch,
-/// `HitLoads::merged`) and whose subjects with parsed Seq-ids are `parsed`, by subject index: the
-/// exception of subject `s_idx`'s load where it throws (`ScopeLoads::thrown`), and whether its
-/// Seq-align id is local (`ParsedSubject::alignment_id_is_local`).
+/// the query's report, `HitLoads::in_report` in `group_thrown_load`, or the call's record of a
+/// call of one batch, `HitLoads::merged`) and whose subjects with parsed Seq-ids are `parsed`, by
+/// subject index: the exception of subject `s_idx`'s load where it throws (`ScopeLoads::thrown`),
+/// and whether its Seq-align id is local (`ParsedSubject::alignment_id_is_local`).
 fn thrown_load<'l>(
     loads: crate::report::db_subject::ScopeLoads<'l>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -2137,6 +2132,21 @@ fn thrown_load<'l>(
 ) -> Option<(&'l crate::ncbi_exception::NcbiException, bool)> {
     let exception = loads.thrown(s_idx as usize)?;
     Some((exception, alignment_id_local(parsed, s_idx)))
+}
+
+/// `thrown_load` in the report of the query of `group` (`HitLoads::thrown_in`), for the writers
+/// whose call is of every batch (BLASTP's, psiblast's and deltablast's). A report's throw is a
+/// throw of the call (`HitLoads::thrown_in` asks the call's answer first), which is asked here
+/// before the query is read (`group_query`, a lookup of the hits of the group's first subject): a
+/// report where no load throws reads the query for no subject (line DBID dlz-thr-f0 fix 3).
+fn group_thrown_load<'l>(
+    loads: &'l crate::report::db_subject::HitLoads,
+    group: &super::x_pairwise_par::QueryGroup<'_>,
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    s_idx: u32,
+) -> Option<(&'l crate::ncbi_exception::NcbiException, bool)> {
+    thrown_load(loads.merged(), parsed, s_idx)?;
+    thrown_load(loads.in_report(group_query(group)), parsed, s_idx)
 }
 
 /// Whether subject `s_idx` of a report whose subjects with parsed Seq-ids are `parsed` (by subject
@@ -5233,11 +5243,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
     ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(
-            self.loads.in_report(group_query(group)),
-            self.parsed_subjects,
-            s_idx,
-        )
+        group_thrown_load(self.loads, group, self.parsed_subjects, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {

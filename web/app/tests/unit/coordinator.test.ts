@@ -37,7 +37,9 @@ import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft
 import {
   Coordinator,
   formatCommand,
+  madeAlignments,
   madeFormat,
+  NotMadeError,
   sessionArchiveOf,
   type MadeOutput,
   type RunView,
@@ -1831,7 +1833,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     const queued = coordinator.format(runId, '5');
     // Queued once the program's describe is read (`format` decides then, R4-1).
     while ((coordinator.state.get().formats ?? []).length === 0) await tick();
-    coordinator.cancelFormat(runId, '5');
+    coordinator.cancelFormat({ runId, value: '5' });
     await expect(queued).rejects.toBeInstanceOf(RunCancelledError);
     engine.finish(running);
     await waitFor(coordinator, running, 'completed');
@@ -1841,7 +1843,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     engine.hold = true;
     const active = coordinator.format(runId, '5');
     while (engine.toolRuns.length === 0) await tick();
-    coordinator.cancelFormat(runId, '5');
+    coordinator.cancelFormat({ runId, value: '5' });
     await expect(active).rejects.toBeInstanceOf(RunCancelledError);
     engine.hold = false;
     expect((await coordinator.format(runId, '5')).kind).toBe('made');
@@ -1860,7 +1862,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     engine.abortError = new Error('The engine stopped');
     const active = coordinator.format(runId, '5');
     while (engine.toolRuns.length === 0) await tick();
-    coordinator.cancelFormat(runId, '5');
+    coordinator.cancelFormat({ runId, value: '5' });
     await expect(active).rejects.toBeInstanceOf(RunCancelledError);
     expect(coordinator.formatted(runId, '5')).toBeUndefined();
   });
@@ -2127,6 +2129,233 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
   });
 });
 
+// Line WPUB's DECISIONS 66 (Owner 2026-12-22): the results screen reads the headings and alignments of the subjects
+// that the run's stored outfmt 0 does not show from blast_formatter's outfmt 0 of the run's archive, made once per run
+// in the queue of the runs, through the one tool path, kept with the run, and none of its outputs.
+describe("Coordinator.alignments: the results screen's outfmt 0 text of every subject, made from a run's archive", () => {
+  it('makes it once per run, in the queue, with the hit list of the records; not an output; deleted with the run', async () => {
+    const engine = new ToolEngine();
+    const { coordinator, data } = setup(engine);
+    const runId = await completedSearch(engine, coordinator, { ...request, extra: ['-max_target_seqs', '5', '-num_alignments', '2', '-line_length', '30'] });
+    const running = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, running, 'running');
+    const first = coordinator.alignments(runId, 7);
+    const second = coordinator.alignments(runId, 7);
+    while ((coordinator.state.get().formats ?? []).length < 1) await tick();
+    // Queued behind the search that has the engine, and shown as made for the results screen, not as an output.
+    expect(coordinator.state.get().formats).toEqual([{ runId, runNumber: 1, value: '0', alignments: true }]);
+    engine.finish(running);
+    const made = await first;
+    expect(await second).toBe(made);
+    expect(engine.toolRuns).toHaveLength(1);
+    const { snapshot } = viewOf(coordinator, runId)!;
+    // outfmt 0 is blast_formatter's default: not written.
+    expect(engine.toolRuns[0]!.argv).toEqual(['blast_formatter', '-archive', archiveFileName(snapshot), '-num_descriptions', '0', '-num_alignments', '7', '-line_length', '30']);
+    expect(engine.toolRuns[0]!.argv).toEqual(madeAlignments(snapshot, 7, await coordinator.formatterDescription()).argv);
+    expect(made.kind).toBe('made');
+    const text = new TextDecoder().decode(await data.readToolOutputRange(made.id, 'stdout', 0, made.stdoutSize));
+    expect(text).toContain('# losat blast_formatter -archive');
+    // Asked again once made: the same text, no other tool run; the run's outfmt 0 is still its stored one.
+    expect(await coordinator.alignments(runId, 7)).toBe(made);
+    expect(engine.toolRuns).toHaveLength(1);
+    expect(coordinator.formatted(runId, '0')).toEqual({ kind: 'stored', output: 0 });
+    expect(coordinator.formatted(runId, '5')).toBeUndefined();
+    expect(coordinator.state.get().formats).toEqual([]);
+    // Kept with the run (`openToolRun`'s `madeFrom`): it goes when the run is deleted.
+    await data.deleteRun(runId);
+    await expect(data.readToolOutputRange(made.id, 'stdout', 0, made.stdoutSize)).rejects.toThrow();
+  });
+
+  it("rejects a run without its archive and blast_formatter's refusal as the run's answer (NotMadeError), and asks no tool again", async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const runId = await completedSearch(engine, coordinator);
+    engine.refusal = 'BLAST options error: not formatted\n';
+    for (let i = 0; i < 2; i++) {
+      const refused = coordinator.alignments(runId, 3);
+      await expect(refused).rejects.toThrow(/^BLAST options error: not formatted$/);
+      await expect(refused).rejects.toBeInstanceOf(NotMadeError);
+    }
+    expect(engine.toolRuns).toHaveLength(1);
+    delete engine.refusal;
+    engine.archiveDiscard = 'diagnostics';
+    const lost = await completedSearch(engine, coordinator);
+    await expect(coordinator.alignments(lost, 3)).rejects.toThrow('the archive of run 2 is not stored');
+    await expect(coordinator.alignments(lost, 3)).rejects.toBeInstanceOf(NotMadeError);
+    expect(engine.toolRuns).toHaveLength(1);
+  });
+
+  // The fake engine writes the outfmt 0 text that a test gives for blast_formatter (`FakeEngineOptions.formatterText`).
+  it("serves blast_formatter's standard output as written, read by range from the run's tool output", async () => {
+    const text = 'BLASTN 2.17.0+\n\n\nQuery= q0\n\nLength=100\n\n\n> s1 one\nLength=500\n\n';
+    const asked: Array<readonly string[]> = [];
+    const engine = new FakeEngine({ formatterText: (argv) => (asked.push(argv), text) });
+    const { coordinator, data } = setup(engine);
+    const runId = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, runId, 'completed');
+    const made = await coordinator.alignments(runId, 4);
+    expect(asked).toHaveLength(1);
+    // A hit list of 4 is asked as 5, the fewest that blast_formatter takes without a warning (`alignmentsFormatterArgv`).
+    expect(asked[0]!.slice(-4)).toEqual(['-num_descriptions', '0', '-num_alignments', '5']);
+    expect(made.stdoutSize).toBe(text.length);
+    expect(new TextDecoder().decode(await data.readToolOutputRange(made.id, 'stdout', 33, made.stdoutSize))).toBe(text.slice(33));
+  });
+
+  // Review MAIN N2: the job is stopped where its progress is shown, through the one stop of the outputs made from a run's
+  // archive (`cancelFormat` of the job as `AppState.formats` shows it); a search queued behind it then starts.
+  it('cancels it queued or running as an output is cancelled (cancelFormat of its job); a later request makes it again; the queue goes on', async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const runId = await completedSearch(engine, coordinator);
+    const running = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, running, 'running');
+    const queued = coordinator.alignments(runId, 3);
+    const [waiting] = coordinator.state.get().formats!;
+    expect(waiting).toEqual({ runId, runNumber: 1, value: '0', alignments: true });
+    // outfmt 0 as an output of the run is another job: its cancel leaves this one.
+    coordinator.cancelFormat({ runId, value: '0' });
+    expect(coordinator.state.get().formats).toEqual([waiting]);
+    coordinator.cancelFormat(waiting!);
+    await expect(queued).rejects.toBeInstanceOf(RunCancelledError);
+    expect(coordinator.state.get().formats).toEqual([]);
+    engine.finish(running);
+    await waitFor(coordinator, running, 'completed');
+    await tick();
+    expect(engine.toolRuns).toHaveLength(0);
+
+    engine.hold = true;
+    const active = coordinator.alignments(runId, 3);
+    while (engine.toolRuns.length === 0) await tick();
+    const behind = (await coordinator.enqueue(request)).runId!;
+    expect(statusOf(coordinator, behind)).toBe('queued');
+    coordinator.cancelFormat(coordinator.state.get().formats![0]!);
+    await expect(active).rejects.toBeInstanceOf(RunCancelledError);
+    await waitFor(coordinator, behind, 'running');
+    expect(coordinator.state.get().formats).toEqual([]);
+    engine.finish(behind);
+    await waitFor(coordinator, behind, 'completed');
+    engine.hold = false;
+    expect((await coordinator.alignments(runId, 3)).kind).toBe('made');
+    expect(engine.toolRuns).toHaveLength(2);
+  });
+
+  // I3F (DECISIONS 54 form (1)): under a negative list the job also asks blast_formatter for each HSP's subject Seq-ids
+  // (`-outfmt "6 sseqid sallseqid"`) on the same archive, after the outfmt 0 text, through the same tool path, kept with
+  // the run (domain/made-seqids.ts); a run without one asks nothing more.
+  it("asks for each subject's Seq-ids after the text under a negative list only, on the same archive, kept with the run", async () => {
+    const engine = new ToolEngine();
+    const { coordinator, data } = setup(engine);
+    const plain = await completedSearch(engine, coordinator, { ...request, extra: ['-seqidlist', 'list.txt', '-taxids', '9606'] });
+    const text = await coordinator.alignments(plain, 3);
+    expect(engine.toolRuns.map((run) => run.argv.includes('-outfmt'))).toEqual([false]);
+    expect(text.seqIds).toBeUndefined();
+    const listed = await completedSearch(engine, coordinator, { ...request, extra: ['-negative_taxids', '10090', '-line_length', '30'] });
+    const made = await coordinator.alignments(listed, 3);
+    const { snapshot } = viewOf(coordinator, listed)!;
+    expect(engine.toolRuns.slice(1).map((run) => run.argv)).toEqual([
+      madeAlignments(snapshot, 3, await coordinator.formatterDescription()).argv,
+      ['blast_formatter', '-archive', archiveFileName(snapshot), '-outfmt', '6 sseqid sallseqid'],
+    ]);
+    expect(engine.toolRuns[2]!.directory).toEqual(engine.toolRuns[1]!.directory);
+    expect(made.seqIds).toBeDefined();
+    const rows = new TextDecoder().decode(await data.readToolOutputRange(made.seqIds!.id, 'stdout', 0, made.seqIds!.stdoutSize));
+    expect(rows).toContain(`-outfmt 6 sseqid sallseqid`);
+    // Asked again once made: no other tool run.
+    expect(await coordinator.alignments(listed, 3)).toBe(made);
+    expect(engine.toolRuns).toHaveLength(3);
+    await data.deleteRun(listed);
+    await expect(data.readToolOutputRange(made.seqIds!.id, 'stdout', 0, made.seqIds!.stdoutSize)).rejects.toThrow();
+  });
+
+  it('makes the text without the Seq-ids where blast_formatter refuses them: the headings of several lines are then withheld', async () => {
+    const engine = new ToolEngine();
+    const { coordinator, data } = setup(engine);
+    const listed = await completedSearch(engine, coordinator, { ...request, extra: ['-negative_seqidlist', 'neg.txt'] });
+    const runTool = engine.runTool.bind(engine);
+    engine.runTool = (argv, options) => {
+      if (argv.includes('-outfmt')) engine.refusal = 'BLAST options error: no\n';
+      return runTool(argv, options).finally(() => delete engine.refusal);
+    };
+    const made = await coordinator.alignments(listed, 3);
+    expect(engine.toolRuns).toHaveLength(2);
+    expect(made.seqIds).toBeUndefined();
+    expect(made.stdoutSize).toBeGreaterThan(0);
+    await expect(data.readToolOutputRange(made.id, 'stdout', 0, made.stdoutSize)).resolves.toBeDefined();
+  });
+
+  // I3K (review MAIN round 2, R2-1): the search of -import_search_strategy applies the negative list that its strategy
+  // holds (NegativeTaxidList, NegativeGiList), with no -negative_* word in its argv (made-seqids.test.ts, strategy.ss), so
+  // its job asks for the Seq-ids as under a list of the argv; the strategy file itself is not read here.
+  it('asks for the Seq-ids of a run of -import_search_strategy, whose strategy may hold a negative list', async () => {
+    const engine = new ToolEngine();
+    const { coordinator, data } = setup(engine);
+    const strategy = await completedSearch(engine, coordinator, { ...request, extra: ['-import_search_strategy', 'strategy.ss', '-num_alignments', '1'] });
+    const made = await coordinator.alignments(strategy, 3);
+    const { snapshot } = viewOf(coordinator, strategy)!;
+    expect(engine.toolRuns.map((run) => run.argv)).toEqual([
+      madeAlignments(snapshot, 3, await coordinator.formatterDescription()).argv,
+      ['blast_formatter', '-archive', archiveFileName(snapshot), '-outfmt', '6 sseqid sallseqid'],
+    ]);
+    expect(engine.toolRuns[1]!.directory).toEqual(engine.toolRuns[0]!.directory);
+    expect(made.seqIds).toBeDefined();
+    await expect(data.readToolOutputRange(made.seqIds!.id, 'stdout', 0, made.seqIds!.stdoutSize)).resolves.toBeDefined();
+  });
+
+  // Review MAIN round 2, L4: a cancel while blast_formatter writes the Seq-ids ends the job as a cancel; the outfmt 0 text
+  // made before them and their own tool run are both deleted (nobody holds either yet); a search queued behind the job
+  // starts, and a later request makes both again.
+  it('cancels it during the Seq-ids call: both tool runs are deleted, the queue goes on, a later request makes it again', async () => {
+    const engine = new ToolEngine();
+    const opened: string[] = [];
+    const deleted: string[] = [];
+    const { coordinator, data } = setup(engine, (inner) => {
+      const openToolRun = inner.openToolRun.bind(inner);
+      const deleteRun = inner.deleteRun.bind(inner);
+      inner.openToolRun = (id, madeFrom) => (opened.push(id), openToolRun(id, madeFrom));
+      inner.deleteRun = (id) => (deleted.push(id), deleteRun(id));
+      return inner;
+    });
+    const listed = await completedSearch(engine, coordinator, { ...request, extra: ['-negative_taxids', '10090'] });
+    const runTool = engine.runTool.bind(engine);
+    engine.runTool = (argv, options) => ((engine.hold = argv.includes('6 sseqid sallseqid')), runTool(argv, options));
+    const asked = coordinator.alignments(listed, 3);
+    while (engine.toolRuns.length < 2) await tick();
+    const behind = (await coordinator.enqueue(request)).runId!;
+    expect(statusOf(coordinator, behind)).toBe('queued');
+    expect(opened).toHaveLength(2);
+    coordinator.cancelFormat(coordinator.state.get().formats![0]!);
+    await expect(asked).rejects.toBeInstanceOf(RunCancelledError);
+    await waitFor(coordinator, behind, 'running');
+    expect(coordinator.state.get().formats).toEqual([]);
+    await tick();
+    expect([...deleted].sort()).toEqual([...opened].sort());
+    for (const id of opened) await expect(data.readToolOutputRange(id, 'stdout', 0, 1)).rejects.toThrow();
+    engine.finish(behind);
+    await waitFor(coordinator, behind, 'completed');
+    engine.runTool = runTool;
+    engine.hold = false;
+    const again = await coordinator.alignments(listed, 3);
+    expect(again.seqIds).toBeDefined();
+    expect(engine.toolRuns).toHaveLength(4);
+  });
+
+  it("tries a failure of the page's side again at the next request", async () => {
+    const engine = new ToolEngine();
+    let opened = 0;
+    const { coordinator } = setup(engine, (inner) => {
+      const openToolRun = inner.openToolRun.bind(inner);
+      inner.openToolRun = (id, madeFrom) => (++opened === 1 ? Promise.reject(new Error('Not enough temporary storage')) : openToolRun(id, madeFrom));
+      return inner;
+    });
+    const runId = await completedSearch(engine, coordinator);
+    const failed = coordinator.alignments(runId, 3);
+    await expect(failed).rejects.toThrow('Not enough temporary storage');
+    await expect(failed).rejects.not.toBeInstanceOf(NotMadeError);
+    expect((await coordinator.alignments(runId, 3)).kind).toBe('made');
+    expect(opened).toBe(2);
+  });
+});
+
 // WUX-3 design §5.4 (W6): the Outputs and "Download All" show the outputs being made (`AppState.formats`), what is known of
 // a value without making it (`formatted`), and the command of a value before it is made (`madeFormat`, the one builder).
 describe('Coordinator: the outputs being made, and what is known of a value', () => {
@@ -2146,7 +2375,7 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
       { runId, runNumber: 1, value: '6 qseqid' },
     ]);
     // A queued one that is cancelled goes at once.
-    coordinator.cancelFormat(runId, '6 qseqid');
+    coordinator.cancelFormat({ runId, value: '6 qseqid' });
     await expect(other).rejects.toBeInstanceOf(RunCancelledError);
     expect(coordinator.state.get().formats).toEqual([{ runId, runNumber: 1, value: '5' }]);
     engine.hold = true;
@@ -2182,7 +2411,7 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
     const cancelled = coordinator.format(runId, '7 qseqid');
     while (engine.toolRuns.length < 3) await tick();
     expect(coordinator.formatted(runId, '7 qseqid')).toBeUndefined();
-    coordinator.cancelFormat(runId, '7 qseqid');
+    coordinator.cancelFormat({ runId, value: '7 qseqid' });
     await expect(cancelled).rejects.toBeInstanceOf(RunCancelledError);
     expect(coordinator.formatted(runId, '7 qseqid')).toBeUndefined();
     expect(engine.toolRuns).toHaveLength(3);

@@ -9,7 +9,7 @@
 // which takes every HSP of a marked subject that the table lists, also those that a view filter hides, of a search of
 // FASTA subjects and of a database (-db) alike.
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import type { ResultsBrowser, ResultsState } from '../application/results';
+import type { ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
 import { announce } from './announcer';
@@ -66,7 +66,8 @@ const markedSIdxs = computed(() => marked.value.map((subject) => subject.sIdx));
 /** NCBI's "Download" of the marked subjects' sequences: its button gets the focus back from the file's Cancel. */
 const download = ref<{ focus(): void }>();
 
-// The descriptions are read from outfmt 0 for the subjects in view (and a screenful more).
+// The descriptions are read from outfmt 0 for the subjects in view (and a screenful more): the run's stored outfmt 0,
+// else the text that blast_formatter makes from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22).
 watch(
   () => [props.state.subjects, props.state.qIdx, props.state.round] as const,
   ([subjects]) => props.results.requestHeadings(subjects.slice(0, 3 * MAX_ROWS).map((subject) => subject.sIdx)),
@@ -120,9 +121,13 @@ const SCORE_CELLS = [
 /** The title of those cells, and their words for screen readers, where NCBI's table has no row for the subject (`text` null). */
 const NO_ROW = "No value: NCBI's table writes no row for this subject.";
 
-function description(sIdx: number, inOutfmt0: boolean): string {
-  if (!inOutfmt0) return 'not in outfmt 0';
-  const heading = props.state.headings.get(sIdx);
+/**
+ * A subject's description: the title of its heading, "…" while it is read; none while its text is made from the run's
+ * archive (the cell is busy), or where it is not shown (`noHeading`, the cell's title says why).
+ */
+function description(subject: SubjectEntry): string {
+  if (subject.noHeading !== undefined || subject.text === 'making' || subject.text === 'missing') return '';
+  const heading = props.state.headings.get(subject.sIdx);
   return heading === undefined ? '…' : headingTitle(heading);
 }
 </script>
@@ -261,10 +266,10 @@ function description(sIdx: number, inOutfmt0: boolean): string {
             <span role="gridcell" class="num" data-field="order" :title="String(subject.order)">{{ subject.order }}</span>
             <span
               role="gridcell"
-              :class="{ muted: !subject.inOutfmt0 }"
-              :title="description(subject.sIdx, subject.inOutfmt0)"
+              :title="subject.noHeading ?? (description(subject) || undefined)"
+              :aria-busy="subject.text === 'making' || undefined"
               data-field="description"
-              >{{ description(subject.sIdx, subject.inOutfmt0) }}</span
+              >{{ description(subject) }}</span
             >
             <span
               v-for="[field, key] in SCORE_CELLS"

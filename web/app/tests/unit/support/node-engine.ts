@@ -172,6 +172,7 @@ export function engineSession(bytes: Uint8Array) {
       describe: (program) => engine.describe(program),
       runs: coordinator.state,
       verification: () => Promise.reject(new Error('no support table in this test')),
+      alignments: (id, alignments) => coordinator.alignments(id, alignments),
     });
     await results.open(runId);
     if (results.state.get().phase !== 'ready') throw new Error(`run ${runId} did not open: ${results.state.get().message}`);

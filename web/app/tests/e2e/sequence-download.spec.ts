@@ -6,12 +6,14 @@
 // reader stores for the run's own FASTA input, or, of the subjects of a search of a database (-db), those that blastdbcmd
 // in the engine reads from its files (NCBI BLAST+ 2.17.0's bytes: data/db-search.*), so these tests run real searches.
 import { readdirSync, readFileSync } from 'node:fs';
-import { gzipSync } from 'node:zlib';
+import { join } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { exampleById, exampleQuery } from '../../src/domain/examples';
 import { formatBytes } from '../../src/ui/format';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { REPOSITORY } from './support/harness-server';
 import { focused, listen, told } from './support/live';
 import {
   checked,
@@ -452,6 +454,62 @@ test.describe('engine build', () => {
       expect(subject, piece.header).toBeDefined();
       expect(piece.letters).toBe(subject.letters);
     }
+  });
+
+  test("subjects 251 to 260, shown from the run's archive past the stored outfmt 0, offer the Download as any other: each complete sequence is its record, each aligned one its outfmt 6 interval", async ({
+    page,
+  }) => {
+    // 260 subjects with hits (results.spec.ts's data of subjects 251 to 260): the run's outfmt 0 holds the first 250
+    // (-num_alignments), and the screen shows the others from blast_formatter's text of the run's archive (line WPUB's
+    // DECISIONS 66, Owner 2026-12-22). Their letters are the run's subject file's all the same.
+    const data = (name: string) => readFileSync(join(REPOSITORY, 'web/app/tests/e2e/data/past-alignments', name));
+    const subjects = gunzipSync(data('subjects.fa.gz')).toString('utf8');
+    await openSearch(page);
+    await program(page, 'blastn');
+    await openFiles(page, 'query', [{ name: 'query.fa', text: data('query.fa') }]);
+    await openFiles(page, 'subject', [{ name: 'subjects.fa.gz', text: data('subjects.fa.gz') }]);
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await chooseRun(page, 1);
+    const hits = await outfmt6(page, 1);
+    await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', '260');
+
+    // The "#" column the other way round: subjects 260 to 251 head the list, and their text is made as they come into view.
+    await page.getByTestId('subject-sort-order').click();
+    const rows = page.getByTestId('subject-list').locator('[data-testid^="subject-row-"]');
+    await expect(rows.first()).toHaveAttribute('data-order', '260');
+    const past = await rows.evaluateAll((elements) =>
+      elements.slice(0, 10).map((row) => ({
+        order: Number(row.getAttribute('data-order')),
+        sIdx: Number(row.getAttribute('data-testid')!.replace('subject-row-', '')),
+        id: row.querySelector('[data-field="sseqid"]')!.textContent!,
+      })),
+    );
+    expect(past.map((row) => row.order)).toEqual([260, 259, 258, 257, 256, 255, 254, 253, 252, 251]);
+    await expect(page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]')).toContainText(
+      "Subjects 251 to 260 are shown from the run's archive, formatted by blast_formatter.",
+      { timeout: 60_000 },
+    );
+
+    for (const row of past) await page.getByTestId(`subject-mark-${row.sIdx}`).check();
+    await expect(page.getByTestId('subject-marked')).toHaveText('10 sequences selected');
+    let file = await downloaded(page, 'subject-download', 'complete');
+    expect(file.text).toBe(past.map((row) => recordText(subjects, row.id)).join(''));
+    const aligned = await downloaded(page, 'subject-download', 'aligned');
+    const ids = new Set(past.map((row) => row.id));
+    const pieces = sequences(aligned.text).map((piece) => ({ ...interval(piece.header), letters: piece.letters }));
+    expect(pieces.map(({ id, from, to }) => `${id}:${from}-${to}`).sort()).toEqual(hits.filter((row) => ids.has(row[1]!)).map(rowInterval).sort());
+    const records = fileRecords(subjects);
+    for (const piece of pieces) expect(piece.letters, piece.id).toBe(slice(records.find((r) => r.id === piece.id)!.letters, piece.from, piece.to));
+
+    // The band of subject 260 in the Alignments, under its heading made from the run's archive: the same files, of it alone.
+    const last = past[0]!;
+    await showSubject(page, last.sIdx);
+    await expect(page.getByTestId('detail-heading')).toContainText(last.id);
+    file = await downloaded(page, 'alignments-download', 'complete');
+    expect(file.text).toBe(recordText(subjects, last.id));
+    file = await downloaded(page, 'alignments-download', 'aligned');
+    expect(sequences(file.text)).toEqual(sequences(aligned.text).filter((piece) => piece.header.startsWith(`${last.id}:`)));
   });
 
   for (const [dbtype, blast, end] of [

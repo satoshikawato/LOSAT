@@ -36,7 +36,7 @@ const elapsed = computed(() => (props.job.startedAt === undefined ? undefined : 
     <span class="phase" role="status" data-testid="format-progress-phase"><LosatLoader />{{ phase }}</span>
     <span v-if="elapsed" class="elapsed muted" data-testid="format-progress-elapsed">{{ elapsed }}</span>
     <span class="run-status-actions">
-      <button type="button" data-testid="format-progress-cancel" @click="coordinator.cancelFormat(job.runId, job.value)">Cancel</button>
+      <button type="button" data-testid="format-progress-cancel" @click="coordinator.cancelFormat(job)">Cancel</button>
     </span>
   </p>
 </template>

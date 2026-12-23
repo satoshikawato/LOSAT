@@ -144,6 +144,16 @@ test('a cancelled run is told; Cancel leaves the focus on the Results heading, a
   expect(await focused(page)).toBe('results-heading');
   await page.keyboard.press('Tab');
   expect(await focused(page)).toBe('results-run');
+  // The heading can take the focus only while it holds it: once the focus moves on, a click on its text focuses nothing,
+  // and Shift+Tab after the click goes to the control before it (Firefox went to the page's body from a heading that a
+  // click focused).
+  const heading = page.getByTestId('results-heading');
+  await expect.soft(heading, 'the heading once the focus moved on').not.toHaveAttribute('tabindex');
+  const box = (await heading.boundingBox())!;
+  await page.mouse.click(box.x + 10, box.y + box.height / 2);
+  expect.soft(await focused(page), 'the heading clicked').toBe('BODY');
+  await page.keyboard.press('Shift+Tab');
+  expect.soft(await focused(page), 'Shift+Tab after the heading clicked').toBe('tab-results');
 });
 
 test('a run that waits for another run says so when its page opens', async ({ page }) => {
@@ -207,10 +217,14 @@ for (const place of ['notice', 'alignments'] as const) {
     test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
     await holdMadeJob(page);
     const notice = madeNotice(page);
+    // The holder, pinned by its kind among the notices; after it, Tab goes to the first control of the Hits view, or of
+    // the subject's Alignments after their place of the made text. Cancel and Try again are pressed with Space in one place
+    // each, Enter in the other.
     const ids =
       place === 'notice'
-        ? { holder: 'results-notice', cancel: 'made-cancel', retry: 'made-retry' }
-        : { holder: 'alignments-made', cancel: 'alignments-cancel', retry: 'alignments-retry' };
+        ? { cancel: 'made-cancel', retry: 'made-retry', next: 'results-view-hits', cancelKey: 'Space', retryKey: 'Enter' }
+        : { cancel: 'alignments-cancel', retry: 'alignments-retry', next: 'hsp-sort-rank', cancelKey: 'Enter', retryKey: 'Space' };
+    const holder = place === 'notice' ? notice : page.getByTestId('alignments-made');
     const within = place === 'notice' ? notice : page.getByTestId('alignments');
     const cancel = within.getByTestId(ids.cancel);
     const retry = within.getByTestId(ids.retry);
@@ -229,22 +243,22 @@ for (const place of ['notice', 'alignments'] as const) {
     await expect(cancel).toBeVisible();
     await expect.soft(making, 'the making line and its Cancel').toContainText(`(blast_formatter)${place === 'notice' ? '.' : '…'} Cancel`);
     await cancel.focus();
-    await page.keyboard.press('Enter');
+    await page.keyboard.press(ids.cancelKey);
     await expect(notice).toHaveAttribute('data-made', 'failed');
     await expect(retry).toBeVisible();
     await expect(cancel).toHaveCount(0);
     await expect.soft(notShown, 'the cancelled line and its Try again').toContainText("from the run's archive was cancelled. Try again");
-    expect.soft(await focused(page), 'Cancel pressed').toBe(ids.holder);
+    await expect.soft(holder, `Cancel pressed (${ids.cancelKey})`).toBeFocused();
     await page.keyboard.press('Tab');
     expect.soft(await focused(page), 'Tab after Cancel pressed').toBe(ids.retry);
 
     // Try again pressed: the job is queued again, and its Cancel comes in its place.
     await retry.focus();
-    await page.keyboard.press('Enter');
+    await page.keyboard.press(ids.retryKey);
     await expect(notice).toHaveAttribute('data-made', 'making');
     await expect(cancel).toBeVisible();
     await expect(retry).toHaveCount(0);
-    expect.soft(await focused(page), 'Try again pressed').toBe(ids.holder);
+    await expect.soft(holder, `Try again pressed (${ids.retryKey})`).toBeFocused();
     await page.keyboard.press('Tab');
     expect.soft(await focused(page), 'Tab after Try again pressed').toBe(ids.cancel);
 
@@ -253,7 +267,9 @@ for (const place of ['notice', 'alignments'] as const) {
     await page.clock.resume();
     await expect(notice).toHaveAttribute('data-made', 'ready');
     await expect(cancel).toHaveCount(0);
-    expect.soft(await focused(page), 'the job ended').toBe(ids.holder);
+    await expect.soft(holder, 'the job ended').toBeFocused();
+    await page.keyboard.press('Tab');
+    expect.soft(await focused(page), 'Tab after the job ended').toBe(ids.next);
   });
 }
 
@@ -331,7 +347,72 @@ test('"Clear the filters" leaves with its notice: the focus goes to the tab show
   await expect(filteredOut).toHaveCount(0);
   await expect(page.getByTestId('results-hits')).toBeVisible();
   expect(await focused(page)).toBe('results-view-hits');
+  await page.keyboard.press('Tab');
+  expect(await focused(page)).toBe('graphic-canvas');
 });
+
+// An output made from the run's archive has a line with its Cancel while it is made: under "Download All", or above the
+// Outputs view's Download. The line leaves as Cancel is pressed or as the output is made, and the focus on its Cancel
+// goes to the button that made the output, "Download All" or Download, and not to the page's body (WA2-AX-04), as the
+// line of a FASTA file being made gives it to its Download. Tab goes on from "Download All" to the control after it; the
+// Outputs' Download is the page's last control, so Shift+Tab goes to the one before it. The clock holds the job.
+for (const place of ['Download All', 'Outputs'] as const) {
+  test(`the Cancel of an output being made, ${place === 'Download All' ? 'under "Download All"' : "in the Outputs view"}, leaves the focus on the button that made it, pressed or as the output is made (WA2-AX-04)`, async ({
+    page,
+  }) => {
+    test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
+    await page.clock.install();
+    await openSearch(page);
+    await program(page, 'blastp');
+    await paste(page, 'query', `>q1\n${PROTEIN}\n`);
+    await paste(page, 'subject', THREE_SUBJECTS);
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await expect(madeNotice(page)).toHaveAttribute('data-made', /^(ready|failed)$/);
+    const ids =
+      place === 'Download All'
+        ? { button: 'results-download-all', key: 'Enter', step: 'Tab', next: 'verification-badge' }
+        : { button: 'export-output', key: 'Space', step: 'Shift+Tab', next: 'outputs-subject-download' };
+    const button = page.getByTestId(ids.button);
+    // outfmt 5, which the run did not store: made from its archive.
+    const make = async () => {
+      if (place === 'Download All') {
+        await button.click();
+        await page.getByTestId('results-download-5').click();
+      } else await button.click();
+    };
+    if (place === 'Outputs') {
+      await page.getByTestId('results-view-outputs').click();
+      await page.getByTestId('output-format').selectOption('5');
+      await expect(page.getByTestId('outputs-not-made')).toBeVisible();
+    }
+    await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+    const progress = page.getByTestId('format-progress');
+    const cancel = page.getByTestId('format-progress-cancel');
+
+    // Cancel pressed.
+    await make();
+    await expect(progress).toBeVisible();
+    await cancel.focus();
+    await page.keyboard.press(ids.key);
+    await expect(progress).toHaveCount(0);
+    expect.soft(await focused(page), `Cancel pressed (${ids.key})`).toBe(ids.button);
+    await page.keyboard.press(ids.step);
+    expect.soft(await focused(page), `${ids.step} after Cancel pressed`).toBe(ids.next);
+
+    // The output is made with the focus on its Cancel: it is saved, and the line leaves.
+    await make();
+    await expect(progress).toBeVisible();
+    await cancel.focus();
+    const saved = page.waitForEvent('download');
+    await page.clock.resume();
+    await saved;
+    await expect(progress).toHaveCount(0);
+    expect.soft(await focused(page), 'the output made').toBe(ids.button);
+    await page.keyboard.press(ids.step);
+    expect.soft(await focused(page), `${ids.step} after the output made`).toBe(ids.next);
+  });
+}
 
 test('"Run LOSAT" that cannot start says why in an alert, and keeps the focus', async ({ page }) => {
   await start(page);

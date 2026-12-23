@@ -1838,6 +1838,111 @@ test('the Alignments: a block per Range; Next, Previous and First Match; the pre
   expect(await nearInView()).toBeGreaterThan(0);
 });
 
+/** The test ID of the element with the focus, with the Range (`data-n`) whose block holds it: `range-label@2`. */
+const focusedInRange = (page: Page) =>
+  page.evaluate(() => {
+    const focus = document.activeElement as HTMLElement | null;
+    return `${focus?.dataset['testid'] ?? focus?.tagName}@${focus?.closest('section.range-block')?.getAttribute('data-n') ?? ''}`;
+  });
+
+// A Range's Try again leaves as it is pressed: the section is read again, and "Reading the alignment…" comes in its
+// place. The focus stays with the Range, on its label, and not on the page's body (WA2-AX-04); Tab goes on to its
+// buttons. The label can take the focus only while it holds it: once the focus moves on, a click on its text focuses
+// nothing, and Shift+Tab after the click goes to the control before it (Firefox went to the page's body from a label
+// that a click focused).
+test("a Range's Try again leaves the focus on the Range's label, which is text again once the focus moves on (WA2-AX-04)", async ({ page }) => {
+  await panelRun(page);
+  // The reads fail until the test says so, from before the subject is chosen (a section read once is kept): the second
+  // Range's section fails as it is read, and so does the first Range's HSP, which the Alignments show in full.
+  const { failNext } = await watchReads(page);
+  await failNext(1000);
+  await subjectWithTwoHsps(page);
+  const second = rangeBlocks(page).nth(1);
+  const section = second.getByTestId('range-section');
+  await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  await expect(section).toHaveAttribute('data-state', 'failed');
+  await failNext(0);
+  await section.getByTestId('range-retry').focus();
+  await page.keyboard.press('Enter');
+  await expect(section).toHaveAttribute('data-state', 'ready');
+  expect.soft(await focusedInRange(page), 'Try again pressed').toBe(`range-label@2`);
+  await page.keyboard.press('Tab');
+  // The second Range is the last: its Next Match is disabled.
+  expect.soft(await focusedInRange(page), 'Tab after Try again pressed').toBe('range-previous@2');
+  const label = second.getByTestId('range-label');
+  await expect.soft(label, 'the label once the focus moved on').not.toHaveAttribute('tabindex');
+  const box = (await label.boundingBox())!;
+  await page.mouse.click(box.x + 20, box.y + box.height / 2);
+  expect.soft(await focusedInRange(page), 'the label clicked').toBe('BODY@');
+  await page.keyboard.press('Shift+Tab');
+  // The first Range's Next Match: its Previous and First Match are disabled.
+  expect.soft(await focusedInRange(page), 'Shift+Tab after the label clicked').toBe('range-next@1');
+});
+
+// "Show later matches" and "Show earlier matches" add the next 25 Ranges below or above those shown. The press that
+// brings the last or the first Range takes its button away: the focus goes to the label of the first Range that the
+// press brought, where the button's Tab would have gone on, and not to the page's body (WA2-AX-04); Tab goes on to its
+// buttons. A pair of many HSPs (a repeated unit searched against itself) has more Ranges than the window.
+test('the Show later and Show earlier matches that bring the last or the first Range leave the focus on the first Range that they bring (WA2-AX-04)', async ({
+  page,
+}) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine gives a subject at most 2 HSPs: one window of Ranges');
+  await program(page, 'blastn');
+  const repeat = repeats(20, 60);
+  await openFiles(page, 'query', [{ name: 'repeat.fna', text: repeat }]);
+  // Two subjects of the same sequence: the second's window of Ranges starts at its first Range again.
+  const again = Buffer.from(repeat.toString().replace('>repeat', '>again'));
+  await openFiles(page, 'subject', [{ name: 'repeats.fna', text: Buffer.concat([repeat, again]) }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  const total = Number(await alignmentsSection(page).getByTestId('hsp-list').getAttribute('data-count'));
+  expect(total).toBeGreaterThan(51);
+  await expect(rangeBlocks(page)).toHaveCount(26);
+
+  // Show later, with Enter, until the last Range comes: the button keeps the focus while it stays.
+  const later = page.getByTestId('alignments-show-later');
+  let shown = 26;
+  for (;;) {
+    await later.focus();
+    await page.keyboard.press('Enter');
+    if (shown + 25 >= total) break;
+    shown += 25;
+    await expect(rangeBlocks(page)).toHaveCount(shown);
+    expect.soft(await focusedInRange(page), `Show later pressed, ${shown} Ranges`).toBe('alignments-show-later@');
+  }
+  await expect(rangeBlocks(page)).toHaveCount(total);
+  await expect(later).toHaveCount(0);
+  expect.soft(await focusedInRange(page), 'Show later pressed, the last Range brought').toBe(`range-label@${shown + 1}`);
+  await page.keyboard.press('Tab');
+  expect.soft(await focusedInRange(page), 'Tab after Show later left').toBe(`range-next@${shown + 1}`);
+
+  // The second subject, and its last Range chosen in the HSP table: the window moves to it. Show earlier, with Space, until
+  // the first comes.
+  await subjectRows(page).nth(1).click();
+  await expect(page.getByTestId('alignments-subject')).toHaveAttribute('data-subject', String(await subjectIndex(subjectRows(page).nth(1))));
+  await expect(rangeBlocks(page)).toHaveCount(26);
+  await alignmentsSection(page).getByTestId('hsp-sort-rank').click();
+  await hspRows(page).first().click();
+  await expect(rangeBlocks(page).last()).toHaveAttribute('data-n', String(total));
+  await expect(rangeBlocks(page)).toHaveCount(26);
+  const earlier = page.getByTestId('alignments-show-earlier');
+  let start = total - 26;
+  for (;;) {
+    await earlier.focus();
+    await page.keyboard.press('Space');
+    if (start <= 25) break;
+    start -= 25;
+    await expect(rangeBlocks(page).first()).toHaveAttribute('data-n', String(start + 1));
+    expect.soft(await focusedInRange(page), `Show earlier pressed, from Range ${start + 1}`).toBe('alignments-show-earlier@');
+  }
+  await expect(rangeBlocks(page).first()).toHaveAttribute('data-n', '1');
+  await expect(earlier).toHaveCount(0);
+  expect.soft(await focusedInRange(page), 'Show earlier pressed, the first Range brought').toBe('range-label@1');
+  await page.keyboard.press('Tab');
+  expect.soft(await focusedInRange(page), 'Tab after Show earlier left').toBe('range-next@1');
+});
+
 test('many queries; view filters change the view, not the search; the notices tell filtered out, no hits and a failed run apart', async ({
   page,
 }) => {

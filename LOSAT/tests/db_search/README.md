@@ -1095,6 +1095,16 @@ heading. The rows hold that in the five programs (BLASTN, BLASTP, BLASTX, TBLAST
 also `-sorthits 4` and outfmt 3), and the Web engine's values of each copy are compared with their tables
 (`web/adapter/src/run_subject_scores_tests.rs`).
 
+Two records whose Seq-align ids match but that are not copies, which only `-sorthits` puts next to each other (line
+WPUB SORT9; rows `db.sortjoin.<program>.m1.*` and `.m2.*`): `make_ids.py --sortjoin-only` also writes `ids/psort_m1`,
+`ids/psort_m2`, `ids/nsort_m1` and `ids/nsort_m2` (version 5) from the FASTA of `ids/make_sortjoin_fasta.py`
+(`MATCHING`): s1's letters under `gb|JHT00001|` and `gb|JHT00001.1|`, first and third, with s2 between them, so that
+`-sorthits 2` puts the two records next to each other and NCBI's outfmt 0 to 4 reports show them as one hit. In m2
+the first is `gb|JHT00001|`: two Bioseqs, not copies of one record, and LOSAT refuses the report after its prolog
+(rows `.m2.sh2.0.reject`, NCBI's first bytes up to the report of the query). In m1 the first is `gb|JHT00001.1|`, which
+NCBI's lookup gives for the third's id too: copies for LOSAT as well, and the report is NCBI's (rows `.m1.sh2.0`,
+which a refusal of more than the m2 records would break).
+
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then
 `gnl|BL_ORD_ID|2`, its own number, `gnl|BL_ORD_ID|6`, the number of no sequence, and `gnl|BL_ORD_ID|1`, the

@@ -5575,6 +5575,55 @@ pub(crate) fn refuse_joined_hits<'a>(
     Ok(())
 }
 
+/// LOSAT's refusal of two parsed subjects of the hits of query `query` that the sort of the
+/// pairwise reports (`-sorthits`, `-sorthsps`: `sort`, TBLASTX's `tblastx`) puts next to each
+/// other, the last HSP of one hit and the first HSP of the next, whose Seq-align ids match
+/// (`report::db_subject::joined_in_reports`) and that are not copies of one record
+/// (`joins_as_copy`): NCBI's outfmt 0 to 4 reports, which read the sorted Seq-aligns, show their
+/// alignments as one hit, which LOSAT does only for copies (`refuse_joined_hits` refuses such
+/// subjects that follow each other in the search's order). `hsps`: each HSP of the query's hit
+/// list that the report shows with its subject's key, in the order of the rows, with its values
+/// `scores` (as the program's model of the report's reads passes them to
+/// `QueryGroup::read_order`); `subject` gives the ordinal id and the parsed subject of a key
+/// (`None` for a sequence without parsed Seq-ids); `oids` the OIDs, by which the refusal names
+/// them. The sort's hits are the writer's (`QueryGroup::sorted_neighbours`); nothing is read
+/// where `sort` sorts nothing. One check answers for every pairwise format of a run: NCBI sorts
+/// the hits first and then each hit's HSPs, and reads `-sorthsps` for outfmt 0 only, so the hits
+/// that outfmt 0 to 4 put next to each other follow from `-sorthits` alone; where only
+/// `-sorthsps` is given, that order is the search's, which `refuse_joined_hits` checks.
+pub(crate) fn refuse_sorted_joined_hits<'a, T>(
+    query: usize,
+    hsps: impl IntoIterator<Item = (u32, T)>,
+    scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
+    subject: impl Fn(u32) -> Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
+    sort: (crate::report::hit_sort::ReportSort, bool),
+    oids: crate::seqdb::OidMap<'_>,
+    program: &str,
+) -> Result<()> {
+    crate::report::x_pairwise_par::QueryGroup::sorted_neighbours(
+        hsps,
+        scores,
+        |before, key| match (subject(before), subject(key)) {
+            (Some((_, earlier)), Some((_, later))) => {
+                crate::report::db_subject::joins_in_hit(earlier, later)
+            }
+            _ => false,
+        },
+        sort,
+        |before, key| {
+            match joined_apart(subject(before), subject(key)) {
+            Some((before, ordinal)) => Err(anyhow::Error::new(ParsedRefusal::of(format!(
+                "database sequences {} and {} follow each other in the hits of query {} as -sorthits and -sorthsps sort them and have Seq-align ids that NCBI BLAST+ takes for one sequence (its outfmt 0 to 4 reports show their alignments as one hit) but are not copies of one record; this is not supported by LOSAT's {program}",
+                oids.oid(before),
+                oids.oid(ordinal),
+                query + 1
+            )))),
+            None => Ok(()),
+        }
+        },
+    )
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
 /// NCBI's count of a cut to `cut` subjects (`PruneSeqalign`; `TrimSeqAlign` counts so too): the
 /// number of the entries at the start of `entries` (one for each HSP list of a hit list, in its

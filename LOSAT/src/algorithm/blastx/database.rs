@@ -687,6 +687,27 @@ pub(super) fn pairwise_read_order<'p>(
     parsed: impl Fn(u32) -> Option<&'p ParsedSubject>,
     reading: crate::report::pairwise::PairwiseReading,
 ) -> Result<crate::report::db_subject::PairwiseReads> {
+    Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
+        pairwise_hits(lists, query_length, gapped)?,
+        |scores| *scores,
+        |previous, key| match (parsed(previous), parsed(key)) {
+            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
+            _ => false,
+        },
+        reading,
+        false,
+        None,
+    ))
+}
+
+/// The HSPs of the hit lists `lists` that a pairwise report reads, in the order of its rows, each
+/// with the key of its subject and the values of its row (`pairwise_read_order`): those of
+/// `pairwise_read_order` and of the check of the sort's joins (`ReportedSubjects::for_batch`).
+fn pairwise_hits(
+    lists: &[super::results::HspList],
+    query_length: usize,
+    gapped: bool,
+) -> Result<Vec<(u32, crate::report::hit_sort::HspScores)>> {
     let mut hits = Vec::new();
     for list in lists {
         for hsp in list.evalue_order() {
@@ -698,17 +719,7 @@ pub(super) fn pairwise_read_order<'p>(
             }
         }
     }
-    Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
-        hits,
-        |scores| *scores,
-        |previous, key| match (parsed(previous), parsed(key)) {
-            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
-            _ => false,
-        },
-        reading,
-        false,
-        None,
-    ))
+    Ok(hits)
 }
 
 impl ReportedSubjects {
@@ -976,29 +987,53 @@ impl ReportedSubjects {
         }
         // What the reports do at each subject's `Hit`, by ordinal id (renamed to ranks below),
         // with the `Hit`s that the writer makes (`blast_xml::write_blastx_xml`: the reported lists
-        // of each query that the cut above keeps, `report::reported`).
-        let report_lists: Vec<&[super::results::HspList]> = batches
+        // of each query that the cut above keeps, `report::reported`), each with its query's
+        // ordinal and length.
+        let report_lists: Vec<(usize, usize, &[super::results::HspList])> = batches
             .iter()
-            .flat_map(|batch| (0..batch.queries.len()).map(move |qidx| batch.cut_lists(qidx, cut)))
+            .flat_map(|batch| {
+                (0..batch.queries.len()).map(move |qidx| {
+                    (
+                        batch.query_ordinal + qidx,
+                        batch.prepared.original_lengths[qidx],
+                        batch.cut_lists(qidx, cut),
+                    )
+                })
+            })
             .collect();
+        // The hits that the pairwise report's sort puts next to each other, of the lists that the
+        // formatter's cut keeps (`BatchResults::cut_lists`).
+        let (after, pairwise_reading) = after;
+        if let Some(reading) = pairwise_reading
+            .filter(|reading| reports && joined && !parsed.is_empty() && reading.sort.sorts())
+        {
+            for &(query, length, lists) in &report_lists {
+                shared::refuse_sorted_joined_hits(
+                    query,
+                    pairwise_hits(lists, length, gapped)?,
+                    |scores| *scores,
+                    |oid| Some((oid, parsed.get(&(oid as usize))?.as_ref())),
+                    (reading.sort, false),
+                    database.db.oid_map(),
+                    database.program,
+                )?;
+            }
+        }
         let one_by_one = read.one_by_one;
         // A pairwise report's reads (`pairwise_read_order`), of the lists that the formatter's cut
         // keeps (`BatchResults::cut_lists`).
-        let (after, pairwise_reading) = after;
         let pairwise_reading = pairwise_reading
             .filter(|_| one_by_one && after.run().is_some_and(|run| run.after.is_pairwise()));
         let mut pairwise_reads = Vec::new();
         if let Some(reading) = pairwise_reading {
-            for batch in batches.iter() {
-                for index in 0..batch.queries.len() {
-                    pairwise_reads.push(pairwise_read_order(
-                        batch.cut_lists(index, cut),
-                        batch.prepared.original_lengths[index],
-                        gapped,
-                        |oid| parsed.get(&(oid as usize)).map(Arc::as_ref),
-                        reading,
-                    )?);
-                }
+            for &(_, length, lists) in &report_lists {
+                pairwise_reads.push(pairwise_read_order(
+                    lists,
+                    length,
+                    gapped,
+                    |oid| parsed.get(&(oid as usize)).map(Arc::as_ref),
+                    reading,
+                )?);
             }
         }
         let mut pairwise_reads = pairwise_reads.into_iter();
@@ -1010,7 +1045,7 @@ impl ReportedSubjects {
                 .taxdb
                 .loads_before(crate::report::db_subject::FormatAnswers::FIRST, read.batch),
             after,
-            report_lists.iter().map(|lists| {
+            report_lists.iter().map(|&(_, _, lists)| {
                 let keys = match pairwise_reads.next() {
                     Some(reads) => crate::report::db_subject::ReportKeys::Pairwise(reads),
                     None => crate::report::db_subject::ReportKeys::Entries(
@@ -1026,7 +1061,7 @@ impl ReportedSubjects {
             // A list's rows read its subject where one of the HSPs that they show has
             // identities (`report::reads_list`).
             |report, list| {
-                report_lists[report][list]
+                report_lists[report].2[list]
                     .hsps
                     .iter()
                     .filter(|hsp| super::report::has_seqalign(hsp, gapped))

@@ -1669,6 +1669,27 @@ pub(super) fn pairwise_read_order<'l, 'p>(
     parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
     reading: crate::report::pairwise::PairwiseReading,
 ) -> Result<crate::report::db_subject::PairwiseReads> {
+    Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
+        pairwise_hits(lists, length)?,
+        |scores| *scores,
+        |previous, key| match (parsed(previous as usize), parsed(key as usize)) {
+            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
+            _ => false,
+        },
+        reading,
+        false,
+        None,
+    ))
+}
+
+/// The HSPs of the hit lists `lists` that a pairwise report reads, in the order of its rows, each
+/// with the key of its subject and the values of its row, of the subject of `length(key)`
+/// nucleotides: those of `pairwise_read_order` and of the check of the sort's joins
+/// (`reported_subjects`).
+fn pairwise_hits<'l>(
+    lists: impl IntoIterator<Item = &'l KappaResultList>,
+    length: impl Fn(usize) -> Result<usize>,
+) -> Result<Vec<(u32, crate::report::hit_sort::HspScores)>> {
     let mut hits = Vec::new();
     for list in lists {
         let key = usize::try_from(list.oid).context("negative TBLASTN subject key")?;
@@ -1688,17 +1709,7 @@ pub(super) fn pairwise_read_order<'l, 'p>(
             ));
         }
     }
-    Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
-        hits,
-        |scores| *scores,
-        |previous, key| match (parsed(previous as usize), parsed(key as usize)) {
-            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
-            _ => false,
-        },
-        reading,
-        false,
-        None,
-    ))
+    Ok(hits)
 }
 
 /// The reported database sequences of `hitlists` (the final hit lists of all query batches,
@@ -1939,6 +1950,27 @@ pub(super) fn reported_subjects(
                 database.db.oid_map(),
                 PROGRAM,
             )?;
+            // The hits that the pairwise report's sort puts next to each other.
+            if let Some(reading) = reading.pairwise.filter(|reading| reading.sort.sorts()) {
+                shared::refuse_sorted_joined_hits(
+                    query,
+                    pairwise_hits(
+                        hitlist
+                            .lists()
+                            .iter()
+                            .filter(|list| !list.hsps.hsps.is_empty()),
+                        |rank| shared::x_nucleotide_length(&database.db, ordinals[rank], PROGRAM),
+                    )?,
+                    |scores| *scores,
+                    |rank| {
+                        let rank = rank as usize;
+                        Some((ordinals[rank], parsed[rank].as_deref()?))
+                    },
+                    (reading.sort, false),
+                    database.db.oid_map(),
+                    PROGRAM,
+                )?;
+            }
         }
     }
     let loads = loads.renamed(|ordinal| ordinals.binary_search(&u32::try_from(ordinal).ok()?).ok());

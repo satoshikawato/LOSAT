@@ -16,6 +16,13 @@ s2's best HSP is that of s1's copies (the same score and E-value, the records of
 by their ordinal ids, the later first: s1 of b, s2, s1 of a. Its second HSP gives s2 the higher total score and query
 cover, so `-sorthits 2` and `-sorthits 4` put it first and the copies next to each other.
 
+Two records whose Seq-align ids match but that are not copies (another id and title), with s1's letters, and s2 between
+them (`psort_m1.faa`, `psort_m2.faa`, `nsort_m1.fna`, `nsort_m2.fna`): `-sorthits 2` puts them next to each other.
+  m1  gb|JHT00001.1| record one, gb|JHT00002.1| record two (s2), gb|JHT00001| record one again: NCBI's lookup of
+      the third's id gives the first, whose letters and names NCBI shows for both (one Bioseq)
+  m2  gb|JHT00001| record one, gb|JHT00002.1| record two (s2), gb|JHT00001.1| record one again: two Bioseqs, which
+      NCBI's pairwise reports show as one hit after the sort (LOSAT refuses them)
+
 usage: make_sortjoin_fasta.py [--out LOSAT/tests/db_search/ids]
 """
 import argparse
@@ -37,6 +44,13 @@ TITLES = {
     "s3": "gb|JHS00003.1| other record three",
 }
 LAYOUT = {"a": ["s1", "s2"], "b": ["s3", "s1"]}
+# Records whose Seq-align ids match but that are not copies: (title, record) in the order of the database.
+MATCHING = {
+    "m1": [("gb|JHT00001.1| record one", "s1"), ("gb|JHT00002.1| record two", "s2"),
+           ("gb|JHT00001| record one again", "s1")],
+    "m2": [("gb|JHT00001| record one", "s1"), ("gb|JHT00002.1| record two", "s2"),
+           ("gb|JHT00001.1| record one again", "s1")],
+}
 
 
 def wrap(seq: str) -> str:
@@ -74,6 +88,10 @@ def main() -> int:
         for kind, column, extension in (("psort", 0, "faa"), ("nsort", 1, "fna")):
             (out / f"{kind}_{db}.{extension}").write_text("".join(
                 f">{TITLES[name]}\n{wrap(''.join(pair[column] for pair in records[name]))}" for name in names))
+    for db, titled in MATCHING.items():
+        for kind, column, extension in (("psort", 0, "faa"), ("nsort", 1, "fna")):
+            (out / f"{kind}_{db}.{extension}").write_text("".join(
+                f">{title}\n{wrap(''.join(pair[column] for pair in records[name]))}" for title, name in titled))
     return 0
 
 

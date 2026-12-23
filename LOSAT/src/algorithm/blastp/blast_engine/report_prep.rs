@@ -760,13 +760,9 @@ pub(super) fn pairwise_read_order(
     reading: crate::report::pairwise::PairwiseReading,
     found_before: Option<&[bool]>,
 ) -> crate::report::db_subject::PairwiseReads {
-    let hits = collect_hits_and_methods_from_hit_lists(shown, query, engine_counts);
     crate::report::x_pairwise_par::QueryGroup::read_order(
-        hits.into_iter()
-            .map(|(hit, _, seqalign_num_ident, _)| (hit.s_idx, (hit, seqalign_num_ident))),
-        |(hit, seqalign_num_ident)| {
-            crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
-        },
+        pairwise_hits(shown, query, engine_counts),
+        pairwise_scores,
         |previous, s_idx| {
             crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
         },
@@ -774,6 +770,26 @@ pub(super) fn pairwise_read_order(
         false,
         found_before,
     )
+}
+
+/// The HSPs of query `query`'s hit list `shown` that its pairwise report reads, in the order of
+/// its rows, each with the key of its subject and its Seq-align's `num_ident` (`engine_counts`):
+/// those of `pairwise_read_order` and of the check of the sort's joins (`check_answer_reports`).
+fn pairwise_hits(
+    shown: &[Option<BlastpHitList>],
+    query: usize,
+    engine_counts: &EngineCounts,
+) -> impl Iterator<Item = (u32, (crate::common::Hit, usize))> {
+    collect_hits_and_methods_from_hit_lists(shown, query, engine_counts)
+        .into_iter()
+        .map(|(hit, _, seqalign_num_ident, _)| (hit.s_idx, (hit, seqalign_num_ident)))
+}
+
+/// The values of the row of an HSP of `pairwise_hits` that a pairwise report sorts by.
+fn pairwise_scores(
+    (hit, seqalign_num_ident): &(crate::common::Hit, usize),
+) -> crate::report::hit_sort::HspScores {
+    crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
 }
 
 /// How the report of the format `outfmt` reads each query's subjects where it is a pairwise one
@@ -3458,6 +3474,25 @@ fn check_answer_reports(
         (hit_loads, domain_records),
         (words, tables, writers),
     )?;
+    // The hits that the pairwise report's sort puts next to each other (the first pairwise
+    // format's reading, as the loads take it).
+    if let Some(reading) = (format_plans.iter())
+        .find_map(|&plan| pairwise_reading(args, plan))
+        .filter(|reading| reading.sort.sorts())
+    {
+        for query in 0..reported_lists.len() {
+            titles.refuse_sorted_joined_hits(
+                query,
+                pairwise_hits(
+                    std::slice::from_ref(&reported_lists[query]),
+                    query,
+                    prep.engine_counts,
+                ),
+                pairwise_scores,
+                reading.sort,
+            )?;
+        }
+    }
     // The holders' titles are read as the subjects' own (`check_reported_titles`), a domain
     // sequence's from the domain database.
     let scoped = shown_records

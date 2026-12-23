@@ -10,7 +10,10 @@
 //! GZ, DECISIONS 5).
 
 use super::test_data::{assert_pushed_as_read, bzip2_streams, pushed, read, zstd_frames, PIECES};
-use super::{block_len, frame_header_len, Compression, PushInflater, Whole, ZstdFrames};
+use super::{
+    block_len, content_size_bytes, frame_header_len, Compression, PushInflater, Whole, ZstdFrames,
+    ZSTD_CONTENT_SIZE_FIELD,
+};
 use std::io::Write;
 
 fn fixture(path: &str) -> Vec<u8> {
@@ -228,6 +231,20 @@ fn waits_one_byte_short(unit: &[u8], len: impl Fn(&[u8]) -> usize) -> bool {
     ZstdFrames::new()
         .gather(&unit[..unit.len() - 1], &mut taken, false, len)
         .is_none()
+}
+
+// `ZSTD_CONTENT_SIZE_FIELD`, which `ZstdFrames::check_frame` tests, gives the header a
+// `Frame_Content_Size` field exactly where `content_size_bytes` (checked against ruzstd below)
+// gives it bytes: every Frame_Header_Descriptor value.
+#[test]
+fn the_content_size_mask_is_the_field() {
+    for descriptor in 0..=255u8 {
+        assert_eq!(
+            descriptor & ZSTD_CONTENT_SIZE_FIELD != 0,
+            content_size_bytes(descriptor) != 0,
+            "descriptor {descriptor:#04x}"
+        );
+    }
 }
 
 // `frame_header_len` and `block_len` against what ruzstd 0.9.1 reads: every

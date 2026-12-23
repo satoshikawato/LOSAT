@@ -832,8 +832,8 @@ struct ZstdFrames {
     /// The current frame ends with a `Content_Checksum`.
     checksum: bool,
     /// The current frame's Frame_Header_Descriptor: whether its header has a `Frame_Content_Size`
-    /// field (`content_size_bytes`), also one that gives 0, as ruzstd's `content_size` is 0 for a
-    /// header without the field too.
+    /// field (`ZSTD_CONTENT_SIZE_FIELD`), also one that gives 0, as ruzstd's `content_size` is 0
+    /// for a header without the field too.
     descriptor: u8,
     /// Bytes of the current frame given out so far.
     produced: u64,
@@ -904,6 +904,11 @@ const ZSTD_MAGIC: u32 = 0xFD2F_B528;
 /// The Reserved bit of the Frame_Header_Descriptor (RFC 8878 3.1.1.1.1.4).
 const ZSTD_RESERVED_BIT: u8 = 0x08;
 
+/// The bits of the Frame_Header_Descriptor that give the header a `Frame_Content_Size` field
+/// where one of them is set: the Frame_Content_Size_Flag (bits 7-6) and the Single_Segment_Flag
+/// (bit 5), where `content_size_bytes` is not 0 (RFC 8878 3.1.1.1.1.1 and 3.1.1.1.1.2).
+const ZSTD_CONTENT_SIZE_FIELD: u8 = 0xE0;
+
 /// LOSAT: the refusal of the frame whose header starts `header` where that header is whole and
 /// its Frame_Header_Descriptor has the Reserved bit set. ruzstd ignores the bit. libzstd refuses
 /// such a frame once it holds the whole header, before it reads the window, the dictionary or the
@@ -918,9 +923,10 @@ const ZSTD_RESERVED_BIT: u8 = 0x08;
 /// a skippable frame, any other refused), 466-467 (the whole header first), 480-481 (the Reserved
 /// bit, before the window log at 483-489), 1979 (the streaming decoder's header)
 ///
-/// The bit is tested first, so that a frame without it pays that one test, and the refusal is the
-/// zero-sized `ReservedBit`, so that the result of the frame header's read in `ZstdFrames::step`
-/// is no larger than without the check; the `io::Error` is made where the step returns it.
+/// The bit is tested first, so that a frame without it pays that one test. The refusal is the
+/// zero-sized `ReservedBit`: its `io::Error` is built out of line (the `#[cold]` `From`), only
+/// where `ZstdFrames::step` returns it, and the step takes the frame header's read apart in one
+/// `match`.
 fn refuse_reserved_bit(header: &[u8]) -> Result<(), ReservedBit> {
     match header.get(4) {
         Some(&descriptor)
@@ -1102,10 +1108,9 @@ impl ZstdFrames {
             }
         }
         let declared = self.decoder.content_size();
-        // A size that differs is compared where the header has the field: ruzstd's 0 is also a
-        // header without it, so only then is the descriptor looked at, once per frame.
-        if declared != self.produced && (declared != 0 || content_size_bytes(self.descriptor) != 0)
-        {
+        // The size is compared where the header has the field, one test of the descriptor per
+        // frame: ruzstd's 0 is also a header without it, which gives no size to compare.
+        if self.descriptor & ZSTD_CONTENT_SIZE_FIELD != 0 && declared != self.produced {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(

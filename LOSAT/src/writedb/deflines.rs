@@ -604,17 +604,40 @@ fn binary_header(descr: &[Seqdesc]) -> Result<Option<&[u8]>, BioseqDeflinesError
     Ok(None)
 }
 
+/// Why the formatters get no definition lines from a request Bioseq's `ASN1_BlastDefLine` user
+/// object (`request_deflines`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RequestDeflinesError {
+    /// NCBI's serial reader throws on the octets (a stream that it stops on, or a line without
+    /// its mandatory Seq-ids), where a report reads the lines: outfmt 5, XML2 and JSON write their
+    /// `catch`'s names of the subject (`SubjectNames::of_bioseq_deflines`); LOSAT's other reports
+    /// refuse the subject (`refusal`).
+    Throws,
+    /// Octets that LOSAT does not read as NCBI does, or that NCBI crashes on: LOSAT's reason.
+    Refused(&'static str),
+}
+
+impl RequestDeflinesError {
+    /// LOSAT's reason for refusing the subject in a report that writes no `catch` of a throw.
+    pub(crate) fn refusal(self) -> &'static str {
+        match self {
+            Self::Throws => "whose definition lines NCBI BLAST+'s reader throws on",
+            Self::Refused(what) => what,
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1259
 /// `CSeqDB::ExtractBlastDefline` of the Bioseq `bioseq` of a request (`s_ExtractBlastDefline`):
 /// the octet strings of the first user descriptor of type string `ASN1_BlastDefLine` whose first
 /// field is an `oss`, joined (`s_OssToDefline`), decoded as a `Blast-def-line-set`. The
 /// formatters' rule differs from `binary_header`'s (`x_GetBioseqBinaryHeader` of makeblastdb):
 /// the field's label is not checked and every octet string is read, not the first.
-/// `None` where the Bioseq has no such object; `Err` with LOSAT's reason where the octets are no
-/// set that LOSAT reads as NCBI does (a stream that NCBI's reader throws on, or a line or Seq-id
-/// stated as `NULL`) or where NCBI crashes (an object without fields). Bytes after a whole set
+/// `None` where the Bioseq has no such object; `Err` where NCBI's reader throws on the octets
+/// (`RequestDeflinesError::Throws`) and where LOSAT does not read them as NCBI does (a line or
+/// Seq-id stated as `NULL`) or NCBI crashes (an object without fields). Bytes after a whole set
 /// are not read (`CObjectIStreamAsnBinary` reads one object).
-pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, &'static str>> {
+pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, RequestDeflinesError>> {
     let descr = bioseq.member(member::bioseq::DESCR.index());
     let Some(Value::List(descr)) = descr else {
         return None;
@@ -639,10 +662,10 @@ pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, &'st
         // NCBI reads the first field of an object without fields past the end of its list
         // (`usf.front()`; the `_ASSERT` is not in release builds): BLAST+ 2.17.0 crashes.
         let Some(field) = fields.first() else {
-            return Some(Err(
+            return Some(Err(RequestDeflinesError::Refused(
                 "whose ASN1_BlastDefLine user object has no field, which NCBI BLAST+ reads past \
                  the end of its list",
-            ));
+            )));
         };
         let Some(Value::Choice(index, data)) = field.member(member::user_field::DATA.index())
         else {
@@ -661,14 +684,14 @@ pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, &'st
         }
         let (decoded, _posts) = decode_binary_deflines(&octets);
         return Some(match decoded {
-            Ok(decoded) if decoded.null_defline || !decoded.null_seqids.is_empty() => {
-                Err("whose definition lines hold a NULL line or Seq-id")
-            }
+            Ok(decoded) if decoded.null_defline || !decoded.null_seqids.is_empty() => Err(
+                RequestDeflinesError::Refused("whose definition lines hold a NULL line or Seq-id"),
+            ),
             Ok(mut decoded) => {
                 strip_empty_lists(&mut decoded.set);
                 Ok(decoded.set)
             }
-            Err(_) => Err("whose definition lines NCBI BLAST+'s reader throws on"),
+            Err(_) => Err(RequestDeflinesError::Throws),
         });
     }
     None

@@ -2737,6 +2737,15 @@ impl<'db> Subjects<'db> {
         self.facts[s_idx].0
     }
 
+    /// The first Seq-align subject id that found the subject `s_idx` (`index_of`), whose FASTA
+    /// form a report's `catch` writes; `None` for a subject that no read found.
+    pub(super) fn alignment_id(&self, s_idx: usize) -> Option<&ParsedSeqId> {
+        self.keys
+            .iter()
+            .find(|&&(_, at)| at == s_idx)
+            .map(|(id, _)| id)
+    }
+
     /// The subject index of the Seq-align subject id `id` where an id equal to it was found
     /// before.
     fn known(&mut self, id: &ParsedSeqId) -> Option<usize> {
@@ -3668,7 +3677,9 @@ impl BioseqRecords {
             };
             let request = match request {
                 None => None,
-                Some(Err(what)) => return Err(refused(&format!("a subject Bioseq {what}"))),
+                Some(Err(why)) => {
+                    return Err(refused(&format!("a subject Bioseq {}", why.refusal())));
+                }
                 Some(Ok(_)) if !matches!(read, TitlesRead::SubjectIds { .. }) => {
                     return Err(refused(UNREAD_DEFLINES));
                 }
@@ -3688,7 +3699,9 @@ impl BioseqRecords {
                         return Err(refused(&format!("a subject Bioseq {what}")));
                     }
                     let subject = ParsedSubject::new(set).map_err(|problem| {
-                        refused(&format!("a subject Bioseq whose definition lines {problem}"))
+                        refused(&format!(
+                            "a subject Bioseq whose definition lines {problem}"
+                        ))
                     })?;
                     Some(Arc::new(match titles.as_ref() {
                         Some(Ok(titles)) if replaces => subject.with_bioseq_titles(titles.clone()),

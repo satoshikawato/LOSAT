@@ -1180,7 +1180,7 @@ impl Document {
             }
         }
         let (mut subject_names, mut subject_lengths, taxdb_notes) = build_subject_names(
-            &subjects.sources,
+            &subjects,
             &written,
             &scope,
             inputs.database.map(|(_, db)| db),
@@ -1910,7 +1910,7 @@ fn convert_masks(masks: &[MaskRange<'_>]) -> Vec<QueryMask> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:365-415
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:355-430
 fn build_subject_names(
-    sources: &[SubjectSource],
+    subjects: &Subjects<'_>,
     written: &[bool],
     scope: &ScopeBioseqs<'_, '_>,
     db: Option<&SeqDb>,
@@ -1918,6 +1918,7 @@ fn build_subject_names(
     protein: bool,
     is_xml2: bool,
 ) -> Result<(Vec<SubjectNames>, SubjectLengths, TaxdbNotes)> {
+    let sources = &subjects.sources;
     // Collect database ordinals and parsed headers for batch taxonomy lookup in XML2/JSON.
     let mut db_ordinals = Vec::new();
     let mut db_parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>> = Vec::new();
@@ -1987,13 +1988,17 @@ fn build_subject_names(
             }
             SubjectSource::Bioseq(index) => {
                 let bioseq = scope.subjects[*index];
-                let (names, len) = bioseq_subject_names(bioseq, protein, written[idx])?;
+                let alignment_id = || subjects.alignment_id(idx);
+                let (names, len) =
+                    bioseq_subject_names(bioseq, protein, written[idx], alignment_id)?;
                 names_out.push(names);
                 lengths_out.push(len);
             }
             SubjectSource::Query(index) => {
                 let bioseq = query_bioseq(&scope.queries[*index]);
-                let (names, len) = bioseq_subject_names(bioseq, protein, written[idx])?;
+                let alignment_id = || subjects.alignment_id(idx);
+                let (names, len) =
+                    bioseq_subject_names(bioseq, protein, written[idx], alignment_id)?;
                 names_out.push(names);
                 lengths_out.push(len);
             }
@@ -2013,14 +2018,17 @@ fn build_subject_names(
 /// Builds `SubjectNames` and length for a `-subject` or self-hit query Bioseq. Its titles
 /// (`tabular::bioseq_titles`) are made where the report writes a `Hit` of the subject
 /// (`written`), whose title NCBI makes there, and a title that LOSAT does not make is refused
-/// there; the names of a subject without a `Hit` are never read, and are not made.
+/// there; the names of a subject without a `Hit` are never read, and are not made. The
+/// `catch` of a throw of its definition lines names it by its Seq-align id (`alignment_id`, the
+/// first that found it).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264
-fn bioseq_subject_names(
+fn bioseq_subject_names<'s>(
     bioseq: Bioseq<'_>,
     protein: bool,
     written: bool,
+    alignment_id: impl FnOnce() -> Option<&'s ParsedSeqId>,
 ) -> Result<(SubjectNames, SubjectPos)> {
     let len = bioseq.length().unwrap_or(0);
     if !written {
@@ -2029,17 +2037,13 @@ fn bioseq_subject_names(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-396
     // The `Hit_id` and `Hit_def` of a Bioseq with definition lines of its own are theirs.
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
-    match crate::writedb::deflines::request_deflines(bioseq.value().value) {
-        None => {}
-        Some(Err(what)) => return Err(refused(&format!("a subject Bioseq {what}"))),
-        Some(Ok(set)) => {
-            let names = SubjectNames::of_bioseq_deflines(set, &ids).map_err(|problem| {
-                refused(&format!(
-                    "a subject Bioseq whose definition lines {problem}"
-                ))
-            })?;
-            return Ok((names, len));
-        }
+    if let Some(deflines) = crate::writedb::deflines::request_deflines(bioseq.value().value) {
+        let mut catch_fasta = Vec::new();
+        let id = alignment_id().expect("a subject with a Hit has the Seq-align id that found it");
+        crate::seqid::label::fasta(id, &mut catch_fasta);
+        let names = SubjectNames::of_bioseq_deflines(deflines, &ids, catch_fasta)
+            .map_err(|what| refused(&what))?;
+        return Ok((names, len));
     }
     let title = bioseq.title().unwrap_or_default();
     let titles = super::tabular::bioseq_titles(bioseq, &ids)

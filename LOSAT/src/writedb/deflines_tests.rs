@@ -484,3 +484,91 @@ fn decode_binary_deflines_reads_valid_and_reports_ncbi_errors_and_posts() {
     assert_eq!(decoded.set.deflines[0].ids.len(), 1);
     assert_eq!(decoded.set.deflines[1].ids.len(), 1);
 }
+
+/// A request Bioseq whose descriptors are one user object of type `ASN1_BlastDefLine` with one
+/// field labelled `label` (which the formatters do not check) holding the octet strings
+/// `strings`, or no field where `strings` is `None`.
+fn request_bioseq(label: &[u8], strings: Option<Vec<Vec<u8>>>) -> Value {
+    let str_id = |text: &[u8]| {
+        Value::Choice(
+            member::object_id::STR.at,
+            Box::new(Value::Str(text.to_vec())),
+        )
+    };
+    let fields = strings.map(|strings| {
+        Value::Sequence(vec![
+            (member::user_field::LABEL.at, str_id(label)),
+            (
+                member::user_field::DATA.at,
+                Value::Choice(
+                    member::user_field::data::OSS.at,
+                    Box::new(Value::List(
+                        strings.into_iter().map(Value::Octets).collect(),
+                    )),
+                ),
+            ),
+        ])
+    });
+    let object = Value::Sequence(vec![
+        (member::user_object::TYPE.at, str_id(b"ASN1_BlastDefLine")),
+        (
+            member::user_object::DATA.at,
+            Value::List(fields.into_iter().collect()),
+        ),
+    ]);
+    Value::Sequence(vec![(
+        member::bioseq::DESCR.at,
+        Value::List(vec![Value::Choice(
+            member::seqdesc::USER.at,
+            Box::new(object),
+        )]),
+    )])
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1195-1259
+// `request_deflines` joins the octet strings whatever the field's label; a stream that NCBI's
+// reader throws on is `Throws` (each report's `catch`), apart from LOSAT's refusals (an object
+// without fields, which NCBI BLAST+ crashes on).
+#[test]
+fn request_deflines_tells_a_throw_from_a_refusal() {
+    use crate::writedb::header::encode_defline_set;
+
+    let set = DeflineSet {
+        deflines: vec![BlastDefline {
+            title: Some(b"t one".to_vec()),
+            ids: vec![ParsedSeqId::Local(ObjectId::Str(b"x1".to_vec()))],
+            taxid: Some(9606),
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    };
+    let mut bad = Vec::new();
+    let encoded = encode_defline_set(&set, &mut bad);
+    assert!(bad.is_empty());
+    let (head, tail) = encoded.split_at(5);
+    let joined = request_deflines(&request_bioseq(
+        b"whatever",
+        Some(vec![head.to_vec(), tail.to_vec()]),
+    ));
+    assert_eq!(
+        joined.map(|read| read.map(|got| got.deflines)),
+        Some(Ok(set.deflines))
+    );
+
+    let truncated = encoded[..encoded.len() - 4].to_vec();
+    for strings in [vec![truncated], vec![Vec::new()]] {
+        assert_eq!(
+            request_deflines(&request_bioseq(b"ASN1_BlastDefLine", Some(strings))),
+            Some(Err(RequestDeflinesError::Throws))
+        );
+    }
+    assert!(matches!(
+        request_deflines(&request_bioseq(b"ASN1_BlastDefLine", None)),
+        Some(Err(RequestDeflinesError::Refused(_)))
+    ));
+    assert_eq!(request_deflines(&Value::Sequence(Vec::new())), None);
+    assert_eq!(
+        RequestDeflinesError::Throws.refusal(),
+        "whose definition lines NCBI BLAST+'s reader throws on"
+    );
+}

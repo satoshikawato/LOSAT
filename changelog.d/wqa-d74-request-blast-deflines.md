@@ -3,4 +3,7 @@
   2.17.0 does in `-outfmt 5`, `-outfmt 15`, `-outfmt 6` and `-outfmt 7`: the subject ids `sallseqid`, the titles
   `stitle` and `salltitles` and the taxid `staxid` of the tabular formats, the `Hit_id` and `Hit_def` of the XML
   (`Hit_accession` stays the Bioseq's) and the `description` of the JSON are those of the definition lines, where LOSAT
-  wrote the Bioseq's own ids and title. `-outfmt 0` and `-outfmt 1` of such an archive are still refused.
+  wrote the Bioseq's own ids and title. Where NCBI's reader cannot read those definition lines, the XML writes the
+  hit as NCBI does (`Hit_id` the alignment's subject id, `Hit_def` and `Hit_accession` `Unknown`, `Hit_len` 0) and
+  the JSON describes it by that id alone, where LOSAT refused the archive. `-outfmt 0` and `-outfmt 1` of such an
+  archive are still refused.

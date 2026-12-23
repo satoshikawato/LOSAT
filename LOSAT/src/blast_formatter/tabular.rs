@@ -1157,26 +1157,33 @@ fn subject_holding_own_handle(subjects: &[Bioseq<'_>], own: &OwnKeys, id: &Parse
 /// (`subject_finds`; NCBI BLAST+ 2.17.0 blast_formatter, probe of line WQA-AR item D75: a later
 /// copy of one id that differs in the title, the letters or another id is written as the first
 /// one). A Bioseq without a best id is written as read; refused (in the formats `format`) where
-/// the find depends on the order of the run's lookups (`subject_holding_own_handle`).
+/// the find depends on the order of the run's lookups (`subject_holding_own_handle`). The own
+/// keys of a best id are those that the index made for it (`scope_index_keeping`), else made here
+/// (a best id other than the first of a Bioseq that the index does not add, `repeated_bioseq`).
 pub(super) fn archived_subjects<'b>(
     subjects: &[Bioseq<'b>],
     format: FormatsName,
 ) -> Result<Vec<Bioseq<'b>>> {
-    let index = scope_index(subjects);
+    let mut best: Vec<(Option<&ParsedSeqId>, Option<OwnKeys>)> = subjects
+        .iter()
+        .map(|bioseq| (bioseq.best_id(), None))
+        .collect();
+    let index = scope_index_keeping(subjects, |at, id, own| {
+        let (best_id, kept) = &mut best[at];
+        if best_id.is_some_and(|best_id| std::ptr::eq(best_id, id)) {
+            *kept = Some(*own);
+        }
+    });
     subjects
         .iter()
-        .map(|&bioseq| {
-            let Some(id) = bioseq.best_id() else {
+        .zip(best)
+        .map(|(&bioseq, (best_id, kept))| {
+            let Some(id) = best_id else {
                 return Ok(bioseq);
             };
-            match subject_finds(
-                &index,
-                subjects,
-                &OwnKeys::of(id),
-                id,
-                NameBlockers::Unknown,
-            )
-            .map_err(|what| refused_in(format, &what))?
+            let own = kept.unwrap_or_else(|| OwnKeys::of(id));
+            match subject_finds(&index, subjects, &own, id, NameBlockers::Unknown)
+                .map_err(|what| refused_in(format, &what))?
             {
                 Some(Finds::One(at)) => Ok(subjects[at]),
                 None => Ok(bioseq),
@@ -1232,6 +1239,17 @@ fn start_handles(
 /// (`subject_holding_own_handle`).
 /// Each id's own keys are made once, for the test and the add.
 pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
+    scope_index_keeping(subjects, |_, _, _| {})
+}
+
+/// [`scope_index`], which gives `keep` each id whose own keys ([`OwnKeys::of`]) it makes, with the
+/// position of its Bioseq and those keys: the first id of every Bioseq (for the test of
+/// `repeated_bioseq`) and every id of a Bioseq that it adds. A caller that looks up some of
+/// these ids after the index is made (`archived_subjects`) keeps their keys and makes none again.
+fn scope_index_keeping(
+    subjects: &[Bioseq<'_>],
+    mut keep: impl FnMut(usize, &ParsedSeqId, &OwnKeys),
+) -> ScopeIndex {
     let mut index = ScopeIndex::default();
     for (at, &bioseq) in subjects.iter().enumerate() {
         let mut ids = bioseq.ids();
@@ -1239,11 +1257,14 @@ pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
             continue;
         };
         let first_own = OwnKeys::of(first);
+        keep(at, first, &first_own);
         let equal = |earlier: usize| subjects[earlier].value().value == bioseq.value().value;
         if repeated_bioseq(&index, &first_own, equal).is_none() {
             index.add_keys(at, first_own.keys(), first);
             for id in ids {
-                index.add(at, id);
+                let own = OwnKeys::of(id);
+                keep(at, id, &own);
+                index.add_keys(at, own.keys(), id);
             }
         }
     }

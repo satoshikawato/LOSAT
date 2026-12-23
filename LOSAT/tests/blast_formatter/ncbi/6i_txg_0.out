@@ -1,0 +1,174 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: n.fa
+           3 sequences; 1,216 total letters
+
+
+
+Query= qn test nucleotide query
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+s3 hit three                                                          136     5e-59  2
+s2 filler two                                                         15.7    1.2    1
+s1 filler one                                                         14.4    3.2    1
+
+
+>s3 hit three
+Length=396
+
+ Score = 136 bits (292),  Expect(2) = 5e-59
+ Identities = 17/50 (34%), Positives = 17/50 (34%), Gaps = 0/50 (0%)
+ Frame = +1/+1
+
+Query  151  FAMNQAKCDEWNDYHLHQAHRHPTRYPGYGNWQSQKRYYFPERGMRSDGY  300
+            FAMNQAKCDEWNDYHLH                                 
+Sbjct  346  FAMNQAKCDEWNDYHLH---------------------------------  495
+
+
+ Score = 93.2 bits (197),  Expect(2) = 5e-59
+ Identities = 38/51 (75%), Positives = 39/51 (76%), Gaps = 0/51 (0%)
+ Frame = +1/+1
+
+Query  1    MFHRKRELHYIHFEWSGKLLQFEIPKPPNYAHMVHHDWAFVAHGACIPNCF  153
+            MFH K EL YI +EWS   LQFEIPKPPNYAHMVHHD AFVAHGA  P  F
+Sbjct  61   MFHWKGELEYIQYEWSWYSLQFEIPKPPNYAHMVHHDLAFVAHGA*PPFWF  213
+
+
+ Score = 79.4 bits (167),  Expect(2) = 3e-26
+ Identities = 0/50 (0%), Positives = 0/50 (0%), Gaps = 0/50 (0%)
+ Frame = -2/+1
+
+Query  296  PSDLMPRSGK*YRF*LCQLP*PGYLVGCRWA*CK**SFHSSHLAWFIAKQ  147
+                                                              
+Sbjct  491  --------------------------------------------------  342
+
+
+ Score = 40.5 bits (82),  Expect(2) = 3e-26
+ Identities = 24/44 (55%), Positives = 27/44 (61%), Gaps = 0/44 (0%)
+ Frame = -2/-2
+
+Query  134  APWATNAQSWWTI*A*LGGFGISN*SNFPDHSKWM*CSSLFL*N  3
+            AP AT A+S  TI A* GG GISN   + DHS  +  SS F *N
+Sbjct  194  APCATKARS**TICA*FGGLGISNCKLYQDHSYCIYSSSPFQ*N  63
+
+
+ Score = 65.7 bits (137),  Expect(2) = 1e-20
+ Identities = 0/51 (0%), Positives = 0/51 (0%), Gaps = 0/51 (0%)
+ Frame = -1/-1
+
+Query  300  IPVGSHASLREIIPLLTLPIAVARVSSWMPVGLMQMIIVPFVAFSLVHSKT  148
+                                                               
+Sbjct  495  ---------------------------------------------------  343
+
+
+ Score = 35.0 bits (70),  Expect(2) = 1e-20
+ Identities = 15/48 (31%), Positives = 27/48 (56%), Gaps = 0/48 (0%)
+ Frame = -1/-1
+
+Query  144  RNTSAMGDECPIVVDHMSVIRGFWYFELK*LPRPFEVDVM*LPFPVKH  1
+            R    + DE  ++++HM +I      EL+ +PRP  + ++  P P+KH
+Sbjct  204  RRLGPVCDEG*VMMNHMRIIWRLGDLELQAVPRPLILYILKFPLPMKH  61
+
+
+Sequence with id BL_ORD_ID:2 no longer exists in database...alignment skipped
+ Score = 26.7 bits (52),  Expect(2) = 8e-13
+ Identities = 11/33 (33%), Positives = 18/33 (55%), Gaps = 0/33 (0%)
+ Frame = +2/+2
+
+Query  2    CFTGKGSYITSTSNGRGSYFNSKYQNPLITLIW  100
+            CF G+G+    + +G G+  NS+  +  I  IW
+Sbjct  62   CFIGRGNLSIYSMSGLGTACNSRSPSLQIMRIW  160
+
+
+ Score = 40.0 bits (81),  Expect(2) = 3e-09
+ Identities = 0/48 (0%), Positives = 0/48 (0%), Gaps = 0/48 (0%)
+ Frame = -3
+
+Query  292  RISCLAQGNNTASDFANCRSQGI*LDAGGPDANDNRSIRRI*LGS*QN  149
+                                                            
+Sbjct  487  ------------------------------------------------  344
+
+
+ Score = 21.7 bits (41),  Expect(2) = 3e-09
+ Identities = 6/18 (33%), Positives = 12/18 (67%), Gaps = 0/18 (0%)
+ Frame = -2/-3
+
+Query  158  IAKQLGIQAPWATNAQSW  105
+            + ++LG   P+A N ++W
+Sbjct  187  VRRRLGHDEPYAHNLEAW  134
+
+
+ Score = 13.0 bits (22),  Expect = 8.4
+ Identities = 4/11 (36%), Positives = 6/11 (55%), Gaps = 0/11 (0%)
+ Frame = -1/+1
+
+Query  75   WYFELK*LPRP  43
+            WY     +P+P
+Sbjct  109  WYSLQFEIPKP  141
+
+
+>s2 filler two
+Length=420
+
+ Score = 15.7 bits (28),  Expect = 1.2
+ Identities = 4/8 (50%), Positives = 6/8 (75%), Gaps = 0/8 (0%)
+ Frame = +1/+3
+
+Query  91   AHMVHHDW  114
+            AH+ + DW
+Sbjct  18   AHLYNIDW  41
+
+
+>s1 filler one
+Length=400
+
+ Score = 14.4 bits (25),  Expect = 3.2
+ Identities = 5/19 (26%), Positives = 7/19 (37%), Gaps = 0/19 (0%)
+ Frame = +1/-1
+
+Query  82   PNYAHMVHHDWAFVAHGAC  138
+            P Y      +W  +A   C
+Sbjct  379  PTYPTYSC*EWTSLARSRC  323
+
+
+ Score = 13.9 bits (24),  Expect = 4.4
+ Identities = 3/9 (33%), Positives = 5/9 (56%), Gaps = 0/9 (0%)
+ Frame = +2/-3
+
+Query  95   IWSTTIGHS  121
+            +W    GH+
+Sbjct  176  VWLKNSGHA  150
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 33781
+
+
+  Database: n.fa
+    Posted date:  Dec 8, 2026  12:01 PM
+  Number of letters in database: 1,216
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

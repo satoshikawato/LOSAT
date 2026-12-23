@@ -295,6 +295,7 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
         epilog: true,
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
+        subject_oids: None,
         sum_stats: true,
     };
     // The prolog, which the search writes before the first query batch (`run_impl`'s

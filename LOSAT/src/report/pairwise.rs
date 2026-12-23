@@ -577,6 +577,37 @@ impl PairwiseEdge {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-441
+/// The frame that the reports show of a translated row of `row` in the frame `frame` with the
+/// record positions `ends` (start and end, 1-based) in its Bioseq of `length` nucleotides
+/// (`None`: not known): `s_GetFrame` of its start, its high end on the minus strand, which is the
+/// row's frame where the row lies inside the Bioseq. A minus-strand row that runs past the
+/// Bioseq's end (blast_formatter's: a protein Bioseq that NCBI's scope finds for a nucleotide
+/// row, a database record now shorter than the one searched) shows the frame of the `int`
+/// remainder of a negative distance: -1, 0 or +1 (the row keeps the frame of its strand in a
+/// record that ends with it, `blast_formatter::pairwise::hsp_core`).
+pub(crate) fn shown_frame(
+    frame: i8,
+    ends: (usize, usize),
+    length: Option<usize>,
+    row: AlignRow,
+) -> i8 {
+    // A plus-strand frame does not depend on the length (the row's start alone).
+    let Some(length) = length.filter(|_| frame < 0) else {
+        return frame;
+    };
+    let high = ends.0.max(ends.1);
+    if high <= length {
+        return frame;
+    }
+    crate::report::tabular_seqalign::frame(
+        high as i64 - 1,
+        crate::report::serial::seqalign::Strand::Minus,
+        length as i64,
+        row,
+    ) as i8
+}
+
 impl PairwiseHit {
     /// Whether this is a BLASTN `-db` class N HSP (`PairwiseEdge::QueryLeftOfRecord`).
     #[inline]
@@ -587,27 +618,29 @@ impl PairwiseHit {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-423
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1273-1279
     /// The frame that outfmt 0 shows of the subject row of frame `subject_frame` (`None` without
-    /// one): `s_GetFrame` of its start, its high end on the minus strand, in the subject's Bioseq
-    /// of `subject_length` letters, which is the row's frame where the row lies inside it. A
-    /// minus-strand row that runs past the Bioseq's end (`blast_formatter`'s protein Bioseq that
-    /// NCBI's scope finds for a nucleotide row) shows the frame of the `int` remainder of a
-    /// negative distance: -1, 0 or +1.
+    /// one) in the subject's Bioseq of `subject_length` letters (`shown_frame`).
     pub(crate) fn shown_subject_frame(&self) -> Option<i8> {
         let frame = self.subject_frame?;
-        // A plus-strand frame does not depend on the length (the row's start alone).
-        let Some(length) = self.subject_length.filter(|_| frame < 0) else {
-            return Some(frame);
-        };
-        let high = self.hit.s_start.max(self.hit.s_end);
-        if high <= length {
-            return Some(frame);
-        }
-        Some(crate::report::tabular_seqalign::frame(
-            high as i64 - 1,
-            crate::report::serial::seqalign::Strand::Minus,
-            length as i64,
+        Some(shown_frame(
+            frame,
+            (self.hit.s_start, self.hit.s_end),
+            self.subject_length,
             AlignRow::Subject,
-        ) as i8)
+        ))
+    }
+
+    /// The frame that the reports show of the translated query row (`None` without one), as
+    /// `shown_subject_frame` does of the subject row, in the query's record of `query_length`
+    /// nucleotides: blast_formatter's query read now from a database whose record is shorter
+    /// than the one searched has a minus-strand row past its end (line RG-F3 item 6i).
+    pub(crate) fn shown_query_frame(&self, query_length: usize) -> Option<i8> {
+        let frame = self.query_frame?;
+        Some(shown_frame(
+            frame,
+            (self.hit.q_start, self.hit.q_end),
+            Some(query_length),
+            AlignRow::Query,
+        ))
     }
 
     /// Whether outfmt 0 skips this HSP inside NCBI's per-HSP `try` block before `x_PrintDefLine`
@@ -7114,6 +7147,11 @@ pub struct TblastxPairwiseReport {
     /// The sources of the others' Bioseqs by subject index, as BLASTN's
     /// (`BlastnPairwiseReport::subject_sources`).
     pub subject_sources: Vec<super::defline::SourceTaxname>,
+    /// The OIDs of a database's listed subjects by subject index, as BLASTN's
+    /// (`BlastnPairwiseReport::subject_oids`): blast_formatter's, whose rows can skip an HSP
+    /// (`PairwiseEdge::NullbSkipTranslate`, a row past the end of a record now shorter than the
+    /// one searched) on a line that names the subject's `BL_ORD_ID:<oid>`; `None` for the search.
+    pub subject_oids: Option<Arc<[u32]>>,
     /// Whether the search linked its HSPs with sum statistics (`-sum_stats`, true by default):
     /// the description table then has its `N` column (`TblastxSections::head`).
     pub sum_stats: bool,
@@ -7151,11 +7189,13 @@ pub fn write_tblastx_pairwise_prolog<W: ReportWrite>(
 // The score line is `write_score_line`'s (`Expect` with a Seq-align's "sum_n" score n above 0
 // in parentheses). The counts are those of the displayed rows (`x_FillIdentityInfo`), which the caller puts
 // in the record; a TBLASTX search's HSP has no gaps.
-/// `global`: the query's first Seq-align is `type global` (`PairwiseConfig::global`).
+/// `global`: the query's first Seq-align is `type global` (`PairwiseConfig::global`); the query's
+/// record has `query_length` nucleotides.
 fn write_tblastx_hsp_info<W: Write>(
     writer: &mut W,
     hit: &PairwiseHit,
     global: bool,
+    query_length: usize,
 ) -> io::Result<()> {
     let h = &hit.hit;
     write_score_line(writer, hit, (global, false))?;
@@ -7178,9 +7218,10 @@ fn write_tblastx_hsp_info<W: Write>(
         }
     };
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-331
-    // A shown frame of 0 (`PairwiseHit::shown_subject_frame`) leaves its row's frame out.
+    // A shown frame of 0 (`PairwiseHit::shown_query_frame`, `shown_subject_frame`) leaves its
+    // row's frame out.
     match (
-        hit.query_frame.unwrap_or(1),
+        hit.shown_query_frame(query_length).unwrap_or(1),
         hit.shown_subject_frame().unwrap_or(1),
     ) {
         (0, 0) => {}
@@ -7627,7 +7668,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         // group are its hits (`x_pairwise_par::write` groups them by `Hit::q_idx`).
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
             let query_length = self.queries[hit.hit.q_idx as usize].query_length;
-            write_tblastx_hsp_info(writer, hit, config.global)?;
+            write_tblastx_hsp_info(writer, hit, config.global, query_length)?;
             let masks = self.row_masks.of(hsp_index);
             write_tblastx_alignment(writer, hit, masks, query_length, config)?;
             writeln!(writer)
@@ -7649,7 +7690,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             false,
             config,
             parsed,
-            None,
+            self.report.subject_oids.as_deref(),
             |subject| {
                 group_heading(
                     group,
@@ -7681,7 +7722,13 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         self.config
             .unconverted
             .is_some()
-            .then(|| subject_alignment_id_texts(&self.report.parsed_subjects, None, s_idx))
+            .then(|| {
+                subject_alignment_id_texts(
+                    &self.report.parsed_subjects,
+                    self.report.subject_oids.as_deref(),
+                    s_idx,
+                )
+            })
     }
 
     fn view(&self) -> PairwiseView {
@@ -8259,9 +8306,10 @@ fn write_tblastn_hsp_info<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:321-331
     // The frames come from the alignment's rows: an HSP with empty rows (BLASTX's ungapped HSPs
     // of length 0 with `-db`, `PairwiseHit::rows_empty`) has none, and no `Frame` line; nor has
-    // a shown frame of 0 (`PairwiseHit::shown_subject_frame`).
+    // a shown frame of 0 (`PairwiseHit::shown_query_frame` in the query's record of
+    // `query_length` nucleotides, `shown_subject_frame`).
     if let Some(frame) = hit
-        .query_frame
+        .shown_query_frame(h.query_length)
         .or_else(|| hit.shown_subject_frame())
         .filter(|&frame| frame != 0 && !hit.rows_empty())
     {

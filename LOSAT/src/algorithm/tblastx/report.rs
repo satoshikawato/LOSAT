@@ -957,8 +957,8 @@ pub(crate) fn xml_query_masks(
 /// coordinates, `shown_query_masks`, as the query-anchored sections show them) labelled with the
 /// row's frame `frame` (`s_GetStdsegMasterFrame`, the frame `x_OutputSeq` matches) that meet the
 /// row, at its columns (`HspMasks::set_row_met`, `x_FillLocList`: width 3, `[low, high]` the
-/// 0-based nucleotide range of the row on the plus strand of the record, a residue for each
-/// codon), in the masks' order; and the row with them in lower case (`HspMasks::lower_row`), as
+/// 0-based nucleotide range of the row on the plus strand of the record, a row on the plus strand
+/// where `plus`, a residue for each codon), in the masks' order; and the row with them in lower case (`HspMasks::lower_row`), as
 /// the hit records of the library API and the Web adapter show it (and outfmt 0, which gets no
 /// lists, `query_anchored::output_seq`). `false` when no mask meets the row. With
 /// `-query_loc` a mask's label is the frame of the searched letters, which can differ from the
@@ -978,6 +978,7 @@ pub(crate) fn xml_query_masks(
 pub(crate) fn query_row_masks(
     row: &mut [u8],
     frame: i8,
+    plus: bool,
     low: i32,
     high: i32,
     masks: &[FrameMasks],
@@ -1006,7 +1007,7 @@ pub(crate) fn query_row_masks(
             letters: row,
             residue,
             seq_range: (low.max(0) as u64, high.max(0) as u64),
-            plus: frame > 0,
+            plus,
             width: 3,
         },
         subject.map(|subject| crate::report::query_anchored::LocRow {
@@ -1227,11 +1228,14 @@ impl FrameMasks {
 /// `q_end`) on `frame`, its nucleotides `[low, high]` on the plus strand, with its masks in lower
 /// case (`query_row_masks`, through the subject's row `subject` where the rows' Seq-ids match). The
 /// rows' one `HspMasks` is never cleared: the lists are left to the next row
-/// (`query_anchored::output_seq`).
+/// (`query_anchored::output_seq`). `frames` are the row's frame, which gives its strand, and the
+/// frame the report shows of it, whose masks `x_OutputSeq` takes (the row's frame but on a minus
+/// row past the end of blast_formatter's query record read now shorter than the one searched,
+/// `report::pairwise::shown_frame`).
 #[inline(always)]
 pub(crate) fn lower_row_masks(
     row: &mut [u8],
-    frame: i8,
+    (frame, shown): (i8, i8),
     ends: (usize, usize),
     masks: &[FrameMasks],
     subject: Option<SubjectRow<'_>>,
@@ -1239,7 +1243,7 @@ pub(crate) fn lower_row_masks(
 ) {
     let (start, end) = (ends.0 as i32, ends.1 as i32);
     let (low, high) = (start.min(end) - 1, start.max(end) - 1);
-    query_row_masks(row, frame, low, high, masks, subject, row_masks);
+    query_row_masks(row, shown, frame > 0, low, high, masks, subject, row_masks);
 }
 
 /// What the outfmt 0 row of an HSP (`PairwiseRows::hit`) reads besides the HSP: the inputs of
@@ -1372,7 +1376,7 @@ impl<'a> PairwiseRows<'a> {
         });
         lower_row_masks(
             &mut query_row,
-            query_frame,
+            (query_frame, query_frame),
             (hit.q_start, hit.q_end),
             &self.query_masks[q_idx],
             subject_loc,

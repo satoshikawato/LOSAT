@@ -866,6 +866,7 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
         epilog: false,
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
+        subject_oids: None,
         sum_stats: values.sum_statistics,
     });
     let tblastx_queries: Vec<TblastxPairwiseQuery> = if tblastx_report.is_some() {
@@ -1744,6 +1745,9 @@ pub(super) fn print_object(
         // `blastn_report` solely for the BLASTN epilog and read `q_run_parsed`/`q_subject_sources`).
         let swap_blastn = !matches!(rows, Some(Translated::Blastx | Translated::Tblastn));
         if let Some(report) = blastn_report.as_mut().filter(|_| swap_blastn) {
+            report.subject_oids = subject_oids.clone();
+        }
+        if let Some(report) = tblastx_report.as_mut() {
             report.subject_oids = subject_oids.clone();
         }
         // Before the swap: `q_run_parsed` holds this query's runs' subjects.
@@ -4496,6 +4500,15 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         Some(u64::try_from(self.shown[at].length).unwrap_or(u64::MAX))
     }
 
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+    /// The length of the query's letters (`query_letters`, its whole record): a query read now
+    /// from a database whose record is shorter than the one searched has rows past its end (line
+    /// RG-F3 item 6i), which read as the subject's do (`subject_size`).
+    fn query_size(&self, q_idx: usize) -> Option<u64> {
+        self.check_query(q_idx);
+        Some(u64::try_from(self.query_letters.len()).unwrap_or(u64::MAX))
+    }
+
     fn subject_proteins(&self) -> Option<&[bool]> {
         Some(self.found)
     }
@@ -4892,9 +4905,17 @@ fn tblastx_row_masks(
         if let (Some(row), Some(frame)) = (hit.query_seq.as_mut(), hit.query_frame) {
             let mut letters = std::mem::take(row).into_bytes();
             let ends = (hit.hit.q_start, hit.hit.q_end);
+            // The row's masks are those of its shown frame, also over the gaps of a row past the
+            // end of the query's record (`x_OutputSeq`'s frame is `s_GetFrame` in the record).
+            let shown = crate::report::pairwise::shown_frame(
+                frame,
+                ends,
+                Some(hit.hit.query_length),
+                AlignRow::Query,
+            );
             lower_row_masks(
                 &mut letters,
-                frame,
+                (frame, shown),
                 ends,
                 &by_frame,
                 subject,
@@ -5486,22 +5507,16 @@ fn hsp_core<'s>(
                     rows[row] = (first, last);
                     continue;
                 }
-                // Every search's query row lies inside the query's record: only a subject row
-                // gets a Bioseq other than its searched record (below).
-                if row == 0 && last > lengths[0] {
-                    return Err(ReadStop::Unsupported(
-                        "a translated query row past the end of the query's sequence",
-                    ));
-                }
                 // A row past the end of its Bioseq (a protein that NCBI's scope finds for a
-                // nucleotide row) reads what `GetSeqString` reads of it (`AlnMap::seq_string`,
+                // nucleotide row, a query's or a subject's database record now shorter than the
+                // one searched) reads what `GetSeqString` reads of it (`AlnMap::seq_string`,
                 // `row_letters::seq_string_range`). Its frame is the one of its strand that the
                 // segments are rebuilt with (`translated_row_segments`, here and in the writers):
                 // `GetFrame`'s in a record that holds the row, as the searched record did, whose
                 // minus-strand starts count down from the row's high end whatever the record's
                 // length past it. That is the Bioseq's where the row lies inside it; past its end
                 // the Bioseq's `GetFrame` (`int` remainder of a negative distance: -1, 0 or +1 on
-                // the minus strand) is the shown frame alone (`PairwiseHit::shown_subject_frame`).
+                // the minus strand) is the shown frame alone (`report::pairwise::shown_frame`).
                 let start = if ds.strands[row] == Strand::Minus {
                     (last, first)
                 } else {

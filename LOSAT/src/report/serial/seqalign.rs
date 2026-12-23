@@ -571,15 +571,31 @@ pub(crate) fn translated_row_segments(
     dense_seg_strands(segments);
     // A query row that starts with a gap (`-db`'s; `-subject`'s mapping drops such a first
     // segment, `mapped_script`) gives its first Std-seg an empty query interval, whose frame is
-    // the record's length's (`HspStrands::master_frame`).
+    // the record's length's (`HspStrands::master_frame`). `s_GetStdsegMasterFrame` reads the frame
+    // in the query's record as given (`GetBioseqLength`), not in the record that ends with a row
+    // past its end above: such a minus row's group is its shown frame (`pairwise::shown_frame`:
+    // -1, 0 or +1, where 0 is in no group; blast_formatter's query read now from a database whose
+    // record is shorter than the one searched).
     let leading_gap = query.is_some() && row_end_gaps(record.ops, AlignRow::Query).leading > 0;
+    let (master_frame, record_length) = match query {
+        Some((frame, length)) => (
+            crate::report::pairwise::shown_frame(
+                frame,
+                (hit.q_start, hit.q_end),
+                Some(length),
+                AlignRow::Query,
+            ),
+            length,
+        ),
+        None => (q_frame, query_length as usize),
+    };
     crate::report::query_anchored::HspStrands {
         query_minus: q_frame < 0,
         subject_minus: s_frame < 0,
         query_frame: crate::report::query_anchored::HspStrands::master_frame(
-            q_frame,
+            master_frame,
             leading_gap,
-            query_length as usize,
+            record_length,
         ),
         no_widths: false,
     }

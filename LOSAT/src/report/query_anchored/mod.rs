@@ -819,8 +819,9 @@ pub(crate) trait Sequences {
     /// (`row_letters::seq_string_range`): a database subject whose rows show another sequence's
     /// letters (a holder shorter than the subject, line DBID hr-2), `blast_formatter`'s subjects
     /// (the Bioseq that NCBI's scope finds for a subject's Seq-id, which can be shorter than its
-    /// rows; its query-anchored subjects, `ReportSequences::subject_size`), the tabular formats'
-    /// rows. `None` where every row lies in its sequence.
+    /// rows; its query-anchored subjects, `ReportSequences::subject_size`) and queries (a
+    /// database record now shorter than the one searched, `ReportSequences::query_size`), the
+    /// tabular formats' rows. `None` where every row lies in its sequence.
     fn size(&self, _seq: SeqKey) -> Option<u64> {
         None
     }
@@ -885,6 +886,13 @@ pub(crate) trait ReportSequences: Sync {
     /// subject (a section of an archive that mixes the widths 1 and 3 reads a subject's rows at
     /// the other width).
     fn subject_size(&self, _q_idx: usize, _s_idx: u32) -> Option<u64> {
+        None
+    }
+
+    /// The size of query `q_idx`'s sequence vector where its rows can read past its end
+    /// (`Sequences::size`): blast_formatter's query read now from a database whose record is
+    /// shorter than the one searched (line RG-F3 item 6i).
+    fn query_size(&self, _q_idx: usize) -> Option<u64> {
         None
     }
 
@@ -989,7 +997,8 @@ impl Sequences for OfQuery<'_> {
 
     fn size(&self, seq: SeqKey) -> Option<u64> {
         match seq {
-            SeqKey::Query | SeqKey::Row(_) => None,
+            SeqKey::Query => self.sequences.query_size(self.q_idx),
+            SeqKey::Row(_) => None,
             SeqKey::Subject(s_idx) => self.sequences.subject_size(self.q_idx, s_idx),
         }
     }

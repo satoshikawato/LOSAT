@@ -3636,6 +3636,46 @@ does not hold `gi|888`, so the scope asks `-db`'s loader and NCBI writes `-db`'s
 `db.dlz.pg2n.f6c` take `-rpsdb tests/db_search/idlist/dt_sqffn` (an alias with `NSEQ` whose id list NCBI reads at the scope's
 first ask): the domain section reads nothing, and the main report's first ask posts the list's warning once.
 
+Review 3b of the item (2026-12-05). `pr.faa` (`pdb|2xyz|B`, `sp|P00002.1|MAIN2`; `makeblastdb -dbtype prot -parse_seqids`,
+version 5) and the domain database `dm2`, whose sequence files are `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` of
+`dm2.faa` (`pdb|1ABC|A`, `pdb|2XYZ|B`, `lcl|loc3`; `.phr .pin .pjs .pog .psd .psi .psq`) and whose RPS files are copies of
+`x7r/domqid`'s: the domain section's hit `pdb|2XYZ|B` and `pr`'s reported `pdb|2xyz|B` are one Seq-id of NCBI's scope (its handle
+upper-cases a PDB molecule name, `seq_id_tree.cpp:3408-3460`) that the two loaders answer apart (`CPDB_seq_id::Match` compares the
+name with case), so NCBI shows for both the sequence that its scope loads first: `pr`'s where the main report prefetches its
+subjects (`db.dlz.pr.dm2.f6c.reject`), `dm2`'s with `PRE_FETCH_SEQS_LIMIT=0` (`db.dlz.pr.dm2.pf0.reject`). LOSAT refuses both by
+name. `px.faa` (`pdb|2xyz|B`, `lcl|pxo`; made as `pr`) and the domain database `dm7` (made as `dm2`, of `dm7.faa`: `pdb|1ABC|A`,
+`sp|P00002.1|MAIN2|pdb|2XYZ|B` on one definition line, `lcl|loc3`): the domain section's hit `sp|P00002.1|MAIN2` loads a Bioseq
+that also holds `pdb|2XYZ|B`, and the domain loader's data source answers later asks by every id of the Bioseqs it has loaded, so
+with `PRE_FETCH_SEQS_LIMIT=0` NCBI writes `dm7`'s sequence for `px`'s reported `pdb|2xyz|B` (`db.dlz.px.dm7.pf0.reject`, refused by
+name).
+
+Fix round 1 of the item (2026-12-05). `pc.faa` (`pdb|2xyz|B` with the letters of `lcl|qa`, `lcl|pco`; made as `pr`) and the
+queries `qab.faa` (`lcl|qa`, then `lcl|zzq`) and `qba.faa` (the other way round), with `BATCH_SIZE=1` (a query batch each):
+NCBI resets its scope after each batch but with `-outfmt 5` (`CBlastFormat::ResetScopeHistory`), and each loader answers a
+later ask of a handle by the sequence that it found for an earlier one (`x_GetOid`'s `m_Ids`); the domain loader is asked
+first. So `pc`'s reported `pdb|2xyz|B` in batch 1 and `dm2`'s domain hit `pdb|2XYZ|B` in batch 2 each show their own sequence
+(`db.dlz.xb.ab.f6`, `db.dlz.xb.ab.pf0`, `db.dlz.xb.ab.f0`), while with `-outfmt 5` (`db.dlz.xb.ab.f5.reject`) and with the
+domain hit in batch 1 (`db.dlz.xb.ba.f6.reject`: NCBI writes `dm2`'s sequence for `pc`'s) they are one sequence, refused by
+name. `db.dlz.px.dm7.f6c`: the main report's prefetch of one round asks for `px`'s `pdb|2xyz|B` before the domain section
+loads `dm7`'s Bioseq that also holds `pdb|2XYZ|B`, so each shows its own. `db.dlz.xh.ba.f6.reject`: `dm7`'s Bioseq loaded
+in batch 1 answers batch 2's ask of `pc`'s `pdb|2xyz|B` through the domain data source, whose load then throws (NCBI exits
+2); refused by name. The three refusals come at batch 2, after batch 1's report, which NCBI writes too: their
+stdout cells are NCBI's first bytes of the row's own command (`ncbi-first`; for outfmt 5 the XML's head and batch 1's
+iteration).
+
+Fix round 3 of the item (2026-12-05): `-outfmt 15` (JSON2 single file) across query batches, rows `db.dlz.*.f15`. `3az4.faa`
+(`lcl|q3`, `lcl|qa`, `lcl|zzq`, `lcl|q4`) and `a3z.faa` (`lcl|qa`, `lcl|q3`, `lcl|zzq`) are queries of `pc` against `dm2`. NCBI writes
+one sequence for `pc`'s `pdb|2xyz|B` and `dm2`'s `pdb|2XYZ|B` (its scope takes them for one Seq-id), and LOSAT refuses by name with
+the stdout that it wrote before: `db.dlz.xb.ab.f15.reject` (`BATCH_SIZE=1`, `qab.faa`), `db.dlz.px.dm7.f15.reject`,
+`db.dlz.1r.3az4.f15.reject` (`BATCH_SIZE=25`, two batches of two queries, `lcl|q3`, `lcl|qa` | `lcl|zzq`, `lcl|q4`: `pc`'s
+`pdb|2xyz|B` in batch 1's last report, `lcl|qa`'s, which NCBI makes in batch 2's scope, and `dm2`'s domain hit `pdb|2XYZ|B` in
+batch 2, `lcl|zzq`'s) and `db.dlz.nz.3az4.f15.reject` (the same with `-num_iterations 0`);
+the two 20-byte stdout cells are the JSON's opening, the other two the reports before the refused one (`ncbi-first`, with
+LOSAT's version statement written as NCBI's). `db.dlz.b1.a3z.f15` (`BATCH_SIZE=1`, the two ids in batches 1 and 3),
+`db.dlz.it.xb.ab.f15` (`-num_iterations 2`) and `db.dlz.xb.ab.f15.pf0` (`PRE_FETCH_SEQS_LIMIT=0`) are equal to NCBI's.
+Fix round 4 (2026-12-05, review 4 S2): `db.dlz.1b.ab.f15` (`qab.faa` as one query batch, no `BATCH_SIZE`): the batch's main prefetch loads
+`lcl|qa`'s `pdb|2xyz|B` before the domain prefetch loads `lcl|zzq`'s domain hit `pdb|2XYZ|B` for the last report, and NCBI writes each id's own sequence.
+
 Line RG-KB item 12i-b (2026-12-05, review B1). `pbo.faa` has `pz.faa`'s letters under `gnl|BL_ORD_ID|1`, `gnl|BL_ORD_ID|2` and
 `sp|P00002.1|MAIN2` (`makeblastdb -dbtype prot -parse_seqids`, version 5: `.pdb .phr .pin .pjs .pog .pos .pot .psq .ptf .pto`).
 With `-rpsdb tests/db_search/dlz/dln` (`db.dlz.pbo.f6c`, `.f0`, `.f5`, and `.it2` with `-num_iterations 2`, which warns `Failed to retrieve sequence gnl|BL_ORD_ID|1`), the domain database's lookup of each parsed
@@ -3643,6 +3683,32 @@ With `-rpsdb tests/db_search/dlz/dln` (`db.dlz.pbo.f6c`, `.f0`, `.f5`, and `.it2
 it in that place (`lcl|AB000001`, 18 letters, for `gnl|BL_ORD_ID|1`; `lcl|Query_2` for `|2`), its letters ending in gaps where
 they end before the alignment's range; `MAIN2` stays `-db`'s. `gnl|BL_ORD_ID|0` is left out: makeblastdb stores the tag `0`
 as a string (`CObject_id::SetStrOrId`, Object_id.cpp:187-198), and NCBI 2.17.0 then writes that subject as `Unknown` and outfmt 0 stops with an `Object_id` choice error.
+
+Review 6c of the item (2026-12-22, B1 and S-B): a query batch's one `Error pre-fetching sequence data` where a file of the
+taxonomy database cannot be read (rows `btd.dl.*` of `../seqdb/expected/taxdb_unreadable.tsv`, which
+`tests/db_taxdb_unreadable.rs` runs with `taxdb.btd` of mode 000). `dts.faa`, `dta.faa` and `dtn.faa` hold `dm2.faa`'s letters
+under `gnl|TST|a1`, `gnl|TST|a2` and `gnl|TST|a3`; their sequence files are NCBI BLAST+ 2.17.0's `makeblastdb -dbtype prot
+-blastdb_version 4` with `-parse_seqids -taxid 9606` (`dts`: taxid 9606 on all three; `.phr .pin .pjs .pog .psd .psi .psq`),
+`-parse_seqids -taxid_map dta.map` (`dta`: 9606 on `gnl|TST|a2` only) and `-taxid 9606` (`dtn`: no parsed Seq-ids; `.phr .pin
+.pjs .psq`). Their RPS files (`.aux .freq .loo .obsr .rps .wcounts`) are `dm2`'s bytes, which the harness copies under their
+name, so they are not stored again. `qab.faa` against `pc` with `-show_domain_hits` and `-rpsdb dts`, `dta` or `dtn`
+(`btd.dl.sym`, `btd.dl.asym`, `btd.dl.nsym`) and against `-db dta` or `dtn` with `-rpsdb dm2` (`btd.dl.masym`,
+`btd.dl.mnsym`): NCBI writes the warning once for the batch, whichever query's hits hold the subject with a positive taxid (it
+catches the load's exception at the batch's one prefetch, blast_app_util.cpp:768-790); dev on 2026-12-22 wrote it once
+for each section (sym, nsym, mnsym: 2 lines) or not at all (masym).
+`qfa.faa` (`lcl|qa`, then `gnl|TST|a2` with `qab.faa`'s second letters) and `qfb.faa` (`gnl|TST|a2` with `qab.faa`'s
+first letters, then `lcl|zzq`) with `-parse_deflines`, against `pc` with `-show_domain_hits -rpsdb dta` (`btd.dl.fa`,
+`btd.dl.fb`) and against `-db dta -rpsdb dm2` (`btd.dl.mfa`, `btd.dl.mfb`): the only reported sequence with a positive
+taxid (`gnl|TST|a2`) is a query of the batch, which NCBI's one scope finds, so the batch's prefetch loads nothing that
+looks a taxid up and NCBI writes no warning (also where only the call of the other query reports it, `fb`, `mfb`); LOSAT
+before fix round 9 of line DBID item dlzpdb (2026-12-22) wrote one (probes in `blastdb-ids-20261021/R/ad116/dlz/f8c/`).
+`qta.faa` (`lcl|qa` with `idlist/pw`'s fifth letters, then `gnl|PIG|abc` with its second's), `qtb.faa` (`gnl|PIG|abc`
+with the fifth letters, then `lcl|zzq` with the second's) and `qtc.faa` (`lcl|qa`, then `lcl|zzq`) with `-parse_deflines`,
+against `-db idlist/pw -rpsdb dm2` (`db.dlz.thr.ta.f6`, `db.dlz.thr.tb.f6`, `db.dlz.thr.tc.f6`): the second query's call
+reports `gnl|PIG|abc`, whose lookup throws on the id itself; where a query of the batch is `gnl|PIG|abc` (`ta`, `tb`) NCBI's
+one scope takes the subject from it, never looks it up, and writes no warning; else (`tc`) the batch's one prefetch fails
+there and the warning is written once. dev on 2026-12-22 wrote it in `ta` and `tb` too (probes in
+`blastdb-ids-20261021/R/ad118/dlz/f9c/`).
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

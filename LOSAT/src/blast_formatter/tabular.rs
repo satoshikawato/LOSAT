@@ -5520,9 +5520,11 @@ impl KeptAnswers {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:232-246, 329-492, 518-522
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1769-1786, 1857-1880, 2195-2240
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-882, 920-939
-/// The `-subject` Bioseqs of one archive object of query locations without a database as NCBI's
-/// scope holds them (its queries' scope holds no Bioseq, `x_ExtractQueries`; blast_formatter
-/// makes the scope again for each object): the data source (`index`, their [`scope_index`]),
+/// The `-subject` Bioseqs of one archive object without a database as NCBI's scope holds them, of a
+/// run of query locations (its queries' scope holds no Bioseq, `x_ExtractQueries`) or of query
+/// Bioseqs, whose data source answers first (`ScopeHeld::queries_hold`;
+/// `ScopeBioseqs::replay_subjects`); blast_formatter makes the scope again for each object: the
+/// data source (`index`, their [`scope_index`]),
 /// the Bioseqs found before (`found`, their ids in `before`), the answer that the scope keeps
 /// for each handle looked up (`resolved`, by [`FoundKey`], with the turn whose lookup made it,
 /// `turn`: 0 the prefetch's, `n + 1` result set `n`'s; an id that it does not key is looked up

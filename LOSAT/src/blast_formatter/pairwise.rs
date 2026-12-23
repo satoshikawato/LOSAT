@@ -5640,28 +5640,25 @@ fn hsp_core<'s>(
     // for each escaped cell in the order of the cells: equal starts are equal cells and side
     // lists, a slice compare.
     // Those of a Dense-seg with segments without letters in either row are its other segments.
-    let same = if scratch.unlettered.is_empty() {
-        scratch.segments.stored_starts() == ds.stored_starts()
-            && scratch
-                .segments
-                .lens()
-                .iter()
-                .map(|&len| len as u32)
-                .eq(ds.lens().iter().copied())
-    } else {
-        let lettered = |seg: usize| ds.has_letters(seg * 2) || ds.has_letters(seg * 2 + 1);
-        let starts = ds.stored_starts().pairs().enumerate();
-        let lens = ds.lens().iter().copied().enumerate();
-        scratch.segments.stored_starts().pairs().eq(starts
+    let unlettered = !scratch.unlettered.is_empty();
+    let lettered = |seg: usize| ds.has_letters(seg * 2) || ds.has_letters(seg * 2 + 1);
+    let same_starts = if unlettered {
+        scratch.segments.stored_starts().pairs().eq(ds
+            .stored_starts()
+            .pairs()
+            .enumerate()
             .filter(|&(seg, _)| lettered(seg))
             .map(|(_, pair)| pair))
-            && scratch
-                .segments
-                .lens()
-                .iter()
-                .map(|&len| len as u32)
-                .eq(lens.filter(|&(seg, _)| lettered(seg)).map(|(_, len)| len))
+    } else {
+        scratch.segments.stored_starts() == ds.stored_starts()
     };
+    let same = same_starts
+        && scratch.segments.lens().iter().map(|&len| len as u32).eq(ds
+            .lens()
+            .iter()
+            .enumerate()
+            .filter(|&(seg, _)| !unlettered || lettered(seg))
+            .map(|(_, &len)| len));
     if !same {
         return Err(ReadStop::Unsupported(
             "a Dense-seg whose segments are not those of an edit script of BLAST's",

@@ -334,12 +334,9 @@ impl Segments {
                 self.push_starts(pair);
                 self.lens.push(len);
                 self.strands.extend_from_slice(pair_strands);
-            } else if let Some(&(_, _, len)) = gaps.next() {
-                // After the Dense-seg's last segment with letters.
-                self.push_starts([GAP_VALUE, GAP_VALUE]);
-                self.lens.push(len as i32);
-                self.strands.extend(gap_strands);
             } else {
+                // (A segment of `unlettered` past the Dense-seg's segments is not put back: the
+                // rows' columns then differ from the segments', `write_hsp_rows`' internal error.)
                 break;
             }
         }

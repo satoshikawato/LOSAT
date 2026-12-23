@@ -6029,7 +6029,8 @@ fn a_query_with_a_gap_and_the_subject_of_its_run_are_one_record() {
 }
 
 /// The rows of NCBI BLAST+ 2.17.0 of one record as a query and as a subject under
-/// `-parse_deflines` in the query-anchored formats (`tests/db_search_manifest`:
+/// `-parse_deflines` in the query-anchored formats, and in the pairwise format (`-outfmt 0`) of the
+/// first gap row (`tests/db_search_manifest`:
 /// `db.of1.tx.self.f1` and `.f4`, `db.of1.tx.self.ql.f1`, `db.of1.tx.self.noseg.f1`,
 /// `db.of1.bn.selfrc.f1`, `db.of1.bn.selfrc.lc.f3`, `db.of1.bp.self1.f1` to `.f4`; and a record
 /// with a gap line and one of its defline and letters, which NCBI's reader makes one record:
@@ -6191,5 +6192,112 @@ fn one_record_of_two_readings_is_one_record_as_in_one_reading() {
             Err(refused.to_string()),
             "-outfmt {outfmt}"
         );
+    }
+}
+
+/// Line RG-XT item lib-two-read-tx-anchored (review RVLTR4 T1): where NCBI BLAST+ 2.17.0 stops with
+/// an error on a record's alignments with itself in a query-anchored report (TBLASTX: its merge of
+/// the record's rows into the query's own row throws; the command line writes the report up to the
+/// query's description table, then NCBI's error, exit status 255; rows `db.of1.tx.throw.si.f1`,
+/// `.si.q2.f3` and `.il.f4` of `tests/db_search_manifest`), the record read as a query by one
+/// `read_inputs` call and as a subject by another gives the command line's report up to there and
+/// that error (`Error::Search`, NCBI's message as it is: `failure_rule`), as one reading of both
+/// does (before: the two readings kept the subject's rows apart from the query's, no merge threw,
+/// and the call wrote a whole report).
+#[test]
+fn a_record_of_two_readings_gets_ncbi_s_error_on_its_alignments_with_itself() {
+    let input = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/of1")
+            .join(name)
+    };
+    // (query, subject, options, outfmt): `Start iterator already exists for seq2` (`x_Merge`),
+    // after another query's report in one batch, and `Infinite loop detected` (`Build`).
+    let rows: [(&str, &str, &[&str], &str); 3] = [
+        (
+            "txrep2.fa",
+            "txrep2.fa",
+            &[
+                "-parse_deflines",
+                "-query_loc",
+                "1-300",
+                "-subject_loc",
+                "301-600",
+            ],
+            "1",
+        ),
+        (
+            "txrep2b.fa",
+            "txrep2.fa",
+            &["-parse_deflines", "-subject_loc", "301-600"],
+            "3",
+        ),
+        (
+            "txmg0.fa",
+            "txmg0s.fa",
+            &["-parse_deflines", "-seg", "no", "-subject_loc", "154-303"],
+            "4",
+        ),
+    ];
+    for (query, subject, options, outfmt) in rows {
+        let context = format!("tblastx {query} {subject} {options:?} -outfmt {outfmt}");
+        let (query_path, subject_path) = (input(query), input(subject));
+        let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let mut words = vec!["-query", names.0, "-subject", names.1];
+        words.extend(options);
+        words.extend(["-outfmt", outfmt]);
+        let cli = cli_output("tblastx", &words);
+        assert_eq!(cli.status.code(), Some(255), "{context}");
+        let (query_bytes, subject_bytes) = (
+            std::fs::read(&query_path).unwrap(),
+            std::fs::read(&subject_path).unwrap(),
+        );
+        let search = validate(Program::Tblastx, options).unwrap();
+        let one = read_input_records(&search, &query_bytes, &subject_bytes).unwrap();
+        let (queries, _) = read_inputs(&search, &query_bytes, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", &subject_bytes).unwrap();
+        let readings = [
+            ("one reading", one.inputs()),
+            ("two readings", Inputs::new(&queries, &subjects)),
+        ];
+        for (reading, inputs) in readings {
+            let inputs = inputs.named(names.0, names.1);
+            let (mut written, mut diagnostics) = (Vec::new(), Vec::new());
+            let result = run(
+                &search,
+                inputs,
+                &mut [(outfmt, &mut written)],
+                &mut diagnostics,
+            );
+            let Err(error) = result else {
+                panic!(
+                    "{context}, {reading}: a report where NCBI stops with its error\n{}",
+                    String::from_utf8_lossy(&written)
+                );
+            };
+            assert!(
+                matches!(error, Error::Search(_)),
+                "{context}, {reading}: {error:?}"
+            );
+            assert_eq!(
+                failure_rule(&cli.stderr, &diagnostics, &error),
+                Some("ncbi"),
+                "{context}, {reading}: the command line's {:?}, the library's {:?} and {error:?}",
+                String::from_utf8_lossy(&cli.stderr),
+                String::from_utf8_lossy(&diagnostics)
+            );
+            assert!(
+                written == cli.stdout,
+                "{context}, {reading}\n--- library\n{}\n--- cli\n{}",
+                String::from_utf8_lossy(&written),
+                String::from_utf8_lossy(&cli.stdout)
+            );
+            let collected = run_collect(&search, inputs, &[outfmt]).map(drop);
+            assert_eq!(
+                collected.map_err(|error| error.to_string()),
+                Err(error.to_string()),
+                "{context}, {reading}"
+            );
+        }
     }
 }

@@ -1,0 +1,21 @@
+# Rows bp_ins1400_c2300_0 to bp_ins1900_c3050_2h (line WQA item D64-insreads, agent I-D64ins4 of ad-WQA-92, 2026-12-24, from the sweep of item D64-x5 by agent I-D64x5x of ad-WQA-84, 2026-12-23): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -cn with BLAST_USAGE_REPORT=false, twice identical. The archives are those of rows bp_ins1400_c2300_1 to bp_ins1900_c3050_3 (cases.d/d64-x5.tsv). NCBI's display reads no letter past the cut in these views: the flat views (outfmt 0, 3 and 4) of bp_ins1400_c2300 read the letters of q1 in blocks that end before its 2300 letters and write the whole alignment, and with -num_alignments 0 read none of them; the anchored views (outfmt 1 and 2) of bp_ins1900_c3050 read the inserted stretch q1 100..1999 only for the lines that show it and write the whole group. LOSAT refused them before (exit 1).
+bp_ins1400_c2300_0	-archive in/bp_ins1400_c2300.asn -outfmt 0
+bp_ins1400_c2300_0h	-archive in/bp_ins1400_c2300.asn -outfmt 0 -html
+bp_ins1400_c2300_3	-archive in/bp_ins1400_c2300.asn -outfmt 3
+bp_ins1400_c2300_4	-archive in/bp_ins1400_c2300.asn -outfmt 4
+bp_ins1400_c2300_3h	-archive in/bp_ins1400_c2300.asn -outfmt 3 -html
+bp_ins1400_c2300_4h	-archive in/bp_ins1400_c2300.asn -outfmt 4 -html
+bp_ins1400_c2300_0a0	-archive in/bp_ins1400_c2300.asn -outfmt 0 -num_alignments 0
+bp_ins1400_c2300_0nd0a0	-archive in/bp_ins1400_c2300.asn -outfmt 0 -num_descriptions 0 -num_alignments 0
+bp_ins1900_c3050_2	-archive in/bp_ins1900_c3050.asn -outfmt 2
+bp_ins1900_c3050_1h	-archive in/bp_ins1900_c3050.asn -outfmt 1 -html
+bp_ins1900_c3050_2h	-archive in/bp_ins1900_c3050.asn -outfmt 2 -html
+# Rows bp_ins1900_d10_0 to bp_ins1900_d10_0a0 (line WQA item D64-insreads, probe P-D64insreads2a of ad-WQA-87, 2026-12-23; frozen by agent I-D64ins4 of ad-WQA-92, 2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -cn with BLAST_USAGE_REPORT=false, twice identical. in/bp_ins1900_d10.asn is in/bp_ins1900_c3050.asn with the query Bioseq q1 a delta of three literals of its 3200 letters (../fasta/outfmt0/bf_ins.faa): 1000 letters, 100 letters of which its data holds the first 10, and 2100 letters. The anchored views read q1 0..99 and 2000..2099 before the group's lines (no read reaches the second literal) and the inserted q1 100..1999 for the line that shows it, whose read fails: NCBI writes the group's lines before that line (-line_length 50: two lines; 101: none) and goes on; the flat views read the inserted stretch first and write the heading alone (outfmt 0: the skip line); with -num_alignments 0 NCBI reads none of it. LOSAT refused the anchored views before (exit 1).
+bp_ins1900_d10_0	-archive in/bp_ins1900_d10.asn -outfmt 0
+bp_ins1900_d10_1	-archive in/bp_ins1900_d10.asn -outfmt 1
+bp_ins1900_d10_2	-archive in/bp_ins1900_d10.asn -outfmt 2
+bp_ins1900_d10_3	-archive in/bp_ins1900_d10.asn -outfmt 3
+bp_ins1900_d10_1h	-archive in/bp_ins1900_d10.asn -outfmt 1 -html
+bp_ins1900_d10_1L50	-archive in/bp_ins1900_d10.asn -outfmt 1 -line_length 50
+bp_ins1900_d10_1L101	-archive in/bp_ins1900_d10.asn -outfmt 1 -line_length 101
+bp_ins1900_d10_0a0	-archive in/bp_ins1900_d10.asn -outfmt 0 -num_alignments 0

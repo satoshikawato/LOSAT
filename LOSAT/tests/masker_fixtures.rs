@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 192] = [
+static REFUSED_ROWS: [RefusedRow; 191] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2639,19 +2639,6 @@ static REFUSED_ROWS: [RefusedRow; 192] = [
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
-    },
-    // A query-anchored group (`-outfmt 1`) whose subject row's Bioseq holds fewer letters than it
-    // declares and whose reads of the display's first step do not throw (line WQA item D64-x5,
-    // review r4 N1): NCBI writes the group, reading each inserted stretch's letters for the lines
-    // that show it; LOSAT's writer reads the letters whole and refuses before the object's first
-    // byte (`pairwise::rows_unread`, `letters_refusal`).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "bp_ins1900_c3050_1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a sequence whose letters NCBI BLAST+'s alignment display cannot read",
     },
 ];
 

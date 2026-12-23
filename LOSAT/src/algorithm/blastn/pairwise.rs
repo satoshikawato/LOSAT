@@ -582,11 +582,16 @@ impl Rows<'_> {
             // (`query_anchored::output_seq`).
             // A row's residues are the Seq-align's, whatever letters it shows: a `-` past the end
             // of a found query's letters (`found_rows_into`), of a shorter holder's or of the
-            // query's record is one (`shown_rows_gaps`), and its range is the HSP's.
-            let (query_stored, subject_stored) = shown_rows_gaps(hsp, &query_row, &subject_row);
+            // query's record is one (`shown_rows_gaps`), and its range is the HSP's. The rows are
+            // scanned for those `-` once, when the residue test of a row that a mask meets
+            // reaches its first `-` (`loc_row`); an HSP that no mask meets is not scanned.
+            let stored_cell = std::cell::OnceCell::new();
+            let stored =
+                || stored_cell.get_or_init(|| shown_rows_gaps(hsp, &query_row, &subject_row));
+            let (query_stored, subject_stored) = (move || &stored().0, move || &stored().1);
             masks.clear();
-            let query_loc = || loc_row(&query_row, &query_stored, (hsp.q_start, hsp.q_end));
-            let subject_loc = || loc_row(&subject_row, &subject_stored, (hsp.s_start, hsp.s_end));
+            let query_loc = || loc_row(&query_row, query_stored, (hsp.q_start, hsp.q_end));
+            let subject_loc = || loc_row(&subject_row, subject_stored, (hsp.s_start, hsp.s_end));
             set_query_row_masks(
                 masks,
                 query_loc(),
@@ -630,8 +635,9 @@ impl Rows<'_> {
                 subject_title: crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
                 comp_adjust_method: None,
                 sum_n: None,
-                subject_stored_gaps: subject_stored,
-                query_stored_gaps: query_stored,
+                // The rows' residue `-` serve the masks above only (`shown_rows_gaps`).
+                subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+                query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
                 query_case: Default::default(),
                 // The Seq-align's `num_ident` (`seqalign::query_records` writes the same
                 // `hsp.num_ident`): the engine's count, which "Max ident" and the sorts read.
@@ -899,8 +905,9 @@ fn merged(masks: &[MaskedInterval]) -> Vec<MaskedInterval> {
 /// where the letters read for the row are not: past their end, or, on the minus strand, in every
 /// column of a segment that reaches past it (`row_letters::shown_subject_row`). The letters are a
 /// found query's (`found_rows_into`), a shorter holder's (`row_letters::shown_subject_row`), or
-/// the query record's for an HSP outside its context (`context_letters`).
-/// `PairwiseHit::query_stored_gaps`, `subject_stored_gaps`.
+/// the query record's for an HSP outside its context (`context_letters`). The masks of the rows
+/// read them (`loc_row`); the HSP's `PairwiseHit` does not keep them (`query_stored_gaps`,
+/// `subject_stored_gaps`), as nothing reads them there.
 fn shown_rows_gaps(
     hsp: &BlastnHsp,
     query_row: &[u8],
@@ -923,12 +930,13 @@ fn shown_rows_gaps(
 /// row's order: the HSP's `q_start` and `q_end`, or `s_start` and `s_end`, down on the minus
 /// strand), as `x_FillLocList` places masks on it (`query_anchored::LocRow::of_ends`). Its range
 /// is the Seq-align's row's (`GetSeqStart`, `GetSeqStop`, from the Dense-seg's starts and
-/// lengths) whatever letters the row shows, and a `-` at a column of `stored`
-/// (`shown_rows_gaps`) is a residue (`query_anchored::shown_residue`): `x_FillLocList` places a
-/// mask past the end of a found query's letters on the row's `-` (line RG-KB item dbsm).
+/// lengths) whatever letters the row shows, and a `-` at a column that `stored` gives
+/// (`shown_rows_gaps`, asked at the first `-` that the residue test meets) is a residue
+/// (`query_anchored::shown_residue`): `x_FillLocList` places a mask past the end of a found
+/// query's letters on the row's `-` (line RG-KB item dbsm).
 fn loc_row<'a>(
     letters: &'a [u8],
-    stored: &'a ColumnRuns,
+    stored: impl Fn() -> &'a ColumnRuns + Copy + 'a,
     ends: (usize, usize),
 ) -> LocRow<'a, impl Fn(usize) -> bool + Copy + 'a> {
     LocRow::of_ends(letters, shown_residue(letters, stored), ends, 1)

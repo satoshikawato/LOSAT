@@ -1594,7 +1594,7 @@ pub(crate) fn lower_row_masks(
         .map(|sseq| crate::report::query_anchored::LocRow {
             letters: sseq,
             // A stored `-` is a residue of the subject (in order).
-            residue: crate::report::query_anchored::shown_residue(sseq, stored),
+            residue: crate::report::query_anchored::shown_residue(sseq, move || stored),
             seq_range: (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
             plus: true,
             width: 1,

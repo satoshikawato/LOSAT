@@ -3211,7 +3211,7 @@ pub(crate) fn set_row_masks(
             // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
             // residue, or in blast_formatter a column that the Seq-align gives the row past the
             // end of the Bioseq read for it).
-            residue: shown_residue(row.as_bytes(), query_stored),
+            residue: shown_residue(row.as_bytes(), move || query_stored),
             seq_range: (hit.hit.q_start as u64 - 1, hit.hit.q_end as u64 - 1),
             plus: true,
             width: 1,
@@ -3235,7 +3235,7 @@ pub(crate) fn set_row_masks(
             LocRow {
                 letters: row.as_bytes(),
                 // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
-                residue: shown_residue(row.as_bytes(), subject_stored),
+                residue: shown_residue(row.as_bytes(), move || subject_stored),
                 seq_range,
                 plus,
                 width,

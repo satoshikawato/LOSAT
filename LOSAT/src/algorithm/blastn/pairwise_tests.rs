@@ -333,9 +333,10 @@ fn masked_positions_are_lowercase_in_the_row_direction() {
     let mut row = b"AC-GT".to_vec();
     let mut masks = crate::report::query_anchored::HspMasks::default();
     let shown = subject_mask_seek([(7, 9)].into_iter());
+    let none = ColumnRuns::new();
     set_subject_row_masks(
         &mut masks,
-        loc_row(&row, &ColumnRuns::new(), (10, 7)),
+        loc_row(&row, || &none, (10, 7)),
         &shown,
         crate::report::query_anchored::NO_ROW,
     );
@@ -362,7 +363,7 @@ fn a_mask_past_a_found_row_lies_on_its_gap_characters() {
         let mut masks = crate::report::query_anchored::HspMasks::default();
         set_subject_row_masks(
             &mut masks,
-            loc_row(row, &subject_stored, (1, 5)),
+            loc_row(row, || &subject_stored, (1, 5)),
             &subject_mask_seek([mask].into_iter()),
             crate::report::query_anchored::NO_ROW,
         );

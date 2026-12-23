@@ -6571,7 +6571,7 @@ fn check_pairwise_shown_titles(
                 },
                 described,
                 view.listed_parsed,
-                true,
+                (true, &Default::default()),
                 view.args.app.name(),
             )
         }

@@ -36,7 +36,8 @@ use super::PROGRAM;
 use crate::algorithm::common::database::{
     check_pairwise_parsed, check_reported_title, check_shown_protein_title, pairwise_database,
     pairwise_database_masked, prefetch_warning_of, refuse_described_lines,
-    refuse_described_records, subject_read_texts, ReportedHeader, RowLookups, TitleReads,
+    refuse_described_records, subject_read_texts, LineRead, LineReads, ReportedHeader, RowLookups,
+    TitleReads,
 };
 use crate::blastinput::app::ReportFormat;
 use crate::common::{GapEditOp, Hit};
@@ -640,9 +641,12 @@ struct SourceShown {
 /// the hits' writer groups. `shows` is the database, whether the subjects are protein, whether
 /// the taxonomy database was found, and `-show_gis`; `table` the sort, whether the program is
 /// TBLASTX and `-num_descriptions` (`described_sources`); `psi_task` whether every hit counts as
-/// shown (`refuse_shown_titles`).
+/// shown (`refuse_shown_titles`); `block_queries` the query of each block as the report shows it
+/// (`description_reads`).
+#[allow(clippy::too_many_arguments)]
 fn shown_sources(
     planned: &[PlannedQuery<'_>],
+    block_queries: &[&QueryEntry<'_>],
     subjects: &mut Subjects<'_>,
     scope: &ScopeBioseqs<'_, '_>,
     inputs: &ObjectInputs<'_>,
@@ -678,8 +682,14 @@ fn shown_sources(
     refuse_shown_titles(planned, &records.title_refusals, psi_task)?;
     // Every subject of a query may print a description line: checked once per subject source.
     let sources = &subjects.sources;
-    refuse_description_lines(planned, sources, &shown, db, protein_subjects)?;
-    refuse_no_bioseq_lines(planned, sources, table, protein_subjects)?;
+    let reads = if crate::seqid::rank::may_fail() {
+        let lines = (sources, &shown[..], protein_subjects);
+        description_reads(planned, block_queries, lines, table, psi_task)
+    } else {
+        LineReads::default()
+    };
+    refuse_description_lines(planned, sources, &shown, db, (protein_subjects, &reads))?;
+    refuse_no_bioseq_lines(planned, sources, table, (protein_subjects, &reads))?;
     refuse_writer_groups(planned, &shown)?;
     Ok(shown)
 }
@@ -1417,6 +1427,7 @@ pub(super) fn print_object(
         let validated = (|| -> Result<_> {
             let shown = shown_sources(
                 &planned,
+                &block_queries,
                 &mut subjects,
                 &scope,
                 inputs,
@@ -2010,7 +2021,7 @@ fn refuse_description_lines(
     sources: &[SubjectSource],
     shown: &[SourceShown],
     db: Option<&crate::seqdb::SeqDb>,
-    protein_subjects: bool,
+    lines: (bool, &LineReads),
 ) -> Result<()> {
     let source_parsed: Vec<Option<Arc<ParsedSubject>>> = shown
         .iter()
@@ -2033,7 +2044,7 @@ fn refuse_description_lines(
             &source_parsed,
             |_| HitLoad::Loaded,
             |at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)),
-            protein_subjects,
+            lines,
             PROGRAM,
         )?,
         None => refuse_described_records(
@@ -2041,7 +2052,7 @@ fn refuse_description_lines(
             reported,
             |q| Ok(reported(q)),
             &source_parsed,
-            protein_subjects,
+            lines,
             PROGRAM,
         )?,
     }
@@ -2069,7 +2080,7 @@ fn refuse_no_bioseq_lines(
     planned: &[PlannedQuery<'_>],
     sources: &[SubjectSource],
     table: (ReportSort, bool, usize),
-    protein_subjects: bool,
+    (protein_subjects, reads): (bool, &LineReads),
 ) -> Result<()> {
     // The NoBioseq sources whose line is refused: `None` for the unset GI, else the reason.
     let refused_sources: HashMap<u32, Option<String>> = sources
@@ -2083,10 +2094,12 @@ fn refuse_no_bioseq_lines(
             if subject.description_gi_unset() {
                 return Some((at, None));
             }
+            // Its line reads nothing (`ParsedSubject::scope_finds_none`: the Seq-align id).
             crate::algorithm::common::database::description_line_refusal(
                 subject,
                 HitLoad::Loaded,
                 protein_subjects,
+                LineRead::Settled,
             )
             .map(|reason| (at, Some(reason)))
         })
@@ -2094,7 +2107,7 @@ fn refuse_no_bioseq_lines(
     if refused_sources.is_empty() {
         return Ok(());
     }
-    for pq in planned {
+    for pq in &planned[..reads.printed_queries(planned.len())] {
         if !pq.runs[..pq.hits]
             .iter()
             .any(|at| refused_sources.contains_key(at))
@@ -2128,32 +2141,146 @@ fn described_sources(
     (sort, tblastx, num_descriptions): (ReportSort, bool, usize),
 ) -> Vec<u32> {
     let hits = &pq.runs[..pq.hits];
-    if !pq.sorted_table {
-        return hits[..hits.len().min(pq.table_rows)].to_vec();
-    }
-    if hits.len() <= num_descriptions {
+    if pq.sorted_table && hits.len() <= num_descriptions {
         return hits.to_vec();
     }
-    let sorted = sorted_table_scores(pq, (sort, tblastx))
-        .ok()
-        .and_then(|scores| {
-            crate::report::x_pairwise_par::QueryGroup::sorted_reads(
-                &pq.align_s_idx,
-                &scores,
-                |_, _| false,
-                sort,
-                tblastx,
-            )
-        });
-    match sorted {
-        Some((groups, None)) => groups
-            .iter()
-            .take(num_descriptions)
-            .filter_map(|group| group.first())
-            .map(|&first| pq.runs[pq.align_s_idx[first] as usize])
-            .collect(),
-        _ => hits.to_vec(),
+    described_in_order(pq, (sort, tblastx, num_descriptions)).unwrap_or_else(|| hits.to_vec())
+}
+
+/// `described_sources` in the order in which the table prints them, where LOSAT knows it before
+/// the report: `None` under a sort whose order the plan does not reach (`sorted_table_scores`,
+/// `QueryGroup::sorted_reads`).
+fn described_in_order(
+    pq: &PlannedQuery<'_>,
+    (sort, tblastx, num_descriptions): (ReportSort, bool, usize),
+) -> Option<Vec<u32>> {
+    let hits = &pq.runs[..pq.hits];
+    if !pq.sorted_table {
+        return Some(hits[..hits.len().min(pq.table_rows)].to_vec());
     }
+    let scores = sorted_table_scores(pq, (sort, tblastx)).ok()?;
+    match crate::report::x_pairwise_par::QueryGroup::sorted_reads(
+        &pq.align_s_idx,
+        &scores,
+        |_, _| false,
+        sort,
+        tblastx,
+    ) {
+        Some((groups, None)) => Some(
+            groups
+                .iter()
+                .take(num_descriptions)
+                .filter_map(|group| group.first())
+                .map(|&first| pq.runs[pq.align_s_idx[first] as usize])
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:741-745
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1576-1613
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2296-2303
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1363-1364
+/// Which description lines of the outfmt 0 to 4 reports make a failing read of the run's rank,
+/// while one can still fail (`seqid::rank::failures_left`: 1, or 2 where both variables are
+/// unreadable), as `report::tax_report::FirstRankRead` follows the organism report's. NCBI's
+/// report reads the rank, in order, at each query's `Query=` line where its title ranks a `gi`
+/// (`QueryEntry::title_rank`: a failed read ends the run there, before the query's description
+/// lines), at each of its description lines whose making ranks a `gi`
+/// (`ParsedSubject::printed_description_line`: a failed read prints the `catch`'s line), then at
+/// its alignments (outfmt 0's headings, outfmt 1 to 4's row labels); each printing that reads
+/// while failures remain takes one. The walk keeps the fewest and the most failures left: a
+/// query's alignments, which LOSAT does not follow before the report, may take any of them where
+/// one of them can read (`ParsedSubject::alignment_may_read`; another query's or a `-subject`
+/// Bioseq's row without parsed ids counts as one that can), and a line whose read fails in one
+/// count and not in the other, or whose order the plan does not give (under a sort it does not
+/// reach, `described_in_order`, and in a PSI-BLAST report, `psi_task`, whose table may group its
+/// lines), is measured both ways (`LineRead::Either`). `lines`: the sources, as the writers show
+/// them, and whether they are protein.
+fn description_reads(
+    planned: &[PlannedQuery<'_>],
+    block_queries: &[&QueryEntry<'_>],
+    (sources, shown, protein): (&[SubjectSource], &[SourceShown], bool),
+    table: (ReportSort, bool, usize),
+    psi_task: bool,
+) -> LineReads {
+    let mut reads = LineReads::default();
+    let mut most = crate::seqid::rank::failures_left();
+    let mut fewest = most;
+    let line_reads = |at: u32| match (&sources[at as usize], &shown[at as usize].parsed) {
+        (SubjectSource::NoBioseq(_), _) | (_, None) => false,
+        (_, Some(subject)) => subject.printed_description_line(protein).1.reads(),
+    };
+    let alignment_may_read = |at: u32| match (&sources[at as usize], &shown[at as usize].parsed) {
+        (SubjectSource::NoBioseq(_), _) | (SubjectSource::Database { .. }, None) => false,
+        (_, Some(subject)) => subject.alignment_may_read(),
+        (_, None) => true,
+    };
+    for (query, pq) in planned.iter().enumerate() {
+        if most == 0 {
+            break;
+        }
+        if block_queries
+            .get(pq.q)
+            .is_some_and(|entry| entry.title_rank.reads())
+        {
+            if fewest > 0 {
+                reads.end_at(query);
+                break;
+            }
+            // The run goes on past this line only where its read did not fail.
+            most = 0;
+            break;
+        }
+        let ordered = if psi_task {
+            None
+        } else {
+            described_in_order(pq, table)
+        };
+        match ordered {
+            Some(lines) => {
+                for at in lines {
+                    if most == 0 {
+                        break;
+                    }
+                    if line_reads(at) {
+                        let read = if fewest > 0 {
+                            LineRead::Fails
+                        } else {
+                            LineRead::Either
+                        };
+                        reads.mark(query, at, read);
+                        fewest = fewest.saturating_sub(1);
+                        most -= 1;
+                    }
+                }
+            }
+            None => {
+                let reading: Vec<u32> = described_sources(pq, table)
+                    .into_iter()
+                    .filter(|&at| line_reads(at))
+                    .collect();
+                let taken = u8::try_from(reading.len()).unwrap_or(u8::MAX);
+                let read = if taken <= fewest {
+                    LineRead::Fails
+                } else {
+                    LineRead::Either
+                };
+                for at in reading {
+                    reads.mark(query, at, read);
+                }
+                fewest = fewest.saturating_sub(taken);
+                most = most.saturating_sub(taken);
+            }
+        }
+        let other_rows = pq.rows.iter().any(|&row| row != pq.block);
+        if most > 0 && (other_rows || pq.runs.iter().any(|&at| alignment_may_read(at))) {
+            fewest = 0;
+        }
+    }
+    reads
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131

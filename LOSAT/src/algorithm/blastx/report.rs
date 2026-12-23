@@ -1164,7 +1164,7 @@ fn write_pairwise(
                 ))
             },
             records_parsed,
-            PROTEIN_SUBJECTS,
+            (PROTEIN_SUBJECTS, &Default::default()),
             options.program().refusal,
         )?;
     }
@@ -1199,7 +1199,7 @@ fn write_pairwise(
             parsed,
             |rank| reported.loads().load(rank as usize),
             |rank| reported.oid(rank as usize),
-            PROTEIN_SUBJECTS,
+            (PROTEIN_SUBJECTS, &Default::default()),
             options.program().refusal,
         )?;
         let mut reported_ranks: Vec<Vec<u32>> = vec![Vec::new(); queries.len()];

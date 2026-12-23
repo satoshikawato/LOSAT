@@ -181,7 +181,7 @@ pub(super) fn refuse_pairwise_reports(
                 report.database_parsed,
                 |rank| report.database_loads.load(rank as usize),
                 |rank| oids.oid(ordinals[rank as usize]),
-                false,
+                (false, &Default::default()),
                 report.app.name(),
             )?;
             let batches = pairwise_batches.get_or_insert_with(|| {
@@ -257,7 +257,7 @@ pub(super) fn refuse_pairwise_reports(
                 reported_ranks,
                 |q_idx| described(view, q_idx),
                 report.database_parsed,
-                false,
+                (false, &Default::default()),
                 report.app.name(),
             )?;
         }

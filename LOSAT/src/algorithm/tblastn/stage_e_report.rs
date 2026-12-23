@@ -783,7 +783,7 @@ pub(super) fn render(
                         reported_ranks,
                         |q_idx| Ok(described(view, q_idx)),
                         parsed,
-                        false,
+                        (false, &Default::default()),
                         program,
                     )
                 }
@@ -797,7 +797,7 @@ pub(super) fn render(
                         parsed,
                         |rank| reported.loads.load(rank as usize),
                         oid_of,
-                        false,
+                        (false, &Default::default()),
                         program,
                     )?;
                     let batches = batches.get_or_insert_with(|| {

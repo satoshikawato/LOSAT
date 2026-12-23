@@ -5852,13 +5852,14 @@ pub(crate) fn check_pairwise_parsed(
 /// review, `tests/db_search/ids/refuse.faa`), and the `-show_gis` GI of a subject whose Bioseq the
 /// scope does not get, which NCBI never sets (`ParsedSubject::description_gi_unset`). The title of
 /// a Bioseq that NCBI's data loader makes of another definition line than the Seq-align id's is
-/// that line's, as LOSAT writes it (`ParsedSubject::target`, line RG-KB item 12 review 2). While a
-/// read of the run's rank can still fail (`seqid::rank::may_fail`), a line whose printing reads it
-/// is refused where either its own start or the `catch`'s is longer than 65 bytes.
+/// that line's, as LOSAT writes it (`ParsedSubject::target`, line RG-KB item 12 review 2). `read`
+/// is how the line's printing reads the run's rank (`LineRead`): the line whose read fails prints
+/// the `catch`'s start (the Seq-align id's, `thrown_description`).
 pub(crate) fn description_line_refusal(
     subject: &crate::report::db_subject::ParsedSubject,
     load: crate::report::db_subject::HitLoad,
     protein: bool,
+    read: LineRead,
 ) -> Option<String> {
     let unloaded = load == crate::report::db_subject::HitLoad::Throws || subject.scope_finds_none();
     if unloaded && subject.description_gi_unset() {
@@ -5866,24 +5867,84 @@ pub(crate) fn description_line_refusal(
     }
     let id_length = if unloaded {
         subject.thrown_description().0.len()
-    } else if crate::seqid::rank::may_fail() {
+    } else if read == LineRead::Fails {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433,1587-1590
-        // The row that makes the run's first read of an unreadable value prints the `catch`'s
-        // start (the Seq-align id's, `thrown_description`), and only the report knows which row
-        // that is (`DescriptionLabel::read_at_print`): a line whose printing reads the run's rank
-        // is measured both ways while a read can still fail.
-        let ((start, _, _), printed) = subject.printed_description_line(protein);
-        if printed == crate::seqid::rank::PrintedRank::none() {
-            start.len()
-        } else {
-            start.len().max(subject.thrown_description().0.len())
-        }
+        // The row that makes a failing read of the run's rank prints the `catch`'s start (the
+        // Seq-align id's, `thrown_description`; `DescriptionLabel::read_at_print`).
+        subject.thrown_description().0.len()
+    } else if read == LineRead::Either {
+        subject
+            .description_line(protein)
+            .0
+            .len()
+            .max(subject.thrown_description().0.len())
     } else if subject.description_may_throw() {
         subject.description_line(protein).0.len()
     } else {
         subject.description_start().len()
     };
     (id_length > 65).then(|| LONG_DESCRIPTION_ID.to_owned())
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+/// How the printing of an outfmt 0 to 4 description line reads the run's rank
+/// (`description_line_refusal`). A search's lines read nothing (their ranks were read at the
+/// loads); blast_formatter's ranks as it prints, so a line whose making ranks a `gi` reads the
+/// run's rank, and while a read can still fail (`seqid::rank::failures_left`) the report's order
+/// of its reads decides which line fails (`LineReads`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineRead {
+    /// No read of the line fails: it prints its own start.
+    Settled,
+    /// The line's read fails: it prints the `catch`'s start.
+    Fails,
+    /// LOSAT does not know before the report whether the line's read fails (an earlier printing
+    /// that may or may not read, `LineReads`): the line is measured both ways.
+    Either,
+}
+
+/// The description lines of a run's reports whose printing makes, or may make, a failing read
+/// of the run's rank (`LineRead`), by query and subject (rank or record index), and the query whose
+/// `Query=` line certainly fails its read, which ends the run before its description lines (no
+/// later line is printed). Empty (every line `LineRead::Settled`) where no read can fail, and for
+/// a search's lines.
+#[derive(Debug, Default)]
+pub(crate) struct LineReads {
+    lines: std::collections::HashMap<(usize, u32), LineRead>,
+    ends_at: Option<usize>,
+}
+
+impl LineReads {
+    /// The line of subject `subject` in the report of query `query` reads as `read`; a subject
+    /// with several lines in one report, which read differently, is measured both ways.
+    pub(crate) fn mark(&mut self, query: usize, subject: u32, read: LineRead) {
+        self.lines
+            .entry((query, subject))
+            .and_modify(|was| {
+                if *was != read {
+                    *was = LineRead::Either;
+                }
+            })
+            .or_insert(read);
+    }
+
+    /// The run ends at the `Query=` line of query `query`, before its description lines.
+    pub(crate) fn end_at(&mut self, query: usize) {
+        self.ends_at = Some(query);
+    }
+
+    /// The queries whose description lines are printed, of `num_queries`.
+    pub(crate) fn printed_queries(&self, num_queries: usize) -> usize {
+        self.ends_at.map_or(num_queries, |at| at.min(num_queries))
+    }
+
+    /// How the line of subject `subject` in the report of query `query` reads.
+    fn of(&self, query: usize, subject: u32) -> LineRead {
+        self.lines
+            .get(&(query, subject))
+            .copied()
+            .unwrap_or(LineRead::Settled)
+    }
 }
 
 /// LOSAT's refusals of the outfmt 0 to 4 description lines that the reports of a call print
@@ -5897,8 +5958,9 @@ pub(crate) fn description_line_refusal(
 /// sequence below `-num_descriptions` prints no line and is not refused (review 1 of line RG-KB
 /// item 12, R1). Nothing is asked where no sequence has such a line. The `-subject` records go
 /// through the same refusals (`refuse_described_records`). `protein`: whether the lines are those
-/// of a protein program's subjects (`description_line_refusal`); `program`: the name in the
-/// refusal (the running application's, also where it runs another program's strategy).
+/// of a protein program's subjects (`description_line_refusal`); `reads`: how the lines' printings
+/// read the run's rank (`LineReads`; empty for a search's); `program`: the name in the refusal
+/// (the running application's, also where it runs another program's strategy).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_described_lines(
     num_queries: usize,
@@ -5907,10 +5969,11 @@ pub(crate) fn refuse_described_lines(
     parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     load_of: impl Fn(u32) -> crate::report::db_subject::HitLoad,
     oid_of: impl Fn(u32) -> crate::seqdb::Oid,
-    protein: bool,
+    (protein, reads): (bool, &LineReads),
     program: &str,
 ) -> Result<()> {
-    match described_refusal(num_queries, reported, described, parsed, load_of, protein)? {
+    let lines = (parsed, protein, reads);
+    match described_refusal(num_queries, reported, described, lines, load_of)? {
         Some((rank, reason)) => Err(parsed_refusal(oid_of(rank), &reason, program)),
         None => Ok(()),
     }
@@ -5920,14 +5983,14 @@ pub(crate) fn refuse_described_lines(
 /// (`records`, `db_subject::parsed_records`, by subject index: each is its own Bioseq), whose
 /// refusal names the record (`ParsedSubject::record_refusal`); `reported` and `described` give
 /// subject indexes. One owner with the database's sequences: a record whose description line no
-/// report prints is not refused (review 2 of line RG-KB item 12, N2). `protein` and `program` as
-/// `refuse_described_lines` reads them.
+/// report prints is not refused (review 2 of line RG-KB item 12, N2). `protein`, `reads` and
+/// `program` as `refuse_described_lines` reads them.
 pub(crate) fn refuse_described_records(
     num_queries: usize,
     reported: impl FnMut(usize) -> Vec<u32>,
     described: impl FnMut(usize) -> Result<Vec<u32>>,
     records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
-    protein: bool,
+    (protein, reads): (bool, &LineReads),
     program: &str,
 ) -> Result<()> {
     // A record that the reports show as one read without `-parse_deflines` has its local id there
@@ -5937,7 +6000,7 @@ pub(crate) fn refuse_described_records(
         .map(|record| record.clone().filter(|record| !record.shown_as_record()))
         .collect();
     let loaded = |_| crate::report::db_subject::HitLoad::Loaded;
-    match described_refusal(num_queries, reported, described, &shown, loaded, protein)? {
+    match described_refusal(num_queries, reported, described, (&shown, protein, reads), loaded)? {
         Some((index, reason)) => Err(shown[index as usize]
             .as_deref()
             .expect("a refused record has parsed ids")
@@ -5947,36 +6010,49 @@ pub(crate) fn refuse_described_records(
 }
 
 /// The first refused description line of `refuse_described_lines`: its rank and the reason.
+/// `lines`: the parsed subjects by rank, whether they are protein, and how their lines read the
+/// run's rank (`LineReads`), by which a line that reads is measured where NCBI prints it.
 fn described_refusal(
     num_queries: usize,
     mut reported: impl FnMut(usize) -> Vec<u32>,
     mut described: impl FnMut(usize) -> Result<Vec<u32>>,
-    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    lines: (
+        &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+        bool,
+        &LineReads,
+    ),
     load_of: impl Fn(u32) -> crate::report::db_subject::HitLoad,
-    protein: bool,
 ) -> Result<Option<(u32, String)>> {
-    let refusals: std::collections::BTreeMap<u32, String> = parsed
-        .iter()
-        .enumerate()
-        .filter_map(|(rank, subject)| {
+    let (parsed, protein, reads) = lines;
+    let refusal = |rank: u32, read: LineRead| {
+        let subject = parsed.get(rank as usize)?.as_deref()?;
+        description_line_refusal(subject, load_of(rank), protein, read)
+    };
+    // The lines that no failing read takes, by rank, once.
+    let refusals: std::collections::BTreeMap<u32, String> = (0..parsed.len())
+        .filter_map(|rank| {
             let rank = u32::try_from(rank).ok()?;
-            description_line_refusal(subject.as_deref()?, load_of(rank), protein)
-                .map(|reason| (rank, reason))
+            refusal(rank, LineRead::Settled).map(|reason| (rank, reason))
         })
         .collect();
-    if refusals.is_empty() {
+    if refusals.is_empty() && reads.lines.is_empty() {
         return Ok(None);
     }
-    for query in 0..num_queries {
+    for query in 0..reads.printed_queries(num_queries) {
+        let read_of = |rank: u32| reads.of(query, rank);
         if !reported(query)
             .iter()
-            .any(|rank| refusals.contains_key(rank))
+            .any(|&rank| refusals.contains_key(&rank) || read_of(rank) != LineRead::Settled)
         {
             continue;
         }
         for rank in described(query)? {
-            if let Some(reason) = refusals.get(&rank) {
-                return Ok(Some((rank, reason.clone())));
+            let reason = match read_of(rank) {
+                LineRead::Settled => refusals.get(&rank).cloned(),
+                read => refusal(rank, read),
+            };
+            if let Some(reason) = reason {
+                return Ok(Some((rank, reason)));
             }
         }
     }

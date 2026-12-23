@@ -7346,6 +7346,18 @@ impl ParsedSubject {
         self.rank.printed(&self.target().ids)
     }
 
+    /// Whether a printing of the subject's alignments can read the run's rank: its outfmt 0
+    /// heading (`heading_rank`, then each definition line's ids, `heading`) and its outfmt 1 to 4
+    /// rows' label (`anchored_label`) rank ids of its definition lines, so where no line holds a
+    /// `gi` (or the load read the rank, a search's subject) none reads. A walk of the report's
+    /// reads before it (`blast_formatter`'s description lines) asks it.
+    pub fn alignment_may_read(&self) -> bool {
+        self.set
+            .deflines
+            .iter()
+            .any(|defline| self.rank.printed(&defline.ids).reads())
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
     // `x_DisplayAlnvecInfo` fills each shown definition line (`x_FillDispParams`) before it
     // writes the heading, and a line without a title gets the Bioseq's generated title, whose

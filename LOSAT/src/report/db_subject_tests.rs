@@ -4358,7 +4358,7 @@ fn a_pdb_chain_that_the_handle_changes_finds_no_bioseq() {
     // Bioseq NCBI builds is made of that line: the description line, the organism report and the
     // heading's title of an untitled line show its title; the heading lists the sequence's own
     // lines (review 2 of line RG-KB item 12, N3: probes `e15_twoline`, `e15nt`).
-    use crate::algorithm::common::database::description_line_refusal;
+    use crate::algorithm::common::database::{description_line_refusal, LineRead};
     let two_lines = |first: Option<&[u8]>| {
         ParsedSubject::new(DeflineSet {
             deflines: vec![
@@ -4380,7 +4380,7 @@ fn a_pdb_chain_that_the_handle_changes_finds_no_bioseq() {
     let other_line = two_lines(Some(b"t"));
     assert!(!other_line.scope_finds_none());
     assert_eq!(
-        description_line_refusal(&other_line, HitLoad::Loaded, true),
+        description_line_refusal(&other_line, HitLoad::Loaded, true, LineRead::Settled),
         None
     );
     let (start, title, caught) = other_line.description_line(true);
@@ -4444,7 +4444,7 @@ fn a_pdb_chain_that_the_handle_changes_finds_no_bioseq() {
     ));
     assert_eq!(one_line.pssm_read(), Ok(()));
     assert_eq!(
-        description_line_refusal(&one_line, HitLoad::Loaded, true),
+        description_line_refusal(&one_line, HitLoad::Loaded, true, LineRead::Settled),
         None
     );
 
@@ -4589,21 +4589,21 @@ fn a_load_whose_bioseq_build_throws_adds_its_handle() {
 #[test]
 fn a_description_line_is_refused_only_where_a_report_prints_it() {
     use crate::algorithm::common::database::{
-        description_line_refusal, refuse_described_lines, refuse_described_records,
+        description_line_refusal, refuse_described_lines, refuse_described_records, LineRead,
     };
     let unserved = lines(vec![vec![pdb_id("1AB1", Some(321), None)]]);
     assert_eq!(
-        description_line_refusal(&unserved, HitLoad::Loaded, true),
+        description_line_refusal(&unserved, HitLoad::Loaded, true, LineRead::Settled),
         None
     );
     let unserved = unserved.showing_gis(true);
-    assert!(description_line_refusal(&unserved, HitLoad::Loaded, true)
+    assert!(description_line_refusal(&unserved, HitLoad::Loaded, true, LineRead::Settled)
         .unwrap()
         .contains("prints a GI that NCBI BLAST+ 2.17.0 never sets"));
     let long = lines(vec![vec![ParsedSeqId::Local(ObjectId::Str(
         "x".repeat(70).into_bytes(),
     ))]]);
-    assert!(description_line_refusal(&long, HitLoad::Loaded, true)
+    assert!(description_line_refusal(&long, HitLoad::Loaded, true, LineRead::Settled)
         .unwrap()
         .contains("longer than 65 bytes"));
     let served = lines(vec![vec![pdb_id("1AB4", Some(65), None)]]);
@@ -4619,7 +4619,7 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
             &parsed,
             |_| HitLoad::Loaded,
             crate::seqdb::Oid::of_unrestricted,
-            true,
+            (true, &Default::default()),
             "BLASTP",
         )
     };
@@ -4637,7 +4637,7 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
             |_| vec![1],
             |_| Ok(described.clone()),
             &records,
-            true,
+            (true, &Default::default()),
             "BLASTP",
         )
     };
@@ -5805,7 +5805,7 @@ fn the_organism_reports_lines_hold_the_walks_reads_of_the_rank() {
 // passes), and must also cover an empty nucleotide title whose source name throws.
 #[test]
 fn thrown_description_title_measures_seq_align_id_for_65_byte_limit() {
-    use crate::algorithm::common::database::description_line_refusal;
+    use crate::algorithm::common::database::{description_line_refusal, LineRead};
     use crate::report::defline::SourceTaxname;
     let long_acc = "X".repeat(66);
     let long_local = ParsedSeqId::Local(ObjectId::Str(vec![b'a'; 66]));
@@ -5824,7 +5824,7 @@ fn thrown_description_title_measures_seq_align_id_for_65_byte_limit() {
     };
 
     let assert_long_id = |subject: &ParsedSubject, protein: bool, program: &str| {
-        let err = description_line_refusal(subject, HitLoad::Loaded, protein)
+        let err = description_line_refusal(subject, HitLoad::Loaded, protein, LineRead::Settled)
             .unwrap_or_else(|| panic!("{program}: expected 65-byte description-line refusal"));
         assert!(err.contains("longer than 65 bytes"), "{program}: {err}");
     };
@@ -5840,7 +5840,7 @@ fn thrown_description_title_measures_seq_align_id_for_65_byte_limit() {
 
         let long_align_ok = make(long_align_ids.clone(), Some(b"ok"), None);
         assert_eq!(
-            description_line_refusal(&long_align_ok, HitLoad::Loaded, protein),
+            description_line_refusal(&long_align_ok, HitLoad::Loaded, protein, LineRead::Settled),
             None
         );
 
@@ -5849,7 +5849,7 @@ fn thrown_description_title_measures_seq_align_id_for_65_byte_limit() {
         assert!(long_display_throwing.description_start().len() > 65);
         assert!(long_display_throwing.description_line(protein).0.len() <= 65);
         assert_eq!(
-            description_line_refusal(&long_display_throwing, HitLoad::Loaded, protein),
+            description_line_refusal(&long_display_throwing, HitLoad::Loaded, protein, LineRead::Settled),
             None,
             "{program}: throwing title uses short Seq-align id"
         );
@@ -11876,15 +11876,15 @@ fn a_record_set_takes_back_what_the_set_before_put() {
     assert!(one.kept.is_empty());
 }
 
-// Line DBID seqrank-junk, hand-over 12 Left 4: while a read of the run's rank can still fail
-// (`seqid::rank::may_fail`), a description line whose printing reads it is refused where the
-// `catch`'s start (the Seq-align id's, which the row that makes the failed read prints) is longer
-// than 65 bytes, also where its own start is not; a line that ranks no `gi`, and every line once
-// the read has failed, is measured by its own start alone.
+// Line DBID seqrank-junk, hand-over 12 Left 4, and item seqrank-n1-catchrow: the line whose
+// printing makes a failing read of the run's rank prints the `catch`'s start (the Seq-align id's)
+// and is refused where that is longer than 65 bytes (`LineRead::Fails`), also where its own start
+// is not; a line that no failing read takes is measured by its own start alone
+// (`LineRead::Settled`, blast_formatter's walk of the report's reads, `LineReads`); a line that
+// LOSAT cannot place before the report both ways (`LineRead::Either`).
 #[test]
-fn a_description_line_that_may_catch_a_failed_rank_read_measures_the_catchs_start() {
-    use crate::algorithm::common::database::description_line_refusal;
-    use crate::seqid::rank::{enter, may_fail, read, GiRank, RunRank};
+fn a_description_line_that_catches_a_failed_rank_read_measures_the_catchs_start() {
+    use crate::algorithm::common::database::{description_line_refusal, LineRead};
     let long = ParsedSeqId::Local(ObjectId::Str(vec![b'x'; 70]));
     let gb = ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
         accession: Some(b"A00001".to_vec()),
@@ -11904,32 +11904,22 @@ fn a_description_line_that_may_catch_a_failed_rank_read_measures_the_catchs_star
         ParsedSubject::of_seq_align_id(set, Some(&long)).unwrap()
     };
     let with_gi = subject(vec![ParsedSeqId::Gi(777), gb.clone(), long.clone()]);
-    let without_gi = subject(vec![gb.clone(), long.clone()]);
-    assert!(!may_fail());
-    assert_eq!(
-        description_line_refusal(&with_gi, HitLoad::Loaded, true),
-        None
-    );
-    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
-    let prefer = GiRank::unreadable(
-        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
-        "PreferAccessionOverGi",
-        junk,
-        GiRank::Default,
-    );
-    let _run = enter(RunRank::new(prefer));
-    assert!(may_fail());
-    assert!(description_line_refusal(&with_gi, HitLoad::Loaded, true).is_some());
-    assert_eq!(
-        description_line_refusal(&without_gi, HitLoad::Loaded, true),
-        None
-    );
-    assert!(read().is_err());
-    assert!(!may_fail());
-    assert_eq!(
-        description_line_refusal(&with_gi, HitLoad::Loaded, true),
-        None
-    );
+    for (read, refused) in [
+        (LineRead::Settled, false),
+        (LineRead::Fails, true),
+        (LineRead::Either, true),
+    ] {
+        assert_eq!(
+            description_line_refusal(&with_gi, HitLoad::Loaded, true, read).is_some(),
+            refused,
+            "{read:?}"
+        );
+    }
+    // A long start of its own is refused however the line reads.
+    let long_start = subject(vec![long.clone()]);
+    for read in [LineRead::Settled, LineRead::Fails, LineRead::Either] {
+        assert!(description_line_refusal(&long_start, HitLoad::Loaded, true, read).is_some());
+    }
 }
 
 // Line DBID item s7sort (probes `blastdb-ids-20261021/R/ad73/s7sort/p/`, blastp, blastn, blastx,

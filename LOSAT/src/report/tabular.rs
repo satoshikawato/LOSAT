@@ -186,6 +186,17 @@ impl TabularField {
         1 << self as u32
     }
 
+    /// The set of `fields` (`bit`), for a group of fields known when compiling.
+    const fn set_of(fields: &[TabularField]) -> u64 {
+        let mut set = 0;
+        let mut index = 0;
+        while index < fields.len() {
+            set |= fields[index].bit();
+            index += 1;
+        }
+        set
+    }
+
     /// The `-outfmt` name (outfmt 20's header line).
     pub fn name(self) -> &'static str {
         self.entry().0
@@ -955,6 +966,10 @@ impl TabularSpec {
         }
     }
 
+    /// What the report's adapter must give the writer (`TabularNeeds`): one pass over the spec's
+    /// fields into a set (`TabularField::bit`), each group then one mask of that set (no NCBI
+    /// counterpart: code placement only; `needs_is_the_groups_of_the_fields` checks it against
+    /// the groups tested one by one).
     pub fn needs(&self) -> TabularNeeds {
         // The organism report shows the names of each definition line's taxid.
         if self.kind == TabularKind::TaxReport {
@@ -964,7 +979,7 @@ impl TabularSpec {
                 ..TabularNeeds::default()
             };
         }
-        const NAMES: [TabularField; 8] = [
+        const NAMES: u64 = TabularField::set_of(&[
             SubjectSciName,
             SubjectCommonName,
             SubjectBlastName,
@@ -973,19 +988,24 @@ impl TabularSpec {
             SubjectCommonNames,
             SubjectBlastNames,
             SubjectSuperKingdoms,
-        ];
+        ]);
+        const ROWS: u64 =
+            TabularField::set_of(&[QuerySeq, SubjectSeq, Btop, Positives, PercentPositives]);
+        const TAXIDS: u64 = TabularField::set_of(&[SubjectTaxId, SubjectTaxIds]);
+        const ALL_DEFLINES: u64 = TabularField::set_of(&[
+            SubjectAllSeqIds,
+            SubjectAllGis,
+            SubjectAllAccessions,
+            SubjectAllTitles,
+        ]);
+        let set = self.fields.iter().fold(0, |set, field| set | field.bit());
         TabularNeeds {
-            rows: self.has_any(&[QuerySeq, SubjectSeq, Btop, Positives, PercentPositives]),
-            qcovs: self.has(QueryCovSubject),
-            qcovus: self.has(QueryCovUniqSubject),
-            taxonomy: self.has_any(&NAMES) || self.has_any(&[SubjectTaxId, SubjectTaxIds]),
-            taxonomy_names: self.has_any(&NAMES),
-            all_deflines: self.has_any(&[
-                SubjectAllSeqIds,
-                SubjectAllGis,
-                SubjectAllAccessions,
-                SubjectAllTitles,
-            ]),
+            rows: set & ROWS != 0,
+            qcovs: set & QueryCovSubject.bit() != 0,
+            qcovus: set & QueryCovUniqSubject.bit() != 0,
+            taxonomy: set & (NAMES | TAXIDS) != 0,
+            taxonomy_names: set & NAMES != 0,
+            all_deflines: set & ALL_DEFLINES != 0,
         }
     }
 

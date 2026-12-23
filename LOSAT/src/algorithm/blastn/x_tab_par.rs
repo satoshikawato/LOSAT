@@ -986,7 +986,7 @@ fn write_lines_on_pool(
         let Some(first) = window.first() else {
             break;
         };
-        if needs.qcovs || needs.qcovus {
+        if needs.joins_subjects() {
             // A query whose pieces began in the window before keeps its coverages.
             let carried = coverages
                 .pop()
@@ -999,7 +999,7 @@ fn write_lines_on_pool(
                 .collect();
             spanning.dedup();
             let made = map(pool, &spanning, &|&q_idx: &usize| match &hit_lists[q_idx] {
-                Some(hit_list) => query_coverage(tab, q_idx, hit_list),
+                Some(hit_list) => query_coverage(tab, needs, q_idx, hit_list),
                 // No hit list: the query's one piece makes no coverage.
                 None => Ok(Vec::new()),
             });

@@ -1189,7 +1189,11 @@ fn lookups_at_each_row_of_a_piece_are_the_serial_writers_posts() {
         assert!(texts.matches(&lookup).count() > 1, "{lookup}{texts}");
     }
     let report = String::from_utf8(report_bytes(&serial.0)).unwrap();
-    assert!(report.contains("\t9606;10090\tHomo sapiens\tHomo sapiens;Mus musculus\t"));
+    // Premise: a row of subject s0 shows its taxids and the names that its lookups find.
+    assert!(
+        report.contains("\t9606;10090\tHomo sapiens\tHomo sapiens;Mus musculus\t"),
+        "no row of s0 with its names in the serial report:\n{report}"
+    );
     let kinds = ["SubjectRead", "TitleRead", "Lookups"];
     for threads in [2usize, 3] {
         crate::utils::threading::with_search_pool(threads, "blastn", |pool| {

@@ -156,17 +156,16 @@ pub(crate) fn report_version() -> String {
 
 /// The refusals of `sall*` (`ParsedSubject::all_tabular_ids`) of the subjects of `hit_lists`,
 /// which come before the first byte of the report; those of the other ids are the reader's
-/// (`ShownSubjects`).
+/// (`ShownSubjects`). None where no field shows them (`TabularNeeds::all_deflines`, read once).
 pub(crate) fn check_refusals(
     tab: &BlastnTabular<'_>,
     hit_lists: &[Option<BlastnHitList>],
 ) -> Result<()> {
     let spec = tab.spec;
-    for (q_idx, hit_list) in hit_lists
-        .iter()
-        .enumerate()
-        .filter(|_| spec.needs().all_deflines)
-    {
+    if !spec.needs().all_deflines {
+        return Ok(());
+    }
+    for (q_idx, hit_list) in hit_lists.iter().enumerate() {
         for hsp_list in hit_list.iter().flat_map(|hit_list| &hit_list.hsplist_array) {
             if let Some(first) = hsp_list.hsps.first() {
                 tab.subjects
@@ -183,9 +182,11 @@ pub(crate) type QueryCoverage =
     std::result::Result<Vec<SubjectCoverage>, crate::ncbi_exception::NcbiException>;
 
 /// What the rows of each list of the query `q_idx`'s hit list `hit_list` show for `qcovs` and
-/// `qcovus` (`report::tabular::subject_coverage`; empty where no field shows them), made once
-/// per query before its first row; the exception where `InsertSubjectScores` throws, which ends
-/// the run before the query's first row (every part of the query's report ends there).
+/// `qcovus` (`report::tabular::subject_coverage`) in a report of the needs `needs` whose fields
+/// show them (`TabularNeeds::joins_subjects`: its callers make none for the other reports),
+/// made once per query before its first row; the exception where `InsertSubjectScores` throws,
+/// which ends the run before the query's first row (every part of the query's report ends
+/// there).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
 /// The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a subject
@@ -199,13 +200,11 @@ pub(crate) type QueryCoverage =
 /// `CDense_seg::GetSeqStop(): Row is empty`.
 pub(crate) fn query_coverage(
     tab: &BlastnTabular<'_>,
+    needs: TabularNeeds,
     q_idx: usize,
     hit_list: &BlastnHitList,
 ) -> QueryCoverage {
-    let needs = tab.spec.needs();
-    if !needs.qcovs && !needs.qcovus {
-        return Ok(Vec::new());
-    }
+    debug_assert!(needs.joins_subjects());
     if !tab.ungapped {
         if let Some(exception) = super::left_of_query::gapped_insert_subject_scores_throw(
             hit_list,
@@ -538,8 +537,8 @@ impl<'t, 'a> TabularLines<'t, 'a> {
     ) -> Result<()> {
         let (tab, needs) = (self.tab, self.needs);
         let spec = tab.spec;
-        let query_length = tab.query_length(q_idx);
         let query = tab.query(q_idx);
+        let query_length = query.length;
         if part.header {
             self.buf.clear();
             // A query of a batch that NCBI did not search has no count (`write_query_header`).
@@ -573,17 +572,20 @@ impl<'t, 'a> TabularLines<'t, 'a> {
         // `InsertSubjectScores` makes them; where it throws, every part of the query's report
         // ends the run here, before any row or coverage of the part is made (only the first
         // part's end is written: the run ends there).
+        // No field shows them (`TabularNeeds::joins_subjects`): no coverage, none made.
         let made;
         let coverage = match coverage {
-            Some(coverage) => coverage,
-            None => {
-                made = query_coverage(tab, q_idx, hit_list);
-                &made
+            Some(coverage) => Some(coverage),
+            None if needs.joins_subjects() => {
+                made = query_coverage(tab, needs, q_idx, hit_list);
+                Some(&made)
             }
+            None => None,
         };
         let coverage = match coverage {
-            Ok(coverage) => &coverage[..],
-            Err(exception) => return Err(sink.run_end(exception)),
+            Some(Ok(coverage)) => &coverage[..],
+            Some(Err(exception)) => return Err(sink.run_end(exception)),
+            None => &[],
         };
         let lists = &hit_list.hsplist_array[..];
         let (mut group_qcovs, mut group_qcovus) = (-1, -1);
@@ -620,9 +622,12 @@ impl<'t, 'a> TabularLines<'t, 'a> {
                 }
             }
             let s_idx = first.s_idx as usize;
+            // The query Bioseq that the scope finds for the subject (`TabularSubjects::seen_at`),
+            // looked up once for its values and its rows' letters.
+            let seen = tab.subjects.seen_at(q_idx, s_idx);
             let values = tab
                 .subjects
-                .values_for(q_idx, s_idx, spec, tab.app.name())?;
+                .values_seen(seen, s_idx, spec, tab.app.name())?;
             // The coverages of the group that this list starts (`SubjectCoverage::Group`).
             let starts = match coverage.get(list_index) {
                 Some(SubjectCoverage::Group(range)) => {
@@ -716,9 +721,9 @@ impl<'t, 'a> TabularLines<'t, 'a> {
                 }
                 // A row whose subject's load throws prints none of its letters. The row of a
                 // sequence whose Bioseq the scope finds as a query shows that query's letters
-                // (line RG item X7-2b, `TabularSubjects::seen_at`).
+                // (line RG item X7-2b, `seen`).
                 if needs.rows && !subject.throws() {
-                    match tab.subjects.seen_at(q_idx, s_idx) {
+                    match seen {
                         Some(found) => found_rows_into(
                             hsp,
                             tab.query_records,

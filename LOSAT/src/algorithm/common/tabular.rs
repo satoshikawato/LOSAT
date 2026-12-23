@@ -621,7 +621,19 @@ impl<'a> TabularSubjects<'a> {
         spec: &TabularSpec,
         program: &str,
     ) -> Result<SubjectValues<'a>> {
-        match self.seen_at(q_idx, s_idx) {
+        self.values_seen(self.seen_at(q_idx, s_idx), s_idx, spec, program)
+    }
+
+    /// [`values_for`](Self::values_for) of subject `s_idx` whose `seen_at` in the query's report
+    /// is `seen`: a writer that reads `seen` for its rows' letters too looks it up once.
+    pub(crate) fn values_seen(
+        &self,
+        seen: Option<&'a crate::report::shown_bioseq::FoundBioseq>,
+        s_idx: usize,
+        spec: &TabularSpec,
+        program: &str,
+    ) -> Result<SubjectValues<'a>> {
+        match seen {
             Some(bioseq) => Ok(SubjectValues::of_query_bioseq(
                 bioseq,
                 spec.needs().all_deflines,

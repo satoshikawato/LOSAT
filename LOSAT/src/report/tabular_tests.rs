@@ -2479,3 +2479,91 @@ fn subject_columns_past_int4_are_their_values() {
         }
     }
 }
+
+// PR #2079 fix round 1 stage D: `needs` reads the fields once into a set; for one field alone, a
+// few field lists and the organism report it equals the groups tested one by one (its former form).
+#[test]
+fn needs_is_the_groups_of_the_fields() {
+    fn oracle(spec: &TabularSpec) -> TabularNeeds {
+        if spec.kind == TabularKind::TaxReport {
+            return TabularNeeds {
+                taxonomy: true,
+                taxonomy_names: true,
+                ..TabularNeeds::default()
+            };
+        }
+        let names = [
+            SubjectSciName,
+            SubjectCommonName,
+            SubjectBlastName,
+            SubjectSuperKingdom,
+            SubjectSciNames,
+            SubjectCommonNames,
+            SubjectBlastNames,
+            SubjectSuperKingdoms,
+        ];
+        TabularNeeds {
+            rows: spec.has_any(&[QuerySeq, SubjectSeq, Btop, Positives, PercentPositives]),
+            qcovs: spec.has(QueryCovSubject),
+            qcovus: spec.has(QueryCovUniqSubject),
+            taxonomy: spec.has_any(&names) || spec.has_any(&[SubjectTaxId, SubjectTaxIds]),
+            taxonomy_names: spec.has_any(&names),
+            all_deflines: spec.has_any(&[
+                SubjectAllSeqIds,
+                SubjectAllGis,
+                SubjectAllAccessions,
+                SubjectAllTitles,
+            ]),
+        }
+    }
+    let spec = |kind: TabularKind, fields: Vec<TabularField>| TabularSpec {
+        kind,
+        fields,
+        delimiter: "\t".into(),
+    };
+    let mut specs: Vec<TabularSpec> = FIELDS
+        .iter()
+        .map(|&(_, field, _)| spec(TabularKind::Tabular, vec![field]))
+        .collect();
+    for fields in [
+        "",
+        "std",
+        "qseqid stitle pident length mismatch gapopen qstart qend sstart send evalue bitscore qlen slen sseq",
+        "qseqid sseqid staxids ssciname sscinames sskingdoms stitle evalue",
+        "qseqid staxid qcovs qcovus sallseqid",
+        "qseqid sallgi salltitles btop",
+        "qseqid scomname sblastnames positive ppos",
+    ] {
+        specs.push(spec(TabularKind::Tabular, parse_fields(fields)));
+    }
+    specs.push(spec(
+        TabularKind::Commented,
+        parse_fields("qseqid sseqid qcovs"),
+    ));
+    specs.push(spec(TabularKind::TaxReport, parse_fields("qseqid evalue")));
+    let mut every = TabularNeeds::default();
+    for spec in &specs {
+        let needs = spec.needs();
+        assert_eq!(needs, oracle(spec), "{:?} {:?}", spec.kind, spec.fields);
+        every = TabularNeeds {
+            rows: every.rows || needs.rows,
+            qcovs: every.qcovs || needs.qcovs,
+            qcovus: every.qcovus || needs.qcovus,
+            taxonomy: every.taxonomy || needs.taxonomy,
+            taxonomy_names: every.taxonomy_names || needs.taxonomy_names,
+            all_deflines: every.all_deflines || needs.all_deflines,
+        };
+    }
+    // Premise: each group is met by some spec.
+    assert_eq!(
+        every,
+        TabularNeeds {
+            rows: true,
+            qcovs: true,
+            qcovus: true,
+            taxonomy: true,
+            taxonomy_names: true,
+            all_deflines: true,
+        }
+    );
+}

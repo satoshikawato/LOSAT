@@ -1049,8 +1049,8 @@ impl Start {
     /// the taxids themselves (the command line's expansion happened at the export), so a list is
     /// `-taxids` or `-negative_taxids` with `-no_taxid_expansion`. A list without a taxid is a
     /// list too: it filters nothing (probe `E.blastp.taxid_empty`: the bytes of the strategy
-    /// without it), and the archive keeps it, empty (`DbFilterArgs::archive_parameters`). A strategy with both lists ended at its import
-    /// (`import_subject`).
+    /// without it), and the archive keeps it, empty (`DbFilterArgs::archive_parameters`). A
+    /// strategy with both lists ends at its import (`import_subject`).
     pub(crate) fn db_filter(&self) -> crate::blastinput::db_filter::DbFilterArgs {
         let options = &self.imported.options.options;
         let join = |list: &[i32]| -> std::ffi::OsString {

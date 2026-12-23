@@ -1,15 +1,18 @@
-- `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`, the npm package, the Rust library and LOSAT
-  Web: the BLAST archive (`-outfmt 11`) of a search with `-import_search_strategy` now lists the
+- `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`, the Rust library and the npm package
+  `losat` (which takes a strategy file through `loadFile`; the LOSAT Web page cannot load one yet):
+  the BLAST archive (`-outfmt 11`) of a search with `-import_search_strategy` now lists the
   strategy's own subject sequences as the file has them, with their ids, titles and letter coding,
   as NCBI BLAST+ does. Before, a strategy whose subjects had other descriptors or codings, or any
   strategy of subjects with `-parse_deflines`, gave an archive with rewritten subjects.
 - `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` with `-import_search_strategy` and
-  `-outfmt 11`, on the command line and in LOSAT Web: a strategy file that is missing, cut off or
-  holds a search that BLAST+ does not run now writes NCBI's error archive, to the standard output
-  or to `-out` (in LOSAT Web, the search's output). Before, only the message came and the output
-  stayed empty. In LOSAT Web, the warnings that come before the error are among the search's
-  messages, such a search with `-dryrun` now ends without an error, and the file of `tblastx`'s
-  `-logfile` holds the error, as on the command line.
+  `-outfmt 11`, on the command line and in the npm package `losat`: a strategy file that is
+  missing, cut off or holds a search that BLAST+ does not run now writes NCBI's error archive, to
+  the standard output or to `-out` (in the npm package, the search's output). Before, only the
+  message came and the output stayed empty. In the npm package, the warnings that come before the
+  error are among the search's messages, such a search with `-dryrun` now ends without an error,
+  the file of `tblastx`'s `-logfile` holds the error, as on the command line, and
+  `-import_search_strategy -` ends with NCBI's `Failed to read search strategy`, as the command
+  line does when its standard input is empty.
 - `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` with `-import_search_strategy` of a
   database search whose strategy holds an empty taxid list (as a `-seqidlist` search exports it):
   the BLAST archive (`-outfmt 11`) keeps that empty list, as NCBI BLAST+ does; LOSAT left it out

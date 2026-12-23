@@ -927,10 +927,10 @@ enum Next {
 /// (`parse_printing`: the help that stops the reader is printed), the settings that LOSAT refuses
 /// (`start.settings()?`), the end of a dry run (rc 0), the import of `-import_search_strategy`, which
 /// NCBI makes at the start of `Run` (`Next::ImportFailed` where it fails), the file of
-/// `-export_search_strategy`, made
-/// through the run's files `run_files` (`losat::web_adapter::open_strategy_file`, NCBI's
-/// `GetExportSearchStrategyStream` in `Run`), then `-outfmt`, which NCBI reads after it
-/// (`read_outfmt`: a dry run does not read it), with the error of an argv without subjects.
+/// `-export_search_strategy`, made through the run's files `run_files`
+/// (`losat::web_adapter::open_strategy_file`, NCBI's `GetExportSearchStrategyStream` in `Run`),
+/// then `-outfmt`, which NCBI reads after it (`read_outfmt`: a dry run does not read it), with the
+/// error of an argv without subjects.
 /// `validate` and `run` take the argv here. With `to_log` (`run`) the posts of an argument error
 /// go to the run's `-logfile` target, which the run hands over (`CallerStart::finish`), and the
 /// error is the command line's standard error, NCBI's line that points to the error logs included,

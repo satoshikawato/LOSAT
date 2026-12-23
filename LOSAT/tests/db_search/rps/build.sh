@@ -45,7 +45,9 @@
 # rps_wide and the .loo rps_wide_ug.loo (series PR, item PS12m): one profile of 133,000 columns (f101 tiled 700 times by
 #   build_wide.py, version 5, gnl|CDD|901) with makeprofiledb -threshold 20 -force, so that its table holds the nine words that
 #   match exactly (700 hits each, one per tile): 65 buckets of 2,048 rows, a cell's hits in all of them, in both groups of
-#   LOSAT's scan (64 buckets and one). Its .freq is left out (the rows use -comp_based_stats 0). rps_wide_ug.loo is its table with
+#   LOSAT's scan (64 buckets and one). Its .freq is left out (the rows use -comp_based_stats 0). rps_wide_tiled.freq (line RL4 item
+#   aux-k-zero-search) is a .freq for it, f101's rows of rps_mini.freq tiled 700 times (build_wide.py tile-freq), for the rows
+#   that put it in place (`rps-gz:rps_wide!freq=rps_wide_tiled.freq.gz`). rps_wide_ug.loo is its table with
 #   the hits of those nine cells not in ascending order (reversed, rotated, first and last swapped; build_wide.py), which
 #   makeprofiledb never writes: the cell-order read of a table like it would lose hits of the later group.
 #
@@ -279,6 +281,7 @@ python3 "$HERE/build_wide.py" tile f101.smp 700 wide.smp
 echo wide.smp > wide.txt
 "$N/makeprofiledb" -in wide.txt -out "$O/rps_wide" -title rps_wide -dbtype rps -threshold 20 -force
 rm "$O/rps_wide.freq"
+python3 "$HERE/build_wide.py" tile-freq "$O/rps_mini.freq" 700 "$O/rps_wide_tiled.freq"
 python3 "$HERE/build_wide.py" ungroup "$O/rps_wide.loo" "$O/rps_wide_ug.loo"
 build_odd
 ls -l "$O"

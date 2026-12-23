@@ -1469,7 +1469,7 @@ pub(super) fn print_object(
         plain_masks,
         rows,
         rows_nucleotide,
-        (other_rows, unread_rows),
+        (other_rows, unread_rows, displayed_sets),
     ) = loop {
         let validated = (|| -> Result<_> {
             let shown = shown_sources(
@@ -1517,7 +1517,7 @@ pub(super) fn print_object(
                 &mut letters,
                 &mut scratch,
                 &codes,
-                view,
+                (view, psi_task),
                 formatting.formatting.report_sort(),
                 [
                     num_descriptions,
@@ -1809,7 +1809,13 @@ pub(super) fn print_object(
             (nucleotide, rows_nucleotide),
             rows,
             matrix,
-            written_hits(counts, sort.sorts() || psi_task, view, pq.hits),
+            written_hits(
+                counts,
+                sort.sorts() || psi_task,
+                view,
+                pq.hits,
+                of_query(&displayed_sets, q),
+            ),
             Some(&given),
             // The query-anchored views' entries are groups (`QueryArchiveSequences`).
             if view == PairwiseView::Pairwise {
@@ -2351,34 +2357,68 @@ fn run_values(
     })
 }
 
-/// The ends of a query's hits (by rank, of its `hits`) that its writer keeps and of those whose
-/// alignments it decodes (`build_query_hits`' `keep_s_idx_end` and `align_s_idx_end`): every hit
-/// where the report sorts them or is psiblast's (`sorts`), else those that the description table
-/// and the alignments show, and at least one where hits exist, so that `-num_descriptions 0
-/// -num_alignments 0` does not report "No hits found" (the runs are the writer's hits,
-/// `refuse_writer_groups`); no alignment for the query-anchored views (`view`), whose writer
-/// reads the Seq-aligns itself.
-fn written_hits(
+/// The end of a query's hits (by rank, of its `hits`) that its writer keeps
+/// (`build_query_hits`' `keep_s_idx_end`) and the HSPs whose alignments it decodes
+/// (`DisplayedAligns`): every hit where the report sorts them or is psiblast's (`sorts`), else
+/// those that the description table and the alignments show, and at least one where hits exist,
+/// so that `-num_descriptions 0 -num_alignments 0` does not report "No hits found" (the runs are
+/// the writer's hits, `refuse_writer_groups`); the alignments of the hits that `-num_alignments`
+/// shows, under a sort those of `sorted` where the sort leaves hits out (`DisplayedSets`), every
+/// hit's where it leaves none out or the report is psiblast's; no alignment for the
+/// query-anchored views (`view`), whose writer reads the Seq-aligns itself.
+fn written_hits<'s>(
     counts: &crate::blastinput::report_counts::ReportCounts,
     sorts: bool,
     view: PairwiseView,
     hits: usize,
-) -> (usize, usize) {
+    sorted: &'s [bool],
+) -> (usize, DisplayedAligns<'s>) {
     let (keep, align) = if sorts {
         (usize::MAX, usize::MAX)
     } else {
         let keep_hits = counts.num_descriptions.max(counts.num_alignments).max(1);
         (keep_hits.min(hits), counts.num_alignments.min(hits))
     };
-    (
-        keep,
-        if view == PairwiseView::Pairwise {
-            align
-        } else {
-            0
-        },
-    )
+    let displayed = if view != PairwiseView::Pairwise {
+        DisplayedAligns::Ranks(0)
+    } else if sorted.is_empty() {
+        DisplayedAligns::Ranks(align)
+    } else {
+        DisplayedAligns::Aligns(sorted)
+    };
+    (keep, displayed)
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1561
+/// The HSPs of a query whose alignments outfmt 0 shows, the only ones whose letters its display
+/// reads: NCBI sorts the query's Seq-aligns (`-sorthits`, `-sorthsps`), then keeps the first
+/// `-num_alignments` hits of them with all their HSPs (`PruneSeqalign`), and the display reads
+/// those alone.
+#[derive(Clone, Copy, Debug)]
+enum DisplayedAligns<'s> {
+    /// Those of the hits of a rank below this one (the hits' order is the archive's).
+    Ranks(usize),
+    /// Under a sort that leaves hits out: by index in `PlannedQuery::aligns`, whether its hit is
+    /// one of the first `-num_alignments` in the sort's order (`DisplayedSets`).
+    Aligns(&'s [bool]),
+}
+
+impl DisplayedAligns<'_> {
+    /// Whether the display shows the HSP `i` (its index in `PlannedQuery::aligns`) of the hit of
+    /// rank `rank`.
+    fn shows(self, i: usize, rank: u32) -> bool {
+        match self {
+            DisplayedAligns::Ranks(end) => (rank as usize) < end,
+            DisplayedAligns::Aligns(shown) => shown.get(i).copied().unwrap_or(false),
+        }
+    }
+}
+
+/// Under a sort that leaves hits out of outfmt 0's alignments, the HSPs that it shows
+/// (`DisplayedAligns::Aligns`, by index in `PlannedQuery::aligns`), by the query's index, in the
+/// queries' order (`validate_object_hits`, whose reads check those alone; the writer decodes
+/// those alone, `written_hits`). Psiblast's reports and the sorts that leave none out have none.
+type DisplayedSets = Vec<(usize, Vec<bool>)>;
 
 /// Swaps the runs' parsed subjects and sources (`parsed`, `sources`) with those of the reports
 /// whose writers read them there (BLASTN's, TBLASTX's): into them before a query's write, back
@@ -3060,26 +3100,24 @@ fn object_query_reads<'r>(
             (nucleotide, rows_nucleotide),
             rows,
             matrix,
-            (usize::MAX, 0),
+            (usize::MAX, DisplayedAligns::Ranks(0)),
             None,
             // No HSP's letters are read here.
             &[],
             (&mut hits, &mut seq),
         )?;
-        let scores = |i: usize| {
-            crate::report::hit_sort::HspScores::of(&hits[i])
-                .with_seq_scores(crate::report::hit_sort::given_seq_scores(&seq, i))
-        };
-        let loads: Vec<_> = pairwise_reads(pq, shown, scores, reading)
-            .subjects()
-            .into_iter()
-            .filter_map(|key| {
-                let at = pq.runs[key] as usize;
-                let first = at >= prefetched_subjects && !std::mem::replace(&mut loaded[at], true);
-                let (ordinal, parsed) = database_load(&sources[at])?;
-                first.then_some((key as u32, ordinal, parsed))
-            })
-            .collect();
+        let loads: Vec<_> =
+            pairwise_reads(pq, shown, (hits.as_slice(), seq.as_slice()), reading, false)
+                .subjects()
+                .into_iter()
+                .filter_map(|key| {
+                    let at = pq.runs[key] as usize;
+                    let first =
+                        at >= prefetched_subjects && !std::mem::replace(&mut loaded[at], true);
+                    let (ordinal, parsed) = database_load(&sources[at])?;
+                    first.then_some((key as u32, ordinal, parsed))
+                })
+                .collect();
         query_reads.push(subject_read_texts(
             db,
             inputs.taxdb,
@@ -3162,7 +3200,9 @@ fn of_query<T>(by_query: &[(usize, Vec<T>)], q: usize) -> &[T] {
 /// molecule of a query-anchored view's queries (`OtherRows`; none for the pairwise view) and the
 /// HSPs that outfmt 0 skips, or the groups of a query-anchored section that write their heading
 /// alone or their lines before one, as a read of their rows' letters throws (`DisplayEnds`,
-/// `LetterCache::display_end`).
+/// `LetterCache::display_end`), and under a sort that leaves hits out of outfmt 0's alignments
+/// the HSPs that it shows (`DisplayedSets`): only the HSPs that the display shows have their
+/// letters read here (`DisplayedAligns`).
 /// No query from `queries_end` on is checked: the plan's stop (`stopped`) ends the report at its
 /// start, as NCBI's exception there ends the run before any read of its letters. In a
 /// query-anchored view neither are the letters and the merge of the query whose alignment
@@ -3181,7 +3221,7 @@ fn validate_object_hits<'r>(
     letters: &mut LetterCache<'r>,
     scratch: &mut HspScratch,
     codes: &GeneticCodes,
-    view: PairwiseView,
+    (view, psi_task): (PairwiseView, bool),
     report_sort: crate::report::hit_sort::ReportSort,
     [num_descriptions, num_alignments, line_length]: [usize; 3],
     nucleotide: bool,
@@ -3190,7 +3230,7 @@ fn validate_object_hits<'r>(
     ungapped: bool,
     matrix: ScoringMatrix,
     queries_end: usize,
-) -> Result<(OtherRows, DisplayEnds)> {
+) -> Result<(OtherRows, DisplayEnds, DisplayedSets)> {
     // The sequences that the rows read, each checked whole once before its first row
     // (`read_bioseq_map`; a query location's database sequence, `QueryEntry::letters`), by
     // `(kind, index)`: 0 a query (an index of `QueryLookups::entry`), 1 a `-subject` Bioseq;
@@ -3241,6 +3281,11 @@ fn validate_object_hits<'r>(
     let table_unused = RefCell::new(Vec::new());
     let table_unread = RefCell::new(Vec::new());
     let mut other_rows_by_query: OtherRows = Vec::new();
+    // Under a sort that leaves hits out, the HSPs whose alignments outfmt 0 shows
+    // (`DisplayedSets`), and the hits built without letters whose scores the sort reads.
+    let mut displayed_by_query: DisplayedSets = Vec::new();
+    let mut sort_hits: Vec<PairwiseHit> = Vec::new();
+    let mut sort_seq = Vec::new();
 
     // The query whose query-anchored display throws first (`PlannedQuery::reads_no_letters`, the
     // last planned) ends the run after its description table's reads, before any read of its
@@ -3259,6 +3304,67 @@ fn validate_object_hits<'r>(
         let plan = PlannedReads {
             pq,
             sorts: report_sort.sorts(),
+        };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1561
+        // The HSPs whose letters outfmt 0's display reads (`DisplayedAligns`): those of the hits
+        // that `-num_alignments` shows, under a sort in its order, which reads the HSPs' scores
+        // alone (`pairwise_reads` of the hits built without letters, as the writer's). Every HSP
+        // of psiblast's reports and of the query-anchored views, whose sections read their
+        // HSPs' letters as their groups' displays do (`unread_sections`), is read.
+        let sorts = view.report_sort(report_sort).sorts();
+        let sorted: Vec<bool> =
+            if view == PairwiseView::Pairwise && !psi_task && sorts && pq.hits > num_alignments {
+                build_query_hits(
+                    pq,
+                    queries,
+                    lookups,
+                    sources,
+                    shown,
+                    scope,
+                    inputs,
+                    codes,
+                    letters,
+                    scratch,
+                    (nucleotide, rows_nucleotide),
+                    translated,
+                    matrix,
+                    (usize::MAX, DisplayedAligns::Ranks(0)),
+                    None,
+                    &[],
+                    (&mut sort_hits, &mut sort_seq),
+                )?;
+                let reads = pairwise_reads(
+                    pq,
+                    shown,
+                    (sort_hits.as_slice(), sort_seq.as_slice()),
+                    view.reading(
+                        report_sort,
+                        crate::report::db_subject::Shown {
+                            descriptions: num_descriptions,
+                            alignments: num_alignments,
+                        },
+                    ),
+                    translated == Some(Translated::Tblastx),
+                );
+                let aligned: FxHashSet<usize> = reads.hits[..reads.aligned]
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .collect();
+                (0..pq.aligns.len())
+                    .map(|i| aligned.contains(&(pq.subject_of(i) as usize)))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        let displayed = if view != PairwiseView::Pairwise || psi_task {
+            DisplayedAligns::Ranks(usize::MAX)
+        } else if !sorted.is_empty() {
+            DisplayedAligns::Aligns(&sorted)
+        } else if sorts {
+            DisplayedAligns::Ranks(usize::MAX)
+        } else {
+            DisplayedAligns::Ranks(num_alignments)
         };
         for (i, ((align, &s_idx), &row)) in pq
             .aligns
@@ -3346,7 +3452,10 @@ fn validate_object_hits<'r>(
             // section's groups as their display does (`unread_sections`). The reads below read no
             // letter of a skipped HSP, nor of the query whose display throws first (`ended`); the
             // rest of a skipped HSP is read as the writer reads it (`hsp_core`, `pairwise_hit`).
-            let whole = !reads_letters
+            // Nor is a letter of an HSP whose alignment the display does not show read
+            // (`displayed`).
+            let checks = reads_letters && displayed.shows(i, s_idx);
+            let whole = !checks
                 || (check_read((0, row))?
                     && match *source {
                         SubjectSource::Bioseq(at) => check_read((1, at))?,
@@ -3373,7 +3482,7 @@ fn validate_object_hits<'r>(
                 }
             }
             // The HSP's subject is read where its rows are (a database's below).
-            let reads_rows = reads_letters && !skipped;
+            let reads_rows = checks && !skipped;
             match *source {
                 _ if !reads_rows => {}
                 // Read whole above.
@@ -3466,6 +3575,9 @@ fn validate_object_hits<'r>(
         }
         if !unread.is_empty() {
             unread_by_query.push((q, unread));
+        }
+        if !sorted.is_empty() {
+            displayed_by_query.push((q, sorted));
         }
     }
 
@@ -3571,7 +3683,7 @@ fn validate_object_hits<'r>(
                 (nucleotide, rows_nucleotide),
                 translated,
                 matrix,
-                (usize::MAX, 0),
+                (usize::MAX, DisplayedAligns::Ranks(0)),
                 None,
                 // A query-anchored view skips none (`DisplayEnds`).
                 &[],
@@ -3691,37 +3803,44 @@ fn validate_object_hits<'r>(
             }
         }
     }
-    Ok((other_rows_by_query, unread_by_query))
+    Ok((other_rows_by_query, unread_by_query, displayed_by_query))
 }
 
 /// What the pairwise report of one query reads: its hits, each the subjects (by index in
 /// `pq.runs`) that it shows, those with a description line and the number with an alignment,
 /// `QueryGroup::read_order` of the writer's groups and sort (`reading`) of the query's HSPs, each
 /// with its subject (`PlannedQuery::subject_of`, its `build_query_hits` row's; parsed as the
-/// subject of its hit, `PlannedQuery::subjects_parsed`). `scores` gives the values of the HSP `i`
-/// (`HspScores::of` its row), which the order reads only where the sort sorts
-/// (`reading.sort.sorts()`).
+/// subject of its hit, `PlannedQuery::subjects_parsed`). The values of the HSP `i` are those of
+/// its row of `hits` built without letters (`HspScores::of`, with its `seq_` scores of `seq`,
+/// `build_query_hits`), which the order reads only where the sort sorts (`reading.sort.sorts()`;
+/// `tblastx`: TBLASTX's sort).
 fn pairwise_reads(
     pq: &PlannedQuery<'_>,
     shown: &[SourceShown],
-    scores: impl Fn(usize) -> crate::report::hit_sort::HspScores,
+    (hits, seq): (&[PairwiseHit], &[(u32, [f64; 2])]),
     reading: crate::report::pairwise::PairwiseReading,
+    tblastx: bool,
 ) -> crate::report::db_subject::PairwiseReads {
+    let scores = |i: usize| {
+        crate::report::hit_sort::HspScores::of(&hits[i])
+            .with_seq_scores(crate::report::hit_sort::given_seq_scores(seq, i))
+    };
     let parsed: Vec<Option<Arc<ParsedSubject>>> = pq.subjects_parsed(shown).collect();
     crate::report::x_pairwise_par::QueryGroup::read_order(
         (0..pq.aligns.len()).map(|i| (pq.subject_of(i), i)),
         |&i| scores(i),
         |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
         reading,
-        false,
+        tblastx,
         None,
     )
 }
 
 /// Builds `out` with the `PairwiseHit`s for a single query `q` up to `keep_s_idx_end` (skipping
 /// undisplayed subjects past `num_descriptions.max(num_alignments)` when unsorted). Row strings
-/// are decoded only for `s_idx < align_s_idx_end` (`0` for query-anchored formats `1`–`4`, which
-/// read sequences through `ReportSequences`, and for description-only subjects in outfmt 0).
+/// are decoded only for the HSPs that `displayed` shows (none for query-anchored formats `1`–`4`,
+/// which read sequences through `ReportSequences`, nor for description-only subjects in outfmt
+/// 0).
 /// With `given`, the first Seq-align of each run that the description table reads
 /// (`PlannedQuery::table_rows`; under a sort every Seq-align, `PlannedQuery::sorted_table`) is
 /// read with the table's scores, whose values go there by the HSP's index in `out` where they can
@@ -3744,7 +3863,7 @@ fn build_query_hits<'r>(
     (nucleotide, rows_nucleotide): (bool, bool),
     translated: Option<Translated>,
     matrix: ScoringMatrix,
-    (keep_s_idx_end, align_s_idx_end): (usize, usize),
+    (keep_s_idx_end, displayed): (usize, DisplayedAligns<'_>),
     given: Option<&RefCell<Vec<(u32, TableValues)>>>,
     letters_unread: &[(usize, GroupEnd)],
     (out, seq_out): (&mut Vec<PairwiseHit>, &mut Vec<(u32, [f64; 2])>),
@@ -3843,7 +3962,7 @@ fn build_query_hits<'r>(
             out.push(hit);
             continue;
         }
-        let hit = if (rank as usize) < align_s_idx_end {
+        let hit = if displayed.shows(i, rank) {
             let range = row_extent(&ds, 1);
             let plus = pair_plus(ds.strands, ds.first_minus);
             let row_letters = letters

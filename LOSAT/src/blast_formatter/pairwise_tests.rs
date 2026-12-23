@@ -1379,3 +1379,38 @@ fn display_end_is_the_block_of_an_insertion_whose_read_throws() {
     assert_eq!(end(2, true, Some(60)), None);
     assert_eq!(end(3, true, Some(60)), Some(GroupEnd::Prepare));
 }
+
+// D64-insreads step 7 (line WQA, agent I-D64ins2b, 2026-12-24; NCBI's `PruneSeqalign` keeps the
+// first `-num_alignments` hits, blast_format.cpp:1551): outfmt 0 decodes the letters of the
+// HSPs of the hits that `-num_alignments` shows, by rank without a sort; under a sort that leaves
+// hits out, of those of the set that the pre-pass gives (`DisplayedSets`), else of every hit;
+// the query-anchored views none.
+#[test]
+fn written_hits_decode_the_alignments_that_the_display_shows() {
+    let counts = crate::blastinput::report_counts::ReportCounts {
+        hitlist_size: 500,
+        num_descriptions: 3,
+        num_alignments: 2,
+    };
+    let shows = |displayed: DisplayedAligns<'_>| -> Vec<bool> {
+        [(0, 0), (1, 0), (2, 1), (3, 2), (4, 4)]
+            .iter()
+            .map(|&(i, rank)| displayed.shows(i, rank))
+            .collect()
+    };
+    let (keep, displayed) = written_hits(&counts, false, PairwiseView::Pairwise, 5, &[]);
+    assert_eq!(keep, 3);
+    assert_eq!(shows(displayed), [true, true, true, false, false]);
+    let sorted = [false, false, true, true, false];
+    let (keep, displayed) = written_hits(&counts, true, PairwiseView::Pairwise, 5, &sorted);
+    assert_eq!(keep, usize::MAX);
+    assert_eq!(shows(displayed), sorted);
+    let (_, displayed) = written_hits(&counts, true, PairwiseView::Pairwise, 5, &[]);
+    assert_eq!(shows(displayed), [true; 5]);
+    let anchored = PairwiseView::QueryAnchored {
+        anchored: true,
+        identity: true,
+    };
+    let (_, displayed) = written_hits(&counts, false, anchored, 5, &[]);
+    assert_eq!(shows(displayed), [false; 5]);
+}

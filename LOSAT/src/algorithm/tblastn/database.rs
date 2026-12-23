@@ -662,12 +662,16 @@ pub(super) struct CallReads<'a> {
     utf8: shared::CallUtf8,
     /// NCBI's posts of the titles that each batch's Seq-aligns read, then those of its
     /// prefetch's loads, by the batch's first query (`shared::batch_title_posts_before_loads`,
-    /// `take_title_posts`; a batch whose prefetch stops, `stop_titles`).
-    titled: std::sync::Mutex<Vec<(usize, shared::TitlePosts)>>,
+    /// `take_title_posts`; a batch whose prefetch stops, `stop_titles`), or LOSAT's refusal of
+    /// those posts, held as they are: the search reads the titles of every batch before the
+    /// prefetches, and NCBI never reaches a batch after one whose prefetch stops.
+    titled: std::sync::Mutex<Vec<(usize, Result<shared::TitlePosts>)>>,
     /// Those of the failed batch, by its first query, which its Seq-aligns read before the
     /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), or all of them where its
-    /// prefetch stops (`stop_titles`).
-    failed_titled: std::sync::Mutex<Option<(usize, crate::report::diag_log::Posts)>>,
+    /// prefetch stops (`stop_titles`); or LOSAT's refusal of the failed batch's title reads or of
+    /// their posts (`titles`), held as `titled` holds a batch's: raised where the run reaches
+    /// the batch (`take_title_posts`).
+    failed_titled: std::sync::Mutex<Option<(usize, Result<crate::report::diag_log::Posts>)>>,
     /// Whether each batch's prefetch loads its subjects where LOSAT writes the call's reads of
     /// their titles (`shared::TitleReads::Prefetched`; `titles`).
     title_prefetch: bool,
@@ -709,35 +713,57 @@ impl<'a> CallReads<'a> {
     /// NCBI's posts of the titles that the batches' Seq-aligns read (`titles`), each with the
     /// batch's first query: they follow the batch's request posts and its warning of a UTF8String
     /// header, before its prefetch (`query_warnings::query_posts`, before the prefetches' posts).
-    pub(super) fn take_title_posts(&self) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
-        std::mem::take(
+    /// LOSAT's refusal of a batch's posts, or of its loads' (`shared::TitlePosts`), where the run
+    /// reaches the batch: the batches after the failed one (by its first query, `failed`), which
+    /// NCBI never reaches, post nothing and refuse nothing (line RG-XT unit U10, review RV-L2RF1
+    /// F1); then LOSAT's refusal of the failed batch's title reads or posts, where it is still the
+    /// failed batch (`titles`; an earlier batch that fails or stops drops it).
+    pub(super) fn take_title_posts(
+        &self,
+        failed: Option<usize>,
+    ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
+        let posts = std::mem::take(
             &mut *self
                 .titled
                 .lock()
                 .expect("the title posts are not poisoned"),
         )
         .into_iter()
-        .map(|(first, posts)| Ok((first, posts.joined()?)))
-        .collect()
+        .filter(|(first, _)| failed.is_none_or(|failed| *first <= failed))
+        .map(|(first, posts)| Ok((first, posts?.joined()?)))
+        .collect::<Result<Vec<_>>>()?;
+        let mut failed_titled = self
+            .failed_titled
+            .lock()
+            .expect("the title posts are not poisoned");
+        match failed_titled.take() {
+            Some((first, Err(refusal))) if Some(first) == failed => Err(refusal),
+            kept => {
+                *failed_titled = kept;
+                Ok(posts)
+            }
+        }
     }
 
     /// The prefetch of the batch of the queries `span` stops: the posts of the titles that its
     /// Seq-aligns read are the failed batch's (`write_failed`), without those of its prefetch's
-    /// loads, which come after the stop (`shared::TitlePosts`).
+    /// loads, which come after the stop, with their refusal (`shared::TitlePosts`). LOSAT's
+    /// refusal of the Seq-aligns' posts is the batch's.
     #[cold]
-    pub(super) fn stop_titles(&self, span: &std::ops::Range<usize>) {
+    pub(super) fn stop_titles(&self, span: &std::ops::Range<usize>) -> Result<()> {
         let mut titled = self
             .titled
             .lock()
             .expect("the title posts are not poisoned");
         let posts = match titled.iter().position(|(first, _)| *first == span.start) {
-            Some(index) => titled.swap_remove(index).1.seq_aligns,
+            Some(index) => titled.swap_remove(index).1?.seq_aligns,
             None => Default::default(),
         };
         *self
             .failed_titled
             .lock()
-            .expect("the title posts are not poisoned") = Some((span.start, posts));
+            .expect("the title posts are not poisoned") = Some((span.start, Ok(posts)));
+        Ok(())
     }
 
     /// The fetches of the batch of the queries `range` (`stage_d_pipeline::BatchFetches`).
@@ -783,18 +809,20 @@ impl<'a> CallReads<'a> {
     /// `range`, read where NCBI makes the batch's Seq-aligns ([`read_titles`], after the batch's
     /// fetches and Seq-aligns that read a UTF8String header, [`drop_unaligned`]), into `titles`;
     /// the first read of such a header is the call's where none came before (`utf8`).
-    /// `Ok(Some(error))`: NCBI's reader error (a header file that NCBI cannot read), which fails
-    /// this batch after the reports of the batches before; LOSAT's refusals are errors.
-    /// `Ok(None)` without a database.
+    /// `Some(error)`: NCBI's reader error (a header file that NCBI cannot read), which fails this
+    /// batch after the reports of the batches before, or LOSAT's refusal of the batch's title
+    /// reads, which fails it too: the search reads the titles of every batch before the
+    /// prefetches, and NCBI never reaches a batch after one whose prefetch stops, so LOSAT's
+    /// refusals of the batch's reads, or of the posts before NCBI's error, are held
+    /// (`failed_titled`) and raised where the run reaches the batch (`take_title_posts`; line
+    /// RG-XT unit U10, review RV-L2RF1 F1's form). `None` without a database.
     pub(super) fn titles(
         &self,
         hitlists: &mut [KappaResultHitList],
         range: &std::ops::Range<usize>,
         titles: &mut DatabaseTitles,
-    ) -> Result<Option<anyhow::Error>> {
-        let Some(database) = self.database else {
-            return Ok(None);
-        };
+    ) -> Option<anyhow::Error> {
+        let database = self.database?;
         let fetched = self
             .notes
             .get(&range.start)
@@ -819,17 +847,23 @@ impl<'a> CallReads<'a> {
             Ok(_) => {
                 // The search reads the titles of every batch before any prefetch (TBLASTN's
                 // reports follow the call's searches), so the check of the batch's prefetch loads
-                // waits for the batch's prefetch (`ask_title_loads`).
-                let (posts, loads) = shared::batch_title_posts_before_loads(
+                // waits for the batch's prefetch (`ask_title_loads`), and LOSAT's refusals of the
+                // batch's posts wait for the run to reach the batch (`take_title_posts`,
+                // `stop_titles`).
+                let (posts, loads) = match shared::batch_title_posts_before_loads(
                     &database.db,
                     aligned,
                     utf8,
                     self.title_prefetch,
                     PROGRAM,
-                )?;
-                if !(posts.seq_aligns.is_empty()
-                    && posts.loads.as_ref().is_ok_and(|loads| loads.is_empty()))
-                {
+                ) {
+                    Ok((posts, loads)) => (Ok(posts), loads),
+                    Err(refusal) => (Err(refusal), None),
+                };
+                if !posts.as_ref().is_ok_and(|posts| {
+                    posts.seq_aligns.is_empty()
+                        && posts.loads.as_ref().is_ok_and(|loads| loads.is_empty())
+                }) {
                     self.titled
                         .lock()
                         .expect("the title posts are not poisoned")
@@ -841,25 +875,26 @@ impl<'a> CallReads<'a> {
                         .expect("the title loads are not poisoned")
                         .push((range.start, loads));
                 }
-                Ok(None)
+                None
             }
             Err(error) => {
-                match crate::blastinput::app::ErrorAfterBatchReports::after_seq_aligns(
-                    error, aligned,
-                )
-                .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
-                {
-                    Ok(failure) => {
-                        let posts = failure.title_posts(&database.db, utf8, PROGRAM)?;
-                        *self
-                            .failed_titled
-                            .lock()
-                            .expect("the title posts are not poisoned") =
-                            Some((range.start, posts));
-                        Ok(Some(failure.error))
-                    }
-                    Err(error) => Err(error),
-                }
+                let (posts, error) =
+                    match crate::blastinput::app::ErrorAfterBatchReports::after_seq_aligns(
+                        error, aligned,
+                    )
+                    .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
+                    {
+                        Ok(failure) => (
+                            failure.title_posts(&database.db, utf8, PROGRAM),
+                            failure.error,
+                        ),
+                        Err(refusal) => (Err(refusal), held_title_refusal()),
+                    };
+                *self
+                    .failed_titled
+                    .lock()
+                    .expect("the title posts are not poisoned") = Some((range.start, posts));
+                Some(error)
             }
         }
     }
@@ -928,7 +963,7 @@ impl<'a> CallReads<'a> {
         if let Some(posts) = self.utf8.failed_post(db, Some(PROGRAM_NAME), range.start) {
             posts.write(diagnostics, archive)?;
         }
-        if let Some((_, posts)) = self
+        if let Some((_, Ok(posts))) = self
             .failed_titled
             .lock()
             .expect("the title posts are not poisoned")
@@ -939,6 +974,17 @@ impl<'a> CallReads<'a> {
         }
         Ok(())
     }
+}
+
+/// The error of a batch whose title reads LOSAT refuses (`CallReads::titles`): it fails the batch,
+/// and the refusal itself, held, is raised before it where the run reaches the batch
+/// (`CallReads::take_title_posts`), so this text is never written.
+#[cold]
+#[inline(never)]
+fn held_title_refusal() -> anyhow::Error {
+    anyhow::anyhow!(
+        "LOSAT refuses the title reads of the query batch (its refusal is raised where the run reaches the batch)"
+    )
 }
 
 /// The post prefix of TBLASTN's warnings (`[tblastn]`).

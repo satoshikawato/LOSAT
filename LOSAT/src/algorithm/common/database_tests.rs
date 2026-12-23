@@ -1312,6 +1312,39 @@ fn a_batch_holds_the_refusals_of_its_loads_posts_with_them() {
     assert!(third.joined().unwrap_err().to_string().contains(HELD));
 }
 
+// Line RG-XT unit U10 (review RV-L2RF1 F4): the loads of a stopping prefetch that may read a title
+// that posts before its stop (`stop_load_title_refusal`): those before the stop, then those of
+// unknown order with the reason, then the sequences given instead of a stopping id.
+#[test]
+fn a_prefetch_stop_asks_its_loads_before_the_stop_of_unknown_order_and_given_instead() {
+    let subjects: Vec<PrefetchSubject<'_>> = [10, 11, 12, 13]
+        .into_iter()
+        .map(|ordinal| PrefetchSubject {
+            ordinal,
+            parsed: None,
+            flipped: false,
+            load: None,
+        })
+        .collect();
+    let before = [
+        LoadBeforeStop::Yes,
+        LoadBeforeStop::No,
+        LoadBeforeStop::Unknown("its order"),
+        LoadBeforeStop::Yes,
+    ];
+    let instead = [(1, vec![20, 21])];
+    assert_eq!(
+        stop_loads(&before, &subjects, &instead).collect::<Vec<_>>(),
+        [
+            (10, None),
+            (13, None),
+            (12, Some("its order")),
+            (20, Some(INSTEAD)),
+            (21, Some(INSTEAD)),
+        ]
+    );
+}
+
 // Line RG-XT L2R-F1 (X7-2h PR 2): NCBI BLAST+ 2.17.0 makes all of a batch's Seq-aligns before its
 // prefetch, so a batch whose prefetch stops posts the titles of all of their reads before the stop
 // error (`tests/prefetch_stop_title_posts.rs`), and none of the loads after the stop; a load

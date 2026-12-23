@@ -211,6 +211,11 @@ pub struct TblastxArgs {
     /// command line and the library API (`find_matrix_file`); `None` in LOSAT Web. Not a public
     /// option.
     pub matrix_file: Option<std::path::PathBuf>,
+    /// The settings by which a search of records of the library (`api::run`) looks up `matrix_file`
+    /// at its entry (`run_local`), from the call's application start; `None` elsewhere (the command
+    /// line and a database search have their settings, LOSAT Web has no file system). Not a public
+    /// option.
+    pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
     // The command line of the run as the SAM `@PG` line shows it: every argument followed by one
     // space, raw bytes (`GetCmdlineArgs`); `None` where there is no command line (the library, the
     // web ABIs). Set by `run` from the process's arguments; only a TBLASTX strategy that BLASTN's
@@ -291,6 +296,7 @@ impl TblastxArgs {
             first_query_ordinal: Default::default(),
             batch_scope: Default::default(),
             matrix_file: Default::default(),
+            matrix_search: Default::default(),
         })
     }
 }
@@ -392,8 +398,8 @@ impl TblastxArgs {
 
     /// Looks up the file that NCBI reads for an `Unknown` matrix (`scoring_matrix`) with `search`
     /// (`MatrixSearch::file`) into `matrix_file`: the first step of the command line's run
-    /// (`run`) and of the library's searches (`run_local_database`, `api::run`'s search of
-    /// records), before the options and the outputs, as NCBI's score block, which looks for it
+    /// (`run`) and of the library's searches (`run_local_database`, `run_local` with
+    /// `matrix_search`), before the options and the outputs, as NCBI's score block, which looks for it
     /// when it sets up a batch, refuses the run there (`run_in_pool`).
     pub(crate) fn find_matrix_file(
         &mut self,

@@ -16,8 +16,7 @@
 // memory before the next search on the same instance) and the bytes of the database (the run's directory's overlay).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import type { MakeblastdbCase, MakeblastdbResult } from './harness/engine';
@@ -26,7 +25,7 @@ import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { openHarness, REPOSITORY, startHarnessServer, type HarnessServer } from './support/harness-server';
 import { watched } from './support/harness-watch';
 import { asNative, maskedOf, nativeRun, treeOf, type Written } from './support/makeblastdb-native';
-import { NATIVE, NO_NATIVE_REASON } from './support/native';
+import { NATIVE, nativeFolder, NO_NATIVE_REASON } from './support/native';
 import { test } from './support/test';
 
 test.skip(ENGINE === undefined, NO_ENGINE_REASON);
@@ -83,7 +82,7 @@ const fromBase64 = (text: string | undefined) => Buffer.from(text ?? '', 'base64
 
 /** The native search of `item.search` (outfmt 0 or 6, one thread) in a folder of the files that the browser made. */
 function nativeSearch(item: MakeblastdbCase, files: ReadonlyMap<string, Buffer>, format: 0 | 6): string {
-  const folder = mkdtempSync(join(tmpdir(), 'losat-makeblastdb-search-'));
+  const folder = nativeFolder('losat-makeblastdb-search-');
   try {
     for (const [name, bytes] of files) {
       mkdirSync(dirname(join(folder, name)), { recursive: true });
@@ -175,7 +174,7 @@ function descendantRssBytes(rootPid: number): number {
 
 /** The native command line's makeblastdb of `input` with GNU time: wall seconds, max RSS and the files' SHA-256. */
 function nativeMeasured(argv: readonly string[], input: string): { seconds: number; maxRssBytes: number; files: Map<string, { size: number; sha256: string; mibSha256: string[] }> } {
-  const folder = mkdtempSync(join(tmpdir(), 'losat-makeblastdb-measure-'));
+  const folder = nativeFolder('losat-makeblastdb-measure-');
   try {
     const report = join(folder, 'time.txt');
     // The input under its name in the folder, as the browser's run has it (the title of the database is the name).

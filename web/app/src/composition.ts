@@ -1,9 +1,8 @@
 // Composition root: the only module that chooses implementations for the ports.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
-import { VERIFICATION_TABLE } from 'virtual:losat-verification';
-import { engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
+import { createFakeEngine } from 'virtual:losat-fake-engine';
+import { AUTO_MANY_THREADS_FROM_BYTES, chooseThreads, engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
 import type { EngineGateway, ToolEngine } from 'losat/ports';
-import { CUSTOM_OUTPUT } from 'losat/domain';
 import { ArgvAnswers } from './application/argv-answer';
 import { Attention } from './application/attention';
 import { Availability } from './application/availability';
@@ -14,7 +13,9 @@ import { CountsLoader } from './application/counts';
 import { ExampleLoader } from './application/examples';
 import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
+import { ReleaseUpdates } from './application/release';
 import { ResultsBrowser } from './application/results';
+import { SelfTest } from './application/self-test';
 import { SessionFiles } from './application/session-files';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
@@ -28,8 +29,8 @@ import { browserExampleDeletions } from './infra/browser/example-deletions';
 import { BrowserFileDownloader } from './infra/browser/example-downloader';
 import { browserPage } from './infra/browser/page';
 import { browserDownloader, browserFileSaver } from './infra/browser/platform';
+import { browserReleases } from './infra/browser/release-store';
 import { startDataWorker } from './infra/data-worker/gateway';
-import { FakeEngine } from './infra/fake/fake-engine';
 
 export interface App {
   readonly coordinator: Coordinator;
@@ -55,6 +56,10 @@ export interface App {
   readonly attention: Attention;
   /** Whether LOSAT itself works: a part that could not be loaded, or that stopped (line WQA's sweep, D1 and D2). */
   readonly availability: Availability;
+  /** The small examples run by this browser's engine and compared with NCBI BLAST+, when the user asks (REQ-19). */
+  readonly selfTest: SelfTest;
+  /** Use without a network, and the update to a new version of LOSAT (application/release.ts). */
+  readonly releases: ReleaseUpdates;
   /** True while the engine is the FakeEngine; the UI shows a warning banner. */
   readonly usesFakeEngine: boolean;
 }
@@ -76,9 +81,10 @@ export function createApp(options: AppOptions = {}): App {
   let dataWorkerEnd: (error: Error) => void = () => undefined;
   const dataWorkerEnded = new Promise<Error>((resolve) => (dataWorkerEnd = resolve));
   const data = startDataWorker((error) => dataWorkerEnd(error));
+  // createFakeEngine is null exactly when ENGINE_ASSETS is not (build/reactors.ts).
   const engine: EngineGateway & ToolEngine =
     ENGINE_ASSETS === null
-      ? new FakeEngine({ phaseDelayMs: 50 })
+      ? createFakeEngine!({ phaseDelayMs: 50 })
       : new WasmEngine({
           assets: ENGINE_ASSETS,
           control: data,
@@ -124,7 +130,7 @@ export function createApp(options: AppOptions = {}): App {
     draft,
     runs: coordinator.state,
     describeTool: (tool) => engine.describeTool(tool),
-    enqueueTool: (request) => coordinator.enqueueTool(request),
+    enqueueTool: (request, onQueued) => coordinator.enqueueTool(request, onQueued),
     cancel: (runId) => coordinator.cancel(runId),
     madeDatabase: (runId) => coordinator.madeDatabase(runId),
     readToolOutputPreview: (runId, key, maxBytes) => coordinator.readToolOutputPreview(runId, key, maxBytes),
@@ -135,6 +141,7 @@ export function createApp(options: AppOptions = {}): App {
     data,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     isBusy: () => coordinator.isBusy(),
+    hasStarted: () => coordinator.hasStarted(),
     readSavedCounts: async (taxid) => (await counts.readSavedFile(taxid))?.file,
     sessionFiles,
   });
@@ -144,24 +151,30 @@ export function createApp(options: AppOptions = {}): App {
     data,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     isBusy: () => coordinator.isBusy(),
+    hasStarted: () => coordinator.hasStarted(),
     sessionFiles,
   });
   const blastFormatterDraft = new BlastFormatterDraft({
     engine,
     answers,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
-    getSessionArchiveFile: (runId, fileName) => coordinator.getOutputFile(runId, CUSTOM_OUTPUT, fileName),
+    getSessionArchiveFile: (runId, fileName) => coordinator.getArchiveFile(runId, fileName),
+    getSessionArchiveReads: (runId) => coordinator.archiveReadsOf(runId),
     isBusy: () => coordinator.isBusy(),
+    hasStarted: () => coordinator.hasStarted(),
   });
   const makeblastdbDraft = new MakeblastdbDraft({
     engine,
     answers,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     isBusy: () => coordinator.isBusy(),
+    hasStarted: () => coordinator.hasStarted(),
   });
   const tools = [toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft];
-  const availability = new Availability({ draft, tools, dataWorkerEnded });
+  const availability = new Availability({ draft, tools, runs: coordinator.state, dataWorkerEnded });
   const examples = new ExampleLoader({
+    // The small examples load apart from the page's first code; the Example line says when they could not.
+    bundled: () => import('./domain/small-examples').then((module) => module.SMALL_EXAMPLES),
     downloader: new BrowserFileDownloader({ inflater: data }),
     store: data,
     draft,
@@ -174,7 +187,6 @@ export function createApp(options: AppOptions = {}): App {
     describe: (program) => engine.describe(program),
     describeTool: (tool) => engine.describeTool(tool),
     runs: coordinator.state,
-    verification: VERIFICATION_TABLE,
   });
   const attention = new Attention({
     page: browserPage,
@@ -183,6 +195,31 @@ export function createApp(options: AppOptions = {}): App {
     tools,
     probe: () => data.storageInfo(),
     checkStored: () => data.checkStoredResults(),
+    now: () => Date.now(),
+  });
+  // What the self-test runs loads when the user starts it, with the records and the table of the expected outputs.
+  const selfTest = new SelfTest(async () => {
+    const { FAKE_ENGINE, selfTestRun } = await import('./application/self-test-run');
+    return selfTestRun({
+      coordinator,
+      engine,
+      data,
+      // The threads that Auto gives a large search here (the examples are so small that Auto itself takes one), and one.
+      threads: [...new Set([chooseThreads('auto', AUTO_MANY_THREADS_FROM_BYTES, navigator.hardwareConcurrency), 1])],
+      digest: sha256Hex,
+      newRunId: () => crypto.randomUUID(),
+      now: () => performance.now(),
+      ...(ENGINE_ASSETS === null ? { unavailable: FAKE_ENGINE } : {}),
+    });
+  });
+  const releases = new ReleaseUpdates({
+    releases: browserReleases(),
+    // The first answer of the page's forms: the serial module has loaded by then. The gateway loads the threaded one ahead.
+    engineLoaded: () => engine.describe('blastn'),
+    runs: coordinator.state,
+    page: browserPage,
+    attention,
+    onStored: () => void coordinator.refreshStorage(),
     now: () => Date.now(),
   });
   return {
@@ -198,6 +235,8 @@ export function createApp(options: AppOptions = {}): App {
     results,
     attention,
     availability,
+    selfTest,
+    releases,
     usesFakeEngine: ENGINE_ASSETS === null,
   };
 }

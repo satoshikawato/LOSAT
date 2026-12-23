@@ -72,6 +72,16 @@ as `NULL` outside a skip (`docs/manual/src/refusals-edge-cases.md`).
 
 `ps15b7_lk_q2.asn.gz`: NCBI's PSSM of `LOSAT/tests/db_search/multidb/lk_q2.faa` against `lkH lkS lkT` there (`-num_iterations 1 -save_pssm_after_last_round -out_pssm`, official NCBI BLAST+ 2.17.0 Linux build), gzipped; the PSSM query of row `db.ps15b7.lk.q2.pssm.it1.16` (line PS, PS15b-7).
 
+`fqb_pdb1ab1.asn.gz` and `fqb_gbpdb1ab1.asn.gz`: NCBI's PSSMs of `LOSAT/tests/db_search/pdbchain/q_pdb1ab1.faa` and `q_gbpdb1ab1.faa` there against `pdbdual` (`-parse_deflines -num_iterations 2 -out_pssm`: the PSSM of round 1, official NCBI BLAST+ 2.17.0 Linux build), gzipped (`gzip -9n`); the PSSM queries of rows `db.fqb.ip.*` and `db.fqb.gp.*` (line PS, PS-FQB): their query keeps the Seq-id `pdb|1AB1|A` (and `gb|AB999999.1|`) that `pdbdual`'s first record holds as its Seq-align id.
+
+`fqb_sp_src.asn.gz`, `fqb_sp_srcnt.asn.gz`, `fqb_sp_feat.asn.gz` and `fqb_sp_feat_src.asn.gz`: `q1b_sp.asn` (30 letters of human hemoglobin alpha, query Seq-id swissprot P69905.2, which `tests/db_search/taxfilter/tfp` holds) with a change of the query Bioseq made by hand, gzipped (`gzip -9n`): `fqb_sp_src` adds a BioSource descriptor (`Homo sapiens`, taxon 9606) to its title; `fqb_sp_srcnt` is that without the title; `fqb_sp_feat` has no descriptor at all, its prot feature (`hemoglobin feature protein`, whole location of the query) in `annot`; `fqb_sp_feat_src` is that with the BioSource descriptor. `fqb_q1_src.asn.gz` is `q1_tfp.asn.gz` with the same BioSource added to its title descriptor (query local id `Query_1`). They are the PSSM queries of rows `db.fqb.b1.*`, `db.fqb.b2.*` and `db.fqb.pf.*` (line PS, PS-FQB): a database sequence that holds the query's Seq-id is shown by NCBI as the query, with the query's taxonomy and title.
+
+`fqb_sp_src_tab.asn.gz`, `fqb_sp_src_tab_org.asn.gz`, `fqb_sp_src_tab_bsrc.asn.gz` and `fqb_sp_src_tab_cds.asn.gz`: `fqb_sp_src.asn.gz` with a Seq-table of features in the query Bioseq's `annot`, made by hand, gzipped (`gzip -9n`): `fqb_sp_src_tab` has one row of prot features (feat-type 4) on letters 1-30 of the query; `fqb_sp_src_tab_org` is that with the title `hemoglobin alpha [Homo sapiens]`, which ends in its organism; `fqb_sp_src_tab_bsrc` is `fqb_sp_src_tab_org` with one row of source features (feat-type 20) on letters 1-1000 of a local id `nuc1` instead, and no CDS; `fqb_sp_src_tab_cds` is `fqb_sp_src_tab_org` with one row of CDS features (feat-type 3) on letters 1-93 of `nuc1` whose product is the query instead. They are the PSSM queries of rows `db.fqb.st.*` (line PS, PS-FQB): NCBI BLAST+ 2.17.0 keeps the title of the first three (it reads a feature for none of them), and for `fqb_sp_src_tab_cds` writes `No definition line` and the query's whole FASTA id in its XML report.
+
+`fqb_sp_src_tab_bsrc_cds.asn.gz` and `fqb_sp_src_tab_bsrctax_cdso.asn.gz` (made by hand, gzipped with `gzip -9n`): `fqb_sp_src_tab_bsrc` with a regular CDS feature too on letters 1-93 of `nuc1`. In `fqb_sp_src_tab_bsrc_cds` that CDS's product is the query, and the Seq-table of source features names no organism. In `fqb_sp_src_tab_bsrctax_cdso` the table has a column of organism names (`Mus musculus`), and the CDS's product is another protein (P01942.1). NCBI BLAST+ 2.17.0 writes the query's title `hemoglobin alpha [Homo sapiens]` for both (rows `db.fqb.st.bsrc.cds.5` and `db.fqb.st.bsrctax.cdso.5`).
+
+`fqb_sp_src_tab_bsrcdottax_cds.asn.gz` (made by hand, gzipped with `gzip -9n`): `fqb_sp_src_tab_bsrctax_cdso` with the CDS's product the query (swissprot P69905.2), and the column of organism names named `data.biosrc.org.taxname.` (one trailing dot, which NCBI's column reader takes as the bare name). NCBI BLAST+ 2.17.0 writes `hemoglobin alpha [Mus musculus]`; LOSAT refuses it (row `db.fqb.st.bsrcdottax.cds.5.reject`).
+
 `d3c_r_<case>.asn.gz` (6 text files): the inputs of the rows `db.ptr.ps.o11.r_<case>*` (line RG item D3c-3c) in
 `tests/db_search_manifest/psiblast.ptr.tsv`: `../db_search/db.ps.asn.rnd.6.asn` with an element stated as `NULL` in a
 list of its query that NCBI's object manager does not read and that holds no type the XML archive writer of LOSAT
@@ -103,3 +113,10 @@ tests/fasta/strategy/substart_s.faa -window_size 0 -word_size 3 -threshold 1 -ev
 -num_iterations 1 -save_pssm_after_last_round -out_pssm` under valgrind (`valgrind -q`; natively NCBI crashes in that
 round, PD-LOSAT-NCBI-DEFECTS exception 3), gzipped (`gzip -n -9`); LOSAT writes the same bytes. Its `-in_pssm` search
 of the same subject is `db.psp1.inpssm.6.reject` (line PS, item PSP1).
+
+`x76_kco1.asn.gz`: NCBI BLAST+ 2.17.0's `-out_pssm` of `psiblast -query tests/db_search/x76/qpp_own_lcl_1.faa -subject
+kcp.fa -outfmt 11 -num_iterations 2 -evalue 1e-10 -parse_deflines -num_threads 1`, where kcp.fa is
+tests/db_search/x76/kcp.fa with the subject record ids that collide with the queries renamed (NCBI exits 3 after round 1,
+`Empty reference for CSearchDatabase.`, and writes the PSSM), gzipped (`gzip -9 -n`): the PSSM query `lcl|kco1` of row
+`db.x76.psiblast.inpssm.f11.reject`, whose search of tests/db_search/x76/kcp.fa finds the subject record `lcl|kco1` as
+that query (line RG-XT item X7-6c, 2026-12-15).

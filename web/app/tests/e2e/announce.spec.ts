@@ -6,10 +6,11 @@
 // output texts that scroll are Tab stops, also in WebKit. WA2-AX-13: the hidden file input is not
 // a second button.
 import { expect, type Locator, type Page } from '@playwright/test';
+import { tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { exampleById } from '../../src/domain/examples';
 import { axeViolations } from './support/axe';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { focused, forget, listen, told } from './support/live';
 import { chooseRun, fasta, openFiles, openSearch, paste, program, settled, showDotPlot, submit, waitStatus } from './support/search';
 
@@ -38,7 +39,7 @@ async function start(page: Page): Promise<void> {
 /** Presses Tab until the element with test ID `testid` has the focus; false if it never does. */
 async function tabTo(page: Page, testid: string, most = 60): Promise<boolean> {
   for (let i = 0; i < most; i++) {
-    await page.keyboard.press('Tab');
+    await tabForward(page);
     if ((await focused(page)) === testid) return true;
   }
   return false;
@@ -128,7 +129,7 @@ test('a cancelled run is told; Cancel leaves the focus on the Results heading, a
   await expect.poll(() => told(page, 'status')).toContainEqual('Run 1 was cancelled. A cancelled run keeps no results.');
   expect((await told(page)).filter((text) => /\d:\d\d/.test(text))).toEqual([]);
   expect(await focused(page)).toBe('results-heading');
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect(await focused(page)).toBe('results-run');
 });
 
@@ -239,10 +240,22 @@ test('an Example that loads is told, and its button keeps the focus', async ({ p
   expect(await focused(page)).toBe(`example-${SIXTEEN_S.id}`);
 });
 
+test('the small example that loads is told by its name, and its button keeps the focus', async ({ page }) => {
+  await start(page);
+  await forget(page);
+  await page.getByTestId('example-small-16s').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('subject-source-0')).toContainText('16S_rRNA.fasta');
+  await settled(page, 'subject');
+  const words = async () => (await told(page, 'status')).filter((text) => text.includes('xample'));
+  await expect.poll(words).toContainEqual(expect.stringMatching(/^Small example loaded\./));
+  expect(await focused(page)).toBe('example-small-16s');
+});
+
 test("Delete of an Example's saved copy leaves with the copy; the focus goes to the set's button", async ({ page }) => {
   await stubSixteenS(page);
   await start(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageStarted(page);
   test.skip(backend !== 'opfs', `Delete is offered for a copy saved in this browser (OPFS); this browser keeps the files in ${backend}`);
   await page.getByTestId(`example-${SIXTEEN_S.id}`).click();
   await settled(page, 'subject');
@@ -385,16 +398,16 @@ test('the output text of the Outputs view is a Tab stop and scrolls with the key
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId('format-0').click();
+  await page.getByTestId('output-format').selectOption('0');
   const output = page.getByTestId('result-output');
   await expect(output).toHaveAttribute('data-shown', '1:0');
   await expect(page.getByRole('region', { name: 'outfmt 0 output' })).toBeVisible();
   await expect(output).toHaveAttribute('tabindex', '0');
-  // Between the format tabs and the text, the run's made inputs (here the pasted query and subject) each have their
+  // Between the format select and the text, the run's made inputs (here the pasted query and subject) each have their
   // Download button (line WQA's D22): the text is the Tab stop after them.
   await expect(page.getByTestId('outputs-query-download')).toBeVisible();
   await expect(page.getByTestId('outputs-subject-download')).toBeVisible();
-  await page.getByTestId('format-7').focus();
+  await page.getByTestId('output-format').focus();
   expect(await tabTo(page, 'result-output', 3)).toBe(true);
   await pressUntilScrolled(page, 'PageDown', output, 'scrollTop');
   expect(await focused(page)).toBe('result-output');
@@ -446,7 +459,7 @@ test('"Show all" of the Graphic Summary moves the focus to the first subject tha
   // The keyboard reaches the button, as a keyboard user's does. Firefox gives the plot :focus-visible
   // (and so tells its subject) only when the button's focus came from a key, not from focus().
   await canvas.focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect(await focused(page)).toBe('graphic-show-all');
   await forget(page);
   await page.keyboard.press('Enter');
@@ -490,7 +503,7 @@ test('axe finds nothing on the pages that these changes touch', async ({ page })
     await page.getByTestId(tab).click();
     await expect(page.getByTestId(shown)).toBeVisible();
     if (tab === 'results-view-outputs') {
-      await page.getByTestId('format-0').click();
+      await page.getByTestId('output-format').selectOption('0');
       await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', '1:0');
     }
     expect(await violations(page), tab).toEqual([]);

@@ -3323,7 +3323,8 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
 // which read that load (`FoundWriters::reads_found_loads`), threw where the lookup of its id
 // throws (`gnl|PIG|x001`, rc 255) where NCBI BLAST+ 2.17.0 loads nothing of it (rc 0): `check`
 // keeps LOSAT's refusal there (rc 1, rows `db.x73.{bx,tbn}.thr.f<0-4>.reject`). The Seq-annots
-// still note the find, as does a run that loads nothing (BLASTP, BLASTN), and a found sequence
+// still note the find, as does a run that loads nothing (BLASTP, BLASTN) or loads it only for
+// psiblast's and deltablast's next PSSM, which no report reads, and a found sequence
 // whose lookup does not throw is noted in the pairwise report (line RG item X7-3 PR-D). A
 // generated-id find keeps the pairwise report's refusal anyway (`PAIRWISE_EFFECT`).
 #[test]
@@ -3411,6 +3412,51 @@ fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its
             ),
         }
         assert_eq!(seen.finds_in(0..1, 1), noted, "{case}");
+    }
+    // psiblast's and deltablast's run loads a found sequence only for the next or saved PSSM
+    // (`SeenRun::loads_found`), which takes the found query's letters and which no report reads
+    // (BLASTP's walk leaves the sequence out): their pairwise report and query-anchored formats
+    // note a find whose lookup throws, as NCBI writes them (rows `db.fqb.q.it2.0` and
+    // `db.fqb.dl.qa.it2.0` of #2022, which the guard refused in the merge of dev into #2070).
+    for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
+        for writer in [FoundWriter::Pairwise, FoundWriter::Anchored] {
+            let writers = FoundWriters {
+                program: Program::Blastp,
+                writers: vec![writer],
+                search_reads,
+                finds: WrittenFinds::All,
+                alone: false,
+            };
+            assert!(!writers.reads_found_loads(), "{search_reads:?} {writer:?}");
+            let run = SeenRun {
+                shows: writers.shows_shown(),
+                known: 0..usize::MAX,
+                record: &record,
+                skipped: &no_skipped,
+                protein: true,
+                writers: Some(&writers),
+                taxdb: false,
+                loads_found: search_reads.reads(),
+                load_texts: false,
+                found: NOT_COMPARED,
+                other_batches: None,
+            };
+            assert!(run.shows && run.loads_found, "{search_reads:?} {writer:?}");
+            let mut seen = FoundShown::default();
+            let checked = check(
+                &mut seen,
+                &thrown,
+                Named::Database(&oid),
+                (0, 1),
+                &hsps,
+                &BatchQueries::Shown(&scopes),
+                &run,
+                "PSIBLAST",
+            )
+            .map_err(|refusal| refusal.to_string());
+            assert_eq!(checked, Ok(()), "{search_reads:?} {writer:?}");
+            assert!(seen.finds_in(0..1, 1), "{search_reads:?} {writer:?}");
+        }
     }
     // A generated-id find whose load throws: the pairwise report refuses it as before.
     let make = || index_of_generated_ids(["Query_1"]);

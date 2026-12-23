@@ -2636,29 +2636,25 @@ fn a_psiblast_format_that_failed_alone_is_no_format_beside_outfmt_13_to_16() {
 // error of a database sequence whose Bioseq load throws).
 #[test]
 fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
-    // Two queries of one accession and version under other names, which psiblast reads one per
-    // batch into the run's one scope: `gb|AB600001.1|NAMEA` of letters that find nothing in
-    // `pdbdualx` with `-evalue 1e-10` (those of `tests/fasta/psiblast/ps15b6_weak.faa`'s two
-    // records as one), then `gb|AB600001.1|NAMEB` of the letters of `pdbchain/q_pdb1ab1.faa`, which
-    // find `pdbdualx`'s record `first` (Seq-id `gb|AB600001.1|`) and the dual record. At the second
-    // batch outfmt 15 and outfmt 5 alone refuse the find of `first`, which both queries' Seq-ids
-    // match, at the check of the first round's reported sequences, before the round's prefetch
-    // (`resolve_seen_queries`). Where a run reaches the prefetch, its load of the dual record fails
-    // as NCBI BLAST+'s does (`oid headers do not contain target gi/seq_id`, exit 2; as rows
-    // `db.pdbchain.pf9.*`). Until line RG-XT item qloc-ownid this test read one query under
-    // `-query_loc`, whose own-id find LOSAT refused; NCBI BLAST+'s scope holds a located query's
-    // whole record, which LOSAT now writes for the find as it does. The two-round run of
-    // `q_dualxb.faa`, which this test read before that, writes outfmt 5 and 13 to 16, where the
-    // rounds' PSSM searches write the found query, and its outfmt 0 and 1 refuse only at their
-    // reports, after the prefetch (`FoundBefore::refuse_unsure_shown`).
-    let found = fixture_letters("tests/db_search/pdbchain/q_pdb1ab1.faa");
-    let other = fixture_letters("tests/fasta/psiblast/ps15b6_weak.faa");
+    // The query `gb|AB600001.1|`, the Seq-id of `pdbdualx`'s record `first`, of the letters of
+    // `pdbchain/q_pdb1ab1.faa`, whose PHI-BLAST pattern `C-P-P-G-G-G-E-P`
+    // (`tests/fixtures/phi/cpp.pat`, as rows `db.phi.b.pdb.*`) finds `first` and the dual record.
+    // Outfmt 15 and outfmt 5 alone refuse the find of `first` at the check of the first round's
+    // reported sequences, before the round's prefetch (`resolve_seen_queries`): with `-phi_pattern`
+    // only the reports that read no letter of the found query write it
+    // (`WrittenFinds::WithoutRows`, decision XT-X7-2b-12). A run that reaches the prefetch (a table
+    // of such fields, outfmt 18) fails at its load of the dual record as NCBI BLAST+'s does (`oid
+    // headers do not contain target gi/seq_id`, exit 2; as rows `db.pdbchain.pf9.*`). Until line
+    // RG-XT item qloc-ownid this test read the query under `-query_loc` without a pattern, whose
+    // own-id find LOSAT refused there; NCBI BLAST+'s scope holds a located query's whole record,
+    // which LOSAT now writes for the find as it does. The two-round run of `q_dualxb.faa`, which
+    // this test read before that, writes outfmt 5 and 13 to 16, where the rounds' PSSM searches
+    // write the found query, and its outfmt 0 and 1 refuse only at their reports, after the
+    // prefetch (`FoundBefore::refuse_unsure_shown`).
+    let letters = fixture_letters("tests/db_search/pdbchain/q_pdb1ab1.faa");
     let fasta = TempFasta::new(
         "psiblast_all_failed_no_prefetch.fa",
-        &[
-            ("gb|AB600001.1|NAMEA a", &other),
-            ("gb|AB600001.1|NAMEB b", &found),
-        ],
+        &[("gb|AB600001.1| q1", &letters)],
     );
     let query = fasta.0.display().to_string();
     let argv = [
@@ -2669,8 +2665,8 @@ fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
         "-query",
         &query,
         "-parse_deflines",
-        "-evalue",
-        "1e-10",
+        "-phi_pattern",
+        "tests/fixtures/phi/cpp.pat",
         "-num_iterations",
         "2",
     ];

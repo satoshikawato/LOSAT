@@ -2135,7 +2135,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             scope.seed(kept);
         }
         let queries_hold = |own: &OwnKeys, id: &ParsedSeqId, blockers: NameBlockers<'_>| {
-            self.query_bioseqs_holding(own, id, blockers).is_some()
+            self.query_bioseqs_holding(own, id, blockers)
         };
         let held = ScopeHeld {
             subjects: self.subjects,
@@ -5460,16 +5460,16 @@ pub(super) type ScopeAnswer = std::result::Result<Option<Finds>, SubjectMiss>;
 /// What a lookup of [`SubjectScope`] reads besides its state: the `-subject` Bioseqs
 /// (`subjects`), the queries whose records rank the handles before theirs (`queries`,
 /// [`request_ranks`]: a run's query Bioseqs, none of query locations), and of a run of query
-/// Bioseqs in the replay, whether the query data source, which NCBI's scope asks first, finds a
-/// Bioseq for an id (`queries_hold`, with its own keys and the handles' unpacked accessions now:
-/// `ScopeBioseqs::query_bioseqs_holding`); `None` for query locations, whose Bioseqs the query
-/// data source does not hold, and for the readers after the replay, which ask the queries
+/// Bioseqs in the replay, the query Bioseqs that the query data source, which NCBI's scope asks
+/// first, finds for an id (`queries_hold`, with its own keys and the handles' unpacked accessions
+/// now: `ScopeBioseqs::query_bioseqs_holding`); `None` for query locations, whose Bioseqs the
+/// query data source does not hold, and for the readers after the replay, which ask the queries
 /// themselves first.
 #[derive(Clone, Copy)]
 struct ScopeHeld<'h, 'r> {
     subjects: &'h [Bioseq<'r>],
     queries: &'h [QueryEntry<'r>],
-    queries_hold: Option<&'h dyn Fn(&OwnKeys, &ParsedSeqId, NameBlockers<'_>) -> bool>,
+    queries_hold: Option<&'h dyn Fn(&OwnKeys, &ParsedSeqId, NameBlockers<'_>) -> Option<Finds>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
@@ -5574,8 +5574,8 @@ pub(super) enum RowIds {
     /// database names taxid 0 (`taken`, `SubjectTaxdb::names_taxid_zero`; `GetTaxInfo` throws
     /// otherwise, at every HSP). Without names for taxid 0, the normal case, every subject id is
     /// looked up (cells `Oc1_n`, `Oc3_n` of WKFL3-16h; `Oc1_t` with them). The step also makes
-    /// the Bioseq's title, which `taken` takes as made: a generated title that NCBI cannot decode
-    /// (`tax_report::TaxTitle::Throws`) is not told apart here.
+    /// the Bioseq's title: where its `GenerateDefline` throws ([`tax_title_throws`]), the HSP is
+    /// not the previous id either, and the next one is looked up (cell `Ox1_t` of WKFL3-16i2).
     TaxSubjects { taken: bool },
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1560
     /// The pairwise and query-anchored reports (`PrintOneResultSet`; design check C7): the
@@ -5604,6 +5604,18 @@ impl RowIds {
             RowIds::TaxSubjects { .. } => [Some(1), None],
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:911-926, 1031-1035
+/// Whether NCBI's organism report cannot make the title of the `-subject` or query Bioseq
+/// `bioseq` that an HSP's lookup found (`x_FillTaxDispParams`: `GenerateDefline` throws, its
+/// `HtmlDecode` cannot guess the encoding): the HSP is then not the previous id
+/// ([`RowIds::TaxSubjects`]). The report's own title of it: [`bioseq_titles`] of flags 0, whose
+/// `Err` the report makes `tax_report::TaxTitle::Throws`; a Bioseq whose titles LOSAT does not
+/// make throws nothing here (the report refuses a protein's).
+pub(super) fn tax_title_throws(bioseq: Bioseq<'_>) -> bool {
+    let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
+    bioseq_titles(bioseq, &ids).is_ok_and(|titles| titles.title(false).is_err())
 }
 
 impl SubjectScope {
@@ -5786,32 +5798,30 @@ impl SubjectScope {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2195-2240
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
     /// The one lookup of `id` (`GetBioseqHandle`): the answer kept for its handle; else, its
-    /// handle made, `None` where the query data source, which the scope asks first, finds a
-    /// Bioseq (`held.queries_hold`; no `-subject` Bioseq is bound), else the lookup among the
-    /// Bioseqs found before, then by the data source ([`Self::unresolved`]), whose answer the scope
-    /// keeps (the Bioseq found is then one found before).
+    /// handle made, `Err` with the query Bioseqs that the query data source, which the scope asks
+    /// first, finds (`held.queries_hold`; no `-subject` Bioseq is bound), else the lookup among
+    /// the Bioseqs found before, then by the data source ([`Self::unresolved`]), whose answer the
+    /// scope keeps (the Bioseq found is then one found before).
     fn find_after_queries(
         &mut self,
         held: ScopeHeld<'_, '_>,
         id: &ParsedSeqId,
-    ) -> Option<ScopeAnswer> {
+    ) -> std::result::Result<ScopeAnswer, Finds> {
         let key = FoundKey::of(id);
         if let Some((answer, _)) = key.as_ref().and_then(|key| self.resolved.get(key)) {
-            return Some(answer.clone());
+            return Ok(answer.clone());
         }
         if let Some(handles) = &mut self.handles {
             handles.add_ids([id]);
         }
         let own = OwnKeys::of(id);
-        if held
-            .queries_hold
-            .is_some_and(|holds| holds(&own, id, self.blockers()))
-        {
-            return None;
+        let queries = (held.queries_hold).and_then(|holds| holds(&own, id, self.blockers()));
+        if let Some(queries) = queries {
+            return Err(queries);
         }
         let answer = self.unresolved(held, &own, id, self.blockers());
         self.keep(held.subjects, key, &answer);
-        Some(answer)
+        Ok(answer)
     }
 
     /// The `-subject` Bioseqs' answer of [`Self::find_after_queries`]: none where a query Bioseq
@@ -5903,7 +5913,7 @@ impl SubjectScope {
                     // are not asked of the `-subject` Bioseqs'.
                     if held
                         .queries_hold
-                        .is_some_and(|holds| holds(&own, id, self.blockers()))
+                        .is_some_and(|holds| holds(&own, id, self.blockers()).is_some())
                     {
                         continue;
                     }
@@ -5978,8 +5988,9 @@ impl SubjectScope {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
     /// The organism report's lookups of the result set `set` ([`RowIds::TaxSubjects`]): the
     /// subject id of each Seq-align, but one that matches the previous id (`previousId`): the
-    /// last id whose lookup found a Bioseq (a query Bioseq's too) where the taxonomy database
-    /// names taxid 0 (`taken`), none otherwise; `false` where a read throws.
+    /// last id whose lookup found a Bioseq (a query Bioseq's too) whose title the report makes
+    /// ([`tax_title_throws`]) where the taxonomy database names taxid 0 (`taken`), none
+    /// otherwise; `false` where a read throws.
     fn tax_rows(&mut self, held: ScopeHeld<'_, '_>, set: &[V<'_>], taken: bool) -> bool {
         let mut previous: Option<&ParsedSeqId> = None;
         for align in iter_set(set, false) {
@@ -5989,10 +6000,17 @@ impl SubjectScope {
             if previous.is_some_and(|previous| compare(id, previous) == Sic::Yes) {
                 continue;
             }
-            let found = self
-                .find_after_queries(held, id)
-                .is_none_or(|answer| matches!(answer.or_else(SubjectMiss::taken), Ok(Some(_))));
-            if found && taken {
+            // The Bioseq found, `Some(None)` for several (which the report refuses).
+            let found = match self.find_after_queries(held, id) {
+                Err(Finds::One(query)) => Some(held.queries[query].bioseq()),
+                Ok(answer) => match answer.or_else(SubjectMiss::taken) {
+                    Ok(Some(Finds::One(at))) => Some(Some(held.subjects[at])),
+                    Ok(Some(Finds::Several)) => Some(None),
+                    Ok(None) | Err(_) => None,
+                },
+                Err(Finds::Several) => Some(None),
+            };
+            if taken && found.is_some_and(|bioseq| !bioseq.is_some_and(tax_title_throws)) {
                 previous = Some(id);
             }
         }

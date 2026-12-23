@@ -1606,14 +1606,16 @@ fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
     assert_eq!(prefetched.find(held, s1), one(0));
     // A run of query Bioseqs: an id that the query data source holds binds no `-subject` Bioseq
     // (none kept, none found before), so a later id of its family goes to the data source.
-    let s4 = |_: &OwnKeys, id: &ParsedSeqId, _: NameBlockers<'_>| std::ptr::eq(id, s2);
+    let s4 = |_: &OwnKeys, id: &ParsedSeqId, _: NameBlockers<'_>| {
+        std::ptr::eq(id, s2).then_some(Finds::One(0))
+    };
     let queried = ScopeHeld {
         queries_hold: Some(&s4),
         ..held
     };
     let mut gated = scope();
-    assert_eq!(gated.find_after_queries(queried, s2), None);
-    assert_eq!(gated.find_after_queries(queried, s1), Some(one(0)));
+    assert_eq!(gated.find_after_queries(queried, s2), Err(Finds::One(0)));
+    assert_eq!(gated.find_after_queries(queried, s1), Ok(one(0)));
     assert_eq!(
         gated.lookup(held, &OwnKeys::of(s2), s2, NameBlockers::Unknown),
         one(1)

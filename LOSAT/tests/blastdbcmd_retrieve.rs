@@ -497,15 +497,18 @@ fn retrieval_is_ncbi_s_bytes() {
     }
 }
 
-/// The cases `SRE01`-`SRE09` (line DBID item seqrank-junk, 2026-12-23): NCBI BLAST+ 2.17.0
-/// blastdbcmd (the official release build on the developer machine, under `unshare -rn`) on
-/// `../db_search/sre/sp_mix` (`tests/db_search/README.md`, `sre/`) with `SEQ_ID_PREFER_ACCESSION_OVER_GI`
-/// or `SEQ_ID_AVOID_GI` set to a value NCBI cannot read (`junk`, or `99999999999`, beyond NCBI's
-/// `int`): id, the variable, its value, words, NCBI's exit status. NCBI reads the variable where
-/// it first ranks a gi; the failed read posts `Error reading CParam value SeqId/<name>` and the
-/// conversion's message, and the retrieval ends there (exit status 1) after the entries written
-/// before the first entry whose ids hold a gi (`SRE05`, `SRE06`: `in/sre_batch.txt` asks for
-/// `2XYZ_B`, then `111`); an entry whose ids hold no gi never reads it (`SRE09`).
+/// The cases `SRE01`-`SRE10` (line DBID items seqrank-junk and seqrank-env, 2026-12-23): NCBI
+/// BLAST+ 2.17.0 blastdbcmd (the official release build on the developer machine, under
+/// `unshare -rn`) on `../db_search/sre/sp_mix` (`tests/db_search/README.md`, `sre/`) with
+/// `SEQ_ID_PREFER_ACCESSION_OVER_GI` or `SEQ_ID_AVOID_GI` set to a value NCBI cannot read
+/// (`junk`, or `99999999999`, beyond NCBI's `int`): id, the variable, its value, words, NCBI's
+/// exit status. NCBI reads the variable where it first ranks a gi; the failed read posts
+/// `Error reading CParam value SeqId/<name>` and the conversion's message, and the retrieval ends
+/// there (exit status 1) after the entries written before the first entry whose ids hold a gi
+/// (`SRE05`, `SRE06`: `in/sre_batch.txt` asks for `2XYZ_B`, then `111`); an entry whose ids hold
+/// no gi never reads it (`SRE09`). With `-logfile` (`SRE10`), the posts go to that file
+/// (`{O}/SRE10.logfile`): LOSAT's check of the id index files that the run reads ranks with the
+/// run's settled rank, which reads nothing, and NCBI's lookup of `gi|111` makes the failed read.
 #[rustfmt::skip]
 const UNREADABLE_RANK: &[(&str, &str, &str, &[&str], i32)] = &[
     ("SRE01", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "junk", &["-db", "../db_search/sre/sp_mix", "-entry", "all"], 1),
@@ -517,6 +520,7 @@ const UNREADABLE_RANK: &[(&str, &str, &str, &[&str], i32)] = &[
     ("SRE07", "SEQ_ID_AVOID_GI", "junk", &["-db", "../db_search/sre/sp_mix", "-entry", "all"], 1),
     ("SRE08", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "99999999999", &["-db", "../db_search/sre/sp_mix", "-entry", "all"], 1),
     ("SRE09", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "junk", &["-db", "../db_search/sre/sp_mix", "-entry", "2XYZ_B", "-outfmt", "%a %t"], 0),
+    ("SRE10", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "junk", &["-db", "../db_search/sre/sp_mix", "-entry", "gi|111", "-logfile", "{O}/SRE10.logfile"], 1),
 ];
 
 #[test]
@@ -525,6 +529,11 @@ fn an_unreadable_rank_ends_the_retrieval_where_ncbi_first_ranks_a_gi() {
     for &(id, variable, value, words, status) in UNREADABLE_RANK {
         check_with(id, words, status, &dir.0, None, &[(variable, value)]);
     }
+    assert_eq!(
+        String::from_utf8_lossy(&fs::read(dir.0.join("SRE10.logfile")).unwrap()),
+        String::from_utf8_lossy(&expected("SRE10.logfile")),
+        "SRE10 -logfile"
+    );
 }
 
 /// The probe's cases of `-outfmt %d` (the definition lines as ASN.1 text: `Q101`-`Q144`), `%b`

@@ -3775,22 +3775,15 @@ enum Lines {
 }
 
 impl Lines {
-    /// The Seq-ids of these lines of the set `set`, in order. A set whose Seq-align id does not
-    /// rank in this run (`seqid::rank::RankError`) gives every line: no search of this run loads
-    /// it (NCBI's ends at the rank of a reported subject's ids, before its reports load anything;
-    /// a hit without a `gi` that shares its id with a sequence with a `gi` writes the bytes of a
-    /// run with the rank readable, probe `blastdb-ids-20261021/R/ad118/sre/s4/hold`), so only a
-    /// call before it, of another rank, may have, by a line that this one cannot know.
+    /// The Seq-ids of these lines of the set `set`, in order. The loaded line is that of the
+    /// set's Seq-align id ranked with the run's settled rank (`scanned_alignment_id`).
     fn ids(
         self,
         set: &crate::seqid::DeflineSet,
     ) -> impl Iterator<Item = &crate::seqid::ParsedSeqId> {
         let loaded = match self {
             Lines::Every => None,
-            Lines::Loaded => set
-                .alignment_id()
-                .ok()
-                .map(|id| id.and_then(|id| set.bioseq_defline(id))),
+            Lines::Loaded => Some(scanned_alignment_id(set).and_then(|id| set.bioseq_defline(id))),
         };
         set.deflines
             .iter()
@@ -3798,6 +3791,21 @@ impl Lines {
             .filter(move |&(at, _)| loaded.is_none_or(|line| line == Some(at)))
             .flat_map(|(_, defline)| &defline.ids)
     }
+}
+
+// No NCBI counterpart: NCBI ranks the Seq-align id as it loads (`DeflineSet::alignment_id`).
+/// The Seq-align id of the set `set` for a scan of LOSAT's own that NCBI does not make (which
+/// line NCBI's places hold, `Lines::ids`; the holders of an API call after the first,
+/// `HeaderReader::unrecorded_holders`): ranked with the run's settled rank
+/// (`seqid::rank::settled`), which reads nothing, so the run's first read of an unreadable rank
+/// stays for the read where NCBI makes it (a scan that took it left the run going on where
+/// NCBI's ends: line DBID item seqrank-env, review 2 B2). A load of this run that ranks a `gi`
+/// either fails at that read, which ends the run (NCBI's ends at the rank of a reported
+/// subject's ids, before its reports load anything; probe
+/// `blastdb-ids-20261021/R/ad118/sre/s4/hold`), or ranks with the settled rank.
+fn scanned_alignment_id(set: &crate::seqid::DeflineSet) -> Option<&crate::seqid::ParsedSeqId> {
+    let Ok(id) = set.alignment_id_with(crate::seqid::rank::settled());
+    id
 }
 
 /// Whether a Seq-id of the lines `lines` of the sequence `ordinal` of `db` is one `CSeq_id_Handle`
@@ -4420,12 +4428,9 @@ impl<'a> HeaderReader<'a> {
                     else {
                         return true;
                     };
-                    // One whose Seq-align id does not rank in this call may have been loaded by
-                    // a call before it of another rank (`Lines::ids`): it is kept.
-                    set.alignment_id().map_or(true, |id| {
-                        id.is_none_or(|id| {
-                            lookup.is_some_and(|lookup| lookup.seqid_to_oid(id).is_ok())
-                        })
+                    // Its Seq-align id ranks with the run's settled rank (`scanned_alignment_id`).
+                    scanned_alignment_id(&set).is_none_or(|id| {
+                        lookup.is_some_and(|lookup| lookup.seqid_to_oid(id).is_ok())
                     })
                 })
                 .collect();
@@ -15148,3 +15153,7 @@ mod taxdb_notes_tests;
 #[cfg(test)]
 #[path = "database_taxdb_prepass_tests.rs"]
 mod taxdb_prepass_tests;
+
+#[cfg(test)]
+#[path = "database_scan_tests.rs"]
+mod scan_tests;

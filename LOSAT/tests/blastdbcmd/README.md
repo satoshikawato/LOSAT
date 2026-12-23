@@ -148,10 +148,11 @@ output and error in one file (`2>&1`, agent O4-25 of item O-4, 2026-12-01; the s
   the approved difference of DI-8 DECISIONS 10; its expected bytes are NCBI's `K25`, the same
   run with the explicit list of every taxid that taxid 1 reaches.
 
-`SRE01`-`SRE09` (line DBID item seqrank-junk, 2026-12-23) are NCBI BLAST+ 2.17.0 blastdbcmd (the official release
-build on the developer machine, under `unshare -rn`) run in this directory on `../db_search/sre/sp_mix`
-(`../db_search/README.md`, `sre/`) with `SEQ_ID_PREFER_ACCESSION_OVER_GI` or `SEQ_ID_AVOID_GI` set to a value NCBI
-cannot read (`junk`, or `99999999999`); `in/sre_batch.txt` asks for `2XYZ_B` (no gi), then `111` (a gi). The
-retrieval ends with exit status 1 at the first entry whose ids hold a gi, after the entries before it, and an entry
-with no gi never reads the variable (`LOSAT/tests/blastdbcmd_retrieve.rs`,
-`an_unreadable_rank_ends_the_retrieval_where_ncbi_first_ranks_a_gi`).
+`SRE01`-`SRE10` (line DBID items seqrank-junk and seqrank-env, 2026-12-23) are NCBI BLAST+ 2.17.0 blastdbcmd (the
+official release build on the developer machine, under `unshare -rn`) run in this directory on
+`../db_search/sre/sp_mix` (`../db_search/README.md`, `sre/`) with `SEQ_ID_PREFER_ACCESSION_OVER_GI` or
+`SEQ_ID_AVOID_GI` set to a value NCBI cannot read (`junk`, or `99999999999`); `in/sre_batch.txt` asks for `2XYZ_B`
+(no gi), then `111` (a gi). The retrieval ends with exit status 1 at the first entry whose ids hold a gi, after the
+entries before it, and an entry with no gi never reads the variable (`LOSAT/tests/blastdbcmd_retrieve.rs`,
+`an_unreadable_rank_ends_the_retrieval_where_ncbi_first_ranks_a_gi`). `SRE10` (line DBID item seqrank-env) asks for
+`gi|111` with `-logfile`: the posts go to that file (`SRE10.logfile`), nothing to stdout or stderr.

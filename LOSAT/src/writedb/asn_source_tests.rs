@@ -719,3 +719,25 @@ fn titles_of_annotations_without_recorded_features_are_the_index_s() {
         }
     }
 }
+
+// Line DBID item seqrank-env (review 2 B2): the read of a Bioseq's `Seq-hist` before its
+// `GetNonLocalId` (`deflines::non_local_id`) ranks its ids with the run's settled rank, which
+// reads nothing: the run's first read of an unreadable rank stays for that call.
+#[test]
+fn the_hist_read_leaves_the_run_rank_unread() {
+    use crate::seqid::rank::{enter, may_fail, read, GiRank, RunRank};
+    let _run = enter(RunRank::new(GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err(),
+        GiRank::Last,
+    )));
+    // `s_BestNonLocalRank` ranks the `gi` before the local id: no id of the hist is read.
+    let local = ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"x".to_vec()));
+    assert_eq!(
+        extract_hist_old_id(&Value::Null, &[local, ParsedSeqId::Gi(111)]),
+        None
+    );
+    assert!(may_fail());
+    assert!(read().is_err());
+}

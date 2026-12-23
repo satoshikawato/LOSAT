@@ -2035,13 +2035,7 @@ pub(super) fn prefetch_reported_subjects(
                             // the next query's arrival, where it ends the run
                             // (`HitLoads::passes`).
                             if pssm_made && hit_loads.passes(query) {
-                                let texts = titles.pssm_load_texts(
-                                    database,
-                                    pssm_reads,
-                                    query,
-                                    hit_lists[query].as_ref(),
-                                    args.inclusion_ethresh,
-                                )?;
+                                let texts = titles.pssm_load_texts(database, pssm_reads, query)?;
                                 if texts.iter().any(|(_, text)| !text.is_empty()) {
                                     if let Some(files) = psiblast_pssms.as_mut() {
                                         files.read_messages(query).add_load_texts(texts);
@@ -6238,11 +6232,6 @@ pub(super) fn report_values<'a>(
                     .and_then(super::DeltaRun::scope_domain)
                     .is_some(),
             ),
-            &|query| match psiblast_kept.as_ref() {
-                _ if !prunes_lists => usize::MAX,
-                Some(kept) => kept[query],
-                None => args.max_target_seqs,
-            },
         )?,
         _ => database::PssmReads::default(),
     };

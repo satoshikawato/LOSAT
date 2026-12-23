@@ -4838,12 +4838,11 @@ impl ListedTitles<'_> {
     /// (`shared::BatchPrefetch::loads_one_by_one`, `ParsedSubject::pssm_read`'s `one_by_one`).
     /// `taxids`: whether the batches look the subjects' taxids up (`taxdb.bti` on the search
     /// path); only then, and only for the queries whose batch loads one by one, does
-    /// `pssm_load_texts` make the PSSM's loads of a query, from its hit list after the
-    /// formatter's cut (`cut`: the length of each query's list after it, `prune_by_size`;
-    /// `usize::MAX` for none), with what that cut drops and the blobs of the reads that do not
-    /// load the subject's own, kept here (`QueryLoads`, `PssmReads::other_blobs`). `domain`: the
-    /// reads of the subjects without parsed Seq-ids are kept in `PssmReads::order` too (for
-    /// `domain_reads`).
+    /// `pssm_load_texts` make the PSSM's loads of a query, from its reads in their order (every
+    /// included subject of its input list, also those beyond the formatter's cut that no report
+    /// shows) and the blobs of the reads that do not load the subject's own, kept here
+    /// (`QueryLoads`, `PssmReads::other_blobs`). `domain`: the reads of the subjects without
+    /// parsed Seq-ids are kept in `PssmReads::order` too (for `domain_reads`).
     pub(super) fn pssm_reads(
         &self,
         database: &BlastpDatabase,
@@ -4851,10 +4850,7 @@ impl ListedTitles<'_> {
         prefetch: &shared::BatchPrefetch,
         inclusion_ethresh: f64,
         (taxids, domain): (bool, bool),
-        cut: &dyn Fn(usize) -> usize,
     ) -> Result<PssmReads> {
-        let input = super::phi_hooks::PhiCall::pssm_input(phi, hit_lists);
-        let hit_lists = &input[..];
         let mut reads = PssmReads::default();
         // The queries whose PSSM's reads can load a sequence that the batch did not read before
         // (`pssm_load_texts`).
@@ -4866,9 +4862,12 @@ impl ListedTitles<'_> {
         if self.parsed.is_empty() && !any_loads && !throws && !domain {
             return Ok(reads);
         }
-        // The included subjects with parsed Seq-ids, and of each query whose loads are made the
-        // included subjects that the formatter's cut drops from its hit list, in its order (each
-        // subject once: its HSPs follow each other).
+        // The PSSM's input, one list per query as `hit_lists` (PHI-BLAST's: a copy of the first
+        // pattern occurrence's), made only where a read is kept.
+        let input = super::phi_hooks::PhiCall::pssm_input(phi, hit_lists);
+        let hit_lists = &input[..];
+        // The included subjects with parsed Seq-ids (each subject once: its HSPs follow each
+        // other).
         let mut read: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
         // The included subjects without them, where such a load throws.
         let mut by_ordinal: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
@@ -4882,16 +4881,16 @@ impl ListedTitles<'_> {
                 continue;
             };
             let keep = keeps_loads(query);
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            let kept = cut(query).min(count);
-            let mut beyond = Vec::new();
+            // Where the query's loads are made, its PSSM's reads in their order: every included
+            // subject of its input list (`QueryLoads`).
+            let mut loads = Vec::new();
             // The PSSM's reads of the query in their order (the call's walk reads them after the
             // query's report, and NCBI's places may give another sequence for one,
             // `pssm_holds`), each with the fewest letters from which a read of one of its
             // included Seq-aligns takes letters (`PssmAlignment::subject_end`), and the letters
             // that its reads take (`pssm_subject_end`).
             let mut order = Vec::new();
-            for (index, hsp_list) in pssm_included(hit_list, inclusion_ethresh) {
+            for (_, hsp_list) in pssm_included(hit_list, inclusion_ethresh) {
                 let parsed = self.parsed_subject(hsp_list.oid as usize).is_some();
                 if parsed || domain {
                     let reach = hsp_list
@@ -4926,15 +4925,15 @@ impl ListedTitles<'_> {
                         reads.one_by_one[query].push(hsp_list.oid as usize);
                     }
                 }
-                if keep && index >= kept {
-                    beyond.push(hsp_list.oid);
+                if keep {
+                    loads.push(hsp_list.oid);
                 }
             }
             if keep {
                 if reads.loads.len() <= query {
                     reads.loads.resize_with(query + 1, || None);
                 }
-                reads.loads[query] = Some(QueryLoads { kept, beyond });
+                reads.loads[query] = Some(QueryLoads { ranks: loads });
             }
             if !order.is_empty() {
                 reads.order.push((query, order));
@@ -5347,44 +5346,25 @@ impl ListedTitles<'_> {
     // load a sequence read before again (`shared::pssm_load_texts`).
     /// NCBI's taxonomy texts of the PSSM's reads of query `query` (of the call) whose batch reads
     /// one by one, after that query's report read its subjects (`shared::prefetch_messages`):
-    /// every read of the query's PSSM, in the order of the reads (the included subjects of its hit
-    /// list `hit_list`, after the formatter's cut, then those that the cut dropped,
-    /// `QueryLoads::beyond`), with the texts of the lookups of its load (`shared::blob_taxids`,
-    /// `shared::pssm_load_texts`, with the run's `TaxdbRun`; empty for none, and for a read that
-    /// loads no blob), for `psiblast::pssm::PssmReadMessages::add_load_texts`; empty for a query
-    /// whose loads `pssm_reads` does not make. Only this query's reads are made, here: none are
-    /// kept for the batch. The lookups are the run's from then on.
+    /// every read of the query's PSSM, in the order of the reads (`QueryLoads::ranks`, the
+    /// included subjects of the PSSM's input list, `PhiCall::pssm_input`: PHI-BLAST's round 1
+    /// reads the first pattern occurrence's alone, not the hit list that its reports show), with
+    /// the texts of the lookups of its load (`shared::blob_taxids`, `shared::pssm_load_texts`,
+    /// with the run's `TaxdbRun`; empty for none, and for a read that loads no blob), for
+    /// `psiblast::pssm::PssmReadMessages::add_load_texts`; empty for a query whose loads
+    /// `pssm_reads` does not make. Only this query's reads are made, here: none are kept for the
+    /// batch. The lookups are the run's from then on.
     pub(super) fn pssm_load_texts(
         &self,
         database: &BlastpDatabase,
         reads: &PssmReads,
         query: usize,
-        hit_list: Option<&BlastpHitList>,
-        inclusion_ethresh: f64,
     ) -> Result<Vec<(u32, Vec<u8>)>> {
         let Some(Some(loads)) = reads.loads.get(query) else {
             return Ok(Vec::new());
         };
-        let shown: &[crate::algorithm::blastp::hsp::BlastpHspList] = match hit_list {
-            Some(hit_list) => {
-                &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
-            }
-            None => &[],
-        };
-        if shown.len() != loads.kept {
-            anyhow::bail!(
-                "internal error: query {query}'s hit list holds {} subjects after the cut, {} when psiblast's PSSM reads were made",
-                shown.len(),
-                loads.kept
-            );
-        }
-        let ranks = shown
-            .iter()
-            .filter(|hsp_list| pssm_includes(hsp_list, inclusion_ethresh))
-            .map(|hsp_list| hsp_list.oid)
-            .chain(loads.beyond.iter().copied());
         let mut texts = Vec::new();
-        for rank in ranks {
+        for &rank in &loads.ranks {
             // A read that another sequence holds writes nothing (`pssm_held_load_reason`).
             if reads.is_held(None, query, rank as usize) {
                 texts.push((rank, Vec::new()));
@@ -6665,13 +6645,12 @@ pub(super) struct PssmReads {
 /// holds after the query's report (`PssmReads::held`).
 pub(super) type PssmHeld = std::collections::BTreeMap<(usize, usize), Option<Vec<u8>>>;
 
-/// What the PSSM's reads of a query need beyond its hit list after the formatter's cut
-/// (`PssmReads::loads`): `kept`, that list's length, which `pssm_load_texts` checks; `beyond`, the
-/// ranks of the included subjects that the cut drops, in their order (NCBI's PSSM reads them too;
-/// empty unless the traceback list is longer than `-max_target_seqs`).
+/// The PSSM's reads of a query whose loads `ListedTitles::pssm_reads` makes (`PssmReads::loads`):
+/// `ranks`, the included subjects of the PSSM's input list (`PhiCall::pssm_input`), parsed or
+/// not, in their order, also those beyond the formatter's cut that no report shows (NCBI's PSSM
+/// reads them too), which `ListedTitles::pssm_load_texts` walks: the one producer of that order.
 struct QueryLoads {
-    kept: usize,
-    beyond: Vec<u32>,
+    ranks: Vec<u32>,
 }
 
 /// The letters of a sequence that psiblast's PSSM reads take for the subject of `hsp_list` (by

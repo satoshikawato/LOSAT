@@ -907,3 +907,70 @@ fn a_phi_pssm_reads_the_first_occurrences_subjects_alone() {
     // Another call's PSSM (a later round's) is made from its hit list.
     assert_eq!(pssm_reads(&second_finds_0, None), [0]);
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:290-310
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
+// Line DBID hlb-b3-db fix round 1 (review B1): where the batch reads one by one with `taxdb.bti` on
+// the search path, the loads of PHI-BLAST's round-1 PSSM are its reads, of the first pattern
+// occurrence's included subjects in their order (`QueryLoads::ranks`, made from
+// `PhiCall::pssm_input`), whatever the merged hit list that the reports show after the formatter's
+// cut: with occurrence 1 shorter than that list LOSAT stopped with an internal error, and where the
+// lengths agreed (`-max_target_seqs 1`) it loaded the merged list's subject (rows
+// db.phi.b.x2.tx.tk.it2.13, .14, db.hlb.ps.phi.m1.i2.e15.tx).
+#[test]
+fn a_phi_pssm_loads_the_first_occurrences_reads_in_their_order() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db/prot_v4");
+    let db = super::super::database::BlastpDatabase::open(
+        path.to_str().expect("fixture path is UTF-8"),
+        &crate::blastinput::ncbi_environment::ApplicationSettings::default(),
+        "BLASTP",
+    )
+    .unwrap();
+    let pattern = std::sync::Arc::new(
+        crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
+    );
+    let batches = vec![PhiBatch {
+        queries: 0..1,
+        searched: 0,
+    }];
+    let phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
+    assert_eq!(phi.occurrences(0), 2);
+    // Subject 0 (E 1e-30) found by occurrence 2 alone, subject 1 (E 1e-20) by occurrence 1: both
+    // below the threshold, so the merged list's PSSM would read both.
+    let mut merged = BlastpHitList::new(10);
+    merged.update(subject_list(0, 1e-30, Some(1)));
+    merged.update(subject_list(1, 1e-20, Some(0)));
+    let mut hit_lists = vec![Some(merged)];
+    let listed =
+        super::super::database::ListedSubjects::read(&db, &mut hit_lists, &mut []).unwrap();
+    let titles = listed.read_titles(&db, &hit_lists, &[0]).unwrap();
+    let ranks = hit_lists[0]
+        .iter()
+        .flat_map(|list| list.hsplist_array.iter().map(|hsp_list| hsp_list.oid))
+        .collect::<Vec<_>>();
+    assert_eq!(ranks, [0, 1]);
+    // PRE_FETCH_SEQS_LIMIT=0: the batch reads its subjects one by one.
+    let prefetch = crate::algorithm::common::database::BatchPrefetch::at(
+        Some(0),
+        crate::algorithm::common::database::PrefetchFormat::of(6, false),
+        1,
+        0,
+        &[0..1],
+        (|_| 2, |_| false),
+    );
+    // The reads whose loads the PSSM makes after the query's report, in their order (`taxdb.bti` on
+    // the search path: `taxids`).
+    let loads = |phi: Option<&PhiCall>| -> Result<Vec<u32>, String> {
+        let reads = titles
+            .pssm_reads(&db, (&hit_lists, phi), &prefetch, 0.002, (true, false))
+            .map_err(|error| error.to_string())?;
+        let texts = titles
+            .pssm_load_texts(&db, &reads, 0)
+            .map_err(|error| error.to_string())?;
+        Ok(texts.into_iter().map(|(rank, _)| rank).collect())
+    };
+    assert_eq!(loads(Some(&phi)), Ok(vec![1]));
+    // Another call's PSSM (a later round's) reads its hit list's included subjects in their order,
+    // also those beyond the formatter's cut.
+    assert_eq!(loads(None), Ok(vec![0, 1]));
+}

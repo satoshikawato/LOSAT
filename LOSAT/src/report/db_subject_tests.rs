@@ -4597,15 +4597,19 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
         None
     );
     let unserved = unserved.showing_gis(true);
-    assert!(description_line_refusal(&unserved, HitLoad::Loaded, true, LineRead::Settled)
-        .unwrap()
-        .contains("prints a GI that NCBI BLAST+ 2.17.0 never sets"));
+    assert!(
+        description_line_refusal(&unserved, HitLoad::Loaded, true, LineRead::Settled)
+            .unwrap()
+            .contains("prints a GI that NCBI BLAST+ 2.17.0 never sets")
+    );
     let long = lines(vec![vec![ParsedSeqId::Local(ObjectId::Str(
         "x".repeat(70).into_bytes(),
     ))]]);
-    assert!(description_line_refusal(&long, HitLoad::Loaded, true, LineRead::Settled)
-        .unwrap()
-        .contains("longer than 65 bytes"));
+    assert!(
+        description_line_refusal(&long, HitLoad::Loaded, true, LineRead::Settled)
+            .unwrap()
+            .contains("longer than 65 bytes")
+    );
     let served = lines(vec![vec![pdb_id("1AB4", Some(65), None)]]);
     let parsed = vec![
         Some(std::sync::Arc::new(served)),
@@ -5849,7 +5853,12 @@ fn thrown_description_title_measures_seq_align_id_for_65_byte_limit() {
         assert!(long_display_throwing.description_start().len() > 65);
         assert!(long_display_throwing.description_line(protein).0.len() <= 65);
         assert_eq!(
-            description_line_refusal(&long_display_throwing, HitLoad::Loaded, protein, LineRead::Settled),
+            description_line_refusal(
+                &long_display_throwing,
+                HitLoad::Loaded,
+                protein,
+                LineRead::Settled
+            ),
             None,
             "{program}: throwing title uses short Seq-align id"
         );
@@ -11884,7 +11893,9 @@ fn a_record_set_takes_back_what_the_set_before_put() {
 // LOSAT cannot place before the report both ways (`LineRead::Either`).
 #[test]
 fn a_description_line_that_catches_a_failed_rank_read_measures_the_catchs_start() {
-    use crate::algorithm::common::database::{description_line_refusal, LineRead};
+    use crate::algorithm::common::database::{
+        description_line_refusal, refuse_described_lines, LineRead, LineReads,
+    };
     let long = ParsedSeqId::Local(ObjectId::Str(vec![b'x'; 70]));
     let gb = ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
         accession: Some(b"A00001".to_vec()),
@@ -11920,6 +11931,36 @@ fn a_description_line_that_catches_a_failed_rank_read_measures_the_catchs_start(
     for read in [LineRead::Settled, LineRead::Fails, LineRead::Either] {
         assert!(description_line_refusal(&long_start, HitLoad::Loaded, true, read).is_some());
     }
+    // The walk's marks, by query and rank: the line of rank 0 in query 1's report takes the
+    // failing read; query 0's reads nothing. A run that ends at query 1's `Query=` line prints
+    // none of its lines; a subject whose lines in one report read differently is measured both
+    // ways.
+    let parsed = vec![Some(std::sync::Arc::new(with_gi))];
+    let refuse = |reads: &LineReads| {
+        refuse_described_lines(
+            2,
+            |_| vec![0],
+            |_| Ok(vec![0]),
+            &parsed,
+            |_| HitLoad::Loaded,
+            crate::seqdb::Oid::of_unrestricted,
+            (true, reads),
+            "BLAST_FORMATTER",
+        )
+        .is_err()
+    };
+    let mut reads = LineReads::default();
+    assert!(!refuse(&reads));
+    reads.mark(1, 0, LineRead::Fails);
+    assert!(refuse(&reads));
+    reads.end_at(1);
+    assert_eq!(reads.printed_queries(2), 1);
+    assert!(!refuse(&reads));
+    let mut reads = LineReads::default();
+    reads.mark(0, 0, LineRead::Settled);
+    assert!(!refuse(&reads));
+    reads.mark(0, 0, LineRead::Fails);
+    assert!(refuse(&reads));
 }
 
 // Line DBID item s7sort (probes `blastdb-ids-20261021/R/ad73/s7sort/p/`, blastp, blastn, blastx,

@@ -6000,7 +6000,13 @@ pub(crate) fn refuse_described_records(
         .map(|record| record.clone().filter(|record| !record.shown_as_record()))
         .collect();
     let loaded = |_| crate::report::db_subject::HitLoad::Loaded;
-    match described_refusal(num_queries, reported, described, (&shown, protein, reads), loaded)? {
+    match described_refusal(
+        num_queries,
+        reported,
+        described,
+        (&shown, protein, reads),
+        loaded,
+    )? {
         Some((index, reason)) => Err(shown[index as usize]
             .as_deref()
             .expect("a refused record has parsed ids")

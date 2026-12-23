@@ -683,7 +683,7 @@ fn shown_sources(
     // Every subject of a query may print a description line: checked once per subject source.
     let sources = &subjects.sources;
     let reads = if crate::seqid::rank::may_fail() {
-        let lines = (sources, &shown[..], protein_subjects);
+        let lines = (&sources[..], &shown[..], protein_subjects);
         description_reads(planned, block_queries, lines, table, psi_task)
     } else {
         LineReads::default()

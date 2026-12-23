@@ -535,9 +535,8 @@ pub fn settled() -> Ranked {
 }
 
 /// Whether a read of the rank of a `gi` of the run whose code this thread runs can still fail
-/// (`read`): a refusal made before a report, which cannot tell which printing makes the run's
-/// first read, measures both texts of a printing that reads it
-/// (`common::database::description_line_refusal`). Moves nothing.
+/// (`read`): a refusal made before a report follows the report's reads to the printing that
+/// fails (`blast_formatter`'s `description_reads`, `common::database::LineReads`). Moves nothing.
 pub fn may_fail() -> bool {
     CURRENT.with(|current| match current.borrow().as_ref() {
         Some(rank) => rank.may_fail(),

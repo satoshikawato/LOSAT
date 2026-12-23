@@ -30,6 +30,7 @@ use anyhow::{bail, Result};
 use rayon::prelude::*;
 
 use crate::algorithm::blastp::hsp::BlastCompoHeap;
+use crate::algorithm::blastp::seqalign::EngineCounts;
 use crate::algorithm::common::database as shared;
 pub(super) use crate::algorithm::common::database::{PreliminaryReadError, Utf8Read};
 use crate::blastinput::app::ErrorAfterBatchReports;
@@ -4815,8 +4816,9 @@ impl ListedTitles<'_> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
     /// What psiblast's PSSM reads of its subjects by their Seq-align ids, made from the
-    /// Seq-aligns of `hit_lists` before the formatter's cut to `-max_target_seqs`
-    /// (`PssmReads`): NCBI reads the letters of each Seq-align's range by its Seq-align id, also
+    /// Seq-aligns of `hit_lists` before the formatter's cut to `-max_target_seqs` (PHI-BLAST's
+    /// `phi`: of the first pattern occurrence's result, `PhiCall::pssm_input`, the PSSM's own
+    /// input) (`PssmReads`): NCBI reads the letters of each Seq-align's range by its Seq-align id, also
     /// for subjects beyond the cut that no report shows, and only of the subjects with a
     /// Seq-align below `inclusion_ethresh` (`psi_round::included`). Following subjects whose
     /// Seq-align ids `Match` share a row of the PSSM's multiple alignment, each with the letters
@@ -4845,12 +4847,14 @@ impl ListedTitles<'_> {
     pub(super) fn pssm_reads(
         &self,
         database: &BlastpDatabase,
-        hit_lists: &[Option<BlastpHitList>],
+        (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
         prefetch: &shared::BatchPrefetch,
         inclusion_ethresh: f64,
         (taxids, domain): (bool, bool),
         cut: &dyn Fn(usize) -> usize,
     ) -> Result<PssmReads> {
+        let input = super::phi_hooks::PhiCall::pssm_input(phi, hit_lists);
+        let hit_lists = &input[..];
         let mut reads = PssmReads::default();
         // The queries whose PSSM's reads can load a sequence that the batch did not read before
         // (`pssm_load_texts`).
@@ -5499,30 +5503,45 @@ impl ListedTitles<'_> {
     pub(super) fn reported_ranks(
         hit_lists: &[Option<BlastpHitList>],
     ) -> impl Iterator<Item = usize> + '_ {
-        Self::fetched_ranks(hit_lists, crate::report::tabular::SubjectFetch::Every)
+        Self::keyed_hsps((hit_lists, 0)).map(|(_, hsp)| hsp.s_idx as usize)
+    }
+
+    /// Every HSP of `hit_lists`, the lists of the queries from `first` on, in their order, with
+    /// its key in the call's lists (query, list index, HSP index: `seqalign::EngineCounts`).
+    fn keyed_hsps(
+        (hit_lists, first): (&[Option<BlastpHitList>], usize),
+    ) -> impl Iterator<Item = ((u32, u32, u32), &super::super::hsp::BlastpHsp)> + '_ {
+        hit_lists
+            .iter()
+            .enumerate()
+            .filter_map(move |(offset, hit_list)| Some((first + offset, hit_list.as_ref()?)))
+            .flat_map(|(query, hit_list)| {
+                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                hit_list.hsplist_array[..count].iter().enumerate().flat_map(
+                    move |(list_index, hsp_list)| {
+                        hsp_list.hsps.iter().enumerate().map(move |(index, hsp)| {
+                            ((query as u32, list_index as u32, index as u32), hsp)
+                        })
+                    },
+                )
+            })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-904
-    /// The ranks of the subjects of `hit_lists`, one for each HSP whose row reads the subject
-    /// (`rows`, by the HSP's identities, the Seq-align's `num_ident`; psiblast's Seq-align holds
-    /// -1 for none, blast_seqalign.cpp:1492-1496), where a query's report fetches them
-    /// (`PRE_FETCH_SEQS_LIMIT`).
-    pub(super) fn fetched_ranks(
-        hit_lists: &[Option<BlastpHitList>],
+    /// The ranks of the subjects of `hit_lists` (the lists of the queries from `first` on), one
+    /// for each HSP whose row reads the subject (`rows`, by the HSP's identities as the table
+    /// prints them, the Seq-align's `num_ident`: the engine's count of the call's
+    /// `engine_counts`, 0 for every HSP of PHI-BLAST's, `seqalign::EngineCounts::num_ident`;
+    /// psiblast's Seq-align holds -1 for none, blast_seqalign.cpp:1492-1496), where a query's
+    /// report fetches them (`PRE_FETCH_SEQS_LIMIT`).
+    pub(super) fn fetched_ranks<'l>(
+        hit_lists: (&'l [Option<BlastpHitList>], usize),
         rows: crate::report::tabular::SubjectFetch,
-    ) -> impl Iterator<Item = usize> + '_ {
-        hit_lists.iter().flatten().flat_map(move |hit_list| {
-            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-            hit_list.hsplist_array[..count]
-                .iter()
-                .flat_map(move |hsp_list| {
-                    hsp_list
-                        .hsps
-                        .iter()
-                        .filter(move |hsp| rows.reads(hsp.num_ident))
-                        .map(|hsp| hsp.s_idx as usize)
-                })
-        })
+        engine_counts: &'l EngineCounts,
+    ) -> impl Iterator<Item = usize> + 'l {
+        Self::keyed_hsps(hit_lists)
+            .filter(move |&(key, hsp)| rows.reads(engine_counts.num_ident(key, hsp.num_ident)))
+            .map(|(_, hsp)| hsp.s_idx as usize)
     }
 
     /// The subject id of the tabular formats (`sseqid`, `sacc`, `saccver`) of every
@@ -6007,7 +6026,8 @@ impl ListedTitles<'_> {
     /// makes, of the lists with HSPs. `run`: what the run's formats do after a subject whose
     /// lookup throws (the call's answer, `FormatThrow::of_outfmts` and `FormatThrow::of_search`;
     /// every subject is loaded where it writes nothing, `FormatThrow::run`), at the rows that load
-    /// it (by the HSPs' identities, the Seq-align's `num_ident`, as `fetched_ranks`).
+    /// it (by the HSPs' identities as the tables print them, the Seq-align's `num_ident` of the
+    /// call's `engine_counts`, as `fetched_ranks`: none of PHI-BLAST's).
     /// A pairwise run (outfmt 0 to 4) reads of query `query` what its writer reads,
     /// `pairwise_reads(query)` (by rank), asked where its batch reads one by one. The reports come
     /// after the loads of the run's record on `database` (psiblast's rounds before, and the calls
@@ -6024,7 +6044,11 @@ impl ListedTitles<'_> {
     pub(super) fn hit_loads(
         &self,
         (database, batch_base, answer): (Option<&BlastpDatabase>, usize, usize),
-        (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
+        (hit_lists, phi, engine_counts): (
+            &[Option<BlastpHitList>],
+            Option<&super::phi_hooks::PhiCall>,
+            &EngineCounts,
+        ),
         prefetch: &shared::BatchPrefetch,
         (run, call): (
             crate::report::db_subject::FormatThrow,
@@ -6073,12 +6097,23 @@ impl ListedTitles<'_> {
             }),
             |rank| self.parsed_subject(rank),
             |query, mut entry| {
-                // The entry's result, then its place there (one result but for PHI-BLAST).
+                // The entry's result, then its place there (one result but for PHI-BLAST), and
+                // the most identities that its rows print (keyed by its place in the result).
                 let mut results = lists(query);
                 loop {
                     match results.next() {
                         Some(result) if entry < result.len() => {
-                            break result[entry].hsps.iter().map(|hsp| hsp.num_ident).max();
+                            break result[entry]
+                                .hsps
+                                .iter()
+                                .enumerate()
+                                .map(|(index, hsp)| {
+                                    engine_counts.num_ident(
+                                        (query as u32, entry as u32, index as u32),
+                                        hsp.num_ident,
+                                    )
+                                })
+                                .max();
                         }
                         Some(result) => entry -= result.len(),
                         None => break None,

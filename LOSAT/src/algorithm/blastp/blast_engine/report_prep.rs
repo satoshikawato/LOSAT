@@ -1634,9 +1634,13 @@ pub(super) fn prefetch_reported_subjects(
                     // arrival (`held_reads`): before `start` where that report is of a batch
                     // before it, or after the call (`held_later`).
                     let made = held_later || !held_reads || span.end < start;
-                    let mut ranks: Vec<usize> = database::ListedTitles::fetched_ranks(hits, rows)
-                        .filter(|&rank| made && hit_loads_ref.loaded_in(span.clone(), rank))
-                        .collect();
+                    let mut ranks: Vec<usize> = database::ListedTitles::fetched_ranks(
+                        (hits, span.start),
+                        rows,
+                        engine_counts,
+                    )
+                    .filter(|&rank| made && hit_loads_ref.loaded_in(span.clone(), rank))
+                    .collect();
                     // A PSSM read that another sequence answers loads none of the subject's own
                     // (`HitLoads::read_after`), nor one of a domain sequence (`DomainRecords`).
                     // Every PSSM read of a batch that reads one by one is such a load
@@ -1933,7 +1937,15 @@ pub(super) fn prefetch_reported_subjects(
                                 let ends_on_throw = after_throw.ends_on_throw();
                                 let query_ranks =
                                     crate::algorithm::common::database::one_by_one_query_reads(
-                                        database::ListedTitles::fetched_ranks(shown, rows),
+                                        // Each result is the query's (keyed so: none of
+                                        // PHI-BLAST's counts is read, `EngineCounts`).
+                                        shown.iter().flat_map(|result| {
+                                            database::ListedTitles::fetched_ranks(
+                                                (std::slice::from_ref(result), query),
+                                                rows,
+                                                engine_counts,
+                                            )
+                                        }),
                                         |rank| titles.parsed_subject(rank),
                                         hit_loads,
                                         joins_copies,
@@ -2383,10 +2395,14 @@ fn batch_scope_posts(
                     loads
                         .report_spans(xml_cuts, batch.searched.clone())
                         .any(|span| {
-                            hit_lists.get(span).is_some_and(|hits| {
-                                database::ListedTitles::fetched_ranks(hits, rows)
-                                    .next()
-                                    .is_some()
+                            hit_lists.get(span.clone()).is_some_and(|hits| {
+                                database::ListedTitles::fetched_ranks(
+                                    (hits, span.start),
+                                    rows,
+                                    prep.engine_counts,
+                                )
+                                .next()
+                                .is_some()
                             })
                         })
                 });
@@ -2438,8 +2454,12 @@ fn batch_scope_posts(
                     crate::algorithm::common::database::BatchLoads::Read(rows) => {
                         loads.report_spans(xml_cuts, span.clone()).any(|reports| {
                             hit_lists.get(reports.clone()).is_some_and(|hits| {
-                                database::ListedTitles::fetched_ranks(hits, rows)
-                                    .any(|rank| asked(reports.clone(), rank))
+                                database::ListedTitles::fetched_ranks(
+                                    (hits, reports.start),
+                                    rows,
+                                    prep.engine_counts,
+                                )
+                                .any(|rank| asked(reports.clone(), rank))
                             })
                         })
                     }
@@ -3061,7 +3081,7 @@ fn answer_hit_loads(
                 // The batches numbered from the call's first input record (psiblast's rounds of a
                 // query, one batch, share it).
                 (database, ranges.batch_base(), answer),
-                (reported_lists, phi),
+                (reported_lists, phi, engine_counts),
                 batch_prefetch,
                 (after_throw, call_reads),
                 |query| {
@@ -5614,14 +5634,17 @@ impl RecordReads {
         }
     }
 
-    /// Adds the reads of a PSSM made from `hit_lists` (as the PSSM takes them) for each query, its
+    /// Adds the reads of a PSSM made from `hit_lists` (as the PSSM takes them, PHI-BLAST's `phi`
+    /// from the first pattern occurrence's result, `PhiCall::pssm_input`) for each query, its
     /// batch's prefetch on or off: its subjects with a Seq-align below `inclusion_ethresh`, in
     /// their order; `filed`: whether the PSSM reaches a file (`pssm_filed`).
     pub(super) fn add_pssm_reads(
         &mut self,
-        hit_lists: &[Option<BlastpHitList>],
+        (hit_lists, phi): (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
         (inclusion_ethresh, filed): (f64, bool),
     ) {
+        let input = super::phi_hooks::PhiCall::pssm_input(phi, hit_lists);
+        let hit_lists = &input[..];
         self.pssm_filed = filed;
         self.pssm = (0..self.loads.len())
             .map(|query| match hit_lists[query].as_ref() {
@@ -5634,11 +5657,12 @@ impl RecordReads {
     }
 
     /// Adds the reads of the reports of each query whose batch reads one by one, of `hit_lists`
-    /// after the formatter's cut, by each of the rows `rows` that the call's formats read the
-    /// subjects by (the first format's first), each once.
+    /// after the formatter's cut (with the call's `engine_counts`, whose counts the rows print),
+    /// by each of the rows `rows` that the call's formats read the subjects by (the first
+    /// format's first), each once.
     pub(super) fn add_report_reads(
         &mut self,
-        hit_lists: &[Option<BlastpHitList>],
+        (hit_lists, engine_counts): (&[Option<BlastpHitList>], &EngineCounts),
         one_by_one: impl Fn(usize) -> bool,
         rows: impl IntoIterator<Item = crate::report::tabular::SubjectFetch>,
     ) {
@@ -5653,8 +5677,9 @@ impl RecordReads {
                         push_subjects(
                             &mut reads,
                             database::ListedTitles::fetched_ranks(
-                                std::slice::from_ref(&hit_lists[query]),
+                                (std::slice::from_ref(&hit_lists[query]), query),
                                 rows,
+                                engine_counts,
                             ),
                         );
                     }
@@ -5777,7 +5802,7 @@ impl FormatReads {
     #[inline(never)]
     pub(super) fn add_pssm_reads(
         &mut self,
-        hit_lists: &[Option<BlastpHitList>],
+        hit_lists: (&[Option<BlastpHitList>], Option<&super::phi_hooks::PhiCall>),
         call: &BatchPrefetch,
         pssm: (f64, bool),
     ) {
@@ -5791,7 +5816,7 @@ impl FormatReads {
     #[inline(never)]
     pub(super) fn add_report_reads(
         &mut self,
-        hit_lists: &[Option<BlastpHitList>],
+        hit_lists: (&[Option<BlastpHitList>], &EngineCounts),
         call: &BatchPrefetch,
         rows: impl IntoIterator<Item = crate::report::tabular::SubjectFetch>,
     ) {
@@ -6183,7 +6208,7 @@ pub(super) fn report_values<'a>(
         // The length of each query's hit list after the formatter's cut (`prune_by_size`, below).
         (true, Some(titles), Some(database)) => titles.pssm_reads(
             database,
-            hit_lists,
+            (hit_lists, setup.phi),
             &batch_prefetch,
             args.inclusion_ethresh,
             // The PSSM's own loads look the taxids up whatever the first format
@@ -6272,7 +6297,11 @@ pub(super) fn report_values<'a>(
                 .as_deref()
                 .and_then(crate::algorithm::psiblast::rounds::PsiRoundPlan::file_request)
                 .is_some();
-        record_reads.add_pssm_reads(hit_lists, &batch_prefetch, (args.inclusion_ethresh, filed));
+        record_reads.add_pssm_reads(
+            (hit_lists, setup.phi),
+            &batch_prefetch,
+            (args.inclusion_ethresh, filed),
+        );
     }
     // The lists before the cut, for the formats that read them (the archive beside formats
     // that cut after the PSSM): as the search of those formats alone keeps them, the cut being
@@ -6280,20 +6309,6 @@ pub(super) fn report_values<'a>(
     let uncut_lists = (keeps_uncut && !cuts_before_pssm).then(|| hit_lists.to_vec());
     if prunes_lists && !cuts_before_pssm {
         cut_lists(hit_lists);
-    }
-    if let Some(record_reads) = record_reads.as_mut() {
-        record_reads.add_report_reads(
-            hit_lists,
-            &batch_prefetch,
-            std::iter::once(first_report_rows(
-                first_read,
-                prefetch_format,
-                archive_after_prefetch,
-            ))
-            .chain(requested_formats.iter().skip(1).map(|&outfmt| {
-                format_report_rows(outfmt, args.phi.is_some(), archive_after_prefetch)
-            })),
-        );
     }
     // `-db_hard_mask`: the search read `X` over the masks of the database sequences, and the
     // reports count their stored letters (series NP, M4b).
@@ -6319,6 +6334,22 @@ pub(super) fn report_values<'a>(
         )
     };
     let engine_counts = recounted(hit_lists);
+    // The reports' reads, by the identities that their rows print (the engine's counts that the
+    // recount keeps, `ListedTitles::fetched_ranks`).
+    if let Some(record_reads) = record_reads.as_mut() {
+        record_reads.add_report_reads(
+            (hit_lists, &engine_counts),
+            &batch_prefetch,
+            std::iter::once(first_report_rows(
+                first_read,
+                prefetch_format,
+                archive_after_prefetch,
+            ))
+            .chain(requested_formats.iter().skip(1).map(|&outfmt| {
+                format_report_rows(outfmt, args.phi.is_some(), archive_after_prefetch)
+            })),
+        );
+    }
     let uncut = uncut_lists.map(|mut hit_lists| {
         let engine_counts = recounted(&mut hit_lists);
         UncutLists {

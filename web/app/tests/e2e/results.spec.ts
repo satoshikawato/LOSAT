@@ -1862,7 +1862,11 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
   await expect(section).toHaveAttribute('data-state', 'failed');
   await failNext(0);
+  // Reached with the keyboard: Firefox shows the keyboard's ring on the label only after the focus moved by a key.
   await section.getByTestId('range-retry').focus();
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Tab');
+  await expect(section.getByTestId('range-retry')).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(section).toHaveAttribute('data-state', 'ready');
   expect.soft(await focusedInRange(page), 'Try again pressed').toBe(`range-label@2`);

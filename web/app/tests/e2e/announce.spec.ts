@@ -242,7 +242,12 @@ for (const place of ['notice', 'alignments'] as const) {
     // Cancel pressed: the job ends as cancelled, and Try again comes in its place.
     await expect(cancel).toBeVisible();
     await expect.soft(making, 'the making line and its Cancel').toContainText(`(blast_formatter)${place === 'notice' ? '.' : '…'} Cancel`);
+    // Reached with the keyboard, as a keyboard's user reaches it: Firefox shows the keyboard's ring (:focus-visible) on
+    // the place that the button leaves the focus to only after the focus moved by a key, not after a focus by script.
     await cancel.focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(cancel).toBeFocused();
     await page.keyboard.press(ids.cancelKey);
     await expect(notice).toHaveAttribute('data-made', 'failed');
     await expect(retry).toBeVisible();

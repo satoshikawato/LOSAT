@@ -85,7 +85,8 @@ so the prefetch of `qn0`'s batch loads the dual record without the query that ho
 the dual record's length (rows `db.fqb.o3.ps.qx.*`). `q_dn_pdb1ab1.faa` (line PS, PS-FQB-O3-L) is `qdn`, the letters of
 `pdbdualdomn`'s dual record `dom notkept`, followed by `q_pdb1ab1.faa`'s query, and `q_pdb1ab1_dn.faa` the same two
 queries the other way round: with `pdbdualdomn` as the domain database, `qdn`'s domain section shows that record
-(rows `db.fqb.o3l.dl.domn.*`).
+(rows `db.fqb.o3l.dl.domn.*`). `q_dn.faa` is `qdn` alone: no query holds that record's Seq-align id, so with the
+prefetch off NCBI writes its domain section `Hit` as the catch of its `-db` load (rows `db.fqb.o3l.dl.domn.dn.*`).
 
 `q_pdbonly_two.faa` (line RG-KB item 12-exc, review L1) holds two queries: `qd4`, the letters of `pdbonly`'s `1AB4` record
 (chain 65, which loads), whose best hit is that record, then `pdq`, the duplicated record's letters, whose best hit is
@@ -648,14 +649,16 @@ def main(ncbi_bin, names):
         f.write(">gb|AB999999.1|ABNAME|pdb|1AB1|A query title\n" + seq + "\n")
         f.write(">qn0 the letters of pdbnorm's first record\n" + record_letters(seq, 0) + "\n")
     pdb_query = ">pdb|1AB1|A query title\n" + seq + "\n"
+    qdn = ">qdn the letters of pdbdualdomn's dual record\n" + alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED) + "\n"
     for name, other in (("n0", ">qn0 the letters of pdbnorm's first record\n" + record_letters(seq, 0) + "\n"),
                         ("z", ">qz a query of no hit\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQ\n"),
-                        ("dn", ">qdn the letters of pdbdualdomn's dual record\n"
-                         + alt_letters(DUALDOMN_LETTERS, DUALDOMN_SEED) + "\n")):
+                        ("dn", qdn)):
         for query_file, records in ((f"q_pdb1ab1_{name}.faa", pdb_query + other),
                                     (f"q_{name}_pdb1ab1.faa", other + pdb_query)):
             with open(os.path.join(HERE, query_file), "w") as f:
                 f.write(records)
+    with open(os.path.join(HERE, "q_dn.faa"), "w") as f:
+        f.write(qdn)
     with open(os.path.join(HERE, "q_pdb1ab1.fna"), "w") as f:
         f.write(">pdb|1AB1|A query title\n" + back(seq) + "\n")
     with open(os.path.join(HERE, "q_pdbn_minus.faa"), "w") as f:

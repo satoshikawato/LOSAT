@@ -357,7 +357,10 @@ fn found_query_rows_translate_found_letters() {
         let (rows, frame, length) =
             found_query_rows(found, (query, 0), record, plus, ops, display).unwrap();
         (
-            rows.map(|[q, s]| (String::from_utf8(q).unwrap(), String::from_utf8(s).unwrap())),
+            rows.map(|rows| {
+                let [q, s] = rows.letters;
+                (String::from_utf8(q).unwrap(), String::from_utf8(s).unwrap())
+            }),
             frame,
             length,
         )

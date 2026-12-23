@@ -3901,3 +3901,8 @@ its post and exception report, no warning). The rows `db.sre.rps.*` (`../../db_s
 `gi` (NCBI's FASTA reader's query error, exit 1); read without it, the query and the database's ids hold no `gi`
 and the variable is never read. The rows `db.sre.rpt.*` (`../../db_search_manifest/rpstblastn.sre.tsv`) are those of
 `rpstblastn` with `qgx.fna`, the letters of `qx.fna` under the ids of a `gi` (`gi|9|emb|AJ009999.1|`).
+`sp_mix_tx` (line DBID item seqrank-env, 2026-12-23) is NCBI 2.17.0's `makeblastdb -in sp_mix.fa -dbtype prot
+-parse_seqids -taxid 9606 -title sp_mix_tx -out sp_mix_tx` database (taxid 9606 on every sequence): the rows `sre_tj_*`
+of `../blast_formatter/cases.tsv` format a blastp archive of it with a damaged taxonomy database and
+`SEQ_ID_PREFER_ACCESSION_OVER_GI=junk`, where the text of the taxonomy database's opening, written at the subjects'
+load, comes before the failed read's post, written where the first `Hit` ranks its `gi`.

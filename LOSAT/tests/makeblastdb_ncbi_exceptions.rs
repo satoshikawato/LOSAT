@@ -27,6 +27,12 @@ const ROOT: &str = "/home/coremake/release_build/build/PrepareRelease_Linux64-Al
 const ONE: &[u8] = b">seq1 first\nMKVLAAGIVGLLLAAPAQA\n";
 const TWO: &[u8] = b">seq1 first\nMKVLAAGIVGLLLAAPAQA\n>seq2 second\nMKKLLPTAAAGLLLLAAQPAMA\n";
 
+/// The input arguments of a build (`makeblastdb_with`), whose second is the input file's name:
+/// FASTA, FASTA with `-parse_seqids`, and ASN.1 text.
+const FASTA: &[&str] = &["-in", "in.fa"];
+const FASTA_IDS: &[&str] = &["-in", "in.fa", "-parse_seqids"];
+const ASN_TEXT: &[&str] = &["-in", "in.asn", "-input_type", "asn1_txt"];
+
 /// The variables of the LMDB writer and of NCBI's ranks of Seq-ids, removed from the child's
 /// environment before the case's.
 const VARIABLES: [&str; 6] = [
@@ -184,28 +190,24 @@ fn makeblastdb(
     variable: &str,
     value: &std::ffi::OsStr,
 ) -> std::process::Output {
-    makeblastdb_with(dir, parse_seqids, &[(variable, value)])
+    let input = if parse_seqids { FASTA_IDS } else { FASTA };
+    makeblastdb_with(dir, input, &[(variable, value)])
 }
 
-/// `makeblastdb` with each of `variables` set.
+/// `losat makeblastdb <input> -dbtype prot -out db` in `dir` (`input`: `FASTA`, `FASTA_IDS` or
+/// `ASN_TEXT`), with each of `variables` set and the other variables of the LMDB writer and
+/// LOSAT's removed.
 fn makeblastdb_with(
     dir: &std::path::Path,
-    parse_seqids: bool,
+    input: &[&str],
     variables: &[(&str, &std::ffi::OsStr)],
 ) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command.current_dir(dir).args([
-        "makeblastdb",
-        "-in",
-        "in.fa",
-        "-dbtype",
-        "prot",
-        "-out",
-        "db",
-    ]);
-    if parse_seqids {
-        command.arg("-parse_seqids");
-    }
+    command
+        .current_dir(dir)
+        .arg("makeblastdb")
+        .args(input)
+        .args(["-dbtype", "prot", "-out", "db"]);
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("LOSAT_") {
             command.env_remove(name);
@@ -311,7 +313,7 @@ fn lmdb_settings_makeblastdb_does_not_survive_leave_no_file() {
     ] {
         let dir = TempDir::new(name);
         std::fs::write(dir.0.join("in.fa"), TWO).unwrap();
-        let output = makeblastdb_with(&dir.0, true, variables);
+        let output = makeblastdb_with(&dir.0, FASTA_IDS, variables);
         assert_eq!(output.status.code(), Some(1), "{name}");
         assert_eq!(String::from_utf8_lossy(&output.stderr), stderr, "{name}");
         let mut left: Vec<String> = std::fs::read_dir(&dir.0)
@@ -324,6 +326,8 @@ fn lmdb_settings_makeblastdb_does_not_survive_leave_no_file() {
 }
 
 // NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:736-762
+// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:280-323
 /// Line DBID item seqrank-junk (2026-12-23): `SEQ_ID_PREFER_ACCESSION_OVER_GI` or
 /// `SEQ_ID_AVOID_GI` set to a value NCBI cannot read (`junk`, or `99999999999`, beyond NCBI's
 /// `int`). makeblastdb 2.17.0 (the official Linux x64 release, under `unshare -rn`) reads the
@@ -333,6 +337,13 @@ fn lmdb_settings_makeblastdb_does_not_survive_leave_no_file() {
 /// file); one in the second record ends it after the first record, with the files that NCBI's
 /// writer leaves then (`fixtures/makeblastdb_failure/seqrank_aj_2seq/`: no `.pin`, `.phr`,
 /// `.psq` or `.pdb`); without a `gi`, or without `-parse_seqids`, the variable is never read.
+/// An ASN.1 Bioseq (line DBID item seqrank-env, 2026-12-23: `gi 111` and `emb|CAA00001.1|`, an
+/// empty `Seq-hist`, the CFastaReader `DefLine` that NCBI's FASTA reader leaves) is read where
+/// makeblastdb decides whether to take that `DefLine`'s ids (`s_UseFastaReaderDeflines`, whose
+/// `CBioseq::GetNonLocalId` ranks the Bioseq's ids): the build ends before any volume and, on
+/// the ASN.1 path, without `EndBuild` (no line after the log's head, no file; `rank_pj_asn`);
+/// without the `DefLine` the Bioseq's ids are taken as they are and the variable is never read
+/// (`rank_asn_nodefline`).
 #[test]
 fn an_unreadable_seq_id_rank_ends_where_makeblastdb_first_ranks_a_gi() {
     const PREFER: &str = "SEQ_ID_PREFER_ACCESSION_OVER_GI";
@@ -340,16 +351,53 @@ fn an_unreadable_seq_id_rank_ends_where_makeblastdb_first_ranks_a_gi() {
     const ONE_GI: &[u8] = b">gi|111|emb|CAA00001.1| first\nMKVLAAGIVGLLLAAPAQA\n";
     const SECOND_GI: &[u8] =
         b">seq1 first\nMKVLAAGIVGLLLAAPAQA\n>gi|112|emb|CAA00002.1| second\nMKKLLPTAAAGLLLLAAQPAMA\n";
+    // The ASN.1 text Bioseq: `ASN_HEAD`, the `DefLine` (`ASN_DEFLINE`) or none, `ASN_TAIL`.
+    const ASN_HEAD: &str = r#"Seq-entry ::= seq {
+  id {
+    gi 111,
+    embl {
+      accession "CAA00001",
+      version 1
+    }
+  },
+  descr {
+    title "first""#;
+    const ASN_DEFLINE: &str = r#",
+    user {
+      type str "CFastaReader",
+      data {
+        {
+          label str "DefLine",
+          data str ">gi|111|emb|CAA00001.1| first"
+        }
+      }
+    }"#;
+    const ASN_TAIL: &str = r#"
+  },
+  inst {
+    repr raw,
+    mol aa,
+    length 19,
+    seq-data ncbieaa "MKVLAAGIVGLLLAAPAQA",
+    hist {
+    }
+  }
+}
+"#;
     const LOG_SECOND_GI: &str = "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/db\nNew DB title:  in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\n\n\n";
+    const LOG_ASN_GI: &str = "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/db\nNew DB title:  in.asn\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\n";
     const JUNK: &str = "\nError: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", line 861: Error: (CStringException::eConvert) ncbi::NStr::StringToInt8() - Cannot convert string 'junk' to Int8 (m_Pos = 0)\n\n";
     const LEFT: &str = "fixtures/makeblastdb_failure/seqrank_aj_2seq";
     let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let asn_defline = format!("{ASN_HEAD}{ASN_DEFLINE}{ASN_TAIL}");
+    let asn_plain = format!("{ASN_HEAD}{ASN_TAIL}");
     // A gi in the first record: the log of a build that made no volume (`LOG_TWO`).
     let cases = [
         (
             "rank_pj_1seq",
             PREFER,
             "junk",
+            FASTA_IDS,
             ONE_GI,
             LOG_TWO,
             format!("Error: [makeblastdb] Error reading CParam value SeqId/PreferAccessionOverGi{JUNK}"),
@@ -359,6 +407,7 @@ fn an_unreadable_seq_id_rank_ends_where_makeblastdb_first_ranks_a_gi() {
             "rank_po_1seq",
             PREFER,
             "99999999999",
+            FASTA_IDS,
             ONE_GI,
             LOG_TWO,
             "Error: [makeblastdb] Error reading CParam value SeqId/PreferAccessionOverGi\nError: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", line 640: Error: (CStringException::eConvert) ncbi::NStr::StringToInt() - Cannot convert string '99999999999' to int, overflow (m_Pos = 0)\n\n".to_string(),
@@ -368,16 +417,27 @@ fn an_unreadable_seq_id_rank_ends_where_makeblastdb_first_ranks_a_gi() {
             "rank_aj_2seq",
             AVOID,
             "junk",
+            FASTA_IDS,
             SECOND_GI,
             LOG_SECOND_GI,
             format!("Error: [makeblastdb] Error reading CParam value SeqId/AvoidGi{JUNK}"),
             &["db.pos", "db.pot", "db.ptf", "db.pto"][..],
         ),
+        (
+            "rank_pj_asn",
+            PREFER,
+            "junk",
+            ASN_TEXT,
+            asn_defline.as_bytes(),
+            LOG_ASN_GI,
+            format!("Error: [makeblastdb] Error reading CParam value SeqId/PreferAccessionOverGi{JUNK}"),
+            &[][..],
+        ),
     ];
-    for (name, variable, value, input, stdout, stderr, left) in cases {
+    for (name, variable, value, args, input, stdout, stderr, left) in cases {
         let dir = TempDir::new(name);
-        std::fs::write(dir.0.join("in.fa"), input).unwrap();
-        let output = makeblastdb(&dir.0, true, variable, std::ffi::OsStr::new(value));
+        std::fs::write(dir.0.join(args[1]), input).unwrap();
+        let output = makeblastdb_with(&dir.0, args, &[(variable, std::ffi::OsStr::new(value))]);
         assert_eq!(output.status.code(), Some(255), "{name}");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
@@ -393,7 +453,7 @@ fn an_unreadable_seq_id_rank_ends_where_makeblastdb_first_ranks_a_gi() {
         let mut found: Vec<String> = std::fs::read_dir(&dir.0)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|file| file != "in.fa")
+            .filter(|file| file != args[1])
             .collect();
         found.sort();
         assert_eq!(found, left, "{name}");
@@ -405,20 +465,21 @@ fn an_unreadable_seq_id_rank_ends_where_makeblastdb_first_ranks_a_gi() {
             );
         }
     }
-    // The variable is never read: a build of no `gi` (`-parse_seqids`), and one of a `gi` that
-    // is read as a local id's text (no `-parse_seqids`).
-    for (name, input, parse_seqids, count) in [
-        ("rank_local_2seq", TWO, true, 2),
-        ("rank_noparse_1seq", ONE_GI, false, 1),
+    // The variable is never read: a build of no `gi` (`-parse_seqids`), one of a `gi` that is
+    // read as a local id's text (no `-parse_seqids`), and the ASN.1 Bioseq without its `DefLine`.
+    for (name, args, input, count) in [
+        ("rank_local_2seq", FASTA_IDS, TWO, 2),
+        ("rank_noparse_1seq", FASTA, ONE_GI, 1),
+        ("rank_asn_nodefline", ASN_TEXT, asn_plain.as_bytes(), 1),
     ] {
         let dir = TempDir::new(name);
-        std::fs::write(dir.0.join("in.fa"), input).unwrap();
-        let output = makeblastdb(&dir.0, parse_seqids, PREFER, std::ffi::OsStr::new("junk"));
+        std::fs::write(dir.0.join(args[1]), input).unwrap();
+        let output = makeblastdb_with(&dir.0, args, &[(PREFER, std::ffi::OsStr::new("junk"))]);
         assert_eq!(output.status.code(), Some(0), "{name}");
         assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{name}");
         assert_eq!(
             masked(&String::from_utf8_lossy(&output.stdout)),
-            format!("\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/db\nNew DB title:  in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added {count} sequences in <S> seconds.\n\n\n"),
+            format!("\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/db\nNew DB title:  {}\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added {count} sequences in <S> seconds.\n\n\n", args[1]),
             "{name}"
         );
     }

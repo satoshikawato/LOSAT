@@ -3209,10 +3209,10 @@ pub(crate) fn set_row_masks(
         let query_loc = query_row.map(|row| LocRow {
             letters: row.as_bytes(),
             // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
-            // residue).
+            // residue, or in blast_formatter a column that the Seq-align gives the row past the
+            // end of the Bioseq read for it).
             residue: move |column: usize| {
-                row.as_bytes()[column] != b'-'
-                    || query_stored.binary_search(&(column as u32)).is_ok()
+                row.as_bytes()[column] != b'-' || query_stored.contains(column as u32)
             },
             seq_range: (hit.hit.q_start as u64 - 1, hit.hit.q_end as u64 - 1),
             plus: true,
@@ -3238,7 +3238,7 @@ pub(crate) fn set_row_masks(
                 letters: row.as_bytes(),
                 // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
                 residue: move |column: usize| {
-                    row.as_bytes()[column] != b'-' || subject_stored.contains(&(column as u32))
+                    row.as_bytes()[column] != b'-' || subject_stored.contains(column as u32)
                 },
                 seq_range,
                 plus,
@@ -4105,7 +4105,12 @@ fn phi_gap_past_the_end<const PHI: bool>() -> Option<u8> {
 /// The columns (0-based) of the rows of `hit` whose letter on `side` is a gap character, a
 /// residue `gap` of `sequence` (`row_letters::stored_gap_columns`): the subject's stored residues
 /// and `STORED_GAP`, or the query record's letters and `-` (a PSSM query's gap residue).
-fn stored_gap_columns(sequence: &[u8], gap: u8, hit: &Hit, side: RowSide) -> Vec<u32> {
+fn stored_gap_columns(
+    sequence: &[u8],
+    gap: u8,
+    hit: &Hit,
+    side: RowSide,
+) -> crate::report::row_letters::ColumnRuns {
     let implicit = [GapEditOp::Sub(hit.length as u32)];
     let ops = hit.gap_info.as_deref().unwrap_or(&implicit);
     crate::report::row_letters::stored_gap_columns(sequence, gap, row_start(hit, side), ops, side)
@@ -4266,7 +4271,10 @@ fn pairwise_row(
             stored_gap_columns(subject, STORED_GAP, &hit, RowSide::Subject),
         ]
     } else {
-        [Vec::new(), Vec::new()]
+        [
+            crate::report::row_letters::ColumnRuns::new(),
+            crate::report::row_letters::ColumnRuns::new(),
+        ]
     };
 
     Ok(PairwiseHit {
@@ -5422,7 +5430,6 @@ fn answers_at_open(
     };
     Some(report_prep::run_answers(
         resolved,
-        outputs.other_outfmts,
         &report_prep::read_outfmts_of(&outputs.formats, &plans),
         |format| by_other.get(format) == Some(&true),
     ))
@@ -8822,7 +8829,8 @@ fn search_after_formatter(
             // never ends or crashes (`redo_run::sw_endless`, `redo_run::sw_batch_failed` where the
             // batch's first query holds a redone match, a query chunk split again or without a
             // query in `search_split_query_batches`), as TBLASTX's and TBLASTN's
-            // (`blastinput::app::ErrorAfterBatchReports`). LOSAT searches all batches together: the
+            // (`blastinput::app::ErrorAfterBatchReports`), and rpsblast's refusals of a batch's
+            // reports (`rps_hooks::batch_report_error`). LOSAT searches all batches together: the
             // batches before are searched again alone. A failure that the first search meets
             // before its redo (unified P-values refused for a batch,
             // `redo_run::evalue_adjust_contexts`) may come after a batch whose failure only the
@@ -10140,6 +10148,7 @@ fn write_reports_without_queries(
                     global: false,
                     table_values: Vec::new(),
                     seq_scores: Vec::new(),
+                    strandless_query_rows: Vec::new(),
                     seq_align_ids: Vec::new(),
                     rows_nucleotide: None,
                 };
@@ -12083,7 +12092,21 @@ fn x_lookup_after_prelim(
             BlastpRuntimeLookup::Compressed(_) => false,
         };
     crate::utils::xreach::x_reach!("LOSAT_X_BPLKDROP", !taken_later);
-    taken_later.then_some(lookup)
+    if taken_later {
+        return Some(lookup);
+    }
+    // A table of 4-letter words (item SC8b; its vectors are not reused) gives its mapped
+    // backbone and overflow to the next block's build (`x_wide_give_back`); its other vectors are
+    // freed here. Freed here too, they were mapped and faulted anew by every build (BLASTP
+    // `-word_size 4`, 300 yeast proteins x the yeast proteins at 8 threads, 13 builds: 306k
+    // faults with the pools given to at BLASTX's drop only, 141k with this drop too, dev 163k;
+    // wall 0.997 of dev's with the builds' scratch freed on the builds' own threads, as now, and
+    // 1.010-1.021 with a thread of its own for those frees, which took a CPU from a worker; max
+    // RSS 115 MB, dev 134-139 MB; ws node 1, n = 5-7, 2026-12-07).
+    if let BlastpRuntimeLookup::Aa(mut table) = lookup {
+        crate::algorithm::tblastx::lookup::x_wide_give_back(&mut table);
+    }
+    None
 }
 
 /// A call of the preliminary stage only, which writes no report and hands its hit lists to its

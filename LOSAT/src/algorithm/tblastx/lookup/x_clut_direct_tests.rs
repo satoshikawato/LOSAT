@@ -4,13 +4,17 @@ use super::*;
 // `isize::MAX` bytes (a 32-bit target takes the `TooLarge` fallback instead of panicking), and are
 // `i32::MAX` (the count-and-fill builders) and `u32::MAX` (the bucket fills) where `usize` has 64
 // bits. The bucket fills' record and one query offset's appends, with the unfilled ends of BLASTX's
-// chunks, keep the slices' and the chunks' `u32` offsets; the record fill's bound is the
-// count-and-fill builders' on a 32-bit target (BLASTX's is below it by the chunks' ends).
+// chunks and of its groups' blocks, keep the slices' and the chunks' `u32` offsets; the record
+// fill's bound is the count-and-fill builders' on a 32-bit target (BLASTX's is below it by those
+// ends).
 #[test]
 fn the_appends_bounds_keep_the_records_doubling_inside_isize() {
     for backbone_size in [0, 1, 15usize.pow(5) + 2, 1 << 20, 15usize.pow(6) + 1] {
         let chunks_ends = backbone_size.div_ceil(1 << X_BUCKET_SHIFT) * (X_BX_CHUNK as usize - 1);
-        let bx_arena = x_max_bx_bucket_appends(backbone_size) + 2 * backbone_size + chunks_ends;
+        let bx_arena = x_max_bx_bucket_appends(backbone_size)
+            + 2 * backbone_size
+            + chunks_ends
+            + X_BX_GROUPS * X_BX_BLOCK;
         for record in [
             x_max_appends(backbone_size) + 2 * backbone_size,
             x_max_bucket_appends(backbone_size) + 2 * backbone_size,
@@ -34,7 +38,7 @@ fn the_appends_bounds_keep_the_records_doubling_inside_isize() {
     assert!(!x_bucket_packs(1 << 22));
     const { assert!(2usize << 22 <= i32::MAX as usize) };
     let word_size_6 = 15usize.pow(6) + 1;
-    let ends_6 = word_size_6.div_ceil(1024) * 63;
+    let ends_6 = word_size_6.div_ceil(1024) * 63 + 16 * (1 << 18);
     #[cfg(target_pointer_width = "64")]
     {
         assert_eq!(x_max_appends(0), i32::MAX as usize);
@@ -3803,7 +3807,7 @@ fn refused_chunks_write_over_their_first_chunk() {
     let _refusing = XRefusingHere::new(4 * X_BX_CHUNK as usize + 1, true);
     let buckets = 4;
     let cell = |b: u32, i: u32| (b << X_BUCKET_SHIFT) | (i % 7);
-    let mut chunks = XBucketChunks::new(buckets);
+    let mut chunks = XBucketChunks::new(buckets, XBxLayout::new(buckets));
     assert!(!chunks.refused);
     assert_eq!(
         chunks.arena.capacity(),
@@ -3830,4 +3834,220 @@ fn refused_chunks_write_over_their_first_chunk() {
         );
     }
     assert_eq!(chunks.total, X_BX_CHUNK as usize + 500);
+}
+
+// Line RG-X item M8-FIX-W6HSAP: BLASTX's bucket fill that returns a group's full blocks as soon as
+// it has placed the group's buckets (`XBucketChunks::release_group`) makes the table of the fill
+// that returns none (`X_TEST_UNMAPPED`: one block, today's layout) in one part, in 1 to 16 parts
+// on a pool of 4 threads, with blocks of 16, 64 and 4096 chunks (`X_TEST_BX_BLOCK_SHIFT`, so that
+// the groups of this table fill blocks), twice each (the second build takes the arenas the first
+// gave back, their returned pages included): a page returned before its entries are placed reads
+// zeros and changes the table. No page is returned twice, none where no page can be returned.
+// Mutations caught: the release at a range's end whatever the group's count (a group split over
+// ranges loses entries), a count of the buckets of the whole range (a group released early).
+#[cfg(all(
+    feature = "parallel",
+    target_os = "linux",
+    target_env = "gnu",
+    target_pointer_width = "64"
+))]
+#[test]
+fn blastx_bucket_fill_returning_group_blocks_makes_the_same_table() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .expect("test pool");
+    let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
+    let query = random_subject(&mut rng, 30_000, 0);
+    let segments = vec![(0, 14_999), (15_003, 29_999)];
+    let build = |parts: usize, unmapped: bool, shift: u32| {
+        pool.install(|| {
+            X_TEST_UNMAPPED.set(unmapped);
+            X_TEST_BX_BLOCK_SHIFT.set(shift);
+            let built = x_bx_buckets_on::<5>(1100, &query, &segments, false, parts);
+            X_TEST_UNMAPPED.set(false);
+            X_TEST_BX_BLOCK_SHIFT.set(0);
+            built
+        })
+    };
+    let returned = || {
+        pool.broadcast(|_| X_PAGES_RETURNED.with(|log| std::mem::take(&mut *log.borrow_mut())))
+            .concat()
+    };
+    let XBucketBuild::Built(Some(XFlatBuild::Table(want))) = build(1, true, 0) else {
+        panic!("the one-block fill builds this table");
+    };
+    assert!(returned().is_empty(), "one block: no page returned");
+    for shift in [4, 6, X_BX_BLOCK_SHIFT] {
+        for parts in [1, 2, 4, 7, 16] {
+            for unmapped in [false, true] {
+                for round in 0..2 {
+                    let what = format!("blocks of 2^{shift} chunks, {parts} parts, unmapped {unmapped}, round {round}");
+                    let XBucketBuild::Built(Some(XFlatBuild::Table(got))) =
+                        build(parts, unmapped, shift)
+                    else {
+                        panic!("{what}: no table");
+                    };
+                    assert_eq!(got.starts, want.starts, "{what}: starts");
+                    assert_eq!(got.hits, want.hits, "{what}: hits");
+                    assert_eq!(got.pv, want.pv, "{what}: pv");
+                    assert_eq!(got.longest_chain, want.longest_chain, "{what}");
+                    assert_eq!(got.pv_array_bts, want.pv_array_bts, "{what}");
+                    let mut log = returned();
+                    if unmapped {
+                        assert!(log.is_empty(), "{what}: no page returned");
+                    } else if shift == 6 && parts <= 2 {
+                        assert!(!log.is_empty(), "{what}: full blocks returned");
+                    }
+                    log.sort_unstable();
+                    assert!(
+                        log.windows(2).all(|w| w[0].1 <= w[1].0),
+                        "{what}: a page went back twice"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// Line RG-X item M8-FIX-W6HSAP: `XBucketChunks::release_group` returns the pages whole inside each
+// run of consecutive full blocks of its group, once, in one range a run, and no page of another
+// group's chunks or of the group's last block, opened in part: the pages returned are no longer
+// resident, the other groups' entries read as they were appended, the group's last block stays
+// resident, and the arena goes back with the bytes of the chunks not returned and two pages a
+// block (`touched`). Mutations caught: the partial block returned (its page not resident), a run
+// past its blocks or not joined (the ranges differ), `released` not counted (`touched`).
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn release_group_returns_the_pages_of_the_groups_full_blocks_only() {
+    use crate::utils::x_mapped::x_page_resident;
+    let page = rustix::param::page_size();
+    let buckets = 32;
+    X_TEST_BX_BLOCK_SHIFT.set(6);
+    let layout = XBxLayout::new(buckets);
+    X_TEST_BX_BLOCK_SHIFT.set(0);
+    assert!(layout.returns_pages());
+    assert_eq!((layout.per_group, layout.groups, layout.cut), (2, 16, 4096));
+    let mut chunks = XBucketChunks::new(buckets, layout);
+    let mut want: Vec<Vec<u32>> = vec![Vec::new(); buckets];
+    let mut append = |chunks: &mut XBucketChunks, b: usize| {
+        let n = want[b].len() as u32;
+        chunks.high = (n % 65_535 + 1) << 16;
+        let cell = (n * 7 + b as u32) & ((1 << X_BUCKET_SHIFT) - 1);
+        chunks.one(((b as u32) << X_BUCKET_SHIFT) | cell);
+        want[b].push(chunks.high | cell);
+    };
+    // Group 0 first alone (three consecutive blocks, one run), then every bucket in turn (the
+    // groups' blocks interleave), each to its own count.
+    for _ in 0..3 * 4096 {
+        append(&mut chunks, 0);
+    }
+    let goal: Vec<usize> = (0..buckets).map(|b| (b % 5 + 1) * 3_000 + 7 * b).collect();
+    for step in 0..*goal.iter().max().expect("buckets") {
+        for (b, &n) in goal.iter().enumerate() {
+            if step < n {
+                append(&mut chunks, b);
+            }
+        }
+    }
+    let read = |chunks: &XBucketChunks, b: usize| {
+        let mut got = Vec::new();
+        chunks.for_each(b, |entry| got.push(entry));
+        got
+    };
+    for (b, want) in want.iter().enumerate() {
+        assert_eq!(&read(&chunks, b), want, "bucket {b} before any release");
+    }
+    let base = chunks.arena.as_ptr() as usize;
+    let mut released = vec![false; layout.groups];
+    for g in [5, 0, 15, 1, 9, 2, 14, 3, 13, 4, 12, 6, 11, 7, 10, 8] {
+        let group = &chunks.groups[g];
+        let full = group.link.len() >> layout.shift;
+        // The pages whole inside each run of consecutive full blocks.
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for &start in &group.blocks[..full] {
+            let (from, to) = (start as usize, start as usize + layout.cut);
+            match runs.last_mut() {
+                Some(run) if run.1 == from => run.1 = to,
+                _ => runs.push((from, to)),
+            }
+        }
+        let pages: Vec<(usize, usize)> = runs
+            .iter()
+            .map(|&(from, to)| {
+                (
+                    (base + from * 4).next_multiple_of(page),
+                    (base + to * 4) / page * page,
+                )
+            })
+            .filter(|&(start, end)| end > start)
+            .collect();
+        if g == 0 {
+            assert!(
+                runs[0].1 - runs[0].0 >= 3 * layout.cut,
+                "group 0's first run"
+            );
+        }
+        X_PAGES_RETURNED.with(|log| log.borrow_mut().clear());
+        chunks.release_group(g);
+        released[g] = true;
+        let log = X_PAGES_RETURNED.with(|log| log.borrow().clone());
+        assert_eq!(
+            log, pages,
+            "group {g}: the pages of its runs of full blocks, once"
+        );
+        for &(start, end) in &log {
+            for address in (start..end).step_by(page) {
+                assert!(
+                    !x_page_resident(address),
+                    "group {g}: page {address:#x} returned"
+                );
+            }
+        }
+        if group.link.len() & ((1 << layout.shift) - 1) != 0 {
+            let partial = base + group.blocks[full] as usize * 4;
+            assert!(x_page_resident(partial), "group {g}: its last block stays");
+        }
+        for (b, want) in want.iter().enumerate() {
+            if !released[b / layout.per_group] {
+                assert_eq!(&read(&chunks, b), want, "bucket {b} after group {g}");
+            }
+        }
+    }
+    let opened: usize = chunks.groups.iter().map(|group| group.link.len()).sum();
+    let returned: usize = chunks
+        .groups
+        .iter()
+        .map(|group| (group.link.len() >> layout.shift) << layout.shift)
+        .sum();
+    let blocks: usize = chunks.groups.iter().map(|group| group.blocks.len()).sum();
+    assert!(returned > 0);
+    assert_eq!(
+        chunks.touched(),
+        (opened - returned) * 256 + blocks * 2 * page,
+        "the chunks not returned and two pages a block"
+    );
+    assert!(chunks.touched() < chunks.arena.len() * 4);
+}
+
+// Line RG-X item M8-FIX-W6HSAP: `XPool::x_give_touched` keeps a buffer by the bytes it is told it
+// may hold resident, not its length (`give`): a buffer whose length passes the pool's bound is
+// freed by `give` and kept by `x_give_touched` with fewer bytes.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn a_pool_keeps_a_buffer_by_the_bytes_it_is_told_it_touched() {
+    let pool: XPool<std::mem::MaybeUninit<u32>> = XPool::new(|| 4 << 20);
+    let buffer = || {
+        let mut v = Vec::with_capacity(2 << 20);
+        // SAFETY: within the capacity; `MaybeUninit` needs no value.
+        unsafe { v.set_len(2 << 20) };
+        v
+    };
+    let mut v = buffer();
+    pool.give(&mut v);
+    assert_eq!(pool.x_idle_count(), 0, "8 MiB long: freed");
+    let mut v = buffer();
+    let addr = v.as_ptr() as usize;
+    pool.x_give_touched(&mut v, 1 << 20);
+    assert!(pool.contains_idle(addr), "1 MiB touched: kept");
 }

@@ -418,12 +418,21 @@ impl<T: Copy> XPool<T> {
     /// Idle buffers beyond the pool's bound of touched bytes are freed, the oldest first; a buffer
     /// that alone touched more is freed at once.
     pub(crate) fn give(&self, v: &mut Vec<T>) {
+        let used = v.len().saturating_mul(std::mem::size_of::<T>().max(1));
+        self.x_give_touched(v, used);
+    }
+
+    /// No NCBI counterpart: `give` of a buffer that may hold `touched` bytes resident, where its
+    /// length does not say so (a BLASTX bucket-fill arena, `XBucketChunks`: its length counts the
+    /// room of the blocks it cut ahead, some of it never touched, and the fill returned the pages
+    /// of its full blocks).
+    pub(crate) fn x_give_touched(&self, v: &mut Vec<T>, touched: usize) {
         let size = std::mem::size_of::<T>().max(1);
         if !X_MAPPED_ALLOCATOR || v.capacity().saturating_mul(size) < X_MAPPED_FROM {
             return;
         }
         let v = std::mem::take(v);
-        let used = v.len() * size;
+        let used = touched;
         let mut freed = Vec::new();
         {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());

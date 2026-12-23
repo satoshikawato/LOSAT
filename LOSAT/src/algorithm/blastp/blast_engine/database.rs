@@ -3849,20 +3849,23 @@ impl ListedTitles<'_> {
         prefetch: bool,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         let db = database.seqdb();
+        let replaced = db.replaced_titles();
         let mut posts = Vec::new();
-        if !db.replaced_titles() {
-            // The batches' prefetch loaded their subjects before the model of NCBI's cache of
-            // released blobs started, as `shared::batch_title_posts` notes it where no title was
-            // met (a later call's batches, the block search's, may meet one).
-            if prefetch {
-                db.note_unmodelled_prefetch();
-            }
+        if !replaced && !prefetch {
             return Ok(posts);
         }
         for (batch, number) in batches {
             let aligned = self
                 .listed
                 .seq_align_reads(hit_lists.get(batch.clone()).unwrap_or_default());
+            if !replaced {
+                // No load posts, but the batch's prefetch meets NCBI's cache of released blobs,
+                // as `shared::batch_title_posts` models it where no title was met: a later
+                // call's batches (the block search's) may meet a title that posts and find what
+                // it holds.
+                shared::prefetch_blobs(db, aligned);
+                continue;
+            }
             let utf8 = self
                 .utf8
                 .as_ref()

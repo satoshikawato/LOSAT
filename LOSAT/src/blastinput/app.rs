@@ -202,6 +202,19 @@ impl ErrorAfterBatchReports {
         }
     }
 
+    /// The failure of a search call whose first query is the run's query `start` (BLASTP's block
+    /// search, `blastp::blast_engine::x_search_block_again`), in the run's numbering: the first
+    /// query of the failing batch (`query`) and that of the batch of its UTF8String read (`utf8`),
+    /// so that a step of the run asks both against the run's queries.
+    #[cold]
+    pub(crate) fn in_run_from(mut self, start: usize) -> Self {
+        self.query = self.query.map(|query| start + query);
+        if let Some(read) = self.utf8.as_mut() {
+            read.query += start;
+        }
+        self
+    }
+
     /// `error` of a batch whose Seq-aligns NCBI makes from the reads `reads` (as
     /// `common::database::batch_title_posts` takes them: the ordinal ids of the subjects of its
     /// final hit lists that get a Seq-align, query by query in the order of each list), where it

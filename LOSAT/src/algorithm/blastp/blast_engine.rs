@@ -8659,6 +8659,7 @@ fn search(
                     ),
                     (&batches, &all_batches, x_repeat),
                     (database, x_mark.take()),
+                    (&mut x_records, &mut x_scores, observer, x_hsps_before),
                     &mut writers,
                     &block_reports,
                 )?;
@@ -8673,6 +8674,11 @@ fn search(
                 let failure = error
                     .downcast::<XBlockFailure>()
                     .expect("the error was checked to be an XBlockFailure");
+                // As the search of all queries' search again of the batches before the failed one
+                // (none where it is the run's first): the blocks' records and the search again's.
+                if failure.searched_start > 0 {
+                    x_hand_block_records(hits, &mut x_records, observer, &mut x_scores);
+                }
                 x_write_block_failure(
                     &args,
                     (subject_source, subject_label, outputs),
@@ -8685,12 +8691,7 @@ fn search(
         };
         if searched_in_blocks {
             // EXPERIMENT (LOSAT_X_BPQBLOCK): the hit records of all queries, once.
-            if let (Some(sink), Some(records)) = (hits.as_mut(), x_records.take()) {
-                sink(std::sync::Arc::new(records));
-            }
-            if let (Some(observer), Some(scores)) = (observer.as_deref_mut(), x_scores) {
-                observer.subject_scores(scores);
-            }
+            x_hand_block_records(hits, &mut x_records, observer, &mut x_scores);
             return Ok(());
         }
     }
@@ -9214,6 +9215,24 @@ impl XBlockWriters<'_, '_> {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-302
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): hands the caller the hit records of the blocks (`records`, to
+/// its sink `hits`) and the values of their subjects (`scores`, to its `observer`) once, as the
+/// search of all queries hands them at its end: after the last block, or after the search again
+/// of the batches before a failed one (`x_search_block_again`).
+fn x_hand_block_records(
+    hits: &mut Option<&mut crate::api::local_blast::HitsSink<'_>>,
+    records: &mut Option<Vec<PairwiseHit>>,
+    observer: &mut Option<&mut (dyn FormatObserver + Send)>,
+    scores: &mut Option<Vec<crate::report::subject_scores::SubjectScores>>,
+) {
+    if let (Some(sink), Some(records)) = (hits.as_mut(), records.take()) {
+        sink(std::sync::Arc::new(records));
+    }
+    if let (Some(observer), Some(scores)) = (observer.as_deref_mut(), scores.take()) {
+        observer.subject_scores(scores);
+    }
+}
+
 /// EXPERIMENT (LOSAT_X_BPQBLOCK): the search again of the block `index` (the searched queries
 /// `block`) of the block search (`search`) whose call failed in one of its batches (`failure`,
 /// `ErrorAfterBatchReports`, naming the call's query of its batch), on the run's outputs
@@ -9225,8 +9244,11 @@ impl XBlockWriters<'_, '_> {
 /// the header reads that the failed call made are undone), as the search of all queries searches
 /// the batches before a failed one again from the run's start (`restart_taxonomy`). That search
 /// can fail at an earlier batch of the block (`-use_sw_tback`'s order of failures), which is
-/// searched again in turn. The failed batch (`XBlockFailure`), whose messages and error the run
-/// writes next (`x_write_block_failure`).
+/// searched again in turn. The search again gives its hit records to the run's records of the
+/// blocks before (`records`, where the caller takes them; with the subjects' values `scores`) and
+/// its HSPs to the caller's `observer` after the `hsps_before` of the blocks before, as each
+/// block's call does. The failed batch (`XBlockFailure`), whose messages and error the run writes
+/// next (`x_write_block_failure`).
 #[allow(clippy::too_many_arguments)]
 fn x_search_block_again<'r>(
     (index, block, failure): (
@@ -9252,11 +9274,19 @@ fn x_search_block_again<'r>(
         bool,
     ),
     (database, mut x_mark): (Option<&database::BlastpDatabase>, Option<database::RunMark>),
+    (records, scores, observer, hsps_before): (
+        &mut Option<Vec<PairwiseHit>>,
+        &mut Option<Vec<crate::report::subject_scores::SubjectScores>>,
+        &mut Option<&mut (dyn FormatObserver + Send)>,
+        HspIndex,
+    ),
     writers: &mut XBlockWriters<'_, '_>,
     block_reports: &dyn Fn(&std::ops::Range<usize>, bool, bool, bool) -> BlastpReports<'r>,
 ) -> Result<XBlockFailure> {
-    let mut failed = block.start + failure.query.expect("a failure of a batch");
-    let mut failure = failure;
+    // The block's call numbers its queries from the block's first: the run's numbering from here
+    // on, for the failed batch's query and its UTF8String read alike (`write_failed_batch`).
+    let mut failure = failure.in_run_from(block.start);
+    let mut failed = failure.query.expect("a failure of a batch");
     let failed_start = loop {
         let (_, searched_start) = batches.start_of(failed);
         // As the search of all queries (`search`): a failed batch after the run's first goes
@@ -9281,7 +9311,25 @@ fn x_search_block_again<'r>(
             (query_input, all_batches, x_repeat),
             &span,
         );
-        let mut span_outputs = writers.call(None, None);
+        let mut found = Vec::new();
+        let mut collect = |hits: std::sync::Arc<Vec<PairwiseHit>>| found.push(hits);
+        let mut offset =
+            observer
+                .as_deref_mut()
+                .map(|inner| super::x_query_blocks::XOffsetObserver {
+                    inner,
+                    base: hsps_before,
+                    first_query: block.start,
+                    subject_scores: scores.as_mut(),
+                });
+        let mut span_outputs = writers.call(
+            records
+                .is_some()
+                .then_some(&mut collect as &mut crate::api::local_blast::HitsSink<'_>),
+            offset
+                .as_mut()
+                .map(|offset| offset as &mut (dyn FormatObserver + Send)),
+        );
         let again = run_resolved_in_pool(
             args.clone(),
             &searched_queries[span.clone()],
@@ -9311,12 +9359,19 @@ fn x_search_block_again<'r>(
         );
         drop(span_outputs);
         match again {
-            Ok(()) => break searched_start,
+            Ok(()) => {
+                x_append_block_hits(
+                    records,
+                    found,
+                    u32::try_from(block.start).expect("a query index of the call fits q_idx"),
+                );
+                break searched_start;
+            }
             Err(error) => {
                 match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
                     Ok(earlier) if earlier.query.is_some() => {
-                        failed = block.start + earlier.query.expect("checked above");
-                        failure = earlier;
+                        failure = earlier.in_run_from(block.start);
+                        failed = failure.query.expect("checked above");
                     }
                     Ok(earlier) => return Err(earlier.into()),
                     Err(error) => return Err(error),
@@ -9392,7 +9447,8 @@ fn x_write_block_failure(
 /// The block search's failure in the batch of the searched query `failed`, whose first searched
 /// query is `searched_start`, after the reports of the batches before it (`again`: the block's
 /// batches before it were searched again, which released the batch's request): `search` writes
-/// the batch's messages and posts and ends with `failure`'s error.
+/// the batch's messages and posts and ends with `failure`'s error (in the run's numbering,
+/// `ErrorAfterBatchReports::in_run_from`).
 #[derive(Debug)]
 struct XBlockFailure {
     failed: usize,

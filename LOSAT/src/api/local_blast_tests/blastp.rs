@@ -973,6 +973,114 @@ fn the_table_values_of_the_block_search_are_those_of_the_search_of_all_queries()
     assert_eq!(blocked, call(&["6", "11"]));
 }
 
+// No NCBI counterpart (NCBI has no hit records): a call in blocks whose last batch fails after the
+// reports of the batches before (decision X-98-1, `ErrorAfterBatchReports`; a `-dbsize` that only
+// the last query's search space overflows NCBI's `Int8` with, `call_setup::overflow_failure`)
+// hands the caller the hit records and the description table's values of the batches before it,
+// as the search of all queries does from its search again of those batches: those of the blocks
+// before and of the failed block's batches before the failed one (`x_search_block_again`). The
+// queries of `block_inputs` (four blocks) and a last query of three copies of the longest; the
+// reference is the same search with outfmt 7 to a file that `run_local` creates too, which the
+// block search declines (`x_query_block_plan`). Both calls fail; the records (compared as `Debug`
+// text), the values and the outfmt 6 bytes are equal.
+#[test]
+fn a_later_batch_failure_in_blocks_hands_the_hit_records_of_the_search_of_all_queries() {
+    use crate::report::PairwiseHit;
+
+    let (query, subject) = block_inputs();
+    let longest = read_records(&query.0)
+        .iter()
+        .map(|record| record.seq().len())
+        .max()
+        .expect("queries");
+    let longest_seq = read_records(&query.0)
+        .into_iter()
+        .find(|record| record.seq().len() == longest)
+        .expect("the longest query");
+    let mut text = std::fs::read(&query.0).expect("the queries");
+    text.extend_from_slice(b">long three copies\n");
+    for _ in 0..3 {
+        text.extend_from_slice(longest_seq.seq());
+    }
+    text.push(b'\n');
+    let failing = TempFasta(temp_path("blocks_late_query.faa"));
+    std::fs::write(&failing.0, &text).expect("write the queries");
+    let dbsize = ((i64::MAX as f64 / (1.5 * longest as f64)) as i64).to_string();
+    let (queries, subjects) = (queries(&failing.0), subjects(&subject));
+    let call = |file: Option<&Path>| {
+        let mut observer = ScoresObserver::default();
+        let mut records: Vec<PairwiseHit> = Vec::new();
+        let mut on_hits = |hits: std::sync::Arc<Vec<PairwiseHit>>| {
+            records.extend_from_slice(&hits);
+        };
+        let (mut rows, mut diagnostics) = (Vec::new(), Vec::new());
+        let mut formats = vec![FormatOutput {
+            outfmt: b"6",
+            refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+            sink: OutputSink::Writer(&mut rows),
+        }];
+        if let Some(file) = file {
+            formats.push(FormatOutput {
+                outfmt: b"7",
+                refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                sink: OutputSink::File(file),
+            });
+        }
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats,
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: Some(&mut on_hits),
+            observer: Some(&mut observer),
+        };
+        let result = run_local_blastp(
+            blastp_args(
+                &failing.0,
+                &subject,
+                &["-evalue", "0.001", "-dbsize", dbsize.as_str()],
+            ),
+            &queries,
+            &crate::api::QueryEnd::Input,
+            &subjects,
+            "",
+            "",
+            &mut outputs,
+        );
+        drop(outputs);
+        (result, rows, records, observer.0)
+    };
+    let blocked = call(None);
+    let file = TempFasta(temp_path("blocks_late_out7.txt"));
+    let reference = call(Some(&file.0));
+    assert!(
+        reference.0.is_err() && !reference.1.is_empty(),
+        "the last batch fails after the reports before it"
+    );
+    assert!(
+        !reference.2.is_empty() && reference.3.len() == 1,
+        "the search of all queries hands the records and values of the batches before the failed \
+         one"
+    );
+    assert!(
+        blocked.0.is_err(),
+        "the blocks fail as the search of all queries"
+    );
+    assert!(blocked.1 == reference.1, "outfmt 6");
+    let debug = |hits: &[PairwiseHit]| {
+        hits.iter()
+            .map(|hit| format!("{hit:?}\n"))
+            .collect::<String>()
+    };
+    assert_eq!(blocked.2.len(), reference.2.len(), "number of records");
+    assert!(
+        debug(&blocked.2) == debug(&reference.2),
+        "the hit records of the blocks differ from those of the search of all queries"
+    );
+    assert_eq!(blocked.3, reference.3, "the description table's values");
+}
+
 // Line RG-KB item 12d (2026-11-29): with `-parse_deflines`, outfmt 0 of a query that is also a
 // subject and has masks is written, each mask at the first row whose Seq-id matches its id and
 // whose range meets it, as NCBI BLAST+ draws it (it was refused, line WQA's sweep, D7,

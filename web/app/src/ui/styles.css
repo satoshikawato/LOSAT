@@ -2240,6 +2240,12 @@ label.inline {
   margin: 0;
 }
 
+/* PHI-BLAST's round: a description table per pattern occurrence, one under the other (ResultsPanel). Each occurrence's
+   heading band stands apart from the table above it, which it touched. */
+.subject-table + .subject-table {
+  margin-top: 16px;
+}
+
 .result-notices .notice {
   margin: 6px 0;
 }

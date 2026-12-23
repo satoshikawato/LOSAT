@@ -1063,7 +1063,7 @@ fn the_other_search_reads_names_against_the_runs_files() {
     };
     // Two searches of the formats (sizes 3 and 2) and the archive's own (stream 13, line WUX's
     // WUX-3 W1): with 2 rounds it keeps the uncut lists of its own search
-    // (`losat::web_adapter::psiblast_search_cuts`).
+    // (`losat::web_adapter::search_groups`).
     assert_eq!(groups.len(), 3, "three searches");
     validate(&words).unwrap();
     let (result, streams) = run_files_of(&words, words[2], words[4]);

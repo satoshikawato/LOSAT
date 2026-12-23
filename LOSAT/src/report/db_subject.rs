@@ -12906,6 +12906,15 @@ impl HitLoads {
         self.reached.is_some()
     }
 
+    /// Whether a subject of the reports given may be read by no load ([`HitLoad::Unread`]: one
+    /// that only the reports after the run's end, or the `Hit`s after one that threw, show, or no
+    /// row of which reads it): where it is false, every load answer is another, so a caller that
+    /// asks each subject's answer only for such subjects asks nothing
+    /// (`tblastn::database::rank_reads`).
+    pub fn leaves_unread(&self) -> bool {
+        !self.unread.is_empty() || self.made_found.values().any(|&found| found)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp (`SeqidToOid`,
     // cited at `common::database::HeaderReader::resolution`): the lookup of a Seq-align id reads
     // the headers of its candidates (the version check) before it throws on a volume's file.

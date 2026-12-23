@@ -30,7 +30,7 @@ use crate::algorithm::common::database::{self as shared, ReportedHeader};
 use crate::algorithm::common::x_db_stream::XDbStream;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
-use crate::report::db_subject::{HitLoads, ParsedSubject};
+use crate::report::db_subject::{HitLoad, HitLoads, ParsedSubject};
 use crate::report::pairwise::PairwiseDatabase;
 use crate::report::tabular::SubjectFetch;
 use crate::seqdb::{SeqDb, SeqType};
@@ -1829,9 +1829,30 @@ pub(super) fn reported_subjects(
     // each rank whose holder the reports read (`reported_letters`).
     let mut ranked_parts: Option<Vec<shared::LoadedParts>> = None;
     let mut holder_parts = Vec::with_capacity(ordinals.len());
-    // Whether a batch that NCBI's run reaches reports each rank (`reached_ranks`), made once where
-    // a stored title asks.
-    let mut reached = None;
+    // What NCBI's run reads of each rank (`rank_reads`), made once where a rank asks and a
+    // subject may be read by no load (`HitLoads::leaves_unread`: also every subject that only the
+    // batches after the run's end report): every subject is loaded otherwise.
+    let asks = loads.leaves_unread();
+    let mut rank_reads_made = None;
+    let mut reads_of = |rank: usize| {
+        if !asks {
+            return RankReads::Loaded;
+        }
+        rank_reads_made.get_or_insert_with(|| {
+            let read = |query: usize, first: usize, rank: usize| {
+                if !loads.prefetches(first) {
+                    RankReads::Never
+                } else if prefetch.prefetches(query)
+                    || loads.load(ordinals[rank] as usize) != HitLoad::Unread
+                {
+                    RankReads::Loaded
+                } else {
+                    RankReads::SeqAligns
+                }
+            };
+            rank_reads(hitlists, batches, read, ordinals.len())
+        })[rank]
+    };
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1843,14 +1864,18 @@ pub(super) fn reported_subjects(
         })?;
         let title = match header {
             ReportedHeader::Stored(stored) => {
-                // NCBI reads no title of a subject that only the batches after the report whose
-                // load ended the run report (line RG-XT unit U10, K-N).
-                let read = stored.replaced_bytes
-                    && reached.get_or_insert_with(|| {
-                        let prefetches = |first: usize| loads.prefetches(first);
-                        reached_ranks(hitlists, batches, prefetches, ordinals.len())
-                    })[rank];
-                shared::check_reported_title(&database.db, ordinal, read, shown.titles, PROGRAM)?;
+                // As NCBI's run reads the title (`RankReads`; line RG-XT unit U10, K-N).
+                if stored.replaced_bytes {
+                    if let Some(title_reads) = reads_of(rank).titles(shown.titles) {
+                        shared::check_reported_title(
+                            &database.db,
+                            ordinal,
+                            true,
+                            title_reads,
+                            PROGRAM,
+                        )?;
+                    }
+                }
                 if shown.pairwise {
                     stored.check_shown_source(|| database.db.oid(ordinal), PROGRAM)?;
                 }
@@ -1895,9 +1920,14 @@ pub(super) fn reported_subjects(
                         (letters, shown.holder_tables),
                     )?;
                 }
-                let facts = (ordinal, taxdb, seen_by_scope);
-                let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
-                check_parsed(database, written, (shown, lookups), &reads, facts)?;
+                // As NCBI's run reads the subject (`RankReads`; review RV_U10 F1, F2): nothing of
+                // one that no batch the run reaches reports.
+                if let Some(titles) = reads_of(rank).titles(shown.titles) {
+                    let shown = shared::ParsedShown { titles, ..shown };
+                    let facts = (ordinal, taxdb, seen_by_scope);
+                    let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
+                    check_parsed(database, written, (shown, lookups), &reads, facts)?;
+                }
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];
                 }
@@ -2014,43 +2044,72 @@ pub(super) fn reported_subjects(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
 // `db_subject::RunLoads`)
-/// Whether a batch that NCBI's run reaches reports each rank of `hitlists` (subjects named by rank,
-/// `ranks` of them; `batches`, the query ranges of their batches): a batch whose prefetch the run
-/// reaches (`prefetches` of its first query, `HitLoads::prefetches`; `tblastn_app::search`'s
-/// `batch_reached`, the one form of the stop point; a query in no range asks by itself). NCBI's
-/// application ends at the report whose load throws there, so no title of a subject that only
-/// the batches after it report is read, by a prefetch or a report (line RG-XT unit U10, K-N:
-/// `shared::check_reported_title` refused such a title with the prefetch off,
-/// `shared::TitleReads::Reports`). Asked only where a reported title holds a byte outside ' ' to
-/// '~'.
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:67-70 (cited at
+// `common::database::TitleReads`)
+/// What NCBI's run reads of a reported subject, for LOSAT's refusals of it (`reported_subjects`;
+/// line RG-XT unit U10, K-N, and review RV_U10 F1, F2: those refusals came where NCBI never read
+/// it). NCBI's application ends at a report's load that throws (`CATCH_ALL`), and the formats that
+/// end a report at a `Hit` that throws load nothing after it there (`HitLoads`, the one answer of
+/// the reports' loads).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum RankReads {
+    /// Nothing: only the batches after the run's end report it, which NCBI never searches.
+    Never,
+    /// Its batch's Seq-aligns alone (and the traceback's fetches): the run reaches the batch, but
+    /// no load reads the subject: its prefetch is off and the subject's `Hit`s come after the
+    /// run's end or after a `Hit` that threw, or no row reads it (`HitLoad::Unread`).
+    SeqAligns,
+    /// A load too: the batch's prefetch, or a report's.
+    Loaded,
+}
+
+impl RankReads {
+    /// What the run's reports read of the subject's definition line besides its batch's
+    /// Seq-aligns (`shared::check_reported_title`), the run's `titles` where a load reads it;
+    /// `None` where the run reads nothing of the subject, of which LOSAT then refuses nothing.
+    fn titles(self, titles: shared::TitleReads) -> Option<shared::TitleReads> {
+        match self {
+            RankReads::Never => None,
+            RankReads::SeqAligns => Some(shared::TitleReads::SeqAligns),
+            RankReads::Loaded => Some(titles),
+        }
+    }
+}
+
+/// What NCBI's run reads of each rank of `hitlists` (subjects named by rank, `ranks` of them;
+/// `batches`, the query ranges of their batches), the most that a query that reports it reads
+/// (`read` of the query, the first query of its batch and the rank: `reported_subjects` asks
+/// whether the run reaches that batch's prefetch, `HitLoads::prefetches`, as
+/// `tblastn_app::search`'s `batch_reached` does, then whether the batch's prefetch or a load reads
+/// the subject; a query in no range asks by itself). Made where a rank asks and a subject may be
+/// read by no load (`HitLoads::leaves_unread`).
 #[cold]
 #[inline(never)]
-fn reached_ranks(
+fn rank_reads(
     hitlists: &[KappaResultHitList],
     batches: &[std::ops::Range<usize>],
-    prefetches: impl Fn(usize) -> bool,
+    read: impl Fn(usize, usize, usize) -> RankReads,
     ranks: usize,
-) -> Vec<bool> {
-    let mut reached = vec![false; ranks];
+) -> Vec<RankReads> {
+    let mut reads = vec![RankReads::Never; ranks];
     for (query, hitlist) in hitlists.iter().enumerate() {
         // The batches are in query order: the first whose end is past the query holds it.
         let first = batches
             .get(batches.partition_point(|batch| batch.end <= query))
             .filter(|batch| batch.contains(&query))
             .map_or(query, |batch| batch.start);
-        if !prefetches(first) {
-            continue;
-        }
         for list in hitlist.lists() {
-            if let Some(by_rank) = usize::try_from(list.oid)
-                .ok()
-                .and_then(|rank| reached.get_mut(rank))
-            {
-                *by_rank = true;
+            let Ok(rank) = usize::try_from(list.oid) else {
+                continue;
+            };
+            if let Some(most) = reads.get_mut(rank) {
+                if *most < RankReads::Loaded {
+                    *most = (*most).max(read(query, first, rank));
+                }
             }
         }
     }
-    reached
+    reads
 }
 
 /// How far the HSPs of a subject reach on its bases (`shared::ShownHolders::check_length`), in a

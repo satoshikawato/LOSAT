@@ -706,11 +706,14 @@ fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
     assert_eq!(refusal.to_string(), "failed batch 4");
 }
 
-// Line RG-XT unit U10 (K-N, `reported_subjects`): the ranks that the batches the run reaches
-// report, each query asking by its batch's first query (`HitLoads::prefetches` there); a query in
-// no batch range asks by itself.
+// Line RG-XT unit U10 (K-N and review RV_U10 F1, F2, `reported_subjects`): what NCBI's run reads
+// of each rank, the most that a query that reports it reads, each query asking with its batch's
+// first query (whether the run reaches that batch, `HitLoads::prefetches` there); a query in no
+// batch range asks by itself. The titles that a rank's reads check: none where the run reads
+// nothing of it, the Seq-aligns' where no load reads it, the reports' where one does.
 #[test]
-fn the_reached_ranks_are_those_of_the_batches_whose_first_query_the_run_prefetches() {
+fn what_the_run_reads_of_a_rank_is_the_most_that_a_query_that_reports_it_reads() {
+    use RankReads::{Loaded, Never, SeqAligns};
     // Queries 0 and 1 in one batch, 2 and 3 in the next, 4 in none; ranks 0 to 5.
     let hitlists = [
         hitlist(&[(0, 10)]),
@@ -720,10 +723,42 @@ fn the_reached_ranks_are_those_of_the_batches_whose_first_query_the_run_prefetch
         hitlist(&[(4, 10)]),
     ];
     let batches = [0..2, 2..4];
+    let by_batch = |reached: fn(usize) -> bool| {
+        move |_: usize, first: usize, _: usize| if reached(first) { Loaded } else { Never }
+    };
     // The run ends at query 1's report: the batch of query 2 is not reached; query 4 asks itself.
-    let reached = reached_ranks(&hitlists, &batches, |first| first < 2 || first == 4, 6);
-    assert_eq!(reached, [true, true, false, false, true, false]);
-    // Query 3 asks by its batch's first query, 2.
-    let reached = reached_ranks(&hitlists, &batches, |first| first == 2, 6);
-    assert_eq!(reached, [true, false, true, true, false, false]);
+    let reads = rank_reads(
+        &hitlists,
+        &batches,
+        by_batch(|first| first < 2 || first == 4),
+        6,
+    );
+    assert_eq!(reads, [Loaded, Loaded, Never, Never, Loaded, Never]);
+    // Query 3 asks with its batch's first query, 2.
+    let reads = rank_reads(&hitlists, &batches, by_batch(|first| first == 2), 6);
+    assert_eq!(reads, [Loaded, Never, Loaded, Loaded, Never, Never]);
+    // Rank 0: query 0's Seq-aligns, then query 2's load; then the other way round.
+    let by_query = |of: [RankReads; 5]| move |query: usize, _: usize, _: usize| of[query];
+    let reads = rank_reads(
+        &hitlists,
+        &batches,
+        by_query([SeqAligns, SeqAligns, Loaded, Never, SeqAligns]),
+        6,
+    );
+    assert_eq!(reads, [Loaded, SeqAligns, Loaded, Never, SeqAligns, Never]);
+    let reads = rank_reads(
+        &hitlists,
+        &batches,
+        by_query([Loaded, Never, SeqAligns, SeqAligns, Never]),
+        6,
+    );
+    assert_eq!(reads, [Loaded, Never, SeqAligns, SeqAligns, Never, Never]);
+    // The titles checked.
+    let titles = shared::TitleReads::Reports;
+    assert_eq!(Never.titles(titles), None);
+    assert_eq!(
+        SeqAligns.titles(titles),
+        Some(shared::TitleReads::SeqAligns)
+    );
+    assert_eq!(Loaded.titles(titles), Some(titles));
 }

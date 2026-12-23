@@ -3831,9 +3831,10 @@ fn search(
                 found: SubjectFound::archive_found(subject_found.as_ref(), input_records),
             });
         // The batches whose Seq-aligns NCBI's run makes, by their first query: none after the
-        // failed batch, nor after the report whose load ended the run (`HitLoads::prefetches`: a
-        // batch at whose arrival it ended, after its prefetch, made them). Only theirs post the
-        // titles their Seq-aligns read, or raise LOSAT's refusal of them (`take_title_posts`).
+        // failed batch, nor after the report whose load ended the run (`HitLoads::prefetches`, the
+        // general form, which TBLASTN's walk answers as `HitLoads::reaches`: it holds no report,
+        // so no run ends at a report's arrival). Only theirs post the titles their Seq-aligns
+        // read, or raise LOSAT's refusal of them (`take_title_posts`).
         let batch_reached = |first: usize| {
             failed
                 .as_ref()

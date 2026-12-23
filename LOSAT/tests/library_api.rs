@@ -1674,17 +1674,18 @@ fn a_blastp_call_of_several_formats_decides_a_find_as_each_format_alone() {
 /// Line RG-XT item X7-2h step 4: BLASTN's and TBLASTX's calls of several formats decide a
 /// database record found as a query (by its own id, `lcl|kco1`, or weakly, `pir||KCPIR7`) format
 /// by format (`query_bioseq::per_format`), as the call of each format alone does: each format of
-/// BLASTN's `[0, 6, 7, 17]` and `[6, 7, 18]` and TBLASTX's `[5, 6]` and `[6, 7, 18]` writes the
-/// bytes of its call alone, which are the command line's (SAM but for its `@PG` command line).
-/// TBLASTX's pairwise report refuses both finds alone, as its command line does (LOSAT's TBLASTX
-/// does not show the found query there, NCBI BLAST+ does), so TBLASTX's `[0, 6, 7]` fails with the
-/// pairwise report's own error, the command line's. Step 5: TBLASTN's protein queries of the same
-/// ids against `kcn`, and BLASTX's nucleotide queries against `kcp`, write the Seq-annots, the
-/// organism report and a table of ids alone (`[8, 18]`, `[18, 6 qaccver saccver sseqid]`), and
-/// their pairwise report, BLAST XML and default tables refuse the finds alone, so a call with one
-/// of them fails with the error of its first format that fails alone (`FailsCall`), also where
-/// that format comes after one that writes the find (`[8, 0]`, `[8, 5]`: BLASTX's call judged
-/// the find by its first format's report alone and wrote the BLAST XML of `[8, 5]` that its
+/// BLASTN's `[0, 6, 7, 17]` and `[6, 7, 18]` and TBLASTX's `[5, 6]`, `[6, 7, 18]` and `[0, 6, 7]`
+/// writes the bytes of its call alone, which are the command line's (SAM but for its `@PG` command
+/// line; TBLASTX's pairwise report writes the found query since line RG item X7-3 PR-D, rows
+/// `db.x73.tbx.own_lcl.mp2d.f0` and `db.x73.tbx.weak_pir.mp2d.f0`). Step 5: TBLASTN's protein
+/// queries of the same ids against `kcn`, and BLASTX's nucleotide queries against `kcp`, write the
+/// Seq-annots, the organism report, a table of ids and the pairwise report alone (`[8, 18]`,
+/// `[18, 6 qaccver saccver sseqid]`, `[0, 8]`, `[8, 0]`; the pairwise report since X7-3 PR-D, rows
+/// `db.x73.tbn.own_lcl.mp2d.f0`, `db.x73.bx.own_lcl.mp2d.f0` and their `weak_pir` rows of the same
+/// query files' letters), and their BLAST XML and default tables refuse the finds alone, so a call
+/// with one of them fails with the error of its first format that fails alone (`FailsCall`), also
+/// where that format comes after one that writes the find (`[0, 5]`, `[8, 5]`: BLASTX's call
+/// judged the find by its first format's report alone and wrote the BLAST XML of `[8, 5]` that its
 /// command line refuses).
 #[test]
 fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
@@ -1693,8 +1694,13 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
         "db_search/kb12c/qnn_own_lcl_2.fna",
         "db_search/kb12c/qnn_weak_pir_2.fna",
     ];
-    let protein_written: &[&[&str]] = &[&["8", "18"], &["18", "6 qaccver saccver sseqid"]];
-    let protein_refused: &[&[&str]] = &[&["0", "8"], &["8", "0"], &["8", "5"], &["18", "7"]];
+    let protein_written: &[&[&str]] = &[
+        &["8", "18"],
+        &["18", "6 qaccver saccver sseqid"],
+        &["0", "8"],
+        &["8", "0"],
+    ];
+    let protein_refused: &[&[&str]] = &[&["0", "5"], &["5", "0"], &["8", "5"], &["18", "7"]];
     let cases: [(Program, [&str; 2], &str, &[&[&str]], &[&[&str]]); 4] = [
         (
             Program::Blastn,
@@ -1707,8 +1713,8 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
             Program::Tblastx,
             nucleotide,
             "db_search/kb12c/kcn",
-            &[&["5", "6"], &["6", "7", "18"]],
-            &[&["0", "6", "7"]],
+            &[&["5", "6"], &["6", "7", "18"], &["0", "6", "7"]],
+            &[],
         ),
         (
             Program::Tblastn,
@@ -1767,8 +1773,8 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
             if refused.is_empty() {
                 continue;
             }
-            let alone = run_collect(&search, inputs, &["0"])
-                .expect_err("the pairwise report alone: written");
+            let alone =
+                run_collect(&search, inputs, &["5"]).expect_err("the BLAST XML alone: written");
             let output = command(env!("CARGO_BIN_EXE_losat"))
                 .args([
                     program.name(),
@@ -1778,7 +1784,7 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
                     db.as_str(),
                 ])
                 .args(options)
-                .args(["-outfmt", "0"])
+                .args(["-outfmt", "5"])
                 .output()
                 .expect("run the command line");
             assert!(
@@ -1786,7 +1792,7 @@ fn database_calls_of_several_formats_decide_a_find_as_each_format_alone() {
                     && output
                         .stderr
                         .ends_with(&[b"Error: ", alone.message(), b"\n"].concat()),
-                "{context} -outfmt 0\n--- api\n{alone}\n--- cli\n{}",
+                "{context} -outfmt 5\n--- api\n{alone}\n--- cli\n{}",
                 String::from_utf8_lossy(&output.stderr)
             );
             for &formats in refused {

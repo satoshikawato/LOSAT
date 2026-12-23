@@ -1014,7 +1014,9 @@ fn a_weak_find_that_the_subject_remap_keeps_stays_at_the_searched_coordinates() 
 // the pair `gb|KCW91004.1|` / `gb|KCW91004|` that it keeps at the searched coordinates (line WUX
 // item D-59-3, review 6 open point; `assert_hit_records_as_table`). The moved pair's records read
 // the found query at the searched coordinates, 12 letters before the table's, and counted their
-// identities there (`report::set_found_rows`, before `found_rows_at_records`).
+// identities there (`report::set_found_rows`, before `found_rows_at_records`). Since review rvM70
+// L1 the rows themselves read the found query at the record coordinates (`report::PairwiseRows::
+// hit`, the one producer for the reports and these records); nothing overwrites them after.
 #[test]
 fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
     super::support::assert_hit_records_as_table(
@@ -1026,4 +1028,85 @@ fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
         "tests/db_search/x76/kcn.fa",
         "13-300",
     );
+}
+
+// Review rvM70 L1 (line RG-KB item X7-3 PR-D, Decision C of the merge of line RG-XT item X7-6):
+// the caller's hit records of a `-subject` record that NCBI's scope finds as the query show the
+// subject frame that the custom tabular report of the same call writes (`sframe`: in the found
+// query's Bioseq, whose length the frame of a minus-strand row reads), as a database sequence's
+// found pair does; before the merge the records' frame read the `-subject` record's own length.
+// With and without `-subject_loc`. The found queries are 961 and 962 letters long and the
+// records 360 (288 searched under `-subject_loc`), so a minus-strand row's frame in the found
+// query differs from the one in the record (review rv70f LOW-1; NCBI BLAST+ 2.17.0's `sframe` of
+// these runs is the found query's, probed on the local oracle); the rows of the found pairs show
+// the query's Seq-id as `sseqid`.
+#[test]
+fn the_hit_records_of_a_found_subject_show_the_tables_subject_frame() {
+    const FIELDS: &str = "6 qseqid sseqid sstart send sframe";
+    const RECORD_LENGTH: usize = 360;
+    for query in [
+        "tests/db_search/x76/qnn_weak_name_2l.fna",
+        "tests/db_search/x76/qnn_weak_unver_2l.fna",
+    ] {
+        for loc in [None, Some("13-300")] {
+            let mut argv = vec![
+                "losat",
+                "tblastx",
+                "-query",
+                query,
+                "-subject",
+                "tests/db_search/x76/kcn.fa",
+                "-parse_deflines",
+                "-evalue",
+                "1e-10",
+            ];
+            argv.extend(loc.map(|loc| ["-subject_loc", loc]).into_iter().flatten());
+            let super::support::Called {
+                result,
+                sinks,
+                hit_records: records,
+                ..
+            } = super::support::search_called(&argv, &[(FIELDS, false)], true, None, None);
+            assert_eq!(result, Ok(()), "{argv:?}");
+            let table = String::from_utf8(sinks[0].clone()).expect("the rows are UTF-8");
+            let found_minus: Vec<(usize, i32)> = table
+                .lines()
+                .filter_map(|row| {
+                    let cells: Vec<&str> = row.split('\t').collect();
+                    let frame: i32 = cells[4].parse().expect("sframe");
+                    let high = cells[2]
+                        .parse::<usize>()
+                        .expect("sstart")
+                        .max(cells[3].parse().expect("send"));
+                    (cells[0] == cells[1] && frame < 0).then_some((high, frame))
+                })
+                .collect();
+            assert!(
+                !found_minus.is_empty(),
+                "{argv:?}: no minus-strand row of the found pair"
+            );
+            for (high, frame) in found_minus {
+                let in_record =
+                    crate::blastinput::seq_range::record_frame(false, high - 1, RECORD_LENGTH);
+                assert_ne!(frame, in_record, "{argv:?}: high end {high}");
+            }
+            let mut rows: Vec<String> = table
+                .lines()
+                .map(|row| row.splitn(3, '\t').nth(2).unwrap_or_default().to_owned())
+                .collect();
+            let mut shown: Vec<String> = records
+                .iter()
+                .map(|record| {
+                    let frame = record
+                        .shown_subject_frame()
+                        .expect("a translated subject row");
+                    format!("{}\t{}\t{frame}", record.hit.s_start, record.hit.s_end)
+                })
+                .collect();
+            assert!(!rows.is_empty(), "{argv:?}: no rows");
+            rows.sort();
+            shown.sort();
+            assert_eq!(shown, rows, "{argv:?}");
+        }
+    }
 }

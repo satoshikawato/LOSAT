@@ -1,0 +1,82 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= 9KC3_A q own_pdb pos1
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+9KC3_A q own_pdb pos1                                                 322     7e-92  1
+
+
+
+For reading frame +1 of query sequence:
+
+9KC3_A  1    FVALLSYLTKCWPVFEAKAYFTAGKIPDAARERGSCNLETGYCVCEHAFTWSTVNMCQYE  180
+
+9KC3_A  181  QMDDNTNHMQAKNNWDRVVVRTCGKHRARVKCKQFMRDQDNCPFKDMMPCMVCYRPPKWC  360
+
+For reading frame +2 of query sequence:
+
+9KC3_A  2    SLLCCLT*PNAGRFSKLKLTSPLVKSRTLLVNVVLATWKPVTAFANTLSPGLPLTCAStn  181
+
+9KC3_A  182  rwtttpttcrlkttgtVLLFVPAVNTVLVLNANSSCVTRTTARSKT*CRAWFATVRRNG  358
+9KC3_A  230                  ..............................*............  358
+
+For reading frame +3 of query sequence:
+
+9KC3_A  3    RCSAVLPDQMLAGFRS*SLLHRW*NPGRCS*TWFLQPGNRLLRLRTRFHLVYR*HVPVRT  182
+
+9KC3_A  183  DGRQHQPHAG*KQLGPCCCSYLR*TPCSC*MQTVHA*PGQLPVQRHDAVHGLLPSAEMV  359
+
+For reading frame -1 of query sequence:
+
+9KC3_A  360  APFRRTVANHARHHVFERAVVLVTHELFAFNTSTVFTAGTNNNTvpvvfslhvvgvvvhl  181
+9KC3_A  360  ............................................                  229
+
+9KC3_A  180  fvlahVNGRPGESVFANAVTGFQVARTTFTSSVRDFTSGEVSFSFENRPAFGQVRQQSNE  1
+
+For reading frame -2 of query sequence:
+
+9KC3_A  359  HHFGGR*QTMHGIMSLNGQLSWSRMNCLHLTRARCLPQVRTTTRSQLFLACMWLVLSSIC  180
+
+9KC3_A  179  SYWHMLTVDQVKACSQTQ*PVSRLQEPRSRAASGILPAVK*ALASKTGQHLVR*DSRAT  3
+
+For reading frame -3 of query sequence:
+
+9KC3_A  358  TISADGSKPCTASCL*TGSCPGHA*TVCI*HEHGVYRRYEQQHGPSCF*PACGWCCRPSV  179
+
+9KC3_A  178  RTGTC*r*tr*krvrkrsnRFPGCKNHVHEQRPGFYQR*SKL*LRKPASIWSGKTAEQR  2
+9KC3_A  118                      ..................*...*................  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 375380
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

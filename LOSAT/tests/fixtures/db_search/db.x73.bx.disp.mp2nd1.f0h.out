@@ -1,0 +1,97 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTX 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcp
+           20 sequences; 3,200 total letters
+
+
+
+<b>Query=</b> kcd8 q disp pos2
+
+Length=960
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb7 kc12c disp better                                                <a href=#kcb7>426</a>     1e-156
+
+
+>kcb7<a name=kcb7></a> kc12c disp better
+Length=200
+
+ Score = 426 bits (1096),  Expect = 1e-156, Method: Compositional matrix adjust.
+ Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)
+ Frame = +1
+
+Query  1    EYFYPDFKYNNMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHN  180
+            EYFYPDFKYNNMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHN
+Sbjct  1    EYFYPDFKYNNMVYPFVETMMWRALEYTITNKLMFDRRHEDSKGSEFKRCINMMKQKQHN  60
+
+Query  181  EMRLSFLMWHHPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEG  360
+            EMRLSFLMWHHPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEG
+Sbjct  61   EMRLSFLMWHHPVMPRGEEQGPVNKTMNSHSEHADLCEWDHYTPTTAFDKCYDEWCHKEG  120
+
+Query  361  IMFSKENPPYCIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATK  540
+            IMFSKENPPYCIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATK
+Sbjct  121  IMFSKENPPYCIYHLSTYTCPKDQPIDNMYRMNRRVTGHIRQPEHYCNGVKFKSRAWATK  180
+
+Query  541  RHGWLSTWENRHYYHAHEQQ  600
+            RHGWLSTWENRHYYHAHEQQ
+Sbjct  181  RHGWLSTWENRHYYHAHEQQ  200
+
+
+>kcd8<a name=91008></a> kc12c disp subject
+Length=120
+
+ Score = 259 bits (661),  Expect = 1e-91, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  601  EYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDVDLEPDECKNT  780
+            EYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDVDLEPDECKNT
+Sbjct  1    EYKFEWYAHSTVCYGYEPPSKSSFWEMGDCVWARVTWWGNESNQNCKNDVDLEPDECKNT  60
+
+Query  781  TKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV  960
+            TKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV
+Sbjct  61   TKTATQVNFHQLGCHMCNGKHLKLTTRVGPIIFHYMLYMQDNADMACDQKENTPFIQRFV  120
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 656080
+
+
+  Database: kc12c kcp
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

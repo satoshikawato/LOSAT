@@ -1,0 +1,71 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= pir||KCPIR7 q weak_pir pos2
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb6kc12c weak_pir better                                             418     2e-153
+pir||KCPIR7q weak_pir pos2                                            256     1e-90 
+
+
+>kcb6 kc12c weak_pir better
+Length=600
+
+ Score = 418 bits (1075),  Expect = 2e-153, Method: Compositional matrix adjust.
+ Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)
+ Frame = +1
+
+Query  1    WESRNMPYYQHWCSRFMIDCCFCVDLIGIHPKRPFCMPDLPWFVFQVLQYSCPMSRVEKS  60
+            WESRNMPYYQHWCSRFMIDCCFCVDLIGIHPKRPFCMPDLPWFVFQVLQYSCPMSRVEKS
+Sbjct  1    WESRNMPYYQHWCSRFMIDCCFCVDLIGIHPKRPFCMPDLPWFVFQVLQYSCPMSRVEKS  180
+
+Query  61   KSGFFAFFMNARLIEPRRWPNWIDREIEWWCEQQYPSNMRYILNDLMNEITVESYPHPVQ  120
+            KSGFFAFFMNARLIEPRRWPNWIDREIEWWCEQQYPSNMRYILNDLMNEITVESYPHPVQ
+Sbjct  181  KSGFFAFFMNARLIEPRRWPNWIDREIEWWCEQQYPSNMRYILNDLMNEITVESYPHPVQ  360
+
+Query  121  ACVMRRFHFRLEAWDEKMGRFYKEREKYVWDPDLRCVGQAWEIECDFEPKLTPWFNYLPN  180
+            ACVMRRFHFRLEAWDEKMGRFYKEREKYVWDPDLRCVGQAWEIECDFEPKLTPWFNYLPN
+Sbjct  361  ACVMRRFHFRLEAWDEKMGRFYKEREKYVWDPDLRCVGQAWEIECDFEPKLTPWFNYLPN  540
+
+Query  181  QGADPCIDPQDDTHLKNGFI  200
+            QGADPCIDPQDDTHLKNGFI
+Sbjct  541  QGADPCIDPQDDTHLKNGFI  600
+
+
+
+Lambda      K        H        a         alpha
+   0.327    0.141    0.525    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 656080
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

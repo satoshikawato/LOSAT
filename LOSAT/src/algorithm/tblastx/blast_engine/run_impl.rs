@@ -2253,15 +2253,52 @@ pub(crate) struct ReportDatabase<'a> {
     pub oids: crate::seqdb::OidMap<'a>,
 }
 
+impl<'a> ReportDatabase<'a> {
+    /// The finds `seen` of the reported sequences (`reported`'s ordinal ids and records, by rank):
+    /// the one owner of what the reports write for a sequence that the scope finds or describes
+    /// as a query (`report::pairwise::ReportedFinds`, line RG item X7-3); `seen` is the run's
+    /// (`TblastxReportRun::seen`).
+    pub(crate) fn reported_finds(
+        &self,
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
+    ) -> crate::report::pairwise::ReportedFinds<'a> {
+        crate::report::pairwise::ReportedFinds::new(
+            seen,
+            Some(&self.reported.ordinals),
+            &self.reported.parsed,
+        )
+    }
+}
+
 /// The query Bioseqs that NCBI's scope finds for the reported sequences of `run`'s `-db` search
 /// (`report::FoundIds`, line RG item X7-2b), or for its `-subject` records (line RG-XT item X7-6).
 fn found_ids<'a>(run: &TblastxReportRun<'a>) -> report::FoundIds<'a> {
-    report::FoundIds::of(
-        run.database
-            .as_ref()
-            .map(|database| &database.reported.ordinals[..]),
-        run.seen,
-    )
+    report::FoundIds::of(match run.database {
+        Some(database) => database.reported_finds(run.seen),
+        None => crate::report::pairwise::ReportedFinds::new(run.seen, None, &[]),
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:433, 497-498
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
+/// The records that the pairwise report (outfmt 0) writes in the places of the reported database
+/// sequences of `hits` (`report::pairwise::FoundRecords`, line RG item X7-3), by (the call's
+/// query, rank), ascending: those of the one owner, `report::pairwise::ReportedFinds::records`,
+/// of the pairs of `hits` (a nucleotide query's; the found query's rows and `Length=`,
+/// `report::PairwiseRows::hit`). Empty for a subject set (whose finds the pairwise formats refuse,
+/// `report::query_bioseq::FoundWriters::pairwise_reads_subject_finds`) and where the scope finds
+/// and describes none, which costs one test.
+fn found_records(
+    run: &TblastxReportRun<'_>,
+    hits: &[TblastxHsp],
+    show_gis: bool,
+) -> Vec<crate::report::pairwise::FoundRecord> {
+    run.database.map_or_else(Vec::new, |database| {
+        database.reported_finds(run.seen).records(
+            hits.iter().map(|hsp| (hsp.hit.q_idx, hsp.hit.s_idx)),
+            show_gis,
+        )
+    })
 }
 
 /// The `# Database:` text of the tabular reports of a local `-subject` search: `(Input: )` stays
@@ -2766,6 +2803,15 @@ fn write_tblastx_outputs(
         }
         _ => None,
     };
+    // The records that the pairwise formats write in the places of the reported sequences that
+    // NCBI's scope finds as queries (`found_records`, line RG item X7-3), made once where one is
+    // written.
+    let found_list = if output_formats.iter().any(|format| format.is_pairwise()) {
+        found_records(run, &hits, args.show_gis)
+    } else {
+        Vec::new()
+    };
+    let found = crate::report::pairwise::FoundRecords::new(&found_list);
     crate::report::query_bioseq::refuse_pairwise_formats(
         &mut outputs.formats,
         output_formats.iter().map(|format| match format {
@@ -2780,6 +2826,7 @@ fn write_tblastx_outputs(
                 view.report_sort(args.formatting.report_sort()),
                 args.report_counts.num_descriptions,
                 &records_parsed,
+                found,
             )
         },
     )?;
@@ -2808,7 +2855,70 @@ fn write_tblastx_outputs(
                 .collect(),
             query_code: report::DisplayCode::new(&query_code),
             db_code: report::DisplayCode::new(&db_code),
+            found: crate::report::pairwise::AnchoredFinds::new(
+                run.queries.len(),
+                found,
+                run.database
+                    .map(|database| database.reported_finds(run.seen))
+                    .unwrap_or_default(),
+                false,
+            ),
         });
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
+    // Before the report's first byte, a query whose own Bioseq NCBI's scope finds for a reported
+    // sequence that its section aligns (line RG item X7-3): its merge keeps that sequence's rows
+    // on the query's (`fForceTranslation`) and NCBI BLAST+ aborts on some
+    // (`pairwise::AnchoredFinds::refuse_aborts`, blast_formatter's too; one that throws is written
+    // by the section, NCBI's prefix and then its exception), at each query-anchored format.
+    // Asked only where the scope finds a reported sequence, so an ordinary run asks nothing.
+    if let (Some(sequences), Some(database)) = (
+        anchored
+            .as_ref()
+            .filter(|sequences| !sequences.found.is_empty()),
+        run.database,
+    ) {
+        // The rows of the hits in report order as the report's section reads them, each with its
+        // Seq-align's identities: the report's hits in the records, their frames there and the
+        // subjects' lengths (`PairwiseRows::section_hit`), by which the section groups the HSPs.
+        let shown = report::PairwiseRows::new(
+            run.queries,
+            run.subjects,
+            run.subject_letters,
+            found_ids(run),
+            run.query_stats,
+            &query_code,
+            &db_code,
+            &run.ranges.input.placements,
+            run.query_lengths,
+            (run.ranges.subject_placements, &run.subject_kept),
+            || report::row_pairs(&hits, run.queries, &seqalign_subjects(run)),
+        );
+        let rows: Vec<crate::report::pairwise::PairwiseHit> = hits
+            .iter()
+            .enumerate()
+            .map(|(index, hsp)| {
+                shown.section_hit(
+                    hsp,
+                    seqalign_identities
+                        .as_deref()
+                        .map(|identities| identities[index]),
+                )
+            })
+            .collect();
+        for view in output_formats.iter().filter_map(anchored_view) {
+            sequences.found.refuse_aborts(
+                view,
+                args.formatting.report_sort(),
+                args.report_counts.num_alignments,
+                |q_idx| crate::report::pairwise::SectionRows::Tblastx {
+                    query_length: run.query_bioseq_length(q_idx, run.queries[q_idx].seq().len()),
+                },
+                (&rows, &subject_titles, &database.reported.parsed),
+                |q_idx| run.queries[q_idx].seq_loc_believed(),
+                run.args.app().name(),
+            )?;
+        }
+    }
     let database: Vec<u8> = match &run.database {
         Some(database) => database.name.to_vec(),
         None => tblastx_database_name(args),
@@ -3032,6 +3142,7 @@ fn write_tblastx_outputs(
                             &queries,
                             range,
                             &subject_titles,
+                            found,
                             &pairwise_report,
                             run.database.map(|database| database.pairwise),
                             probe.as_mut(),
@@ -3059,6 +3170,7 @@ fn write_tblastx_outputs(
                                 run.queries,
                                 run.subjects,
                                 run.subject_letters,
+                                found_ids(run),
                                 run.query_stats,
                                 &query_code,
                                 &db_code,
@@ -3532,6 +3644,7 @@ fn report_counts<S: TbxScore>(
                     run.queries,
                     run.subjects,
                     run.subject_letters,
+                    found_ids(run),
                     run.query_stats,
                     query_code,
                     db_code,
@@ -3548,6 +3661,7 @@ fn report_counts<S: TbxScore>(
                 run.queries,
                 run.subjects,
                 run.subject_letters,
+                found_ids(run),
                 run.query_stats,
                 query_code,
                 db_code,
@@ -3559,18 +3673,10 @@ fn report_counts<S: TbxScore>(
             ),
         });
     // The caller's hit records of such a sequence are the tables' columns: its rows read the
-    // query's letters (`report::set_found_rows`) and its id and length are the query's
-    // (`FormatObserver::found_subjects`, line RG-XT item X7-6).
-    if let (true, Some(rows)) = (finds, pairwise.as_mut()) {
-        report::set_found_rows(
-            rows,
-            hits,
-            run.queries,
-            found,
-            (run.ranges.subject_placements, &run.subject_kept),
-            (query_code, db_code),
-            sc,
-        );
+    // query's letters at the record coordinates (`report::PairwiseRows::hit`, one producer,
+    // review rvM70 L1) and its id and length are the query's (`FormatObserver::found_subjects`,
+    // line RG-XT item X7-6).
+    if let (true, Some(rows)) = (finds, pairwise.as_deref()) {
         if let (Some(_), Some(observer)) = (outputs.hits.as_ref(), outputs.observer.as_deref_mut())
         {
             let subjects =

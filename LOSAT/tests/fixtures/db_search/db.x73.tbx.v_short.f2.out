@@ -1,0 +1,136 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+Query= kco1 q holder short
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+kco1 q holder short                                                   270     2e-76  1
+
+
+
+For reading frame +1 of query sequence:
+
+kco1  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  180
+
+kco1  181  IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSI  300
+
+For reading frame +2 of query sequence:
+
+kco1  62   VSLCTVRPCAVGtvpvwltptlltvstKCVGNTsplsalgssvalsgRNTGTL*TFSVTT  241
+
+kco1  242  RGVCARLNRNVTVWLRVLL  298
+
+For reading frame +3 of query sequence:
+
+kco1  63   FLYVRSDPVRLVRYRYG*HQRC*RFLRNAlgilhryllldlrlrylaetlVLYERFP*QP  242
+kco1  213                                                    VLYERFP*QP  242
+
+kco1  243  VGSVPG*TET*PSGSAFFY  299
+kco1  243  VGSVPG*TET*PSGSAFFY  299
+
+For reading frame -1 of query sequence:
+
+kco1  300  DRRTRSQTVTFLFNLAQTPRVVTENVHRVPVFLPDNATEDPRADSGEVFPTHFVETVNSV  121
+
+kco1  120  GVSHTGTVPTAQGRTVHRETGVVFGSDTVRVGVVERSVDD  1
+
+For reading frame -2 of query sequence:
+
+kco1  299  IEERGARRSRFCLTWHRPHGLLRKTFIEYQCFCQITQPKIQEQIAVKYSQRIS*KPLTAL  120
+
+kco1  119  VSAIPVPYQPHRVGPYIEKRVWSSVAIPLEWVWWNGASM  3
+
+For reading frame -3 of query sequence:
+
+kco1  298  *KNAEPDGHVSV*PGTDPTGCYGKrs*stsvsar*rnrrsksr*r*SIPNAFRRNR*QRW  119
+kco1  298  *KNAEPDGHVSV*PGTDPTGCYGK                                      227
+
+kco1  118  CQPYRYRTNRTGSDRT*RNGCGLR*RYR*SGCGGTERR*  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 215280
+
+
+Query= kcz0 q reporter
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+kco1 q holder short                                                   320     2e-91  1
+
+
+
+For reading frame +1 of query sequence:
+
+kcz0  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  180
+kco1  1    IIDAPFHHTHSNGIATEDHTRFSMYGPTLCGWYGTGMADTNAVNGFYEMRWEYFTAICSW  180
+
+kcz0  181  IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSIYEGMHIADMHPLAIMIKMAW  360
+kco1  181  IFGCVIWQKHWYSMNVFRNNPWGLCQVKQKRDRLAPRSSI--------------------  360
+
+For reading frame +2 of query sequence:
+
+For reading frame +3 of query sequence:
+
+For reading frame -1 of query sequence:
+
+kcz0  360  PSHFDHDSQRVHVSDVHTFVDRRTRSQTVTFLFNLAQTPRVVTENVHRVPVFLPDNATED  181
+kco1  360  ------------------------------------------------------------  181
+
+kcz0  180  PRADSGEVFPTHFVETVNSVGVSHTGTVPTAQGRTVHRETGVVFGSDTVRVGVVERSVDD  1
+kco1  180  ------------------------------------------------------------  1
+
+For reading frame -2 of query sequence:
+
+kcz0  359  QAILIMIASGCMSAMCIPS*IEERGARRSRFCLTWHRPHGLLRKTFIEYQCFCQITQPKI  180
+kco1  359  ------------------------------------------------------------  180
+
+kcz0  179  QEQIAVKYSQRIS*KPLTALVSAIPVPYQPHRVGPYIEKRVWSSVAIPLEWVWWNGASM  3
+kco1  179  -----------------------------------------------------------  3
+
+For reading frame -3 of query sequence:
+
+kcz0  358  KPF*S**PAGACQRCAYLRR*KNAEPDGHVSV*PGTDPTGCYGKrs*stsvsar*rnrrs  179
+kco1  358  --------------------------------------------                  227
+
+kcz0  178  ksr*r*SIPNAFRRNR*QRWCQPYRYRTNRTGSDRT*RNGCGLR*RYR*SGCGGTERR*  2
+kco1  157         IPNAFRRNR*QRWCQPYRYRTNRTGSDRT*RNGCGLR*RYR*SGCGGTERR*  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 375380
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

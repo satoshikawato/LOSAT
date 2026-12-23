@@ -54,6 +54,7 @@ fn rows_keep_the_seqalign_identities_of_their_hsps() {
         &queries,
         &subjects,
         SubjectLetters::Records(&subjects),
+        Default::default(),
         &[TblastxQueryStats::default()],
         &code,
         &code,
@@ -883,6 +884,7 @@ fn each_formats_writer_says_whether_it_translates_the_found_querys_rows() {
 /// search's by the reported sequence's ordinal id (`FoundIds::of_pair`); none where none is noted.
 #[test]
 fn found_ids_read_a_subject_search_by_subject_index() {
+    use crate::report::pairwise::ReportedFinds;
     use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
     let mut seen = FoundShown::default();
     let record = QueryRecordRef {
@@ -894,14 +896,23 @@ fn found_ids_read_a_subject_search_by_subject_index() {
         source: None,
     };
     seen.note_generated((0, 2), Some(record), false);
-    let subjects = FoundIds::of(None, seen.numbered_from(0));
+    let subjects = FoundIds::of(ReportedFinds::new(seen.numbered_from(0), None, &[]));
     assert!(subjects.any());
     assert_eq!(subjects.of_pair(0, 2).map(FoundBioseq::length), Some(179));
     assert!(subjects.of_pair(0, 1).is_none());
     assert!(subjects.of_pair(1, 2).is_none());
-    let database = FoundIds::of(Some(&[5, 9, 2]), seen.numbered_from(0));
+    let database = FoundIds::of(ReportedFinds::new(
+        seen.numbered_from(0),
+        Some(&[5, 9, 2]),
+        &[],
+    ));
     assert_eq!(database.of_pair(0, 2).map(FoundBioseq::length), Some(179));
     assert!(database.of_pair(0, 0).is_none());
     assert!(database.of_pair(0, 3).is_none());
-    assert!(!FoundIds::of(None, FoundShown::default().numbered_from(0)).any());
+    assert!(!FoundIds::of(ReportedFinds::new(
+        FoundShown::default().numbered_from(0),
+        None,
+        &[]
+    ))
+    .any());
 }

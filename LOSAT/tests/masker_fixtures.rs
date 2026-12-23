@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 184] = [
+static REFUSED_ROWS: [RefusedRow; 189] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1117,6 +1117,42 @@ const REFUSED_ROWS: [RefusedRow; 184] = [
         ncbi_status: 255,
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "queries given as locations that neither the database nor the subjects hold",
+    },
+    // A BLASTX archive of query locations whose protein database sequence holds the query's
+    // Seq-id (line RG-KB item X7-3 PR-D f1b, review D3 L3): NCBI's scope finds that protein for
+    // the nucleotide query and writes the report (exit status 0); a translated query row past
+    // the end of that sequence is refused.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_x_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated query row past the end of the query's sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_x_0p0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated query row past the end of the query's sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_x_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated query row past the end of the query's sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "e6_bx_x_3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated query row past the end of the query's sequence",
     },
     RefusedRow {
         program: "blast_formatter",
@@ -2573,6 +2609,18 @@ const REFUSED_ROWS: [RefusedRow; 184] = [
         ncbi_err: "",
         losat_err: "a blastn alignment whose query id names a protein query sequence",
     },
+    // Line RG-KB item X7-3 PR-D review D7 MEDIUM-D: a BLASTX archive's section without a self-hit
+    // whose database subject s1 NCBI's scope finds as the nucleotide query q2 (in/kbd7_bx_fo.asn):
+    // NCBI's merge crashes (exit 139 after the version line); LOSAT refuses before the object's
+    // first byte (before, its writer refused after q1's description table).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kbd7_bx_fo_1",
+        kind: "MergeFoundSubject",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "(it reads that subject's rows as nucleotide rows there, and crashes)",
+    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.
@@ -2587,8 +2635,8 @@ impl RefusedRow {
     /// The beginning (after `Error: `) and a text of LOSAT's message of a refusal of the row's
     /// kind (blast_formatter's `refusals::Refusal::reason`, the database reader's refusal of a
     /// sequence header, `ParsedHeader`, the report's `SortColumnRefusal`, and the query-anchored
-    /// merge's refusal of a query row of the other molecule, `MergeQueryRow`), which no message of
-    /// another kind has.
+    /// merge's refusal of a query row of the other molecule, `MergeQueryRow`, or of a subject found
+    /// of the other molecule, `MergeFoundSubject`), which no message of another kind has.
     fn kind_words(&self) -> (&'static str, &'static str) {
         match self.kind {
             "Database" => (
@@ -2606,6 +2654,11 @@ impl RefusedRow {
                 "-outfmt 1 to 4 with a ",
                 " query sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge \
                  the query's alignments",
+            ),
+            "MergeFoundSubject" => (
+                "-outfmt 1 to 4 with a subject whose Seq-id names a ",
+                " query or database sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 \
+                 cannot merge the query's alignments",
             ),
             "NotInDatabase" => (
                 "the Seq-id '",

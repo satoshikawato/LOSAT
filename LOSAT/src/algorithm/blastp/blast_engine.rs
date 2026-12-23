@@ -12620,9 +12620,7 @@ fn subject_described(
             };
             records.push((
                 (query as u32, index),
-                Arc::new(crate::report::pairwise::described_record(
-                    subject, bioseq, true,
-                )),
+                Arc::new(crate::report::pairwise::described_record(subject, bioseq)),
             ));
         }
     }
@@ -12878,7 +12876,7 @@ fn recount_later_sets<'f, F>(
     ),
 ) -> Result<()>
 where
-    F: Fn(usize, usize) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
+    F: Fn(usize, usize) -> Option<report_prep::FoundAt<'f>>,
 {
     for (set, &reader) in sets.iter_mut().zip(readers) {
         let (shown, scoped) = prefetched.records_of(reader);
@@ -14509,7 +14507,15 @@ fn prefetch_call<'a>(
     // its Bioseq for a subject (line RG item X7-2b, `ListedTitles::found_at`).
     // With whether that Bioseq is the call's query itself, whose query-anchored section has it on
     // both rows; asked only where the scope finds some (`finds_queries`).
-    let mut finding = listed_titles.as_ref().filter(|_| finds_queries);
+    // A `-subject` record's by its subject index (line RG-XT item X7-6, `check_subject_finds`),
+    // with the Seq-id text of its Seq-align id as a database subject's (`alignment_id_text`):
+    // the same finds as the models asked before the reports (`report_prep::CallFinds`, review
+    // rvM70 M1).
+    let mut finds = report_prep::CallFinds::of(
+        listed_titles.as_ref(),
+        (subject_found, &records_parsed),
+        finds_queries,
+    );
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-532
     // An XML2 or JSON report made after NCBI dropped the call's query from its scope finds no
     // query for a subject: its `Hit` and rows show the database's sequence
@@ -14522,7 +14528,7 @@ fn prefetch_call<'a>(
     // has no library call (review 30 of line RG item X7-2c, E3). A format that failed alone above
     // reads no rows, so both must still be live (line RG item X7-2h, review RV2H-1 A3).
     let (xml2_live, others_live) = live_reports(&requested_formats, &outputs.formats);
-    if finding.is_some() && dropped && xml2_live {
+    if finds.is_some_and(|finds| finds.listed().is_some()) && dropped && xml2_live {
         if others_live {
             anyhow::bail!(
                 "-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope finds a query \
@@ -14534,15 +14540,10 @@ fn prefetch_call<'a>(
                 args.app.name()
             );
         }
-        finding = None;
+        finds = None;
     }
-    // A `-subject` record's by its subject index (line RG-XT item X7-6, `check_subject_finds`).
-    let subject_finding = subject_seen.is_some() && finds_queries;
-    let found_at = |query: usize, rank: usize| match finding {
-        Some(titles) => titles.found_at(query, rank),
-        None => subject_found.of_with_own(query, u32::try_from(rank).ok()?),
-    };
-    let found = (finding.is_some() || subject_finding).then_some(&found_at);
+    let found_at = |query: usize, rank: usize| finds?.found_at(query, rank);
+    let found = finds.is_some().then_some(&found_at);
     // And the subjects' records whose description lines write a found query's title (line RG item
     // X7-3, `ListedTitles::described_records`; the `-subject` records', `subject_described`).
     let described = match listed_titles.as_ref() {
@@ -14630,7 +14631,7 @@ fn prefetch_call<'a>(
         hits_sink(std::sync::Arc::clone(pairwise_hits));
         if let (Some(found), Some(observer)) = (found, outputs.observer.as_deref_mut()) {
             let subjects = crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, s| {
-                found(q, s).map(|(bioseq, _)| bioseq)
+                found(q, s).map(|(bioseq, _, _)| bioseq)
             });
             if !subjects.is_empty() {
                 observer.found_subjects(subjects);

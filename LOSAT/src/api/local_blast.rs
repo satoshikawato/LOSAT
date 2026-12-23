@@ -1526,6 +1526,12 @@ pub struct ReportOutputs<'a> {
     /// before or after the reports are written (blastp's query blocks hand it over after the
     /// last block, `LOSAT_X_BPQBLOCK`). The list is shared, not copied: it holds an alignment's
     /// rows for every HSP, which the reports read while the caller keeps it for its records.
+    /// A pair whose reported database sequence NCBI's scope finds as a query of the call (line
+    /// RG item X7-3: a `-parse_deflines` query whose Seq-id a database sequence holds) has the
+    /// rows and identities of that query's letters, as outfmt 0 to 4 show them, where the program
+    /// looks the found queries up: TBLASTN only where the call writes one of outfmt 0 to 4 (a run
+    /// without them makes no lookup, and such a pair's rows read the database sequence's
+    /// letters), TBLASTX whenever hits are asked (line RG-KB X7-3 PR-D review D2 LOW-1).
     /// Where a call searches the formats of outfmt 5's scope apart from those of one batch's
     /// (`search_spans_apart`), it is the list of the search of the formats of one batch's scope,
     /// whose rows the observer marks.

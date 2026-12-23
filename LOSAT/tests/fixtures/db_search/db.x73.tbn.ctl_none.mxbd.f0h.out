@@ -1,0 +1,92 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>TBLASTN 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kc12c kcn
+           20 sequences; 9,600 total letters
+
+
+
+<b>Query=</b> kcn9 q ctl_none holder
+
+Length=120
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.133    0.436    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 216720
+
+
+<b>Query=</b> kcz8 q ctl_none reporter
+
+Length=160
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+<a title="Show report for NM_912009.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NM_912009.1?report=genbank&log$=nucltop&blast_rank=1&RID=" >NM_912009.1 </a>kc12c ctl_none subject                                    <a href=#NM_912009.1>251</a>     5e-91
+
+
+><a title="Show report for NM_912009.1" href="https://www.ncbi.nlm.nih.gov/nucleotide/NM_912009.1?report=genbank&log$=nuclalign&blast_rank=1&RID=0" >NM_912009.1</a><a name=NM_912009.1></a> kc12c ctl_none subject
+Length=360
+
+ Score = 251 bits (640),  Expect = 5e-91, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+ Frame = +1
+
+Query  1    NNQWNLQIAHMRDWMQAHECDAIHRHADLELPSYFQNPTANQPRLNINQKSWMHTNFHND  60
+            NNQWNLQIAHMRDWMQAHECDAIHRHADLELPSYFQNPTANQPRLNINQKSWMHTNFHND
+Sbjct  1    NNQWNLQIAHMRDWMQAHECDAIHRHADLELPSYFQNPTANQPRLNINQKSWMHTNFHND  180
+
+Query  61   CSRSRWVLGQTNATSSNKEWMTWSVPYNLRTWHGDQAFWHMMQLIWDQFWFVGMRLQALR  120
+            CSRSRWVLGQTNATSSNKEWMTWSVPYNLRTWHGDQAFWHMMQLIWDQFWFVGMRLQALR
+Sbjct  181  CSRSRWVLGQTNATSSNKEWMTWSVPYNLRTWHGDQAFWHMMQLIWDQFWFVGMRLQALR  360
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.134    0.493    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 302580
+
+
+  Database: kc12c kcn
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 9,600
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

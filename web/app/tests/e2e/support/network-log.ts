@@ -413,9 +413,12 @@ export class NetworkLog {
  * name, id, address and the text (or value) of its buttons. The address of the page is in the events (`watch`). Each change
  * of the page is read where it was made: the value that it replaced (`oldValue`), and, as they are when the changes are read,
  * the nodes that it adds or removes and the link, form, button or title that holds it (also one that a later change took it
- * out of); an element that had a link's address is read as a link. So each value that such an attribute or piece of text has
- * in the page is read, also one that the page sets for one task only (a link added and removed, changed and set back, or
- * whose address is taken away); a text that its pieces make only together for a moment is not.
+ * out of). An element is read as what it is or was before a change: a link, if it has or had a link's address; a form's
+ * button, if it is a button, or an input of a type that sends the form (submit, image) now or before a change, and a form
+ * holds or held it, the browser ties it to one (`form`: also a form that the parser tied it to), or it has or had a `form`
+ * attribute (the id of its form). So each value that such an attribute or piece of text has in the page is read, also one
+ * that the page sets for one task only (a link or button added and removed, or changed and set back, also in what makes it a
+ * link or a form's button); a text that its pieces make only together for a moment is not.
  */
 function watchPlaces(): void {
   const tell = (globalThis as unknown as { __privacyPlace(text: string): Promise<void> }).__privacyPlace;
@@ -434,18 +437,36 @@ function watchPlaces(): void {
   };
   /** The a and area elements that had an address before a change: links then, whatever they are now. */
   const hadAddress = new WeakSet<Node>();
-  /** What Google's tag reads of `element`, by attribute (`text`: its text), and as what; `inForm`: a form holds it. */
+  /** The inputs that had a type that sends the form (`sends`) before a change: a form's buttons then, whatever they are now. */
+  const hadSendingType = new WeakSet<Node>();
+  /** The elements that had a `form` attribute before a change: tied to a form then. */
+  const hadFormAttribute = new WeakSet<Node>();
+  /** Whether an input with the type attribute `type` sends its form when it is pressed, as the browser reads the attribute. */
+  const typed = document.createElement('input');
+  const sends = (type: string | null): boolean => {
+    typed.setAttribute('type', type ?? '');
+    return typed.type === 'submit' || typed.type === 'image';
+  };
+  /**
+   * Whether `element` is a form's button: a button, or an input whose type sends the form now or before a change, that a form
+   * holds or held (`inForm`), that the browser ties to a form (`form`), or that has or had a `form` attribute: the browser
+   * ties nothing out of the page to a form by that attribute.
+   */
+  const isFormButton = (element: Element, inForm: boolean): boolean =>
+    (element.matches('button') || (element.matches('input') && (sends(element.getAttribute('type')) || hadSendingType.has(element)))) &&
+    (inForm || ('form' in element && element.form !== null) || element.hasAttribute('form') || hadFormAttribute.has(element));
+  /** What Google's tag reads of `element`, by attribute (`text`: its text), and as what; `inForm`: a form holds or held it. */
   const placesOf = (element: Element, inForm: boolean): Readonly<Partial<Record<string, string>>> =>
     element.matches('a[href], area[href]') || (element.matches('a, area') && hadAddress.has(element))
       ? { href: 'link address', text: 'link text', download: 'link file name', id: 'link id', class: 'link classes' }
       : element.matches('form')
         ? { name: 'form name', id: 'form id', action: 'form address' }
-        : inForm && element.matches('button, input[type="submit"]')
+        : isFormButton(element, inForm)
           ? { text: 'form button', value: 'form button' }
           : element instanceof HTMLTitleElement
             ? { text: 'document.title' }
             : {};
-  /** Reads the links, forms, form buttons and title in `root`, `root` itself among them; `inForm`: a form holds `root`. */
+  /** Reads the links, forms, form buttons and title in `root`, `root` itself among them; `inForm`: a form holds or held `root`. */
   const read = (root: Node, inForm: boolean): void => {
     if (!(root instanceof Element || root instanceof Document)) return;
     for (const element of [...(root instanceof Element ? [root] : []), ...root.querySelectorAll('a, area, form, button, input, title')]) {
@@ -460,6 +481,8 @@ function watchPlaces(): void {
     const from = new Map<Node, Node[]>();
     for (const { target, removedNodes, attributeName, oldValue } of changes) {
       if (attributeName === 'href' && oldValue !== null) hadAddress.add(target);
+      if (attributeName === 'type' && sends(oldValue)) hadSendingType.add(target);
+      if (attributeName === 'form' && oldValue !== null) hadFormAttribute.add(target);
       for (const node of removedNodes) from.set(node, [...(from.get(node) ?? []), target]);
     }
     for (const { type, target, addedNodes, removedNodes, attributeName, oldValue } of changes) {
@@ -484,6 +507,6 @@ function watchPlaces(): void {
     characterDataOldValue: true,
     attributes: true,
     attributeOldValue: true,
-    attributeFilter: ['href', 'download', 'id', 'class', 'name', 'action', 'value'],
+    attributeFilter: ['href', 'download', 'id', 'class', 'name', 'action', 'value', 'type', 'form'],
   });
 }

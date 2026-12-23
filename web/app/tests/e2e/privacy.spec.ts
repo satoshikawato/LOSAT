@@ -15,8 +15,9 @@
 // 2. marker: the unusual strings that the tests give the app (support/privacy.ts, MARKER) are in no request's URL, headers
 //    or body, plain, percent-encoded, in base64 or as the reverse complement, nor in the texts of a page that Google's tag
 //    reads: document.title, the address, history, a link's address, text, file name, id and classes, and a form's name, id,
-//    address and the text of its buttons, also of one that the page sets for one task only (adds and removes, or changes
-//    and sets back).
+//    address and the text of its buttons (each button and input that sends a form that holds it or that it names), also of
+//    one that the page sets for one task only (adds and removes, or changes and sets back, also in what makes it a link or a
+//    form's button).
 // `control` sends each kind of request with a marker, and each check must report it; the test after it proves that a
 // problem that a test does not read fails that test.
 //
@@ -135,7 +136,7 @@ interface Leak {
   /** The marker, where it is not MARKER.word. */
   readonly marker?: string;
   /** The browser that has nothing to report. */
-  readonly not?: 'firefox' | 'webkit';
+  readonly not?: 'chromium' | 'firefox' | 'webkit';
 }
 
 const PROXY = ['allow-list proxy', 'marker proxy'];
@@ -290,6 +291,35 @@ const LEAKS: Readonly<Record<string, Leak>> = {
     send: ({ address, marker }) =>
       void document.body.appendChild(document.createElement('form')).appendChild(document.createElement('button')).append(`${address} ${marker}`),
   },
+  // An input of the other type that sends its form.
+  'image-button': {
+    reports: ['marker page'],
+    send: ({ address, marker }) =>
+      void document.body
+        .appendChild(document.createElement('form'))
+        .appendChild(Object.assign(document.createElement('input'), { type: 'image', value: `${address} ${marker}` })),
+  },
+  // A button out of the form that its `form` attribute names.
+  'owned-button': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      document.body.appendChild(document.createElement('form')).id = 'owned-button';
+      const button = Object.assign(document.createElement('button'), { textContent: `${address} ${marker}` });
+      button.setAttribute('form', 'owned-button');
+      document.body.appendChild(button);
+    },
+  },
+  // A button that the parser tied to a form that does not hold it (a form in a table), moved into the page. Chromium's
+  // DOMParser ties none.
+  'parsed-button': {
+    reports: ['marker page'],
+    not: 'chromium',
+    send: ({ address, marker }) => {
+      const parsed = new DOMParser().parseFromString('<table><form><tr><td><button></button></td></tr></table>', 'text/html');
+      parsed.querySelector('button')?.append(`${address} ${marker}`);
+      document.body.append(...parsed.body.childNodes);
+    },
+  },
   // A link, a form and a form's button that are in the page for one task: the tag reads them when they are used.
   'gone-link': {
     reports: ['marker page'],
@@ -321,6 +351,19 @@ const LEAKS: Readonly<Record<string, Leak>> = {
       });
     },
   },
+  'gone-owned-button': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      const form = Object.assign(document.body.appendChild(document.createElement('form')), { id: 'gone-owned-button' });
+      form.addEventListener('submit', (event) => event.preventDefault());
+      setTimeout(() => {
+        const button = Object.assign(document.createElement('button'), { textContent: `${address} ${marker}` });
+        button.setAttribute('form', form.id);
+        form.requestSubmit(document.body.appendChild(button));
+        button.remove();
+      });
+    },
+  },
   // A link, its text and the title, changed for one task and set back: the tag reads what they were if a link is pressed in
   // that task. Each change of a link waits for a task of its own, after the page has the link.
   'changed-link': {
@@ -345,6 +388,33 @@ const LEAKS: Readonly<Record<string, Leak>> = {
         link.href = `${address}?${marker}`;
         link.click();
         link.removeAttribute('href');
+      });
+    },
+  },
+  // An input that sends its form for one task, and a button that a `form` attribute ties to a form for one task.
+  'typed-button': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      const form = document.body.appendChild(document.createElement('form'));
+      form.addEventListener('submit', (event) => event.preventDefault());
+      const input = form.appendChild(Object.assign(document.createElement('input'), { type: 'text', defaultValue: `${address} ${marker}` }));
+      setTimeout(() => {
+        input.type = 'submit';
+        input.click();
+        input.type = 'text';
+      });
+    },
+  },
+  'tied-button': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      const form = Object.assign(document.body.appendChild(document.createElement('form')), { id: 'tied-button' });
+      form.addEventListener('submit', (event) => event.preventDefault());
+      const button = document.body.appendChild(Object.assign(document.createElement('button'), { textContent: `${address} ${marker}` }));
+      setTimeout(() => {
+        button.setAttribute('form', form.id);
+        button.click();
+        button.removeAttribute('form');
       });
     },
   },

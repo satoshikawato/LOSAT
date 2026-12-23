@@ -1000,7 +1000,11 @@ fn repeated_bioseq(
 /// item s7dl, `blastdb-ids-20261021/R/ad85/s7dl/m2/probe/`, n_s1 and c_s1q). Where the handles are
 /// not known (`NameBlockers::Unknown`), refused ([`subject_unsure`]) where they decide whether a
 /// handle is found (`LoadedFind::Unsure`, line RG-KB item 12i-c): of the one Bioseq that the keys
-/// find, where none of its ids is surely found; of several, any such handle.
+/// find, where none of its ids is surely found; of several, any such handle. blast_formatter's
+/// lookups know the handles wherever a `-subject` Bioseq holds a name alone (`ScopeBioseqs`
+/// keeps them for its trees), so they find or skip that Bioseq as NCBI does and never refuse it:
+/// NCBI's own `-subject` archive of probe n_s1 is written (line RG-KB item 12i-d, decision
+/// KB-12id-1); one that asks `Unknown` has no name alone among the `-subject` Bioseqs to find.
 fn subject_finds(
     index: &ScopeIndex,
     subjects: &[Bioseq<'_>],

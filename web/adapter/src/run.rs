@@ -1793,7 +1793,8 @@ fn num_threads(command: &Commands) -> usize {
 /// the cut of the hit lists), one `run_local` call per group, every format of which is written
 /// from that search as the CLI writes it alone. The output of the argv's `-outfmt` has the hit
 /// list size of its number's formats (that of the tabular formats above 4, that of format 0 for 1
-/// to 4), so it joins their group: it adds no search.
+/// to 4), so it joins their group: it adds no search of another hit list size; for `psiblast` a
+/// format of another cut has a search of its own.
 ///
 /// The formats go to the producer tabular first, so the group of the tabular formats comes first,
 /// and the argv's own format (`Output::requested`) leads its group, then the tabular formats: the

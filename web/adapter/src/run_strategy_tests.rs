@@ -1062,7 +1062,7 @@ fn the_other_search_reads_names_against_the_runs_files() {
         search_groups(&outputs(program, &requested), &command)
     };
     // Two searches of the formats (sizes 3 and 2) and the archive's own (stream 13, line WUX's
-    // WUX-3 W1): with 2 rounds it keeps the uncut lists of its own search
+    // WUX-3 W1): with `-out_pssm` it keeps the uncut lists of its own search
     // (`losat::web_adapter::search_groups`).
     assert_eq!(groups.len(), 3, "three searches");
     validate(&words).unwrap();

@@ -24,10 +24,11 @@
 //   ...). A PIR ID is shown and written without its prefix (`>A12345 pir one`, where blastdbcmd writes
 //   `>pir||A12345 pir one`). A database made without -parse_seqids has no IDs of its own: a whole
 //   sequence is `>` and its definition line as the database keeps it, whatever ID the results show (blastdbcmd -entry:
-//   `> s1 first subject`, `>`); an interval is `>{id}:{from}-{to} {title}` with as {title} the line after the spaces
-//   before that ID, the ID and the spaces after it, and no space after the interval where nothing follows the ID
-//   (`>s1:43-152 first subject`, `>BL_ORD_ID:1:21-105`, `>unnamed:21-105`; a line that does not begin with the ID, as
-//   `TPA: a third party` that the results show as `a`, is the title whole).
+//   `> s1 first subject`, `>`); an interval is `>{id}:{from}-{to} {title}`, where {title} is the line after the spaces
+//   it begins with, without that ID and the one space after it where it begins with the ID (other spaces stay:
+//   `>s4  two spaces` gives `>s4:31-100  two spaces`), and the whole line after those spaces where it does not
+//   (`TPA: a third party`, which the results show as `a`); no space follows the interval where the title is empty
+//   (`>s1:43-152 first subject`, `>BL_ORD_ID:1:21-105`, `>unnamed:21-105`, `>gnl|BL_ORD_ID|1:21-105`).
 //
 // Letters are wrapped at 80 per line, as in NCBI's files. `extractionFasta` writes the sequences as it reads the letters: each record is
 // read once for all its sequences, and a sequence longer than one read is written in parts, so what is held does not
@@ -494,19 +495,17 @@ const oneLine = (title: Uint8Array): Uint8Array => title.filter((byte) => byte !
 
 /**
  * The title after the ID of the definition line of a sequence of a database without IDs of its own (`TitleAlone`) that the
- * results show as `id` (a view): the line after the spaces before its first word, that word and the spaces after it, where
- * that word is the ID; the line after its first spaces where it does not begin with the ID: nothing of an empty line (BLASTN
- * shows `BL_ORD_ID:1`, BLASTP `unnamed`) or of one of spaces (`gnl|BL_ORD_ID|1`), the whole of `TPA: a third party`, which
- * NCBI BLAST+ 2.17.0 shows as `a`.
+ * results show as `id` (a view): the line after the spaces it begins with; where its first word is the ID, without that
+ * word and the one space after it, the other spaces kept (`s4  two spaces`: ` two spaces`); where it is not, the line
+ * whole: nothing of an empty line (BLASTN shows `BL_ORD_ID:1`, BLASTP `unnamed`) or of one of spaces (`gnl|BL_ORD_ID|1`),
+ * all of `TPA: a third party`, which NCBI BLAST+ 2.17.0 shows as `a`.
  */
 function titleAfterId(line: Uint8Array, id: string): Uint8Array {
   let from = 0;
   while (from < line.length && line[from]! <= SPACE) from++;
   let end = from;
   while (end < line.length && line[end]! > SPACE) end++;
-  if (decoder.decode(line.subarray(from, end)) !== id) return line.subarray(from);
-  while (end < line.length && line[end]! <= SPACE) end++;
-  return line.subarray(end);
+  return decoder.decode(line.subarray(from, end)) === id ? line.subarray(Math.min(end + 1, line.length)) : line.subarray(from);
 }
 
 function joined(parts: readonly Uint8Array[]): Uint8Array {

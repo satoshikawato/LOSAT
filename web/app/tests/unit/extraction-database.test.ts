@@ -420,13 +420,14 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
   /**
    * The aligned sequence of a database made without -parse_seqids, of the record of blastdbcmd's `-range` (`>:{from}-{to} {line}`):
    * the item 69 form `>{id}:{from}-{to} {title}` with the ID that the results show, and as the title the definition line after
-   * the spaces before that ID, the ID and the spaces after it; no space after the range where nothing follows the ID (the
-   * lead's ruling of 2026-12-23, DB6).
+   * the spaces it begins with, without that ID and the one space after it where it begins with the ID (`s4  two spaces`:
+   * ` two spaces`), whole where it does not; no space after the range where the title is empty (the lead's ruling of
+   * 2026-12-23, DB6, and its answer, DB6B).
    */
   const npAligned = (record: string, id: string, range: string) => {
     const header = record.slice(0, record.indexOf('\n'));
-    const [, word, after] = /^[ \t]*(\S*)[ \t]*(.*)$/.exec(header.slice(`>:${range} `.length))!;
-    const title = word === id || word === '' ? after! : header.slice(`>:${range} `.length).trimStart();
+    const line = header.slice(`>:${range} `.length).replace(/^[ \t]+/, '');
+    const title = /^\S*/.exec(line)![0] === id ? line.slice(id.length + 1) : line;
     return `>${id}:${range}${title === '' ? '' : ` ${title}`}${record.slice(header.length)}`;
   };
 
@@ -447,6 +448,8 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     expect(none.whole).toBe(intervals.map(({ id }) => byShownId(ncbi(`blastdbcmd -db ${dbtype}_np -entry all`)).get(id)).join(''));
     const ranged = intervals.map(({ id, range }) => npAligned(byShownId(ncbi(`blastdbcmd -db ${dbtype}_np -entry all -range ${range}`)).get(id)!, id, range));
     expect(none.hits).toBe(ranged.join(''));
+    // The title keeps the spaces after the one that follows the ID (`>s4  two spaces`, `>s5   after a tab`).
+    if (dbtype === 'nucl') expect(none.hits.split('\n').filter((line) => /^>s[45]:/.test(line))).toEqual(['>s5:21-100   after a tab', '>s4:31-100  two spaces']);
     // Its letters are those of the database made with IDs.
     expect(none.hits.replace(/^>.*$/gm, '')).toBe(ids.hits.replace(/^>.*$/gm, ''));
   });

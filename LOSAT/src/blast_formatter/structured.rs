@@ -31,7 +31,7 @@ use super::tabular::{
     object_queries, prefetch_handles, prefetch_object, prefetches, row_keys, shown_of, BioseqKey,
     FoundKey, KeptAnswers, LetterCache, LetterEnd, MadeMaps, ObjectInputs, PrefetchAligns,
     QueryBinds, QueryEntry, QueryIds, QueryLookups, RowIds, ScopeBioseqs, ScopeInputs,
-    SubjectScope, SubjectSource, Subjects,
+    SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -1840,10 +1840,8 @@ impl Document {
                     .take(sets.len())
                     .filter(|&(q, stale)| stale.location.is_none() && !held_own(q))
                     .filter_map(|(_, stale)| stale.seq_id.as_ref());
-                let rows = scope
-                    .subject_scope()
-                    .into_iter()
-                    .flat_map(SubjectScope::queried);
+                let rows = (scope.subject_scope().into_iter())
+                    .flat_map(|lookups| lookups.queried(held_own));
                 let ids: Vec<&ParsedSeqId> = rows.chain(&flushed_ids).chain(written).collect();
                 let lookups = QueryScope::new(
                     self.obj1_queries.as_ref(),

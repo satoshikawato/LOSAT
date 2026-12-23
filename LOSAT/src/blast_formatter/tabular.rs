@@ -5743,10 +5743,10 @@ pub(super) struct SubjectScope {
     ranks: std::sync::OnceLock<Arc<HandleRanks>>,
     headers: Vec<ScopeAnswer>,
     /// Of an XML2/JSON object 2..N ([`Self::readded`]), the Seq-ids that its single lookups asked
-    /// the query data source for, by handle ([`Self::find_after_queries`]): the document's one
-    /// scope binds each that one object's data source alone holds (`structured.rs`
-    /// `ScopeBindings::single_binds`, [`Self::queried`]).
-    queried: FxHashMap<FoundKey, ParsedSeqId>,
+    /// the query data source for, by handle ([`Self::find_after_queries`]), with the first turn
+    /// that asked (`turn`): the document's one scope binds each that one object's data source
+    /// alone holds (`structured.rs` `ScopeBindings::single_binds`, [`Self::queried`]).
+    queried: FxHashMap<FoundKey, (ParsedSeqId, u32)>,
 }
 
 /// The Seq-ids of each Seq-align that a format's rows look up, in order ([`PrefetchAligns`]).
@@ -6045,9 +6045,16 @@ impl SubjectScope {
     }
 
     /// The Seq-ids that the single lookups of an XML2/JSON object 2..N asked the query data
-    /// source for (`queried`).
-    pub(super) fn queried(&self) -> impl Iterator<Item = &ParsedSeqId> {
-        self.queried.values()
+    /// source for (`queried`), but those that only the rows of its result sets that it holds
+    /// past it (`held`, by index) asked: NCBI makes those rows at the flush, in a later object
+    /// (`PrefetchAligns::held`; cells `H8_15p0`, `H9_15` of WKFL3-17c14 of line RG-F3).
+    pub(super) fn queried(
+        &self,
+        held: impl Fn(usize) -> bool,
+    ) -> impl Iterator<Item = &ParsedSeqId> {
+        (self.queried.values())
+            .filter(move |&&(_, turn)| turn == 0 || !held(turn as usize - 1))
+            .map(|(id, _)| id)
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
@@ -6208,8 +6215,11 @@ impl SubjectScope {
         let own = OwnKeys::of(id);
         let queries = (held.queries_hold).and_then(|holds| holds(&own, id, self.blockers()));
         if let Some(queries) = queries {
-            if let Some(key) = key.filter(|key| self.readded && !self.queried.contains_key(key)) {
-                self.queried.insert(key, id.clone());
+            if let Some(key) = key.filter(|_| self.readded) {
+                let turn = self.turn;
+                (self.queried.entry(key))
+                    .and_modify(|(_, first)| *first = (*first).min(turn))
+                    .or_insert_with(|| (id.clone(), turn));
             }
             return Err(queries);
         }

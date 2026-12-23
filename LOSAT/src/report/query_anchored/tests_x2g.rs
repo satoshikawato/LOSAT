@@ -209,7 +209,7 @@ Query_1  45  CYYAPVPCSELFC  7
 }
 
 /// `Probe` whose merged groups `unread` (their indexes in `K_FRAME_CONVERSION`) throw at a read of
-/// their rows' letters (`Sequences::group_unread`, blast_formatter's `rows_unread`).
+/// their rows' letters (`Sequences::group_unread`, blast_formatter's `LetterCache::display_end`).
 struct Unread<'p> {
     probe: &'p Probe,
     unread: &'static [usize],
@@ -294,28 +294,36 @@ Query_1  45  CYYAPVPCSELFC  7
     );
 }
 
-// Review r3 M1 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `unread_groups` asks each merged
-// group's map once, in the merge's order, and lists the groups whose read throws; an error of the
-// question is the result; a section without HSPs (no alignment shown) asks nothing.
+// Review r3 M1 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `group_ends` (was
+// `unread_groups`) asks each merged group's map once, in the merge's order, and lists the groups
+// whose display ends at a read that throws, with where; an error of the question is the result; a
+// section without HSPs (no alignment shown) asks nothing.
 #[test]
-fn unread_groups_lists_the_groups_whose_read_throws() {
+fn group_ends_lists_the_groups_whose_read_throws() {
     let (probe, rows) = f0616();
     let hsps = hsps(&probe, rows);
     let mut asked = 0;
-    let unread = unread_groups(&hsps, false, |_| {
+    let ends = group_ends(&hsps, false, |_| {
         asked += 1;
-        Ok::<_, ()>(matches!(asked, 2 | 3))
+        Ok::<_, ()>(match asked {
+            2 => Some(GroupEnd::Prepare),
+            3 => Some(GroupEnd::Block(1)),
+            _ => None,
+        })
     });
-    assert_eq!(unread, Ok(vec![2, 3]));
+    assert_eq!(
+        ends,
+        Ok(vec![(2, GroupEnd::Prepare), (3, GroupEnd::Block(1))])
+    );
     assert_eq!(asked, 5);
     assert_eq!(
-        unread_groups(&hsps, false, |_| Err::<bool, _>("refused")),
+        group_ends(&hsps, false, |_| Err::<Option<GroupEnd>, _>("refused")),
         Err("refused")
     );
-    let none = unread_groups(
+    let none = group_ends(
         &Hsps::of_translated_query(0),
         false,
-        |_| -> Result<bool, ()> { panic!("a section without HSPs reads nothing") },
+        |_| -> Result<Option<GroupEnd>, ()> { panic!("a section without HSPs reads nothing") },
     );
     assert_eq!(none, Ok(Vec::new()));
 }

@@ -947,8 +947,8 @@ pub(crate) trait ReportSequences: Sync {
     fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_>;
 
     /// `Sequences::group_unread` of query `q_idx`'s section: blast_formatter's groups whose
-    /// display throws at a read of their rows' letters (its `rows_unread`, asked before the
-    /// object's first byte); none in the searches.
+    /// display throws at a read of their rows' letters (its `LetterCache::display_end`, asked
+    /// before the object's first byte); none in the searches.
     fn group_unread(&self, _q_idx: usize, _group: usize) -> bool {
         false
     }
@@ -1282,7 +1282,7 @@ fn merge_error(hsps: &Hsps, error: aln_mix::MixError) -> io::Error {
 /// The map of the merged group `denseg` that the section's display reads: anchored on the
 /// query's row (`AlnMap::set_anchor`) in the anchored views (`anchored`, `View::anchored`:
 /// outfmt 1 and 2, `eMasterAnchored`). One owner for the writer (`write_decorated_section`) and
-/// the check of the groups whose display throws (`unread_groups`).
+/// the check of where each group's display ends (`group_ends`).
 fn group_map<'d>(
     denseg: &'d Denseg,
     buffers: &'d mut aln_vec::MapBuffers,
@@ -1295,36 +1295,149 @@ fn group_map<'d>(
     Ok(map)
 }
 
+/// Where the display of one alignment (one `CAlnVec`: outfmt 0's HSP, a merged group of a
+/// query-anchored section) ends at a read of its rows' letters that throws, which the
+/// display's `catch` takes (showalign.cpp:1975-1979 per HSP, :2093-2110 per group); `None` (in
+/// an `Option`): no read throws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GroupEnd {
+    /// A read of `x_PrepareRowData` (`GetWholeAlnSeqString` of each row), before the display
+    /// writes anything of the alignment: outfmt 0 writes its skip line, a group its heading
+    /// alone.
+    Prepare,
+    /// A read of an insertion on the line (block) of this index (`x_DoFills` of
+    /// `x_DisplayRowDataSet`, the anchored views'), which NCBI builds in a string of its own
+    /// before it writes it (showalign.cpp:1459-1468): the group's heading and its lines before
+    /// that one (`Block(0)`: the heading alone, as `Prepare`).
+    Block(usize),
+}
+
+/// One read of a row's letters that the display makes (`GetSeqString` of `row` from `from` to
+/// `to`, the row's positions as `AlnMap::seq_string` takes them), in `display_reads`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DisplayRead {
+    /// A read of `GetWholeAlnSeqString` (`AlnMap::seq_string_reads`).
+    Prepare { row: usize, from: u64, to: u64 },
+    /// A read of an insertion (`x_DoFills`), whose letters' number places the next one.
+    Insert { row: usize, from: u64, to: u64 },
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1809-1815
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1278-1283
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1452-1469
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1528-1532
+/// The reads of the rows' letters that the display of the alignment of `map` makes, in its
+/// order, each given to `read` (the letters' number, or `None` where the read throws), and where
+/// the first that throws ends the display (`GroupEnd`; `None`: none throws). First
+/// `x_PrepareRowData`'s: `GetWholeAlnSeqString` of row 0, then of each next row
+/// (`AlnMap::seq_string_reads`; none of an insertion where `map` has an anchor). Then, with the
+/// anchored views' line length (`line_length`; `None` for the other views, whose display reads
+/// nothing more), the insertions' reads of each line (`x_DisplayRowData`'s blocks, as
+/// `display_rows` walks them): of each row with letters on the line (`has_sequence`) in order,
+/// its insertions on the line (`line_inserts`, of `AlnMap::row_inserts`: as
+/// `whole_aln_seq_string` records them, no letter read) in `x_DoFills`' order (`fill_rounds`).
+/// One owner of what the display reads, for blast_formatter's check of an alignment whose
+/// Bioseq does not read whole (`LetterCache::display_end`), whose model of NCBI's sequence
+/// vectors keeps one vector per row across all these reads, as the `CAlnVec` does.
+pub(crate) fn display_reads<E: From<io::Error>>(
+    map: &AlnMap<'_>,
+    line_length: Option<usize>,
+    mut read: impl FnMut(DisplayRead) -> Result<Option<usize>, E>,
+) -> Result<Option<GroupEnd>, E> {
+    let num_rows = map.num_rows();
+    for row in 0..num_rows {
+        // `Err(None)`: the read throws.
+        let prepared = map.seq_string_reads(row, |from, to| {
+            match read(DisplayRead::Prepare { row, from, to }) {
+                Ok(Some(_)) => Ok(()),
+                Ok(None) => Err(None),
+                Err(error) => Err(Some(error)),
+            }
+        });
+        match prepared {
+            Ok(()) => {}
+            Err(None) => return Ok(Some(GroupEnd::Prepare)),
+            Err(Some(error)) => return Err(error),
+        }
+    }
+    let Some(line_length) = line_length else {
+        return Ok(None);
+    };
+    let mut wide = aln_vec::WideRows::default();
+    let mut strings = Vec::with_capacity(num_rows);
+    let mut row_rng = Vec::with_capacity(num_rows);
+    for row in 0..num_rows {
+        row_rng.push(map.seq_aln_range(row));
+        strings.push(map.row_inserts(row, &mut wide)?);
+    }
+    let aln_stop = i64::from(map.aln_stop() as i32);
+    // The bar and letter lines of a row's insertions, which only place the next ones here.
+    let mut lines = Vec::new();
+    let (mut j, mut block) = (0i64, 0usize);
+    while j <= aln_stop {
+        let (actual_line_len, cur_range) = line_range(map, j, line_length);
+        for (row, string) in strings.iter_mut().enumerate() {
+            if !has_sequence(cur_range, row_rng[row]) {
+                continue;
+            }
+            let insert_list = line_inserts(string, row, j + line_length as i64, &mut wide);
+            lines.clear();
+            let read_all = fill_rounds(
+                actual_line_len,
+                j,
+                insert_list,
+                &mut lines,
+                |insert, new_insert| {
+                    let (from, to) = insert.seq_range();
+                    Ok(match read(DisplayRead::Insert { row, from, to })? {
+                        Some(letters) => {
+                            new_insert.resize(new_insert.len() + letters, b' ');
+                            true
+                        }
+                        None => false,
+                    })
+                },
+            )?;
+            if !read_all {
+                return Ok(Some(GroupEnd::Block(block)));
+            }
+        }
+        j += line_length as i64;
+        block += 1;
+    }
+    Ok(None)
+}
+
 /// The merged groups of the section of `hsps` (`merge_groups`; each by its index in
-/// `K_FRAME_CONVERSION`) whose display throws at a read of its rows' letters, `reads_throw`
-/// asking it of each group's map (blast_formatter's `rows_unread`, before the object's first
-/// byte): the group then writes its heading alone (`Sequences::group_unread`). The map is the
-/// writer's: anchored on the query's row in the anchored views (`anchored`, outfmt 1 and 2,
-/// `write_decorated_section`), whose display reads no insertion before it writes the group's
-/// lines. None where the merge stops: the writer meets the same merge, whose stops are asked as
-/// `merge_stop`'s.
-pub(crate) fn unread_groups<E>(
+/// `K_FRAME_CONVERSION`, in the merge's order) whose display ends at a read of its rows' letters
+/// that throws, with where (`GroupEnd`), `group_end` asking it of each group's map
+/// (blast_formatter's `LetterCache::display_end`, before the object's first byte). The map is
+/// the writer's (`group_map`): anchored on the query's row in the anchored views (`anchored`,
+/// outfmt 1 and 2, `write_decorated_section`), whose display reads the insertions block by
+/// block. None where the merge stops: the writer meets the same merge, whose stops are asked
+/// as `merge_stop`'s.
+pub(crate) fn group_ends<E>(
     hsps: &Hsps,
     anchored: bool,
-    mut reads_throw: impl FnMut(&AlnMap<'_>) -> Result<bool, E>,
-) -> Result<Vec<usize>, E> {
-    let mut unread = Vec::new();
+    mut group_end: impl FnMut(&AlnMap<'_>) -> Result<Option<GroupEnd>, E>,
+) -> Result<Vec<(usize, GroupEnd)>, E> {
+    let mut ends = Vec::new();
     if hsps.is_empty() {
-        return Ok(unread);
+        return Ok(ends);
     }
     let Ok((merged, _)) = merge_groups(hsps) else {
-        return Ok(unread);
+        return Ok(ends);
     };
     let mut buffers = aln_vec::MapBuffers::default();
     for (group, denseg) in &merged {
         let Ok(map) = group_map(denseg, &mut buffers, anchored) else {
             continue;
         };
-        if reads_throw(&map)? {
-            unread.push(*group);
+        if let Some(end) = group_end(&map)? {
+            ends.push((*group, end));
         }
     }
-    Ok(unread)
+    Ok(ends)
 }
 
 /// The refusal of a section with a query row of the other molecule than the subjects' or the
@@ -2361,17 +2474,9 @@ fn display_row_data_set<D: super::pairwise::RowDecoration>(
     sequences: &dyn Sequences,
     decoration: &D,
 ) -> io::Result<()> {
-    let aln_stop = i64::from(map.aln_stop());
-    let actual_line_len = if aln_stop - aln_start + 1 < line_length as i64 {
-        (aln_stop - aln_start + 1) as usize
-    } else {
-        line_length
-    };
-    let cur_range = (aln_start, aln_start + actual_line_len as i64 - 1);
+    let (actual_line_len, cur_range) = line_range(map, aln_start, line_length);
     for row in 0..map.num_rows() {
-        let (from, to) = rows.row_rng[row];
-        let has_sequence = cur_range.0 <= to && from <= cur_range.1;
-        if has_sequence {
+        if has_sequence(cur_range, rows.row_rng[row]) {
             let end = rows.strings[row]
                 .front_right(row, &rows.wide)
                 .map(|value| AlignRow::of(row).one_based(value))
@@ -2425,6 +2530,34 @@ fn display_row_data_set<D: super::pairwise::RowDecoration>(
     }
     out.push(b'\n');
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1478-1492
+/// The line of `x_DisplayRowDataSet` that starts at the alignment's column `aln_start`: its
+/// columns (`actualLineLen`: `line_length`, fewer on the alignment's last line) and their range
+/// (`curRange`). One owner for the writer (`display_row_data_set`) and the reads of the display
+/// (`display_reads`).
+#[inline(always)]
+fn line_range(map: &AlnMap<'_>, aln_start: i64, line_length: usize) -> (usize, (i64, i64)) {
+    let aln_stop = i64::from(map.aln_stop());
+    let actual_line_len = if aln_stop - aln_start + 1 < line_length as i64 {
+        (aln_stop - aln_start + 1) as usize
+    } else {
+        line_length
+    };
+    (
+        actual_line_len,
+        (aln_start, aln_start + actual_line_len as i64 - 1),
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1498-1503
+/// Whether a row whose alignment range is `row_range` (`rowRng`, `AlnMap::seq_aln_range`) has
+/// letters on the line of the range `cur_range` (`line_range`): `hasSequence`, the rows that
+/// `x_DisplayRowDataSet` writes and whose insertions it shows.
+#[inline(always)]
+fn has_sequence(cur_range: (i64, i64), (from, to): (i64, i64)) -> bool {
+    cur_range.0 <= to && from <= cur_range.1
 }
 
 /// The feature row of the query positions `from..=to` (0-based) on the line of columns
@@ -2631,6 +2764,43 @@ struct Insert {
     insert_len: u32,
 }
 
+impl Insert {
+    /// The positions that `x_DoFills` reads of the insertion (`GetSeqString(row, seq_start,
+    /// seq_start + insert_len - 1)`, showalign.cpp:3054): its first letter and its last.
+    fn seq_range(&self) -> (u64, u64) {
+        (
+            self.seq_start,
+            self.seq_start + u64::from(self.insert_len) - 1,
+        )
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3099-3120
+/// `x_GetInserts`: the insertions of row `row` (`string`, its `RowString`; `wide`, the section's)
+/// that go on the line ending before the alignment's column `line_aln_stop` (the line's start
+/// plus the line length), removed from the row's list, each after the column before its
+/// alignment position (`SInsertInformation::aln_start`). One owner for the writer
+/// (`display_inserts`) and the reads of the display (`display_reads`).
+#[inline(always)]
+fn line_inserts(
+    string: &mut aln_vec::RowString,
+    row: usize,
+    line_aln_stop: i64,
+    wide: &mut aln_vec::WideRows,
+) -> Vec<Insert> {
+    let mut insert_list = Vec::new();
+    while let Some((aln, seq_start, insert_len)) =
+        string.pop_insert_before(row, line_aln_stop, wide)
+    {
+        insert_list.push(Insert {
+            aln_start: i64::from(aln.wrapping_sub(1) as i32),
+            seq_start,
+            insert_len,
+        });
+    }
+    insert_list
+}
+
 /// `x_DisplayInsertsForQueryAnchored`: a line with `\` after each insertion point of the row on
 /// this line, then for each round of `x_DoFills` a line of bars and a line of letters.
 ///
@@ -2651,17 +2821,12 @@ fn display_inserts(
     line_length: usize,
     sequences: &dyn Sequences,
 ) -> io::Result<()> {
-    let line_aln_stop = aln_start + line_length as i64;
-    let mut insert_list = Vec::new();
-    while let Some((aln, seq_start, insert_len)) =
-        rows.strings[row].pop_insert_before(row, line_aln_stop, &mut rows.wide)
-    {
-        insert_list.push(Insert {
-            aln_start: i64::from(aln.wrapping_sub(1) as i32),
-            seq_start,
-            insert_len,
-        });
-    }
+    let insert_list = line_inserts(
+        &mut rows.strings[row],
+        row,
+        aln_start + line_length as i64,
+        &mut rows.wide,
+    );
     let mut line = vec![b' '; actual_line_len];
     for insert in &insert_list {
         if let Some(byte) = column(&mut line, insert.aln_start - aln_start + 1)? {
@@ -2669,14 +2834,16 @@ fn display_inserts(
         }
     }
     let mut inserts = Vec::new();
-    do_fills(
-        map,
-        row,
+    fill_rounds(
         actual_line_len,
         aln_start,
         insert_list,
         &mut inserts,
-        sequences,
+        |insert, new_insert| {
+            let (from, to) = insert.seq_range();
+            map.seq_string(row, from, to, sequences, new_insert)
+                .map(|()| true)
+        },
     )?;
     let base_margin = rows.max_id_len + 2 + rows.max_start_len + 2;
     for (index, insert) in inserts.iter().enumerate() {
@@ -2720,20 +2887,26 @@ fn column(line: &mut [u8], index: i64) -> io::Result<Option<&mut u8>> {
 }
 
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3031-3073
-/// (The recursion as a loop.) The letters of an insertion are not masked; they are the row's
-/// (`GetSeqString`: reverse-complemented on a minus-strand row, translated on a row of width 3,
-/// whose insertion's length is in nucleotides). Inlined into `display_inserts` (and thus into
-/// each instance of `display_row_data_set`), matching the compiler's single-instance inlining.
+/// `x_DoFills` (the recursion as a loop): the bar and letter lines of the insertions
+/// `insert_list` of one row on the line of `aln_range_len` columns from `aln_start`, added to
+/// `inserts`, each insertion read (`GetSeqString`, showalign.cpp:3054) by `read(insert,
+/// new_insert)` into the emptied `new_insert` where the round places it, in NCBI's order: a
+/// read's letters place the next insertion of the round (`adjust_insert`), so the order of the
+/// reads depends on their lengths. `read`'s `false` (the read throws, the model of the display's
+/// reads, `display_reads`) stops the rounds: `false`. One owner of the order of the insertions'
+/// reads for the writer (`display_inserts`: the row's letters, which are not masked: the row's
+/// `GetSeqString`, reverse-complemented on a minus-strand row, translated on a row of width 3,
+/// whose insertion's length is in nucleotides) and `display_reads`. Inlined into each caller
+/// (`display_inserts`, and thus into each instance of `display_row_data_set`, as the compiler's
+/// single-instance inlining did).
 #[inline(always)]
-fn do_fills(
-    map: &AlnMap<'_>,
-    row: usize,
+fn fill_rounds<E: From<io::Error>>(
     aln_range_len: usize,
     aln_start: i64,
     mut insert_list: Vec<Insert>,
     inserts: &mut Vec<Vec<u8>>,
-    sequences: &dyn Sequences,
-) -> io::Result<()> {
+    mut read: impl FnMut(&Insert, &mut Vec<u8>) -> Result<bool, E>,
+) -> Result<bool, E> {
     let mut new_insert = Vec::new();
     while !insert_list.is_empty() {
         let mut bar = vec![b' '; aln_range_len];
@@ -2748,8 +2921,9 @@ fn do_fills(
             }
             if is_first_insert || cur_insert_aln_start - prvs_insert_aln_end >= 1 {
                 new_insert.clear();
-                let seq_end = insert.seq_start + u64::from(insert.insert_len) - 1;
-                map.seq_string(row, insert.seq_start, seq_end, sequences, &mut new_insert)?;
+                if !read(&insert, &mut new_insert)? {
+                    return Ok(false);
+                }
                 prvs_insert_aln_end =
                     adjust_insert(&mut seq, &new_insert, cur_insert_aln_start, aln_start);
                 is_first_insert = false;
@@ -2762,7 +2936,7 @@ fn do_fills(
         inserts.push(seq);
         insert_list = left_over;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2980-2992
@@ -2804,6 +2978,8 @@ fn adjust_insert(
 mod tests;
 #[cfg(test)]
 mod tests_hr2dl;
+#[cfg(test)]
+mod tests_insreads;
 #[cfg(test)]
 mod tests_kb12h;
 #[cfg(test)]

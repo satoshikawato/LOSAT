@@ -4900,14 +4900,14 @@ pub(crate) fn section_aborts(
     Ok(stop == Some(super::query_anchored::MergeStop::Aborts))
 }
 
-/// The merged groups of the query-anchored section (`view`) of query `q_idx` whose display throws
-/// at a read of its rows' letters (`query_anchored::unread_groups`, `reads_throw` asked of each
-/// group's map as the view's display reads it, anchored in outfmt 1 and 2): the section of
-/// `section_merge_stop`, with the arguments it takes, its HSPs
+/// The merged groups of the query-anchored section (`view`) of query `q_idx` whose display ends
+/// at a read of its rows' letters that throws, with where (`query_anchored::group_ends`,
+/// `group_end` asked of each group's map as the view's display reads it, anchored in outfmt 1
+/// and 2): the section of `section_merge_stop`, with the arguments it takes, its HSPs
 /// `hsps_of` makes from it (the program's `section_hsps`). None for the pairwise view and a query
 /// without hits.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn section_unread_groups<E>(
+pub(crate) fn section_group_ends<E>(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
     q_idx: usize,
@@ -4915,8 +4915,10 @@ pub(crate) fn section_unread_groups<E>(
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
-    reads_throw: impl FnMut(&super::query_anchored::aln_vec::AlnMap<'_>) -> Result<bool, E>,
-) -> Result<Vec<usize>, E> {
+    group_end: impl FnMut(
+        &super::query_anchored::aln_vec::AlnMap<'_>,
+    ) -> Result<Option<super::query_anchored::GroupEnd>, E>,
+) -> Result<Vec<(usize, super::query_anchored::GroupEnd)>, E> {
     if view == PairwiseView::Pairwise {
         return Ok(Vec::new());
     }
@@ -4930,7 +4932,7 @@ pub(crate) fn section_unread_groups<E>(
         return Ok(Vec::new());
     };
     let anchored = matches!(view, PairwiseView::QueryAnchored { anchored: true, .. });
-    super::query_anchored::unread_groups(&hsps_of(&group), anchored, reads_throw)
+    super::query_anchored::group_ends(&hsps_of(&group), anchored, group_end)
 }
 
 /// `section_aborts`'s section, where NCBI BLAST+'s merge stops (`query_anchored::merge_stop`).

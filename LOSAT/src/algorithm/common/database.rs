@@ -3631,9 +3631,7 @@ impl BatchPrefetch {
     /// reports load one by one and throw where NCBI writes the query's record. `finds` is asked
     /// only of a subject whose lookup throws on the id: none on an ordinary run.
     pub(crate) fn prefetch_fails_in<'s>(
-        subjects: impl IntoIterator<
-            Item = (u32, Option<&'s crate::report::db_subject::ParsedSubject>),
-        >,
+        subjects: impl IntoIterator<Item = (u32, Option<&'s crate::report::db_subject::ParsedSubject>)>,
         finds: impl Fn(u32) -> bool,
     ) -> bool {
         subjects.into_iter().any(|(ordinal, parsed)| {

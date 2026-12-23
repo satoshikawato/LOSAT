@@ -4147,7 +4147,11 @@ fn a_pairwise_report_neither_loads_nor_throws_a_found_subject() {
         // alignment that throws, which 0's no longer is).
         let run = RunLoads::new(Some(RunThrow::every_row(after)));
         let loads = run.loads(
-            (LoadsBefore::none(), [(0, 0)].into_iter().collect(), NO_HOLDER_LINES),
+            (
+                LoadsBefore::none(),
+                [(0, 0)].into_iter().collect(),
+                NO_HOLDER_LINES,
+            ),
             [(true, report(vec![vec![0, 3], vec![1], vec![2]]))],
             subject,
             |_, _| 0,

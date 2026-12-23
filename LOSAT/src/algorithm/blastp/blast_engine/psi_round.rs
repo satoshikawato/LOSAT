@@ -1316,8 +1316,9 @@ fn batch_pass(
         .zip(&mut warns[first + 1..])
         .zip(&mut fails[first + 1..])
     {
-        let (warns, fails, subjects) = share(call, searched, (parsed.then_some(&mut skip), true))?;
-        (*call_warns, *call_fails) = (warns, fails);
+        let (warning, failure, subjects) =
+            share(call, searched, (parsed.then_some(&mut skip), true))?;
+        (*call_warns, *call_fails) = (warning, failure);
         pass.extend(subjects);
     }
     let others = shared_prefetch(&mut *held, (&warns, &fails));
@@ -2022,7 +2023,7 @@ fn search_delta_batch(
             // written once (`shared_prefetch`, as the round-1 calls' `batch_pass`).
             let others = match domain.subject_source().database() {
                 Some(database) if one_round && domain_held.len() > 1 => {
-                    // Each later section's share, with the finds of the batch's prefetch on the
+                    // Each section's share, with the finds of the batch's prefetch on the
                     // domain database (`call_share`), which NCBI makes before any section's
                     // report: also where every live report of the section is an XML2 or JSON
                     // report made after the drop, whose own `prefetch_call` makes none.
@@ -2039,7 +2040,7 @@ fn search_delta_batch(
                         if at == 0 && !may_fail_prefetch(searched) {
                             continue;
                         }
-                        let (warns, fails, _) = super::call_share(
+                        (*call_warns, *call_fails, _) = super::call_share(
                             searched,
                             std::slice::from_ref(&searched_queries[call.query]),
                             (database, xml),
@@ -2050,7 +2051,6 @@ fn search_delta_batch(
                             &outputs.formats,
                             (None, at > 0),
                         )?;
-                        (*call_warns, *call_fails) = (warns, fails);
                     }
                     shared_prefetch(&mut domain_held, (&warns, &fails))
                 }

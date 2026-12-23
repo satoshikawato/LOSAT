@@ -12,7 +12,7 @@ import { exampleById } from '../../src/domain/examples';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { focused, forget, listen, told } from './support/live';
-import { chooseRun, fasta, openFiles, openSearch, paste, program, settled, showDotPlot, submit, waitStatus } from './support/search';
+import { chooseRun, fasta, openFiles, openSearch, paste, pickRun, program, settled, showDotPlot, submit, waitStatus } from './support/search';
 
 test.setTimeout(180_000);
 
@@ -432,6 +432,48 @@ test.describe('on a phone', () => {
     expect(await tabTo(page, 'detail-section')).toBe(true);
     await pressUntilScrolled(page, 'ArrowRight', section, 'scrollLeft');
     expect(await focused(page)).toBe('detail-section');
+  });
+});
+
+test.describe("at a phone's narrowest width", () => {
+  test.use({ viewport: { width: 320, height: 400 } });
+
+  // The box keeps its size when the browser lays out its lines (#2177's full walk, axe's scrollable-region-focusable):
+  // it is a Tab stop by the size of its blocks of lines, not only by its own.
+  test('an output that scrolls only sideways, shown away from the view, is a Tab stop once it comes into view', async ({ page, browserName }) => {
+    await start(page);
+    await program(page, 'blastp');
+    await paste(page, 'query', `>q1\n${PROTEIN}\n`);
+    await paste(page, 'subject', THREE_SUBJECTS);
+    for (const run of [1, 2]) {
+      await submit(page);
+      await waitStatus(page, run, 'completed');
+    }
+    await chooseRun(page, 1);
+    await page.getByTestId('results-view-outputs').click();
+    await page.getByTestId('output-format').selectOption('6');
+    const output = page.getByTestId('result-output');
+    await expect(output).toHaveAttribute('data-shown', '1:6');
+    // The run picker, at the top of the page, puts run 2's outfmt 6 in the box far below the view, where the browser
+    // does not lay out its lines yet (a block of lines has the width of the box there).
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await pickRun(page, 2);
+    await expect(output).toHaveAttribute('data-shown', '2:6');
+    if (browserName === 'chromium') {
+      expect(await output.evaluate((box) => box.scrollWidth <= box.clientWidth + 1), 'its lines are not laid out away from the view').toBe(true);
+    }
+    await output.scrollIntoViewIfNeeded();
+    // Its rows are wider than the box and fewer than the box holds: it scrolls only sideways.
+    await expect
+      .poll(() => output.evaluate((box) => box.scrollWidth > box.clientWidth + 1 && box.scrollHeight <= box.clientHeight + 1))
+      .toBe(true);
+    await expect(output).toHaveAttribute('tabindex', '0');
+    await expect(page.getByRole('region', { name: 'outfmt 6 output' })).toBeVisible();
+    expect(await violations(page)).toEqual([]);
+    await page.getByTestId('output-format').focus();
+    expect(await tabTo(page, 'result-output', 3)).toBe(true);
+    await pressUntilScrolled(page, 'ArrowRight', output, 'scrollLeft');
+    expect(await focused(page)).toBe('result-output');
   });
 });
 

@@ -12292,6 +12292,45 @@ fn live_reports(
     (xml2, others)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-532
+/// The found queries' finds that the reports of a call read (`finding`, `prefetch_call`), where
+/// the call's queries are dropped from NCBI's scope before its XML2 and JSON reports (`dropped`,
+/// `report_write::xml2_query_dropped`) and which of its formats are live (`live_reports`: a live
+/// XML2 or JSON report, and a live report of another format). An XML2 or JSON report made after
+/// NCBI dropped the call's query from its scope finds no query for a subject: its `Hit` and rows
+/// show the database's sequence (`blast_xml::SubjectNameCache::hit` of no query; probes
+/// `m.*.p2*.f13`-`f16` of line RG item X7-2c, NCBI BLAST+ 2.17.0), so the call reads no find.
+/// The rows are the call's record sets', which the formats of one scope's notes share (outfmt 5
+/// of a call that keeps the run's scope apart reads a set of its own,
+/// `report_prep::format_record_sets`), and BLAST XML (outfmt 5) writes the found query's: LOSAT
+/// makes no set of the database's letters for XML2 and JSON beside them, and refuses such a call
+/// with another live format. BLAST XML is the one other format that shares such a call, a
+/// psiblast library call's (`api::run::search_groups` gives psiblast's outfmt 5 and 13 to 16 one
+/// search apart from the others, `BlastpApp::list_cut`); the command line writes one format per
+/// call, and deltablast has no library call (review 30 of line RG item X7-2c, E3). A format that
+/// failed alone before reads no rows, so both must still be live (line RG item X7-2h, review
+/// RV2H-1 A3). `app`: the program's name in the refusal.
+fn finding_after_drop<T>(
+    finding: Option<T>,
+    dropped: bool,
+    (xml2_live, others_live): (bool, bool),
+    app: &str,
+) -> Result<Option<T>> {
+    if finding.is_none() || !dropped || !xml2_live {
+        return Ok(finding);
+    }
+    if others_live {
+        anyhow::bail!(
+            "-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope finds a query for a \
+             reported database sequence: the XML2 and JSON reports of {app}'s FASTA queries \
+             against a database show that sequence's letters, which NCBI BLAST+ makes after it \
+             drops the query from its scope, where the other reports show the query's; this is \
+             not supported by LOSAT's {app}"
+        );
+    }
+    Ok(None)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:293-381
@@ -14559,36 +14598,14 @@ fn prefetch_call<'a>(
     // And the found queries' letters, which the reports read where the scope of a query finds
     // its Bioseq for a subject (line RG item X7-2b, `ListedTitles::found_at`).
     // With whether that Bioseq is the call's query itself, whose query-anchored section has it on
-    // both rows; asked only where the scope finds some (`finds_queries`).
-    let mut finding = listed_titles.as_ref().filter(|_| finds_queries);
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:509-532
-    // An XML2 or JSON report made after NCBI dropped the call's query from its scope finds no
-    // query for a subject: its `Hit` and rows show the database's sequence
-    // (`blast_xml::SubjectNameCache::hit` of no query; probes `m.*.p2*.f13`-`f16` of line RG item
-    // X7-2c, NCBI BLAST+ 2.17.0). The rows are the call's record sets', which the formats of one
-    // scope's notes share (outfmt 5 of a call that keeps the run's scope apart reads a set of its
-    // own, `report_prep::format_record_sets`), and BLAST XML (outfmt 5) writes the found query's:
-    // LOSAT makes no set of the database's letters for XML2 and JSON beside them. BLAST
-    // XML is the one other format that shares such a call, a psiblast library call's
-    // (`api::run::search_groups` gives psiblast's outfmt 5 and 13 to 16 one search apart from the
-    // others, `BlastpApp::list_cut`); the command line writes one format per call, and deltablast
-    // has no library call (review 30 of line RG item X7-2c, E3). A format that failed alone above
-    // reads no rows, so both must still be live (line RG item X7-2h, review RV2H-1 A3).
-    let (xml2_live, others_live) = live_reports(&requested_formats, &outputs.formats);
-    if finding.is_some() && dropped && xml2_live {
-        if others_live {
-            anyhow::bail!(
-                "-outfmt 13 to 16 with another format, where NCBI BLAST+'s scope finds a query \
-                 for a reported database sequence: the XML2 and JSON reports of {}'s FASTA \
-                 queries against a database show that sequence's letters, which NCBI BLAST+ \
-                 makes after it drops the query from its scope, where the other reports show the \
-                 query's; this is not supported by LOSAT's {}",
-                args.app.name(),
-                args.app.name()
-            );
-        }
-        finding = None;
-    }
+    // both rows; asked only where the scope finds some (`finds_queries`), and none for the live
+    // XML2 and JSON reports made after NCBI dropped the call's queries (`finding_after_drop`).
+    let finding = finding_after_drop(
+        listed_titles.as_ref().filter(|_| finds_queries),
+        dropped,
+        live_reports(&requested_formats, &outputs.formats),
+        args.app.name(),
+    )?;
     // A `-subject` record's by its subject index (line RG-XT item X7-6, `check_subject_finds`).
     let subject_finding = subject_seen.is_some() && finds_queries;
     // Those of each record set's scope (`set_scopes`, `ListedTitles::found_at_in`): the call's

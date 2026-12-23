@@ -1821,7 +1821,8 @@ impl FoundWriters<'_> {
     /// ([`Self::writes_found`]), in a program
     /// that writes own-id finds ([`WrittenFinds::All`]). A call whose search reads the found
     /// letters for a PSSM (`search_reads`) reads those of the noted find
-    /// ([`WrittenFinds::pssm_reads_found`]), as NCBI's PSSM reads the found query's Bioseq. The
+    /// ([`WrittenFinds::pssm_reads_found`]), as NCBI's PSSM reads the found query's Bioseq; `check`
+    /// notes no find of several queries there (`several_kept_refused`, decision KB-84-2011-B1). The
     /// callers add the run's conditions (`-query_loc`, the taxonomy database's texts of a load).
     /// The verdict is the AND of [`Self::shows_one`] over the writers (line RG item X7-2h): each
     /// report shows NCBI's bytes as its own command line would, whatever the other formats of the
@@ -3622,11 +3623,12 @@ pub(crate) fn check(
     // pair noted before that refusal is one that the call's outfmt 5 alone notes too
     // (`per_format`). A find of several queries is noted as the first added of the span's records
     // (`FoundShown::span_holder`, item b5-2 of line RG-KB), but a `-subject` record's
-    // (`OfSeveral::Refused`) and where `several_kept_refused`.
+    // (`OfSeveral::Refused`) and where `several_kept_refused` (a round that reads the found
+    // letters for a PSSM, too).
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
     let noted = (run.shows()
         && found_load_effect(run, subject).is_none()
-        && !several_kept_refused(named, run, batch))
+        && !several_kept_refused(named, run, (found, batch)))
     .then(|| {
         seen.note_found(
             query,
@@ -3888,17 +3890,34 @@ fn seq_align_find(
 }
 
 /// Whether `check` keeps refused, not noted, a database sequence's find of several queries
-/// (`Found::Several`) that the walk notes as the first added of the span's records
-/// (`FoundShown::span_holder` under `OfSeveral::FirstAdded`, item b5-2 of line RG-KB): a find of
-/// the run's scope whose batches the scope does not tell (`batch`, `BatchOfFind::Untold`) where
-/// reports beside outfmt 5 keep one batch's scope ([`earlier_batch`], false for a `-subject`
-/// record, whose find of several queries `OfSeveral::Refused` keeps refused): their scope may take
-/// another query or none, and `check` refuses it in the words of both outcomes
-/// (`EarlierFind::Several`, lead decision ad-RG-XT-78), after which the walks note each scope's
-/// finds apart and each format writes its own scope's find ([`per_format`],
-/// `FoundWriters::split`; decision KB-65-PERFMT).
-fn several_kept_refused(named: Named<'_>, run: &SeenRun<'_, '_>, batch: BatchOfFind) -> bool {
-    batch == BatchOfFind::Untold && earlier_batch(named, run, || true, |_| true)
+/// (`found`, `Found::Several`) that the walk notes as the first added of the span's records
+/// (`FoundShown::span_holder` under `OfSeveral::FirstAdded`, item b5-2 of line RG-KB):
+/// - in a round whose search reads the found letters for a PSSM (`SearchReads::reads`:
+///   psiblast's and deltablast's rounds that make the next round's or the saved PSSM), which
+///   both parents of the merge of origin/dev into item b5 refused (dev never noted a find of
+///   several queries, the item's branch no own-id find of such a round; decision
+///   KB-84-2011-B1 of line RG-KB): NCBI BLAST+ 2.17.0's runs that make a PSSM write the first
+///   added record where the walk notes the better version (a query file with `gb|KCW91004.1|`
+///   then `gb|KCW91004.2|` against the unversioned `gb|KCW91004|`, psiblast and deltablast with
+///   outfmt 5: NCBI writes `.1` in every round, the walk `.2`; rows `db.b5psi.*`), and the rule
+///   of every shape of such a round is not known;
+/// - a find of the run's scope whose batches the scope does not tell (`batch`,
+///   `BatchOfFind::Untold`) where reports beside outfmt 5 keep one batch's scope
+///   ([`earlier_batch`], false for a `-subject` record, whose find of several queries
+///   `OfSeveral::Refused` keeps refused): their scope may take another query or none, and `check`
+///   refuses it in the words of both outcomes (`EarlierFind::Several`, lead decision
+///   ad-RG-XT-78), after which the walks note each scope's finds apart and each format writes its
+///   own scope's find ([`per_format`], `FoundWriters::split`; decision KB-65-PERFMT).
+fn several_kept_refused(
+    named: Named<'_>,
+    run: &SeenRun<'_, '_>,
+    (found, batch): (crate::seqid::relation::Found, BatchOfFind),
+) -> bool {
+    let pssm_round = matches!(found, crate::seqid::relation::Found::Several { .. })
+        && run
+            .writers
+            .is_some_and(|writers| writers.search_reads.reads());
+    pssm_round || (batch == BatchOfFind::Untold && earlier_batch(named, run, || true, |_| true))
 }
 
 /// Whether `check` refuses a find of an earlier batch's query (`of_earlier`, asked only then; of

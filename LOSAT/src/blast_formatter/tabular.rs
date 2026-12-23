@@ -1975,7 +1975,10 @@ impl LoaderRun {
 
     /// The current object's report read the subjects `read` as `how` reads them, which builds the
     /// classes of the definition lines where one of the reads does
-    /// (`SubjectSource::builds_deflines`; [`Self::subjects_read`]).
+    /// (`SubjectSource::builds_deflines`; [`Self::subjects_read`]). Inlined, as a table asks it at
+    /// each row (out of line, the call cost a table of 500 rows whose reads build no definition
+    /// line about 15 instructions a row).
+    #[inline(always)]
     pub(super) fn note_subjects_read<'s>(
         &self,
         read: impl IntoIterator<Item = &'s SubjectSource>,

@@ -655,22 +655,22 @@ impl XCrossScratch {
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:237-271
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1413
-/// EXPERIMENT (LOSAT_X_BXCHUNKCROSS, in the strict set): the chunk loop of a split query whose chunks
-/// `search::search_core` searches one after another, each with the subject flow
-/// (`LOSAT_X_BXCHUNKFLOW`), as one flow of tasks across the chunks. Task `c * tasks + t` is task `t`
-/// (at most `k` subjects, `XTasks`) of chunk `c`. This thread makes each chunk's setup (`make(c)`:
-/// `search_core`'s statements before the chunk's subject loop, a function of the chunk alone) when
-/// it reaches the chunk, once it has ended the chunk before, so one chunk's setup is alive at a
-/// time; its contexts' Karlin blocks and the parts of its lookup table's build
+/// EXPERIMENT (LOSAT_X_BXCHUNKCROSS, in the strict set): the chunk loop of a split query whose
+/// chunks `search::search_core` searches one after another, each with the subject flow
+/// (`LOSAT_X_BXCHUNKFLOW`), as one flow of tasks across the chunks. Task `c * tasks + t` is task
+/// `t` (at most `k` subjects, `XTasks`) of chunk `c`. This thread makes each chunk's setup
+/// (`make(c)`: `search_core`'s statements before the chunk's subject loop, a function of the chunk
+/// alone) when it reaches the chunk, once it has ended the chunk before, so one chunk's setup is
+/// alive at a time; its contexts' Karlin blocks and the parts of its lookup table's build
 /// (`LOSAT_X_BXBUILDPAR`) are taken by this thread and by the helpers that wait for the setup, on a
-/// build board (`XBuildBoard`, `x_clut_par.rs`), for every chunk alike. The helpers search up to a window ahead of this thread within its chunk: the
-/// tasks offered are those of this thread's chunk only, offered once its setup is being made, so
-/// that the helpers that take the first of them wait for the setup there and take its parts. This
-/// thread makes the sink calls of the loop in its order: per chunk `chunk_start`, the subjects as
-/// `run` hands them, `chunk_end`; a chunk without a valid context gets `chunk_start` only; a setup
-/// that fails returns its error after that chunk's `chunk_start`. A task's value depends on its
-/// chunk and subjects alone (module comment), so only which thread computes what, and when,
-/// changes.
+/// build board (`XBuildBoard`, `x_clut_par.rs`), for every chunk alike. The helpers search up to a
+/// window ahead of this thread within its chunk: the tasks offered are those of this thread's chunk
+/// only, offered once its setup is being made, so that the helpers that take the first of them wait
+/// for the setup there and take its parts. This thread makes the sink calls of the loop in its
+/// order: per chunk `chunk_start`, the subjects as `run` hands them, `chunk_end`; a chunk without a
+/// valid context gets `chunk_start` only; a setup that fails returns its error after that chunk's
+/// `chunk_start`. A task's value depends on its chunk and subjects alone (module comment), so only
+/// which thread computes what, and when, changes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_chunks(
     k: usize,

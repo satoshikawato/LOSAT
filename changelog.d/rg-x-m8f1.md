@@ -5,4 +5,4 @@
   falls by up to one chunk's table; the reports do not change. For example, a human contig from
   MAKER's test data against its transposable-element proteins with `-word_size 6 -threshold 8` at
   32 threads peaks at 16,111 MiB instead of 19,103 MiB (84 %), and with the default word size at
-  16 threads at 19 MiB instead of 22 MiB (86 %).
+  16 threads at 20 MiB instead of 22 MiB (91 %).

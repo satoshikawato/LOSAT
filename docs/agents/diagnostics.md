@@ -7869,8 +7869,9 @@ Scheduling (each value computed by one thread with the original function; order 
   request #2229; before it a chunk's setup was made by the first thread that needed it or ahead by a helper within
   2 x threads tasks of the end of the loop thread's chunk, at most two setups alive at a time, and only the first
   chunk's table was built in parts, so a split query's later tables were built on one thread; the measurements below
-  are of that form, whose helpers searched across a chunk's end). Exactness: a task's value depends on its chunk and subjects alone (the module
-  comment's argument for the diagonal tables holds across chunks), the loop's thread makes the sink calls in the
+  are of that form, whose helpers searched across a chunk's end). Exactness: a task's value depends
+  on its chunk and subjects alone (the module comment's argument for the diagonal tables holds
+  across chunks), the loop's thread makes the sink calls in the
   serial loop's order (per chunk `chunk_start`, its subjects, `chunk_end`; a chunk without a valid context gets
   `chunk_start` only), and a setup that fails returns its error after that chunk's `chunk_start`, where the loop met
   it. `LOSAT_X_BXSUBJFLOWSHADOW` compares every task of every chunk (`tests/blastx_subject_flow.rs`: 30,000 letters

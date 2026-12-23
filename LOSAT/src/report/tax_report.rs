@@ -246,10 +246,12 @@ pub struct TaxDefline {
 
 impl TaxDefline {
     /// The definition line of a `-subject` record read without `-parse_deflines` (or of a Bioseq
-    /// of a blast_formatter request shown as one): its Bioseq has the local id `Subject_N`
-    /// (`local_id`) and no `Blast-def-line`, so its title is its Bioseq's generated title
-    /// `generated` (flags 0: `generate_defline` of a record's title, `BioseqTitles` of a whole
-    /// Bioseq), and its taxid 0: the report never reads a Bioseq's own BioSource or Org-ref.
+    /// of a blast_formatter request shown as one, or of a query Bioseq that NCBI's scope finds for
+    /// a database sequence): its Bioseq has the local id `Subject_N` (`local_id`) and no
+    /// `Blast-def-line`, so its title is its Bioseq's generated title `generated` (flags 0:
+    /// `generate_defline` of a record's title, `BioseqTitles` of a whole Bioseq, a PSSM's query
+    /// Bioseq's among them, `report::query_bioseq::QuerySource::titles`), and its taxid 0: the
+    /// report never reads a taxid of a Bioseq's own BioSource or Org-ref.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:911-929
     pub fn of_record(

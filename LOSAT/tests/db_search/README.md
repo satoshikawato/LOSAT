@@ -3918,6 +3918,10 @@ The inputs of the mixed-molecule rows `db.x73.{bx,tbn,tbx,rtbn}.*` of `../db_sea
   `tbn_{m160,m300,m480}.faa` (tblastn queries of 300/359/480 and 160/300/480 residues of the plus-strand `kco1` and minus-strand
   `kcm1` records, rows `v_p*`/`v_m*`: a clipped slice that is not whole codons), `tbx_short.fna` (tblastx query: a 300-base holder
   of `kco1` and a reporter, rows `v_short`).
+- `kbx73/thr_nqy.fna` (blastx) and `kbx73/thr_qy.faa` (tblastn): `lcl|qb query B`, then `gnl|PIG|x001 other query` with the same
+  letters, the nucleotides (protein) of the `t5/ppig1` (`t5/npig1`) record `gnl|PIG|x001`, whose lookup by that id throws (`t5/`
+  above): rows `db.x73.{bx,tbn}.thr.f<0-4>.reject` (line RG-KB fx70thr, 2026-12-23; copies of line DBID's `R/ad124/inv/thr/d/nqy.fna`
+  and `qy.faa`, the inputs of probe `K/kb/m78/pr70thr`).
 
 ## `psiblast_held_reads/`: an id that two sequences hold, read by psiblast's PSSM in the archive's own run
 

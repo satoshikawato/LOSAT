@@ -2955,6 +2955,130 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
     }
 }
 
+// Line RG-KB probe pr70thr (2026-12-23), decision KB-78-70THR: BLASTX's and TBLASTN's walks load
+// a found sequence (`SeenRun::loads_found`), and their pairwise report and query-anchored formats,
+// which read that load (`FoundWriters::reads_found_loads`), threw where the lookup of its id
+// throws (`gnl|PIG|x001`, rc 255) where NCBI BLAST+ 2.17.0 loads nothing of it (rc 0): `check`
+// keeps LOSAT's refusal there (rc 1, rows `db.x73.{bx,tbn}.thr.f<0-4>.reject`). The Seq-annots
+// still note the find, as does a run that loads nothing (BLASTP, BLASTN), and a found sequence
+// whose lookup does not throw is noted in the pairwise report (line RG item X7-3 PR-D). A
+// generated-id find keeps the pairwise report's refusal anyway (`PAIRWISE_EFFECT`).
+#[test]
+fn a_found_sequence_whose_load_throws_keeps_the_refusal_where_a_report_reads_its_load() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::query_batch::{
+        index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
+    };
+    let input = parsed_queries(b">gnl|PIG|x001 other query\nMKV\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTX");
+    scopes.add_batch(&input, &[false; 1], 0).unwrap();
+    let queries = [(believed("gnl|PIG|x001"), &b"other query"[..], 3)];
+    let record = records(&queries);
+    let writers = |writer| FoundWriters {
+        program: Program::Blastx,
+        writers: vec![writer],
+        search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
+        alone: false,
+    };
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(0);
+    let throws = |ids| {
+        db_record(&[(ids, "throwing record", None)]).found_instead(Some(
+            crate::report::db_subject::FoundInstead::ThrowsOnId(
+                crate::ncbi_exception::NcbiException::new(
+                    crate::seqdb::isam::OBJECT_ID_GET_ID,
+                    "Invalid choice selection",
+                ),
+            ),
+        ))
+    };
+    let thrown = throws("gnl|PIG|x001");
+    assert!(thrown.lookup_throws().is_some());
+    let plain = db_record(&[("gnl|PIG|x001", "record", None)]);
+    assert!(plain.lookup_throws().is_none());
+    let cases = [
+        (FoundWriter::Pairwise, &thrown, true, false),
+        (FoundWriter::Anchored, &thrown, true, false),
+        (FoundWriter::Annots, &thrown, true, true),
+        (FoundWriter::Pairwise, &thrown, false, true),
+        (FoundWriter::Pairwise, &plain, true, true),
+    ];
+    for (writer, subject, loads_found, noted) in cases {
+        let writers = writers(writer);
+        let run = SeenRun {
+            shows: writers.shows_shown(),
+            known: 0..usize::MAX,
+            record: &record,
+            skipped: &no_skipped,
+            protein: false,
+            writers: Some(&writers),
+            taxdb: false,
+            loads_found,
+            load_texts: false,
+            found: NOT_COMPARED,
+            other_batches: None,
+        };
+        assert!(run.shows, "{writer:?}");
+        let mut seen = FoundShown::default();
+        let checked = check(
+            &mut seen,
+            subject,
+            Named::Database(&oid),
+            (0, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "BLASTX",
+        )
+        .map_err(|refusal| refusal.to_string());
+        let case = format!("{writer:?} loads_found={loads_found} noted={noted}");
+        match noted {
+            true => assert_eq!(checked, Ok(()), "{case}"),
+            false => assert!(
+                checked
+                    .as_ref()
+                    .unwrap_err()
+                    .contains("has the Seq-id of a query read with -parse_deflines"),
+                "{case}: {checked:?}"
+            ),
+        }
+        assert_eq!(seen.finds_in(0..1, 1), noted, "{case}");
+    }
+    // A generated-id find whose load throws: the pairwise report refuses it as before.
+    let make = || index_of_generated_ids(["Query_1"]);
+    let writers = writers(FoundWriter::Pairwise);
+    let run = SeenRun {
+        shows: false,
+        known: 0..usize::MAX,
+        record: &record,
+        skipped: &no_skipped,
+        protein: false,
+        writers: Some(&writers),
+        taxdb: false,
+        loads_found: true,
+        load_texts: false,
+        found: NOT_COMPARED,
+        other_batches: None,
+    };
+    let checked = check(
+        &mut FoundShown::default(),
+        &throws("lcl|Query_1"),
+        Named::Database(&oid),
+        (0, 1),
+        &hsps,
+        &BatchQueries::Generated(GeneratedQueries::new(&make, None, 0..1)),
+        &run,
+        "BLASTX",
+    )
+    .map_err(|refusal| refusal.to_string());
+    assert!(checked.unwrap_err().contains(PAIRWISE_EFFECT));
+}
+
 // Review 1 of line RG item X7-2a-2, N5 and its open probe (rows `db.ldo.bn.found.later.*`): the
 // first batch (BATCH_SIZE=1) reports a sequence whose Seq-align id a later batch's
 // `-parse_deflines` query holds. The batch's scope leaves the later query out of the first

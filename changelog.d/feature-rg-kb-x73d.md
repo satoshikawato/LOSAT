@@ -10,7 +10,8 @@
   query for an alignment, the line `Sequence with id ... no longer exists in database...alignment
   skipped` now names the Seq-align id of the database sequence in every program, as NCBI does. Kept
   as before: the tables and other formats of `rpstblastn` for such a query, a generated id
-  (`Query_N`), BLAST XML and JSON, such a query's title of punctuation alone in `blastx` and
+  (`Query_N`), a database sequence whose lookup by its id fails (such as a text tag on `gnl|PIG|`),
+  BLAST XML and JSON, such a query's title of punctuation alone in `blastx` and
   `rpstblastn` (NCBI BLAST+ 2.17.0 crashes there), and the `blast_formatter` `blastx` archive
   whose nucleotide query location names a protein database sequence where an alignment row ends
   past that sequence.

@@ -3796,6 +3796,17 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   `PRE_FETCH_SEQS_LIMIT=0` the report reads `v_t1.fa`'s `gb|AAA00001|` after the other two, and NCBI shows the highest
   version that its scope holds, `gb|AAA00001.2|`, in its place, which LOSAT refuses (`db.x7.s7.v.ps.t1.pf0.reject`,
   `.dl.t1.pf0.reject`; review 3 S1, cells of the line's open item s7-subj-refuse).
+- `v_sh.fa` (`gb|AAA00001| x` = `s_sh1.fa`'s `x` letters, 92 % identity to `v_q.fa`'s part A; `lcl|rnd m` = the
+  first 100 letters of part B with 4 changes, 96 %; `gb|AAA00001.1| y` = part B's last 50 letters, 100 %), `v_shr.fa`
+  (the same with the two `gb` ids swapped; line DBID item s7v, dev merge 8, review 3's coverage gap: a version family
+  in a pairwise report sorted with `-sorthits`, as line DBID item s7sort's rule reads it): `m` keeps the two family
+  records apart in the hit list (three hits). With `PRE_FETCH_SEQS_LIMIT=0` and `-sorthits 3`, NCBI's pairwise report
+  reads `y` first: in `v_sh.fa` `x`'s `gb|AAA00001|` then finds `gb|AAA00001.1|` and NCBI shows `y` in `x`'s place,
+  which LOSAT refuses after the prolog (`db.x7.s7.v.bp.sh.s3.pf0.reject`), while in `v_shr.fa` `x`'s
+  `gb|AAA00001.1|` finds nothing (one way) and NCBI writes the bytes of its default prefetch
+  (`db.x7.s7.v.bp.shr.s3.pf0`). A table ignores `-sorthits` and reads the Seq-aligns' order, `x` first: `v_sh.fa`'s
+  own rows (`db.x7.s7.v.bp.sh.s3.pf0.f6`), and `v_shr.fa`'s `y` shows `gb|AAA00001.1|`, which LOSAT refuses
+  (`db.x7.s7.v.bp.shr.s3.pf0.f6.reject`). Probes in `blastdb-ids-20261021/R/ad125/s7v/m8/probe/` (p2).
 - `q_cut.fa` (`qry` = `lcl|rnd`'s letters followed by `emb||LOCUSZ`'s, then `qxrr` = `gb||LOCUSZ`'s followed by
   `lcl|rnd`'s twice) and `q_w.fa` (`qe` = `emb||LOCUSZ`'s letters, then `qrg` = `lcl|rnd`'s followed by `gb||LOCUSZ`'s
   first 60), against `s_ur.fa` with `-max_target_seqs 1`: PSIBLAST's prefetch counts and loads the subjects of all of a

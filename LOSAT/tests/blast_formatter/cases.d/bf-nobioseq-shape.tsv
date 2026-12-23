@@ -47,3 +47,11 @@ nbs_tn1_s2	-archive in/nbs_tn1.asn -sorthsps 2
 nbs_tn1_7	-archive in/nbs_tn1.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
 nbs_tn3_0	-archive in/nbs_tn3.asn
 nbs_tn3_7	-archive in/nbs_tn3.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
+# Rows nbs_bn2_* (line RG-KB item bf-nobioseq-shape, agents nbs7-nbs8 of ad-RG-KB-83, 2026-12-24; review rvnbs1 I1): in/nbs_bn2.asn is in/nbs_bn1.asn with UngappedMode FALSE (remaining-gaps-20261112/K/kb/m83/nbs7/mk/mk7.py), so its "nowhere" alignment 3 (Query_2), two Dense-diags stored out of order (query 60-89, then 10-29), is ONE HSP of a gapped search and NCBI's sorts and Query cover read the diagonals' combined range (query 10-89: Query cover 80%). LOSAT (dev 95200971f8) differed on 33 of the 39 rows probed (Query cover 41% for NCBI's 80% under every -sorthits, the hit order under -sorthits 4, the description line's E-value under -sorthsps 2); this branch on none. Here 7 of them: -outfmt 0, -sorthits 0 and 4, -sorthsps 2, -sorthits 4 -html, -outfmt 1 -sorthits 4 and the tabular qcovs and qcovhsp. NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false.
+nbs_bn2_0	-archive in/nbs_bn2.asn
+nbs_bn2_h0	-archive in/nbs_bn2.asn -sorthits 0
+nbs_bn2_h4	-archive in/nbs_bn2.asn -sorthits 4
+nbs_bn2_s2	-archive in/nbs_bn2.asn -sorthsps 2
+nbs_bn2_0h4h	-archive in/nbs_bn2.asn -sorthits 4 -html
+nbs_bn2_1h4	-archive in/nbs_bn2.asn -outfmt 1 -sorthits 4
+nbs_bn2_7	-archive in/nbs_bn2.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'

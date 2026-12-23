@@ -3939,7 +3939,13 @@ item (the KB 12c subject `lcl|kco1` of `x76/kcp.fa`, changed).
 - `kcm.fa`: `-subject` records `lcl|kcm1` (the query's id, its letters differing at 10 of 120 positions: 91.7 %
   identity, under the 94 % at which a PSSM purges a near-identical row), `lcl|kcm2`, `lcl|kcs1`, `lcl|kcs2` (other
   changes and shifts), `lcl|Query_1` (a generated id's spelling) and `lcl|kco1` (`lcl|kco1`'s own letters).
+- `qs1.faa`: the query `lcl|kcs1` (120 letters, `lcl|kco1`'s), whose Seq-align's range on the 125-letter record
+  `lcl|kcs1` of `kcm.fa` ends past the query's 120 letters: rows `db.x7d.ps.sb.short.*` and `db.x7d.dl.sb.short.it3.f6`.
+- `sgen.fa`: one `-subject` record without an id (generated `lcl|Subject_1`), `lcl|kco1`'s 120 letters; `qgen.faa`:
+  the query `lcl|Subject_1` of its letters 41 to 120 (80 letters): row `db.x7d.ps.sb.gen.short.it2.f6`.
 
 With `-parse_deflines` NCBI's scope finds `lcl|kcm1` as the query, so its reports write the query in the record's
 place and the next or saved PSSM reads the query's letters by that Seq-align id, not the record's
-(`psi_pssm_input.cpp:440-447`): the ASCII PSSM of the last round is the one made of the query's letters.
+(`psi_pssm_input.cpp:440-447`): the ASCII PSSM of the last round is the one made of the query's letters. Where the
+query's letters end before the Seq-align's subject range, that read fails: NCBI warns `Failed to retrieve sequence`
+with the record's Seq-align id and puts the query's letters in the row (`psi_pssm_input.cpp:343-354, 445-450`).

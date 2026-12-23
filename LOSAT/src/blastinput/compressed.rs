@@ -843,9 +843,10 @@ struct ZstdFrames {
     unit: Vec<u8>,
     /// The current frame ends with a `Content_Checksum`.
     checksum: bool,
-    /// The current frame's header has a `Frame_Content_Size` field (`content_size_bytes`), also
-    /// one that gives 0: ruzstd's `content_size` is 0 for a header without the field too.
-    sized: bool,
+    /// The current frame's Frame_Header_Descriptor: whether its header has a `Frame_Content_Size`
+    /// field (`ZSTD_CONTENT_SIZE_FIELD`), also one that gives 0, as ruzstd's `content_size` is 0
+    /// for a header without the field too.
+    descriptor: u8,
     /// Bytes of the current frame given out so far.
     produced: u64,
     /// The decoder has read a frame header and reserved that frame's window. LOSAT: ruzstd
@@ -931,6 +932,11 @@ const ZSTD_MAGIC: u32 = 0xFD2F_B528;
 /// The Reserved bit of the Frame_Header_Descriptor (RFC 8878 3.1.1.1.1.4).
 const ZSTD_RESERVED_BIT: u8 = 0x08;
 
+/// The bits of the Frame_Header_Descriptor that give the header a `Frame_Content_Size` field
+/// where one of them is set: the Frame_Content_Size_Flag (bits 7-6) and the Single_Segment_Flag
+/// (bit 5), where `content_size_bytes` is not 0 (RFC 8878 3.1.1.1.1.1 and 3.1.1.1.1.2).
+const ZSTD_CONTENT_SIZE_FIELD: u8 = 0xE0;
+
 /// LOSAT: the refusal of the frame whose header starts `header` where that header is whole and
 /// its Frame_Header_Descriptor has the Reserved bit set. ruzstd ignores the bit. libzstd refuses
 /// such a frame once it holds the whole header, before it reads the window, the dictionary or the
@@ -944,22 +950,36 @@ const ZSTD_RESERVED_BIT: u8 = 0x08;
 /// zstd 1.5.2 (makeblastdb's libzstd): lib/decompress/zstd_decompress.c:450-462 (the magic number:
 /// a skippable frame, any other refused), 466-467 (the whole header first), 480-481 (the Reserved
 /// bit, before the window log at 483-489), 1979 (the streaming decoder's header)
-fn refuse_reserved_bit(header: &[u8]) -> io::Result<()> {
-    let zstd = header
-        .first_chunk::<4>()
-        .is_some_and(|magic| u32::from_le_bytes(*magic) == ZSTD_MAGIC);
+///
+/// The bit is tested first, so that a frame without it pays that one test. The refusal is the
+/// zero-sized `ReservedBit`: its `io::Error` is built out of line (the `#[cold]` `From`), only
+/// where `ZstdFrames::step` returns it, and the step takes the frame header's read apart in one
+/// `match`.
+fn refuse_reserved_bit(header: &[u8]) -> Result<(), ReservedBit> {
     match header.get(4) {
         Some(&descriptor)
-            if zstd
-                && descriptor & ZSTD_RESERVED_BIT != 0
+            if descriptor & ZSTD_RESERVED_BIT != 0
+                && header
+                    .first_chunk::<4>()
+                    .is_some_and(|magic| u32::from_le_bytes(*magic) == ZSTD_MAGIC)
                 && header.len() >= frame_header_len(header) =>
         {
-            Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "a zstd frame's header has the Reserved bit set",
-            ))
+            Err(ReservedBit)
         }
         _ => Ok(()),
+    }
+}
+
+/// A frame header that `refuse_reserved_bit` refuses, in LOSAT's words as an `io::Error`.
+struct ReservedBit;
+
+impl From<ReservedBit> for io::Error {
+    #[cold]
+    fn from(_: ReservedBit) -> Self {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a zstd frame's header has the Reserved bit set",
+        )
     }
 }
 
@@ -1269,7 +1289,7 @@ impl ZstdFrames {
             state: ZstdState::Between,
             unit: Vec::new(),
             checksum: false,
-            sized: false,
+            descriptor: 0,
             produced: 0,
             reserved: false,
             calls: StreamCalls::default(),
@@ -1284,7 +1304,7 @@ impl ZstdFrames {
     /// 3.1.1.1.4: `Frame_Content_Size` is the size of the decoded data). `zstd -d` refuses a
     /// mismatch ("Restored data doesn't match checksum", "Data corruption detected"); without
     /// the checks a damaged frame would be read as other letters, without a message. The size
-    /// is compared wherever the header has the field (`ZstdFrames::sized`), also where it gives
+    /// is compared wherever the header has the field (`ZstdFrames::descriptor`), also where it gives
     /// 0, as libzstd compares it: makeblastdb 2.17.0 refuses a frame whose size field gives 0
     /// and that holds a record ("Corrupted block detected", exit status 6; probe of 2026-12-22,
     /// line RL4, item zstd-frame-refusals), which LOSAT read before (its checksum, where it has
@@ -1303,7 +1323,9 @@ impl ZstdFrames {
             }
         }
         let declared = self.decoder.content_size();
-        if self.sized && declared != self.produced {
+        // The size is compared where the header has the field, one test of the descriptor per
+        // frame: ruzstd's 0 is also a header without it, which gives no size to compare.
+        if self.descriptor & ZSTD_CONTENT_SIZE_FIELD != 0 && declared != self.produced {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
@@ -1493,12 +1515,12 @@ impl ZstdFrames {
                         });
                     }
                     let first = !self.reserved;
-                    let read = match self.decode_unit(
+                    let (result, descriptor, header_len, one_pass) = match self.decode_unit(
                         input,
                         &mut taken,
                         at_end,
                         frame_header_len,
-                        |decoder, bytes| -> io::Result<_> {
+                        |decoder, bytes| -> Result<_, ReservedBit> {
                             let descriptor = bytes.get(4).copied().unwrap_or(0);
                             let header = *bytes;
                             refuse_reserved_bit(header)?;
@@ -1528,15 +1550,15 @@ impl ZstdFrames {
                             self.unit.clear();
                             return Ok(Progress::ended(taken));
                         }
-                        Next::Whole(read) => read,
+                        Next::Whole(Ok(unit)) => unit,
+                        Next::Whole(Err(refused)) => return Err(refused.into()),
                     };
-                    let (result, descriptor, header_len, one_pass) = read?;
                     match (result, one_pass) {
                         (Ok(window), _) => {
                             self.reserved = true;
                             self.state = ZstdState::Frame;
                             self.checksum = descriptor & 0x04 != 0;
-                            self.sized = content_size_bytes(descriptor) != 0;
+                            self.descriptor = descriptor;
                             self.produced = 0;
                             self.window = window;
                             self.last = false;

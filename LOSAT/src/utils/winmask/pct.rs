@@ -3,8 +3,8 @@
 //! counts and which replace the masker's thresholds (`s_GetCountByPct`). blastn passes none
 //! (`seq_masker.hpp:178-181`, -1 each), so its counts are read without this step.
 
-use super::istat::{extract_uint, is_c_space};
 use super::{MaskerParams, StatType, WinMaskError};
+use crate::ncbi_str::istream::{self, extract_uint};
 
 /// The four percentages of the windowmasker application (`-t_low_pct`, `-t_extend_pct`,
 /// `-t_thres_pct`, `-t_high_pct`); `None` for one not given (NCBI's -1.0).
@@ -69,90 +69,14 @@ fn refusal(line: &[u8], why: PctWhy) -> WinMaskError {
     }
 }
 
-/// The number of decimal digits at the start of `text`.
-fn digits(text: &[u8]) -> usize {
-    text.iter().take_while(|b| b.is_ascii_digit()).count()
-}
-
-/// One `>>` of a `double` from `text` at `*at`, which moves past the field read: `Ok(None)` when
-/// the text ends at white space (nothing stored, the stream has failed); else the value stored
-/// and whether the stream has failed. A stream that has failed, or that has reached the end of
-/// the text, stores nothing more.
-///
-/// NCBI's Linux builds (libstdc++, the C++ standard's `num_get` stages 1 to 3 with `strtod`) take
-/// into the field an optional sign, digits, a point, digits, and after a digit an `e` or `E`
-/// with an optional sign and digits; they stop at any other character. A field without a digit
-/// before its exponent, or with an exponent mark but no exponent digits, stores 0 and fails.
-///
-/// `Err` where libc++ (NCBI's macOS builds) reads otherwise: a field whose letters after the
-/// sign start `inf` or `nan` (libc++ reads them as such), a number followed at once by a letter
-/// that libc++ takes into its field (`a` to `f`, `i`, `n`, `p`, `x`, either case: `0x10`, `5x`,
-/// `1e5e`; the field then does not convert whole and gives 0 there), and a number whose value is
-/// not a normal double or an exact zero (the libraries flag overflow and underflow differently).
+/// One `>>` of a `double` from `text` at `*at` (`istream::extract_double`), which moves past the
+/// field read: `Ok(None)` when the text ends at white space (nothing stored, the stream has
+/// failed); else the value stored and whether the stream has failed; `Err` where libc++ (NCBI's
+/// macOS builds) reads the field otherwise (`istream::Double::libcxx_differs`).
 fn extract_double(text: &[u8], at: &mut usize) -> Result<Option<(f64, bool)>, ()> {
-    while *at < text.len() && is_c_space(text[*at]) {
-        *at += 1;
-    }
-    if *at == text.len() {
-        return Ok(None);
-    }
-    let mut i = *at;
-    let negative = text[i] == b'-';
-    if matches!(text[i], b'+' | b'-') {
-        i += 1;
-    }
-    let named = |word: &[u8]| text[i..].len() >= 3 && text[i..i + 3].eq_ignore_ascii_case(word);
-    if named(b"inf") || named(b"nan") {
-        return Err(());
-    }
-    let int = &text[i..i + digits(&text[i..])];
-    i += int.len();
-    let mut frac: &[u8] = &[];
-    if text.get(i) == Some(&b'.') {
-        i += 1;
-        frac = &text[i..i + digits(&text[i..])];
-        i += frac.len();
-    }
-    let mantissa = !int.is_empty() || !frac.is_empty();
-    let mut exponent = None;
-    if mantissa && matches!(text.get(i), Some(b'e' | b'E')) {
-        i += 1;
-        let sign = i;
-        if matches!(text.get(i), Some(b'+' | b'-')) {
-            i += 1;
-        }
-        let count = digits(&text[i..]);
-        exponent = Some(&text[sign..i + count]);
-        i += count;
-        if count == 0 {
-            *at = i;
-            return Ok(Some((0.0, true)));
-        }
-    }
-    *at = i;
-    if !mantissa {
-        return Ok(Some((0.0, true)));
-    }
-    if text
-        .get(i)
-        .is_some_and(|c| b"abcdefinpxABCDEFINPX".contains(c))
-    {
-        return Err(());
-    }
-    let mut number = String::from(if negative { "-" } else { "" });
-    for part in [int, &b"."[..], frac] {
-        number.push_str(std::str::from_utf8(part).map_err(|_| ())?);
-    }
-    if let Some(exponent) = exponent {
-        number.push('e');
-        number.push_str(std::str::from_utf8(exponent).map_err(|_| ())?);
-    }
-    let value: f64 = number.parse().map_err(|_| ())?;
-    let zero = int.iter().chain(frac).all(|&b| b == b'0');
-    if value.is_normal() || (value == 0.0 && zero) {
-        Ok(Some((value, false)))
-    } else {
-        Err(())
+    match istream::extract_double(text, at) {
+        Some(read) if read.libcxx_differs => Err(()),
+        read => Ok(read.map(|read| (read.value, read.failed))),
     }
 }
 

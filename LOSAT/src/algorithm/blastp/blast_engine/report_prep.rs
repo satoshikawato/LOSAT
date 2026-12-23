@@ -1429,9 +1429,14 @@ pub(super) fn prefetch_reported_subjects(
     // prefetched or read one by one, so a stop of a later batch's prefetch is never reached
     // (`HitLoads::reaches`; review 3 of line DBID pfoff-3, N1). The writer ends the run at that
     // report with its error.
+    // So is the held refusal of a later batch's read, and a stop of an earlier batch's prefetch
+    // ends the run before it too (`raise_reached_title_refusal`).
+    raise_reached_title_refusal(
+        (listed_titles.as_ref(), refused_batch),
+        (&walks, &answers),
+        (prefetch_stop.as_ref(), other_reads.as_ref()),
+    )?;
     let prefetch_stop = prefetch_stop.filter(|span| hit_loads.prefetches(span.start));
-    // So is the held refusal of a later batch's read (`raise_reached_title_refusal`).
-    raise_reached_title_refusal(listed_titles.as_ref(), refused_batch, &walks)?;
     let title_reads = call_title_reads(args, live, batch_prefetch.limit());
     // The walks' `m_Ids` (`HitLoads::of_noted`), kept only for the records of psiblast's and
     // deltablast's call, below.
@@ -2107,17 +2112,35 @@ fn held_title_end(
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
 // `db_subject::RunLoads`)
 /// LOSAT's held refusal of a read of the batch of the first query `refused_batch`
-/// (`held_title_end`), where the run of a format of the call reaches that batch (`walks`, each
-/// answer's: `HitLoads::prefetches` of its first query, numbered after the reports): before any
-/// byte, as a refusal of the reads of the call's first batch (`CallTitles::titles`). A run whose
-/// every walk ends before it (a report's load that throws) never makes the read: the writers end
-/// at that report.
+/// (`held_title_end`), where the run of a format of the call reaches that batch: before any byte,
+/// as a refusal of the reads of the call's first batch (`CallTitles::titles`). The run of an
+/// answer's formats (`walks`, each answer's of `answers`) reaches it where its walk prefetches it
+/// (`HitLoads::prefetches` of its first query, numbered after the reports) and no stop of an
+/// earlier batch's prefetch ends it first: the call's own (`prefetch_stop`, of `held_title_end`:
+/// one before that batch) or, for the formats whose batches prefetch by the other answer, theirs
+/// (`OtherCallReads::stop` of `other`); NCBI makes the refused batch's reads with its Seq-aligns,
+/// before its own prefetch. A run whose every answer ends before it (a report's load that throws,
+/// or an earlier batch's prefetch that stops) never makes the read: the writers end at that
+/// report, or the stop's error ends the call.
 fn raise_reached_title_refusal(
-    titles: Option<&database::ListedTitles<'_>>,
-    refused_batch: Option<usize>,
-    walks: &[crate::report::db_subject::HitLoads],
+    (titles, refused_batch): (Option<&database::ListedTitles<'_>>, Option<usize>),
+    (walks, answers): (
+        &[crate::report::db_subject::HitLoads],
+        &crate::report::db_subject::FormatAnswers,
+    ),
+    (prefetch_stop, other): (Option<&Range<usize>>, Option<&OtherCallReads<'_>>),
 ) -> Result<()> {
-    if refused_batch.is_some_and(|batch| walks.iter().any(|walk| walk.prefetches(batch))) {
+    let Some(batch) = refused_batch else {
+        return Ok(());
+    };
+    let reached = walks.iter().enumerate().any(|(answer, walk)| {
+        let stop = match other.filter(|_| answers.answers()[answer].by_other) {
+            Some(other) => other.stop.as_ref(),
+            None => prefetch_stop,
+        };
+        walk.prefetches(batch) && stop.is_none_or(|stop| stop.start >= batch)
+    });
+    if reached {
         if let Some(refusal) = titles.and_then(database::ListedTitles::take_title_refusal) {
             return Err(refusal);
         }

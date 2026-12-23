@@ -2366,7 +2366,9 @@ pub(super) struct ListedTitles<'a> {
     /// their entry of `shown` is the title of their first definition line).
     pub(super) parsed: Vec<Option<Arc<ParsedSubject>>>,
     /// LOSAT's refusal of a read above, which ended the reads (`ParsedSubjects::read_or_hold`):
-    /// raised where NCBI's run reaches its batch (`report_prep::prefetch_reported_subjects`).
+    /// raised where NCBI's run reaches its batch (`report_prep::prefetch_reported_subjects`);
+    /// otherwise the run ends before that batch, whose reads and later ones no report makes
+    /// (`read_taxids`).
     title_refusal: Option<HeldTitleRefusal>,
     /// The program that LOSAT's refusals name (`BlastpDatabase::program`).
     program: &'static str,
@@ -2456,8 +2458,12 @@ impl HeldTitles {
             replaced_title_bytes: self.replaced_title_bytes.clone(),
             sources: self.sources.clone(),
             parsed,
-            // Made after the call's prefetch, which raised or dropped it.
-            title_refusal: None,
+            // Made after the call's prefetch, which raised or dropped the refusal: its batch
+            // alone, where the reads end (`ListedTitles::read_taxids`).
+            title_refusal: self
+                .title_refusal
+                .as_ref()
+                .map(|held| HeldTitleRefusal::raised_or_dropped(held.batch)),
             program: self.program,
             utf8: self.utf8.clone(),
             seen: self.seen.clone(),
@@ -2505,6 +2511,15 @@ impl HeldTitleRefusal {
         Self {
             batch,
             refusal: std::sync::Mutex::new(Some(refusal)),
+        }
+    }
+
+    /// The batch `batch` of a refusal that the call's prefetch raised or dropped (a record set's
+    /// titles made after it, `HeldTitles::with_parsed`).
+    fn raised_or_dropped(batch: usize) -> Self {
+        Self {
+            batch,
+            refusal: std::sync::Mutex::new(None),
         }
     }
 
@@ -4540,7 +4555,13 @@ impl ListedTitles<'_> {
         Vec<Vec<HitTaxonomy>>,
         shared::TaxdbNotes,
     )> {
-        let mut reported = Self::reported(hit_lists);
+        // NCBI's run ends before the batch whose read LOSAT refused, where the call is not
+        // refused (`title_refusal`, line RG-XT item X7-2h-U12): no `Hit` of it or of a later batch
+        // is written, and their subjects' headers are never read.
+        let reached = self
+            .refused_batch()
+            .map_or(hit_lists.len(), |batch| batch.min(hit_lists.len()));
+        let mut reported = Self::reported(&hit_lists[..reached]);
         reported.retain(|&rank| loads.loaded(rank));
         shared::read_reported_taxonomy(
             &database.db,

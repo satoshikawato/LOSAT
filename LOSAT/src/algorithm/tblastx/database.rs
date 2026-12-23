@@ -1587,14 +1587,18 @@ pub(crate) fn reported_subjects(
                 database.db.oid(ordinal)
             )
         })?;
+        // NCBI reads no title of a subject that only the batches after the report whose load
+        // ended the run report (line RG-XT item X7-2h-U12, the twins of TBLASTN's K-N): asked
+        // where a title, stored or of a subject with parsed Seq-ids, holds a byte outside ' ' to
+        // '~'.
+        let reached_rank = |reached: &mut Option<Vec<bool>>| {
+            reached.get_or_insert_with(|| {
+                reached_ranks(ordered, loads.reached_end(spans, queries), ordinals.len())
+            })[rank]
+        };
         let title = match header {
             ReportedHeader::Stored(stored) => {
-                // NCBI reads no title of a subject that only the batches after the report whose
-                // load ended the run report (line RG-XT item X7-2h-U12, the twin of TBLASTN's K-N).
-                let read = stored.replaced_bytes
-                    && reached.get_or_insert_with(|| {
-                        reached_ranks(ordered, loads.reached_end(spans, queries), ordinals.len())
-                    })[rank];
+                let read = stored.replaced_bytes && reached_rank(&mut reached);
                 shared::check_reported_title(
                     &database.db,
                     ordinal,
@@ -1639,10 +1643,15 @@ pub(crate) fn reported_subjects(
                         (stores.is_some(), shown.holder_tables),
                     )?;
                 }
+                let mut parsed_shown = reads.shown(shown, ordinal);
+                if written.record.replaced_title_bytes() && !reached_rank(&mut reached) {
+                    // Read by no report: nothing besides the Seq-aligns, which NCBI never makes.
+                    parsed_shown.titles = shared::TitleReads::SeqAligns;
+                }
                 shared::check_reported_parsed(
                     &database.db,
                     written.record,
-                    reads.shown(shown, ordinal),
+                    parsed_shown,
                     written.load,
                     false,
                     taxdb,

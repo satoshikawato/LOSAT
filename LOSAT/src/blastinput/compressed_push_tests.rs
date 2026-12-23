@@ -882,7 +882,8 @@ fn zstd_frames_with_the_reserved_bit_set_are_refused() {
 // 2.17.0 reads v0.5, v0.6 and v0.7 (probe of 2026-12-22, line RL4, item zstd-legacy-frames) and
 // refuses v0.1 to v0.4 (exit status 6, probe of 2026-12-22, item zstd-frame-refusals); the refusal
 // reads the 4 bytes of the magic number only, v0.1's big-endian. Any other 4 bytes are given in
-// hex: v0.1's magic number written little-endian, a plain FASTA file, bytes after a frame.
+// hex: v0.1's magic number written little-endian, a plain FASTA file, 5 or more bytes after a
+// frame (4 or fewer end the data: `frame_header_len`).
 #[test]
 fn zstd_files_with_another_magic_number_say_what_they_are() {
     let legacy = |magic: u32| {
@@ -914,7 +915,7 @@ fn zstd_files_with_another_magic_number_say_what_they_are() {
     let cases: [(&[u8], &str); 3] = [
         (&legacy(0xFD2F_B51E), "1e b5 2f fd"),
         (b">r1\nACGT\n", "3e 72 31 0a"),
-        (&[&usual[..], b"junk"].concat(), "6a 75 6e 6b"),
+        (&[&usual[..], b"junk!"].concat(), "6a 75 6e 6b"),
     ];
     for (bytes, hex) in cases {
         assert_eq!(
@@ -1348,34 +1349,4 @@ fn a_whole_frame_leaves_its_end_and_whether_it_gave_output() {
             }
         }
     }
-}
-
-#[test]
-fn tmp_probe_predictions() {
-    let dir =
-        "/home/kawato/losat-baselines/release-v020-20261025/work/v021/zstd-cut-first-frame/probe";
-    let tsv = std::fs::read_to_string(format!("{dir}/predict.tsv")).unwrap();
-    let mut rows: Vec<(String, String)> = tsv
-        .lines()
-        .skip(1)
-        .map(|line| {
-            let f: Vec<&str> = line.split('\t').collect();
-            (format!("in/{}", f[0]), f[3].to_string())
-        })
-        .collect();
-    for (name, want) in [("j2", "0"), ("j4", "0"), ("m4", "0"), ("j5", "err")] {
-        rows.push((format!("in2/{name}"), want.to_string()));
-    }
-    let mut bad = Vec::new();
-    for (name, want) in rows {
-        let bytes = std::fs::read(format!("{dir}/{name}.fa.zst")).unwrap();
-        let got = match read(Compression::Zstd, &bytes) {
-            Ok(b) => b.len().to_string(),
-            Err(_) => "err".to_string(),
-        };
-        if got != want {
-            bad.push(format!("{name} want {want} got {got}"));
-        }
-    }
-    assert!(bad.is_empty(), "{bad:#?}");
 }

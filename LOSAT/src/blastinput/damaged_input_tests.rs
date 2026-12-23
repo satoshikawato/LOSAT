@@ -402,7 +402,9 @@ fn inflate(compression: Compression, bytes: &[u8]) -> std::io::Result<Vec<u8>> {
 
 /// Every single-bit flip of the zstd CLI's files is an error or inflates to the intact bytes:
 /// the frame's checksum (and its content size, where the header has one) refuse every other
-/// content. Before the checks of `ZstdFrames::check_frame`, flips of the compressed block
+/// content. A flip that makes the frame reach past the end of the file (a larger block size)
+/// gives a start of the intact bytes, those that makeblastdb's libzstd gives out from a file
+/// that ends inside a frame (`ZstdFrames::cut`), none where the block is compressed. Before the checks of `ZstdFrames::check_frame`, flips of the compressed block
 /// inflated to other letters without an error. Frames with and without a checksum or a size
 /// still inflate one after the other.
 #[test]
@@ -422,7 +424,7 @@ fn zstd_frames_whose_checksum_or_size_does_not_match_are_errors() {
                 damaged[at] ^= 1 << bit;
                 match inflate(Compression::Zstd, &damaged) {
                     Ok(out) => assert!(
-                        out == plain,
+                        plain.starts_with(&out),
                         "{path} byte {at} bit {bit}: inflated {} bytes other than the intact ones",
                         out.len()
                     ),

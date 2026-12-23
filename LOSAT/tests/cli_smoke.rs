@@ -1027,7 +1027,8 @@ fn makeblastdb_reads_a_zstd_file_cut_short_as_makeblastdb_does() {
             );
         }
     }
-    // The frame's header cut after 6 bytes: makeblastdb's stderr and exit status.
+    // The frame's header cut after 6 bytes: makeblastdb's stderr (its error in LOSAT's words)
+    // and exit status.
     fs::write(dir.join("header.fna.zst"), &raw[..6]).unwrap();
     let from_header = build("header.fna.zst", "db_header");
     assert_eq!(from_header.status.code(), Some(1));
@@ -1035,7 +1036,7 @@ fn makeblastdb_reads_a_zstd_file_cut_short_as_makeblastdb_does() {
         String::from_utf8_lossy(&from_header.stderr),
         "Warning: [makeblastdb] \nInput file header.fna.zst does NOT appear to be FASTA \
          (processing anyway).\nAdvise validating database with 'blastdbcheck -dbtype \
-         [prot|nucl] -db ${DBNAME}'\n\nBLAST Database creation error: No sequences added\n"
+         [prot|nucl] -db ${DBNAME}'\n\nLOSAT database creation error: No sequences added\n"
     );
     let _ = fs::remove_dir_all(&dir);
 }

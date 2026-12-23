@@ -15,7 +15,7 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeFileDownloader, MemoryExampleStore } from '../../src/infra/fake/fake-examples';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
 
 const SERIAL = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (network error)';
@@ -49,6 +49,7 @@ function setup(
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
+    letters: new FakeLetterReader(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
   });

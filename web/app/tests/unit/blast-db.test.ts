@@ -41,7 +41,7 @@ import { approvedExceptions } from '../../src/domain/verification';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
-import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import type { DatabaseMemory, DatabaseSlot, RememberedDatabase } from '../../src/ports/db-memory';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
@@ -670,6 +670,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
       scanner: new FakeScanner(),
       inflater: new NodeInflater(),
       checker: new FakeInputChecker(),
+      letters: new FakeLetterReader(),
       digest: sha256Hex,
       newToken: () => `token-${++token}`,
     });

@@ -9,7 +9,7 @@
 // never takes a first line for a Seq-id that NCBI's data loaders would fetch. It refuses a record
 // over 2147483647 letters as the engine's reader does, in its words.
 import { failureText, type FastaParserKind, type FastaReader, type IndexedRecord, type InputRole, type ProgramId, type RecordKey } from 'losat/domain';
-import type { InputCheck, InputChecker, RecordScanner, ScanResponse } from 'losat/ports';
+import type { InputCheck, InputChecker, LettersRequest, RecordLetterReader, RecordLetters, RecordScanner, ScanResponse } from 'losat/ports';
 import { recordKey } from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
 import { concatBytes } from '../bytes';
@@ -32,6 +32,25 @@ export class FakeScanner implements RecordScanner {
     const parts: Uint8Array[] = [];
     for await (const chunk of chunks) parts.push(chunk.slice());
     return fakeScan(concatBytes(parts), reader.program, reader.role);
+  }
+}
+
+/** The letters of records as the fake scan counts them, in chunks of `chunkLetters`. */
+export class FakeLetterReader implements RecordLetterReader {
+  constructor(private readonly chunkLetters = 1024 * 1024) {}
+
+  async *letters({ reader, records }: LettersRequest, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<RecordLetters, void, void> {
+    const parts: Uint8Array[] = [];
+    for await (const chunk of chunks) parts.push(chunk.slice());
+    const wanted = new Map(records.map(({ record, length }) => [record, { letters: new Uint8Array(length), count: 0 }]));
+    fakeScan(concatBytes(parts), reader.program, reader.role, (index, letter, repeats) => {
+      const of = wanted.get(index);
+      of?.letters.fill(letter, of.count, (of.count += repeats));
+    });
+    for (const [record, { letters, count }] of wanted) {
+      if (count !== letters.length) throw new Error(`the engine read ${count} letters in a record of ${letters.length}`);
+      for (let at = 0; at < count; at += this.chunkLetters) yield { record, letters: letters.slice(at, at + this.chunkLetters) };
+    }
   }
 }
 
@@ -58,6 +77,8 @@ interface Builder {
   /** The residues of its data lines (NCBI's `m_SeqData`), which a gap does not fill. */
   stored: number;
   readonly counts: number[];
+  /** Told each letter of the record as it is read, with how many of it follow one another. */
+  readonly onLetters: (letter: number, repeats: number) => void;
 }
 
 /** `isspace` of the C locale. */
@@ -99,7 +120,9 @@ function gapSize(bytes: Uint8Array, at: number, end: number): number {
 /** Adds a gap line's letters to a record: `N` for kind 1, `X` for kind 2. */
 function gap(bytes: Uint8Array, at: number, end: number, builder: Builder, parser: FastaParserKind): void {
   const size = gapSize(bytes, at, end);
-  builder.counts[parser === 1 ? 0x4e : 0x58]! += size;
+  const letter = parser === 1 ? 0x4e : 0x58;
+  builder.onLetters(letter, size);
+  builder.counts[letter]! += size;
   builder.length += size;
 }
 
@@ -138,12 +161,24 @@ function plausible(line: readonly number[]): boolean {
  * The records of `bytes` as the engine's reader of `program`'s input of `role` reads them, and the reader's error that ends
  * them; rejects with the reader's refusal of a record over 2147483647 letters, in its words (line WQA's D13 (d)).
  */
-export function fakeScan(bytes: Uint8Array, program: ProgramId, role: InputRole): ScanResponse {
+export function fakeScan(
+  bytes: Uint8Array,
+  program: ProgramId,
+  role: InputRole,
+  onLetters?: (record: number, letter: number, repeats: number) => void,
+): ScanResponse {
   const parser = fastaParser(programById(program), role);
   const records: IndexedRecord[] = [];
   let current: Builder | undefined;
   let needDefline = true;
   let lineNumber = 0;
+  const newBuilder = (id: string, headerOffset: number, sequenceOffset: number): Builder => {
+    const record = records.length;
+    return {
+      ...{ id, headerOffset, sequenceOffset, length: 0, stored: 0, counts: new Array<number>(256).fill(0) },
+      onLetters: (letter, repeats) => onLetters?.(record, letter, repeats),
+    };
+  };
   const close = (end: number) => {
     if (current !== undefined) records.push(finish(current, records.length, end));
   };
@@ -192,10 +227,6 @@ export function fakeScan(bytes: Uint8Array, program: ProgramId, role: InputRole)
   return { records };
 }
 
-function newBuilder(id: string, headerOffset: number, sequenceOffset: number): Builder {
-  return { id, headerOffset, sequenceOffset, length: 0, stored: 0, counts: new Array<number>(256).fill(0) };
-}
-
 /** A data line from its first byte other than white space: its stored residues until a `;`. */
 function dataLine(bytes: Uint8Array, at: number, end: number, line: number, builder: Builder, parser: FastaParserKind): void {
   let checked: number[] = [...bytes.subarray(at, end)];
@@ -214,6 +245,7 @@ function dataLine(bytes: Uint8Array, at: number, end: number, line: number, buil
   for (let i = at; i < end && bytes[i] !== SEMICOLON; i++) {
     const residue = stored(bytes[i]!, parser);
     if (residue === undefined) continue;
+    builder.onLetters(residue, 1);
     builder.counts[residue]!++;
     builder.length++;
     builder.stored++;

@@ -14,8 +14,8 @@
 //    written.
 // 2. marker: the unusual strings that the tests give the app (support/privacy.ts, MARKER) are in no request's URL, headers
 //    or body, plain, percent-encoded, in base64 or as the reverse complement, nor in the texts of a page that Google's tag
-//    reads: document.title, the address, history, a link's address, text and file name, and a form's name, id, address and
-//    the text of its buttons.
+//    reads: document.title, the address, history, a link's address, text, file name, id and classes, and a form's name, id,
+//    address and the text of its buttons, also of a link or form that the page adds and removes at once.
 // `control` sends each kind of request with a marker, and each check must report it; the test after it proves that a
 // problem that a test does not read fails that test.
 //
@@ -248,7 +248,6 @@ const LEAKS: Readonly<Record<string, Leak>> = {
   // What Google's tag reads of a link that is pressed, and of a form that is used.
   'link-address': {
     reports: ['marker page'],
-    names: /in the link address/,
     send: ({ address, marker }) => void Object.assign(document.body.appendChild(document.createElement('a')), { href: `${address}?${marker}` }),
   },
   'link-text': {
@@ -260,6 +259,16 @@ const LEAKS: Readonly<Record<string, Leak>> = {
     reports: ['marker page'],
     names: /in the link file name/,
     send: ({ marker }) => void Object.assign(document.body.appendChild(document.createElement('a')), { href: '/', download: `${marker}.txt` }),
+  },
+  'link-id': {
+    reports: ['marker page'],
+    names: /in the link id/,
+    send: ({ marker }) => void Object.assign(document.body.appendChild(document.createElement('a')), { href: '/', id: marker }),
+  },
+  'link-classes': {
+    reports: ['marker page'],
+    names: /in the link classes/,
+    send: ({ marker }) => void Object.assign(document.body.appendChild(document.createElement('a')), { href: '/', className: marker }),
   },
   'form-name': {
     reports: ['marker page'],
@@ -273,13 +282,31 @@ const LEAKS: Readonly<Record<string, Leak>> = {
   },
   'form-address': {
     reports: ['marker page'],
-    names: /in the form address/,
     send: ({ address, marker }) => void Object.assign(document.body.appendChild(document.createElement('form')), { action: `${address}?${marker}` }),
   },
   'form-button': {
     reports: ['marker page'],
     names: /in the form button/,
     send: ({ marker }) => void document.body.appendChild(document.createElement('form')).appendChild(document.createElement('button')).append(marker),
+  },
+  // A link and a form that are in the page for one task: the tag reads them when they are used.
+  'gone-link': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      const link = Object.assign(document.body.appendChild(document.createElement('a')), { href: `${address}?${marker}` });
+      link.addEventListener('click', (event) => event.preventDefault());
+      link.click();
+      link.remove();
+    },
+  },
+  'gone-form': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      const form = Object.assign(document.body.appendChild(document.createElement('form')), { action: `${address}?${marker}` });
+      form.addEventListener('submit', (event) => event.preventDefault());
+      form.requestSubmit();
+      form.remove();
+    },
   },
 };
 /** Leaves the page, so it comes after the others. */

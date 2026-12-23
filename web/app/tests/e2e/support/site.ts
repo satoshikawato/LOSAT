@@ -1,5 +1,6 @@
-// A deployed site for offline.spec.ts and analytics.spec.ts: a server of one test that sends the files of a built site with the headers of its
-// _headers, as Cloudflare does, and that can be stopped, deploy another release, lose a file or cut a transfer.
+// A deployed site, for the tests of what the site's service worker and Google's tag do on one: a server of one test that
+// sends the files of a built site with the headers of its _headers, as Cloudflare does, and that can be stopped, deploy
+// another release, lose a file or cut a transfer.
 //
 // The server is stopped, not emulated away: Playwright's `setOffline` does not reach the requests of a service worker in
 // Firefox, and in WebKit it fails the navigations that the service worker would answer (line W7, docs/evidence).

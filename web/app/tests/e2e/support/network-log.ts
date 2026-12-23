@@ -409,8 +409,10 @@ export class NetworkLog {
 
 /**
  * In each page, the texts that Google's tag reads (docs/web/analytics.md) go to the test as they are set: every state and
- * address given to history, every title, each link's address, text and file name (`download`), and each form's name, id,
- * address and the text of its buttons. The address of the page is in the events (`watch`).
+ * address given to history, every title, each link's address, text, file name (`download`), id and classes, and each form's
+ * name, id, address and the text of its buttons. The address of the page is in the events (`watch`). A link or form is read
+ * where each change of the page names it (the nodes that the change adds, and the link or form that it changes), not in the
+ * page as it is when the changes are read: so a link that the page adds, presses and removes at once is read too.
  */
 function watchPlaces(): void {
   const tell = (globalThis as unknown as { __privacyPlace(text: string): Promise<void> }).__privacyPlace;
@@ -427,14 +429,18 @@ function watchPlaces(): void {
     told.add(`${place}: ${text}`);
     void tell(`${place}: ${text}`);
   };
-  new MutationObserver(() => {
-    once('document.title', document.title);
-    for (const link of document.querySelectorAll('a[href], area[href]')) {
+  const LINKS = 'a[href], area[href]';
+  /** Reads the links and forms in `root`, `root` itself among them. */
+  const read = (root: Document | Element): void => {
+    const within = (selector: string): Element[] => [...(root instanceof Element && root.matches(selector) ? [root] : []), ...root.querySelectorAll(selector)];
+    for (const link of within(LINKS)) {
       once('link address', link.getAttribute('href'));
       once('link text', link.textContent);
       once('link file name', link.getAttribute('download'));
+      once('link id', link.getAttribute('id'));
+      once('link classes', link.getAttribute('class'));
     }
-    for (const form of document.querySelectorAll('form')) {
+    for (const form of within('form')) {
       once('form name', form.getAttribute('name'));
       once('form id', form.getAttribute('id'));
       once('form address', form.getAttribute('action'));
@@ -442,11 +448,23 @@ function watchPlaces(): void {
         once('form button', button.textContent || button.getAttribute('value'));
       }
     }
+  };
+  read(document);
+  new MutationObserver((changes) => {
+    once('document.title', document.title);
+    for (const { target, addedNodes } of changes) {
+      for (const node of addedNodes) if (node instanceof Element) read(node);
+      const changed = target instanceof Element ? target : target.parentElement;
+      for (const selector of [LINKS, 'form']) {
+        const holder = changed?.closest(selector);
+        if (holder) read(holder);
+      }
+    }
   }).observe(document, {
     subtree: true,
     childList: true,
     characterData: true,
     attributes: true,
-    attributeFilter: ['href', 'download', 'name', 'id', 'action', 'value'],
+    attributeFilter: ['href', 'download', 'id', 'class', 'name', 'action', 'value'],
   });
 }

@@ -11266,10 +11266,24 @@ impl<'a> BlastpReports<'a> {
     /// results NCBI formats with no prefetch (`DomainPrefetch::None`), as a prefetch at the limit 0
     /// loads nothing (`s_PreFetchSeqs`, the one reader of the limit), else `limit`.
     fn prefetch_limit(&self, limit: Option<i32>) -> Option<i32> {
-        match self.domain_results.map(|domain| domain.prefetch) {
-            Some(DomainPrefetch::None) => Some(0),
-            _ => limit,
+        if self.prefetches() {
+            limit
+        } else {
+            Some(0)
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-491
+    /// Whether NCBI prefetches the call's results: not a domain section with rounds
+    /// (`DomainPrefetch::None`), which NCBI formats before the batch's round 1 is prefetched, and
+    /// whose call reads no `PRE_FETCH_SEQS_LIMIT` then (`report_prep::refuse_prefetch_environment`):
+    /// a value that NCBI cannot convert fails round 1's prefetch, after the sections
+    /// (`psi_round::round_one_error`).
+    fn prefetches(&self) -> bool {
+        !matches!(
+            self.domain_results.map(|domain| domain.prefetch),
+            Some(DomainPrefetch::None)
+        )
     }
 
     /// The database whose walk loads the call's `Hit`s of its held reports

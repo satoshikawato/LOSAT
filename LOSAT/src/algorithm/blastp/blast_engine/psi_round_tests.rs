@@ -376,6 +376,30 @@ fn a_domain_section_takes_the_walk_of_its_query_s_failed_call() {
     assert!(failed_db_walk(&anyhow::anyhow!("stop"), 1).is_none());
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-504 (cited at
+// `fails_after_sections`).
+// Line PS (deltablast -show_domain_hits with rounds, PRE_FETCH_SEQS_LIMIT=abc; NCBI BLAST+ 2.17.0
+// writes the batch's domain sections, then stops at round 1's prefetch with exit status 255):
+// NCBI's own error of a batch's round 1, as a failure after the batch's reports, follows the
+// batch's domain sections; LOSAT's refusal ends the run before any byte.
+#[test]
+fn ncbi_s_own_error_of_round_one_follows_the_domain_sections() {
+    let native = || crate::cli::NativeError {
+        exit: 2,
+        message: b"BLAST Database error: DB contains no accession info.\n".to_vec(),
+    };
+    assert!(fails_after_sections(&native().into()));
+    assert!(fails_after_sections(
+        &ErrorAfterBatchReports::of_batch(1, native().into()).into()
+    ));
+    assert!(fails_after_sections(
+        &ErrorAfterBatchReports::of_batch(1, anyhow::anyhow!("a refusal")).into()
+    ));
+    assert!(!fails_after_sections(&anyhow::anyhow!(
+        "this is not supported by LOSAT's deltablast"
+    )));
+}
+
 // Line PS, PS15b-7 (deltablast -show_domain_hits -num_iterations 0 with batches of several
 // queries whose batch's last query has domain Hits, NCBI BLAST+ 2.17.0 rows
 // `db.dl15b6.hm.it0.b2sw.15` and `.16`): the first query's round 1 follows the last section of its

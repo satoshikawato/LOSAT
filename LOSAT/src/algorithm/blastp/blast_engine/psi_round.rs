@@ -1533,14 +1533,14 @@ fn domain_call_error(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,489-491
 /// The error `error` of a deltablast batch's round 1: of its prefetch's share (`batch_pass`) or of
-/// the call of the query `failed` (`prefetch_call`), with what NCBI writes before it. Where it
-/// fails after the batch's reports (`ErrorAfterBatchReports`) with rounds, NCBI has formatted the
-/// batch's domain sections (`sections`, not yet reported; none with one round, whose sections
+/// the call of the query `failed` (`prefetch_call`), with what NCBI writes before it. Where NCBI
+/// meets it after the batch's domain sections (`fails_after_sections`) with rounds, NCBI has
+/// formatted those sections (`sections`, not yet reported; none with one round, whose sections
 /// come after) before the prefetch that failed: they are reported first
 /// (`report_sections_first`), the batch's first with the walk of `-db` of its query's call
 /// (`next`, prefetched; else the one that `error` carries, which the failed call made before it
 /// failed, `ErrorAfterBatchReports::made_first_walk`), then the round's error
-/// (`round_call_error`). Any other error is given back as it is.
+/// (`round_call_error`). LOSAT's refusals are given back as they are.
 fn round_one_error(
     error: anyhow::Error,
     sections: Vec<(
@@ -1553,7 +1553,7 @@ fn round_one_error(
     scope_records: super::ScopeRecords<'_>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<anyhow::Error> {
-    if !error.is::<ErrorAfterBatchReports>() {
+    if !fails_after_sections(&error) {
         return Ok(error);
     }
     report_sections_first(
@@ -1563,6 +1563,18 @@ fn round_one_error(
         outputs,
     )?;
     round_call_error(error, run.args, 1, &[], run.subject_source, outputs)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-504
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
+/// Whether NCBI meets the error `error` of a deltablast batch's round 1 (`round_one_error`) after
+/// it formatted the batch's domain sections, as everything of the batch's round 1 comes after them
+/// (`DoPsiBlastIterations`): a failure after the batch's reports (`ErrorAfterBatchReports`), or
+/// NCBI's own error (`NativeError`: its read of `PRE_FETCH_SEQS_LIMIT` at round 1's prefetch,
+/// whose domain sections read none, `BlastpReports::prefetches`; the reader's errors of that
+/// prefetch, `batch_pass`). LOSAT's refusals end the run before any byte.
+fn fails_after_sections(error: &anyhow::Error) -> bool {
+    error.is::<ErrorAfterBatchReports>() || error.is::<crate::cli::NativeError>()
 }
 
 /// The walk of `-db` that the call of the query `failed` made before it failed with `error`
@@ -2237,10 +2249,9 @@ fn search_delta_batch(
             }
             continue;
         }
-        // The share of the batch's one prefetch: its failure is the round's (`round_one_error`),
-        // though `batch_pass` fails with no `ErrorAfterBatchReports` (its errors are the
-        // reader's, `common::database::database_error`, of `call_share`'s asks), which comes
-        // back as it is.
+        // The share of the batch's one prefetch: its failure is the round's (`round_one_error`):
+        // the reader's errors of `call_share`'s asks (`common::database::database_error`), NCBI's
+        // own of that prefetch after the batch's sections, or LOSAT's refusals.
         let (pass_call, pass, others) =
             match batch_pass(run, scope_records, &mut held, (xml, &outputs.formats)) {
                 Ok(pass) => pass,

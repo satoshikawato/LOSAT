@@ -5149,7 +5149,8 @@ pub(super) fn recounts_letters_only(
 /// request to `outputs`), and NCBI's error is returned. Otherwise the call's limit, which the call
 /// holds (`report_values`) and every reader of its prefetch takes: `None` where the variable is not
 /// set, or where the archive alone is written and NCBI cannot convert its value (that archive is
-/// written without the prefetch).
+/// written without the prefetch), or for a domain section with rounds, which NCBI formats with no
+/// prefetch (`BlastpReports::prefetches`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-734
 pub(super) fn refuse_prefetch_environment(
@@ -5181,7 +5182,12 @@ pub(super) fn refuse_prefetch_environment(
     // the batches' loop of the prefetch and the scope's posts (`prefetch_reported_subjects`,
     // `batch_scope_posts`) and the check of the scope's finds (`resolve_seen_queries`) take it;
     // a domain section with rounds, which NCBI formats with no prefetch, takes the limit 0 at
-    // every one of them alike (`BlastpReports::prefetch_limit`).
+    // every one of them alike (`BlastpReports::prefetch_limit`), and reads no variable: NCBI's
+    // first read is round 1's prefetch, which fails after the batch's sections
+    // (`BlastpReports::prefetches`, `psi_round::round_one_error`).
+    if !reports.prefetches() {
+        return Ok(None);
+    }
     let archive_alone = outputs.only_archive() && !args.archive_after_prefetch();
     let error = match crate::blastinput::app::prefetch_seqs_limit() {
         Err(error) if !archive_alone => error,

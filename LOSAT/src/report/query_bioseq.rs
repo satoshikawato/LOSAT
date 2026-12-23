@@ -3629,20 +3629,20 @@ pub(crate) fn check(
     // query, which no report of the round holds (never that later query's own record,
     // `own_record_of_another_batch`).
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
-    let kept = (run.shows() && found_load_effect(run, subject).is_none())
-        .then(|| several_kept_refused(seen, named, run, (found, span.clone(), batch), keys));
-    let noted = matches!(kept, Some(None)).then(|| {
-        seen.note_found(
-            query,
-            ordinal,
-            (keys, subject.alignment_id()),
-            Some(found.weak()),
-            (span, run.known.clone()),
-            (&record, run.skipped),
-            run.protein,
-            (named.of_several(), to),
-        )
-    });
+    let kept = several_kept_refused(seen, named, run, (found, span.clone(), batch), keys);
+    let noted =
+        (run.shows() && found_load_effect(run, subject).is_none() && kept.is_none()).then(|| {
+            seen.note_found(
+                query,
+                ordinal,
+                (keys, subject.alignment_id()),
+                Some(found.weak()),
+                (span, run.known.clone()),
+                (&record, run.skipped),
+                run.protein,
+                (named.of_several(), to),
+            )
+        });
     if noted == Some(Ok(())) {
         if !earlier_batch(
             named,
@@ -3671,7 +3671,7 @@ pub(crate) fn check(
         let find = EarlierFind::SeqAlign { weak: found.weak() };
         return Err(named.earlier_batch_refusal(subject, program, find));
     }
-    let found = kept.flatten().unwrap_or(found);
+    let found = kept.unwrap_or(found);
     // A find that is not noted (a weak find that NCBI's exact rule does not surely take, one
     // whose holder the caller does not have or whose tabular ids LOSAT refuses, a sequence that
     // the run loads, several queries whose first added NCBI's walk does not determine, the find

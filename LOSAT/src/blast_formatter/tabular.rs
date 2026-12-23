@@ -1034,7 +1034,11 @@ fn repeated_bioseq(
 /// another handle aside (another name or release of an accession.version, `id 7` and
 /// `str "7"`; review 4, cells `M11a` and `M11b`): which Bioseq a later handle of a family
 /// finds is the object's scope's order of lookups ([`SubjectScope::replay`]; review 6 M-r).
-/// `Finds::Several` is the walk's pick that LOSAT does not follow.
+/// `Finds::Several` is the walk's pick that LOSAT does not follow. blast_formatter's
+/// lookups know the handles wherever a `-subject` Bioseq holds a name alone (`ScopeBioseqs`
+/// keeps them for its trees), so they find or skip that Bioseq as NCBI does and never refuse it:
+/// NCBI's own `-subject` archive of probe n_s1 is written (line RG-KB item 12i-d, decision
+/// KB-12id-1); one that asks `Unknown` has no name alone among the `-subject` Bioseqs to find.
 fn subject_finds<'h>(
     index: &ScopeIndex,
     among: Option<&[bool]>,

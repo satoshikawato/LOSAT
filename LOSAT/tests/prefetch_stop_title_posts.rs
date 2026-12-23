@@ -438,6 +438,151 @@ fn tblastn_drops_the_reported_title_refusals_of_a_batch_after_a_load_that_ends_t
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// NCBI BLAST+ 2.17.0's posts of the titles `f00 fam\xE9` to `f05 fam\xE9` of `tc_fam5`'s family
+/// A, as a batch's Seq-aligns read them in TBLASTN.
+fn family_a_posts() -> Vec<u8> {
+    let mut posts = Vec::new();
+    for oid in 0..6 {
+        posts.extend_from_slice(b"Error: (803.7) [tblastn] Blast-def-line-set.E.title\n");
+        posts.extend_from_slice(b"Bad char [0xE9] in string at byte 16\n");
+        posts.extend_from_slice(format!("f{oid:02} fam").as_bytes());
+        posts.extend_from_slice(b"\xe9\n");
+    }
+    posts
+}
+
+/// Review RV_U10 F1 (line RG-XT unit U10, the twin of K-N for a subject with parsed Seq-ids):
+/// `multidb/mix2_qt` then V5's w1 (`tc_qv5`) on `multidb/na multidb/nnp tchar/tc_v5_n` with
+/// `PRE_FETCH_SEQS_LIMIT=0`, in `-outfmt "6 qseqid slen"`: the second query's report ends the run
+/// (as above). With a batch per query NCBI BLAST+ 2.17.0 never searches w1's batch, and writes the
+/// two rows and the stop error (exit status 2); in one batch its Seq-aligns post w1's title
+/// (`tc_v5`'s parsed `lcl|v5w1`) before the reports, which never read it (the local NCBI BLAST+
+/// 2.17.0, cells `f1_mw_b1_slen` and `f1_mw_one_slen` of U10F). LOSAT refused w1's title in both
+/// (its check of a reported subject with parsed Seq-ids did not ask what the run reads).
+#[test]
+fn tblastn_drops_the_parsed_title_refusals_of_the_queries_after_a_load_that_ends_the_run() {
+    let dir = temp_dir("tblastn-parsed-after-load-end");
+    let query = query(&dir, "mw.faa", &["multidb/mix2_qt.faa", "tchar/tc_qv5.faa"]);
+    let db = ["multidb/na", "multidb/nnp", "tchar/tc_v5_n"];
+    let rows = b"mix2_u\t1043\nP69905.2\t577\n";
+    let mut one_batch = post("tblastn");
+    one_batch.extend_from_slice(STOP);
+    for (cell, env, stderr) in [
+        (
+            "a batch per query",
+            &[("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")][..],
+            STOP,
+        ),
+        (
+            "one batch",
+            &[("PRE_FETCH_SEQS_LIMIT", "0")][..],
+            &one_batch[..],
+        ),
+    ] {
+        let extra = ["-evalue", "1e-10"];
+        let output = tchar_run(
+            &dir,
+            "tblastn",
+            (&query, &extra),
+            &db,
+            (env, "6 qseqid slen"),
+        );
+        check_cell(&format!("tblastn mw {cell}"), output, stderr, rows, 2);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The batches after the report whose load ends the run in a search restricted by a taxid list
+/// (`-negative_taxids 999999`, which no subject has; NCBI BLAST+ 2.17.0 and LOSAT write the
+/// message of the list's missing taxonomy files first), a batch per query: NCBI never searches
+/// them, so neither the title of w1 (`tc_v5`, parsed Seq-ids) nor those of FAM's A (`tc_fam5`) is
+/// read; a batch that the run reaches but whose subject no load reads would be refused there (its
+/// traceback reads the restricted volume's headers, `common::database::check_reported_title`).
+/// NCBI writes the two rows and the stop error, exit status 2 (the local NCBI BLAST+ 2.17.0, cells
+/// `nv_mw_b1` and `nv_negativetaxi_b1` of U10F).
+#[test]
+fn tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run() {
+    let dir = temp_dir("tblastn-restricted-after-load-end");
+    let mut stderr = b"The -taxids command line option requires additional data files. Please see \
+        the section 'Taxonomic filtering for BLAST databases' in \
+        https://www.ncbi.nlm.nih.gov/books/NBK569839/ for details.\n"
+        .to_vec();
+    stderr.extend_from_slice(STOP);
+    let env = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    let extra = ["-evalue", "1e-10", "-negative_taxids", "999999"];
+    for (name, third, db) in [
+        ("mw.faa", "tchar/tc_qv5.faa", "tchar/tc_v5_n"),
+        ("ma.faa", "tchar/tc_qaba.faa", "tchar/tc_fam5_n"),
+    ] {
+        let text = std::fs::read_to_string(fixtures().join(third)).unwrap();
+        let first: String = text.split_inclusive('\n').take(2).collect();
+        let mix = std::fs::read_to_string(fixtures().join("multidb/mix2_qt.faa")).unwrap();
+        let query = dir.join(name);
+        std::fs::write(&query, format!("{mix}{first}")).unwrap();
+        let output = tchar_run(
+            &dir,
+            "tblastn",
+            (&query, &extra),
+            &["multidb/na", "multidb/nnp", db],
+            (&env, "6 qseqid slen"),
+        );
+        let rows = b"mix2_u\t1043\nP69905.2\t577\n";
+        check_cell(&format!("tblastn {name}"), output, &stderr, rows, 2);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Review RV_U10 F2 (line RG-XT unit U10): in the batch whose report ends the run, the subjects
+/// that only the reports after it, or the `Hit`s after the one that threw, show are read by NCBI's
+/// Seq-aligns alone, whose posts LOSAT writes: `tc_fam5`'s family A (titles with 0xE9, no parsed
+/// Seq-ids) on `multidb/na multidb/nnp tchar/tc_fam5_n` with `PRE_FETCH_SEQS_LIMIT=0`, in
+/// `-outfmt "6 qseqid slen"`, after `multidb/mix2_qt` in one batch (A's query third), and as the
+/// last hits of P69905's report (one query of P69905's letters then A's, after `mix2_u`, a batch
+/// each). NCBI BLAST+ 2.17.0 posts the six titles as the batch makes its Seq-aligns, writes the
+/// rows before the throw and stops (exit status 2; the local NCBI BLAST+ 2.17.0, cells
+/// `f2_one_slen` and `wr_b1_slen` of U10F). LOSAT refused the first title (database sequence 17):
+/// it took every subject of a batch that the run reaches as read by a report.
+#[test]
+fn tblastn_posts_the_seq_aligns_titles_alone_of_the_hits_after_a_load_that_ends_the_run() {
+    let dir = temp_dir("tblastn-seq-aligns-after-load-end");
+    let mix = std::fs::read_to_string(fixtures().join("multidb/mix2_qt.faa")).unwrap();
+    let mix: Vec<&str> = mix.split_inclusive('\n').collect();
+    let a = letters("tchar/tc_qaba.faa");
+    let p69905: String = mix[5..].iter().map(|line| line.trim_end()).collect();
+    let db = ["multidb/na", "multidb/nnp", "tchar/tc_fam5_n"];
+    let mut stderr = family_a_posts();
+    stderr.extend_from_slice(STOP);
+    let one_batch = [("PRE_FETCH_SEQS_LIMIT", "0")];
+    let each = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
+    for (name, text, env, written) in [
+        (
+            "ma.faa",
+            format!("{}>qa famA\n{a}\n", mix.concat()),
+            &one_batch[..],
+            &b"mix2_u\t1043\nP69905.2\t577\n"[..],
+        ),
+        (
+            "mpa.faa",
+            format!("{}>pa P69905 then famA\n{p69905}{a}\n", mix[..4].concat()),
+            &each[..],
+            &b"mix2_u\t1043\npa\t577\n"[..],
+        ),
+    ] {
+        let query = dir.join(name);
+        std::fs::write(&query, text).unwrap();
+        let extra = ["-evalue", "1e-10"];
+        let output = tchar_run(
+            &dir,
+            "tblastn",
+            (&query, &extra),
+            &db,
+            (env, "6 qseqid slen"),
+        );
+        check_cell(&format!("tblastn {name}"), output, &stderr, written, 2);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Where no batch before stops, the run reaches the batch whose title reads, or whose posts before
 /// NCBI's reader error, LOSAT refuses: the refusal is the run's, before any byte (`tc_qv5z` in
 /// `tc_v5z_n`, where w1 hits nothing, and `tc_qv5du` in `tc_du5_n`; NCBI writes V5Z's row with

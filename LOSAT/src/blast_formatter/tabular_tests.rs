@@ -466,7 +466,9 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
         believe: false,
         format,
     };
-    let Located::Found(entries) = located_queries(&ok_inputs, &[], &queries).unwrap() else {
+    let Located::Found(entries) =
+        located_queries(&ok_inputs, &[], &ScopeIndex::default(), &queries).unwrap()
+    else {
         panic!("expected unresolved local query entry on bpgb");
     };
     assert_eq!(entries.len(), 1);
@@ -479,7 +481,7 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
         believe: false,
         format,
     };
-    let Err(err) = located_queries(&err_inputs, &[], &queries) else {
+    let Err(err) = located_queries(&err_inputs, &[], &ScopeIndex::default(), &queries) else {
         panic!("located_queries should refuse lookup Err");
     };
     assert!(
@@ -488,7 +490,7 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
     );
 
     // `QueryLookups::database`: `Ok(None)` falls back to the unresolved query; `Err` refuses.
-    let scope = ScopeBioseqs::new(&entries, &[], &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&entries, &[], ScopeIndex::default(), &LoaderRun::default());
     let mut ok_lookups = QueryLookups::new();
     let mut ok_subjects = Subjects::default();
     assert_eq!(
@@ -664,7 +666,7 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
             QueryEntry::new(Bioseq::of(bioseq), true)
         })
         .collect();
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&queries, &[], ScopeIndex::default(), &LoaderRun::default());
     let id = |q: usize| queries[q].bioseq().unwrap().ids().next().unwrap();
     // The repeats of the first (2 and 4) find it, as it finds itself.
     assert_eq!(scope.queries_holding(id(0)), Some(Finds::One(0)));
@@ -732,7 +734,7 @@ fn the_found_bioseqs_are_what_the_scope_finds_for_each_query() {
             QueryEntry::new(Bioseq::of(bioseq), true)
         })
         .collect();
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&queries, &[], ScopeIndex::default(), &LoaderRun::default());
     for (q, query) in queries.iter().enumerate() {
         let [query_id, result_id] = query.seq_ids();
         assert_eq!(
@@ -1118,6 +1120,93 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-246
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1074-1086
+/// The scope index of an archive's `-subject` Bioseqs is made once and handed to each of their
+/// lookups (`archive_subject_index`): the query locations' (`located_queries`), the scope's
+/// (`located_loads`, `ScopeBioseqs::new`) and the places' (`archived_subjects`), which find what
+/// an index made for each of them alone finds. A location of an id of two unequal copies finds the
+/// first added, and the archive writes that copy in the later copy's place.
+#[test]
+fn one_subject_index_serves_the_locations_the_scope_and_the_places() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = |id: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ {id} }}, inst {{ repr raw, mol aa, length {}, seq-data ncbieaa \
+             \"{letters}\" }} }}",
+            letters.len()
+        )
+    };
+    let seqs = [
+        seq("local str \"s1\"", "MKVL"),
+        seq("local str \"s1\"", "MKVA"),
+        seq("local str \"s2\"", "MKVC"),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let subjects: Vec<Bioseq<'_>> = (0..seqs.len())
+        .map(|n| {
+            let item = set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
+            Bioseq::of(item.choice().1)
+        })
+        .collect();
+    let locations: Vec<_> = ["s1", "s2"]
+        .iter()
+        .map(|id| {
+            let text = format!("Seq-loc ::= whole local str \"{id}\"");
+            let (value, posts) = read_document(text.as_bytes(), named::SEQ_LOC, Names::STRATEGY);
+            assert!(posts.is_empty(), "{posts:?}");
+            value.unwrap()
+        })
+        .collect();
+    let queries = Queries::SeqLocList(locations);
+    let taxdb = TaxdbRun::default();
+    let loaders = LoaderRun::default();
+    let inputs = ScopeInputs {
+        database: None,
+        taxdb: &taxdb,
+        loaders: &loaders,
+        believe: false,
+        format: super::super::refusals::ARCHIVE_FORMATS,
+    };
+    let places = |found: &[Bioseq<'_>]| found.iter().map(|b| b.place()).collect::<Vec<_>>();
+    let located_places = |subject_ids: &ScopeIndex| {
+        let Located::Found(entries) =
+            located_queries(&inputs, &subjects, subject_ids, &queries).unwrap()
+        else {
+            panic!("every location names a -subject Bioseq");
+        };
+        let found: Vec<Bioseq<'_>> = entries.iter().map(|q| q.bioseq().unwrap()).collect();
+        (entries, places(&found))
+    };
+
+    let (subject_ids, best) = archive_subject_index(&subjects);
+    // Each best id is its Bioseq's first id, whose keys the index made: none is made again.
+    assert!(best.iter().all(|(id, kept)| id.is_some() && kept.is_some()));
+    let (entries, found) = located_places(&subject_ids);
+    assert_eq!(found, places(&[subjects[0], subjects[2]]));
+    assert_eq!(
+        found,
+        located_places(&scope_index(&subjects, |_, _, _| {})).1
+    );
+
+    let (blocks, texts, archived) =
+        located_loads(&inputs, &entries, &subjects, subject_ids, best).unwrap();
+    assert_eq!(blocks, [0, 1]);
+    assert!(texts.is_empty());
+    assert_eq!(
+        places(&archived),
+        places(&[subjects[0], subjects[0], subjects[2]])
+    );
+    let (alone, alone_best) = archive_subject_index(&subjects);
+    let archived_alone = archived_subjects(&subjects, &alone, alone_best, inputs.format).unwrap();
+    assert_eq!(places(&archived), places(&archived_alone));
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:2130-2138
 /// A Seq-align id that the `-subject` Bioseqs' keys find by a weak key alone finds a Bioseq only
@@ -1242,7 +1331,7 @@ fn a_load_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     let id = |text: &str| {
         seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
     };
-    let scope = ScopeBioseqs::new(&[], &[], &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&[], &[], ScopeIndex::default(), &LoaderRun::default());
     let found = |loads: &[&[&str]], asked: &str| {
         let mut lookups = QueryLookups::new();
         for (at, texts) in loads.iter().enumerate() {
@@ -1875,7 +1964,12 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
         .iter()
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
         .collect();
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let scope = ScopeBioseqs::new(
+        &[],
+        &subjects,
+        scope_index(&subjects, |_, _, _| {}),
+        &LoaderRun::default(),
+    );
     let sources: Vec<SubjectSource> = (0..4).map(SubjectSource::Bioseq).collect();
     let records_of = |read: TitlesRead<'_>| {
         BioseqRecords::of(
@@ -1938,7 +2032,12 @@ fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
         .iter()
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
         .collect();
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let scope = ScopeBioseqs::new(
+        &[],
+        &subjects,
+        scope_index(&subjects, |_, _, _| {}),
+        &LoaderRun::default(),
+    );
     let sources: Vec<SubjectSource> = (0..6).map(SubjectSource::Bioseq).collect();
     // Whether each Bioseq has titles, and whether it is refused, by subject index.
     let read = |titles_read: TitlesRead<'_>| {
@@ -2034,7 +2133,12 @@ fn a_subject_local_id_among_other_ids_takes_the_generated_title_s_first_word() {
         .iter()
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
         .collect();
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let scope = ScopeBioseqs::new(
+        &[],
+        &subjects,
+        scope_index(&subjects, |_, _, _| {}),
+        &LoaderRun::default(),
+    );
     let sources: Vec<SubjectSource> = (0..cases.len()).map(SubjectSource::Bioseq).collect();
     let printed = vec![true; cases.len()];
     for believe in [false, true] {

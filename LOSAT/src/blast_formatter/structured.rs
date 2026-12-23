@@ -27,9 +27,9 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, LetterCache,
-    LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups, ScopeBioseqs,
-    ScopeInputs, SubjectSource, Subjects,
+    object_queries, prefetch_object, prefetches, row_keys, scope_index, shown_of, BioseqKey,
+    LetterCache, LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups,
+    ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -874,6 +874,9 @@ impl Document {
             .as_ref()
             .map(Subject::bioseqs)
             .unwrap_or_default();
+        // The scope index of the `-subject` Bioseqs, made once for the query locations' lookups
+        // (`object_queries`) and the scope's (`ScopeBioseqs::with_query_ids`).
+        let subject_ids = scope_index(&subject_bioseqs, |_, _, _| {});
         let inputs = ObjectInputs {
             settings: args.settings,
             options: args.options,
@@ -898,6 +901,7 @@ impl Document {
                 &inputs,
                 request_queries,
                 &subject_bioseqs,
+                &subject_ids,
                 STRUCTURED_FORMATS,
             )?
         } else {
@@ -921,6 +925,7 @@ impl Document {
                             &inputs,
                             obj1,
                             &subject_bioseqs,
+                            &subject_ids,
                             STRUCTURED_FORMATS,
                         )?),
                     };
@@ -957,9 +962,13 @@ impl Document {
         // (`Obj1Queries`), else as the scope asks them here.
         let (scope, shown_by_result) = match obj1 {
             Some(Obj1Queries { ids, shown }) => (
-                ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, inputs.loaders, |at| {
-                    ids[at]
-                }),
+                ScopeBioseqs::with_query_ids(
+                    &queries,
+                    &subject_bioseqs,
+                    subject_ids,
+                    inputs.loaders,
+                    |at| ids[at],
+                ),
                 shown,
             ),
             None => {
@@ -967,6 +976,7 @@ impl Document {
                 let scope = ScopeBioseqs::with_query_ids(
                     &queries,
                     &subject_bioseqs,
+                    subject_ids,
                     inputs.loaders,
                     |at| {
                         let ids = queries[at].seq_ids();

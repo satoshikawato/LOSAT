@@ -933,16 +933,18 @@ pub(super) fn print_object(
     }
 
     let subject_bioseqs = request.subject.bioseqs();
+    let subject_ids = super::tabular::scope_index(&subject_bioseqs, |_, _, _| {});
     let queries = super::tabular::object_queries(
         inputs,
         &request.queries,
         &subject_bioseqs,
+        &subject_ids,
         PAIRWISE_FORMATS,
     )?;
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
+    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, subject_ids, inputs.loaders);
     let mut subjects = Subjects::default();
     let mut matching = MatchingRuns::default();
 

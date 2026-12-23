@@ -581,7 +581,9 @@ fn build_request_endpoints<'a>(
         None => EmitSubject::Sequences(match located_subjects {
             Some(subjects) => subjects,
             None => {
-                tabular::archived_subjects(&search.request.subject.bioseqs(), None, located.format)?
+                let subjects = search.request.subject.bioseqs();
+                let (index, best) = tabular::archive_subject_index(&subjects);
+                tabular::archived_subjects(&subjects, &index, best, located.format)?
             }
         }),
     };
@@ -625,7 +627,10 @@ fn located_endpoint<'a>(
         Some(_) => Vec::new(),
         None => search.request.subject.bioseqs(),
     };
-    let entries = match located_queries(located, &subjects, queries)? {
+    // The scope index of the `-subject` Bioseqs, made once for every lookup of them: the
+    // locations', the scope's and the places' (`tabular::archive_subject_index`).
+    let (subject_ids, best) = tabular::archive_subject_index(&subjects);
+    let entries = match located_queries(located, &subjects, &subject_ids, queries)? {
         tabular::Located::Found(entries) if !entries.iter().all(tabular::QueryEntry::found) => {
             return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE).into())
         }
@@ -634,7 +639,8 @@ fn located_endpoint<'a>(
     };
     // The loads in order, each location's query found as the tabular formats' block queries find
     // theirs (the one lookup of the object's scope, `tabular::QueryLookups`).
-    let (blocks, load_texts, archived) = tabular::located_loads(located, &entries, &subjects)?;
+    let (blocks, load_texts, archived) =
+        tabular::located_loads(located, &entries, &subjects, subject_ids, best)?;
     let locs: Vec<V<'a>> = queries.seq_locs().collect();
     // NCBI's conversion to `int` of the `TSeqPos` positions (below 2^32: the archive reader
     // reads a query position as NCBI's `Uint4` and throws NCBI's overflow past it) and length; the

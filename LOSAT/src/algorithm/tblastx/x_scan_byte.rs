@@ -213,7 +213,8 @@ trait XCand: Copy {
     type Lanes: Copy;
     /// The entry of word `k` of the block that starts at `block_first`.
     fn of(k: usize, block_first: usize) -> Self;
-    /// The entry of the word `j` words after this one.
+    /// The entry of the word `j` words after this one (the lists in steps, x86-64 only).
+    #[cfg(target_arch = "x86_64")]
     fn plus(self, j: usize) -> Self;
     /// The word's position in the block that starts at `block_first`.
     fn word(self, block_first: usize) -> usize;
@@ -265,6 +266,7 @@ impl XCand for u16 {
     fn of(k: usize, _block_first: usize) -> u16 {
         k as u16
     }
+    #[cfg(target_arch = "x86_64")]
     #[inline(always)]
     fn plus(self, j: usize) -> u16 {
         self + j as u16
@@ -340,6 +342,7 @@ impl XCand for u32 {
     fn of(k: usize, block_first: usize) -> u32 {
         (block_first + k) as u32
     }
+    #[cfg(target_arch = "x86_64")]
     #[inline(always)]
     fn plus(self, j: usize) -> u32 {
         self + j as u32

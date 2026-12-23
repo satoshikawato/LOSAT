@@ -392,27 +392,51 @@ fn bioseqs_of<'a>(entries: impl Iterator<Item = V<'a>>, out: &mut Vec<Bioseq<'a>
 /// above it in the walk (0 for one of `entries`): a set before its entries, so the Bioseqs come
 /// in the order of `CTypeConstIterator<CBioseq>` and `CBioseq_CI` (in the types of the table, a
 /// Bioseq is only the `seq` of a `Seq-entry`, and the entries of a set are its `seq-set`). The
-/// walk ends at the first error of `visit`.
+/// walk ends at the first error of `visit`. It keeps one cursor over the entries left of each
+/// open set (`walk_open_sets`): as deep as the sets nest, not as wide as they are, so `entries`
+/// of Bioseqs allocate nothing.
 pub(super) fn walk_entries<'a, E>(
     entries: impl Iterator<Item = V<'a>>,
-    mut visit: impl FnMut(V<'a>, usize) -> Result<(), E>,
+    visit: impl FnMut(V<'a>, usize) -> Result<(), E>,
 ) -> Result<(), E> {
-    let mut todo: Vec<(V<'a>, usize)> = entries.map(|entry| (entry, 0)).collect();
-    todo.reverse();
-    while let Some((entry, depth)) = todo.pop() {
-        visit(entry, depth)?;
+    walk_open_sets(
+        entries,
+        |set| set.field(member::bioseq_set::SEQ_SET).items(),
+        visit,
+    )
+}
+
+/// The walk of [`walk_entries`] with `entries_of` giving the entries of a set: the cursors of the
+/// open sets, innermost last, whose number is the depth of the entry walked.
+fn walk_open_sets<'a, I, E>(
+    mut entries: impl Iterator<Item = V<'a>>,
+    entries_of: impl Fn(V<'a>) -> I,
+    mut visit: impl FnMut(V<'a>, usize) -> Result<(), E>,
+) -> Result<(), E>
+where
+    I: Iterator<Item = V<'a>>,
+{
+    let mut open: Vec<I> = Vec::new();
+    loop {
+        let entry = match open.last_mut() {
+            Some(set) => match set.next() {
+                Some(entry) => entry,
+                None => {
+                    open.pop();
+                    continue;
+                }
+            },
+            None => match entries.next() {
+                Some(entry) => entry,
+                None => return Ok(()),
+            },
+        };
+        visit(entry, open.len())?;
         let (kind, set) = entry.choice();
         if kind != "seq" {
-            let at = todo.len();
-            todo.extend(
-                set.field(member::bioseq_set::SEQ_SET)
-                    .items()
-                    .map(|entry| (entry, depth + 1)),
-            );
-            todo[at..].reverse();
+            open.push(entries_of(set));
         }
     }
-    Ok(())
 }
 
 /// The Bioseqs of a Seq-entry (`entry_bioseqs` of its set, or its Bioseq).

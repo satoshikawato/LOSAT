@@ -700,7 +700,7 @@ fn the_copy_of_a_query_entry_holds_no_letters() {
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3952-3991
 // A request Bioseq of its letters whose annotations hold no feature that the TSE feature index
-// records (a comment feature table, a graph: `LoneBioseq::features`) takes its titles without the
+// records (a comment feature table, a graph: `BioseqReads::features`) takes its titles without the
 // index, and they are those that the index makes of it (`lone_index_titles`): no title query of
 // the index reads what those annotations add to it. One with a gene takes the index.
 #[test]
@@ -732,7 +732,7 @@ fn titles_of_annotations_without_recorded_features_are_the_index_s() {
             let (bio, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
             assert!(posts.is_empty(), "{text}: {posts:?}");
             let bio = bio.expect("a Bioseq");
-            let lone = LoneBioseq::of(&bio);
+            let lone = BioseqReads::of(&bio);
             assert_eq!(lone.features, features, "{text}");
             assert!(bioseq_needs_feature_index(&bio, false), "{text}");
             assert_eq!(lone.index_answers(&bio, false), features, "{text}");
@@ -748,11 +748,13 @@ fn titles_of_annotations_without_recorded_features_are_the_index_s() {
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3952-3991
 // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:3365-3370
 /// A query entry of `-import_search_strategy` takes the TSE feature index that makeblastdb builds
-/// (`query_entry_index`) only where the index can answer a title of one of its Bioseqs otherwise
-/// than no index does (`entry_index_answers`). Where it takes none, each title made with the index
-/// that makeblastdb builds of the copy without letters is the title made without an index: the
-/// text, the other texts, the tie, the posts, whether `CAutoDef` ran and whether a title
-/// descriptor gave the title.
+/// (`QueryEntryRule::index`) only where the index can answer a title of one of its Bioseqs
+/// otherwise than no index does (`QueryEntryRule::answers`), read as the import's walk reads the
+/// entry (`entry_rule`); the rule's part of whether makeblastdb builds the index is
+/// `entry_needs_feature_index`'s. Where it takes none, each title made with the index that
+/// makeblastdb builds of the copy without letters is the title made without an index: the text,
+/// the other texts, the tie, the posts, whether `CAutoDef` ran and whether a title descriptor
+/// gave the title.
 #[test]
 fn a_query_entry_takes_the_feature_index_only_where_it_answers_a_title() {
     use crate::report::serial::asn_types::read_document;
@@ -869,8 +871,16 @@ fn a_query_entry_takes_the_feature_index_only_where_it_answers_a_title() {
     };
     for (case, text) in &some {
         let entry = read(text);
-        assert!(entry_index_answers(&entry), "{case}");
-        let index = query_entry_index(&entry).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        let rule = entry_rule(&entry);
+        assert!(rule.answers, "{case}");
+        assert_eq!(
+            rule.builds,
+            entry_needs_feature_index(&entry, false),
+            "{case}"
+        );
+        let index = rule
+            .index(&entry)
+            .unwrap_or_else(|e| panic!("{case}: {e:?}"));
         assert!(index.is_some(), "{case}");
     }
     let int = |value: Option<&Value>| match value {
@@ -881,7 +891,13 @@ fn a_query_entry_takes_the_feature_index_only_where_it_answers_a_title() {
     let mut compared = 0;
     for (case, text) in &none {
         let entry = read(text);
-        assert!(query_entry_index(&entry).expect(case).is_none(), "{case}");
+        let rule = entry_rule(&entry);
+        assert_eq!(
+            rule.builds,
+            entry_needs_feature_index(&entry, false),
+            "{case}"
+        );
+        assert!(rule.index(&entry).expect(case).is_none(), "{case}");
         // The index that makeblastdb builds of the copy, where it builds one.
         let mut quiet = |_: &[u8]| {};
         let source = SeqEntrySource::from_root(
@@ -944,6 +960,139 @@ fn a_query_entry_takes_the_feature_index_only_where_it_answers_a_title() {
         none.len() - 2,
         "the titled entries build no index"
     );
+}
+
+/// The rule of the query entry `entry` (`QueryEntryRule`) read as the import's walk reads it
+/// (`report::archive::read::request::walk_entries`): each set before its entries, depth first,
+/// with the number of sets above it.
+fn entry_rule(entry: &Value) -> QueryEntryRule {
+    fn walk(entry: &Value, depth: usize, rule: &mut QueryEntryRule) {
+        match as_choice(entry) {
+            Some((choice, bio)) if choice == member::seq_entry::SEQ.index() => {
+                rule.bioseq(bio, depth);
+            }
+            Some((_, set)) => {
+                rule.set(set, depth);
+                let entries = set
+                    .member(member::bioseq_set::SEQ_SET.index())
+                    .and_then(as_list)
+                    .unwrap_or_default();
+                for entry in entries {
+                    walk(entry, depth + 1, rule);
+                }
+            }
+            None => {}
+        }
+    }
+    let mut rule = QueryEntryRule::default();
+    walk(entry, 0, &mut rule);
+    rule
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3952-3961
+/// A query entry's rule (`QueryEntryRule`) reads each set and Bioseq as the walk gives it, with
+/// the number of sets above it: a set's source reaches a protein in it at any depth (makeblastdb
+/// builds the index: `bioseq_needs_feature_index`), and none after the set ends, at its depth or
+/// above; what a Bioseq's title reads of it is `BioseqReads::of`'s.
+#[test]
+fn a_query_entry_rule_reads_a_set_s_source_for_the_bioseqs_in_it_alone() {
+    use crate::report::serial::asn_types::read_document;
+    let read = |text: &str, ty| {
+        let (value, posts) = read_document(text.as_bytes(), ty, Names::TEST);
+        assert!(posts.is_empty(), "{text}: {posts:?}");
+        value.unwrap_or_else(|error| panic!("{text}: {error:?}"))
+    };
+    let bioseq = |inst: &str| {
+        read(
+            &format!(
+                "Bioseq ::= {{ id {{ local str \"Q\" }}, descr {{ title \"a title\" }}, \
+                 inst {{ {inst} }} }}"
+            ),
+            named::BIOSEQ,
+        )
+    };
+    let protein = bioseq("repr raw, mol aa, length 4, seq-data ncbieaa \"MKLV\"");
+    let nucleotide = bioseq("repr raw, mol dna, length 3, seq-data iupacna \"ACG\"");
+    let source = read(
+        "Bioseq-set ::= { descr { source { org { taxname \"Homo sapiens\" } } }, seq-set { } }",
+        named::BIOSEQ_SET,
+    );
+    let plain = read("Bioseq-set ::= { seq-set { } }", named::BIOSEQ_SET);
+    enum Node<'a> {
+        Set(&'a Value),
+        Bioseq(&'a Value),
+    }
+    use Node::{Bioseq, Set};
+    let cases: [(&str, Vec<(Node, usize)>, bool); 5] = [
+        (
+            "a protein in a set with a source",
+            vec![(Set(&source), 0), (Bioseq(&protein), 1)],
+            true,
+        ),
+        (
+            "a protein two sets below a source",
+            vec![(Set(&source), 0), (Set(&plain), 1), (Bioseq(&protein), 2)],
+            true,
+        ),
+        (
+            "a protein after the set with a source",
+            vec![
+                (Set(&plain), 0),
+                (Set(&source), 1),
+                (Bioseq(&nucleotide), 2),
+                (Bioseq(&protein), 1),
+            ],
+            false,
+        ),
+        (
+            "a protein in a set after a set with a source",
+            vec![
+                (Set(&plain), 0),
+                (Set(&source), 1),
+                (Set(&plain), 1),
+                (Bioseq(&protein), 2),
+            ],
+            false,
+        ),
+        (
+            "a nucleotide in a set with a source",
+            vec![(Set(&source), 0), (Bioseq(&nucleotide), 1)],
+            false,
+        ),
+    ];
+    for (case, nodes, builds) in cases {
+        let mut rule = QueryEntryRule::default();
+        for (node, depth) in nodes {
+            match node {
+                Set(set) => rule.set(set, depth),
+                Bioseq(bio) => {
+                    let reads = rule.bioseq(bio, depth);
+                    let own = BioseqReads::of(bio);
+                    assert!(std::ptr::eq(reads.descr, own.descr), "{case}");
+                    assert!(std::ptr::eq(reads.inst, own.inst), "{case}");
+                    assert_eq!(
+                        (
+                            reads.shape.is_aa,
+                            reads.shape.is_na,
+                            reads.shape.repr,
+                            reads.shape.length
+                        ),
+                        (
+                            own.shape.is_aa,
+                            own.shape.is_na,
+                            own.shape.repr,
+                            own.shape.length
+                        ),
+                        "{case}"
+                    );
+                    assert_eq!(reads.length, own.length, "{case}");
+                }
+            }
+        }
+        assert_eq!(rule.builds, builds, "{case}");
+        // Titled Bioseqs of their letters, no AutodefOptions: no answer of the index.
+        assert!(!rule.answers, "{case}");
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:855-1009

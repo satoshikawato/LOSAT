@@ -188,6 +188,83 @@ fn the_sets_of_an_entry_are_its_bioseqs_parents() {
     }
 }
 
+/// The walk of the query entries (`request::walk_entries`) gives each set before its entries,
+/// depth first, with the number of sets above it in its entry, and `entry_bioseqs` reads each
+/// Bioseq once in it: what a query's title and definition line take of its Bioseq is what
+/// `BioseqReads::of` reads of it, and its parents are the descriptors of its sets, innermost
+/// first.
+#[test]
+fn an_entry_is_walked_once_each_set_before_its_entries() {
+    let text = "Bioseq-set ::= { seq-set { set { descr { title \"outer\" }, seq-set { set { descr \
+                { title \"inner\" }, seq-set { seq { id { local str \"Q1\" }, inst { repr raw, mol \
+                aa, length 4, seq-data ncbieaa \"ACDE\" } } } }, seq { id { local str \"Q2\" }, \
+                inst { repr raw, mol dna, length 3, seq-data iupacna \"ACG\" } } } }, seq { id { \
+                local str \"Q3\" }, inst { repr virtual, mol rna } } } }";
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap_or_else(|error| panic!("{error:?}"));
+    let entries = || {
+        V::new(named::BIOSEQ_SET, &value)
+            .field(member::bioseq_set::SEQ_SET)
+            .items()
+    };
+    let mut walked = Vec::new();
+    let Ok(()) = request::walk_entries(entries(), |entry, depth| {
+        let (kind, _) = entry.choice();
+        walked.push((kind, depth));
+        Ok::<(), std::convert::Infallible>(())
+    });
+    assert_eq!(
+        walked,
+        [("set", 0), ("set", 1), ("seq", 2), ("seq", 1), ("seq", 0)]
+    );
+    let titles = |descrs: &[Value]| {
+        descrs
+            .iter()
+            .map(|desc| {
+                String::from_utf8_lossy(V::new(named::SEQDESC, desc).choice().1.str()).into_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut queries = Vec::new();
+    for entry in entries() {
+        let (bioseqs, _) = entry_bioseqs(entry).expect("an entry without annotations");
+        queries.extend(bioseqs);
+    }
+    assert_eq!(queries.len(), 3);
+    for (query, (protein, length, parents)) in queries.iter().zip([
+        (true, Some(4), vec!["inner", "outer"]),
+        (false, Some(3), vec!["outer"]),
+        (false, None, vec![]),
+    ]) {
+        let own = BioseqReads::of(query.bioseq.value().value);
+        assert!(std::ptr::eq(query.reads.descr, own.descr));
+        assert!(std::ptr::eq(query.reads.inst, own.inst));
+        assert_eq!(
+            (
+                query.reads.shape.is_aa,
+                query.reads.shape.is_na,
+                query.reads.shape.repr
+            ),
+            (own.shape.is_aa, own.shape.is_na, own.shape.repr)
+        );
+        assert_eq!(query.reads.shape.length, own.shape.length);
+        assert_eq!(query.reads.length, length);
+        let inst = InstReads::of_reads(&query.reads);
+        let read = InstReads::of(query.bioseq);
+        assert_eq!((inst.protein, inst.length), (protein, length));
+        assert_eq!((read.protein, read.length), (protein, length));
+        assert!(std::ptr::eq(inst.inst.value, read.inst.value));
+        assert_eq!(inst.inst.ty, read.inst.ty);
+        let sets: Vec<String> = query
+            .parents
+            .iter()
+            .flat_map(|descrs| titles(descrs))
+            .collect();
+        assert_eq!(sets, parents);
+    }
+}
+
 /// Titles through the entry's index (probe of 2026-12-09, NCBI BLAST+ 2.17.0, the `Query=` lines;
 /// the `QT.*` import rows): a query's title is makeblastdb's in its entry. A delta query's
 /// suffix counts the pieces of its map, which the entry's index reads (HTGS-1 drops the own
@@ -354,7 +431,7 @@ fn a_querys_title_reads_its_map_and_its_reference_chain() {
 /// with a segmentation fault from about 5,000 levels with a stack of 8 MiB): a query whose Bioseq
 /// sits 100,000 Bioseq-sets deep has the definition line it has one set deep, on a thread of the
 /// test harness's default stack (2 MiB). The titles of the first five cases read the feature
-/// index of the entry (`query_entry_index`: no title, the source of the outermost set over a
+/// index of the entry (`QueryEntryRule`: no title, the source of the outermost set over a
 /// query, a delta query of HTGS-1, a reference chain); the last one, titled, builds none. Each
 /// title is NCBI's for the same query in one set or none (rows `D58.d58__none`,
 /// `D58.d58__source`, `D58.n__set_source`, `QT.pieces_htgs1_gap`, `QT.ref_a_tsa`).
@@ -424,7 +501,7 @@ fn a_query_sets_nest_to_any_depth_titles_its_queries_as_one_set_does() {
 
 /// A query's locations and user fields nest to any depth (the reader reads any depth): an
 /// untitled `seg` query whose ext is a `mix` or an `equiv` 100,000 levels deep around an `int`
-/// (read by the feature index of the entry, `query_entry_index`), and a query whose
+/// (read by the feature index of the entry, `QueryEntryRule::index`), and a query whose
 /// `AutodefOptions` user object has fields 100,000 levels deep (read by its title code), are
 /// refused as they are one level deep, on a thread of the test harness's default stack (2 MiB).
 #[test]

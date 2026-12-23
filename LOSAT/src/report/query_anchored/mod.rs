@@ -2095,6 +2095,19 @@ pub(crate) struct LocRow<'a, R> {
     pub(crate) width: u32,
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4294-4337
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+/// Whether the letter `letter` of a row (`LocRow::residue`) holds a residue: neither the gap
+/// character nor the end character, a space, which blast_formatter's rows hold in the columns
+/// outside the row's range (`AlnMap::whole_aln_row`: both-gap segments at an HSP's ends, a
+/// Smith-Waterman alignment's end gaps). `x_FillLocList` places a mask by `GetAlnPosFromSeqPos`,
+/// which counts the row's segments with letters: neither column is one of them. A row's `-` that is
+/// a residue (a stored `-`, a filled column) is its builder's to add.
+#[inline(always)]
+pub(crate) fn holds_residue(letter: u8) -> bool {
+    !matches!(letter, b'-' | b' ')
+}
+
 /// The `other` row of `HspMasks::set_row` of a pair whose rows' Seq-ids do not match, in the tests: none.
 #[cfg(test)]
 pub(crate) const NO_ROW: Option<LocRow<'static, fn(usize) -> bool>> = None;

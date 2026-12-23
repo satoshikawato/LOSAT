@@ -101,6 +101,7 @@ fn a_blastn_row_past_its_record_keeps_the_mask_on_its_dense_seg_column() {
             subject_length: SUBJECT.len(),
             title: b"",
             translated: None,
+            global: false,
             table: None,
         };
         let letters = RowLetters {
@@ -192,6 +193,7 @@ fn a_blastn_subject_row_past_its_record_keeps_the_mask_on_its_dense_seg_column()
         subject_length: 7,
         title: b"",
         translated: None,
+        global: false,
         table: None,
     };
     let cases: [(&[u8], bool, &str, &[u32]); 2] = [
@@ -1154,6 +1156,7 @@ fn translated_archive_hits_keep_subject_positions_past_int4() {
                     subject_length,
                     title: b"",
                     translated: Some(translated),
+                    global: false,
                     table: None,
                 };
                 let letters = RowLetters {

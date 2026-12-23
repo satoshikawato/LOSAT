@@ -3528,6 +3528,7 @@ fn build_query_hits<'r>(
             subject_length: shown[source_at].length,
             title: &shown[source_at].title,
             translated,
+            global: pq.global,
             table: given
                 .filter(|_| {
                     pq.sorted_table
@@ -3608,7 +3609,10 @@ fn build_query_hits<'r>(
         } else {
             pairwise_hit(align, &ds, q_idx, s_idx, &context, None, scratch).map_err(read_stop)?
         };
-        // The segments that the HSP's edit script left out (`hsp_core`), for outfmt 0.
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmatch.cpp:115-135
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1823-1861
+        // The segments that the HSP's edit script left out (`hsp_core`), which the query-anchored
+        // formats' matches leave out too, for outfmt 0, whose `CAlnVec` is of the Seq-align's own.
         if !scratch.unlettered.is_empty() {
             let at = u32::try_from(out.len()).unwrap_or(u32::MAX);
             unlettered_out.extend(scratch.unlettered.iter().map(|&(seg, len)| (at, seg, len)));
@@ -5120,6 +5124,9 @@ struct HitContext<'c> {
     title: &'c [u8],
     /// The translated program of the HSP (`None`: blastn's or blastp's rows).
     translated: Option<Translated>,
+    /// The query's first Seq-align is `type global` (`PairwiseConfig::global`): the HSP header's
+    /// `Gaps` are those of a global alignment (`pairwise_hit`).
+    global: bool,
     /// A Seq-align whose scores can give the description table its row (`build_query_hits`):
     /// read with the table's (`hsp_scores`).
     table: Option<TableSink<'c>>,
@@ -5155,8 +5162,8 @@ struct HspScratch {
     ops: Vec<GapEditOp>,
     /// The HSP's Dense-seg segments without letters in either row and with columns, which `ops`
     /// leaves out: each its index among the segments of `ops` and these (the Dense-seg's segments
-    /// but those of length 0) and its length (`hsp_core`; empty for every Seq-align that BLAST
-    /// writes).
+    /// but those of length 0) and its length (`hsp_core`; empty for every Seq-align of the
+    /// searches whose archives blast_formatter formats).
     unlettered: Vec<(u32, u32)>,
     segments: Segments,
 }
@@ -5557,7 +5564,9 @@ fn hsp_core<'s>(
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmatch.cpp:115-135
     // The edit script of the Seq-align's segments with letters in a row, in their order (BLAST's:
     // the query context's for a minus-strand HSP). A segment without letters in either row, which
-    // no BLAST program writes (a crafted archive's), has no edit: the query-anchored formats make
+    // no search whose archive blast_formatter formats writes (a crafted archive's; a remapped
+    // `-subject` PHI-BLAST HSP ends with one, `serial::seqalign::protein_row_segments`, and
+    // `phiblastp` archives are refused), has no edit: the query-anchored formats make
     // a match of each segment where both rows have letters (`CAlnMixMatches::Add`), so it is in
     // none of their rows, and outfmt 0, which shows the Seq-align's own segments, gets its columns
     // back (`scratch.unlettered`, `PairwiseConfig::unlettered_segments`), on every program's rows.
@@ -5592,9 +5601,9 @@ fn hsp_core<'s>(
     // The counts of the whole alignment, as a search's `Hit` holds them: its every column
     // (`alignment_length`), and the gaps inside the query row's aligned range (`align_lengths`,
     // NCBI's `GetAlignLengths`) with the query row's end gaps (a Smith-Waterman alignment of
-    // `-use_sw_tback`, a crafted one), whose columns are gap columns. The HSP header's `Gaps`
-    // counts every gap column of a global alignment, and the query range's counts come back off
-    // them (`PairwiseHit::query_range_lengths`).
+    // `-use_sw_tback`, a crafted one), whose columns are gap columns. The query range's counts
+    // come back off them (`PairwiseHit::query_range_lengths`); a global alignment's header has its
+    // own (`AlnMap::global_gaps`, `pairwise_hit`).
     let end_gaps = crate::report::serial::seqalign::row_end_gaps(&scratch.ops, AlignRow::Query);
     let gaps = gaps as usize + end_gaps.columns();
     let gap_opens = gap_opens as usize + end_gaps.opens;
@@ -5656,13 +5665,18 @@ fn hsp_core<'s>(
     } else {
         scratch.segments.stored_starts() == ds.stored_starts()
     };
+    let lens = scratch.segments.lens().iter().map(|&len| len as u32);
     let same = same_starts
-        && scratch.segments.lens().iter().map(|&len| len as u32).eq(ds
-            .lens()
-            .iter()
-            .enumerate()
-            .filter(|&(seg, _)| !unlettered || lettered(seg))
-            .map(|(_, &len)| len));
+        && if unlettered {
+            lens.eq(ds
+                .lens()
+                .iter()
+                .enumerate()
+                .filter(|&(seg, _)| lettered(seg))
+                .map(|(_, &len)| len))
+        } else {
+            lens.eq(ds.lens().iter().copied())
+        };
     if !same {
         return Err(ReadStop::Unsupported(
             "a Dense-seg whose segments are not those of an edit script of BLAST's",
@@ -6583,7 +6597,7 @@ fn pairwise_hit(
         raw_score,
         sum_n,
         edge: _,
-        aln: _,
+        aln,
         length,
         gaps,
         gap_opens,
@@ -6594,6 +6608,15 @@ fn pairwise_hit(
         query_frame,
         frames,
     } = core;
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2576-2598
+    // The HSP header's `Gaps` where the query's first Seq-align is `type global`
+    // (`PairwiseHit::header_gaps`): each row's gap letters in the other row's range
+    // (`AlnMap::global_gaps`), which a segment without letters in either row next to an end gap
+    // makes other than the whole alignment's count (`gaps`).
+    let shown_gaps = match context.global {
+        true => usize::try_from(aln.global_gaps()).unwrap_or(0),
+        false => gaps,
+    };
     let ops = scratch.ops.clone();
     let hit = Hit {
         identity: if length > 0 {
@@ -6640,7 +6663,7 @@ fn pairwise_hit(
             None => (!context.rows_nucleotide).then_some(1),
         },
         positives,
-        gaps: Some(gaps),
+        gaps: Some(shown_gaps),
         subject_length: Some(context.subject_length),
         subject_title: crate::blastinput::fasta_reader::hit_subject_title(context.title),
         comp_adjust_method: u8::try_from(scores.comp_adjustment_method).ok(),

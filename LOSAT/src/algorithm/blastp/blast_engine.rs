@@ -3212,7 +3212,8 @@ pub(crate) fn set_row_masks(
             // residue, or in blast_formatter a column that the Seq-align gives the row past the
             // end of the Bioseq read for it).
             residue: move |column: usize| {
-                row.as_bytes()[column] != b'-' || query_stored.contains(column as u32)
+                crate::report::query_anchored::holds_residue(row.as_bytes()[column])
+                    || query_stored.contains(column as u32)
             },
             seq_range: (hit.hit.q_start as u64 - 1, hit.hit.q_end as u64 - 1),
             plus: true,
@@ -3238,7 +3239,8 @@ pub(crate) fn set_row_masks(
                 letters: row.as_bytes(),
                 // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
                 residue: move |column: usize| {
-                    row.as_bytes()[column] != b'-' || subject_stored.contains(column as u32)
+                    crate::report::query_anchored::holds_residue(row.as_bytes()[column])
+                        || subject_stored.contains(column as u32)
                 },
                 seq_range,
                 plus,

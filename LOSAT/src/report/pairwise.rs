@@ -704,9 +704,9 @@ impl PairwiseHit {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2576-2613
     /// The `Gaps` of the HSP's header (`x_GetNumGaps`): where the query's first Seq-align is
-    /// `type global` (`PairwiseConfig::global`) every gap column of either row, end gaps
-    /// included (the hit's count of its whole alignment), else those inside the query row's
-    /// aligned range (`query_range_lengths`).
+    /// `type global` (`PairwiseConfig::global`, blast_formatter's alone) the hit's count, each
+    /// row's gap columns in the other row's range (`AlnMap::global_gaps`), else those inside the
+    /// query row's aligned range (`query_range_lengths`).
     pub(crate) fn header_gaps(&self, global: bool) -> usize {
         if global {
             self.gaps.unwrap_or_else(|| self.hit.gap_letters())
@@ -2525,7 +2525,7 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
         true => &[][..],
         false => hit.gap_info.as_deref().unwrap_or_default(),
     };
-    let [query_span, subject_span] = row_spans(ops, [q_chars.len(), s_chars.len()]);
+    let [query_span, subject_span] = row_spans(ops, unlettered, [q_chars.len(), s_chars.len()]);
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2131-2155
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
@@ -3052,7 +3052,9 @@ fn ascii_row_strings<'a>(
     rows: [&'a [u8]; 2],
     ops: &[GapEditOp],
 ) -> [std::borrow::Cow<'a, [u8]>; 2] {
-    let spans = row_spans(ops, rows.map(<[u8]>::len));
+    // (A translated row has no segment without letters in either row to put back:
+    // `blast_formatter::pairwise::hsp_core`.)
+    let spans = row_spans(ops, &[], rows.map(<[u8]>::len));
     [0, 1].map(|row| ascii_row_string(rows[row], spans[row]))
 }
 
@@ -3126,21 +3128,44 @@ fn write_middle_end_gaps<W: Write>(
     write_buffered(writer, middle)
 }
 
+/// The columns of the query's and the subject's rows (of `lens` columns) between their end gaps
+/// (`write_middle_end_gaps`): those of the edit script `ops` with the segments without letters in
+/// either row that outfmt 0 puts back between its segments (`unlettered`,
+/// `Segments::insert_unlettered`), whose columns before a row's first letter or after its last
+/// are end gaps of the row too. Where `ops` starts and ends with a substitution, every row's first
+/// and last segments have letters, and a segment put back before or after them is already the end
+/// character in blast_formatter's rows, the only ones with such segments (`AlnMap::whole_aln_row`).
 #[inline]
-fn row_spans(ops: &[GapEditOp], lens: [usize; 2]) -> [(usize, usize); 2] {
+fn row_spans(
+    ops: &[GapEditOp],
+    unlettered: &[(u32, u32, u32)],
+    lens: [usize; 2],
+) -> [(usize, usize); 2] {
     if !super::serial::seqalign::has_any_end_gaps(ops) {
         return [(0, lens[0]), (0, lens[1])];
     }
-    row_spans_end_gaps(ops, lens)
+    row_spans_end_gaps(ops, unlettered, lens)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1823-1861
 #[cold]
 #[inline(never)]
-fn row_spans_end_gaps(ops: &[GapEditOp], lens: [usize; 2]) -> [(usize, usize); 2] {
+fn row_spans_end_gaps(
+    ops: &[GapEditOp],
+    unlettered: &[(u32, u32, u32)],
+    lens: [usize; 2],
+) -> [(usize, usize); 2] {
     use super::serial::seqalign::{ops_span_len, row_end_gaps};
+    let put_back: usize = unlettered.iter().map(|&(_, _, len)| len as usize).sum();
+    let span = |row: AlignRow, len: usize| {
+        row_end_gaps(ops, row)
+            .with_unlettered(ops, unlettered, row)
+            .span(ops_span_len(ops, len.saturating_sub(put_back)) + put_back)
+    };
     [
-        row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, lens[0])),
-        row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, lens[1])),
+        span(AlignRow::Query, lens[0]),
+        span(AlignRow::Subject, lens[1]),
     ]
 }
 

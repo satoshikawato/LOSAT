@@ -778,13 +778,52 @@ impl<'d> AlnMap<'d> {
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:234-367
     pub(crate) fn align_lengths(&self) -> (i64, i64, i64) {
         debug_assert!(self.anchor.is_none(), "a map without an anchor");
-        const SEQ: u8 = 1;
-        const UNALIGNED_LEFT: u8 = 2;
-        const UNALIGNED_RIGHT: u8 = 4;
-        let (left, right) = (self.b.left_segs[0], self.b.right_segs[0]);
+        let range = (self.b.left_segs[0], self.b.right_segs[0]);
         let (mut length, mut gaps, mut gap_opens) = (0i64, 0i64, 0i64);
         let mut types = vec![0u8; self.num_segs];
         for row in 0..self.num_rows {
+            let (columns, row_gaps, row_gap_opens) = self.row_chunks(row, range, &mut types);
+            if row == 0 {
+                length += columns;
+            }
+            gaps += row_gaps;
+            gap_opens += row_gap_opens;
+        }
+        (length, gaps, gap_opens)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2576-2598
+    /// The `Gaps` of `x_GetNumGaps` where the first Seq-align is `type global`: the gap letters
+    /// of each row's `GetAlnChunks` in the other row's `GetSeqAlnRange` (row 1's in row 0's, every
+    /// other row's in row 1's), with the default flags (`align_lengths`): a row's end gaps count
+    /// where the other row has letters, and a segment without letters in either row where either
+    /// row's range holds it.
+    pub(crate) fn global_gaps(&self) -> i64 {
+        debug_assert!(self.anchor.is_none(), "a map without an anchor");
+        let mut types = vec![0u8; self.num_segs];
+        (0..self.num_rows)
+            .map(|row| {
+                let antirow = usize::from(row != 1);
+                let range = (self.b.left_segs[antirow], self.b.right_segs[antirow]);
+                self.row_chunks(row, range, &mut types).1
+            })
+            .sum()
+    }
+
+    /// `GetAlnChunks` of `row` over the segments `range.0..=range.1` with the default flags
+    /// (`align_lengths`), `types` a buffer of a flag a segment: the columns of its chunks, those
+    /// of its gap chunks, and its gap chunks.
+    fn row_chunks(
+        &self,
+        row: usize,
+        (left, right): (usize, usize),
+        types: &mut [u8],
+    ) -> (i64, i64, i64) {
+        const SEQ: u8 = 1;
+        const UNALIGNED_LEFT: u8 = 2;
+        const UNALIGNED_RIGHT: u8 = 4;
+        let (mut length, mut gaps, mut gap_opens) = (0i64, 0i64, 0i64);
+        {
             let plus = self.is_positive_strand(row);
             types.fill(0);
             let mut left_seq_pos: i64 = -1;
@@ -852,9 +891,7 @@ impl<'d> AlnMap<'d> {
                     gap_opens += 1;
                     gaps += chunk;
                 }
-                if row == 0 {
-                    length += chunk;
-                }
+                length += chunk;
                 seg = stop + 1;
             }
         }

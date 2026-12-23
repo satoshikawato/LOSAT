@@ -311,10 +311,17 @@ impl Segments {
     /// others: outfmt 0's `CAlnVec` is of the Seq-align's own segments. Each is a gap in both rows
     /// with the strands of the segments (the rows' first, as `set_dense_seg`'s). No segment for
     /// every search's HSP: nothing is moved.
+    #[inline]
     pub(crate) fn insert_unlettered(&mut self, unlettered: &[(u32, u32, u32)]) {
-        if unlettered.is_empty() {
-            return;
+        if !unlettered.is_empty() {
+            self.insert_unlettered_segments(unlettered);
         }
+    }
+
+    /// `insert_unlettered` of a non-empty `unlettered`.
+    #[cold]
+    #[inline(never)]
+    fn insert_unlettered_segments(&mut self, unlettered: &[(u32, u32, u32)]) {
         let pairs: Vec<[SubjectPos; 2]> = self.stored_starts().pairs().collect();
         let lens = std::mem::take(&mut self.lens);
         let strands = std::mem::take(&mut self.strands);
@@ -2078,6 +2085,40 @@ impl RowEndGaps {
     pub(crate) fn span(self, len: usize) -> (usize, usize) {
         let lo = self.leading.min(len);
         (lo, len.saturating_sub(self.trailing).max(lo))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+    /// These end gaps of `row` (`row_end_gaps` of `ops`) with the segments without letters in
+    /// either row put back between the edit script's (`unlettered`, in their order, each with its
+    /// index among all the segments: `Segments::insert_unlettered`) that lie before the row's
+    /// first letter or after its last: `GetWholeAlnSeqString` fills every segment outside the
+    /// row's first and last segments with letters with the end character. A row without letters
+    /// keeps none.
+    pub(crate) fn with_unlettered(
+        mut self,
+        ops: &[GapEditOp],
+        unlettered: &[(u32, u32, u32)],
+        row: AlignRow,
+    ) -> Self {
+        let has_letter = |op: &GapEditOp| op_has_row_letter(op, row);
+        let (Some(first), Some(last)) = (
+            ops.iter().position(has_letter),
+            ops.iter().rposition(has_letter),
+        ) else {
+            return self;
+        };
+        for (earlier, &(_, at, len)) in unlettered.iter().enumerate() {
+            // The segments of the edit script before it.
+            let ops_before = (at as usize).saturating_sub(earlier);
+            if ops_before <= first {
+                self.leading += len as usize;
+                self.opens += 1;
+            } else if ops_before > last {
+                self.trailing += len as usize;
+                self.opens += 1;
+            }
+        }
+        self
     }
 }
 

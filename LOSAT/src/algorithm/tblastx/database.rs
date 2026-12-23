@@ -684,16 +684,14 @@ pub(crate) fn read_ordinals(
     joins_copies: bool,
 ) -> Vec<u32> {
     match pairwise {
-        Some(reading) => pairwise_read_order(
-            ordered,
-            |ordinal| titled_parsed(titles, ordinal as usize),
-            reading,
-        )
-        .subjects()
-        .into_iter()
-        .filter(|&ordinal| loads.reached(ordinal))
-        .map(|ordinal| ordinal as u32)
-        .collect(),
+        Some(reading) => {
+            pairwise_read_order(ordered, |ordinal| titled_parsed(titles, ordinal), reading)
+                .subjects()
+                .into_iter()
+                .filter(|&ordinal| loads.reached(ordinal))
+                .map(|ordinal| ordinal as u32)
+                .collect()
+        }
         None => shared::one_by_one_query_reads(
             shown.iter().map(|hsp| hsp.hit.s_idx as usize),
             |ordinal| titled_parsed(titles, ordinal),
@@ -709,24 +707,26 @@ pub(crate) fn read_ordinals(
 
 /// What one query's pairwise report (outfmt 0 to 4) of the hits `ordered` (in report order, by
 /// ordinal id, or by rank after `reported_subjects` renames them) reads (`QueryGroup::read_order`
-/// of the rows' hits as the writer reads them, `reading`; a copy of a subject with parsed Seq-ids,
-/// `parsed` of its key, joins the hit before; the rows' hits are `report::PairwiseRows::hit`: the
-/// HSP's hit, whose `num_ident` is the engine's that the rows' Seq-align identities copy,
-/// `report::seqalign_identities`; the rows' shift to the records of a ranged query moves every
-/// HSP of the query alike, which no sort reads, and the rows name the subjects by rank, in the
-/// order of the ordinal ids), for `read_ordinals`, `hit_loads` and `refuse_joined_hits`.
-fn pairwise_read_order<'h, 'p>(
+/// of the rows' hits as the writer reads them,
+/// `reading`; a subject with parsed Seq-ids, `parsed` of its key, joins the hit before as the
+/// writer joins it, `db_subject::joins_in_hit`;
+/// the rows' hits are `report::PairwiseRows::hit`: the HSP's hit, whose `num_ident` is the
+/// engine's that the rows' Seq-align identities copy, `report::seqalign_identities`; the rows'
+/// shift to the records of a ranged query moves every HSP of the query alike, which no sort reads,
+/// and the rows name the subjects by rank, in the order of the ordinal ids), for `read_ordinals`,
+/// `hit_loads` and `refuse_joined_hits`, and of a `-subject` record by its index
+/// (`blast_engine::run_impl::write_tblastx_outputs`'s reads of the records).
+pub(crate) fn pairwise_read_order<'h, 'p>(
     ordered: impl IntoIterator<Item = &'h TblastxHsp>,
-    parsed: impl Fn(u32) -> Option<&'p ParsedSubject>,
+    parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
     reading: crate::report::pairwise::PairwiseReading,
 ) -> crate::report::db_subject::PairwiseReads {
+    let parsed = |key: u32| parsed(key as usize);
     crate::report::x_pairwise_par::QueryGroup::read_order(
         ordered.into_iter().map(|hsp| (hsp.hit.s_idx, hsp)),
         |hsp| crate::report::hit_sort::HspScores::of_hit(&hsp.hit, hsp.hit.num_ident as i64),
         |previous, ordinal| match (parsed(previous), parsed(ordinal)) {
-            (Some(earlier), Some(later)) => {
-                crate::report::db_subject::joins_as_copy(earlier, later)
-            }
+            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
             _ => false,
         },
         reading,
@@ -746,11 +746,7 @@ fn pairwise_keys(
 ) -> Option<crate::report::db_subject::ReportKeys> {
     let reading = pairwise.filter(|_| after.run().is_some_and(|run| run.after.is_pairwise()))?;
     Some(crate::report::db_subject::ReportKeys::Pairwise(
-        pairwise_read_order(
-            hits,
-            |ordinal| titled_parsed(titles, ordinal as usize),
-            reading,
-        ),
+        pairwise_read_order(hits, |ordinal| titled_parsed(titles, ordinal), reading),
     ))
 }
 
@@ -1717,7 +1713,7 @@ pub(crate) fn reported_subjects(
                 Ok(pairwise.filter(|_| shown.sorted_pairwise).map(|reading| {
                     pairwise_read_order(
                         &ordered[start..end],
-                        |rank| parsed.get(rank as usize).and_then(Option::as_deref),
+                        |rank| parsed.get(rank).and_then(Option::as_deref),
                         reading,
                     )
                 }))

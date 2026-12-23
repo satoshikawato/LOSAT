@@ -676,12 +676,15 @@ fn shown_records(
 /// that `lists` names the subjects by, an ordinal id or a rank (`QueryGroup::read_order` of the
 /// rows' hits as the writer reads them, `reading`: each list's HSPs that the reports show in the
 /// reports' order, `HspList::evalue_order`, with the values of their rows, `report::hsp_scores`
-/// of the query of `query_length` letters; `joins`: a copy joins the hit before).
-fn pairwise_read_order(
+/// of the query of `query_length` letters; `parsed` gives the subject with parsed Seq-ids of a
+/// key, which joins the hit before as the writer joins it, `db_subject::joins_in_hit`): the one
+/// model of those reads, for the loads of a database's subjects and the reads of the `-subject`
+/// records (`report::db_subject::SeqAlignReads::of_batch`).
+pub(super) fn pairwise_read_order<'p>(
     lists: &[super::results::HspList],
     query_length: usize,
     gapped: bool,
-    joins: impl Fn(u32, u32) -> bool,
+    parsed: impl Fn(u32) -> Option<&'p ParsedSubject>,
     reading: crate::report::pairwise::PairwiseReading,
 ) -> Result<crate::report::db_subject::PairwiseReads> {
     let mut hits = Vec::new();
@@ -698,7 +701,10 @@ fn pairwise_read_order(
     Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
         hits,
         |scores| *scores,
-        joins,
+        |previous, key| match (parsed(previous), parsed(key)) {
+            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
+            _ => false,
+        },
         reading,
         false,
         None,
@@ -919,16 +925,6 @@ impl ReportedSubjects {
                     }),
                 &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
             ));
-        // A copy of a subject with parsed Seq-ids joins the hit before (`pairwise_read_order`).
-        let joins = |previous: u32, oid: u32| match (
-            parsed.get(&(previous as usize)),
-            parsed.get(&(oid as usize)),
-        ) {
-            (Some(earlier), Some(later)) => {
-                crate::report::db_subject::joins_as_copy(earlier, later)
-            }
-            _ => false,
-        };
         // Where the pairwise report sorts the hits (`-sorthits` 1 to 4), each query's hits in that
         // order as its writer reads them (`pairwise_read_order`; `refuse_joined_hits`).
         let sorted_reading = after
@@ -944,7 +940,7 @@ impl ReportedSubjects {
                                     batch.cut_lists(qidx, cut),
                                     batch.prepared.original_lengths[qidx],
                                     gapped,
-                                    joins,
+                                    |oid| parsed.get(&(oid as usize)).map(Arc::as_ref),
                                     reading,
                                 )
                             })
@@ -1016,7 +1012,7 @@ impl ReportedSubjects {
                         batch.cut_lists(index, cut),
                         batch.prepared.original_lengths[index],
                         gapped,
-                        joins,
+                        |oid| parsed.get(&(oid as usize)).map(Arc::as_ref),
                         reading,
                     )?);
                 }
@@ -1440,13 +1436,7 @@ impl ReportedSubjects {
                         lists,
                         batch.prepared.original_lengths[index],
                         gapped,
-                        |previous, rank| {
-                            crate::report::db_subject::rank_joins_as_copy(
-                                &self.parsed,
-                                previous as usize,
-                                rank as usize,
-                            )
-                        },
+                        |rank| self.parsed.get(rank as usize).and_then(Option::as_deref),
                         reading,
                     )?
                     .subjects()

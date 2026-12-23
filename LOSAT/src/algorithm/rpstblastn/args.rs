@@ -66,9 +66,9 @@ pub struct RpstblastnArgs {
     // *** Statistical options
     pub dbsize: Option<i64>,
     pub searchsp: Option<i64>,
-    /// `-sum_stats`: `false` is rpstblastn's default; `true` is refused where the search of the
-    /// first batch with a valid frame starts (`TranslatedRpsSearch::check_options`), after NCBI's
-    /// errors of the options, the database and the queries and the reports of the batches before.
+    /// `-sum_stats`: `false` is rpstblastn's default; `true` is refused in the search of a query
+    /// whose preliminary list keeps an HSP (`rps_search::engine::sum_stats_refusal`), after the
+    /// reports of the batches before; a query without one is NCBI's report.
     pub sum_stats: Option<bool>,
     // *** Extension options
     pub xdrop_ungap: Option<f64>,
@@ -145,9 +145,10 @@ impl RpstblastnArgs {
 
 impl RpstblastnArgs {
     /// The RPS search of the arguments (what BLASTX's arguments do not hold), after NCBI's reading
-    /// of `-outfmt`, which comes before its option handlers. LOSAT's refusals of options come at
-    /// the first batch with a valid frame, after NCBI's own errors of the options and the database
-    /// (`TranslatedRpsSearch::check_options`; review A of PS12a, N1).
+    /// of `-outfmt`, which comes before its option handlers. LOSAT's refusals of options come in
+    /// the batches' searches, after NCBI's own errors of the options and the database
+    /// (`TranslatedRpsSearch::check_options`, `rps_search::engine::sum_stats_refusal`; review A of
+    /// PS12a, N1).
     pub(crate) fn rps_search(&self) -> Result<TranslatedRpsSearch> {
         // NCBI reads `-outfmt` before the option handlers (`rpsblast::args::check_rps_outfmt`);
         // outfmt 13 and 14 to the standard output get NCBI's own error (BLASTX's).

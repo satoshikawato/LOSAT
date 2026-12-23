@@ -341,12 +341,6 @@ pub(super) fn rps_search(
     let x_drops = rps.x_drop_bits();
     // The reports' identities (`RpsSearchRun::recount_identities`).
     let recount_identities = run.recount_identities;
-    // The first valid query that NCBI's engine would cut into chunks, refused in its batch's
-    // search (`RpsRun::chunked_query`); an invalid query gets no hits, chunked or not.
-    let chunked_query = run
-        .contexts
-        .iter()
-        .position(|ctx| ctx.is_valid && ctx.aa_len > MAX_DBSEQ_LEN);
     // The first query of each query's batch: its length (`-qcov_hsp_perc`) and, among the batch's
     // valid queries, the ungapped block that the redo's score block copy holds (`kbp_psi[0]`).
     let mut first_query_length = vec![0usize; run.contexts.len()];
@@ -544,23 +538,25 @@ pub(super) fn rps_search(
             x_drop_gapped_bits: x_drops.gapped,
             x_drop_final_bits: x_drops.final_,
             gap_trigger_bits: x_drops.gap_trigger,
-            chunked_query,
+            // Each valid query that NCBI's engine would cut into chunks is refused in its own
+            // search (`RpsRun::chunks_queries`).
+            chunks_queries: true,
             options: rps,
             program,
         };
         // The volume's search, or its refusal before any query is searched (the unit's
-        // concatenated length, then `-sum_stats true`), which the first batch with a valid query
-        // meets (`RpsRun::refused_volume`).
-        let results =
-            match engine_length.or_else(|| rps.sum_stats.then(|| sum_stats_refusal(program))) {
-                Some(refusal) => engine.refused_volume(refusal),
-                None => engine.search_volume(
-                    &files,
-                    &ProfileLetters::new(setup, volume, starts[index]),
-                    pool,
-                    &workers,
-                ),
-            };
+        // concatenated length), which the first batch with a valid query meets
+        // (`RpsRun::refused_volume`). `-sum_stats true` is refused in the search of each query
+        // whose preliminary list keeps an HSP (`RpsSearch::sum_stats`).
+        let results = match engine_length {
+            Some(refusal) => engine.refused_volume(refusal),
+            None => engine.search_volume(
+                &files,
+                &ProfileLetters::new(setup, volume, starts[index]),
+                pool,
+                &workers,
+            ),
+        };
         // The live batches' results in NCBI's order (`RpsVolumeResults::batches`): each batch's
         // traced lists, up to the first batch that fails.
         let mut traced = Vec::new();
@@ -729,29 +725,6 @@ fn batch_report_error(
 ) -> anyhow::Error {
     crate::blastinput::app::ErrorAfterBatchReports::of_batch(batches[batch].start, error).into()
 }
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-873
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:559-561
-/// The refusal of `-sum_stats true`. With sum statistics NCBI's RPS search links the HSPs of
-/// each profile with the user query's one-context `query_info` while the HSPs carry the profile's
-/// context (0 to the number of profiles), so `BLAST_LinkHsps` reads past its arrays (valgrind:
-/// invalid reads; a segmentation fault on some queries; e-values of 0.0 otherwise): undefined
-/// behaviour, refused where the first volume's search of the first batch with a valid query
-/// would start (`RpsRun::refused_volume`), after NCBI's errors of the options, the database and
-/// its files. A run without a valid query links nothing: NCBI's output, not refused.
-#[cold]
-#[inline(never)]
-fn sum_stats_refusal(program: &str) -> anyhow::Error {
-    anyhow::anyhow!(
-        "-sum_stats true (NCBI BLAST+ 2.17.0's rpsblast links HSPs with the profiles' contexts as query indexes and reads past its arrays: its output depends on memory contents or it crashes) is not supported by LOSAT's {program}"
-    )
-}
-
-// `MAX_DBSEQ_LEN`: the longest subject (here a user query) that NCBI's engine searches whole (the
-// one copy of the macro).
-//
-// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:54
-use crate::core::subject_split::MAX_DBSEQ_LEN;
 
 #[cfg(test)]
 #[path = "rps_hooks_tests.rs"]

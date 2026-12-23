@@ -465,6 +465,8 @@ fn overlay(under: &[u8], over: &[u8], at: usize) -> Vec<u8> {
 #[test]
 fn a_pssm_file_that_is_a_report_stream_gets_the_pssm_where_ncbi_saves_it() {
     let (_base, dir, home) = scratch("alias");
+    let dev_stdout_is_link = std::fs::symlink_metadata("/dev/stdout")
+        .is_ok_and(|metadata| metadata.file_type().is_symlink());
     let run = |args: &[&str], stdout: Option<&Path>| {
         let mut command = losat_psiblast(&home);
         command
@@ -516,6 +518,26 @@ fn a_pssm_file_that_is_a_report_stream_gets_the_pssm_where_ncbi_saves_it() {
         assert!(run(&args, None) == pipe, "{args:?}: a pipe");
         assert!(run(&args, Some(&stdout)) == file, "{args:?}: a file");
     }
+    // A name of the standard output (a link to /proc/self/fd/1, as /dev/stdout) is not removed,
+    // also where the run may remove it (here, and /dev/stdout as root): the PSSM goes through it
+    // into the standard output's file (PD-LOSAT-NCBI-DEFECTS, Owner 2026-12-23 Q-ROOT-STDOUT=A).
+    // A link to that file itself names the file: removed and made anew, as NCBI does.
+    let is_link = |name: &Path| {
+        std::fs::symlink_metadata(name).is_ok_and(|metadata| metadata.file_type().is_symlink())
+    };
+    let own_stdout = dir.join("own_stdout");
+    std::os::unix::fs::symlink("/proc/self/fd/1", &own_stdout).unwrap();
+    assert!(
+        run(&["-out_pssm", path(&own_stdout)], Some(&stdout))
+            == overlay(&asn, &report[epilog..], epilog)
+    );
+    assert!(is_link(&own_stdout));
+    let file_link = dir.join("file_link");
+    std::os::unix::fs::symlink(&stdout, &file_link).unwrap();
+    assert!(run(&["-out_pssm", path(&file_link)], Some(&stdout)) == report);
+    assert!(!is_link(&file_link));
+    assert!(std::fs::read(&file_link).unwrap() == asn);
+    assert!(is_link(Path::new("/dev/stdout")) == dev_stdout_is_link);
     let same = dir.join("r");
     let output = run(&["-out_pssm", path(&same), "-out", path(&same)], None);
     assert!(output.is_empty());

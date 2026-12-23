@@ -1313,11 +1313,16 @@ pub(crate) struct PssmFile {
 impl PssmFile {
     /// `GetStream`: with version 0, `CFile::Exists` (a regular file, through symbolic links) and
     /// `Remove` (the name itself, the C library's `remove`; a failure is neither checked nor, by
-    /// default, logged), then `ofstream` (made or truncated, through symbolic links).
+    /// default, logged), then `ofstream` (made or truncated, through symbolic links). A name of
+    /// the run's own standard output or error (`names_standard_stream`: `/dev/stdout`,
+    /// `/dev/stderr`) is not removed, where NCBI removes it when it may (as root, which replaces
+    /// the system's `/dev/stdout` with a regular file): the file is opened through the name, as
+    /// NCBI and LOSAT do for a user who may not remove it (PD-LOSAT-NCBI-DEFECTS, Owner 2026-12-23
+    /// Q-ROOT-STDOUT=A).
     // NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:4039-4042
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:2595-2610
     pub(crate) fn open(&self) -> std::io::Result<std::fs::File> {
-        if self.replaced && self.path.is_file() {
+        if self.replaced && self.path.is_file() && !names_standard_stream(&self.path) {
             let _ = std::fs::remove_file(&self.path);
         }
         std::fs::File::create(&self.path)
@@ -1405,6 +1410,38 @@ fn is_standard_stream(metadata: &std::fs::Metadata) -> bool {
     .into_iter()
     .flatten()
     .any(|stream| (stream.dev(), stream.ino()) == (metadata.dev(), metadata.ino()))
+}
+
+/// Whether `path` is a name of the run's own standard output or error: a symbolic link to entry
+/// 1 or 2 of the run's descriptor directory (`/dev/stdout` and `/dev/stderr` are links to
+/// `/proc/self/fd/1` and `/proc/self/fd/2`), which stands for the stream whatever file it is. A
+/// link to the file itself, or the file's own name, names that file and is not one.
+#[cfg(target_os = "linux")]
+fn names_standard_stream(path: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(target) = std::fs::read_link(path) else {
+        return false;
+    };
+    let target = path
+        .parent()
+        .unwrap_or(std::path::Path::new(""))
+        .join(target);
+    let descriptors = |dir: &std::path::Path| match (
+        std::fs::metadata(dir),
+        std::fs::metadata("/proc/self/fd"),
+    ) {
+        (Ok(dir), Ok(own)) => (dir.dev(), dir.ino()) == (own.dev(), own.ino()),
+        _ => false,
+    };
+    matches!(
+        target.file_name().and_then(|name| name.to_str()),
+        Some("1" | "2")
+    ) && target.parent().is_some_and(descriptors)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn names_standard_stream(_path: &std::path::Path) -> bool {
+    false
 }
 
 #[cfg(not(unix))]

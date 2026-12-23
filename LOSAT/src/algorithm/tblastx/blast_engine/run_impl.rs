@@ -4527,9 +4527,9 @@ fn refuse_rows_past_found_query_len(
 /// with the check's kept error `stores_error`), or a read of the database that failed during the
 /// batch's search (`XReadFailure`, with the error that the check gives for the same read). NCBI's
 /// read error is an engine error; LOSAT's refusal (a truncated sequence file, unreadable ambiguity
-/// data) is its own. Both come where NCBI's read error of the batch comes, after the reports of the batches
-/// before and the batch's reader messages (line RG series D, D-SO-5; `database::batch_read_error`,
-/// as TBLASTN's).
+/// data) is its own. Both come where NCBI's read error of the batch comes, after the reports of the
+/// batches before and the batch's reader messages (line RG series D, D-SO-5;
+/// `database::batch_read_error`, as TBLASTN's).
 fn unreadable_batch_error(
     error: anyhow::Error,
     stores_error: &mut Option<anyhow::Error>,

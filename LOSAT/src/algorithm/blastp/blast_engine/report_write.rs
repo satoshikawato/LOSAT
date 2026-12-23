@@ -581,8 +581,8 @@ fn write_xml_of<const PHI: bool>(
                 // requests (`query_posts`); a call of the queries before it writes those
                 // and no report. A run whose held report has no such query fails at
                 // its end (the last call, with the epilog), unless the run's stop
-                // (`QueryBatches::stop`, written by `search`) ends it first. The XML2 and
-                // JSON prolog is written before the search (`PrintProlog`), once: with the
+                // (`QueryBatches::stop`, written by `search_after_formatter`) ends it first. The
+                // XML2 and JSON prolog is written before the search (`PrintProlog`), once: with the
                 // run's first call.
                 let failure = xml_matrix_failure
                     .expect("an XML format of a matrix name that NCBI's XML does not know");
@@ -2769,7 +2769,7 @@ pub(super) fn write_text(
     // the C++ library ties to `cout`: the rows written so far reach standard
     // output before them. The report is flushed when it is written, as the
     // pairwise report is and as TBLASTN's and TBLASTX's are, so a later
-    // batch's stop messages (`search`, `batches.stop`) follow the rows of the
+    // batch's stop messages (`search_after_formatter`, `batches.stop`) follow the rows of the
     // batches before it (audit findings A-3 and C-1 of session SFc).
     writer.flush()?;
     Ok(())

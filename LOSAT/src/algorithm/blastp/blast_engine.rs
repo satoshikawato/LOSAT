@@ -131,7 +131,7 @@ mod rps_hooks;
 mod delta_hooks;
 pub(crate) use delta_hooks::{DeltaRun, DomainFormatter};
 // psiblast's rounds of FASTA queries (series PS, item PS5a): the round driver, reached from
-// `search`, and the round's outcome hook of `run_call`.
+// `search_after_formatter`, and the round's outcome hook of `run_call`.
 mod psi_round;
 // The reads of the PSSMs at the boundaries between rounds, which decide whether psiblast's archive
 // goes on sharing another format's search (`LOSAT_X_PSIARCH`).
@@ -3427,8 +3427,8 @@ fn psiblast_pssm_aligns(
 /// (`SubjectKeys::letters`), and each is saved after its query's report (`PssmFiles`: a save among
 /// the posts that follow the report), where an ASN.1 file that cannot be written ends the run as
 /// NCBI's. A query whose PSSM fails stops the run after its report (`PssmStop`, handled by
-/// `search`), with the PSSMs of the queries before it; so does one whose PSSM LOSAT refuses
-/// (`found_refusal`: its reads take
+/// `search_after_formatter`), with the PSSMs of the queries before it; so does one whose PSSM LOSAT
+/// refuses (`found_refusal`: its reads take
 /// a found query's letters in a reported sequence's place, line RG item X7), after its read
 /// messages, as the next PSSM of a round (`RoundOutcome::next`). Only the queries whose reports
 /// NCBI's run passes (`passes`, `HitLoads::passes`) have PSSMs: where a load ends the run, their
@@ -5361,8 +5361,8 @@ pub fn check_options(args: &BlastpArgs) -> Result<()> {
     // files: the run opens them from its working directory (`run_local` / `run_local_database`).
     let resolved = args.resolve_without_files()?;
     validate_requested_blastp_support(&resolved)?;
-    // Without the inputs: IDENTITY with the compressed lookup table, which `search` refuses where it
-    // searches its first query batch.
+    // Without the inputs: IDENTITY with the compressed lookup table, which `search_after_formatter`
+    // refuses where it searches its first query batch.
     check_identity_compressed_lookup_of(&resolved)?;
     // The host validates the argv it runs, with its `-num_threads` (docs/web/abi_v2.md).
     crate::utils::threading::validate_threads(args.num_threads)
@@ -7102,10 +7102,10 @@ fn psiblast_stop_at_invalid_query(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652
-/// The queries of `search` as NCBI's set-up of their batches (`batches`) holds them (line RG-KB
-/// item 7d): where a query of a batch that NCBI searches reads past its earlier record (`views`,
-/// NCBI's view of the records, `query_batch::repeat_views`; `None` in a run without such a query:
-/// all is returned as it is), the records, the searched queries cut from them again with
+/// The queries of `search_after_formatter` as NCBI's set-up of their batches (`batches`) holds them
+/// (line RG-KB item 7d): where a query of a batch that NCBI searches reads past its earlier record
+/// (`views`, NCBI's view of the records, `query_batch::repeat_views`; `None` in a run without such
+/// a query: all is returned as it is), the records, the searched queries cut from them again with
 /// `-query_loc`, and the input whose repeats count their earlier records' letters as the reader's
 /// batches do (`query_batch::repeat_counted_input`).
 fn repeat_view_queries<'r>(
@@ -7296,8 +7296,8 @@ fn psiblast_stop_at_pssm_query(
 /// Where blastp's (and psiblast's) run of the formats of `outputs` stops for a matrix name that
 /// NCBI's BLAST XML report data does not know (`blast_xml::matrix::xml_formatting_failure`), with
 /// the facts of the search: no database (`-subject`, `m_IsBl2Seq`) and psiblast (`m_IsIterative`).
-/// The one decision behind the search strategy's last request (`search`) and the formats' error
-/// (`run_call`, at the run's query of `blastp_xml_failing_query`).
+/// The one decision behind the search strategy's last request (`search_after_formatter`) and the
+/// formats' error (`run_call`, at the run's query of `blastp_xml_failing_query`).
 fn blastp_xml_matrix_failure(
     args: &ResolvedBlastpArgs,
     outputs: &ReportOutputs<'_>,
@@ -7797,7 +7797,7 @@ fn resolve_subject_finds(
 
 /// Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`); with `-in_pssm`, of
 /// the PSSM's query when the reports show its ids (`PsiSearch::query_record`); the query
-/// scopes that `search` reads its batches with (`QueryScopes::of_search`).
+/// scopes that `search_after_formatter` reads its batches with (`QueryScopes::of_search`).
 fn blastp_query_scopes(
     args: &ResolvedBlastpArgs,
     query_records: &[FastaRecord],
@@ -8920,10 +8920,11 @@ fn search_after_formatter(
     Ok(())
 }
 
-/// What `search` writes before the error of the batch that fails the run after the reports of the
-/// batches before it (`failure`, the batch's searched queries ending at `failed_end`): the batch's
-/// reader messages `messages` and its request's posts (`write_batch_messages`, which ends the call
-/// where its formats have all failed alone), then NCBI's posts of the batch's reads.
+/// What `search_after_formatter` writes before the error of the batch that fails the run after the
+/// reports of the batches before it (`failure`, the batch's searched queries ending at
+/// `failed_end`): the batch's reader messages `messages` and its request's posts
+/// (`write_batch_messages`, which ends the call where its formats have all failed alone), then
+/// NCBI's posts of the batch's reads.
 fn write_failed_batch(
     args: &ResolvedBlastpArgs,
     outputs: &mut ReportOutputs<'_>,
@@ -9057,10 +9058,10 @@ fn x_query_block_plan(
     // `-use_sw_tback` search: a later batch's Smith-Waterman redo can fail NCBI's traceback
     // (`redo_run::sw_batch_failed`; NCBI's crash there is LOSAT's refusal) or meet the redo that
     // NCBI never ends (LOSAT's refusal, `redo_run::sw_endless`), which come after the reports of
-    // the batches before in the search of all queries (`search`). So is a search with unified
-    // P-values without a search space given (`-searchsp`): the redo's set-up may refuse a query
-    // batch (`redo_run::evalue_adjust_contexts`: a query before one without a search space, known
-    // only once the queries are set up), after the reports of the batches before
+    // the batches before in the search of all queries (`search_after_formatter`). So is a search
+    // with unified P-values without a search space given (`-searchsp`): the redo's set-up may
+    // refuse a query batch (`redo_run::evalue_adjust_contexts`: a query before one without a search
+    // space, known only once the queries are set up), after the reports of the batches before
     // (`ErrorAfterBatchReports`). An ungapped search plans no blocks (`args.ungapped`). A search
     // with a negative `-window_size` has its own blocks in the preliminary stage only
     // (`x_prelim_block_plan`: one batch each, NCBI's diagonal table of each batch). So is a
@@ -10671,8 +10672,9 @@ impl<'a> CallRequests<'a> {
     /// Writes the requests of the call that ended with `result` (`end_at` wrote those up to its
     /// mark): on success every batch's and the next one's, whose posts the caller writes after
     /// that batch's reader messages (`write_request_posts`); after an error those up to the
-    /// call's mark. A call that stops with a header file NCBI cannot read writes none (`search`
-    /// searches the batches before it again), and so does a refusal of LOSAT's.
+    /// call's mark. A call that stops with a header file NCBI cannot read writes none
+    /// (`search_after_formatter` searches the batches before it again), and so does a refusal of
+    /// LOSAT's.
     fn release(&self, result: &Result<()>) -> Result<()> {
         let mark = *self
             .through
@@ -11053,10 +11055,11 @@ struct BlastpReports<'a> {
     /// inclusion set for its reports, and where its outcome goes; `None` outside the rounds.
     psi_round: Option<&'a crate::algorithm::psiblast::rounds::PsiRoundIo>,
     /// The PSSM files and read messages of the queries up to a psiblast PSSM's stop
-    /// (`psiblast::pssm::PssmStop`), for the search again of those queries (`search`): the call
-    /// takes them for its own (`psiblast_pssms` makes none), so the PSSMs' reads look their taxids
-    /// up after each query's report as NCBI's did (`ListedTitles::pssm_load_texts`) and their
-    /// messages come where a run that does not stop writes them. `None` (or empty) elsewhere.
+    /// (`psiblast::pssm::PssmStop`), for the search again of those queries
+    /// (`search_after_formatter`): the call takes them for its own (`psiblast_pssms` makes none),
+    /// so the PSSMs' reads look their taxids up after each query's report as NCBI's did
+    /// (`ListedTitles::pssm_load_texts`) and their messages come where a run that does not stop
+    /// writes them. `None` (or empty) elsewhere.
     stopped_pssms:
         Option<&'a std::sync::Mutex<Option<crate::algorithm::psiblast::pssm::PssmFiles>>>,
     /// Under `-parse_deflines` against a database, the scopes of the call's queries
@@ -11085,9 +11088,10 @@ struct BlastpReports<'a> {
     /// `run_resolved_in_pool` for its own call.
     call_requests: Option<&'a CallRequests<'a>>,
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): whether the call may search its preliminary stage in blocks
-    /// of whole batches (`x_prelim_block_plan`): the search of all queries of `search` only, not a
-    /// block of the block search (whose plan was made for all queries), a query chunk, a block of
-    /// the preliminary stage, a psiblast round or the batches before a failing one.
+    /// of whole batches (`x_prelim_block_plan`): the search of all queries of
+    /// `search_after_formatter` only, not a block of the block search (whose plan was made for all
+    /// queries), a query chunk, a block of the preliminary stage, a psiblast round or the batches
+    /// before a failing one.
     x_plan_blocks: bool,
     /// deltablast `-show_domain_hits`: the domain search's final hit list and gapped K of each
     /// query of a domain section's call (`delta_hooks::DomainReports`), which the call's RPS step
@@ -12342,8 +12346,8 @@ fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
 // Whether every format of a call has failed alone, at this call or an earlier one: the call
 // writes no report and does not prefetch (`prefetch_call`); the run ends after it
 // (`ReportOutputs::end_if_all_failed`: psiblast's rounds, `psi_round::run_queries`, and the
-// batches of `search`), where each format's run alone ended with its refusal (line RG item X7-2h,
-// review RV2H-1 A3). The one predicate of every program.
+// batches of `search_after_formatter`), where each format's run alone ended with its refusal (line
+// RG item X7-2h, review RV2H-1 A3). The one predicate of every program.
 pub(crate) use crate::api::local_blast::formats_all_failed;
 
 /// Whether a live XML2 or JSON report (outfmt 13 to 16) is among the call's formats
@@ -15389,7 +15393,8 @@ fn report_call(
     // The search strategy's requests of the call's batches (`-export_search_strategy`): NCBI has
     // written every one of them before it formats them, so they are written here (`CallRequests`;
     // a matrix name that the XML formats do not know stops them after the batch whose formatting
-    // fails, `search`), or up to the batch whose search throws `subject_start_exception`.
+    // fails, `search_after_formatter`), or up to the batch whose search throws
+    // `subject_start_exception`.
     if let Some(call) = reports.call_requests {
         call.end_at(subject_start_batch.map_or(query_records.len(), |batch| batch.searched.end))?;
     }

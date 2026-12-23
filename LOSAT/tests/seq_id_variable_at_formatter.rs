@@ -326,21 +326,19 @@ fn rpsblast_ends_at_its_formatter_before_it_reads_a_query() {
     );
 }
 
-/// (d) for deltablast, with `-rpsdb`.
+/// (d) for deltablast, with `-rpsdb` (with the subjects too: the domain database opens at the first
+/// domain search, which these runs never reach).
 #[test]
 fn deltablast_ends_at_its_formatter_before_it_reads_a_query() {
+    let domain = || ["-rpsdb".to_string(), fixture("delta/deltatest")];
+    let mut database = vec!["-db".to_string(), fixture("ids/prot_v5")];
+    database.extend(domain());
+    let mut subject = vec!["-subject".to_string(), fixture("ids/ids_q.faa")];
+    subject.extend(domain());
     assert_ends_at_its_formatter_before_it_reads_a_query(
         "deltablast",
         RESIDUES,
-        &formatter_cases(
-            vec![
-                "-db".to_string(),
-                fixture("ids/prot_v5"),
-                "-rpsdb".to_string(),
-                fixture("delta/deltatest"),
-            ],
-            None,
-        ),
+        &formatter_cases(database, Some(subject)),
     );
 }
 

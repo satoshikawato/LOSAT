@@ -707,7 +707,7 @@ pub(super) fn request_space(
 /// reports of the batches before it (without the epilog) and after that batch's reader messages
 /// and request. That is the error of a header file that a batch reaches (`ErrorAfterBatchReports`, named
 /// by the batch's first query), whose batches before blastp's driver searches again and reports
-/// alone (`search`). LOSAT's refusals end the run as they are.
+/// alone (`search_after_formatter`). LOSAT's refusals end the run as they are.
 #[cold]
 #[inline(never)]
 fn failed_batch_error(run: &RpsSearchRun<'_>, batch: usize, error: anyhow::Error) -> anyhow::Error {

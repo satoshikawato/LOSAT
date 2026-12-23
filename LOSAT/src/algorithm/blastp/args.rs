@@ -804,8 +804,8 @@ pub struct ResolvedBlastpArgs {
     /// `BlastpArgs::batch_scope`.
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
-    /// item X7-6, `query_batch::SubjectFinds`), resolved by `search` after the queries are read;
-    /// `None` in an ordinary run.
+    /// item X7-6, `query_batch::SubjectFinds`), resolved by `search_after_formatter` after the
+    /// queries are read; `None` in an ordinary run.
     pub(crate) subject_finds: Option<std::sync::Arc<crate::blastinput::query_batch::SubjectFinds>>,
     /// `BlastpArgs::id_scope`, which `subject_finds` is resolved in.
     pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,

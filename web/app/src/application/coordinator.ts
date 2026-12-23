@@ -1743,8 +1743,9 @@ export class Coordinator {
   /**
    * What blast_formatter is given beside the archive of search `view` (`ArchiveReads`): the files given to the search that
    * the run keeps for its archive (`runDirectories`) and its registry file under its -conffile name (`conffiles`), and the
-   * search's BLASTDB (`runCommandEnv`). The one source of both blast_formatter runs on a run's archive: a format made from
-   * it (`executeFormat`) and Format Archive's archive of this session (`archiveReadsOf`).
+   * search's BLASTDB (`runCommandEnv`). The one source of every blast_formatter run on a run's archive: a format made from
+   * it and the alignments job's text and Seq-ids (`executeFormat`, `madeSeqIds`), and Format Archive's archive of this
+   * session (`archiveReadsOf`).
    */
   private archiveReads(view: SearchRunView): ArchiveReads {
     const { snapshot } = view;

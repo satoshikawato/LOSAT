@@ -2151,6 +2151,26 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
       expect(draft.previewCommandWords()[0]).toBe('losat');
     });
 
+    // Review of the merge dc62658c8a (T1): the alignments job of a -db search under a negative list gives its second
+    // blast_formatter call (the Seq-ids, `madeSeqIds`) the files, registry file and BLASTDB that its outfmt 0 call gets.
+    it('gives both calls of the alignments job of a -db search under a negative list its files, registry file and BLASTDB', async () => {
+      const engine = new FormatArchiveEngine();
+      engine.startResult = startOf({ conffile: 'settings.ini' });
+      const { coordinator } = setup(engine);
+      const search = await completedSearch(engine, coordinator, {
+        ...dbSearch(),
+        extra: ['-negative_taxids', '10090', '-conffile', 'settings.ini'],
+        conffile: new File(['[BLAST]\n'], 'settings.ini'),
+      });
+      const name = archiveFileName(viewOf(coordinator, search)!.snapshot);
+      const made = await coordinator.alignments(search, 3);
+      expect(made.kind).toBe('made');
+      expect(made.seqIds).toBeDefined();
+      expect(engine.toolRuns).toHaveLength(2);
+      expect(engine.toolRuns[1]!.argv).toEqual(['blast_formatter', '-archive', name, '-outfmt', '6 sseqid sallseqid', '-conffile', 'settings.ini']);
+      for (const run of engine.toolRuns) expect(run).toMatchObject({ directory: ['mydb/db.pin', 'mydb/db.psq', 'settings.ini', name], blastdb: 'mydb' });
+    });
+
     it("gives a run queued behind a search the search's files when it starts, and refuses a search not in this session", async () => {
       const engine = new FormatArchiveEngine();
       const { coordinator } = setup(engine);

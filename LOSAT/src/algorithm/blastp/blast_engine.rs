@@ -3513,7 +3513,7 @@ fn psiblast_pssms(
             args.app,
         );
         let mut warnings = crate::algorithm::psiblast::pssm::PssmReadMessages::default();
-        keys.unread_warnings(args.app.ncbi_name(), &unread, &mut warnings);
+        keys.unread_warnings(args.app.ncbi_name(), &unread, shown_subjects, &mut warnings);
         files.add_read_warnings(query, warnings);
         // NCBI's posts of the bytes replaced in the file come as it is written, after the
         // PSSM's read messages (`PssmFiles::take_read_warnings`), and before a write fault of the

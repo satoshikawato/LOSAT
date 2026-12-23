@@ -425,6 +425,40 @@ fn the_pssm_reads_a_found_querys_letters_in_the_subjects_place() {
     );
 }
 
+// Line RG-XT item X7-2d (sweep cells `ps.msb.qs1.*`, `de.sb.two_b.sv.*`; rows `db.x7d.ps.sb.short.*`,
+// `db.x7d.dl.sb.short.it3.f6`, `db.x7d.ps.sb.gen.short.it2.f6`): a `-subject` record that NCBI's
+// scope finds as a query whose letters end before the Seq-align's range is not read, and NCBI
+// warns with the record's Seq-align id, the best id that `-parse_deflines` read of it, else its
+// generated `lcl|Subject_N` (psi_pssm_input.cpp:445-450, cited at `unread_warnings`).
+#[test]
+fn an_unread_subject_record_is_named_by_its_seq_align_id() {
+    use crate::blastinput::fasta_reader::{FastaInputSource, ReaderConfig};
+    let reads = super::super::database::PssmReads::default();
+    let keys = SubjectKeys {
+        listed_ordinals: None,
+        parsed: &[],
+        reads: &reads,
+        held: None,
+        found: FoundReads::Keys,
+    };
+    let config = ReaderConfig::subject("PSIBLAST", true, false).with_parse_deflines(true);
+    let mut source = FastaInputSource::from_bytes(b">lcl|kcs1 s shift\nKLMNPQ\n", config);
+    let parsed = source.next_sequence(&mut |_| Ok(())).expect("a record");
+    let records = [parsed, FastaRecord::new("Subject_2", b"", b"RSTV")];
+    let mut out = crate::algorithm::psiblast::pssm::PssmReadMessages::default();
+    keys.unread_warnings(
+        "psiblast",
+        &[0, 1, 2],
+        ShownSubjects::Records(&records),
+        &mut out,
+    );
+    assert_eq!(
+        String::from_utf8(out.bytes()).unwrap(),
+        "Warning: [psiblast] Failed to retrieve sequence lcl|kcs1\n\
+         Warning: [psiblast] Failed to retrieve sequence lcl|Subject_2\n"
+    );
+}
+
 // PS15b-5 (rows `k6.AB.q12.it0.*`, `k5.*.q12.it0.*.pd.*`): deltablast's batch [q1, q2] with rounds.
 // q1's round-1 report is held to q2's round 1, which makes it in the batch's scope (NCBI writes
 // q1's subject A there, whose id the batch's one prefetch also registered for q2's subject B on

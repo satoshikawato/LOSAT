@@ -4177,24 +4177,37 @@ impl<'a> SubjectKeys<'a> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:445-450
     /// NCBI's warning for each Seq-align whose letters the PSSM cannot read, by subject
-    /// (`query_pssm`'s `unread`): the Seq-align id as a FASTA string, each with its subject. Only
-    /// a database's subjects can fail to be read: one with parsed Seq-ids by that id, one without
-    /// them by its ordinal id `gnl|BL_ORD_ID|<oid>` where its load throws (`PssmReads`).
+    /// (`query_pssm`'s `unread`): the Seq-align id as a FASTA string, each with its subject. A
+    /// database's subject is named by its parsed Seq-align id, else by its ordinal id
+    /// `gnl|BL_ORD_ID|<oid>` (a load that throws, `PssmReads`, or a found query's letters that end
+    /// before the range); a `-subject` record of `shown_subjects`, which fails only where NCBI's
+    /// scope finds a query whose letters end before the range (`found_letters`, line RG-XT item
+    /// X7-2d), by the id of its Seq-loc (`blast_engine::held_query_id`: the reader makes it as a
+    /// query's, the best of the ids that `-parse_deflines` read, else `lcl|Subject_N`).
     pub(super) fn unread_warnings(
         &self,
         program: &str,
         unread: &[u32],
+        shown_subjects: ShownSubjects<'_>,
         out: &mut crate::algorithm::psiblast::pssm::PssmReadMessages,
     ) {
         for &s_idx in unread {
             let id = match self.parsed.get(s_idx as usize).and_then(Option::as_deref) {
                 Some(subject) => subject.alignment_fasta(),
-                None => match self.listed_ordinals {
-                    Some((ordinals, oids)) => {
+                None => match (self.listed_ordinals, shown_subjects) {
+                    (Some((ordinals, oids)), _) => {
                         format!("gnl|BL_ORD_ID|{}", oids.oid(ordinals[s_idx as usize]).get())
                             .into_bytes()
                     }
-                    None => continue,
+                    (None, ShownSubjects::Records(records)) => {
+                        let Some(record) = records.get(s_idx as usize) else {
+                            continue;
+                        };
+                        let mut id = Vec::new();
+                        crate::seqid::label::fasta(&super::held_query_id(record), &mut id);
+                        id
+                    }
+                    (None, ShownSubjects::Listed { .. }) => continue,
                 },
             };
             let mut text = b"Failed to retrieve sequence ".to_vec();
@@ -4352,7 +4365,7 @@ fn next_pssm(
         args.archive.is_some(),
         args.app,
     );
-    keys.unread_warnings(args.app.ncbi_name(), &unread, warnings);
+    keys.unread_warnings(args.app.ncbi_name(), &unread, shown_subjects, warnings);
     pssm
 }
 

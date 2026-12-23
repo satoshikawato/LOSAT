@@ -3121,7 +3121,6 @@ fn check_call_reports<'r>(
     )?;
     let ReportPrep {
         args,
-        reports,
         listed_titles,
         format_plans,
         ..

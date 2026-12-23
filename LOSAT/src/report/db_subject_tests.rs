@@ -3152,17 +3152,19 @@ fn a_heading_that_does_not_decode_names_the_seq_align_id() {
     };
     let bad = subject(None, b"Bad \x81 name");
     assert_eq!(
-        bad.heading_skipped_id(false, false).as_deref(),
+        bad.heading_title(false, false).err().as_deref(),
         Some(&b"AB000010"[..])
     );
     // The heading's own making of the title gives the same id (one GenerateDefline).
     assert_eq!(
         bad.heading(false, false, None).unwrap().unwrap_err(),
-        bad.heading_skipped_id(false, false).unwrap()
+        bad.heading_title(false, false).err().unwrap()
     );
     assert_eq!(text(&bad.description(false).1.text), "Unknown");
     assert_eq!(
-        subject(None, b"Homo sapiens").heading_skipped_id(false, false),
+        subject(None, b"Homo sapiens")
+            .heading_title(false, false)
+            .err(),
         None
     );
     assert_eq!(
@@ -3175,7 +3177,9 @@ fn a_heading_that_does_not_decode_names_the_seq_align_id() {
         ">AB000010.1 Homo sapiens\n"
     );
     assert_eq!(
-        subject(Some(b"stored"), b"Bad \x81 name").heading_skipped_id(true, false),
+        subject(Some(b"stored"), b"Bad \x81 name")
+            .heading_title(true, false)
+            .err(),
         None
     );
     assert!(subject(Some(b"stored"), b"Bad \x81 name")
@@ -4245,7 +4249,7 @@ fn a_pdb_chain_that_the_handle_changes_finds_no_bioseq() {
         Err(b"1AB1_A".to_vec())
     );
     assert_eq!(
-        unserved.heading_skipped_id(true, false).as_deref(),
+        unserved.heading_title(true, false).err().as_deref(),
         Some(&b"1AB1_A"[..])
     );
     assert!(matches!(unserved.prefetched(), Prefetched::Nothing));
@@ -5568,7 +5572,7 @@ fn every_heading_of_a_subject_with_a_line_without_a_seq_id_is_the_skipped_id() {
         subject.heading(true, true, None).unwrap(),
         Err(skipped.clone())
     );
-    assert_eq!(subject.heading_skipped_id(true, false), Some(skipped));
+    assert_eq!(subject.heading_title(true, false).err(), Some(skipped));
 }
 
 // Outfmt 5 takes the id string of the first titled line (no throw for an empty list there) and

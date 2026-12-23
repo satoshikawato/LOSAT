@@ -1461,7 +1461,7 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
 /// group continues the alignment the display showed last (`QueryGroup::heading`), where its
 /// Seq-align id is `ids[s]` (`None`: its load throws, `HeadingStarts::Never`) and its heading
 /// starts `starts[s]`; two ids match where `compare` finds them the same, as
-/// `PairwiseConfig::seq_align_ids_match` asks.
+/// `PairwiseConfig::display_ids_match` asks.
 fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> Vec<bool> {
     use crate::seqid::defline_set::{compare, Sic};
     let hits: Vec<PairwiseHit> = (0..ids.len())
@@ -1497,11 +1497,13 @@ fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> 
     (0..ids.len() as u32)
         .map(|s| {
             let key = HitKey::of_subject(s);
-            let shown = group.heading(key, same_ids, starts_of).shown;
+            let shown = group.heading(key, usize::MAX, same_ids, starts_of).shown;
             !skips[s as usize]
-                && HeadingState::after(shown)
-                    .tries((s, s as HspIndex), || starts_of(key, s), same_ids)
-                    .is_none()
+                && !HeadingState::after(shown).tries(
+                    (s, s as HspIndex),
+                    || starts_of(key, s).load_throws(),
+                    same_ids,
+                )
         })
         .collect()
 }
@@ -1591,8 +1593,9 @@ fn a_subject_not_shown_leaves_the_last_shown_id() {
 // Line WQA item D63-sh1-retry (showalign.cpp:1941-1984): before each HSP of a hit the display
 // stands where the HSPs before it leave it (`heading_state`). A heading that throws
 // (`EachAlignment`) is one more start (NCBI's `m_cur_align`), a load that throws (`Never`) none;
-// both leave the next HSP to try its own subject's heading. The first heading made ends the tries,
-// and an HSP skipped before the display (`skips_pairwise_hsp`) tries none.
+// both leave the next HSP to try its own subject's heading. The first heading made ends the tries
+// while the later HSPs' ids `Match` the one shown last (they all do here, `|_, _| true`), and an
+// HSP skipped before the display (`skips_pairwise_hsp`) tries none.
 #[test]
 fn each_hsp_tries_its_own_subject_s_heading_until_one_is_made() {
     use HeadingStarts::{EachAlignment, Never, Once};
@@ -1654,7 +1657,7 @@ fn each_hsp_compares_its_id_with_the_alignment_shown_last() {
     let indices: Vec<HspIndex> = (0..3).collect();
     let before_x2 = heading_state((&hits, &indices), 2, None, |_| Once, same_ids);
     assert_eq!((before_x2.started, before_x2.shown), (1, Some((0, 0))));
-    assert_eq!(before_x2.tries((0, 2), || Once, same_ids), Some(Once));
+    assert!(before_x2.tries((0, 2), || false, same_ids));
     assert_eq!(
         heading_state((&hits, &indices), 3, None, |_| Once, same_ids).started,
         2
@@ -1668,20 +1671,50 @@ fn each_hsp_compares_its_id_with_the_alignment_shown_last() {
     let indices: Vec<HspIndex> = vec![1, 2];
     let entry = Some((0, 0));
     let first = HeadingState::after(entry);
-    assert_eq!(
-        first.tries((1, 1), || EachAlignment, same_ids),
-        Some(EachAlignment)
-    );
+    assert!(first.tries((1, 1), || false, same_ids));
     let second = heading_state((&hits, &indices), 1, entry, |_| EachAlignment, same_ids);
     assert_eq!(
         (second.started, second.shown, second.tried),
         (1, entry, Some(1))
     );
-    assert_eq!(second.tries((1, 2), || EachAlignment, same_ids), None);
+    assert!(!second.tries((1, 2), || false, same_ids));
     let after = heading_state((&hits, &indices), 2, entry, |_| EachAlignment, same_ids);
     assert_eq!(
         (after.started, after.shown, after.tried),
         (1, Some((1, 2)), None)
+    );
+}
+
+// Review r1 of line WQA item D63-mid, L1: the display's walk of a query's hits is made once, at
+// the first hit's call, from the query's own `same_ids` and `heading_of` (the report's Seq-align
+// ids, the query's view of its records): each hit's place is the same whichever hit asks first.
+// Subject 1's heading throws, so subject 2, whose id `Match`es subject 0's, follows subject 0's
+// alignment (no heading there) at rank 3.
+#[test]
+fn each_hit_s_place_is_the_same_whichever_hit_asks_first() {
+    use HeadingStarts::{EachAlignment, Once};
+    let hits: Vec<PairwiseHit> = (0..3).map(|s| hit(0, s, 10 + s as usize)).collect();
+    let query_hits: Vec<(HspIndex, &PairwiseHit)> = hits.iter().enumerate().collect();
+    let starts = [Once, EachAlignment, Once];
+    let same_ids = |a: ShownHsp, b: ShownHsp| a.0 != 1 && b.0 != 1;
+    let places = |order: [u32; 3]| {
+        let group = QueryGroup::new(&query_hits, &titles(), |_, _| false).unwrap();
+        let mut places = [None; 3];
+        for s in order {
+            let key = HitKey::of_subject(s);
+            places[s as usize] =
+                Some(group.heading(key, usize::MAX, same_ids, |_, s: u32| starts[s as usize]));
+        }
+        places
+    };
+    let first = places([0, 1, 2]);
+    assert_eq!(first, places([2, 1, 0]));
+    assert_eq!(
+        first[2],
+        Some(HeadingPlace {
+            rank: 3,
+            shown: Some((0, 0)),
+        })
     );
 }
 

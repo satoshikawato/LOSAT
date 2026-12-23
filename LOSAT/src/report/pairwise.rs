@@ -1390,6 +1390,9 @@ enum SubjectHeading<'a> {
 struct RecordTitle<'a> {
     title: &'a [u8],
     bioseq: Option<&'a super::defline::BioseqTitles>,
+    /// The heading's title as the display's walk made it (`SubjectHeading::made`), written
+    /// without making it again (`heading`).
+    made: Option<&'a [u8]>,
 }
 
 impl<'a> RecordTitle<'a> {
@@ -1402,6 +1405,7 @@ impl<'a> RecordTitle<'a> {
                 .get(s_idx as usize)
                 .and_then(Option::as_deref)
                 .and_then(crate::report::db_subject::ParsedSubject::bioseq_titles),
+            made: None,
         }
     }
 
@@ -1430,9 +1434,12 @@ impl<'a> RecordTitle<'a> {
         }
     }
 
-    /// The record's title in its alignment heading.
+    /// The record's title in its alignment heading (`made` where the display's walk made it).
     fn heading(self, protein: bool) -> Result<Cow<'a, [u8]>, super::defline::UnknownEncoding> {
-        self.defline(protein, false, &super::defline::BioseqFacts::default())
+        match self.made {
+            Some(title) => Ok(Cow::Borrowed(title)),
+            None => self.defline(protein, false, &super::defline::BioseqFacts::default()),
+        }
     }
 }
 
@@ -1461,7 +1468,7 @@ impl super::x_pairwise_par::SubjectStarts for HeadingTry<'_> {
         self.heading.load_throws()
     }
 
-    fn starts(&self) -> super::x_pairwise_par::HeadingStarts {
+    fn starts(&self) -> (super::x_pairwise_par::HeadingStarts, Option<Vec<u8>>) {
         self.heading.starts(self.protein, self.html_throws)
     }
 }
@@ -1477,21 +1484,34 @@ impl SubjectHeading<'_> {
     /// load throws (`load_throws`), one for each alignment where the heading's title cannot be
     /// made (which makes the title) or where the `-html` registry's read throws (`html_throws`:
     /// each heading's id links read it, `html_ids::id_url`; NCBI's line in place of each
-    /// alignment), else one.
-    fn starts(self, protein: bool, html_throws: bool) -> super::x_pairwise_par::HeadingStarts {
+    /// alignment), else one; with the title made where the try generated one (not a borrowed or
+    /// stored title, nor one `made` before), which the walk keeps for the writer
+    /// (`x_pairwise_par::QueryGroup::made_title`, `made`).
+    fn starts(
+        self,
+        protein: bool,
+        html_throws: bool,
+    ) -> (super::x_pairwise_par::HeadingStarts, Option<Vec<u8>>) {
         use super::x_pairwise_par::HeadingStarts;
         if self.load_throws() {
-            return HeadingStarts::Never;
+            return (HeadingStarts::Never, None);
         }
-        let throws = match self {
-            _ if html_throws => true,
-            SubjectHeading::Database(heading) => heading.skipped_id(protein).is_some(),
-            SubjectHeading::Record(record) => record.heading(protein).is_err(),
+        let (throws, title) = match self {
+            _ if html_throws => (true, None),
+            SubjectHeading::Database(heading) => match heading.made_title(protein) {
+                Ok(title) => (false, title),
+                Err(_) => (true, None),
+            },
+            SubjectHeading::Record(record) => match record.heading(protein) {
+                Ok(Cow::Owned(title)) => (false, Some(title)),
+                Ok(Cow::Borrowed(_)) => (false, None),
+                Err(_) => (true, None),
+            },
         };
         if throws {
-            HeadingStarts::EachAlignment
+            (HeadingStarts::EachAlignment, None)
         } else {
-            HeadingStarts::Once
+            (HeadingStarts::Once, title)
         }
     }
 
@@ -1542,6 +1562,24 @@ impl SubjectHeading<'_> {
                     },
                 }
             }
+        }
+    }
+}
+
+impl<'a> SubjectHeading<'a> {
+    /// The heading with the title that the display's walk made for it (`made`,
+    /// `x_pairwise_par::QueryGroup::made_title`: a `-subject` record's, or the generated title of
+    /// one with parsed Seq-ids), which it writes without making it again; as it is without one.
+    fn made(self, made: Option<&'a [u8]>) -> Self {
+        match self {
+            _ if made.is_none() => self,
+            SubjectHeading::Record(record) => {
+                SubjectHeading::Record(RecordTitle { made, ..record })
+            }
+            SubjectHeading::Database(DatabaseHeading::Parsed(subject, every_line, _)) => {
+                SubjectHeading::Database(DatabaseHeading::Parsed(subject, every_line, made))
+            }
+            SubjectHeading::Database(_) => self,
         }
     }
 }
@@ -1642,7 +1680,7 @@ fn write_subject_part<'h, W: Write>(
     write_subject_alignments_part(
         writer,
         probe,
-        &|s_idx| heading_of(key, s_idx),
+        &|s_idx| heading_of(key, s_idx).made(group.made_title(key, s_idx)),
         protein,
         (records, oids),
         config.align_ids(),
@@ -1801,8 +1839,13 @@ fn write_skipped_alignment<W: Write>(
 #[derive(Clone, Copy)]
 pub enum DatabaseHeading<'a> {
     Title(&'a [u8], &'a super::defline::SourceTaxname),
-    /// With whether every definition line is shown (`ParsedSubject::heading`).
-    Parsed(&'a crate::report::db_subject::ParsedSubject, bool),
+    /// With whether every definition line is shown (`ParsedSubject::heading`), and the generated
+    /// title as the display's walk made it (`SubjectHeading::made`, `ParsedSubject::made_heading`).
+    Parsed(
+        &'a crate::report::db_subject::ParsedSubject,
+        bool,
+        Option<&'a [u8]>,
+    ),
     /// No heading and one line in place of each alignment, whose Seq-id text this is: where the
     /// query cannot be read (`UnreadableQuery`), or the subject's load throws where the alignment
     /// loads it (its batch's prefetch is off, `report::db_subject::HitLoad::Throws`;
@@ -1811,20 +1854,26 @@ pub enum DatabaseHeading<'a> {
 }
 
 impl<'a> DatabaseHeading<'a> {
-    /// The Seq-id text that outfmt 0 writes in place of the subject's alignments (`Sequence with
-    /// id <id> no longer exists in database...alignment skipped`, showalign.cpp:1976-1981, quoted
-    /// at `ParsedSubject::heading_skipped_id`) where the heading's generated title throws: an empty
-    /// stored title made from a name that NCBI cannot decode (`SourceTaxname::undecodable_id`), or
-    /// the generated title of a sequence with parsed Seq-ids (`heading_skipped_id`). With `-html`
-    /// the heading's id links come first and the registry can throw too (`SubjectHeading::starts`).
-    fn skipped_id(self, protein: bool) -> Option<Vec<u8>> {
+    /// The generated title of a sequence with parsed Seq-ids (`ParsedSubject::heading_title`;
+    /// `None` where none is generated or the walk made it, and for a stored title), or `Err`
+    /// with the Seq-id text that outfmt 0 writes in place of the subject's alignments (`Sequence
+    /// with id <id> no longer exists in database...alignment skipped`, showalign.cpp:1976-1981,
+    /// quoted at `ParsedSubject::heading_title`) where the heading's generated title throws: an
+    /// empty stored title made from a name that NCBI cannot decode
+    /// (`SourceTaxname::undecodable_id`), or the generated title of a sequence with parsed
+    /// Seq-ids. With `-html` the heading's id links come first and the registry can throw too
+    /// (`SubjectHeading::starts`).
+    fn made_title(self, protein: bool) -> Result<Option<Vec<u8>>, Vec<u8>> {
         match self {
-            DatabaseHeading::Title([], source) => source.undecodable_id().map(<[u8]>::to_vec),
-            DatabaseHeading::Title(..) => None,
-            DatabaseHeading::Parsed(subject, every_line) => {
-                subject.heading_skipped_id(protein, every_line)
+            DatabaseHeading::Title([], source) => match source.undecodable_id() {
+                Some(id) => Err(id.to_vec()),
+                None => Ok(None),
+            },
+            DatabaseHeading::Title(..) | DatabaseHeading::Parsed(_, _, Some(_)) => Ok(None),
+            DatabaseHeading::Parsed(subject, every_line, None) => {
+                subject.heading_title(protein, every_line)
             }
-            DatabaseHeading::Skipped(id) => Some(id.to_vec()),
+            DatabaseHeading::Skipped(id) => Err(id.to_vec()),
         }
     }
 
@@ -1838,8 +1887,8 @@ impl<'a> DatabaseHeading<'a> {
         html: HtmlHeading<'_>,
     ) -> io::Result<Result<Vec<u8>, Vec<u8>>> {
         let (title, source) = match self {
-            DatabaseHeading::Parsed(subject, every_line) => {
-                return subject.heading(protein, every_line, Some(html));
+            DatabaseHeading::Parsed(subject, every_line, made) => {
+                return subject.made_heading(protein, every_line, Some(html), made);
             }
             // The heading is not made (`UnreadableQuery`), so neither are its links.
             DatabaseHeading::Skipped(id) => return Ok(Err(id.to_vec())),
@@ -1880,8 +1929,8 @@ impl<'a> DatabaseHeading<'a> {
                 place_heading_posts(html, writer, place)?;
                 lines?
             }
-            (DatabaseHeading::Parsed(subject, every_line), None) => {
-                subject.heading(protein, every_line, None)?
+            (DatabaseHeading::Parsed(subject, every_line, made), None) => {
+                subject.made_heading(protein, every_line, None, made)?
             }
             (DatabaseHeading::Title(title, source), None) => {
                 return match stored_heading_title(title, source, protein) {
@@ -1910,7 +1959,7 @@ impl<'a> DatabaseHeading<'a> {
         gapped: bool,
         hsps: usize,
     ) -> Self {
-        DatabaseHeading::Parsed(subject, !gapped && hsps > 1)
+        DatabaseHeading::Parsed(subject, !gapped && hsps > 1, None)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1952-1981
@@ -6255,6 +6304,7 @@ pub fn database_description_label(
     let record = RecordTitle {
         title,
         bioseq: None,
+        made: None,
     };
     record_description_label(record, source, parsed, protein, thrown)
 }

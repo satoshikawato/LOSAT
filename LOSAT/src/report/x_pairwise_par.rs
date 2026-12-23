@@ -125,11 +125,13 @@ pub(crate) type ShownHsp = (u32, HspIndex);
 
 /// A subject's alignment heading as NCBI's display tries it (`HeadingState::tries`,
 /// `heading_state`): whether the subject's load throws before any heading (`load_throws`, known
-/// without its title: `HeadingStarts::Never`), and how it starts (`starts`, which can make its
-/// title, asked only where the display decides a heading from it).
+/// without its title: `HeadingStarts::Never`), and how it starts (`starts`, asked only for a
+/// heading the display tries), with the title the try made where it made one (a generated
+/// title, not one it borrows): the display's walk (`QueryGroup::heading`) keeps it for the
+/// writer, so that a heading's title is made once (`QueryGroup::made_title`).
 pub(crate) trait SubjectStarts {
     fn load_throws(&self) -> bool;
-    fn starts(&self) -> HeadingStarts;
+    fn starts(&self) -> (HeadingStarts, Option<Vec<u8>>);
 }
 
 // The tests give each subject's `HeadingStarts` itself.
@@ -138,8 +140,8 @@ impl SubjectStarts for HeadingStarts {
         *self == HeadingStarts::Never
     }
 
-    fn starts(&self) -> HeadingStarts {
-        *self
+    fn starts(&self) -> (HeadingStarts, Option<Vec<u8>>) {
+        (*self, None)
     }
 }
 
@@ -226,11 +228,24 @@ impl HeadingState {
 /// display's headings: its writer (`pairwise::write_subject_alignments_part`) and its ranks
 /// (`QueryGroup::heading`) fold this step (`HeadingState::tries`, `HeadingState::then`).
 pub(crate) fn heading_state<H: SubjectStarts>(
+    hits: (&[&PairwiseHit], &[HspIndex]),
+    at: usize,
+    entry: Option<ShownHsp>,
+    heading_of: impl Fn(u32) -> H,
+    same_ids: impl Fn(ShownHsp, ShownHsp) -> bool,
+) -> HeadingState {
+    made_heading_state(hits, at, entry, heading_of, same_ids, |_, _| ())
+}
+
+/// `heading_state`, handing each title that a tried heading made (`SubjectStarts::starts`) to
+/// `made` with its subject index (the walk's, `QueryGroup::heading`).
+fn made_heading_state<H: SubjectStarts>(
     (hits, indices): (&[&PairwiseHit], &[HspIndex]),
     at: usize,
     entry: Option<ShownHsp>,
     heading_of: impl Fn(u32) -> H,
     same_ids: impl Fn(ShownHsp, ShownHsp) -> bool,
+    mut made: impl FnMut(u32, Vec<u8>),
 ) -> HeadingState {
     hits[..at]
         .iter()
@@ -240,7 +255,13 @@ pub(crate) fn heading_state<H: SubjectStarts>(
             let hsp = (hit.hit.s_idx, index);
             let tried = state
                 .tries(hsp, || heading_of(hsp.0).load_throws(), &same_ids)
-                .then(|| heading_of(hsp.0).starts());
+                .then(|| {
+                    let (starts, title) = heading_of(hsp.0).starts();
+                    if let Some(title) = title {
+                        made(hsp.0, title);
+                    }
+                    starts
+                });
             state.then(hsp, tried)
         })
 }
@@ -314,7 +335,15 @@ pub(crate) struct QueryGroup<'h> {
     first_split: u32,
     /// The rank of each hit's alignment heading and the alignment shown before its first HSP
     /// (`heading`, `HeadingPlace`), made at the first call of the query.
-    headings: std::sync::OnceLock<FxHashMap<HitKey, HeadingPlace>>,
+    headings: std::sync::OnceLock<Headings>,
+}
+
+/// The display's walk of one query's hits (`QueryGroup::heading`): each hit's place, and the
+/// titles that its tried headings made, by hit and subject index (`QueryGroup::made_title`;
+/// empty, no allocation, where no heading's title is generated).
+struct Headings {
+    places: FxHashMap<HitKey, HeadingPlace>,
+    titles: FxHashMap<(HitKey, u32), Vec<u8>>,
 }
 
 /// One subject's alignment heading in NCBI's display of one query (`QueryGroup::heading`).
@@ -520,7 +549,7 @@ impl<'h> QueryGroup<'h> {
     /// `same_ids` and `heading_of` of each hit and subject). The walk covers the hits with
     /// alignments (`aligned` of `num_alignments`, the hits the writer asks for: `PruneSeqalign`
     /// drops the alignments of the others), and asks `SubjectStarts::starts` once for each
-    /// heading it tries. `rank`: `HeadingPlace::rank`, from 1 for each query: `x_PrintDefLine`
+    /// heading it tries, keeping the titles those make for the writer (`made_title`). `rank`: `HeadingPlace::rank`, from 1 for each query: `x_PrintDefLine`
     /// counts each heading it starts, once for each HSP whose heading the display tries (one
     /// inside a hit too,
     /// line WQA item D63-mid), also one that throws (its title cannot be made, or with `-html` the
@@ -546,7 +575,9 @@ impl<'h> QueryGroup<'h> {
     ) -> HeadingPlace {
         let headings = self.headings.get_or_init(|| {
             let (mut started, mut shown) = (0, None);
-            self.aligned(num_alignments)
+            let mut titles = FxHashMap::default();
+            let places = self
+                .aligned(num_alignments)
                 .iter()
                 .map(|&hit| {
                     let place = HeadingPlace {
@@ -555,20 +586,36 @@ impl<'h> QueryGroup<'h> {
                     };
                     let (hits, indices) =
                         (&self.subject_hits[&hit], &self.subject_hit_indices[&hit]);
-                    let state = heading_state(
+                    let state = made_heading_state(
                         (hits, indices),
                         hits.len(),
                         shown,
                         |s_idx| heading_of(hit, s_idx),
                         &same_ids,
+                        |s_idx, title| {
+                            titles.entry((hit, s_idx)).or_insert(title);
+                        },
                     );
                     started += state.started;
                     shown = state.shown;
                     (hit, place)
                 })
-                .collect()
+                .collect();
+            Headings { places, titles }
         });
-        headings[&key]
+        headings.places[&key]
+    }
+
+    /// The title that the display's walk (`heading`) made for the heading of subject `s_idx` in
+    /// hit `key` (a generated one, `SubjectStarts::starts`), for the writer to write it without
+    /// making it again; `None` where the walk made none (a borrowed or stored title, a heading
+    /// that throws) or has not run.
+    pub(crate) fn made_title(&self, key: HitKey, s_idx: u32) -> Option<&[u8]> {
+        self.headings
+            .get()?
+            .titles
+            .get(&(key, s_idx))
+            .map(Vec::as_slice)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530

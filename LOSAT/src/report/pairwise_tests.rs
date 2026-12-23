@@ -3370,3 +3370,59 @@ fn skipped_alignment_lines_name_each_seq_align_id_where_held() {
         [line("ab"), line("ab"), line("AB")].concat()
     );
 }
+
+// Review r1 of line WQA item D63-mid, L1: one query's report reads its subjects in one view
+// (`QueryRecords`, `FoundRecords::of_query`), the same for every hit that asks, so the display's
+// walk of the query's hits (`QueryGroup::heading`, made at the first hit's call) reads each
+// subject alike whichever hit asks first: a subject the query's scope finds reads the found
+// query's record in its place, the others their own, in either order of the reads; the walk's
+// ids are the report's own records (`QueryRecords::own`).
+#[test]
+fn a_query_s_hits_read_each_subject_alike_in_either_order() {
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let genbank = |accession: &str| {
+        let id = ParsedSeqId::Genbank(TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..TextseqId::default()
+        });
+        Arc::new(
+            ParsedSubject::new(DeflineSet {
+                deflines: vec![BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![id],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )
+    };
+    let parsed = [Some(genbank("AB000001")), Some(genbank("AB000003"))];
+    let found = [((0, 1), genbank("AB000002"))];
+    let slots = |records: &[Option<Arc<ParsedSubject>>]| -> Vec<*const ParsedSubject> {
+        records
+            .iter()
+            .map(|record| Arc::as_ptr(record.as_ref().unwrap()))
+            .collect()
+    };
+    let read = |order: [u32; 2]| {
+        let records = FoundRecords::new(&found).of_query(&parsed, || 0);
+        let mut views = [Vec::new(), Vec::new()];
+        for s_idx in order {
+            views[s_idx as usize] = slots(records.at(s_idx));
+        }
+        assert_eq!(slots(records.own()), slots(&parsed));
+        views
+    };
+    let own = slots(&parsed);
+    let first = read([0, 1]);
+    assert_eq!(first, read([1, 0]));
+    assert_eq!(first[0], own);
+    assert_eq!(first[1], [own[0], Arc::as_ptr(&found[0].1)]);
+    // Another query's report: no subject is found, each reads its own record.
+    let other = FoundRecords::new(&found).of_query(&parsed, || 1);
+    assert_eq!(slots(other.at(1)), own);
+}

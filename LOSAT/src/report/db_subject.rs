@@ -7054,7 +7054,7 @@ impl ParsedSubject {
     /// limits the lines: a Seq-align of an ungapped search with two or more HSPs, which the
     /// formatter splits into new ones (`PrepareBlastUngappedSeqalign` above). The generated title
     /// is made once, for the first line without a title; where it throws, `Err` with the Seq-id
-    /// text of NCBI's line in place of each alignment (`heading_skipped_id`).
+    /// text of NCBI's line in place of each alignment (`heading_title`).
     ///
     /// With `-html` (`html`): each line's id is its link, the id, `</a>` after a link and its
     /// anchor (`HtmlHeading::line_id`; a `-subject` record's anchor without the version, as
@@ -7070,11 +7070,23 @@ impl ParsedSubject {
         every_line: bool,
         html: Option<HtmlHeading<'_>>,
     ) -> std::io::Result<Result<Vec<u8>, Vec<u8>>> {
+        self.made_heading(protein, every_line, html, None)
+    }
+
+    /// `heading`, whose generated title is `made` where the display's walk made it
+    /// (`heading_title`, `x_pairwise_par::QueryGroup::made_title`): not made again.
+    pub fn made_heading(
+        &self,
+        protein: bool,
+        every_line: bool,
+        html: Option<HtmlHeading<'_>>,
+        made: Option<&[u8]>,
+    ) -> std::io::Result<Result<Vec<u8>, Vec<u8>>> {
         if self.scope_finds_none {
             return Ok(Err(self.skipped_id().to_vec()));
         }
         let mut out = Vec::new();
-        let mut generated = None;
+        let mut generated = made.map(std::borrow::Cow::Borrowed);
         let mut first = true;
         let max_lines = if every_line || self.use_this_seqid.is_empty() {
             self.set.deflines.len()
@@ -7086,7 +7098,7 @@ impl ParsedSubject {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2195-2198
             // `x_FillAlnDispParams` takes the label of each line's best id first, before its
             // link and title: a line without a Seq-id throws there (its best id is null), with
-            // or without a limit of the lines (`heading_skipped_id`).
+            // or without a limit of the lines (`heading_title`).
             if defline.ids.is_empty() {
                 return Ok(Err(self.skipped_id().to_vec()));
             }
@@ -7133,9 +7145,9 @@ impl ParsedSubject {
             let title = match defline.title.as_deref() {
                 Some(title) if !self.heading_generates(title) => title,
                 _ => match &generated {
-                    Some(text) => text,
+                    Some(text) => &**text,
                     None => match self.bioseq_title(protein, false) {
-                        Ok(defline) => generated.insert(defline.text),
+                        Ok(defline) => &**generated.insert(std::borrow::Cow::Owned(defline.text)),
                         Err(UnknownEncoding) => return Ok(Err(self.skipped_id().to_vec())),
                     },
                 },
@@ -7154,7 +7166,7 @@ impl ParsedSubject {
 
     /// Whether the heading shows the generated title for a definition line with the title
     /// `title` (`x_FillDispParams`: an empty one; every line of a `-subject` record, whose
-    /// title is the record's own, as `heading_skipped_id` has it).
+    /// title is the record's own, as `heading_title` has it).
     fn heading_generates(&self, title: &[u8]) -> bool {
         title.is_empty() || self.record
     }
@@ -7167,29 +7179,38 @@ impl ParsedSubject {
     // probe `T/t5/sub`, `AB999999` for `gb|AB999999.1|`): no heading and no alignment are written,
     // the message instead, for each Seq-align of the subject (`previousId` is not set, so the
     // next one throws too).
-    /// The Seq-id text (`CSeq_id::GetSeqIdString` of the Seq-align id) that outfmt 0 writes in
-    /// place of the alignments of a subject whose heading (`heading`, with `every_line`) shows the
-    /// generated title and NCBI cannot make it (`UnknownEncoding`), or that has a definition line
-    /// without a Seq-id (`has_lineless_line`, which every heading meets); `None` otherwise.
-    pub fn heading_skipped_id(&self, protein: bool, every_line: bool) -> Option<Vec<u8>> {
+    /// The generated title of the subject's heading (`heading`, with `every_line`), `None` where
+    /// it shows none (`Ok`); or, `Err`, the Seq-id text (`CSeq_id::GetSeqIdString` of the
+    /// Seq-align id) that outfmt 0 writes in place of the alignments of a subject whose heading
+    /// shows the generated title and NCBI cannot make it (`UnknownEncoding`), or that has a
+    /// definition line without a Seq-id (`has_lineless_line`, which every heading meets). The
+    /// display's walk keeps the title for the heading (`made_heading`).
+    pub fn heading_title(
+        &self,
+        protein: bool,
+        every_line: bool,
+    ) -> Result<Option<Vec<u8>>, Vec<u8>> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1952-1981
         // `CAlnVec::GetBioseqHandle` throws on a subject whose Bioseq the scope does not get
         // (`scope_finds_none`), before any heading.
         if self.scope_finds_none || self.has_lineless_line() {
-            return Some(self.skipped_id().to_vec());
+            return Err(self.skipped_id().to_vec());
         }
         let generated = self.set.deflines.iter().any(|defline| {
             (every_line || self.heading_shows(defline))
                 && self.heading_generates(defline.title.as_deref().unwrap_or_default())
         });
-        if !generated || self.bioseq_title(protein, false).is_ok() {
-            return None;
+        if !generated {
+            return Ok(None);
         }
-        Some(self.skipped_id().to_vec())
+        match self.bioseq_title(protein, false) {
+            Ok(defline) => Ok(Some(defline.text)),
+            Err(UnknownEncoding) => Err(self.skipped_id().to_vec()),
+        }
     }
 
     /// `CSeq_id::GetSeqIdString` of the Seq-align id: the id of NCBI's line in place of each
-    /// alignment of a subject whose heading it cannot make (`heading_skipped_id`).
+    /// alignment of a subject whose heading it cannot make (`heading_title`).
     pub fn skipped_id(&self) -> &[u8] {
         self.skipped_id.get_or_init(|| {
             let mut id = Vec::new();

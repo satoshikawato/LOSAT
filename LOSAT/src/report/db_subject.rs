@@ -3710,8 +3710,9 @@ impl ScopeWalk {
     /// loader serves nothing for the id and NCBI's scope asks its next loader, GenBank's, which
     /// asks NCBI's servers, or for an id that it does not process (a local id, `gnl|SRA|...`:
     /// `tabular::asks_no_server`) gives none (`None` either way, refused by the caller). Only the
-    /// load of a hit that the report reads asks this (a hit that NCBI's report never reads makes
-    /// no load: `tabular::Subjects::index_unread`).
+    /// load of a hit that the report reads asks this; the prefetch, which loads every hit, read
+    /// or not, asks `tabular::kept_or_refused`, and without the prefetch a hit that NCBI's report
+    /// never reads makes no load (`tabular::Subjects::index_unread`).
     pub fn report_load(&mut self, subject: &ParsedSubject, kept: bool) -> Option<HitLoad> {
         match self.load_place(subject, kept) {
             (HitLoad::Loaded | HitLoad::Placed, None) if !kept => None,

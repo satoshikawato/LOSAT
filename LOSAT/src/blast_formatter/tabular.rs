@@ -3388,9 +3388,10 @@ fn asks_no_server(id: &ParsedSeqId) -> bool {
 /// `pir|AB12| Unknown` and stops), not the other sequence that holds `id`; but only once the
 /// scope's places before the loader (its cache, its index of the Bioseqs that it holds, the
 /// loader's map) give no Bioseq for `id`, which the load of a hit that a report reads asks
-/// ([`ScopeWalk::report_load`]); the other lookups of this module ask only their caller's own
-/// places before the loader, where they have any ([`kept_or_refused`]), and a hit that NCBI's
-/// report never reads makes no load and so no such test (`Subjects::index_unread`).
+/// ([`ScopeWalk::report_load`]); the other lookups of this module, the prefetch's among them
+/// (which loads every hit, read or not), ask only their caller's own places before the loader,
+/// where they have any ([`kept_or_refused`]); without the prefetch, a hit that NCBI's report
+/// never reads makes no load and so no such test (`Subjects::index_unread`).
 fn database_sequence_of(
     db: &SeqDb,
     headers: &HeaderReader<'_>,

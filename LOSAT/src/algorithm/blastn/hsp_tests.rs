@@ -374,8 +374,7 @@ fn test_blastn_outfmt7_header_matches_ncbi_shape() {
 }
 
 // X7-2b P4-2: the one rule of the letters a run keeps for its reports, read by the query records'
-// drop (`x_query_drop::Rule::acts` and the batches that keep the found queries' letters) and by
-// the found queries' Bioseqs (`FoundBioseq::letters`).
+// drop (`x_query_drop::Rule::acts`) and by the found queries' Bioseqs (`FoundBioseq::letters`).
 #[test]
 fn reads_letters_keeps_found_letters_only_for_sam_sequence_of_the_target() {
     use crate::report::sam::SamSpec;

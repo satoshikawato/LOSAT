@@ -8,6 +8,8 @@
 //! `prot_v5`; the domain database `tests/db_search/delta/deltatest` of rpsblast, rpstblastn and
 //! deltablast's `-rpsdb`). Before line D35-E1, each of these runs was the refusal (exit status 1).
 //! The runs that end before the formatter give the bytes of the same run without the variable.
+//! BLASTN reads its queries after the formatter, as NCBI does: a run that ends at the formatter
+//! reads none of its queries from standard input (d).
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:888-899
 
@@ -16,7 +18,7 @@ mod temp_support;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use temp_support::{home_and_worker_log, unique_dir, Finished};
+use temp_support::{home_and_worker_log, unique_dir, Finished, RunFiles};
 
 fn fixture(name: &str) -> String {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -49,10 +51,10 @@ fn programs() -> Vec<(&'static str, String, Vec<String>)> {
     ]
 }
 
-/// LOSAT in the directory `dir`, with an empty home, a worker log and, if `variable`,
+/// LOSAT of `args` in the directory `dir`, with an empty home, a worker log and, if `variable`,
 /// `SEQ_ID_AVOID_GI=1` (no other `LOSAT_`, `NCBI`, `SEQ_ID_` or batch variable of the test's
-/// environment).
-fn run(dir: &Path, args: &[String], variable: bool) -> Finished<Output> {
+/// environment): the command, and its files, which live until the run ends.
+fn losat(dir: &Path, args: &[String], variable: bool) -> (Command, RunFiles) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
@@ -67,11 +69,14 @@ fn run(dir: &Path, args: &[String], variable: bool) -> Finished<Output> {
     if variable {
         command.env("SEQ_ID_AVOID_GI", "1");
     }
-    let output = command
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .expect("run LOSAT");
+    command.current_dir(dir).args(args);
+    (command, files)
+}
+
+/// The run of `losat`.
+fn run(dir: &Path, args: &[String], variable: bool) -> Finished<Output> {
+    let (mut command, files) = losat(dir, args, variable);
+    let output = command.output().expect("run LOSAT");
     Finished::new(output, files)
 }
 
@@ -156,6 +161,88 @@ fn a_search_that_goes_on_is_refused_before_its_report() {
                     program.to_ascii_uppercase()
                 )),
             "{program}: {stderr}"
+        );
+    }
+}
+
+/// (d) BLASTN's queries from standard input: NCBI reads the first batch of queries after its
+/// formatter (blastn_app.cpp:279), so a run that ends at the formatter, at the XInclude error of
+/// (a) (with `-db` or `-subject`) or at the refusal of (c), reads none of them. Their writer meets
+/// the closed pipe after what the pipe holds, not at the end of its 4 MiB of records, and the run
+/// ends as the run of the same records in a file. Until form (b) of #2207 (line D35-E1), BLASTN
+/// read every query before its formatter.
+#[test]
+fn blastn_ends_at_its_formatter_before_it_reads_a_query() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = unique_dir("losat_seq_id_formatter_stdin");
+    // 4 MiB of records: more than a pipe holds (64 KiB on Linux by default, 1 MiB at most for a
+    // process without privileges).
+    let line = format!("{}\n", "ACGT".repeat(20));
+    let mut records = String::new();
+    let mut ordinal = 0;
+    while records.len() < 4 << 20 {
+        ordinal += 1;
+        records.push_str(&format!(">q{ordinal}\n{}", line.repeat(12)));
+    }
+    let file = dir.join("queries.fna");
+    std::fs::write(&file, &records).expect("write the queries");
+    let file = file.to_str().expect("temp path is UTF-8").to_string();
+    let database = vec!["-db".to_string(), fixture("ids/nucl_v5")];
+    let subject = vec!["-subject".to_string(), fixture("ids/ids_q.fna")];
+    let xinclude = "Please provide a file name for outfmt 13.";
+    for (subjects, outfmt, variable, words) in [
+        (&database, "13", false, xinclude),
+        (&subject, "13", false, xinclude),
+        (&database, "6", true, "the environment variable SEQ_ID_AVOID_GI"),
+    ] {
+        let label = format!("{subjects:?} -outfmt {outfmt} variable {variable}");
+        let from_file = run(
+            &dir,
+            &command_line("blastn", &file, subjects, outfmt),
+            variable,
+        );
+        let (mut command, _files) =
+            losat(&dir, &command_line("blastn", "-", subjects, outfmt), variable);
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run LOSAT");
+        let mut input = child.stdin.take().expect("the queries' pipe");
+        let bytes = records.clone().into_bytes();
+        let writer = std::thread::spawn(move || {
+            let mut written = 0;
+            for chunk in bytes.chunks(4096) {
+                if input.write_all(chunk).is_err() {
+                    break;
+                }
+                written += chunk.len();
+            }
+            written
+        });
+        let output = child.wait_with_output().expect("wait for LOSAT");
+        let written = writer.join().expect("the queries' writer");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            (output.status.code(), stderr.as_ref()),
+            (
+                from_file.status.code(),
+                String::from_utf8_lossy(&from_file.stderr).as_ref()
+            ),
+            "{label}"
+        );
+        assert_eq!(output.status.code(), Some(1), "{label}: {stderr}");
+        assert!(stderr.contains(words), "{label}: {stderr}");
+        assert!(output.stdout.is_empty(), "{label}: standard output");
+        assert!(
+            from_file.stdout.is_empty(),
+            "{label}: standard output of the query file"
+        );
+        assert!(
+            written < records.len(),
+            "{label}: BLASTN read all {written} bytes of its queries before its formatter"
         );
     }
 }

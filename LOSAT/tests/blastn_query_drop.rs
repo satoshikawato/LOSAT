@@ -17,8 +17,7 @@
 //! without letters and a query without a valid context among them; the formats that show them
 //! (outfmt 0, 5, SAM `SQ SR`) and `-query_loc` keep them, and so does SAM's `SQ` against a
 //! database with parsed Seq-ids without `-parse_deflines`, whose sequences can carry a query's
-//! generated id (line RG item X7-1; the batch keeps them, the records packed until then, as the
-//! database's parsed Seq-ids are read after the store's rule, line D35-E1), where `-subject` records
+//! generated id (line RG item X7-1, `x_query_drop::Rule::found_queries`), where `-subject` records
 //! read under `-parse_deflines` keep the letters of the queries found alone (line RG-XT item X7-6);
 //! a batch split into query chunks (`CHUNK_SIZE`), which cuts its chunks from the records' letters
 //! after the encoding, drops them after its chunks. The records are packed whatever the size of
@@ -269,7 +268,7 @@ fn the_reports_without_query_letters_do_not_depend_on_the_drop() {
 // are those of `LOSAT_X_BNQPACK=0`. SAM's `SQ` without `SR` shows the subject's letters, which a
 // query that NCBI finds for a database sequence by its generated id, or by its own id under
 // `-parse_deflines`, replaces (line RG item X7-1 compares them,
-// `BlastnOutputFormat::reads_found_letters`; X7-2b writes them, `keeps_found_letters`): a
+// `BlastnOutputFormat::reads_found_letters`; X7-2b writes them, `Rule::found_queries`): a
 // database with parsed Seq-ids keeps them for it, with or without `-parse_deflines`. A
 // `-subject` sequence's id is generated as `Subject_N` (NCBI 2.17.0 blast_input_aux.cpp:237),
 // never a query's: NCBI 2.17.0 writes the
@@ -314,16 +313,16 @@ fn the_reports_with_query_letters_keep_them() {
     }
 }
 
-// SAM's `SQ` against a database, whose parsed Seq-ids are read where NCBI makes its formatter (line
-// D35-E1), after the store's decision: the store acts for every database (review r1 of #2207, M-1).
-// The records read before the search are packed as read, from a file under two batches and from
-// standard input; against a database without parsed Seq-ids the batch drops every record's letters
-// after its encoding, with or without `-parse_deflines`, as when the decision read the first
-// headers at the opening; against one with them the batch keeps its letters for the SEQ of a
-// sequence that NCBI finds as a query (no `x_bn_q_drop` line). The reports and the messages are
-// those of `LOSAT_X_BNQPACK=0`.
+// SAM's `SQ` against a database, whose parsed Seq-ids are read where NCBI makes its formatter, before
+// the reading of the queries and the store's decision (line D35-E1). Against a database without
+// parsed Seq-ids the records read before the search are packed as read, from a file under two
+// batches and from standard input, and the batch drops every record's letters after its encoding,
+// with or without `-parse_deflines`; against one with them the store does not act (no `x_bn_q_pack`
+// nor `x_bn_q_drop` line): every record keeps its letters for the SEQ of a sequence that NCBI finds
+// as a query (`x_query_drop::Rule::found_queries`). The reports and the messages are those of
+// `LOSAT_X_BNQPACK=0`.
 #[test]
-fn sam_sequence_against_a_database_packs_its_queries_and_drops_them_by_its_seq_ids() {
+fn sam_sequence_against_a_database_packs_its_queries_only_without_parsed_seq_ids() {
     use std::io::Write;
     use std::process::Stdio;
     let dir = TestDir::new("sam-sq-db");
@@ -375,7 +374,7 @@ fn sam_sequence_against_a_database_packs_its_queries_and_drops_them_by_its_seq_i
             .map(str::to_owned)
             .collect()
     };
-    for (database, drops) in [(db.as_path(), true), (parsed.as_path(), false)] {
+    for (database, stored) in [(db.as_path(), true), (parsed.as_path(), false)] {
         for words in [
             &["-outfmt", "17 SQ"][..],
             &["-outfmt", "17 SQ", "-parse_deflines"],
@@ -384,12 +383,17 @@ fn sam_sequence_against_a_database_packs_its_queries_and_drops_them_by_its_seq_i
                 let what = format!("-db {} {words:?} stdin {stdin}", database.display());
                 let (default, stderr) = run(database, words, stdin, &[TIMING]);
                 assert!(!default.is_empty(), "{what}: no report");
-                let packed = timing_counts(&stderr, "x_bn_q_pack")
-                    .unwrap_or_else(|| panic!("{what}: nothing packed: {stderr}"));
-                assert!(packed[0] > 0, "{what}: {packed:?}");
+                let packed = timing_counts(&stderr, "x_bn_q_pack");
+                if stored {
+                    let packed =
+                        packed.unwrap_or_else(|| panic!("{what}: nothing packed: {stderr}"));
+                    assert!(packed[0] > 0, "{what}: {packed:?}");
+                } else {
+                    assert_eq!(packed, None, "{what}: packed");
+                }
                 assert_eq!(
                     timing_counts(&stderr, "x_bn_q_drop"),
-                    drops.then_some([1, 5, 6_050]),
+                    stored.then_some([1, 5, 6_050]),
                     "{what}: letters dropped"
                 );
                 let (report, off_stderr) = run(database, words, stdin, &[TIMING, SWITCH_OFF]);

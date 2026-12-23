@@ -31,25 +31,14 @@
 //! The rule (`Rule::acts`; the reach of the switch is recorded where `search_cli` decides): every
 //! output format reads no query letter after the search (`BlastnOutputFormat::reads_query_letters`:
 //! the tabular formats 6 and 7, the Seq-aligns of 8, 9 and 12, and SAM without `SR`; not outfmt
-//! 0, 5, 11, 13 to 16, nor SAM's `SQ SR`) and no caller takes the hits' records
+//! 0, 5, 11, 13 to 16, nor SAM's `SQ SR`; nor SAM's `SQ` against a database with parsed Seq-ids
+//! (`Rule::found_queries`), whose SEQ of a sequence that NCBI finds as a query is that query's
+//! letters, line RG item X7-2b; with `-subject` records read under `-parse_deflines`, which NCBI
+//! finds as a query too, the batch keeps the letters of the queries found alone, line RG-XT item
+//! X7-6, `BatchQueries::Held`) and no caller takes the hits' records
 //! (their query rows), without `-query_loc` (its input records keep their letters), and for the
 //! records read before the search only (not a streamed search, and not `run_local`, whose caller
 //! holds its records).
-//!
-//! The letters of the queries found. SAM's `SQ` writes the SEQ of a reported sequence that NCBI
-//! finds as a query (by a generated id, or its own under `-parse_deflines`) from that query's
-//! letters (`BlastnOutputFormat::reads_found_letters`, line RG item X7-2b), which the batch keeps
-//! where such a sequence can be: against a database with parsed Seq-ids, which a search reads where
-//! NCBI makes its formatter (line D35-E1), after the rule and before the batch loop, every batch
-//! taken out of the store keeps its letters (`BatchRecords::batch_queries`), its records packed
-//! until then (a sequence with such an id in a database without them, whose volumes' first headers
-//! have none, finds no letters kept, and LOSAT refuses it there:
-//! `report::query_bioseq::compare_found`); with `-subject` records read under `-parse_deflines`,
-//! which NCBI finds as a query too, their finds are resolved before each batch's search, so the
-//! batch keeps the letters of the queries found alone and a run without a find drops them all
-//! (line RG-XT item X7-6, `BatchQueries::Held`; review RR of #1991, N2). Until line D35-E1 the rule
-//! read the database's parsed Seq-ids at its opening, and the store did not act against a database
-//! with them under `SQ`.
 //!
 //! Why the reports are the same. The records keep their local IDs, titles and messages; every
 //! length the search and the reports read after the encoding comes from the lengths taken before
@@ -145,12 +134,23 @@ pub(super) struct Rule<'a> {
     pub hit_records: bool,
     /// The run writes the search strategy, whose requests hold the queries' letters.
     pub strategy: bool,
+    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`, read where
+    /// NCBI makes its formatter, which comes before the reading of the queries: `search_cli`, line
+    /// D35-E1): a reported sequence can have a query's id (generated, or its own under
+    /// `-parse_deflines`), whose letters a report reads in its place
+    /// (`BlastnOutputFormat::reads_found_letters`, line RG item X7-2b: SAM's SEQ of the found
+    /// query). A sequence with such an id in a volume whose first header has none finds no letters
+    /// kept, and LOSAT refuses it there (`report::query_bioseq::compare_found`).
+    /// Not for `-subject` records read under `-parse_deflines`, which NCBI's scope finds as a query
+    /// of their id too (line RG-XT item X7-6, `query_batch::SubjectFinds`): their finds are
+    /// resolved before each batch's search, so the batch keeps the letters of the queries found
+    /// alone (`BatchQueries::Held`) and a run without a find drops them all (review RR of #1991,
+    /// N2).
+    pub found_queries: bool,
 }
 
 impl Rule<'_> {
-    /// Whether the records read before the search are moved into a `Store` (the switch on). The
-    /// letters of the queries found are the batch's to keep (the module's doc): the rule reads
-    /// neither the database nor the `-subject` records.
+    /// Whether the records read before the search are moved into a `Store` (the switch on).
     pub(super) fn acts(&self) -> bool {
         !self.query_range
             && !self.hit_records
@@ -158,7 +158,7 @@ impl Rule<'_> {
             && !self
                 .formats
                 .iter()
-                .any(|format| format.reads_query_letters())
+                .any(|format| format.reads_letters(self.found_queries))
     }
 }
 

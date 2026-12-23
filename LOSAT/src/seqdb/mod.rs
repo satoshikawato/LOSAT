@@ -1445,9 +1445,21 @@ pub(crate) static NAME_OPENINGS: std::sync::atomic::AtomicUsize =
 /// (`SeqDb::take_name_cerr`), which a later read gives again without opening the names.
 #[derive(Debug)]
 struct NamesRead {
-    name: Vec<u8>,
+    /// The value of a `-db` list of several names; `None` for a database of one name, whose one
+    /// record holds it (`NameRecord::name`, `NamesRead::name`).
+    list: Option<Vec<u8>>,
     masks: bool,
     cerr: Vec<Vec<u8>>,
+}
+
+impl NamesRead {
+    /// The `-db` value of the read, whose records are `records` (`SeqDb::name_records`).
+    fn name<'a>(&'a self, records: &'a [NameRecord]) -> &'a [u8] {
+        match &self.list {
+            Some(list) => list,
+            None => &records[0].name,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:163-209
@@ -2328,7 +2340,7 @@ impl SeqDb {
         let earlier = self.names_read.get();
         if let Some(read) = earlier {
             assert!(
-                read.name == name && read.masks == masks,
+                read.name(self.name_records()) == name && read.masks == masks,
                 "LOSAT internal error: a database's names were read again for another -db value or masks"
             );
         }
@@ -2360,7 +2372,7 @@ impl SeqDb {
                 if earlier.is_none() {
                     let mut record = self.name_record(one, masks);
                     record.open_cerr = lines;
-                    self.set_name_records(name, masks, Vec::new(), vec![record]);
+                    self.set_name_records(None, masks, Vec::new(), vec![record]);
                 }
             }
             _ => {
@@ -2383,22 +2395,23 @@ impl SeqDb {
                     read?;
                     records.append(alone.name_records.get_mut().expect("read above"));
                 }
-                self.set_name_records(name, masks, cerr.clone(), records);
+                self.set_name_records(Some(name), masks, cerr.clone(), records);
             }
         }
         Ok(())
     }
 
-    /// Sets `name_records` and `names_read` of the read of `name` and `masks` that ended well.
+    /// Sets `name_records` and `names_read` of the read that ended well of the `-db` list `list`
+    /// (`None`: the database of one name, which its one record holds) and `masks`.
     fn set_name_records(
         &self,
-        name: &[u8],
+        list: Option<&[u8]>,
         masks: bool,
         cerr: Vec<Vec<u8>>,
         records: Vec<NameRecord>,
     ) {
         let read = NamesRead {
-            name: name.to_vec(),
+            list: list.map(<[u8]>::to_vec),
             masks,
             cerr,
         };

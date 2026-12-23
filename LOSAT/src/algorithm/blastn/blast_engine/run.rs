@@ -7100,8 +7100,9 @@ fn subject_taxonomy(
 /// The part of `run` after the output is opened: NCBI's filtering handler (`-dust`,
 /// `-window_masker_db`), the
 /// processing of the options, the opening of the database of `-db`, `Query is Empty!`, the
-/// reading of the queries and the search. `list` is the taxid or seqid list of `-db`, read
-/// before the output is opened; `subjects` are those of `-subject` (`None` with `-db`).
+/// formatter (`make_formatter`), the reading of the queries and the search. `list` is the taxid or
+/// seqid list of `-db`, read before the output is opened; `subjects` are those of `-subject`
+/// (`None` with `-db`).
 fn search_cli(
     mut args: BlastnArgs,
     list: Option<crate::seqdb::DbList>,
@@ -7154,19 +7155,6 @@ fn search_cli(
         x_reports_streamed,
         x_rule,
     );
-    // EXPERIMENT (LOSAT_X_BNQPACK): whether the records read before the search move into a store
-    // that the batch loop takes them out of (`x_query_drop::Rule`), decided before the reading so
-    // that their letters are packed as they are read. The letters of the queries found (SAM's
-    // `SQ`) are the batch loop's to keep (`keeps_found_letters` in `run_in_pool`, after the
-    // formatter's reads of the database, line D35-E1; `SubjectFindRun::kept_letters`).
-    let x_store_rule = x_query_drop::Rule {
-        formats: &output_formats,
-        query_range: query_range.is_some(),
-        hit_records: outputs.hits.is_some(),
-        strategy: args.strategy.is_some(),
-    }
-    .acts();
-    let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;
     let query_config = ReaderConfig::query(args.app().name(), false, settings.data_loaders)
         .with_record_files(crate::api::input::RecordFiles::new(
             args.archive.is_some(),
@@ -7174,6 +7162,57 @@ fn search_cli(
         ))
         .with_parse_deflines(args.parse_deflines)
         .with_strand(&args.strand);
+    let mut query_source = FastaInputSource::from_file(query_file, query_config);
+    if subjects.is_some() {
+        query_source.set_id_scope(args.id_scope.clone());
+    }
+    if !shared_standard_input && query_source.stream_is_empty() {
+        outputs.diagnostics.write_all(
+            format!("Warning: [{}] Query is Empty!\n", args.app().ncbi_name()).as_bytes(),
+        )?;
+        // NCBI returns from `Run` here, before its `PrintErrorArchive`: the message is not an
+        // archive's.
+        if let Some(handle) = &args.archive {
+            handle.take_messages();
+        }
+        return Ok(());
+    }
+    // A database has no subject ranges (`-subject_loc` excludes `-db`).
+    let no_placements = Placements::default();
+    let (subjects, subject_ranges) = match (subjects, database.as_ref()) {
+        (Some((subjects, ranges)), _) => (subjects, ranges),
+        (None, Some(database)) => (
+            Subjects::Database(database),
+            SubjectRanges {
+                placements: &no_placements,
+                records: None,
+            },
+        ),
+        (None, None) => unreachable!("`run` reads the subjects of a search without -db"),
+    };
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:220-279
+    // NCBI makes its formatter after `Query is Empty!` and before it reads the first batch of
+    // queries (`make_formatter`): a search that ends there has read no query record.
+    let formatter = make_formatter(&mut args, subjects, outputs)?;
+    // EXPERIMENT (LOSAT_X_BNQPACK): whether the records read before the search move into a store
+    // that the batch loop takes them out of (`x_query_drop::Rule`), decided before the reading so
+    // that their letters are packed as they are read, and after the formatter, whose reads of the
+    // database tell whether it has parsed Seq-ids (`BlastnDatabase::read_at_formatter`).
+    let x_store_rule = x_query_drop::Rule {
+        formats: &output_formats,
+        query_range: query_range.is_some(),
+        hit_records: outputs.hits.is_some(),
+        strategy: args.strategy.is_some(),
+        // A `-subject` record read under `-parse_deflines` can be found as a query too: its finds
+        // are resolved before each batch's search (`resolve_subject_finds`; line RG-XT item X7-6),
+        // and the batch keeps the letters of the queries found alone
+        // (`SubjectFindRun::kept_letters`).
+        found_queries: database
+            .as_ref()
+            .is_some_and(database::BlastnDatabase::parsed_seqids),
+    }
+    .acts();
+    let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;
     // Line RG-KB item 7d: under -parse_deflines, the query file to read again where a
     // LOSAT_X_BNQPACK store no longer holds the earlier record of a repeated id
     // (`x_query_drop::Store::read_again`).
@@ -7190,21 +7229,6 @@ fn search_cli(
     // without extra unpacking or record copies.
     let x_keeps_repeated =
         x_store_acts && x_again.is_none() && args.parse_deflines && database.is_none();
-    let mut query_source = FastaInputSource::from_file(query_file, query_config);
-    if subjects.is_some() {
-        query_source.set_id_scope(args.id_scope.clone());
-    }
-    if !shared_standard_input && query_source.stream_is_empty() {
-        outputs.diagnostics.write_all(
-            format!("Warning: [{}] Query is Empty!\n", args.app().ncbi_name()).as_bytes(),
-        )?;
-        // NCBI returns from `Run` here, before its `PrintErrorArchive`: the message is not an
-        // archive's.
-        if let Some(handle) = &args.archive {
-            handle.take_messages();
-        }
-        return Ok(());
-    }
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
     // The records are read here, and their messages are written batch by batch
     // (`run_in_pool`). What ends the reading (the end of the input, an `eEOF`, a reader
@@ -7260,19 +7284,6 @@ fn search_cli(
         QueryEnd::EofError => QueryReading::BlankLines,
         QueryEnd::Error { error, warnings } => QueryReading::Error { error, warnings },
     };
-    // A database has no subject ranges (`-subject_loc` excludes `-db`).
-    let no_placements = Placements::default();
-    let (subjects, subject_ranges) = match (subjects, database.as_ref()) {
-        (Some((subjects, ranges)), _) => (subjects, ranges),
-        (None, Some(database)) => (
-            Subjects::Database(database),
-            SubjectRanges {
-                placements: &no_placements,
-                records: None,
-            },
-        ),
-        (None, None) => unreachable!("`run` reads the subjects of a search without -db"),
-    };
     // EXPERIMENT (LOSAT_X_BNQPACK): where no report reads the queries' letters, the records read
     // before the search move into a store that the batch loop takes them out of, so a batch can drop
     // its letters once it has encoded them (`x_query_drop.rs`). The reach of the switch is recorded
@@ -7310,8 +7321,9 @@ fn search_cli(
     } else {
         SearchQueries::Records(&records)
     };
-    search(
+    search_after_formatter(
         args,
+        formatter,
         queries,
         reading,
         Ranges {
@@ -7902,6 +7914,10 @@ enum SearchQueries<'a> {
     Taken(&'a x_query_drop::Store),
 }
 
+/// The search of the records handed in by a caller of `run_local`, `run_local_formats` and
+/// `run_local_database` (`queries`, read before): NCBI's `Query is Empty!` for records without a
+/// record, then the formatter (`make_formatter`) and the search (`search_after_formatter`). The
+/// command line makes its formatter before it reads its queries (`search_cli`).
 #[allow(clippy::too_many_arguments)]
 fn search(
     mut args: BlastnArgs,
@@ -7913,32 +7929,71 @@ fn search(
     output_formats: Vec<BlastnOutputFormat>,
     within: Option<&crate::utils::threading::SearchPool<'_>>,
 ) -> Result<()> {
-    // EXPERIMENT (LOSAT_X_QSTREAM): a streamed search has no records here (its reading is never
-    // `Records`), and its query input comes from the lengths of the first reading; EXPERIMENT
-    // (LOSAT_X_BNQPACK) a taken one has its records in its store, with its query input.
-    let query_records: &[FastaRecord] = match queries {
-        SearchQueries::Records(records) => records,
-        SearchQueries::Streamed(_) | SearchQueries::Taken(_) => &[],
-    };
     // NCBI reads the subjects before the queries (`run`); the records are those of NCBI's
     // reader (`fasta_reader`; `run_local`'s callers read them so). The CLI has already
-    // reported an empty query file and read its queries; the records of the other callers
-    // get NCBI's warning for an input without records.
-    if query_records.is_empty() && matches!(reading, QueryReading::Records) {
+    // reported an empty query file (`search_cli`); the records of the other callers get NCBI's
+    // warning for an input without records.
+    if search_records(queries).is_empty() && matches!(reading, QueryReading::Records) {
         outputs.diagnostics.write_all(
             format!("Warning: [{}] Query is Empty!\n", args.app().ncbi_name()).as_bytes(),
         )?;
         return Ok(());
     }
+    let formatter = make_formatter(&mut args, subjects, outputs)?;
+    search_after_formatter(
+        args,
+        formatter,
+        queries,
+        reading,
+        ranges,
+        subjects,
+        outputs,
+        output_formats,
+        within,
+    )
+}
+
+/// The records of `queries` that the search reads here: EXPERIMENT (LOSAT_X_QSTREAM) a streamed
+/// search has none (its reading is never `Records`), and its query input comes from the lengths of
+/// the first reading; EXPERIMENT (LOSAT_X_BNQPACK) a taken one has its records in its store, with
+/// its query input.
+fn search_records(queries: SearchQueries<'_>) -> &[FastaRecord] {
+    match queries {
+        SearchQueries::Records(records) => records,
+        SearchQueries::Streamed(_) | SearchQueries::Taken(_) => &[],
+    }
+}
+
+/// What the formatter leaves the search (`make_formatter`).
+struct Formatter {
+    /// The batch size of another running application (`app_query_batch_size`).
+    app_batch_size: Option<u32>,
+    /// The database's MegaBLAST index that `-use_index true` asks for (`mb_index::megablast_index`),
+    /// checked with LOSAT's other limits (`search_after_formatter`).
+    megablast_index: mb_index::MegablastIndex,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:220-258
+/// The steps of a search from `Query is Empty!` to the point where NCBI reads its first batch of
+/// queries: the batch size of another running application, the MegaBLAST index, NCBI's formatter
+/// (`CBlastFormat`: the database masking and each name opened again, the `-db` list's sums, the
+/// empty subjects' warnings), the check of the XInclude formats and the reads of the database
+/// there (`BlastnDatabase::read_at_formatter`). None reads the queries: the command line reads
+/// them after it (`search_cli`), as NCBI does.
+fn make_formatter(
+    args: &mut BlastnArgs,
+    subjects: Subjects<'_>,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<Formatter> {
     // Another running application (TBLASTX's, running a BLASTN strategy) reads its batch size
     // here, after `Query is Empty!` and before anything of its formatter (`app_query_batch_size`).
-    let app_batch_size = app_query_batch_size(&args)?;
+    let app_batch_size = app_query_batch_size(args)?;
     // The database's MegaBLAST index that `-use_index true` asks for, after `Query is Empty!`
     // and before the formatter (`mb_index::megablast_index`); LOSAT's refusal of an index comes
-    // with its other limits below.
+    // with its other limits (`search_after_formatter`).
     let megablast_index = match subjects {
         Subjects::Database(database) => {
-            mb_index::megablast_index(&args, database, outputs.diagnostics)?
+            mb_index::megablast_index(args, database, outputs.diagnostics)?
         }
         Subjects::Records(_) => mb_index::MegablastIndex::NotUsed,
     };
@@ -7997,6 +8052,30 @@ fn search(
     if let Subjects::Database(database) = subjects {
         database.read_at_formatter()?;
     }
+    Ok(Formatter {
+        app_batch_size,
+        megablast_index,
+    })
+}
+
+/// The search after its formatter (`formatter`, `make_formatter`), of the queries `queries`.
+#[allow(clippy::too_many_arguments)]
+fn search_after_formatter(
+    mut args: BlastnArgs,
+    formatter: Formatter,
+    queries: SearchQueries<'_>,
+    reading: QueryReading,
+    ranges: Ranges<'_>,
+    subjects: Subjects<'_>,
+    outputs: &mut ReportOutputs<'_>,
+    output_formats: Vec<BlastnOutputFormat>,
+    within: Option<&crate::utils::threading::SearchPool<'_>>,
+) -> Result<()> {
+    let Formatter {
+        app_batch_size,
+        megablast_index,
+    } = formatter;
+    let query_records = search_records(queries);
     // NCBI reads the queries after `Query is Empty!`, one batch at a time, with its
     // reader's warnings (`run_in_pool`).
     // NCBI's x_CleanAndCompress reads past the end of some titles of punctuation (NCBI
@@ -9297,7 +9376,7 @@ fn check_batch_found_queries(
         }
         // `batch_records.batch_queries()` drops `record.sequence` under `LOSAT_X_BNQPACK`,
         // so read the query length from `batch_lengths` (set before the search); its
-        // letters are kept where a report reads them (`keeps_found_letters` in `run_in_pool`).
+        // letters are kept where a report reads them (`x_query_drop::Rule::found_queries`).
         // The check notes no own id under `-query_loc` (`SeenRun::shows`), whose searched
         // records are cut.
         let q_idx = query.checked_sub(start)?;
@@ -9313,7 +9392,7 @@ fn check_batch_found_queries(
     // before the search: a run whose reports read no query letter drops the records'
     // letters after the encoding (`x_query_drop`, `reads_query_letters`), and keeps them
     // where a report reads the found query's letters (the fields of the letters; SAM's
-    // `SQ` with a database with parsed Seq-ids, `keeps_found_letters` in `run_in_pool`).
+    // `SQ` with a database with parsed Seq-ids, `Rule::found_queries`).
     // A query of the batches before that the loop no longer holds is one that it kept
     // (`EarlierQueries`, of an outfmt 5 run that reads the records batch by batch).
     let input_records = batch_records.input();
@@ -10115,17 +10194,6 @@ fn run_in_pool(
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
     let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();
-    // EXPERIMENT (LOSAT_X_BNQPACK): a database with parsed Seq-ids, which the search read where
-    // NCBI makes its formatter (`BlastnDatabase::read_at_formatter`, line D35-E1), after the
-    // store's rule, can report a sequence that NCBI's scope finds as a query, whose letters a
-    // report reads in its place (`BlastnOutputFormat::reads_found_letters`, line RG item X7-2b):
-    // a batch taken out of the store then keeps every record's letters, as the records read
-    // before the search kept theirs when the rule read the database at its opening (review r1
-    // of #2207, M-1; `x_query_drop`'s doc).
-    let keeps_found_letters = output_formats
-        .iter()
-        .any(|format| format.reads_found_letters())
-        && matches!(source, SubjectSource::Database(database) if database.parsed_seqids());
     // The run's subjects as each report takes them (`ReportSubjects`), with the queries found
     // (`SubjectFindRun::archive_found`; none for a call that writes no batch).
     macro_rules! report_subjects {
@@ -10710,7 +10778,7 @@ fn run_in_pool(
         // LOSAT's refusal of a diagonal table that NCBI never sizes (`check_batch_window`): in
         // the batch whose concatenated query is too long, after the reports of the batches
         // before (in both paths of LOSAT_X_RPTSTREAM) and the batch's reader messages.
-        if let Err(error) = check_batch_window(&args, batch_records.searched()) {
+        if let Err(error) = check_batch_window(&args, batch_records.batch_queries(&[]).records()) {
             fail_batch!(error);
         }
         // The batch of LOSAT's refusal (`scope_refusal` above, without a request): NCBI's error of
@@ -10762,7 +10830,7 @@ fn run_in_pool(
         let searched = if args.ungapped {
             search_query_batch::<true>(
                 &args,
-                batch_records.batch_queries(subject_finds.kept_letters(), keeps_found_letters),
+                batch_records.batch_queries(subject_finds.kept_letters()),
                 source,
                 Some((&mut *outputs, &output_formats)),
                 parallel_pool,
@@ -10784,7 +10852,7 @@ fn run_in_pool(
         } else {
             search_query_batch::<false>(
                 &args,
-                batch_records.batch_queries(subject_finds.kept_letters(), keeps_found_letters),
+                batch_records.batch_queries(subject_finds.kept_letters()),
                 source,
                 Some((&mut *outputs, &output_formats)),
                 parallel_pool,

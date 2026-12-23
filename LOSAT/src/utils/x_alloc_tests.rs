@@ -54,9 +54,11 @@ fn statm_descriptor_belongs_to_the_process_that_opened_it() {
 
 #[test]
 fn round_is_whole_pages() {
-    assert_eq!(round(1), Some(p()));
-    assert_eq!(round(p()), Some(p()));
-    assert_eq!(round(p() + 1), Some(2 * p()));
+    // the page size first: `round` reads it and a test runs alone in its own process under nextest
+    let pg = p();
+    assert_eq!(round(1), Some(pg));
+    assert_eq!(round(pg), Some(pg));
+    assert_eq!(round(pg + 1), Some(2 * pg));
     assert_eq!(round(usize::MAX), None);
 }
 

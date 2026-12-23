@@ -76,7 +76,7 @@ fn outfmt_2_section(rows: &Rows, subject_starts: &[u32]) -> String {
         to: 34,
         subject_matches: false,
     };
-    let data = prepare_rows(&map, 60, 0, rows, &pattern).expect("the rows");
+    let data = prepare_rows(&map, 60, QUERY.len(), rows, &pattern).expect("the rows");
     let view = View {
         identity: false,
         anchored: true,
@@ -170,7 +170,13 @@ fn rows_without_a_feature_keep_the_width_of_their_ids() {
     };
     let mut buffers = MapBuffers::default();
     let map = AlnMap::new_in(&ds, &mut buffers).unwrap();
-    let data =
-        prepare_rows(&map, 60, 0, &rows, &crate::report::pairwise::PlainRows).expect("the rows");
+    let data = prepare_rows(
+        &map,
+        60,
+        QUERY.len(),
+        &rows,
+        &crate::report::pairwise::PlainRows,
+    )
+    .expect("the rows");
     assert_eq!((data.max_id_len, data.features.len()), (4, 0));
 }

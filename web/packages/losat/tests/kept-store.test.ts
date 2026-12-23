@@ -1148,4 +1148,38 @@ describe("threads of a run on the store that they share (Node worker threads, on
     slicedWaits(b.answers[0]!.waits, 2);
     expect(store.keptBytes).toBe(65536);
   });
+
+  it("counts the run's pieces asked again exactly while two threads ask again at once past AGAIN_BYTES / BLOCK_BYTES pieces, and keeps no more (line WPUB-COLTITLE, DECISIONS 80)", { timeout: 120_000 }, async () => {
+    const buffer = runStore(2);
+    const gates = [new SharedArrayBuffer(8), new SharedArrayBuffer(8)];
+    const threads = gates.map((gate) => thread(buffer, gate));
+    // Each thread, on a file of its own, reads 10 bytes across a block's end (a read over two blocks keeps its own bytes),
+    // 10 elsewhere, then the first again, which asks again for its piece: 1,200 times, 2,400 pieces for the run's 1,920.
+    // Each holds inside its first read until both have begun, so that their asks run at the same time.
+    const size = 1 << 30;
+    const times = 1200;
+    threads.forEach(({ worker }, t) => {
+      for (let k = 0; k < times; k++) {
+        const at = (2 * k + 1) * BLOCK_BYTES - 5;
+        const elsewhere = (2 * k + 2) * BLOCK_BYTES - 5;
+        [at, elsewhere, at].forEach((start, n) => worker.postMessage({ file: t + 1, size, start, end: start + 10, hold: k === 0 && n === 0 }));
+      }
+    });
+    const words = gates.map((gate) => new Int32Array(gate));
+    await until(() => expect(words.map((word) => Atomics.load(word, 0))).toEqual([1, 1]));
+    words.forEach(letGo);
+    await until(() => expect(threads.map(({ answers }) => answers.length)).toEqual([3 * times, 3 * times]));
+    for (const { answers } of threads) expect(answers.every((answer) => answer.right === true && answer.error === undefined)).toBe(true);
+    // The run's words against the places' (each written by its own thread here) and the table: the run's pieces asked
+    // again (kept-store.ts: Int32 words 10 and 11, each place's 3 and 4 from word 12, 6 per place; the run's pieces asked
+    // again after the shared ones and the places' own, 8 words each from word 12 + 2 x 6, its state first).
+    const pool = AGAIN_BYTES / BLOCK_BYTES;
+    const ints = new Int32Array(buffer, 0, 24 + (KEEP_PIECES + 2 * KEEP_PIECES + pool) * 8);
+    const places = [0, 1].map((p) => [Atomics.load(ints, 12 + 6 * p + 3), Atomics.load(ints, 12 + 6 * p + 4)]);
+    let held = 0;
+    for (let piece = 3 * KEEP_PIECES; piece < 3 * KEEP_PIECES + pool; piece++) if (Atomics.load(ints, 24 + piece * 8) !== 0) held++;
+    expect(againWords(buffer)).toEqual([places[0]![0]! + places[1]![0]!, places[0]![1]! + places[1]![1]!]);
+    expect(againWords(buffer)).toEqual([10 * pool, pool]);
+    expect(held).toBe(pool);
+  });
 });

@@ -231,9 +231,9 @@ function layoutOf(threads: number) {
 }
 
 /**
- * The bytes of the store of a run of `threads` threads: its table (a place and OWN_SLOTS own pieces per thread, 64 bytes
- * each, 8 KiB per thread; KEEP_PIECES shared pieces and the run's AGAIN_PIECES own pieces asked again, 128 KiB), then,
- * with more than one thread, the blocks of the shared pieces (KEEP_BYTES).
+ * The bytes of the store of a run of `threads` threads: its table (per thread OWN_SLOTS own pieces of 64 bytes, 8 KiB,
+ * and a place of 24 bytes; KEEP_PIECES shared pieces and the run's AGAIN_PIECES own pieces asked again, 64 bytes each,
+ * 128 KiB), then, with more than one thread, the blocks of the shared pieces (KEEP_BYTES).
  */
 export function storeBytes(threads: number): number {
   return layoutOf(threads).bytes;

@@ -413,7 +413,7 @@ impl BlastpDatabase {
                 // The checks above refuse every load that gives another record than the one that
                 // its call wrote (`HeldHitCheck`): a refused load (`HitLoad::Refused`), which gives
                 // the subject's own record, comes only where the call wrote that record too
-                // (`HeldHit::written` None, `db_subject::held_unordered`).
+                // (`HeldHit::written` None).
                 if making.is_some() && made.thrown.is_none() && HeldRecord::written(load) != kept {
                     return Err(refused(
                         "gives, where NCBI BLAST+ makes the held report of -outfmt 13 to 16, \
@@ -6004,8 +6004,9 @@ impl ListedTitles<'_> {
     /// call): `prefetch` tells by query whether its batch loads one by one
     /// (`BatchPrefetch::report_read`); the `Hit`s are those that `blast_xml::write_blastp_xml`
     /// makes, of the lists with HSPs. `run`: what the run's formats do after a subject whose
-    /// lookup throws (the call's answer, `FormatThrow::of_outfmts` and `FormatThrow::of_search`;
-    /// every subject is loaded where it writes nothing, `FormatThrow::run`), at the rows that load
+    /// lookup throws (the answer `answer` of the run's formats, each format's as its run alone,
+    /// `report_prep::run_answers`; every subject is loaded where it writes nothing,
+    /// `FormatThrow::run`), at the rows that load
     /// it (by the HSPs' identities, the Seq-align's `num_ident`, as `fetched_ranks`).
     /// A pairwise run (outfmt 0 to 4) reads of query `query` what its writer reads,
     /// `pairwise_reads(query)` (by rank), asked where its batch reads one by one. The reports come

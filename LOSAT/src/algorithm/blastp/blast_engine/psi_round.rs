@@ -4121,11 +4121,7 @@ pub(super) fn round_outcome(
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:466-580
     // A later subject's result of deltablast's round 1 of `-subject` makes none: the round's
     // results are one for each subject and its PSSM is made of the first's (`extra_result`).
-    let goes_on = has_alignments && !io.extra_result && {
-        let mut after = io.state.clone();
-        after.advance(set.clone());
-        after.go()
-    };
+    let goes_on = has_alignments && !io.extra_result && io.state.goes_after(&set);
     let makes_next = has_alignments && !io.extra_result && (goes_on || io.save_last);
     if makes_next {
         HandleIndex::new(&set, args.app)?;
@@ -4238,7 +4234,8 @@ impl FoundBefore {
                 pssm_read.resize(at + 1, false);
             }
             found[at] = previous.contains(&subject);
-            pssm_read[at] = state.ever_found().contains(&subject);
+            // The previous set is one of those joined (`ever_found`).
+            pssm_read[at] = found[at] || state.ever_found().contains(&subject);
             if let Some(other) = earlier.unsure(&subject) {
                 unsure.insert(s_idx, (other.clone(), subject));
             }

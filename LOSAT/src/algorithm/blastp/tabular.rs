@@ -629,7 +629,7 @@ impl<'a> TabularSubjects<'a> {
                                 caught.thrown(subject, length, program)?
                             } else if spec.light_length() {
                                 caught.light(
-                                    subject.alignment_id(),
+                                    &|| Cow::Borrowed(subject.alignment_id()),
                                     subject.read_length(length),
                                     &held,
                                     program,
@@ -655,11 +655,16 @@ impl<'a> TabularSubjects<'a> {
                         titles: Some(vec![titles.get(s_idx).map_or(&[][..], |title| title)]),
                         // `GetSequenceLength`'s by the Seq-align id `gnl|BL_ORD_ID|<OID>` in a row
                         // that reads nothing else of the subject: as for a sequence with parsed
-                        // Seq-ids (`CaughtLengthRead::light`), the domain database's loader
-                        // answering by its own OID of that number, kept or not.
+                        // Seq-ids (`CaughtLengthRead::light`, which builds that id only where the
+                        // scope has a domain database), the domain database's loader answering by
+                        // its own OID of that number, kept or not.
                         length: if spec.light_length() {
                             caught.light(
-                                &crate::algorithm::common::database::bl_ord_id(oid().get()),
+                                &|| {
+                                    Cow::Owned(crate::algorithm::common::database::bl_ord_id(
+                                        oid().get(),
+                                    ))
+                                },
                                 length,
                                 &held,
                                 program,

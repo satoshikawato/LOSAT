@@ -66,6 +66,53 @@ fn every_earlier_set_joins_the_ever_found_ones() {
     assert_eq!(state.ever_found(), &set(&[1, 2, 3, 4]));
 }
 
+// psiblast_iteration.cpp:68-131 (cited at `IterationState`): whether a round follows the
+// `Advance` of a set, read on the state before it, is `go` of the state that `advance` makes, for
+// plans of 0 to 3 rounds, 0 to 2 rounds done and sets that converge or not; a copy of the state
+// shares the union of the sets until either grows it.
+#[test]
+fn goes_after_is_go_of_the_advanced_state() {
+    let sets = [set(&[]), set(&[1]), set(&[1, 2]), set(&[3])];
+    let histories: Vec<Vec<&InclusionSet>> = std::iter::once(Vec::new())
+        .chain(sets.iter().map(|first| vec![first]))
+        .chain(
+            sets.iter()
+                .flat_map(|first| sets.iter().map(move |second| vec![first, second])),
+        )
+        .collect();
+    let mut checked = 0;
+    for total in 0..=3 {
+        for history in &histories {
+            let mut state = IterationState::new(total);
+            for &earlier in history {
+                if state.go() {
+                    state.advance(earlier.clone());
+                }
+            }
+            if !state.go() {
+                continue;
+            }
+            for next in &sets {
+                let mut after = state.clone();
+                after.advance(next.clone());
+                assert_eq!(
+                    state.goes_after(next),
+                    after.go(),
+                    "total {total}, history {history:?}, next {next:?}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0);
+    let mut state = IterationState::new(0);
+    state.advance(set(&[1, 2]));
+    let copy = state.clone();
+    state.advance(set(&[2, 3]));
+    assert_eq!(copy.ever_found(), &set(&[1, 2]));
+    assert_eq!(state.ever_found(), &set(&[1, 2, 3]));
+}
+
 // The round io of a plan of `total` rounds (0: until convergence) with `done` rounds done; the one
 // literal of `PsiRoundIo` that the tests of this file build.
 fn round_io(total: u32, done: u32, save_last: bool) -> PsiRoundIo {

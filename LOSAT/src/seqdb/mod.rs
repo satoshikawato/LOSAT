@@ -1766,8 +1766,8 @@ pub struct SeqDb {
     /// `Utf8Load`, 0 where none does.
     utf8_claimed: AtomicU8,
     /// Whether a header read decided that warning for the BLAST archive alone, after a load that a
-    /// run of the archive alone does not make posted it (`SeqDb::take_archive_utf8_post`, whose
-    /// first read decides it whether it posts or not).
+    /// run of the archive alone may not make (a report's or a prefetch's, `Utf8Load`) posted it
+    /// (`SeqDb::take_archive_utf8_post`, whose first read decides it whether it posts or not).
     utf8_archive_posted: AtomicBool,
     /// Whether the loads modelled now are not NCBI's (`SeqDb::without_scope_utf8_loads`).
     scope_utf8_held: AtomicBool,

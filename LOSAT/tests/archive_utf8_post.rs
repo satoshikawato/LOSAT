@@ -87,8 +87,8 @@ const PROGRAMS: [(Program, &str, [&str; 2]); 6] = [
 /// where the first format's prefetch of the first query posted the warning before. A subject
 /// listed after those of `PROGRAMS` whose header NCBI's read
 /// fails on, which the second query's Seq-aligns read after OID 0: `pz_dmg` (`make_t5.py
-/// --dmg-only`), for blastp and blastx.
-const FAILING: [(Program, &str, [&str; 2]); 2] = [
+/// --dmg-only`), for blastp and blastx, and its nucleotide copy `nz_dmg` for tblastn.
+const FAILING: [(Program, &str, [&str; 2]); 3] = [
     (
         Program::Blastp,
         "tests/db_search/t5/pdo_none tests/db_search/t5/pds tests/db_search/t5/pz_dmg",
@@ -103,6 +103,14 @@ const FAILING: [(Program, &str, [&str; 2]); 2] = [
         [
             "tests/db_search/t5/hd_q0.fna",
             "tests/db_search/t5/hd_q1.fna",
+        ],
+    ),
+    (
+        Program::Tblastn,
+        "tests/db_search/t5/ndo_none tests/db_search/t5/nds tests/db_search/t5/nz_dmg",
+        [
+            "tests/db_search/t5/hd_q0.faa",
+            "tests/db_search/t5/hd_q1.faa",
         ],
     ),
 ];

@@ -12944,28 +12944,25 @@ impl HitLoads {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
     // `RunLoads`)
-    /// The first report of the first of the query batches `batches` (each batch's reports, in
-    /// order) whose prefetch NCBI's run does not reach ([`HitLoads::prefetches`] of its first
-    /// report), or `end` where it reaches every one: NCBI's application ends at the report whose
-    /// load throws, so no batch from there on is read, prefetched or checked. The one answer of a
-    /// call's checks of the batches that its run reaches (line RG-XT item X7-2h-U12: BLASTP's and
-    /// TBLASTX's checks of the reported titles), as of a batch whose reads LOSAT refuses
-    /// ([`HitLoads::prefetches`] of its first report).
-    pub fn reached_end(&self, batches: &[std::ops::Range<usize>], end: usize) -> usize {
-        if !self.run_ended() {
-            return end;
-        }
-        batches
-            .iter()
-            .find(|batch| !batch.is_empty() && !self.prefetches(batch.start))
-            .map_or(end, |batch| batch.start.min(end))
+    /// Whether NCBI's run makes the Seq-aligns of the query batch whose first report is `first`
+    /// (numbered after the reports for a batch after them), and so reads the titles they read,
+    /// posts them or meets LOSAT's refusal of them: no batch before it ended the run (`ended`, the
+    /// first report of the batch whose read failed or whose prefetch stopped, which NCBI makes the
+    /// Seq-aligns of before its error), and the run reaches the batch's prefetch
+    /// ([`HitLoads::prefetches`]: no report's load ended it before). NCBI's application ends there
+    /// and reads no later batch. The one answer of the batches that a call's run reaches (line
+    /// RG-XT unit U10, review RV-L2RF1 F1's form, TBLASTN's title posts and held refusals; item
+    /// X7-2h-U12, BLASTP's and psiblast's title posts and held title refusal, review RVU12A F1;
+    /// `common::database::RankReads`).
+    pub fn reaches_batch(&self, first: usize, ended: Option<usize>) -> bool {
+        ended.is_none_or(|ended| first <= ended) && self.prefetches(first)
     }
 
     /// Whether a subject of the reports given may be read by no load ([`HitLoad::Unread`]: one
     /// that only the reports after the run's end, or the `Hit`s after one that threw, show, or no
     /// row of which reads it): where it is false, every load answer is another, so a caller that
     /// asks each subject's answer only for such subjects asks nothing
-    /// (`tblastn::database::rank_reads`).
+    /// (`common::database::RunReads`).
     pub fn leaves_unread(&self) -> bool {
         !self.unread.is_empty() || self.made_found.values().any(|&found| found)
     }

@@ -2532,6 +2532,16 @@ impl HeldTitleRefusal {
     }
 }
 
+/// Each (query, rank) of the rows of the final hit lists `hit_lists` (subjects named by rank,
+/// `ListedTitles::reported_ranks`), the reports of `shared::RunReads`.
+pub(super) fn report_pairs(
+    hit_lists: &[Option<BlastpHitList>],
+) -> impl Iterator<Item = (usize, usize)> + '_ {
+    hit_lists.iter().enumerate().flat_map(|(query, hit_list)| {
+        ListedTitles::reported_ranks(std::slice::from_ref(hit_list)).map(move |rank| (query, rank))
+    })
+}
+
 /// The reported subjects with parsed Seq-ids of `ListedSubjects::read_titles`, by rank, and
 /// LOSAT's refusal of a read that ended the reads (`read_or_hold`).
 #[derive(Default)]
@@ -4397,17 +4407,30 @@ impl ListedTitles<'_> {
     /// `database` whose stored title holds a byte outside ' ' ..= '~' where the reports read its
     /// definition line besides the Seq-aligns (`reads`;
     /// `algorithm::common::database::check_reported_title`): NCBI writes an error message for the
-    /// byte each time it reads the definition line.
+    /// byte each time it reads the definition line. As NCBI's run reads each subject (`run_reads`
+    /// of a rank, `shared::RunReads` over `report_pairs`; line RG-XT item X7-2h-U12, review RVU12A
+    /// F2): nothing of one that only the batches after the report whose load ended the run report,
+    /// the Seq-aligns' alone of one that no load reads; asked only of a title that posts.
     pub(super) fn check_reported_titles(
         &self,
         database: &BlastpDatabase,
         hit_lists: &[Option<BlastpHitList>],
         reads: shared::TitleReads,
+        mut run_reads: impl FnMut(usize) -> shared::RankReads,
     ) -> Result<()> {
         for rank in Self::reported(hit_lists) {
-            self.check_rank_title(database, rank, reads)?;
+            if self.replaced_title_bytes[rank] {
+                if let Some(reads) = run_reads(rank).titles(reads) {
+                    self.check_rank_title(database, rank, reads)?;
+                }
+            }
         }
         Ok(())
+    }
+
+    /// The number of the listed subjects (their ranks, `shared::RunReads`).
+    pub(super) fn ranks(&self) -> usize {
+        self.listed.ordinals.len()
     }
 
     /// [`Self::check_reported_titles`] for one subject rank `rank`.

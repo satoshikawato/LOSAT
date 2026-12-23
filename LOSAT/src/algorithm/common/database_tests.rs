@@ -2488,3 +2488,76 @@ fn a_check_by_oid_answers_as_each_read_of_the_header() {
     std::fs::write(&header, &bytes).unwrap();
     assert_eq!(other.read(2).unwrap(), keeps[2]);
 }
+
+// Line RG-XT unit U10 (K-N and review RV_U10 F1, F2) and item X7-2h-U12 (review RVU12A F2: the one
+// form of TBLASTN, TBLASTX, BLASTP and psiblast, `RunReads`): what NCBI's run reads of each rank,
+// the most that a query that reports it reads, each query asking with its batch's first query
+// (whether the run reaches that batch, `HitLoads::prefetches` there); a query in no batch range
+// asks by itself. The titles that a rank's reads check: none where the run reads nothing of it,
+// the Seq-aligns' where no load reads it, the reports' where one does. A walk that leaves no
+// subject unread asks nothing: every rank is loaded.
+#[test]
+fn what_the_run_reads_of_a_rank_is_the_most_that_a_query_that_reports_it_reads() {
+    use RankReads::{Loaded, Never, SeqAligns};
+    // Queries 0 and 1 in one batch, 2 and 3 in the next, 4 in none; ranks 0 to 5: query 0 reports
+    // rank 0, query 1 rank 1, query 2 ranks 2 and 0, query 3 rank 3, query 4 rank 4.
+    let reports = [(0, 0), (1, 1), (2, 2), (2, 0), (3, 3), (4, 4)];
+    let batches = [0..2, 2..4];
+    assert_eq!(
+        (0..5)
+            .map(|query| batch_first(&batches, query))
+            .collect::<Vec<_>>(),
+        [0, 0, 2, 2, 4]
+    );
+    let by_batch = |reached: fn(usize) -> bool| {
+        move |_: usize, first: usize, _: usize| if reached(first) { Loaded } else { Never }
+    };
+    // The run ends at query 1's report: the batch of query 2 is not reached; query 4 asks itself.
+    let reads = rank_reads(
+        reports,
+        &batches,
+        by_batch(|first| first < 2 || first == 4),
+        6,
+    );
+    assert_eq!(reads, [Loaded, Loaded, Never, Never, Loaded, Never]);
+    // Query 3 asks with its batch's first query, 2.
+    let reads = rank_reads(reports, &batches, by_batch(|first| first == 2), 6);
+    assert_eq!(reads, [Loaded, Never, Loaded, Loaded, Never, Never]);
+    // Rank 0: query 0's Seq-aligns, then query 2's load; then the other way round.
+    let by_query = |of: [RankReads; 5]| move |query: usize, _: usize, _: usize| of[query];
+    let reads = rank_reads(
+        reports,
+        &batches,
+        by_query([SeqAligns, SeqAligns, Loaded, Never, SeqAligns]),
+        6,
+    );
+    assert_eq!(reads, [Loaded, SeqAligns, Loaded, Never, SeqAligns, Never]);
+    let reads = rank_reads(
+        reports,
+        &batches,
+        by_query([Loaded, Never, SeqAligns, SeqAligns, Never]),
+        6,
+    );
+    assert_eq!(reads, [Loaded, Never, SeqAligns, SeqAligns, Never, Never]);
+    // The titles checked.
+    let titles = TitleReads::Reports;
+    assert_eq!(Never.titles(titles), None);
+    assert_eq!(SeqAligns.titles(titles), Some(TitleReads::SeqAligns));
+    assert_eq!(Loaded.titles(titles), Some(titles));
+    // A walk that leaves no subject unread: every rank is loaded, and the reports are not asked.
+    let loads = crate::report::db_subject::HitLoads::default();
+    let prefetch = BatchPrefetch::at(
+        Some(0),
+        PrefetchFormat::of(6, false),
+        5,
+        0,
+        &batches,
+        (
+            |_: std::ops::Range<usize>| 0,
+            |_: std::ops::Range<usize>| false,
+        ),
+    );
+    let mut run = RunReads::new(&loads, &prefetch, &batches, |rank: usize| rank, 6);
+    let unasked = || -> [(usize, usize); 0] { panic!("no subject is unread") };
+    assert_eq!(run.of(5, unasked), Loaded);
+}

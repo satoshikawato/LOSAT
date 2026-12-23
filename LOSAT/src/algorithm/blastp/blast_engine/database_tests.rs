@@ -5,6 +5,12 @@ use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::seqdb::SeqDbError;
 use crate::stats::lookup_protein_params;
 
+/// Every subject loaded by the run (`ListedTitles::check_reported_titles`; `shared::RunReads`
+/// answers so where no subject may be read by no load).
+fn every_loaded(_: usize) -> shared::RankReads {
+    shared::RankReads::Loaded
+}
+
 /// NCBIstdaa code of pyrrolysine (O).
 const NCBISTDAA_O: u8 = 26;
 
@@ -1782,7 +1788,12 @@ fn listed_subjects_are_read_by_ordinal_and_renamed_to_ranks() {
         )
         .unwrap();
     titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Reports,
+            every_loaded,
+        )
         .unwrap();
 }
 
@@ -1924,8 +1935,13 @@ fn lean_titles_are_the_records_titles_and_letters() {
         &HitLoads::default(),
     )
     .unwrap();
-    lean.check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
-        .unwrap();
+    lean.check_reported_titles(
+        &database,
+        &hit_lists,
+        shared::TitleReads::Reports,
+        every_loaded,
+    )
+    .unwrap();
     assert_eq!(lean.stitles(), records.stitles());
     // Titles, flags and every letter against the stored residues.
     x_assert_same_titles_and_letters(&lean, &records);
@@ -2157,7 +2173,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     let listed = ListedSubjects::read(&database, &mut hit_lists, &mut []).unwrap();
     let titles = listed.read_titles(&database, &hit_lists, &[0]).unwrap();
     titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Reports,
+            every_loaded,
+        )
         .unwrap();
     // The subject with the bad byte: read as `#`, and rejected when it is reported.
     let mut bad = BlastpHitList::new(10);
@@ -2168,7 +2189,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     let titles = listed.read_titles(&database, &hit_lists, &[0]).unwrap();
     assert_eq!(titles.records()[1].title(), b"p10 l#st protein");
     let error = titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Reports,
+            every_loaded,
+        )
         .unwrap_err();
     assert!(
         format!("{error:#}")
@@ -2182,14 +2208,24 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .unwrap();
     assert_eq!(lean.title(1), b"p10 l#st protein");
     let lean_error = lean
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Reports,
+            every_loaded,
+        )
         .unwrap_err();
     assert_eq!(format!("{lean_error:#}"), format!("{error:#}"));
     // Where only the Seq-aligns read the definition lines (outfmt 8, 9, 11 and 12), NCBI's
     // posts are written instead: one per bad byte at the first read of the subject, none at a
     // read that SeqDB's header cache answers.
     titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::SeqAligns)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::SeqAligns,
+            every_loaded,
+        )
         .unwrap();
     let posts = titles
         .title_posts(&database, &hit_lists, [(&(0..1), Some(0))], false)
@@ -2208,7 +2244,12 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     // and a batch after finds its blob in NCBI's cache of released blobs (nothing). Each row
     // that reads the definition line posts it again (`title_decodes`, by rank).
     titles
-        .check_reported_titles(&database, &hit_lists, shared::TitleReads::Prefetched)
+        .check_reported_titles(
+            &database,
+            &hit_lists,
+            shared::TitleReads::Prefetched,
+            every_loaded,
+        )
         .unwrap();
     database.seqdb().restart_header_reads();
     let posts = titles

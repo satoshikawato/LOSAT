@@ -986,29 +986,6 @@ pub(crate) struct ReportedSubjects {
     pub(crate) loads: HitLoads,
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
-// `db_subject::RunLoads`)
-/// Whether a batch that NCBI's run reaches reports each of `ranks` ranks: the ranks of the hits
-/// `ordered` (subjects named by rank) of the queries before `reached_end`, the first query of the
-/// first batch whose prefetch the run does not reach (`HitLoads::reached_end`). NCBI's application
-/// ends at the report whose load throws, so no title of a subject that only the batches after it
-/// report is read (line RG-XT item X7-2h-U12: `shared::check_reported_title` refused such a title
-/// with the prefetch off, `shared::TitleReads::Reports`). Asked only where a reported title holds
-/// a byte outside ' ' to '~'.
-#[cold]
-#[inline(never)]
-fn reached_ranks(ordered: &[TblastxHsp], reached_end: usize, ranks: usize) -> Vec<bool> {
-    let mut reached = vec![false; ranks];
-    for hsp in ordered {
-        if (hsp.hit.q_idx as usize) < reached_end {
-            if let Some(by_rank) = reached.get_mut(hsp.hit.s_idx as usize) {
-                *by_rank = true;
-            }
-        }
-    }
-    reached
-}
-
 /// What the XML2 and JSON reports of the reported hits `ordered` (in report order, subjects named
 /// by ordinal id) do at each subject's `Hit` (`HitLoads::of_call`, the one answer, by ordinal id):
 /// `prefetch` tells by the hits' query index whether its batch loads one by one
@@ -1575,9 +1552,21 @@ pub(crate) fn reported_subjects(
     // subjects, by rank, that the reports read of their holders.
     let strings = writers.reads_aligned_rows();
     let mut ranked_parts: Option<Vec<shared::LoadedParts>> = None;
-    // Whether a batch that NCBI's run reaches reports each rank (`reached_ranks`), made once where a
-    // stored title asks.
-    let mut reached = None;
+    // What NCBI's run reads of each rank (`shared::RunReads`, the one form of the programs' checks
+    // of their reported subjects; line RG-XT item X7-2h-U12, review RVU12A F2), made once where a
+    // rank asks and a subject may be read by no load: every subject is loaded otherwise.
+    let mut run_reads = shared::RunReads::new(
+        &loads,
+        &prefetch,
+        spans,
+        |rank: usize| ordinals[rank] as usize,
+        ordinals.len(),
+    );
+    let reports = || {
+        ordered
+            .iter()
+            .map(|hsp| (hsp.hit.q_idx as usize, hsp.hit.s_idx as usize))
+    };
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1587,25 +1576,22 @@ pub(crate) fn reported_subjects(
                 database.db.oid(ordinal)
             )
         })?;
-        // NCBI reads no title of a subject that only the batches after the report whose load
-        // ended the run report (line RG-XT item X7-2h-U12, the twins of TBLASTN's K-N): asked
-        // where a title, stored or of a subject with parsed Seq-ids, holds a byte outside ' ' to
-        // '~'.
-        let reached_rank = |reached: &mut Option<Vec<bool>>| {
-            reached.get_or_insert_with(|| {
-                reached_ranks(ordered, loads.reached_end(spans, queries), ordinals.len())
-            })[rank]
-        };
         let title = match header {
             ReportedHeader::Stored(stored) => {
-                let read = stored.replaced_bytes && reached_rank(&mut reached);
-                shared::check_reported_title(
-                    &database.db,
-                    ordinal,
-                    read,
-                    shown.titles,
-                    database.program,
-                )?;
+                // As NCBI's run reads the title (`shared::RankReads`; the twin of TBLASTN's K-N):
+                // nothing of a subject that only the batches after the report whose load ended the
+                // run report, the Seq-aligns' alone where no load reads it.
+                if stored.replaced_bytes {
+                    if let Some(title_reads) = run_reads.of(rank, reports).titles(shown.titles) {
+                        shared::check_reported_title(
+                            &database.db,
+                            ordinal,
+                            true,
+                            title_reads,
+                            database.program,
+                        )?;
+                    }
+                }
                 if shown.pairwise {
                     stored.check_shown_source(|| database.db.oid(ordinal), database.program)?;
                 }
@@ -1643,26 +1629,27 @@ pub(crate) fn reported_subjects(
                         (stores.is_some(), shown.holder_tables),
                     )?;
                 }
+                // As NCBI's run reads the subject (`shared::RankReads`; as TBLASTN's, review
+                // RV_U10 F1, F2): nothing of one that no batch the run reaches reports.
                 let mut parsed_shown = reads.shown(shown, ordinal);
-                if written.record.replaced_title_bytes() && !reached_rank(&mut reached) {
-                    // Read by no report: nothing besides the Seq-aligns, which NCBI never makes.
-                    parsed_shown.titles = shared::TitleReads::SeqAligns;
+                if let Some(titles) = run_reads.of(rank, reports).titles(parsed_shown.titles) {
+                    parsed_shown.titles = titles;
+                    shared::check_reported_parsed(
+                        &database.db,
+                        written.record,
+                        parsed_shown,
+                        written.load,
+                        false,
+                        taxdb,
+                        (
+                            written.ordinal,
+                            lookups,
+                            loads.prefetched_batches(ordinal as usize),
+                        ),
+                        written.seen_by_scope(seen_by_scope),
+                        database.program,
+                    )?;
                 }
-                shared::check_reported_parsed(
-                    &database.db,
-                    written.record,
-                    parsed_shown,
-                    written.load,
-                    false,
-                    taxdb,
-                    (
-                        written.ordinal,
-                        lookups,
-                        loads.prefetched_batches(ordinal as usize),
-                    ),
-                    written.seen_by_scope(seen_by_scope),
-                    database.program,
-                )?;
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];
                 }

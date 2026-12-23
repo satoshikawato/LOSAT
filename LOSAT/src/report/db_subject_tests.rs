@@ -1366,11 +1366,12 @@ fn the_run_reaches_no_report_after_the_one_that_ends_it() {
     assert!(!later.renamed(Some).reaches(0));
 }
 
-// Line RG-XT item X7-2h-U12: the end of the batches that the run reaches, the first query of the
-// first batch whose prefetch it does not reach (`HitLoads::reached_end`), which BLASTP's and
-// TBLASTX's checks of the reported titles and a batch whose reads LOSAT refuses ask.
+// Line RG-XT item X7-2h-U12 (review RVU12A F1, the form of line RG-XT unit U10's batch reach): the
+// batches whose Seq-aligns the run makes (`HitLoads::reaches_batch`), whose title posts and held
+// title refusals BLASTP, psiblast and TBLASTN take: those whose prefetch the run reaches, up to a
+// batch that failed or stopped, whose own Seq-aligns are made.
 #[test]
-fn the_reached_end_is_the_first_batch_that_the_run_does_not_prefetch() {
+fn the_run_reaches_the_batches_before_its_end_and_up_to_a_failed_batch() {
     let throws = || {
         Some(FoundInstead::Failed(LookupFailure::ncbi(
             crate::seqdb::tax_files::NO_ACCESSION_INFO,
@@ -1401,23 +1402,19 @@ fn the_reached_end_is_the_first_batch_that_the_run_does_not_prefetch() {
             none,
         )
     };
-    // Report 1 ends the run: the batch of report 2 is the first that it does not reach, whether
-    // reports 1 and 2 are a batch each, report 1 begins a batch of two, or one batch holds them all.
     let ended = loads(AfterThrow::EndsRun);
     assert!(ended.run_ended());
-    assert_eq!(ended.reached_end(&[0..1, 1..2, 2..3, 3..4], 4), 2);
-    assert_eq!(ended.reached_end(&[0..1, 1..3, 3..4], 4), 3);
-    assert_eq!(ended.reached_end(&[0..4], 4), 4);
-    // The end of the lists asked comes first; an empty batch is not one that the run passes by.
-    assert_eq!(ended.reached_end(&[0..1, 1..2, 2..3, 3..4], 1), 1);
-    assert_eq!(ended.reached_end(&[0..1, 1..2, 2..2, 2..3], 4), 2);
-    // The refused batch after the reports (numbered after them): reached where the run is not ended.
-    assert!(!ended.prefetches(4));
-    // A format that goes on after the throw: every batch.
+    // Report 1 ends the run: the batches of reports 0 and 1 are reached, none after them (the
+    // batch of a refused read after the reports, numbered after them, neither).
+    assert!(ended.reaches_batch(0, None) && ended.reaches_batch(1, None));
+    assert!(!ended.reaches_batch(2, None) && !ended.reaches_batch(4, None));
+    // A batch that failed or stopped at report 0 ends the run there.
+    assert!(ended.reaches_batch(0, Some(0)) && !ended.reaches_batch(1, Some(0)));
+    // A format that goes on after the throw: every batch, up to a failed one.
     let written = loads(AfterThrow::WritesRow);
     assert!(!written.run_ended());
-    assert_eq!(written.reached_end(&[0..1, 1..2, 2..3, 3..4], 4), 4);
-    assert!(written.prefetches(4));
+    assert!(written.reaches_batch(3, None) && written.reaches_batch(4, None));
+    assert!(written.reaches_batch(2, Some(2)) && !written.reaches_batch(3, Some(2)));
 }
 
 // Line PS, PS15b-4 (NCBI BLAST+ 2.17.0, `PS/ps15b4/cases_ho`): psiblast's XML2 and JSON documents

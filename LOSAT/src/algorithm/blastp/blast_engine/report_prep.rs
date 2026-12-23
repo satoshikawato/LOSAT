@@ -2030,12 +2030,18 @@ pub(super) fn prefetch_reported_subjects(
         .chain(prefetch_posts)
         .collect();
     let prefetched = title_reads == crate::algorithm::common::database::TitleReads::Prefetched;
+    // Of the batches whose Seq-aligns the run makes (`HitLoads::reaches_batch`, the first format's
+    // walk, whose run the posts are; a reached stop returned above): a later batch's posts, or
+    // LOSAT's refusal of them, are never reached (line RG-XT item X7-2h-U12, review RVU12A F1).
+    let reached = query_batches
+        .iter()
+        .filter(|batch| hit_loads.reaches_batch(batch.searched.start, None));
     let (title_posts, title_decodes) = match (listed_titles.as_ref(), database) {
         (Some(titles), Some(database)) => (
             titles.title_posts(
                 database,
                 hit_lists,
-                query_batches.iter().map(|batch| {
+                reached.map(|batch| {
                     (
                         &batch.searched,
                         batch_prefetch
@@ -2122,10 +2128,11 @@ fn held_title_end(
 /// (`HitLoads::prefetches` of its first query, numbered after the reports) and no stop of an
 /// earlier batch's prefetch ends it first: the call's own (`prefetch_stop`, of `held_title_end`:
 /// one before that batch) or, for the formats whose batches prefetch by the other answer, theirs
-/// (`OtherCallReads::stop` of `other`); NCBI makes the refused batch's reads with its Seq-aligns,
-/// before its own prefetch. A run whose every answer ends before it (a report's load that throws,
-/// or an earlier batch's prefetch that stops) never makes the read: the writers end at that
-/// report, or the stop's error ends the call.
+/// (`OtherCallReads::stop` of `other`; `HitLoads::reaches_batch`, the one form of the batches a
+/// run reaches); NCBI makes the refused batch's reads with its Seq-aligns, before its own
+/// prefetch. A run whose every answer ends before it (a report's load that throws, or an earlier
+/// batch's prefetch that stops) never makes the read: the writers end at that report, or the
+/// stop's error ends the call.
 fn raise_reached_title_refusal(
     (titles, refused_batch): (Option<&database::ListedTitles<'_>>, Option<usize>),
     (walks, answers): (
@@ -2142,7 +2149,7 @@ fn raise_reached_title_refusal(
             Some(other) => other.stop.as_ref(),
             None => prefetch_stop,
         };
-        walk.prefetches(batch) && stop.is_none_or(|stop| stop.start >= batch)
+        walk.reaches_batch(batch, stop.map(|stop| stop.start))
     });
     if reached {
         if let Some(refusal) = titles.and_then(database::ListedTitles::take_title_refusal) {
@@ -3218,8 +3225,10 @@ fn check_call_reports<'r>(
                 let limit = prep.batch_prefetch.limit();
                 (&own_plans[..], call_title_reads(args, own_outfmts, limit))
             };
-            let lists = (lists_of(answers.answers()[answer].by_other), title_reads);
-            let walk = (&walks[answer], domain, scope_next);
+            let by_other = answers.answers()[answer].by_other;
+            let lists = (lists_of(by_other), title_reads);
+            let batches = prep.answer_batches(by_other).batches;
+            let walk = (&walks[answer], batches, domain, scope_next);
             let records = check_answer_reports(prep, (plans, writers), lists, walk)?;
             match stop_error_of(answer) {
                 Some(error) => Err(error),
@@ -3478,8 +3487,9 @@ fn check_answer_reports(
         &[Option<BlastpHitList>],
         crate::algorithm::common::database::TitleReads,
     ),
-    (hit_loads, domain, scope_next): (
+    (hit_loads, batches, domain, scope_next): (
         &crate::report::db_subject::HitLoads,
+        &BatchPrefetch,
         Option<&DomainRecords>,
         Option<&database::BlastpDatabase>,
     ),
@@ -3489,28 +3499,41 @@ fn check_answer_reports(
         database,
         listed_titles,
         pre_prune_replaced_titles,
+        batch_ranges,
         ..
     } = *prep;
     let titles = listed_titles.as_ref().expect("the checks of listed titles");
     let db = database.expect("listed titles are a database's");
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
     // `db_subject::RunLoads`)
-    // The titles that the reports read are those of the batches that the run reaches
-    // (`HitLoads::reached_end`): NCBI's application ends at the report whose load throws and reads
-    // no title of a later batch (line RG-XT item X7-2h-U12, the twin of TBLASTN's K-N).
-    let read_lists =
-        &reported_lists[..hit_loads.reached_end(prep.batch_ranges, reported_lists.len())];
-    titles.check_reported_titles(db, read_lists, title_reads)?;
+    // The titles that the reports read, as NCBI's run reads each subject (`shared::RunReads` of
+    // the answer's walk and batches, the one form of TBLASTN's, TBLASTX's, BLASTP's and psiblast's
+    // checks; line RG-XT item X7-2h-U12, review RVU12A F2): NCBI's application ends at the report
+    // whose load throws, and reads nothing of a subject that only the reports after it report, and
+    // its Seq-aligns alone of one that no load reads.
+    let mut run_reads = crate::algorithm::common::database::RunReads::new(
+        hit_loads,
+        batches,
+        batch_ranges,
+        |rank: usize| rank,
+        titles.ranks(),
+    );
+    titles.check_reported_titles(db, reported_lists, title_reads, |rank| {
+        run_reads.of(rank, || database::report_pairs(reported_lists))
+    })?;
     // For psiblast and rpsblast (`prunes_after_traceback`), Seq-aligns read subjects beyond
     // `-max_target_seqs` before `PruneSeqalign`: refuse any replaced title read before the cut
     // in the batches before the prefetch's stop too, so no round silently reads a bad title into
-    // NCBI's header cache.
-    for &rank in pre_prune_replaced_titles
-        .iter()
-        .take(read_lists.len())
-        .flatten()
+    // NCBI's header cache: in the batches whose Seq-aligns the run makes
+    // (`HitLoads::reaches_batch`).
+    for (query, rank) in (pre_prune_replaced_titles.iter().enumerate())
+        .take(reported_lists.len())
+        .filter_map(|(query, rank)| Some((query, (*rank)?)))
     {
-        titles.check_rank_title(db, rank, title_reads)?;
+        let first = crate::algorithm::common::database::batch_first(batch_ranges, query);
+        if hit_loads.reaches_batch(first, None) {
+            titles.check_rank_title(db, rank, title_reads)?;
+        }
     }
     let domain_records = domain.map_or(&[][..], |domain| domain.records.as_slice());
     // The subjects with parsed Seq-ids that the reports asked for do not write as NCBI

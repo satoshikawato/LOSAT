@@ -295,3 +295,27 @@ fn entry_ids_name_the_kinds_of_index_they_look_up() {
         EntryKinds::default()
     );
 }
+
+// Line DBID item seqrank-env (review 2 B2, row SRE10): the `-logfile` check ranks the ids of
+// `-entry` with the run's settled rank, which reads nothing, so the run's first read of an
+// unreadable rank stays for its lookup, where NCBI's read fails.
+#[test]
+fn the_logfile_check_leaves_the_run_rank_unread() {
+    use crate::seqid::rank::{enter, may_fail, read, GiRank, RunRank};
+    let _run = enter(RunRank::new(GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err(),
+        GiRank::Last,
+    )));
+    assert_eq!(
+        entry_kinds(b"gi|111"),
+        EntryKinds {
+            gi: true,
+            numeric_label: true,
+            ..EntryKinds::default()
+        }
+    );
+    assert!(may_fail());
+    assert!(read().is_err());
+}

@@ -18,7 +18,9 @@ use crate::seqid::accguide::{identify_seq_id, parse_flags, F_NUC, F_PROT};
 use crate::seqid::label::content;
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::parse::{parse_ids, seq_id_from_text, set_typed, SeqIdError};
-use crate::seqid::rank::{best_rank_score, find_best, RankError};
+use crate::seqid::rank::{
+    best_rank_score, best_rank_score_with, find_best, RankError, RankSource, Run,
+};
 use crate::seqid::{BlastDefline, DeflineSet};
 
 /// `GetSeqIdString` with the version.
@@ -185,10 +187,18 @@ fn parse_second_ids(
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:281-289
 pub(crate) fn best_non_local_rank(id: &ParsedSeqId) -> Result<i32, RankError> {
+    best_non_local_rank_with(Run, id)
+}
+
+/// `best_non_local_rank` with the rank of a `gi` of `rank` (a rank read already cannot fail).
+pub(crate) fn best_non_local_rank_with<R: RankSource>(
+    rank: R,
+    id: &ParsedSeqId,
+) -> Result<i32, R::Error> {
     if matches!(id, ParsedSeqId::Local(_)) {
         Ok(i32::MAX - 1)
     } else {
-        best_rank_score(id)
+        best_rank_score_with(rank, id)
     }
 }
 

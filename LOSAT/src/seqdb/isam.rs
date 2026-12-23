@@ -130,7 +130,7 @@ use crate::seqid::accguide::{parse_flags, SeqIdWarning, SEQID_NOT_SET};
 use crate::seqid::label;
 use crate::seqid::model::{ObjectId, ParsedSeqId, TextseqId};
 use crate::seqid::parse::{parse_ids, seq_id_from_text, which_inverse_seq_id, SeqIdError};
-use crate::seqid::rank::{best_rank_score, find_best, RankError};
+use crate::seqid::rank::{best_rank_score_with, find_best, RankError, RankSource, Run};
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:45-55
 /// `ISAM_VERSION`.
@@ -1639,6 +1639,18 @@ impl std::fmt::Display for SimplifyError {
 
 impl std::error::Error for SimplifyError {}
 
+impl From<RankError> for SimplifyError {
+    fn from(error: RankError) -> Self {
+        SimplifyError::Rank(error)
+    }
+}
+
+impl From<std::convert::Infallible> for SimplifyError {
+    fn from(never: std::convert::Infallible) -> Self {
+        match never {}
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/serial/datatool/choicestr.cpp:887-893 (cited at
 // `ThrowSite::generated`: the generated `C<type>_Base::ThrowInvalidSelection`)
 /// The place of `CObject_id::GetId()`'s throw in the file that NCBI's `datatool` generates for
@@ -1856,12 +1868,23 @@ fn parse_seq_ids(line: &[u8]) -> Result<Vec<ParsedSeqId>, SimplifyError> {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2535-2608
 /// `SeqDB_SimplifyAccession` with `acc`, `num_id`, `str_id` and `simpler`: what the volume looks up
-/// for the user's id `acc`.
+/// for the user's id `acc`, with the run's rank of a `gi`.
 pub fn seqdb_simplify_accession(acc: &[u8]) -> Result<SimplifiedAccession, SimplifyError> {
+    seqdb_simplify_accession_with(Run, acc)
+}
+
+/// `seqdb_simplify_accession` with the rank of `rank`: a scan of LOSAT's own that NCBI does not
+/// make ranks with a rank read already (`rank::settled`), which reads nothing, so the run's first
+/// read of an unreadable value stays for the lookup where NCBI makes it.
+pub fn seqdb_simplify_accession_with<R: RankSource>(
+    rank: R,
+    acc: &[u8],
+) -> Result<SimplifiedAccession, SimplifyError>
+where
+    SimplifyError: From<R::Error>,
+{
     let seqid_set = parse_seq_ids(acc)?;
-    if let Some(bestid) =
-        find_best(seqid_set.iter(), best_rank_score).map_err(SimplifyError::Rank)?
-    {
+    if let Some(bestid) = find_best(seqid_set.iter(), |id| best_rank_score_with(rank, id))? {
         // Something like SeqIdFindBest()
         return simplify_seqid(bestid, acc);
     }

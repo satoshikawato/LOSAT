@@ -12,7 +12,7 @@ use super::asn_defline::{
     BioseqShape, HandleKey, TseFeatureIndex,
 };
 use super::bioseq::SeqData;
-use super::deflines::best_non_local_rank;
+use super::deflines::best_non_local_rank_with;
 use super::fasta_source::pack::Ncbi4naBuilder;
 use super::fasta_source::Warn;
 use super::WriteDbError;
@@ -1415,9 +1415,13 @@ fn ancestor_first_taxid(ancestors: &[&[Value]]) -> i32 {
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:292-325
 fn extract_hist_old_id(hist: &Value, bio_ids: &[ParsedSeqId]) -> Option<ParsedSeqId> {
-    // A failed rank of a `gi` leaves the id unread here: NCBI ranks where `GetNonLocalId` is
-    // called (`deflines::non_local_id`, which fails on the same ids).
-    let best_local = find_best(bio_ids, best_non_local_rank).ok()??;
+    // NCBI ranks where `GetNonLocalId` is called (`deflines::non_local_id`, which ranks the same
+    // ids): this read of LOSAT's own ranks with the run's settled rank (`rank::settled`), which
+    // reads nothing, so the run's first read of an unreadable rank stays for that call (line DBID
+    // item seqrank-env, review 2 B2). The id is used there alone, after that read.
+    let rank = crate::seqid::rank::settled();
+    let Ok(best_local) = find_best(bio_ids, |id| best_non_local_rank_with(rank, id));
+    let best_local = best_local?;
     if !matches!(best_local, ParsedSeqId::Local(_)) {
         return None;
     }

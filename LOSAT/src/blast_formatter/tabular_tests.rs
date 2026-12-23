@@ -846,7 +846,7 @@ fn subject_scope_keeps_a_resolved_handle() {
     let mut held = subjects[1].ids();
     let (prf, ref9) = (held.next().unwrap(), held.next().unwrap());
     let one = |at| Ok(Some(Finds::One(at)));
-    let mut scope = SubjectScope::new(true, &subjects, &[gb, prf, ref9]);
+    let mut scope = SubjectScope::new(None, &subjects, &[gb, prf, ref9]);
     let held = ScopeHeld {
         subjects: &subjects,
         queries: &[],
@@ -1593,7 +1593,7 @@ fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
         queries: &[],
         queries_hold: None,
     };
-    let scope = || SubjectScope::with_handles(true, scope_index(&subjects), subjects.len(), None);
+    let scope = || SubjectScope::with_handles(None, scope_index(&subjects), subjects.len(), None);
     // Without the prefetch (`Pa_6p0`, `Pa_6p1`): the later row finds the Bioseq found before.
     let mut rows = scope();
     assert_eq!(rows.find(held, s2), one(1));

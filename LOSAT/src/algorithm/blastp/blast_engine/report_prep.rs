@@ -298,35 +298,53 @@ impl<'a> BatchScopes<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
-    /// The input records that the `-query_loc` range skips in NCBI's scope of the batch whose
-    /// searched queries hold `first` (the call's numbering, `None` before the call's first query;
-    /// psiblast's and deltablast's rounds: the round's batch whatever `first`; `batch_input`),
-    /// each with its number in the run's records, in their order: NCBI's reader
-    /// adds them to the batch's scope, and a description line's lookup by a display id finds them
-    /// (line RG item X7-3 b-6b, `query_bioseq::SeenRun::skipped`). The skip is the one that
-    /// `seq_range::cut_queries` made (`QueryInput::skipped`); none with `-in_pssm` or without a
-    /// range.
+    /// The input records that the `-query_loc` range skips in NCBI's scope of the span whose first
+    /// searched query is the run's `first`, from the input record `from`, as far as the caller's
+    /// batch holds them (`query_bioseq::SeenRun::skipped`, `query_bioseq::scope_skipped`): from the
+    /// first record of the batch whose searched queries hold `first` to the last of the batch
+    /// `through` (`None`: the call's last), the call's batches numbered from the run's searched
+    /// query `call_first` (a span that starts before the call: from the call's first record);
+    /// psiblast's and deltablast's rounds, whose call holds the round's batch: from the first
+    /// record of the run's batch that holds `first` (`BlastpReports::run_batches`) to the last of
+    /// the round's (`batch_input`). Each with its number in the run's records, in their order:
+    /// NCBI's reader adds them to the batch's scope, and a lookup of a reported sequence's id finds
+    /// them (line RG item X7-3 b-6b, line RG-XT item qloc-ownid); in outfmt 5's scope of the run,
+    /// an earlier batch's too. The skip is the one that `seq_range::cut_queries` made
+    /// (`QueryInput::skipped`); none with `-in_pssm`, whose scope's one query is the PSSM's.
     pub(super) fn skipped_records(
         self,
-        first: Option<usize>,
-    ) -> Vec<(usize, crate::report::query_bioseq::QueryRecordRef<'a>)> {
-        if self.args.query_range.is_none() || self.in_pssm().is_some() {
-            return Vec::new();
+        (first, from): (usize, usize),
+        (call_first, through): (usize, Option<&RangedBatch>),
+    ) -> crate::report::query_bioseq::SkippedRead<'a> {
+        if self.in_pssm().is_some() {
+            return crate::report::query_bioseq::no_skipped(first, from);
         }
-        let (records, batch, skipped) =
-            self.batch_input(|batches| first.and_then(|first| Self::batch_holding(batches, first)));
-        let (Some(records), Some(skipped)) =
-            (records.get(batch.clone()), skipped.get(batch.clone()))
-        else {
-            return Vec::new();
+        let (records, round, skipped) = self.batch_input(|_| None);
+        // The scope's input records as far as the caller's batch holds them, and its first
+        // searched query.
+        let (scope, searched) = match (self.reports.scope_records, self.reports.run_batches) {
+            (Some(_), Some(batches)) if !batches.starts.is_empty() => {
+                let (input, searched) = batches.start_of(first);
+                let end = batches.searched_span(call_first).end;
+                (input..round.end, end.saturating_sub(searched))
+            }
+            (Some(_), _) => (round, 0),
+            (None, _) => {
+                let start = first
+                    .checked_sub(call_first)
+                    .and_then(|first| Self::batch_holding(self.query_batches, first))
+                    .map_or((0, 0), |batch| (batch.input.start, batch.searched.start));
+                let end = through
+                    .or(self.query_batches.last())
+                    .map_or((0, 0), |batch| (batch.input.end, batch.searched.end));
+                (start.0..end.0, end.1.saturating_sub(start.1))
+            }
         };
-        records
-            .iter()
-            .zip(skipped)
-            .zip(batch)
-            .filter(|((_, &skip), _)| skip)
-            .map(|((record, _), n)| (n, crate::report::query_bioseq::QueryRecordRef::of(record)))
-            .collect()
+        crate::report::query_bioseq::scope_skipped((scope, searched), from, (0, skipped), |n| {
+            Some(crate::report::query_bioseq::QueryRecordRef::of(
+                records.get(n)?,
+            ))
+        })
     }
 
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for

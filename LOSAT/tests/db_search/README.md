@@ -3946,6 +3946,17 @@ reported sequence found as a query by its own or weak id shows that query's whol
 - `qpp_b2.faa`, `qnn_b2.fna`: `>lcl|kcz2 long rec` then `>lcl|kco1 q own_lcl pos1`, both of the letters of
   `../x76/qpp_own_lcl_1.faa`, `../x76/qnn_own_lcl_1.fna`, two query batches with `BATCH_SIZE=100` (`400` for BLASTN):
   the first batch's scope does not hold `lcl|kco1`, the second's does.
+- `qpp_b2skip.faa`, `qnn_b2skip.fna`: `>lcl|qz9 unrelated` (160 random letters, 480 random bases, which find nothing),
+  `>lcl|kco1 short own` (5 letters, which the range `11-150` or `31-450` skips) and `>lcl|kcz2 long rec` (as in
+  `qpp_skipown.faa`, `qnn_skipown.fna`). With `BATCH_SIZE=100` (`400` for BLASTN and TBLASTX; psiblast's batches are of
+  one query each) the first batch holds `lcl|qz9`, the second `lcl|kco1` and `lcl|kcz2`. In outfmt 5, whose scope NCBI
+  keeps for the run, the sequence `lcl|kco1` that `lcl|kcz2` reports is found as the skipped record (`Hit_len` 5;
+  rows `db.qlo.{bp,bn,tx,ps,dl}.b2skip.f5`, review RVQLM3 NEW-A of #2186).
+- `qpp_b1skip.faa`, `qnn_b1skip.fna`: the same records, `lcl|kco1` first: the first batch holds it and `lcl|qz9`, the
+  second `lcl|kcz2`, whose find of `lcl|kco1` outfmt 5's scope of the run holds from the first batch (rows
+  `db.qlo.{bp,bn,tx,ps,dl}.b1skip.f5`; NCBI's bytes equal those of `b2skip`).
+- The rows `db.qlo.ps.it2.*` take `../x76/qpp_own_lcl_1.faa` with `-num_iterations 2`: the second round (a PSSM search)
+  finds the located query `lcl|kco1` too, whose whole record NCBI shows (review RVQLM F1/F3 of #2186).
 - `qnp_skipweak.faa` (TBLASTN): `>pir||KCPIR7 short weak` (5 letters, which `-query_loc 11-150` skips) then
   `>lcl|kcz2 long rec` (the letters of `../x76/qnp_weak_pir_1.faa`): the sequence `pir|KCPIR7|` that `lcl|kcz2`
   reports is found weakly as the skipped record.

@@ -66,10 +66,12 @@ pub struct ReadSource<'r> {
 
 impl<'r> QueryRecordRef<'r> {
     /// The query record `record` as NCBI's scope holds its Bioseq: whole where a `-query_loc`
-    /// range cut a record that keeps its source (`-parse_deflines` or a kept defline,
-    /// `FastaRecord::scope_letters`), so that a reported sequence that the scope finds as a
-    /// located query shows that query's whole length and letters, as NCBI's does (line RG-XT item
-    /// qloc-ownid); a cut record without a source gives the letters it holds.
+    /// range cut a record that keeps its uncut letters (`FastaRecord::source`: `-parse_deflines`
+    /// or a kept defline; `FastaRecord::scope_letters`), so that a reported sequence that the scope
+    /// finds as a located query shows that query's whole length and letters, as NCBI's does (line
+    /// RG-XT item qloc-ownid); a cut record without them gives the letters it holds. A FASTA
+    /// record's Bioseq gives nothing beyond its letters and titles (`QueryRecordRef::source`
+    /// `None`).
     pub fn of(record: &'r crate::record::FastaRecord) -> Self {
         let letters = record.scope_letters();
         QueryRecordRef {
@@ -285,10 +287,10 @@ pub struct FoundShown {
     /// By a scope's span (`QueryScopes::span_of`; beside outfmt 5 the run's and, for the
     /// description lines, a batch's, `QueryScopes::batch_span_of`): the searched queries of the
     /// span, and the records that a `-query_loc` range skips in its scope, as NCBI's scope finds
-    /// them ([`SpanHolders`]), made at the span's first sequence that a query holds and read on as
-    /// a later batch's caller has more of them (the scope of the run in outfmt 5), so that a span
-    /// walks each query once; read again from the first by a walk that reads the call's batches
-    /// again ([`FoundShown::walk_again`]).
+    /// them ([`SpanHolders`]), made at the span's first sequence that a query holds and read on,
+    /// both kinds alike, as a later batch's caller has more of them (the scope of the run in
+    /// outfmt 5), so that a span walks each record once; read again from the first by a walk that
+    /// reads the call's batches again ([`FoundShown::walk_again`]).
     holders: rustc_hash::FxHashMap<std::ops::Range<usize>, SpanHolders>,
     /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses, or whose
     /// own ids are replaced in the tables where LOSAT does not make its titles), by a walk that
@@ -643,8 +645,8 @@ impl FoundShown {
         let holders = &self
             .holders
             .entry(span.clone())
-            .or_insert_with(|| SpanHolders::from(span.start, skipped))
-            .read(span, record)
+            .or_insert_with(|| SpanHolders::new(span.start))
+            .read(span, (record, skipped))
             .index;
         Ok(find(holders))
     }
@@ -731,48 +733,60 @@ const SKIPPED_HOLDER: usize = usize::MAX / 4;
 
 /// The queries of a scope's span as NCBI's scope finds them (`seqid::relation::QueryIndex`): the
 /// searched ones numbered by searched query, read from the span's first as far as the callers
-/// have them (`read`), and the records of the span's scope that a `-query_loc` range skips
-/// (`skipped`, numbered from [`SKIPPED_HOLDER`]), which `from` adds before the searched ones: the
-/// index is asked only by `found`/`display_found`, which do not depend on the order of `add`.
-/// NCBI's reader adds those to its scope as it
-/// adds the searched ones (`blast_fasta_input.cpp:395`) before it throws for a range that starts
-/// past the record's end (`blast_fasta_input.cpp:450-453`), which the batch's loop passes over
-/// (`blast_input.cpp:153-155`), and a description line's lookup by a display id finds them
-/// (line RG item X7-3 b-6b). Cloned with the call's noted Bioseqs (`FoundShown`), as
-/// deltablast's batch prefetch asks a later call's finds and puts them back
-/// (`ListedTitles::seen_state`).
+/// have them, and the records of the span's scope that a `-query_loc` range skips (numbered from
+/// [`SKIPPED_HOLDER`]), read from the scope's first as far as the callers have them
+/// ([`SkippedOf`]): both by `read`, so that in outfmt 5's scope of the run a later batch's skipped
+/// records join the holders as its searched ones do. The index is asked only by
+/// `found`/`display_found`, which do not depend on the order of `add`. NCBI's reader adds the
+/// skipped records to its scope as it adds the searched ones (`blast_fasta_input.cpp:395`) before
+/// it throws for a range that starts past the record's end (`blast_fasta_input.cpp:450-453`),
+/// which the batch's loop passes over (`blast_input.cpp:153-155`), and a lookup of a reported
+/// sequence's id finds them (line RG item X7-3 b-6b, line RG-XT item qloc-ownid). Cloned with the
+/// call's noted Bioseqs (`FoundShown`), as deltablast's batch prefetch asks a later call's finds
+/// and puts them back (`ListedTitles::seen_state`).
 #[derive(Clone, Debug)]
 struct SpanHolders {
     index: crate::seqid::relation::QueryIndex,
     /// The next searched query to read (`read`).
     next: usize,
+    /// The next input record whose skip `read` asks ([`SkippedRead::end`] of its last read).
+    next_input: usize,
 }
 
 impl SpanHolders {
-    /// The holders of a span from its first searched query `first`: the records that a
-    /// `-query_loc` range skips in its scope (`skipped(first)`), no searched query read yet.
-    fn from<'r>(first: usize, skipped: &SkippedOf<'_, 'r>) -> Self {
+    /// The holders of a span from its first searched query `first`, nothing read yet.
+    fn new(first: usize) -> Self {
+        Self {
+            index: crate::seqid::relation::QueryIndex::default(),
+            next: first,
+            next_input: 0,
+        }
+    }
+
+    /// Reads the records of the scope of `span` from the next ones not read, as far as the
+    /// caller's batch holds them: the records that a `-query_loc` range skips (`skipped`, from the
+    /// next input record, [`SkippedOf`]) and the searched queries (`record`, from the next one, to
+    /// the end of the caller's batch). In outfmt 5's scope of the run, a later batch's call reads
+    /// that batch's records into the holders that the batches before read.
+    fn read<'r>(
+        &mut self,
+        span: std::ops::Range<usize>,
+        (record, skipped): (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            &SkippedOf<'_, 'r>,
+        ),
+    ) -> &Self {
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
         // The skipped records stay in the scope that the reader added them to.
-        let mut index = crate::seqid::relation::QueryIndex::default();
-        for (n, found) in skipped(first) {
+        let read = skipped(span.start, self.next_input);
+        for (n, found) in read.records {
             for id in found.believed.iter().flat_map(|believed| &believed.ids) {
-                index.add(SKIPPED_HOLDER.saturating_add(n), id);
+                self.index.add(SKIPPED_HOLDER.saturating_add(n), id);
             }
         }
-        Self { index, next: first }
-    }
-
-    /// Reads the queries of `span` from the next one not read, as far as `record` gives them (to
-    /// the end of the caller's batch): in outfmt 5's scope of the run, a later batch's call reads
-    /// that batch's queries into the holders that the batches before read.
-    fn read<'r>(
-        &mut self,
-        span: std::ops::Range<usize>,
-        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-    ) -> &Self {
+        self.next_input = self.next_input.max(read.end);
         for h in self.next.max(span.start)..span.end {
             let Some(found) = record(h) else {
                 break;
@@ -787,7 +801,9 @@ impl SpanHolders {
 }
 
 /// The record of the holder `holder` of the span whose first searched query is `first`
-/// (`SpanHolders`): a searched query's (`record`) or a skipped record's (`skipped`).
+/// (`SpanHolders`): a searched query's (`record`) or a skipped record's (`skipped`, read from that
+/// record's input number: one that an earlier batch of the span's scope holds, as the caller's
+/// batch holds it, too).
 fn holder_record<'r>(
     holder: usize,
     first: usize,
@@ -796,7 +812,8 @@ fn holder_record<'r>(
 ) -> Option<QueryRecordRef<'r>> {
     match holder.checked_sub(SKIPPED_HOLDER) {
         None => record(holder),
-        Some(n) => skipped(first)
+        Some(n) => skipped(first, n)
+            .records
             .into_iter()
             .find_map(|(at, found)| (at == n).then_some(found)),
     }
@@ -2624,12 +2641,13 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub shows: bool,
     pub known: std::ops::Range<usize>,
     pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
-    /// By the first searched query of a span (`QueryScopes::span_of`), the input records of the
-    /// span's scope that a `-query_loc` range skips (`seq_range::cut_queries`), in their order,
-    /// each with its number among the run's input records: NCBI's scope holds them, and a
-    /// description line's lookup by a display id finds them (`FoundShown::note_described`; line
-    /// RG item X7-3 b-6b). [`no_skipped`] where the run skips none or its reports write no found
-    /// title.
+    /// By the first searched query of a span (`QueryScopes::span_of`) and the first input record
+    /// not yet read, the input records of the span's scope that a `-query_loc` range skips
+    /// (`seq_range::cut_queries`) as far as the caller's batch holds them ([`SkippedOf`]): NCBI's
+    /// scope holds them, and a lookup of a reported sequence's id finds them, by its Seq-align id
+    /// (`FoundShown::note_found`) or its display id (`FoundShown::note_described`; line RG item
+    /// X7-3 b-6b, line RG-XT item qloc-ownid). [`no_skipped`] where the caller holds no input
+    /// record or its reports write no found query.
     pub skipped: &'s SkippedOf<'s, 'r>,
     pub protein: bool,
     pub writers: Option<&'s FoundWriters<'s>>,
@@ -2759,38 +2777,96 @@ impl Named<'_> {
     }
 }
 
-/// `SeenRun::skipped`: the input records that a `-query_loc` range skips in the scope of the span
-/// whose first searched query is the argument, each with its number among the run's input
-/// records.
-pub(crate) type SkippedOf<'s, 'r> = dyn Fn(usize) -> Vec<(usize, QueryRecordRef<'r>)> + 's;
+/// `SeenRun::skipped`: the input records that a `-query_loc` range skips in NCBI's scope of the
+/// span whose first searched query is the first argument, from the input record of the second (the
+/// first that the span's holders have not read, `SpanHolders`), as far as the caller's batch holds
+/// them (the scope of one batch: the batch's; outfmt 5's scope of the run: those of the batches
+/// before too, from the span's first batch), each with its number among the run's input records,
+/// in their order ([`SkippedRead`]). One form for every program; [`scope_skipped`] makes it of a
+/// caller's records.
+pub(crate) type SkippedOf<'s, 'r> = dyn Fn(usize, usize) -> SkippedRead<'r> + 's;
 
-/// `SeenRun::skipped` of a run that skips no record, or whose reports write no found title.
-pub(crate) fn no_skipped<'r>(_: usize) -> Vec<(usize, QueryRecordRef<'r>)> {
-    Vec::new()
+/// What [`SkippedOf`] gives: the skipped records read and the input record past the caller's batch
+/// (`end`), from which the span's next read goes on.
+#[derive(Debug)]
+pub(crate) struct SkippedRead<'r> {
+    pub records: Vec<(usize, QueryRecordRef<'r>)>,
+    pub end: usize,
+}
+
+/// `SeenRun::skipped` of a caller that holds no input record (a scope whose one query is a PSSM's,
+/// a check without query records), or whose reports write no found query: nothing read.
+pub(crate) fn no_skipped<'r>(_: usize, from: usize) -> SkippedRead<'r> {
+    SkippedRead {
+        records: Vec::new(),
+        end: from,
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
-/// `SeenRun::skipped` of the span whose first searched query is `first`, in a batch whose first
-/// searched query is `start` and whose input records are `input` (numbers among the run's input
-/// records `records`; `skipped`, by input record: whether the `-query_loc` range skips it): the
-/// batch's records that the range skips, whole (`QueryRecordRef::of`). NCBI's reader adds them to
-/// the batch's scope before it throws for their range, which the batch's loop passes over, so a
+/// [`SkippedOf`] of a caller whose span's scope, as far as its batch holds it, is the input records
+/// `scope` (from the scope's first record, or the first the caller holds, to its batch's last), of
+/// which `searched` are searched queries, read from the input record `from`: the records that the
+/// `-query_loc` range skips (`skipped`, by input record from `base`: whether the range skips it),
+/// each as `record` gives it (whole, `QueryRecordRef::of`). NCBI's reader adds them to the
+/// batch's scope before it throws for their range, which the batch's loop passes over, so a
 /// lookup of a reported sequence's id finds them as it finds the searched ones (line RG item X7-3
-/// b-6b, line RG-XT item qloc-ownid). The span of the batch's first searched query alone.
-pub(crate) fn batch_skipped<'r>(
-    (first, start): (usize, usize),
-    (records, skipped): (&'r [crate::record::FastaRecord], &[bool]),
-    input: std::ops::Range<usize>,
-) -> Vec<(usize, QueryRecordRef<'r>)> {
-    if first != start {
-        return Vec::new();
+/// b-6b, line RG-XT item qloc-ownid). A scope's input records are its searched queries and its
+/// skipped records, so a scope that holds as many searched queries as input records holds no
+/// skipped record and nothing is walked: every scope of a run without `-query_loc`, or whose
+/// range skips no record. A read past the caller's batch (`from` at its end) walks nothing either.
+pub(crate) fn scope_skipped<'r>(
+    (scope, searched): (std::ops::Range<usize>, usize),
+    from: usize,
+    (base, skipped): (usize, &[bool]),
+    record: impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+) -> SkippedRead<'r> {
+    let end = scope.end;
+    let start = scope.start.max(from);
+    if start >= end || scope.len() <= searched {
+        return SkippedRead {
+            records: Vec::new(),
+            end,
+        };
     }
-    input
-        .filter(|&n| skipped.get(n).copied().unwrap_or(false))
-        .filter_map(|n| Some((n, QueryRecordRef::of(records.get(n)?))))
-        .collect()
+    let skips = |n: usize| {
+        n.checked_sub(base)
+            .and_then(|at| skipped.get(at))
+            .copied()
+            .unwrap_or(false)
+    };
+    let records = (start..end)
+        .filter(|&n| skips(n))
+        .filter_map(|n| Some((n, record(n)?)))
+        .collect();
+    SkippedRead { records, end }
+}
+
+/// [`scope_skipped`] of a caller that holds the run's input records `records` (`skipped`, by input
+/// record: whether the `-query_loc` range skips it) and reports the batch of the searched queries
+/// `searched`, read from the input records `input`, for the span whose first searched query is
+/// `first`, from the input record `from`: the batch's scope where `first` is the batch's first
+/// searched query, else outfmt 5's scope of the run, from the run's first record (as the run's
+/// scope of generated ids, `QueryScopes::with_whole_run_of`), each record whole
+/// (`QueryRecordRef::of`). TBLASTN's and TBLASTX's checks.
+pub(crate) fn batch_skipped<'r>(
+    (first, from): (usize, usize),
+    (searched, input): (std::ops::Range<usize>, std::ops::Range<usize>),
+    (records, skipped): (&'r [crate::record::FastaRecord], &[bool]),
+) -> SkippedRead<'r> {
+    let start = if first == searched.start {
+        input.start
+    } else {
+        0
+    };
+    scope_skipped(
+        (start..input.end, searched.end.saturating_sub(first)),
+        from,
+        (0, skipped),
+        |n| Some(QueryRecordRef::of(records.get(n)?)),
+    )
 }
 
 /// The one check of line RG item X7 (decision XT-X7-1b) of the reported database sequence

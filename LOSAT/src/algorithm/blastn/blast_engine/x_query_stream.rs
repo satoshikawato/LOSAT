@@ -1007,10 +1007,12 @@ impl State {
 /// the query file (`Store`).
 #[derive(Clone, Copy)]
 pub(super) enum Queries<'a> {
-    /// The input records and the searched ones (cut with `-query_loc`, else the input records).
+    /// The input records and the searched ones (cut with `-query_loc`, else the input records),
+    /// and by input record whether the `-query_loc` range skips it (`QueryInput::skipped`).
     Records {
         input: &'a [FastaRecord],
         searched: &'a [FastaRecord],
+        skipped: &'a [bool],
     },
     Streamed(&'a Store),
     /// EXPERIMENT (LOSAT_X_BNQPACK): the records read before the search, which the loop takes out
@@ -1221,6 +1223,7 @@ impl<'a> Queries<'a> {
             Queries::Records {
                 input: input_records,
                 searched: searched_records,
+                ..
             } => Ok(BatchRecords::Borrowed {
                 input: &input_records[input],
                 searched: &searched_records[searched],
@@ -1308,7 +1311,9 @@ impl<'a> Queries<'a> {
                     ..all
                 }
             }
-            Queries::Records { input, searched } => ReportQueries {
+            Queries::Records {
+                input, searched, ..
+            } => ReportQueries {
                 searched: &searched[..start],
                 input,
                 first: 0,
@@ -1337,7 +1342,12 @@ impl<'a> Queries<'a> {
                 input: &views.input,
                 first: 0,
             },
-            (Queries::Records { input, searched }, None) => ReportQueries {
+            (
+                Queries::Records {
+                    input, searched, ..
+                },
+                None,
+            ) => ReportQueries {
                 searched,
                 input,
                 first: 0,
@@ -1379,7 +1389,9 @@ impl<'a> Queries<'a> {
         let titles =
             self.earlier_records(batch.input(), repeats, query_input, input_start, start)?;
         match self {
-            Queries::Records { input, searched } => {
+            Queries::Records {
+                input, searched, ..
+            } => {
                 let views = kept.repeats.get_or_insert_with(|| RepeatRecords {
                     input: input.to_vec(),
                     searched: ranged.then(|| searched.to_vec()),

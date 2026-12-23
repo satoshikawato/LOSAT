@@ -1836,7 +1836,8 @@ impl SubjectFound {
     /// in `query_bioseqs` for the run's reports of `outputs`; none where the archive alone is
     /// written (its finds are `resolve_subject_finds`'s). The batch's input records `batch_input`
     /// of the run's `input_records`, `skipped` by input record where a `-query_loc` range skips it,
-    /// are the scope's too (`query_bioseq::batch_skipped`). A
+    /// are the scope's too, and in outfmt 5's scope of the run those of the batches before
+    /// (`query_bioseq::batch_skipped`). A
     /// refusal of a record that the scope finds as a query (line RG-XT item X7-6) is returned; the
     /// run (`search`) stops at the batch, as the read's refusal of the record did: after the
     /// reports of the batches before, with the batch's reader messages. Each format of `outputs`
@@ -1886,11 +1887,11 @@ impl SubjectFound {
             _ => range.end,
         };
         let batch_queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes);
-        let skipped = |first: usize| {
+        let skipped = |first: usize, from: usize| {
             crate::report::query_bioseq::batch_skipped(
-                (first, range.start),
+                (first, from),
+                (range.clone(), batch_input.clone()),
                 (input_records, skipped),
-                batch_input.clone(),
             )
         };
         // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
@@ -2076,11 +2077,11 @@ impl FoundCheck<'_> {
             // The PSSM's query has no number of the run.
             self.pssm.map_or(batch_input.clone(), |_| 0..usize::MAX),
         );
-        let skipped = |first: usize| {
+        let skipped = |first: usize, from: usize| {
             crate::report::query_bioseq::batch_skipped(
-                (first, range.start),
+                (first, from),
+                (range.clone(), batch_input.clone()),
                 (self.input_records, self.skipped),
-                batch_input.clone(),
             )
         };
         // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).

@@ -4117,14 +4117,15 @@ fn check_found_queries(
             input_records.get(scope_first + item)?,
         ))
     };
-    // The batch's input records that the `-query_loc` range skips, which the scope finds as it
-    // finds the searched ones (`query_bioseq::batch_skipped`).
+    // The input records that the `-query_loc` range skips in the scope of a span, as far as the
+    // batch holds them (in outfmt 5's scope of the run, those of the batches before too), which
+    // the scope finds as it finds the searched ones (`query_bioseq::batch_skipped`).
     let batch_input = batch.clone();
-    let skipped = |first: usize| {
+    let skipped = |first: usize, from: usize| {
         crate::report::query_bioseq::batch_skipped(
-            (first, start),
+            (first, from),
+            (start..end, batch_input.clone()),
             (input_records, skipped),
-            batch_input.clone(),
         )
     };
     let queries = crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None, batch)
@@ -4314,13 +4315,14 @@ fn check_found_records(
             query_records.get(query).filter(|_| query < end)?,
         ))
     };
-    // The batch's input records that the `-query_loc` range skips, which the scope finds as it
-    // finds the searched ones (`query_bioseq::batch_skipped`).
-    let skipped = |first: usize| {
+    // The input records that the `-query_loc` range skips in the scope of a span, as far as the
+    // batch holds them (in outfmt 5's scope of the run, those of the batches before too), which
+    // the scope finds as it finds the searched ones (`query_bioseq::batch_skipped`).
+    let skipped = |first: usize, from: usize| {
         crate::report::query_bioseq::batch_skipped(
-            (first, start),
+            (first, from),
+            (start..end, input.clone()),
             (input_records, skipped),
-            input.clone(),
         )
     };
     // As a database's, with nothing loaded and the found query's letters read by the rows

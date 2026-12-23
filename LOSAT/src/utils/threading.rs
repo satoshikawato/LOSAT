@@ -88,6 +88,9 @@ impl SearchPool<'_> {
     // `side()` then `main()` on one thread, which is how a pool without threads runs them.
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): `side` on another thread of this pool while `main` runs on
     /// this thread (`rayon::ThreadPool::in_place_scope`); both results once both have returned.
+    /// Every call runs `side` on the same thread of the pool (the one after this thread, or the
+    /// first where this thread is not one of the pool's): the memory a side work leaves free for
+    /// the next is then in that one thread's allocator arena, not in whichever thread took it.
     pub fn x_beside<RS, RM>(
         &self,
         side: impl FnOnce() -> RS + Send,
@@ -101,11 +104,33 @@ impl SearchPool<'_> {
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
         if let Some(pool) = self.pool {
-            let mut side_out = None;
+            let side_thread = pool
+                .current_thread_index()
+                .map_or(0, |index| (index + 1) % pool.current_num_threads());
+            let side = std::sync::Mutex::new(Some(side));
+            let side_out = std::sync::Mutex::new(None);
             let main_out = pool.in_place_scope(|scope| {
-                scope.spawn(|_| side_out = Some(side()));
+                // Each thread of the pool runs this once; only `side_thread` runs `side`.
+                scope.spawn_broadcast(|_, thread| {
+                    if thread.index() != side_thread {
+                        return;
+                    }
+                    let side = side
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .take();
+                    if let Some(side) = side {
+                        let out = side();
+                        *side_out
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(out);
+                    }
+                });
                 main()
             });
+            let side_out = side_out
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             return (side_out.expect("the scope ran the side work"), main_out);
         }
         let side_out = side();

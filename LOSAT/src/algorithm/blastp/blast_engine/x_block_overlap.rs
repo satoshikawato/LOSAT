@@ -1,7 +1,8 @@
 //! EXPERIMENT (LOSAT_X_BPQBLOCK): the block search's calls (`search`'s block loop), each in two
 //! parts: its search through the redo (the head, `search_head`) and its final stage, prefetch and
-//! reports (the tail, `call_tail`). A block's tail runs on another thread of the search's pool
-//! while the next block's head runs on the block loop's thread (`SearchPool::x_beside`).
+//! reports (the tail, `call_tail`). A block's tail runs on another thread of the search's pool,
+//! the same one for every block, while the next block's head runs on the block loop's thread
+//! (`SearchPool::x_beside`).
 //!
 //! No NCBI counterpart: scheduling only. NCBI searches and reports its query batches one after the
 //! other; the output is that order's. A head reads none of the run's state that a tail changes (the

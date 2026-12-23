@@ -215,8 +215,9 @@ fn search_of(
 // A structured first format (outfmt 5) writes no result warning of a query, as the command line's
 // run of it. Each later format that writes them (outfmt 6, 7, 0) gives its own to its own
 // receiver, as its command line's run writes them; a later structured format gives none, and
-// nothing goes anywhere without receivers. A first format that writes them writes them to the
-// diagnostics, and the later formats give none (line WQA's sweep, D3 review r3, 2026-11-19).
+// nothing goes anywhere without receivers (line WQA's sweep, D3 review r3, 2026-11-19). A first
+// format that writes them writes them to the diagnostics and gives them to its own receiver too,
+// and so does each later format that writes them (line WQA's walk F2, plan C', 2026-12-24).
 #[test]
 fn each_later_format_gives_its_query_warnings_to_its_own_receiver() {
     for program in PROGRAMS {
@@ -238,7 +239,40 @@ fn each_later_format_gives_its_query_warnings_to_its_own_receiver() {
         assert!(tabular.diagnostics.ends_with(&warning), "{program}");
         let first = search.run(&["6", "5", "0"], true);
         assert_eq!(first.diagnostics, tabular.diagnostics, "{program}");
-        assert_eq!(first.later, ["", "", ""], "{program}");
+        assert_eq!(first.later, [&warning, "", &warning], "{program}");
+    }
+}
+
+// Every format's receiver, the first format's too, holds what the command line's run of the format
+// alone writes to its standard error with its reports: that run's standard error without the
+// lines that the run of every format writes (the search's: here the whole standard error of a run
+// of outfmt 5, whose reports write nothing). The caller then counts a later format's lines on top
+// of the search's lines that the diagnostics hold, which are the diagnostics without what the first
+// format's reports wrote (LOSAT Web, stream 3; line WQA's walk F2, plan C', 2026-12-24).
+#[test]
+fn each_receiver_holds_what_its_formats_reports_write_the_first_formats_too() {
+    for program in PROGRAMS {
+        let search = search_of(program, "s1", &[], true);
+        let shared = search.run(&["5"], false).diagnostics;
+        let own = |outfmt: &str| {
+            let alone = search.run(&[outfmt], false).diagnostics;
+            match alone.strip_prefix(shared.as_str()) {
+                Some(own) => own.to_string(),
+                None => panic!("{program} {outfmt}: {alone:?} after {shared:?}"),
+            }
+        };
+        assert!(!own("0").is_empty(), "{program}");
+        for formats in [
+            &["6", "5", "0", "7"][..],
+            &["0", "6", "7", "5"],
+            &["5", "0", "7"],
+        ] {
+            let given = search.run(formats, true);
+            let first = search.run(&formats[..1], false);
+            assert_eq!(given.diagnostics, first.diagnostics, "{program} {formats:?}");
+            let expected: Vec<String> = formats.iter().map(|outfmt| own(outfmt)).collect();
+            assert_eq!(given.later, expected, "{program} {formats:?}");
+        }
     }
 }
 
@@ -317,7 +351,11 @@ fn formats_that_share_the_diagnostics_write_a_warning_once_where_one_stops_after
         let given = search.run_as(&["6", "7", "0"], receives, FormatRefusal::FailsAlone);
         assert_eq!(given.refused, [true, true, true]);
         assert_eq!(given.diagnostics.matches(warning).count(), 1, "{given:?}");
-        assert_eq!(given.later, ["", "", ""]);
+        // Each format's receiver holds what its reports wrote before they stopped: the first's
+        // copy of the warning that it wrote to the diagnostics, and each later format's own
+        // (plan C', 2026-12-24).
+        let expected = if receives { [warning; 3] } else { [""; 3] };
+        assert_eq!(given.later, expected);
     }
 }
 
@@ -343,8 +381,12 @@ fn archive_posts_go_to_the_receiver_of_an_archive_after_the_first_format() {
         assert!(alone.diagnostics.contains(post), "{program}: {alone:?}");
         let given = search.run(&["0", "6", "7", "11"], true);
         assert!(!given.diagnostics.contains(post), "{program}: {given:?}");
+        // Outfmt 0, 6 and 7 give the result warning of the query without residues, which their
+        // reports write (outfmt 0, the first, to the diagnostics too; plan C', 2026-12-24).
+        let warning = format!("Warning: [{program}] Query_1 qempty: Sequence contains no data \n");
+        assert!(given.diagnostics.ends_with(&warning), "{program}: {given:?}");
         assert!(
-            given.later[..3].iter().all(String::is_empty),
+            given.later[..3].iter().all(|later| *later == warning),
             "{program}: {given:?}"
         );
         let posted = &given.later[3];

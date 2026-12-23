@@ -2491,16 +2491,20 @@ fn own_query_warnings(
                 query,
                 &messages,
             );
-            match result_warnings {
-                true => lines.extend(text),
-                false => later_lines.push(text),
+            // Both where the first format writes them and the caller takes each format's (line
+            // WQA's walk F2, plan C', 2026-12-24).
+            if later {
+                later_lines.push(text.clone());
+            }
+            if result_warnings {
+                lines.extend(text);
             }
             lines
         })
         .collect();
     // A query whose ids repeat an earlier record's has the messages of its read
     // (`query_warnings::messages_of`): its warning replaces the one made above. Every query has one
-    // line of `later_lines`.
+    // line of `later_lines` where they are kept (`later`).
     if result_warnings || later {
         let call_queries = query_warning_lines.len();
         crate::blastinput::query_batch::fix_run_repeats(
@@ -2524,12 +2528,12 @@ fn own_query_warnings(
                     query,
                     &messages,
                 );
-                match result_warnings {
-                    true => {
-                        query_warning_lines[index].truncate(batches.warnings[index].len());
-                        query_warning_lines[index].extend(text);
-                    }
-                    false => later_lines[index] = text,
+                if later {
+                    later_lines[index] = text.clone();
+                }
+                if result_warnings {
+                    query_warning_lines[index].truncate(batches.warnings[index].len());
+                    query_warning_lines[index].extend(text);
                 }
             },
         );

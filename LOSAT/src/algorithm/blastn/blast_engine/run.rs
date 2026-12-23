@@ -11344,10 +11344,7 @@ fn run_in_pool(
                     &batch_records.searched()[index],
                     &messages,
                 );
-                match result_warnings {
-                    true => bw[index].first_format_lines(&text),
-                    false => bw[index].later(&text),
-                }
+                bw[index].query_result_lines(&text, result_warnings, keeps_later);
             }
             // The texts of the first format's fetches one by one are its own, as its result
             // warnings (`Posts::first_format`).

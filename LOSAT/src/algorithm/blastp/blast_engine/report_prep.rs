@@ -512,8 +512,8 @@ pub(super) fn note_generated_ids(
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:283-291
 ///
-/// Also returned: by query, the queries' own messages that a structured first format does not
-/// write, kept for the later formats that do (`Posts::later`, `ReportOutputs::later_warnings`);
+/// Also returned: by query, the queries' own messages kept for the later formats that write them
+/// (`Posts::later`, `ReportOutputs::later_warnings`), also where the first format writes them;
 /// `None` where they are not kept (`ReportOutputs::keeps_later_query_warnings`).
 pub(super) fn query_warning_lines(
     prep: &ReportPrep<'_, '_>,
@@ -555,9 +555,13 @@ pub(super) fn query_warning_lines(
             if result_warnings || later {
                 let text =
                     query_warning_text(args, ranges, later_subject, q_idx, record, &messages);
-                match result_warnings {
-                    true => lines.extend(text),
-                    false => later_lines.push(text),
+                // Both where the first format writes them and the caller takes each format's
+                // (line WQA's walk F2, plan C', 2026-12-24).
+                if later {
+                    later_lines.push(text.clone());
+                }
+                if result_warnings {
+                    lines.extend(text);
                 }
             }
             lines
@@ -594,7 +598,7 @@ fn warning_flags(prep: &ReportPrep<'_, '_>) -> (bool, bool, bool) {
 
 /// In `query_warning_lines`, the warnings of the call's queries whose ids repeat an earlier
 /// record's (`query_warnings::messages_of`): each replaces the one made with the query's own
-/// messages. Every query has one line of `later_lines`. rpsblast over several volumes writes none
+/// messages. Every query has one line of `later_lines` where they are kept. rpsblast over several volumes writes none
 /// of its messages.
 #[cold]
 #[inline(never)]
@@ -632,13 +636,13 @@ fn fix_repeat_warnings(
                 );
                 let text =
                     query_warning_text(args, ranges, later_subject, q_idx, record, &messages);
-                match result_warnings {
-                    true => {
-                        let reader = reports.reader_warnings.get(q_idx).map_or(0, Vec::len);
-                        lines[q_idx].truncate(reader);
-                        lines[q_idx].extend(text);
-                    }
-                    false => later_lines[q_idx] = text,
+                if later {
+                    later_lines[q_idx] = text.clone();
+                }
+                if result_warnings {
+                    let reader = reports.reader_warnings.get(q_idx).map_or(0, Vec::len);
+                    lines[q_idx].truncate(reader);
+                    lines[q_idx].extend(text);
                 }
             },
         );

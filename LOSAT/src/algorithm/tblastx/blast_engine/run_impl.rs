@@ -2822,11 +2822,8 @@ fn write_tblastx_outputs(
     // (`QueryWarnings`); the taxonomy database's messages of XML2 and JSON go to the
     // diagnostics at every format.
     let mut warning_lines = Some(run.warnings);
-    // The queries' result warnings that a structured first format does not write are each later
-    // format's that writes them, to the caller's receiver of that format's
-    // (`ReportOutputs::later_warnings`).
-    // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-    let keeps_later = outputs.keeps_later_query_warnings();
+    // What each format's reports write to standard error also goes to the caller's receiver of
+    // the format (`ReportOutputs::later_warnings`, `local_blast::later_receivers`).
     let later_search = outputs.later_search();
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
@@ -2874,17 +2871,19 @@ fn write_tblastx_outputs(
         // and the Seq-annots' streams replace (`write_tblastx_archives`,
         // `seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let crate::api::local_blast::LaterReceivers {
-            warnings: later,
-            archive_posts,
-        } = format.later_receivers(
-            keeps_later,
+        let receivers = format.later_receivers(
             &mut outputs.later_warnings,
             format_index,
             later_search,
+            warning_lines.is_some(),
+        );
+        let received = receivers.received();
+        let (mut stderr, later_lines) = receivers.stderr(
+            &mut *outputs.diagnostics,
+            output_format == report::TblastxOutputFormat::Archive,
         );
         let mut warnings = (warning_lines.is_some()
-            || later.is_some()
+            || received
             || !run.title_decodes.is_empty()
             || crate::report::query_warnings::report_posts(
                 format.report_format(),
@@ -2901,10 +2900,9 @@ fn write_tblastx_outputs(
             let warnings = crate::report::query_warnings::QueryWarnings::of_posts(
                 first.unwrap_or(&[]),
                 run.args.archive.as_ref(),
-                &mut *outputs.diagnostics,
+                &mut stderr,
             )
-            .with_later(run.warnings, later)
-            .with_archive_posts(archive_posts)
+            .with_later_lines(run.warnings, later_lines)
             .for_report(format_index)
             .with_html_posts(
                 outputs
@@ -5629,10 +5627,7 @@ fn run_batch_loop(
                     query,
                     &messages,
                 );
-                match result_warnings {
-                    true => warnings[index].first_format_lines(&text),
-                    false => warnings[index].later(&text),
-                }
+                warnings[index].query_result_lines(&text, result_warnings, keeps_later);
             }
         }
         // The texts of the first format's fetches one by one are its own, as its result

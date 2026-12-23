@@ -31,8 +31,8 @@ pub struct QueryWarnings<'a> {
     /// (`with_held_arrivals`), for the first format's writer, as `reads`.
     held: &'a [crate::report::blast_xml2::HeldArrival],
     /// The posts of each query whose later lines (`Posts::later`) this format's reports write,
-    /// and the format's receiver of them (`with_later`).
-    later: Option<(&'a [Posts], &'a mut Vec<u8>)>,
+    /// and the format's receiver of them (`with_later`), `None`: `sink` (`with_later_on_sink`).
+    later: Option<(&'a [Posts], Option<&'a mut Vec<u8>>)>,
     /// The format's receiver of the posts that the BLAST archive's writer makes while it writes
     /// the archive (`with_archive_posts`), `None`: `sink`.
     archive_posts: Option<&'a mut Vec<u8>>,
@@ -1587,8 +1587,34 @@ impl<'a> QueryWarnings<'a> {
     /// them when the query's report starts. A report that stops has written those of the queries
     /// it reached. Nothing changes without a receiver.
     pub fn with_later(mut self, posts: &'a [Posts], receiver: Option<&'a mut Vec<u8>>) -> Self {
-        self.later = receiver.map(|receiver| (posts, receiver));
+        self.later = receiver.map(|receiver| (posts, Some(receiver)));
         self
+    }
+
+    /// `with_later` where the format's standard error goes to its receiver
+    /// (`api::local_blast::ReportStderr::Own`): the later lines go to `sink`, with the format's
+    /// other lines, where `on` (the format writes them; line WQA's walk F2, plan C', 2026-12-24).
+    pub(crate) fn with_later_on_sink(mut self, posts: &'a [Posts], on: bool) -> Self {
+        if on {
+            self.later = Some((posts, None));
+        }
+        self
+    }
+
+    /// `with_later`, `with_later_on_sink` or `with_archive_posts` as `lines` says
+    /// (`api::local_blast::LaterReceivers::stderr`).
+    pub(crate) fn with_later_lines(
+        self,
+        posts: &'a [Posts],
+        lines: crate::api::local_blast::LaterLines<'a>,
+    ) -> Self {
+        use crate::api::local_blast::LaterLines;
+        match lines {
+            LaterLines::None => self,
+            LaterLines::Stderr => self.with_later_on_sink(posts, true),
+            LaterLines::Receiver(receiver) => self.with_later(posts, Some(receiver)),
+            LaterLines::ArchivePosts(receiver) => self.with_archive_posts(Some(receiver)),
+        }
     }
 
     /// These warnings for the BLAST archive (outfmt 11) after the call's first format, whose
@@ -1716,7 +1742,10 @@ impl<'a> QueryWarnings<'a> {
         // The query's result warnings of a format after a structured first one (`with_later`).
         if let Some((posts, receiver)) = self.later.as_mut() {
             if let Some(posts) = posts.get(index) {
-                posts.write_later(receiver);
+                match receiver {
+                    Some(receiver) => posts.write_later(&mut **receiver)?,
+                    None => posts.write_later(&mut *self.sink)?,
+                }
             }
         }
         Ok(())

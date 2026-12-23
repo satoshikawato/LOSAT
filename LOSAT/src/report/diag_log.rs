@@ -213,6 +213,19 @@ impl Posts {
         self.first_format(&Self::of_lines(lines.to_vec()));
     }
 
+    /// Adds `lines`, a query's result warnings: the first format's (`first_format_lines`) where
+    /// it writes them (`first`), and kept for the formats after it (`later`) where the caller
+    /// takes them (`keeps`, `ReportOutputs::keeps_later_query_warnings`), both where both hold
+    /// (line WQA's walk F2, plan C', 2026-12-24).
+    pub fn query_result_lines(&mut self, lines: &[u8], first: bool, keeps: bool) {
+        if first {
+            self.first_format_lines(lines);
+        }
+        if keeps {
+            self.later(lines);
+        }
+    }
+
     /// `posts`, the posts before each query's report, with the later lines of each query
     /// (`later`, with NCBI's lines above it; `lines` by query, none for a query beyond it).
     pub fn with_later(mut posts: Vec<Posts>, lines: &[Vec<u8>]) -> Vec<Posts> {
@@ -223,13 +236,15 @@ impl Posts {
     }
 
     /// Writes the lines of `later` (with NCBI's lines above it) to `receiver`, a later format's
-    /// (`ReportOutputs::later_warnings`).
-    pub fn write_later(&self, receiver: &mut Vec<u8>) {
+    /// (`ReportOutputs::later_warnings`), or its standard error that goes there
+    /// (`api::local_blast::ReportStderr::Own`).
+    pub fn write_later(&self, receiver: &mut dyn std::io::Write) -> std::io::Result<()> {
         for post in &self.0 {
             if let Post::Later(lines) = post {
-                receiver.extend_from_slice(lines);
+                receiver.write_all(lines)?;
             }
         }
+        Ok(())
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288

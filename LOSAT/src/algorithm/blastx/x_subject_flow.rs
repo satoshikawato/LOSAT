@@ -488,13 +488,13 @@ const X_CROSS_AHEAD: usize = 16;
 
 /// No NCBI counterpart: what the subject loop of one query chunk needs, made by the statements of
 /// `search::search_core` before that loop (`LOSAT_X_BXCHUNKCROSS`): the chunk's Karlin blocks with
-/// its subject parameters, its lookup table, its X-drop, and a diagonal table of its length for
-/// the loop's thread.
+/// its subject parameters, its lookup table, its X-drop, and the length of its diagonal tables
+/// (checked as `Diagonals::new` checks it; each thread makes its table when it first searches a
+/// task of a chunk of another length, `XCrossScratch::get`).
 pub(super) struct XChunkSetup {
     pub(super) params: Vec<ContextParameters>,
     pub(super) lookup: BxLookup,
     pub(super) xdrop: i32,
-    pub(super) table: Diagonals,
     pub(super) length: usize,
 }
 
@@ -506,7 +506,6 @@ struct XChunkReady {
     xdrop: i32,
     ratio: Option<u64>,
     length: usize,
-    table: std::sync::Mutex<Option<Diagonals>>,
 }
 
 // No NCBI counterpart: the state of one chunk's setup in the flow across chunks. `Failed`: making it
@@ -536,8 +535,9 @@ fn x_lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 // No NCBI counterpart: the setups of the chunks of one flow across chunks, each made by the loop's
-// thread when it reaches the chunk (`make`), the passes of its lookup table's build posted on
-// `board` for the threads that wait for that setup (`get`).
+// thread when it reaches the chunk (`make`), the pass of its contexts' Karlin blocks and the
+// passes of its lookup table's build posted on `board` for the threads that wait for that setup
+// (`get`).
 struct XSetups<'s> {
     slots: Vec<std::sync::Mutex<XSetupState>>,
     make: &'s (dyn Fn(usize) -> Result<Option<XChunkSetup>> + Sync),
@@ -580,7 +580,6 @@ impl XSetups<'_> {
                     xdrop: setup.xdrop,
                     ratio,
                     length: setup.length,
-                    table: std::sync::Mutex::new(Some(setup.table)),
                 });
                 (
                     XSetupState::Ready(std::sync::Arc::clone(&ready)),
@@ -1111,11 +1110,6 @@ pub(super) fn run_chunks(
                 // No valid context: the serial loop goes on to the next chunk.
                 continue;
             };
-            if !own.fits(ready.length, window) {
-                if let Some(table) = x_lock(&ready.table).take() {
-                    own = XCrossScratch::Owned(ready.length, Some(table));
-                }
-            }
             let batch = &chunk.prepared;
             let params = &ready.params;
             for task in 0..tasks {

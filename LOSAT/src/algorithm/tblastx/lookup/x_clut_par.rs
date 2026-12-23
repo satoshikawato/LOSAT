@@ -1209,18 +1209,20 @@ fn x_with_board<R>(f: impl FnOnce(Option<&XGang>) -> R) -> R {
 
 // No NCBI counterpart: scheduling only (item M8-FIX-DPPX7 of line RG-X, module header).
 /// The board of one flow across BLASTX's chunks (`blastx/x_subject_flow.rs` `run_chunks`): while
-/// the loop's thread builds a chunk's setup (`build`), the passes of its lookup table's build are
-/// posted here, and the flow's threads waiting for that setup take their items (`join`), in place of
-/// tasks of the pool. The building thread takes items itself and, once every item is taken, waits
-/// for the joiners inside the pass (not in a wait of the pool), so a flow helper that is not
-/// started yet never runs there. The waits cannot deadlock: an item of BLASTX's table builds runs
-/// no pass of the pool (the builds' passes are the one-latch pass, the gang's passes and
-/// `x_claimed`, each of which, inside an item, runs on its thread alone, `XGang::post`; a
-/// `par_iter` or `rayon::join` in an item would wait in the pool, and none is reachable there) and
-/// depends only on its inputs, and a joiner takes only items of a pass that is open. An item that
-/// panics on a joiner makes the building thread panic too once the pass has closed (`XGang::post`).
-/// A thread that finds no pass to take waits on the board (`wait`) instead of spinning: a pass
-/// posted, or the end of the build it waits for (`wake`), wakes it.
+/// the loop's thread builds a chunk's setup (`build`), the passes of its lookup table's build, and
+/// before them the pass of its contexts' Karlin blocks (`blastx/parameters.rs`
+/// `x_blocks_on_board`), are posted here, and the flow's threads waiting for that setup take their
+/// items (`join`), in place of tasks of the pool. The building thread takes items itself and, once
+/// every item is taken, waits for the joiners inside the pass (not in a wait of the pool), so a
+/// flow helper that is not started yet never runs there. The waits cannot deadlock: an item of
+/// BLASTX's table builds runs no pass of the pool (the builds' passes are the one-latch pass, the
+/// gang's passes and `x_claimed`, each of which, inside an item, runs on its thread alone,
+/// `XGang::post`; a `par_iter` or `rayon::join` in an item would wait in the pool, and none is
+/// reachable there; a context's Karlin block runs no pass at all) and depends only on its inputs,
+/// and a joiner takes only items of a pass that is open. An item that panics on a joiner makes the
+/// building thread panic too once the pass has closed (`XGang::post`). A thread that finds no pass
+/// to take waits on the board (`wait`) instead of spinning: a pass posted, or the end of the build
+/// it waits for (`wake`), wakes it.
 pub(crate) struct XBuildBoard(XGang, AtomicUsize);
 
 impl XBuildBoard {

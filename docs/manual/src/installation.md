@@ -23,6 +23,8 @@ mamba install -c bioconda -c conda-forge losat
 pixi add losat
 ```
 
+The package installs `losat` only, not NCBI's program names (they would clash with Bioconda's `blast` and `rpsbproc` packages). For the names, run `losat --install-shims DIR` with a folder of your own and put it on `PATH` ([Install NCBI names](from-ncbi-blast.md#install-ncbi-names-losat---install-shims)).
+
 Bioconda updates after GitHub Releases and can lag; check your version (`losat 0.2.0` for v0.2.0):
 
 <!-- example: installation-1 -->

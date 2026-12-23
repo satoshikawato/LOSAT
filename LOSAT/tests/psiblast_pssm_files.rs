@@ -520,7 +520,8 @@ fn a_pssm_file_that_is_a_report_stream_gets_the_pssm_where_ncbi_saves_it() {
     }
     // A name of the standard output (a link to /proc/self/fd/1, as /dev/stdout) is not removed,
     // also where the run may remove it (here, and /dev/stdout as root): the PSSM goes through it
-    // into the standard output's file (PD-LOSAT-NCBI-DEFECTS, Owner 2026-12-23 Q-ROOT-STDOUT=A).
+    // into the standard output's file (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23
+    // Q-ROOT-STDOUT=A).
     // A link to that file itself names the file: removed and made anew, as NCBI does.
     let is_link = |name: &Path| {
         std::fs::symlink_metadata(name).is_ok_and(|metadata| metadata.file_type().is_symlink())

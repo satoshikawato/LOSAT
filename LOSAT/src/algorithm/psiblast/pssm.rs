@@ -1317,8 +1317,8 @@ impl PssmFile {
     /// the run's own standard output or error (`names_standard_stream`: `/dev/stdout`,
     /// `/dev/stderr`) is not removed, where NCBI removes it when it may (as root, which replaces
     /// the system's `/dev/stdout` with a regular file): the file is opened through the name, as
-    /// NCBI and LOSAT do for a user who may not remove it (PD-LOSAT-NCBI-DEFECTS, Owner 2026-12-23
-    /// Q-ROOT-STDOUT=A).
+    /// NCBI and LOSAT do for a user who may not remove it (PD-LOSAT-NCBI-DEFECTS #2262, Owner
+    /// 2026-12-23 Q-ROOT-STDOUT=A).
     // NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:4039-4042
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:2595-2610
     pub(crate) fn open(&self) -> std::io::Result<std::fs::File> {

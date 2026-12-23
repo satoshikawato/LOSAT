@@ -1166,7 +1166,6 @@ impl Document {
             &obj1_bioseqs,
             &subject_bioseqs,
             self.head.believe,
-            located,
         );
         queries.extend(held_entries);
         // The scope of the queries and the query that the report shows for each result, refused
@@ -2325,19 +2324,19 @@ impl HeldValues {
 
     /// The queries of the kept reports of `held` (whose values these are) in the flushing
     /// object's scope, after its own ([`HeldQuery`]): of object 1's query Bioseqs `obj1`, of the
-    /// `-subject` Bioseqs `subjects`, or their own; none for a database's sequence. In a flushing
-    /// object of query locations (`located`), a held query location is a query at its location
-    /// (`QueryEntry::at_location`): NCBI's query data source holds no Bioseq of a location, and
-    /// the rows' query ids find it through the `-subject` Bioseq that its location took
-    /// (`ScopeBioseqs::row_query`; rows `wkfl3_Ec_15`, `wkfl3_Nb_15`, `wkfl3_Nc_15` and
-    /// `wkfl3_LF*` of line RG-F3 item WKF-L3).
+    /// `-subject` Bioseqs `subjects`, or their own; none for a database's sequence. A held query
+    /// location is a query at its location (`QueryEntry::at_location`) whatever the flushing
+    /// object's queries are (locations, Bioseqs, or none at an Error object): NCBI's query data
+    /// source holds no Bioseq of a location, and the lookups find it through the `-subject`
+    /// Bioseq that its location took (`ScopeBioseqs::locations_holding`; rows `wkfl3_Ec_15`,
+    /// `wkfl3_Nb_15`, `wkfl3_Nc_15`, `wkfl3_LF*`, `wkfl3_G1_15p0` and `wkfl3_G2_15p0` of line
+    /// RG-F3 item WKF-L3).
     fn entries<'v>(
         &'v self,
         held: &[HeldReport],
         obj1: &[Bioseq<'v>],
         subjects: &[Bioseq<'v>],
         believe: bool,
-        located: bool,
     ) -> Vec<QueryEntry<'v>> {
         let kept = held.iter().filter_map(|report| match &report.set {
             HeldSet::Kept { query, .. } => Some((query, report.location.as_ref())),
@@ -2352,7 +2351,7 @@ impl HeldValues {
                     _ => None,
                 };
                 let entry = QueryEntry::new(bioseq?, believe);
-                Some(match location.filter(|_| located) {
+                Some(match location {
                     Some(location) => entry.at_location(location),
                     None => entry,
                 })
@@ -2462,13 +2461,7 @@ fn made_at_error(
     let subject_bioseqs = (head.subjects.as_ref())
         .map(Subject::bioseqs)
         .unwrap_or_default();
-    let queries = values.entries(
-        &reports,
-        &obj1_bioseqs,
-        &subject_bioseqs,
-        head.believe,
-        false,
-    );
+    let queries = values.entries(&reports, &obj1_bioseqs, &subject_bioseqs, head.believe);
     let inputs = head.object_inputs(run);
     let mut scope =
         ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, inputs.loaders, |at| {

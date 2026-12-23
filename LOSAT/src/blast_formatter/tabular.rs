@@ -1221,7 +1221,7 @@ impl SubjectMiss {
     }
 }
 
-/// A located run's query lookup `found` (`ScopeBioseqs::queries_holding_keys`) as a subject
+/// A query location's lookup `found` (`ScopeBioseqs::locations_holding`) as a subject
 /// lookup reads it: two copies of the `-subject` Bioseqs that hold the Seq-id
 /// ([`SubjectMiss::Conflict`]) find none of the queries, and the `-subject` Bioseqs' lookup gives
 /// that miss (`ScopeBioseqs::subjects_holding`: the `catch`'s `Hit`, cell `LFc` of WKFL3-16f);
@@ -1349,10 +1349,20 @@ fn request_ranks(first: bool, queries: &[QueryEntry<'_>], subjects: &[Bioseq<'_>
 /// `kSubjectsDataLoaderPriority`), so that a query Bioseq is found first.
 pub(super) struct ScopeBioseqs<'b, 'r> {
     pub(super) queries: &'b [QueryEntry<'r>],
-    /// The ids of the queries that are Bioseqs of the request (a query Bioseq, or the `-subject`
-    /// Bioseq of a query location), each at the index of the first query of its sequence; a query
-    /// Bioseq equal to an earlier one adds none (`add_query_bioseq`).
+    /// The ids of the queries given as Bioseqs (each query whose `QueryEntry::location` is
+    /// `None`: a query Bioseq of the object, a Bioseq that an earlier object's location took
+    /// and the scope kept, a report held past its object's query Bioseq), which NCBI's query
+    /// data source holds, each at the index of the first query of its sequence; a query Bioseq
+    /// equal to an earlier one adds none (`add_query_bioseq`).
     pub(super) query_ids: ScopeIndex,
+    /// The ids of the `-subject` Bioseqs that the query locations took (`query_of`), which no
+    /// query data source holds: the `-subject` Bioseqs' data source gives them
+    /// (`locations_holding`), and the lookups of a query location's Bioseq read them
+    /// (`location_bioseqs_holding`). Each query is a Bioseq or a location on its own, so a
+    /// scope holds either kind or both (a report held past its object, flushed by an object of
+    /// the other kind: rows `wkfl3_LFm_15`, `wkfl3_G1_15p0` and `wkfl3_G2_15p0` of line RG-F3
+    /// item WKF-L3).
+    location_ids: ScopeIndex,
     /// The ids by which a row's query id finds a non-Bioseq query (the database Bioseq's of a
     /// query location that the database holds, and the Seq-id of a location that no place holds,
     /// `QueryEntry::unresolved`), at the index of the first query of its sequence. Query Bioseqs
@@ -1364,12 +1374,10 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     query_of: FxHashMap<ScopeSequence, usize>,
     pub(super) subjects: &'b [Bioseq<'r>],
     pub(super) subject_ids: ScopeIndex,
-    /// The handles of the query Bioseqs' text ids, made by the first lookup whose keys find
-    /// several of them (`queries_holding`).
-    added_handles: OnceCell<AddedHandles>,
-    /// Whether the queries are locations (a `seq-loc-list`), whose Bioseqs NCBI's query data
-    /// source does not hold: the `-subject` Bioseqs' answer the lookups (`queries_holding`).
-    located: bool,
+    /// The handles of the text ids of the queries given as Bioseqs (`query_ids`) and of the
+    /// query locations' Bioseqs (`location_ids`), each made by the first lookup whose keys find
+    /// several of them (`bioseqs_holding`).
+    added_handles: [OnceCell<AddedHandles>; 2],
     /// Whether the object is the run's first (`LoaderRun::first_object`), whose handles' records
     /// have known ranks (`handle_ranks`).
     first_object: bool,
@@ -1412,8 +1420,8 @@ type AskedIds<'q> = [Option<(&'q ParsedSeqId, OwnKeys)>; 2];
 
 impl<'r> ScopeBioseqs<'_, 'r> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 211-219
-    /// Adds the query Bioseq `bioseq` of the query `at` of `queries` to `query_ids`
-    /// (`scope_index`), as NCBI's blast_formatter adds the request's query Bioseqs to its scope one
+    /// Adds the query Bioseq `bioseq` of the query `at` of `queries` to `query_ids` (a query
+    /// location's `-subject` Bioseq to `location_ids`; `scope_index`), as NCBI's blast_formatter adds the request's query Bioseqs to its scope one
     /// by one (`AddBioseq`): a Bioseq equal to the one that the scope finds for its first id (a
     /// query record repeated exactly, which the search reads as the earlier record, line DBID
     /// item U1d: `query_batch::QueryScope::add`) adds no ids, so the scope finds the earlier Bioseq
@@ -1495,6 +1503,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         mut ids: impl FnMut(usize) -> QueryIds<'b>,
     ) -> ScopeBioseqs<'b, 'r> {
         let mut query_ids = ScopeIndex::default();
+        let mut location_ids = ScopeIndex::default();
         let mut row_ids = ScopeIndex::default();
         let mut query_of = FxHashMap::default();
         // Each query Bioseq's two ids that `bioseqs_found` asks, with the keys that the adds made.
@@ -1510,8 +1519,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             }
             match query.bioseq() {
                 Some(bioseq) => {
-                    asked[at] =
-                        Self::add_query_bioseq(&mut query_ids, queries, at, bioseq, query_seq_ids);
+                    // Each query by its own kind: a Bioseq of the query data source, or the
+                    // `-subject` Bioseq that a location took.
+                    let index = match query.location {
+                        Some(_) => &mut location_ids,
+                        None => &mut query_ids,
+                    };
+                    asked[at] = Self::add_query_bioseq(index, queries, at, bioseq, query_seq_ids);
                 }
                 None => {
                     for id in &query.located_ids {
@@ -1521,19 +1535,19 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             }
         }
         let subject_ids = scope_index(subjects);
-        let trees = [&query_ids, &row_ids, &subject_ids]
+        let trees = [&query_ids, &location_ids, &row_ids, &subject_ids]
             .iter()
             .fold(0, |trees, index| trees | index.only_name_trees());
         let handles = (trees != 0).then(|| start_handles(queries, subjects, loaders, trees));
         let mut scope = ScopeBioseqs {
             queries,
             query_ids,
+            location_ids,
             row_ids,
             query_of,
             subjects,
             subject_ids,
-            added_handles: OnceCell::new(),
-            located: queries.iter().any(|query| query.location.is_some()),
+            added_handles: Default::default(),
             first_object: loaders.first_object(),
             ranks: OnceCell::new(),
             handles: handles.map(RefCell::new),
@@ -1643,7 +1657,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// that hold `id`'s own handle, else of the handles that `id` matches weakly the better one's
     /// first added (`ScopeIndex::finds_first_added`, and where its keys find several,
     /// `AddedHandles::finds`); several where two handles are alike.
-    /// The miss of a located run's `-subject` lookup (`queries_holding_keys`) is that lookup's,
+    /// The miss of a query location's `-subject` lookup (`locations_holding`) is that lookup's,
     /// which the lookups of query ids refuse with its words (`row_query`, `accver_query`; review 3
     /// L-e2 of line RG-F3 item WKF-L3), but two copies' ([`SubjectMiss::Conflict`]), whose
     /// data source's Bioseq `row_query` reads.
@@ -1669,10 +1683,11 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:956-1050, 1769-1786
     /// `queries_holding` of `id`, whose own keys the caller made for its lookups of `id` in both
     /// data sources (`own`, [`OwnKeys::of`] of `id`: `subjects_holding` next), with the miss of a
-    /// located run's `-subject` lookup (`queries_holding_keys`), whose words the subject
+    /// query location's `-subject` lookup (`locations_holding`), whose words the subject
     /// lookups give; two copies of `-subject` Bioseqs that hold `id` find none of the queries
-    /// ([`subject_side`]). Of query Bioseqs, none where the object's scope keeps an answer for
-    /// the handle of `id` ([`SubjectScope::keeps`]), which the `-subject` lookup then gives: NCBI
+    /// ([`subject_side`]). Of the queries given as Bioseqs, none where the object's scope keeps
+    /// an answer for the handle of `id` ([`SubjectScope::keeps`]), which the `-subject` lookup
+    /// then gives (of a query location's Bioseq, that location: `locations_holding`): NCBI
     /// takes a handle's record before any data source (`x_FindBioseqInfo`), and the query
     /// Bioseqs that an XML2/JSON object 2..N adds leave a resolved handle as it was
     /// (`x_ClearCacheOnNewData`), as the object's replay reads it
@@ -1685,42 +1700,63 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         own: &OwnKeys,
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
-        if !self.located && (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(id)) {
-            return Ok(None);
-        }
-        subject_side(self.with_blockers(|blockers| self.queries_holding_keys(own, id, blockers)))
+        let kept = (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(id));
+        subject_side(self.with_blockers(|blockers| {
+            if kept {
+                self.locations_holding(own, id, blockers)
+            } else {
+                self.queries_holding_keys(own, id, blockers)
+            }
+        }))
     }
 
     /// `queries_holding` of `id`, whose own keys the caller made (`own`, [`OwnKeys::of`] of
-    /// `id`), with the handles' unpacked accessions `blockers` (`with_blockers_at`).
+    /// `id`), with the handles' unpacked accessions `blockers` (`with_blockers_at`): the query
+    /// data source first, which holds the queries given as Bioseqs (`query_bioseqs_holding`),
+    /// then the `-subject` Bioseqs' data source, which holds the Bioseqs that the query
+    /// locations took (`locations_holding`), whatever kind the other queries of the scope are.
     fn queries_holding_keys(
         &self,
         own: &OwnKeys,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
-        if self.located {
-            // NCBI's query data source holds no Bioseq of query locations (`x_ExtractQueries`
-            // adds none): the `-subject` Bioseqs' data source answers, whose Bioseq is a query's
-            // where a location names it (`query_of`), else none of the queries'. Of `-subject`
-            // Bioseqs the object's scope's answer (`SubjectScope::lookup`), the first added of
-            // several that hold `id`, as this lookup makes no title (`SubjectMiss::taken`); its
-            // other miss is that lookup's own (`subject_finds`; the handles of a name alone are
-            // known here, `ScopeBioseqs::handles`, kept where a `-subject` Bioseq has one).
-            // Two copies of the `-subject` Bioseqs that hold `id` (an XML2/JSON object 2..N,
-            // `SubjectScope::seed`) give their miss, [`SubjectMiss::Conflict`]: the lookup of a
-            // row's query reads the query of the data source's Bioseq (`row_query`), the
-            // subject lookups none of the queries (`queries_holding_own`).
-            let found = self.subjects_holding_with(own, id, blockers);
-            let Some(found) = found.or_else(SubjectMiss::taken)? else {
-                return Ok(None);
-            };
-            return Ok(match found {
-                Finds::One(at) => self.located_query(at),
-                Finds::Several => Some(Finds::Several),
-            });
+        match self.query_bioseqs_holding(own, id, blockers) {
+            None => self.locations_holding(own, id, blockers),
+            found => Ok(found),
         }
-        Ok(self.query_bioseqs_holding(own, id, blockers))
+    }
+
+    /// The query location or locations whose Bioseq NCBI's scope finds for `id` (own keys `own`,
+    /// with the handles' unpacked accessions `blockers`); none without a query location.
+    /// NCBI's query data source holds no Bioseq of a query location (`x_ExtractQueries` adds
+    /// none): the `-subject` Bioseqs' data source answers, whose Bioseq is a query's where a
+    /// location names it (`query_of`), else none of the queries'. Of `-subject` Bioseqs the
+    /// object's scope's answer (`SubjectScope::lookup`), the first added of several that hold
+    /// `id`, as this lookup makes no title (`SubjectMiss::taken`); its other miss is that
+    /// lookup's own (`subject_finds`; the handles of a name alone are known here,
+    /// `ScopeBioseqs::handles`, kept where a `-subject` Bioseq has one). Two copies of the
+    /// `-subject` Bioseqs that hold `id` (an XML2/JSON object 2..N, `SubjectScope::seed`) give
+    /// their miss, [`SubjectMiss::Conflict`]: the lookup of a row's query reads the query of the
+    /// data source's Bioseq (`row_query`), the subject lookups none of the queries
+    /// (`queries_holding_own`).
+    fn locations_holding(
+        &self,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> std::result::Result<Option<Finds>, SubjectMiss> {
+        if self.query_of.is_empty() {
+            return Ok(None);
+        }
+        let found = self.subjects_holding_with(own, id, blockers);
+        let Some(found) = found.or_else(SubjectMiss::taken)? else {
+            return Ok(None);
+        };
+        Ok(match found {
+            Finds::One(at) => self.located_query(at),
+            Finds::Several => Some(Finds::Several),
+        })
     }
 
     /// The query whose location names the `-subject` Bioseq at `at` (`query_of`), of a located
@@ -1730,20 +1766,55 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.query_of.get(&bioseq).map(|&query| Finds::One(query))
     }
 
-    /// The query Bioseqs (`query_ids`: of a located run, the query locations' `-subject`
-    /// Bioseqs) that `id`, whose own keys are `own`, finds with the handles' unpacked accessions
-    /// `blockers`: the first added that holds its own handle, else `AddedHandles::finds`.
+    /// Whether a query of the scope is a location (`query_of`), whose lookups the `-subject`
+    /// Bioseqs' data source answers (`locations_holding`): an outfmt 7 header of such a run
+    /// reads the answer that the locations' replay kept for it (`subject_header_texts`).
+    pub(super) fn has_locations(&self) -> bool {
+        !self.query_of.is_empty()
+    }
+
+    /// The queries given as Bioseqs (`query_ids`, NCBI's query data source) that `id`, whose own
+    /// keys are `own`, finds with the handles' unpacked accessions `blockers` (`bioseqs_holding`).
     fn query_bioseqs_holding(
         &self,
         own: &OwnKeys,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> Option<Finds> {
-        match self.query_ids.finds_first_added_own(own, id, blockers) {
-            Some(Finds::Several) => self
-                .added_handles
+        self.bioseqs_holding(false, own, id, blockers)
+    }
+
+    /// The query locations whose `-subject` Bioseqs (`location_ids`) `id`, whose own keys are
+    /// `own`, finds with the handles' unpacked accessions `blockers` (`bioseqs_holding`).
+    fn location_bioseqs_holding(
+        &self,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> Option<Finds> {
+        self.bioseqs_holding(true, own, id, blockers)
+    }
+
+    /// The queries of one kind (`located`: the query locations' Bioseqs, `location_ids`; else
+    /// the queries given as Bioseqs, `query_ids`) whose Bioseqs `id`, whose own keys are `own`,
+    /// finds with the handles' unpacked accessions `blockers`: the first added that holds its
+    /// own handle, else `AddedHandles::finds` of that kind's Bioseqs.
+    fn bioseqs_holding(
+        &self,
+        located: bool,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+        blockers: NameBlockers<'_>,
+    ) -> Option<Finds> {
+        let index = if located {
+            &self.location_ids
+        } else {
+            &self.query_ids
+        };
+        match index.finds_first_added_own(own, id, blockers) {
+            Some(Finds::Several) => self.added_handles[usize::from(located)]
                 .get_or_init(|| {
-                    AddedHandles::new(self.query_bioseq_ids(), |at| self.query_ids_of(at))
+                    AddedHandles::new(self.query_bioseq_ids(located), |at| self.query_ids_of(at))
                 })
                 .finds(id, blockers, self.handle_ranks(), |at| {
                     self.query_ids_of(at)
@@ -1765,13 +1836,18 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.queries[at].bioseq().into_iter().flat_map(Bioseq::ids)
     }
 
-    /// The ids of the query Bioseqs of the request, each with its query, in the order of the
-    /// queries: the ids that `query_ids` holds, and those of a query Bioseq or location equal to
-    /// an earlier one's (`add_query_bioseq`, `new`), whose handles the earlier one holds first.
-    fn query_bioseq_ids(&self) -> impl Iterator<Item = (usize, &'r ParsedSeqId)> + '_ {
+    /// The ids of the queries' Bioseqs of one kind (`located`: the query locations', else the
+    /// queries given as Bioseqs), each with its query, in the order of the queries: the ids that
+    /// `query_ids` (`location_ids`) holds, and those of a query Bioseq or location equal to an
+    /// earlier one's (`add_query_bioseq`, `new`), whose handles the earlier one holds first.
+    fn query_bioseq_ids(
+        &self,
+        located: bool,
+    ) -> impl Iterator<Item = (usize, &'r ParsedSeqId)> + '_ {
         self.queries
             .iter()
             .enumerate()
+            .filter(move |(_, query)| query.location.is_some() == located)
             .filter_map(|(at, query)| Some((at, query.bioseq()?)))
             .flat_map(|(at, bioseq)| bioseq.ids().map(move |id| (at, id)))
     }
@@ -1946,7 +2022,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// ([`Self::row_subjects_holding`]) and of an outfmt 7 header's (`subject_header_texts`),
     /// which give NCBI's first added Bioseq of a Seq-id whose later holders have no title
     /// descriptor as [`SubjectMiss::UntitledTie`] but where the queries' lookup of the run takes
-    /// a query location's Bioseq for `id` (`query_ids`, the lookup of a located run before the
+    /// a query location's Bioseq for `id` (`location_ids`, the lookup of a located run before the
     /// first added rule of line RG-F3 item WKF-L3 review 3 M-3: cells `M3i_a` and `M3i_c`, NCBI
     /// BLAST+ 2.17.0 rc 0, stderr empty).
     fn subjects_holding(
@@ -1957,11 +2033,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         self.with_blockers(
             |blockers| match self.subjects_holding_with(own, id, blockers) {
                 Err(miss @ SubjectMiss::UntitledTie { .. })
-                    if self.located
-                        && matches!(
-                            self.query_bioseqs_holding(own, id, blockers),
-                            Some(Finds::One(_))
-                        ) =>
+                    if matches!(
+                        self.location_bioseqs_holding(own, id, blockers),
+                        Some(Finds::One(_))
+                    ) =>
                 {
                     miss.taken()
                 }
@@ -1989,7 +2064,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                     .contains_key(&ScopeSequence::Bioseq(self.subjects[first].place()))
                     || self.with_blockers(|blockers| {
                         matches!(
-                            self.query_bioseqs_holding(own, id, blockers),
+                            self.location_bioseqs_holding(own, id, blockers),
                             Some(Finds::One(_))
                         )
                     }) =>
@@ -2121,14 +2196,17 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 3280-3369
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:974-1000
-    /// The object's scope of the `-subject` Bioseqs of a run of query Bioseqs without a database
-    /// after NCBI's lookups of the object in the format `format` whose Seq-aligns `plan` gives
+    /// The object's scope of the `-subject` Bioseqs of a run without a database after NCBI's
+    /// lookups of the object in the format `format` whose Seq-aligns `plan` gives
     /// ([`SubjectScope::replay`]), which then answers every lookup of the `-subject` Bioseqs
     /// (`subjects_holding_with`): the scope's handles at the start are this one's
     /// (`handles`), and the query data source answers first (`query_bioseqs_holding`: an id that
     /// a query Bioseq holds binds no `-subject` Bioseq, `x_FindBioseqInfo` and `GetBlobs` by the
-    /// data sources' priority). A run of query locations has its scope already
-    /// ([`located_queries`]); a run without `-subject` Bioseqs needs none. Line RG-F3 item
+    /// data sources' priority). An object of query locations has its scope already
+    /// ([`located_queries`]); a scope whose query locations are only reports held past their
+    /// object (an XML2/JSON object of query Bioseqs or an Error object that flushes them) makes
+    /// it here, its locations' Bioseqs the `-subject` Bioseqs' (`locations_holding`); a run
+    /// without `-subject` Bioseqs needs none. Line RG-F3 item
     /// WKF-L3, review 6 M-r: a later handle of a family finds the Bioseq that the lookups found
     /// before (cells `Pa`, `N1` to `N3t`, `N2x`, `Lo`; NCBI BLAST+ 2.17.0 rc 0, each twice). An
     /// XML2/JSON object 2..N starts from the answers that the document's scope keeps
@@ -2138,7 +2216,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         plan: &PrefetchAligns<'_, '_>,
         format: FormatsName,
     ) -> Result<()> {
-        if self.located || self.subject_scope.is_some() || self.subjects.is_empty() {
+        if self.subject_scope.is_some() || self.subjects.is_empty() {
             return Ok(());
         }
         let handles = self.handles.as_ref().map(|held| held.borrow().clone());
@@ -6385,7 +6463,7 @@ fn subject_header_texts(
         };
         let own = OwnKeys::of(id);
         let refuse = |miss: SubjectMiss| refused(&miss.words());
-        if let Some(located) = scope.subject_scope.as_ref().filter(|_| scope.located) {
+        if let Some(located) = (scope.subject_scope.as_ref()).filter(|_| scope.has_locations()) {
             let answer = located
                 .header(n)
                 .expect("the replay looks up the subject of each header")

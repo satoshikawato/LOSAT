@@ -5314,7 +5314,7 @@ fn read_cli_subjects(
     // after reading it: a range that starts past the end of a record stops the reading
     // there (`read_subjects`). Records without residues (and intervals without letters) are
     // read without a message and reported when the formatter sets up the subjects
-    // (`search`).
+    // (`make_formatter`).
     let mut subject_source = FastaInputSource::from_file(
         subject_file,
         ReaderConfig::subject(args.app.name(), true, settings.data_loaders)
@@ -5634,7 +5634,7 @@ fn subject_taxonomy(
 }
 
 /// The part of `run` after the files are opened: NCBI's processing of the options,
-/// `Query is Empty!`, the reading of the queries and the search.
+/// `Query is Empty!`, the formatter (`make_formatter`), the reading of the queries and the search.
 fn search_cli(
     mut args: BlastpArgs,
     list: Option<crate::seqdb::DbList>,
@@ -5751,6 +5751,25 @@ fn search_cli(
         }
         return Ok(());
     }
+    let subject_source = blastp_subject_source(subjects, database.as_ref());
+    // The XInclude formats fail only on standard output; to a file they take its name as the
+    // base of their side files.
+    let choice_to_standard_output = resolved
+        .out
+        .as_deref()
+        .is_none_or(|path| path.as_os_str() == "-");
+    let xinclude = choice.parsed().filter(|_| choice_to_standard_output);
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:225-259
+    // NCBI makes its formatter after `Query is Empty!` and the batch size, and before it reads
+    // the first batch of queries (`make_formatter`): a search that ends there has read no query
+    // record.
+    let formatter = make_formatter(
+        &mut resolved,
+        subjects,
+        database.as_ref(),
+        outputs,
+        xinclude,
+    )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:256-259
     // The records are read here, and their messages are written batch by batch
     // (`read_query_batches`). What ends the reading (the end of the input, an `eEOF`, a
@@ -5762,32 +5781,26 @@ fn search_cli(
     let QueryRecords { records, end } = read_queries(&mut query_source);
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);
     drop(query_source);
-    // The XInclude formats fail only on standard output; to a file they take its name as the
-    // base of their side files.
-    let choice_to_standard_output = resolved
-        .out
-        .as_deref()
-        .is_none_or(|path| path.as_os_str() == "-");
-    let xinclude = choice.parsed().filter(|_| choice_to_standard_output);
     // The refusal of a PSSM file that LOSAT cannot write as NCBI does (one of the report
-    // streams, a named pipe) comes before the first byte (`check_psiblast_pssm_files`). (A query
-    // title with a byte that NCBI's stream replaces is written as NCBI writes it:
-    // `pssm::file_posts`.)
-    check_psiblast_pssm_files(&resolved, &records, &pssm_check_scope(&args), xinclude)?;
+    // streams, a named pipe) comes before the first byte, after the formatter
+    // (`check_psiblast_pssm_files`). (A query title with a byte that NCBI's stream replaces is
+    // written as NCBI writes it: `pssm::file_posts`.)
+    check_psiblast_pssm_files(&resolved, &records, &pssm_check_scope(&args))?;
     let reading = match end {
         QueryEnd::Input => QueryReading::End,
         QueryEnd::EofError => QueryReading::BlankLines,
         QueryEnd::Error { error, warnings } => QueryReading::Error { error, warnings },
     };
-    search(
+    search_after_formatter(
         resolved,
+        formatter,
+        subject_source,
         &records,
         reading,
         subjects,
         database.as_ref(),
         "",
         outputs,
-        xinclude,
     )
 }
 
@@ -5973,8 +5986,9 @@ fn search_pssm_query(
         record.warnings.clear();
     }
     let records = vec![record];
-    // The PSSM files of `-in_pssm`'s rounds (item PS5b), checked as a FASTA query's
-    // (`check_psiblast_pssm_files`: not where NCBI's error of the format comes first).
+    // The PSSM files of `-in_pssm`'s rounds (item PS5b), checked as a FASTA query's are
+    // (`check_psiblast_pssm_files`), here before the formatter: not where NCBI's error of the
+    // format comes first (`xinclude_error_comes`).
     if let Some(request) = resolved
         .psi_rounds
         .as_deref()
@@ -6001,6 +6015,7 @@ fn search_pssm_query(
         subject_label,
         outputs,
         xinclude,
+        None,
     )
 }
 
@@ -6016,24 +6031,21 @@ fn pssm_query(args: &BlastpArgs) -> bool {
 /// write as NCBI does (one of the report streams, a named pipe) comes before the first byte, for the
 /// PSSM after the last round (`psi_pssm`) or those of the rounds (`PsiRoundPlan::file_request`). (A
 /// query title with a byte that NCBI's stream replaces is written as NCBI writes it,
-/// `pssm::file_posts`.) The command line's entry (`search_cli`) makes it where it has read the queries, the
-/// records' entries (`run_local_formats`, `search_database`) where it would, for records that the
-/// command line reads from a file that is not empty (no records: the file of `Query is Empty!`,
-/// before the queries are read). `scope` says which queries the check covers: the call's
-/// `records`, or the run's in the first of the library's query batches (none in the later ones).
-/// Where the run ends with NCBI's error of an XInclude format without a file name (`xinclude`,
-/// `xinclude_error_comes`) NCBI writes no PSSM file (its formatter is made before `DoIterations`,
-/// psiblast_app.cpp:503 before :517), so nothing is refused.
+/// `pssm::file_posts`.) The command line's entry (`search_cli`) makes it where it has read the
+/// queries, after its formatter, the records' entries (`run_local_formats`, `search_database`,
+/// through `search`) where it would, after the formatter, for records that the command line reads
+/// from a file that is not empty (no records: the file of `Query is Empty!`, before the queries
+/// are read). `scope` says which queries the check covers: the call's `records`, or the run's in
+/// the first of the library's query batches (none in the later ones). NCBI writes no PSSM file
+/// before `DoIterations`, after its formatter (psiblast_app.cpp:503 before :517): a run that ends
+/// at the formatter (`make_formatter`: the XInclude error of a format without a file name, the
+/// errors of the database's masks and names, the refusals there) ends there, so nothing is refused.
 fn check_psiblast_pssm_files(
     resolved: &ResolvedBlastpArgs,
     records: &[FastaRecord],
     scope: &crate::algorithm::psiblast::pssm::PssmCheckScope,
-    xinclude: Option<&crate::blastinput::app::FormatChoice>,
 ) -> Result<()> {
     use crate::algorithm::psiblast::pssm::PssmCheckScope;
-    if xinclude_error_comes(xinclude) {
-        return Ok(());
-    }
     let queries = match scope {
         PssmCheckScope::Call => records.len(),
         PssmCheckScope::Run { queries } => *queries,
@@ -6058,10 +6070,11 @@ fn check_psiblast_pssm_files(
 }
 
 /// Whether the run ends with NCBI's error of the XInclude format `xinclude` (13 or 14 without a file
-/// name, which `search` gives where NCBI makes its formatter, `xinclude_check`): LOSAT's refusals of
-/// what NCBI writes only after that point (psiblast's PSSM files, `-in_pssm`'s options) wait for
-/// it. The command line hands over its choice whenever it writes to standard output, the records'
-/// entries their first format without a file (`xinclude_format`).
+/// name, which `make_formatter` gives where NCBI makes its formatter, `xinclude_check`): LOSAT's
+/// refusals of what NCBI writes only after that point and that a PSSM query's search makes before
+/// it (`search_pssm_query`: `-in_pssm`'s PSSM files and options) wait for it. The command line
+/// hands over its choice whenever it writes to standard output, the records' entries their first
+/// format without a file (`xinclude_format`).
 fn xinclude_error_comes(xinclude: Option<&crate::blastinput::app::FormatChoice>) -> bool {
     xinclude.is_some_and(|choice| crate::blastinput::app::xinclude_check(choice).is_err())
 }
@@ -6144,9 +6157,9 @@ fn run_local_formats(
             xinclude.as_ref(),
         );
     }
-    if !query_records.is_empty() {
-        check_psiblast_pssm_files(&args, query_records, &scope, xinclude.as_ref())?;
-    }
+    // The PSSM files of the records, checked after the formatter (`search`), where the command
+    // line checks those of a query file that is not empty (no records: `Query is Empty!`).
+    let pssm_files = (!query_records.is_empty()).then_some(&scope);
     search(
         args,
         query_records,
@@ -6156,6 +6169,7 @@ fn run_local_formats(
         subject_label,
         outputs,
         xinclude.as_ref(),
+        pssm_files,
     )
 }
 
@@ -6438,14 +6452,10 @@ fn search_database(
             xinclude.as_ref(),
         );
     }
-    if !query_records.is_empty() {
-        check_psiblast_pssm_files(
-            &resolved,
-            query_records,
-            &pssm_check_scope(&args),
-            xinclude.as_ref(),
-        )?;
-    }
+    // The PSSM files of the records, checked after the formatter (`search`), where the command
+    // line checks those of a query file that is not empty (no records: `Query is Empty!`).
+    let scope = pssm_check_scope(&args);
+    let pssm_files = (!query_records.is_empty()).then_some(&scope);
     search(
         resolved,
         query_records,
@@ -6455,12 +6465,13 @@ fn search_database(
         "",
         outputs,
         xinclude.as_ref(),
+        pssm_files,
     )
 }
 
 /// The first requested format that is an XInclude format (13 or 14) without a file
-/// (`ReportOutputs::xinclude_choice`), which `search` refuses where the command line refuses its
-/// `-outfmt` (after `Query is Empty!` and the subjects without letters).
+/// (`ReportOutputs::xinclude_choice`), which `make_formatter` refuses where the command line
+/// refuses its `-outfmt` (after `Query is Empty!` and the subjects without letters).
 fn xinclude_format(
     args: &BlastpArgs,
     outputs: &ReportOutputs<'_>,
@@ -6797,7 +6808,7 @@ fn resolve_for_formats(
         let program = crate::blastinput::app::Program::Blastp;
         let out = format.side_out(args.out.as_deref());
         // A format without a report: NCBI's formatting handler refuses SAM, AIRR and FASTA here;
-        // the XInclude formats without a file come after `Query is Empty!`, in `search`
+        // the XInclude formats without a file come after `Query is Empty!`, in `make_formatter`
         // (`xinclude_format`). A value left to the formatting handler
         // (`app::EarlyFormat::Deferred`) fails in `check_options`, after the query options.
         if let Some(choice) = choice.parsed() {
@@ -7832,11 +7843,13 @@ fn blastp_query_scopes(
     })
 }
 
-/// The search of `run_local` and of the CLI, after NCBI's processing of the options and
-/// the reading of the subjects: `Query is Empty!` for records without a query, the query
-/// batch size, the subjects without letters, the XInclude formats (`xinclude`, the CLI's
-/// format), LOSAT's limits and environment, then the query batches
-/// (`read_query_batches`), the search of the batches that NCBI searches and their reports.
+/// The search of the records handed in by `run_local`'s entries (`run_local_formats`,
+/// `search_database`) and of a PSSM's query (`search_pssm_query`), read before, after NCBI's
+/// processing of the options and the reading of the subjects: `Query is Empty!` for records
+/// without a query, the formatter (`make_formatter`), the check of the PSSM files of FASTA query
+/// records (`pssm_files`, `check_psiblast_pssm_files`), then the search
+/// (`search_after_formatter`). The command line makes its formatter before it reads its queries
+/// (`search_cli`).
 #[allow(clippy::too_many_arguments)]
 fn search(
     mut args: ResolvedBlastpArgs,
@@ -7847,10 +7860,48 @@ fn search(
     subject_label: &str,
     outputs: &mut ReportOutputs<'_>,
     xinclude: Option<&crate::blastinput::app::FormatChoice>,
+    pssm_files: Option<&crate::algorithm::psiblast::pssm::PssmCheckScope>,
 ) -> Result<()> {
-    // What the search reads its subjects from: the database of `-db` (then `subjects` has
-    // no record), or the subject records.
-    let subject_source = match database {
+    let subject_source = blastp_subject_source(subjects, database);
+    // NCBI reads the subjects before the queries (`run`); the records are those of NCBI's
+    // reader (`fasta_reader`; `run_local`'s callers read them so). The CLI has already
+    // reported an empty query file (`search_cli`); the records of the other callers get NCBI's
+    // warning for an input without records.
+    if query_records.is_empty() && matches!(reading, QueryReading::Records) {
+        writeln!(
+            outputs.diagnostics,
+            "Warning: [{}] Query is Empty!",
+            args.app.ncbi_name()
+        )?;
+        return Ok(());
+    }
+    let formatter = make_formatter(&mut args, subjects, database, outputs, xinclude)?;
+    // The PSSM files of the records' FASTA queries are checked where the command line checks
+    // them, after its formatter (`check_psiblast_pssm_files`).
+    if let Some(scope) = pssm_files {
+        check_psiblast_pssm_files(&args, query_records, scope)?;
+    }
+    search_after_formatter(
+        args,
+        formatter,
+        subject_source,
+        query_records,
+        reading,
+        subjects,
+        database,
+        subject_label,
+        outputs,
+    )
+}
+
+/// What the search reads its subjects from: the database of `-db` (then `subjects` has no
+/// record), or the subject records. Made before `Query is Empty!` of `search`'s records (the
+/// command line's, after its own).
+fn blastp_subject_source<'a>(
+    subjects: &'a SubjectSet<'_>,
+    database: Option<&'a database::BlastpDatabase>,
+) -> BlastpSubjectSource<'a> {
+    match database {
         Some(database) => BlastpSubjectSource::Database(database),
         None => {
             // LOSAT_X_DBIDXREAD acts on a database's index files only; the new side is marked
@@ -7864,19 +7915,29 @@ fn search(
             }
             BlastpSubjectSource::Fasta(&subjects.records)
         }
-    };
-    // NCBI reads the subjects before the queries (`run`); the records are those of NCBI's
-    // reader (`fasta_reader`; `run_local`'s callers read them so). The CLI has already
-    // reported an empty query file and read its queries; the records of the other callers
-    // get NCBI's warning for an input without records.
-    if query_records.is_empty() && matches!(reading, QueryReading::Records) {
-        writeln!(
-            outputs.diagnostics,
-            "Warning: [{}] Query is Empty!",
-            args.app.ncbi_name()
-        )?;
-        return Ok(());
     }
+}
+
+/// What the formatter leaves the search (`make_formatter`).
+struct Formatter {
+    /// The query batch size (`ResolvedBlastpArgs::query_batch_size`).
+    batch_size: u32,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:215-253
+/// The steps of a search from `Query is Empty!` to the point where NCBI reads its first batch of
+/// queries: the batch size, deltablast's `-show_domain_hits` database, NCBI's formatter
+/// (`CBlastFormat`: the database masking and each name opened again, the `-db` list's sums, the
+/// empty subjects' warnings), the check of the XInclude formats (`xinclude`) and the reads of the
+/// database there (`BlastpDatabase::read_at_formatter`). None reads the queries: the command line
+/// reads them after it (`search_cli`), as NCBI does.
+fn make_formatter(
+    args: &mut ResolvedBlastpArgs,
+    subjects: &SubjectSet<'_>,
+    database: Option<&database::BlastpDatabase>,
+    outputs: &mut ReportOutputs<'_>,
+    xinclude: Option<&crate::blastinput::app::FormatChoice>,
+) -> Result<Formatter> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:215-216
     // The batch size is read before the formatter is made and before the queries, which
     // NCBI reads one batch at a time after the outfmt 0 prolog (`read_query_batches`).
@@ -7949,6 +8010,26 @@ fn search(
     if let Some(database) = database {
         database.read_at_formatter()?;
     }
+    Ok(Formatter { batch_size })
+}
+
+/// The search after its formatter (`formatter`, `make_formatter`), of the queries `query_records`
+/// (read after it by the command line, before it by `search`'s callers): LOSAT's limits and
+/// environment, then the query batches (`read_query_batches`), the search of the batches that NCBI
+/// searches and their reports.
+#[allow(clippy::too_many_arguments)]
+fn search_after_formatter(
+    mut args: ResolvedBlastpArgs,
+    formatter: Formatter,
+    subject_source: BlastpSubjectSource<'_>,
+    query_records: &[FastaRecord],
+    reading: QueryReading,
+    subjects: &SubjectSet<'_>,
+    database: Option<&database::BlastpDatabase>,
+    subject_label: &str,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    let Formatter { batch_size } = formatter;
     // `PrintProlog`: outfmt 20's formatter warns here when its field list asks for a name of the
     // taxonomy database that it cannot find (`tabular::write_tabular_prolog_warning`); its line
     // of the field names comes with outfmt 0 to 4's prolog (`write_pairwise_prologs`), after
@@ -9844,9 +9925,10 @@ fn blastp_subject_tag(args: &ResolvedBlastpArgs, subject_label: &str) -> Vec<u8>
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
 /// Writes the prologs of the formats (`PrintProlog`). `before_search`: the outfmt 0 to 4 prolog
 /// (`blastp_pairwise_view_of`) and outfmt 20's line of the field names
-/// (`report::tabular::write_field_names`; its formatter's warning came before, `search`) of every
-/// sink (a library `File` sink is kept for the run, `api::local_blast::KeptFile`), where NCBI
-/// writes them in blastp, psiblast and rpsblast: before the first query batch and its search
+/// (`report::tabular::write_field_names`; its formatter's warning came before,
+/// `search_after_formatter`) of every sink (a library `File` sink is kept for the run,
+/// `api::local_blast::KeptFile`), where NCBI writes them in blastp, psiblast and rpsblast: before
+/// the first query batch and its search
 /// strategy request, so that the prolog's error (a malformed `./.ncbirc` under `-html`) and a
 /// failed write end the run there, before LOSAT's refusal of a strategy file on the report stream;
 /// written through `cli::NcbiOstream::sink` and flushed as NCBI flushes its stream (the outfmt 0

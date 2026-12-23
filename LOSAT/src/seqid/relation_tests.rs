@@ -557,7 +557,7 @@ fn query_handles_find_every_form_past_their_marks() {
     let records: Vec<Vec<ParsedSeqId>> = (0..100)
         .map(|n: usize| {
             let mut ids = vec![id(&format!("gb|KC{n:06}.1|N{}", "x".repeat(n % 7)))];
-            if n % 3 == 0 {
+            if n.is_multiple_of(3) {
                 ids.push(id(&format!("ref|NP_{n:06}.1|")));
             }
             ids

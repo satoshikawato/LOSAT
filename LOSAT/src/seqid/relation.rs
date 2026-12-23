@@ -2502,7 +2502,7 @@ impl QueryHandles {
 
     /// Lists the handle whose form is `form` of the record `record`, first with its own key.
     fn push_first(&mut self, record: u32, form: &[u8]) {
-        if self.first_records.len() % FORM_MARK == 0 {
+        if self.first_records.len().is_multiple_of(FORM_MARK) {
             self.marks.push(self.first_forms.len());
         }
         self.first_records.push(record);
@@ -2622,7 +2622,7 @@ impl QueryHandles {
         reserve_eighth(&mut self.first_forms, part.first_forms.len());
         self.first_forms.extend_from_slice(&part.first_forms);
         for at in entries..self.first_records.len() {
-            if at % FORM_MARK == 0 {
+            if at.is_multiple_of(FORM_MARK) {
                 self.marks.push(place);
             }
             place = read_form(&self.first_forms, place).1;

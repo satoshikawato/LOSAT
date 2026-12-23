@@ -1666,16 +1666,28 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:956-1050, 1769-1786
     /// `queries_holding` of `id`, whose own keys the caller made for its lookups of `id` in both
     /// data sources (`own`, [`OwnKeys::of`] of `id`: `subjects_holding` next), with the miss of a
     /// located run's `-subject` lookup (`queries_holding_keys`), whose words the subject
     /// lookups give; two copies of `-subject` Bioseqs that hold `id` find none of the queries
-    /// ([`subject_side`]).
+    /// ([`subject_side`]). Of query Bioseqs, none where the object's scope keeps an answer for
+    /// the handle of `id` ([`SubjectScope::keeps`]), which the `-subject` lookup then gives: NCBI
+    /// takes a handle's record before any data source (`x_FindBioseqInfo`), and the query
+    /// Bioseqs that an XML2/JSON object 2..N adds leave a resolved handle as it was
+    /// (`x_ClearCacheOnNewData`), as the object's replay reads it
+    /// ([`SubjectScope::find_after_queries`]; cell `Fq` of review 7 L-3 of line RG-F3 item
+    /// WKF-L3, NCBI BLAST+ 2.17.0 rc 0, twice: the `Hit` of object 1's held report whose
+    /// Seq-align id object 1's prefetch resolved is that `-subject` Bioseq's, not object 2's
+    /// query Bioseq's that also holds it).
     fn queries_holding_own(
         &self,
         own: &OwnKeys,
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
+        if !self.located && (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(id)) {
+            return Ok(None);
+        }
         subject_side(self.with_blockers(|blockers| self.queries_holding_keys(own, id, blockers)))
     }
 
@@ -2085,7 +2097,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     }
 
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
-    /// subject id `id`: no query and no `-subject` Bioseq of the request holds it; refused in the
+    /// subject id `id`: no query and no `-subject` Bioseq of the request holds it (a handle whose
+    /// answer the scope keeps, that answer: `queries_holding_own`); refused in the
     /// formats `formats` where the other handles of the run decide (`subject_finds`). Two
     /// `-subject` Bioseqs that hold it hold it (review 2c M-2 of line RG-F3 item WKF-L3: a
     /// prefetch that asks only this, cell `c2_b`, NCBI BLAST+ 2.17.0 rc 0; it makes no title,
@@ -2178,8 +2191,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     }
 
     /// What the object's scope answers now for the `Hit` of the Seq-align subject id `id`:
-    /// `None` where a query Bioseq holds it, else the `-subject` Bioseqs' answer
-    /// (`subjects_holding`).
+    /// `None` where a query Bioseq holds it and the scope keeps no answer for its handle
+    /// (`queries_holding_own`), else the `-subject` Bioseqs' answer (`subjects_holding`).
     pub(super) fn subject_answer(&self, id: &ParsedSeqId) -> Option<ScopeAnswer> {
         let own = OwnKeys::of(id);
         if !matches!(self.queries_holding_own(&own, id), Ok(None)) {
@@ -5970,6 +5983,14 @@ impl SubjectScope {
             Some((answer, _)) => answer.clone(),
             None => self.unresolved(held, own, id, blockers),
         }
+    }
+
+    /// Whether the scope keeps an answer for the handle of `id` (`resolved`: of the object's
+    /// lookups, of an XML2/JSON object 2..N also an earlier object's, [`Self::seed`]), which its
+    /// lookup gives before the query data source asks ([`Self::find_after_queries`]); the rows'
+    /// readers take it first too (`ScopeBioseqs::queries_holding_own`).
+    fn keeps(&self, id: &ParsedSeqId) -> bool {
+        FoundKey::of(id).is_some_and(|key| self.resolved.contains_key(&key))
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698, 716-788

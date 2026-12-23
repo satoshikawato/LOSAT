@@ -5,4 +5,5 @@
   before the first one whose letters it cannot read, and the rest of the report), and an alignment
   that `-num_alignments` does not show (also with `-num_alignments 0`), whose letters NCBI does not
   read. LOSAT refused such an archive before (`... cannot read are not supported by LOSAT's
+  BLAST_FORMATTER` or `... (NCBI reads past the data) are not supported by LOSAT's
   BLAST_FORMATTER`, exit 1).

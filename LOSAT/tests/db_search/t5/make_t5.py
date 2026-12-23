@@ -99,6 +99,9 @@ before its Smith-Waterman redo fails a batch (`sw_main`); with `--nsw-only` (mer
 line RG item X4b-1's `../x4b/excl` with a UTF8String title (`nsw_main`, no makeblastdb); with `--bnsw-only`
 (merge 15) BLASTX's copies of line RG item X4b-2's `../x4b2/excl` (`bnsw_main`).
 
+With `--thr-only` (`python3 tests/db_search/t5/make_t5.py --thr-only`, no NCBI_BIN: line DBID item dlz-thr-f0) it writes
+only the queries of the rows `db.thr.*` (`thr_main`), whose databases are `--dup5-only`'s and `../dlz/dm2`.
+
 Python 3 standard library only; makeblastdb is NCBI's (the comparison oracle builds the inputs).
 """
 import os
@@ -831,6 +834,34 @@ def dup5_main(ncbi_bin):
     os.rmdir(work)
 
 
+def thr_main():
+    """`--thr-only` (line DBID item dlz-thr-f0): the queries of the rows `db.thr.*`, which hold the Seq-id of
+    `--dup5-only`'s `ppig1` / `npig1` (`gnl|PIG|x001`, whose lookup in a database throws on the id): NCBI's scope
+    finds a query of the batch before it asks a database's loader, so the reports of a subject with that id read
+    the query's record (title `other query`) and nothing throws. Letters of `header_letters` (hd0, hd1 and their
+    codons). `thr_q` (`lcl|qa` hd0, x001 hd1), `thr_qx` (x001 hd1 alone), `thr_qy` (`lcl|qb` hd1, x001 hd1),
+    `thr_qv` (`lcl|qb` hd1, x001 hd0: the reported x001 has the query's letters, not the database's), `thr_qz`
+    (`lcl|qb` hd1 alone: no query holds the id, the lookup throws), `thr_qd` (`gb|DUP00005.1|` hd0, then `lcl|qb`
+    hd0: with one query per batch the first batch finds `pds5`'s DUP00005 as its query and the second reads it from
+    the databases); `thr_nq.fna` (`lcl|qa` the first 60 codon bases of hd1, x001 hd1's codons) and `thr_nqy.fna`
+    (`lcl|qb` and x001, hd1's codons)."""
+    here = os.path.join("tests", "db_search", "t5")
+    (p0, p1, _), (_, n1, _) = header_letters()
+    queries = {
+        "thr_q.faa": [("lcl|qa query A", p0), ("gnl|PIG|x001 other query", p1)],
+        "thr_qx.faa": [("gnl|PIG|x001 other query", p1)],
+        "thr_qy.faa": [("lcl|qb query B", p1), ("gnl|PIG|x001 other query", p1)],
+        "thr_qv.faa": [("lcl|qb query B", p1), ("gnl|PIG|x001 other query", p0)],
+        "thr_qz.faa": [("lcl|qb query B", p1)],
+        "thr_qd.faa": [("gb|DUP00005.1| dup query", p0), ("lcl|qb query B", p0)],
+        "thr_nq.fna": [("lcl|qa query A", n1[:60]), ("gnl|PIG|x001 other query", n1)],
+        "thr_nqy.fna": [("lcl|qb query B", n1), ("gnl|PIG|x001 other query", n1)],
+    }
+    for name, records in queries.items():
+        with open(os.path.join(here, name), "w") as f:
+            f.write("".join(f">{header}\n{letters_}\n" for header, letters_ in records))
+
+
 def stored_main(ncbi_bin, prefix, stored):
     """The version 4 protein databases `<prefix>_<taxid>` of the titles `stored` (the letters of
     `pdup.faa`, `-taxid <taxid>`, none for `None`) and the alias `<prefix>` over them."""
@@ -1103,7 +1134,9 @@ def makeblastdb(ncbi_bin, fasta, dbtype, taxid, out, parse):
 
 
 if __name__ == "__main__":
-    if "--mix-only" in sys.argv[2:]:
+    if "--thr-only" in sys.argv[1:]:
+        thr_main()
+    elif "--mix-only" in sys.argv[2:]:
         mix_main(sys.argv[1])
     elif "--suffix-only" in sys.argv[2:]:
         suffix_main(sys.argv[1])

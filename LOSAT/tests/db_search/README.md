@@ -1981,6 +1981,31 @@ most 9 in BLOSUM62).
   `db.rps.auxpre.nul.6`: NCBI's matrix name ends at the NUL, review 1 L2 of #2189). `rps_mini_nullead.aux` is a NUL byte
   followed by `rps_mini.aux` (row `db.rps.auxpre.nullead.6`: NCBI's matrix name is empty, and NCBI writes what it writes
   for `empty.aux`, review 2 L3 of #2189). Line RL4 item aux-numeric-prefix, 2026-12-22.
+  `rps_mini_k0.aux`, `rps_mini_kneg0.aux`, `rps_mini_kneg.aux` and `rps_mini_knegmax.aux` are `rps_mini.aux` with its
+  last K (profile 103) `0`, `-0`, `-4.163980e-02` and `-1e400` (read as the most negative double), and
+  `rps_mini_k0all.aux` with every K `0` (rows `db.rps.auxk0*`, `db.rps.auxkneg*`, `db.rpstbn.auxk*`: NCBI searches with
+  that K, so the hits of the profile have the E-value 0 and the bit score inf, or for a K below 0 the bit score that the
+  reports write as -1); `rps_mini3v01_k0.aux`, `rps_mini3v02_k0.aux`, `rps_mini3v01_kneg.aux` and
+  `rps_mini3v02_kneg.aux` are the `.aux` files of the volumes `rps_mini3v.01` and `.02` with the K `0` or the negative
+  K of their profile (rows `db.rps.auxk0.v3.6`, `db.rps.auxkneg.v3.6`: the merge of the volumes). Line RL4 item
+  aux-k-zero-search, 2026-12-23.
+  `rps_wide_knegmax.aux` is `rps_wide.aux` with the K `-1e400` and `rps_wide_tiled.freq.gz` a `.freq` for `rps_wide`
+  (`build_wide.py tile-freq`: the rows of `rps_mini.freq`'s first profile tiled 700 times; 136 KB, a 15 MB file), both put
+  in place by the rows `db.rps.auxknegmax.nan.*` and `db.dl.auxknegmax.nan.*`
+  (`rps-gz:rps_wide!aux=rps_wide_knegmax.aux!freq=rps_wide_tiled.freq.gz`). With the query `tests/fasta/rps/wide5.faa`
+  (the fragment five times, 950 residues) a hit's raw score reaches 4,191, where 1.2 K is infinite and the exponential of
+  the score 0, so its E-value is a NaN: the Seq-align leaves it out (the reports write -1, tabular as 0.0), and
+  deltablast's domain search stops with NCBI's `Evalue not found in Seq-align` (exit 3; deltablast `-db rps_wide -rpsdb
+  rps_wide`, the search path being the inflated directory). Fix round 1 of the same item, 2026-12-23.
+  `rps_wide_kposmax.aux` is `rps_wide_knegmax.aux` with the K `1e400` (read as the largest double): with `wide5.faa`
+  the E-value is a NaN too (row `db.rps.auxkposmax.nan.c0.6`, frozen twice with the same bytes).
+  `tests/fasta/rps/wide_w5.faa` is `wide.faa` then `wide5.faa`, and `tests/fasta/rps/w5_ppp.faa` is `wide5.faa` then
+  the record `ppp` of `hp.faa` (40 P). With the cell
+  `rps-gz:rps_wide+dup/rps_wide!aux=rps_wide_knegmax.aux!freq=rps_wide_tiled.freq.gz` (`rps_wide` and its copy in
+  `dup/`, two volumes of the one profile, no new database bytes) and one query per batch they give the merge's refusal
+  of a later batch after the report of the batch before (row `db.rps.rej.auxknegmax.2v.b1`, near row
+  `db.rps.auxknegmax.2v.c0.6`) and of a batch before one whose cutoffs are refused (row
+  `db.rps.rej.auxknegmax.2v.ppp`). Fix round 2 of the same item, 2026-12-23.
   `wk101.{phr,pin,pdb,pos}.gz` are the files of `rps_mini` built with profile 101 under the
   unversioned `ref|XP_000101|` (`build.sh`; its other files are the same as `rps_mini`'s), which finds the query
   `ref|XP_000101.1|` weakly (rows `db.x73.rps.weak_unver.*`, review B1 of line RG-KB item X7-3 PR-B, 2026-12-05).

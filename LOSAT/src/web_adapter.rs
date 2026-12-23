@@ -94,7 +94,8 @@ pub fn windowmasker_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     crate::windowmasker::read_files(words)
 }
 
-/// The input file names that a `blast_formatter` run with `words` opens for reading
+/// The input file names that a `blast_formatter` run with `words` opens for reading, where its
+/// `-logfile` names a file; none otherwise, and its archive is then read by the run alone
 /// (`blast_formatter::read_files`): `(for_logfile, for_out)`.
 pub fn blast_formatter_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     crate::blast_formatter::read_files(words)
@@ -1055,12 +1056,14 @@ pub use crate::blastinput::fasta_reader::{
     read_all, FastaInputSource, ParseErrorCode, ReadError, ReaderConfig, RecordSource,
 };
 // The reader's own counts for LOSAT Web's index scan (`web/adapter/src/scan/ncbi.rs`), which reads
-// the inputs as the reader does without holding their letters: the letters of a `>?` gap line,
-// the refusal of a record longer than LOSAT reads, and the `-parse_deflines` molecule and letter
-// rules (`defline_named_molecule`, `DataLineAlphabet`).
+// the inputs as the reader does without holding their letters: the letters of a `>?` gap line and
+// the letter of their run (`gap_letter`), the refusal of a record longer than LOSAT reads, and the
+// `-parse_deflines` molecule and letter rules (`defline_named_molecule`, `DataLineAlphabet`).
 pub use crate::blastinput::fasta_reader::believed::defline_named_molecule;
 pub use crate::blastinput::fasta_reader::reader::DataLineAlphabet;
-pub use crate::blastinput::fasta_reader::{gap_line_letters, record_too_long, MAX_RECORD_LETTERS};
+pub use crate::blastinput::fasta_reader::{
+    gap_letter, gap_line_letters, record_too_long, MAX_RECORD_LETTERS,
+};
 
 /// Every option of `program` that LOSAT's descriptions list, in the order of the usage line of the
 /// command line's `-help`, as the library API's `describe` gives each (NCBI's argument tables,

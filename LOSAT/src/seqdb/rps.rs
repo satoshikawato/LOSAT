@@ -877,12 +877,6 @@ impl RpsVolumeFiles {
             ))
             .into());
         }
-        if aux.karlin_k[..num_profiles]
-            .iter()
-            .any(|k| !(k.is_finite() && *k > 0.0))
-        {
-            return Err(refused(".aux file has a K value that is not positive").into());
-        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:154-160
         let header = loo
             .i32s(0, LOO_HEADER_BYTES / 4)

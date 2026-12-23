@@ -78,11 +78,13 @@ fn a_row_of_the_minus_strand_counts_its_columns() {
             letters: RowSource::Held(b"ACGTACGTAC", 0),
             size: 10,
             protein: false,
+            gap_letters: false,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"AAAAAAAAAA", 10),
             size: 20,
             protein: false,
+            gap_letters: false,
         },
         codes: [None; 2],
     };
@@ -238,11 +240,13 @@ fn a_blastx_std_seg_reads_its_query_translated_in_its_frame() {
             letters: RowSource::Held(b"ATGGCCTTTAAA", 0),
             size: 12,
             protein: false,
+            gap_letters: false,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"MAFK", 0),
             size: 4,
             protein: false,
+            gap_letters: false,
         },
         codes: codes.display_for_widths([3, 1]),
     };
@@ -275,11 +279,13 @@ fn a_minus_strand_query_row_runs_down_in_a_negative_frame() {
             letters: RowSource::Held(b"CCCAAAGGCCAT", 0),
             size: 12,
             protein: false,
+            gap_letters: false,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"MAFK", 0),
             size: 4,
             protein: false,
+            gap_letters: false,
         },
         codes: codes.display_for_widths([3, 1]),
     };
@@ -412,11 +418,13 @@ fn a_minus_translated_row_past_its_sequence_reads_no_letters_without_throwing() 
                 letters: RowSource::Held(&b"ATGGCCTTT"[..query_len as usize], 0),
                 size: query_len as u64,
                 protein: false,
+                gap_letters: false,
             },
             subject: RowSequence {
                 letters: RowSource::Held(b"MAF", 0),
                 size: 3,
                 protein: false,
+                gap_letters: false,
             },
             codes: codes.display_for_widths([3, 1]),
         };
@@ -480,6 +488,7 @@ fn a_subject_row_past_int4_reads_its_letters_at_their_positions() {
                 letters: RowSource::Held(b"ACGTACGTAC", base + 10),
                 size,
                 protein: false,
+                gap_letters: false,
             },
             codes: [None; 2],
         };

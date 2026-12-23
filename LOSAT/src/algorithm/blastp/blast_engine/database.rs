@@ -412,7 +412,7 @@ impl BlastpDatabase {
                 // The checks above refuse every load that gives another record than the one that
                 // its call wrote (`HeldHitCheck`): a refused load (`HitLoad::Refused`), which gives
                 // the subject's own record, comes only where the call wrote that record too
-                // (`HeldHit::written` None, `db_subject::held_unordered`).
+                // (`HeldHit::written` None).
                 if making.is_some() && made.thrown.is_none() && HeldRecord::written(load) != kept {
                     return Err(refused(
                         "gives, where NCBI BLAST+ makes the held report of -outfmt 13 to 16, \
@@ -4966,8 +4966,9 @@ impl ListedTitles<'_> {
                 let ordinal = self.listed.ordinals[rank];
                 if let Some(found) = self.pssm_found_by_scope(&reads, rank) {
                     // NCBI's scope gives the query's Bioseq for the id and makes no lookup: the
-                    // read takes the query's letters, which X7's check compares with the
-                    // subject's own over the included ranges, and loads nothing.
+                    // read takes the query's letters (`pssm_holds`, where X7's check keeps that
+                    // Bioseq; else the check compares them with the subject's own over the
+                    // included ranges), and loads nothing.
                     if let Err(reason) = found {
                         reads
                             .refused
@@ -5193,8 +5194,14 @@ impl ListedTitles<'_> {
         for (query, order) in &reads.order {
             for &(rank, reach, end) in order {
                 // The query's scope gives a query for the id (`pssm_found_by_scope`): no place's
-                // sequence is read.
+                // sequence is read, and the read takes the letters of that query's Bioseq where
+                // the reports keep it (`FoundFrom::of`: one found by its own or weak id, or by a
+                // generated id whose record the check has; `report::query_bioseq::WrittenFinds::
+                // pssm_reads_found`, which the check reads).
                 if self.queries_finding(|| std::iter::once(*query), rank) == Some(true) {
+                    if let Some(found) = self.seen().of(*query, self.listed.ordinals[rank]) {
+                        held.insert((*query, rank), Some(found_pssm_letters(found.letters())));
+                    }
                     continue;
                 }
                 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
@@ -5983,8 +5990,9 @@ impl ListedTitles<'_> {
     /// call): `prefetch` tells by query whether its batch loads one by one
     /// (`BatchPrefetch::report_read`); the `Hit`s are those that `blast_xml::write_blastp_xml`
     /// makes, of the lists with HSPs. `run`: what the run's formats do after a subject whose
-    /// lookup throws (the call's answer, `FormatThrow::of_outfmts` and `FormatThrow::of_search`;
-    /// every subject is loaded where it writes nothing, `FormatThrow::run`), at the rows that load
+    /// lookup throws (the answer `answer` of the run's formats, each format's as its run alone,
+    /// `report_prep::run_answers`; every subject is loaded where it writes nothing,
+    /// `FormatThrow::run`), at the rows that load
     /// it (by the HSPs' identities, the Seq-align's `num_ident`, as `fetched_ranks`).
     /// A pairwise run (outfmt 0 to 4) reads of query `query` what its writer reads,
     /// `pairwise_reads(query)` (by rank), asked where its batch reads one by one. The reports come
@@ -6587,7 +6595,8 @@ pub(super) struct PssmReads {
     unparsed: std::collections::BTreeSet<usize>,
     /// By query (of the call) and rank, the letters of the reads that another sequence holds
     /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, between two
-    /// sentinels as `read`'s, or `None` for no sequence), before `read`; set where a PSSM is
+    /// sentinels as `read`'s, or `None` for no sequence), or that the query's scope answers with
+    /// a query's Bioseq (that query's, `found_pssm_letters`), before `read`; set where a PSSM is
     /// made, after the call's walk, for the round only (nothing of it outlives the call).
     held: std::sync::OnceLock<PssmHeld>,
 }
@@ -6616,6 +6625,22 @@ fn pssm_subject_end(hsp_list: &crate::algorithm::blastp::hsp::BlastpHspList) -> 
         .map(|hsp| crate::algorithm::psiblast::pssm::PssmAlignment::of_hsp(hsp, 0).subject_end())
         .max()
         .unwrap_or(0)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:409-451
+/// The letters that psiblast's and deltablast's PSSM reads by a subject's Seq-align id where the
+/// scope of the reading query finds a query for it: the `CSeqVector` of that query's Bioseq
+/// (`letters`, upper case as the scope holds it: `report::shown_bioseq::FoundBioseq::letters`)
+/// in NCBIstdaa (`psiblast::pssm::ncbistdaa_letters`, as a `-subject` record's), between two
+/// sentinels as `ListedTitles::pssm_letters` gives a sequence's (`PssmReads::letters` reads them
+/// without). Each read of an included Seq-align takes them where they reach its range's end, and
+/// warns `Failed to retrieve sequence` where they do not (`psiblast::pssm::input_msa`).
+fn found_pssm_letters(letters: &[u8]) -> Vec<u8> {
+    let mut between = Vec::with_capacity(letters.len() + 2);
+    between.push(0);
+    between.extend(crate::algorithm::psiblast::pssm::ncbistdaa_letters(letters));
+    between.push(0);
+    between
 }
 
 /// Whether psiblast's PSSM includes the subject of `hsp_list`, so reads its letters: one of its

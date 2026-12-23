@@ -793,28 +793,39 @@ impl SearchPath {
         mut record: Option<&mut Vec<Vec<u8>>>,
         written: Option<&WrittenAlias<'_>>,
     ) -> Option<(Vec<u8>, &[u8])> {
-        let mut record_path = |path: &Path| {
+        self.find_visiting(dbname, seqtype, written, |path, _| {
             if let Some(log) = record.as_deref_mut() {
                 push_unique(log, path_bytes(path).into_owned());
             }
-        };
-        let present = |path: &Path| {
-            written.is_some_and(|file| file.is(path, self))
-                || (exists(path) && !self.takes_absent(path))
+        })
+    }
+
+    /// The walk of [`Self::find_road`], with the alias file `written` there before it is written
+    /// ([`WrittenAlias`]): each candidate file path that it tests goes to `visit`, in its order,
+    /// with whether it is there (`found`: `written`, or a regular file, [`exists`], that this
+    /// path does not take for absent, [`Self::takes_absent`]); the first found ends the walk, which
+    /// gives it with the directory of this path along which it found it.
+    fn find_visiting(
+        &self,
+        dbname: &[u8],
+        seqtype: Option<SeqType>,
+        written: Option<&WrittenAlias<'_>>,
+        mut visit: impl FnMut(&Path, bool),
+    ) -> Option<(Vec<u8>, &[u8])> {
+        let mut present = |path: &Path| {
+            let found = written.is_some_and(|file| file.is(path, self))
+                || (exists(path) && !self.takes_absent(path));
+            visit(path, found);
+            found
         };
         for road in split_search_dirs(&self.path) {
             let attempt = combine_path(&fix_delimiters(road), dbname);
             let base = path_of_bytes(&attempt);
             let found = match seqtype {
-                Some(seqtype) => DB_LOOKUP_EXTNS.iter().any(|ext| {
-                    let candidate = with_extension(&base, seqtype, ext);
-                    record_path(&candidate);
-                    present(&candidate)
-                }),
-                None => {
-                    record_path(&base);
-                    present(&base)
-                }
+                Some(seqtype) => DB_LOOKUP_EXTNS
+                    .iter()
+                    .any(|ext| present(&with_extension(&base, seqtype, ext))),
+                None => present(&base),
             };
             if found {
                 return Some((attempt, road));
@@ -833,6 +844,17 @@ impl SearchPath {
     /// regular file `filename`, joined with it (`None`: NCBI's empty string).
     pub fn resolve_file(&self, filename: &[u8]) -> Option<Vec<u8>> {
         self.find(filename, None)
+    }
+
+    /// [`Self::resolve_file`] of `filename`, handing every path that it checks to `visit` in its
+    /// order, the one found last, with whether it is there (`found`; `taxdb::read_paths`).
+    pub(super) fn resolve_file_visiting(
+        &self,
+        filename: &[u8],
+        visit: impl FnMut(&Path, bool),
+    ) -> Option<Vec<u8>> {
+        self.find_visiting(filename, None, None, visit)
+            .map(|(path, _)| path)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:464-470
@@ -1221,94 +1243,12 @@ impl<'a> WrittenAlias<'a> {
 // check (writedb.cpp:374, :612-616); LOSAT's run ignores the failure likewise
 // (`writedb::alias_file`). `File::create` opens an existing file to write it, through its links,
 // and makes a missing one in its folder, also at the target of a link that names no file.
-/// Whether the run's `File::create` of `at` succeeds, without changing anything: an existing file
-/// that is not a folder and that the process may write, or a new file in a folder that the
-/// process may write. An existing regular file is opened to write here as the run opens it, but
-/// not truncated, which changes nothing in it (WASI's `Permissions::readonly` is always false),
-/// but for a file that macOS keeps compressed, which that open would decompress
-/// (`compressed_file_writable`, macOS only); the other files are asked of the system
-/// ([`may_write`]).
+/// Whether the run's `File::create` of `at` succeeds, without changing anything: the `-logfile`
+/// check's one form of that question, which it also asks of the files that the argument reader
+/// opens (`report::run_files::disk_can_create`, which tells there how each kind of file is asked
+/// without being emptied or waited for).
 fn run_creates(at: &Path) -> bool {
-    let mut at = at.to_path_buf();
-    // The kernel follows at most 40 links (`ELOOP`).
-    for _ in 0..40 {
-        match std::fs::symlink_metadata(&at) {
-            Ok(meta) if meta.file_type().is_symlink() && std::fs::metadata(&at).is_err() => {
-                let Ok(target) = std::fs::read_link(&at) else {
-                    return false;
-                };
-                at = match at.parent() {
-                    Some(folder) => folder.join(target),
-                    None => target,
-                };
-            }
-            Ok(_) if at.is_file() => {
-                #[cfg(target_os = "macos")]
-                if let Some(writable) = compressed_file_writable(&at) {
-                    return writable;
-                }
-                return std::fs::OpenOptions::new().write(true).open(&at).is_ok();
-            }
-            Ok(_) => return !at.is_dir() && may_write(&at, false),
-            Err(_) => {
-                return at
-                    .parent()
-                    .is_some_and(|folder| folder.is_dir() && may_write(folder, true))
-            }
-        }
-    }
-    false
-}
-
-/// Whether the process may open to write the existing file `at` (links followed) where macOS's file
-/// system keeps it compressed (`UF_COMPRESSED`, `<sys/stat.h>`); `None` for any other file. The
-/// open would decompress the file and give it a new modification time (probe run 48708324566 on
-/// macOS 15: a copy of `/bin/sh` that the `-logfile` check of a refused run opened), so the system
-/// is asked instead (`faccessat` with `AT_EACCESS`: the effective IDs, which the open uses). XNU
-/// decides both with the same authorization of the right to write the data (a read-only volume, the
-/// immutable and append-only flags, ACLs, root), but their answers can still differ, and no call
-/// without the open's side effect tells where: the open fails where its decompression fails (no
-/// room for the decompressed data, a damaged compressed payload), and it asks the security
-/// policies' open hook (`mac_vnode_check_open`, which Endpoint Security clients answer) where
-/// `faccessat` asks their access hook (`mac_vnode_check_access`) and kauth listeners see its
-/// request marked advisory. There the file is taken as written with the run's bytes
-/// ([`WrittenAlias::of_files`]) while the run's write fails, which the run ignores, and its reading
-/// finds the file on the disk. Only for these files: the open stays the check of every other file,
-/// as `access(2)` does not tell every refusal of the open (Linux opens an append-only file to write
-/// only with `O_APPEND`, ioctl_iflags(2), which `access` does not check; on NFS and FUSE its answer
-/// can differ from the open's, access(2) NOTES).
-#[cfg(target_os = "macos")]
-fn compressed_file_writable(at: &Path) -> Option<bool> {
-    use rustix::fs::{Access, AtFlags, CWD};
-    use std::os::macos::fs::MetadataExt;
-    let meta = std::fs::metadata(at).ok()?;
-    (meta.st_flags() & UF_COMPRESSED != 0)
-        .then(|| rustix::fs::accessat(CWD, at, Access::WRITE_OK, AtFlags::EACCESS).is_ok())
-}
-
-/// macOS's file flag of a file that the file system keeps compressed (`<sys/stat.h>`).
-#[cfg(target_os = "macos")]
-const UF_COMPRESSED: u32 = 0x20;
-
-/// Whether the process may write the file `path`, which is not a regular file (a pipe would wait
-/// for its reader if it were opened), or make a file in it (a `folder`), as the operating system
-/// decides it (`access`).
-#[cfg(unix)]
-fn may_write(path: &Path, folder: bool) -> bool {
-    use rustix::fs::Access;
-    let mode = match folder {
-        true => Access::WRITE_OK | Access::EXEC_OK,
-        false => Access::WRITE_OK,
-    };
-    rustix::fs::access(path, mode).is_ok()
-}
-
-/// Whether the process may write the file `path`, which is not a regular file, or make a file in
-/// it (a folder): outside Unix the system does not tell it without a write, so it is taken as
-/// writable (a new alias file is then read as the run writes it).
-#[cfg(not(unix))]
-fn may_write(_path: &Path, _folder: bool) -> bool {
-    true
+    crate::report::run_files::disk_can_create(at.as_os_str()).is_ok()
 }
 
 /// `path` (relative to the current folder of `search`) with its folder normalised
@@ -1667,22 +1607,29 @@ fn push_unique(names: &mut Vec<Vec<u8>>, name: Vec<u8>) {
     }
 }
 
-/// Non-empty directory entries of a `BLASTDB`-formatted path list (`SearchPath::find`,
-/// `database_lookup_files`, `taxdb::lookup_files_for_use`).
-pub(super) fn split_search_dirs(raw: &[u8]) -> impl Iterator<Item = &[u8]> {
+/// Non-empty directory entries of a `BLASTDB`-formatted path list (`SearchPath::find`).
+fn split_search_dirs(raw: &[u8]) -> impl Iterator<Item = &[u8]> {
     raw.split(|&byte| byte == path_splitter())
         .filter(|road| !road.is_empty())
 }
 
-/// Normalised directory path (`normalize_path`) for relativising paths under `cwd`
-/// (`database_lookup_files`, `taxdb::lookup_files_for_use`).
-pub(super) fn normalize_dir(path: &[u8]) -> Vec<u8> {
-    normalize_path(path)
+/// A path that `search` gives, relative to its working directory when it lies inside it, so that
+/// `run_files` matches it without making missing parent folders present; any other path as it is
+/// (`database_files`, `taxdb::lookup_files`).
+pub(super) fn under_working_directory(search: &SearchPath) -> impl Fn(&[u8]) -> Vec<u8> {
+    let cwd = fix_delimiters(&search.cwd);
+    let norm_cwd = normalize_path(&cwd);
+    move |path| {
+        strip_dir_prefix(path, &norm_cwd)
+            .or_else(|| strip_dir_prefix(path, &cwd))
+            .unwrap_or(path)
+            .to_vec()
+    }
 }
 
 /// Strips directory prefix `dir` (with its path separator) from `path`, returning the non-empty
 /// relative tail when `path` lies strictly inside `dir`.
-pub(super) fn strip_dir_prefix<'a>(path: &'a [u8], dir: &[u8]) -> Option<&'a [u8]> {
+fn strip_dir_prefix<'a>(path: &'a [u8], dir: &[u8]) -> Option<&'a [u8]> {
     if dir.is_empty() {
         return None;
     }
@@ -1741,14 +1688,7 @@ pub(crate) fn database_files(
 ) -> DatabaseFiles {
     let search = SearchPath::from_environment(blastdb);
     let read = super::SeqDb::read_paths(dbname, seqtype, &search, db_use);
-    let cwd = fix_delimiters(&search.cwd);
-    let norm_cwd = normalize_path(&cwd);
-    let relative_of = |path: &[u8]| {
-        strip_dir_prefix(path, &norm_cwd)
-            .or_else(|| strip_dir_prefix(path, &cwd))
-            .unwrap_or(path)
-            .to_vec()
-    };
+    let relative_of = under_working_directory(&search);
     let mut seen = std::collections::HashSet::with_capacity(read.files.len());
     let mut files = DatabaseFiles {
         pending: read
@@ -2157,11 +2097,14 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //
 // The only caller is the removal of an existing database before a build
 // (`DeleteBlastDb`), and for that use LOSAT departs from NCBI on purpose in
-// two points:
+// two points (PD-LOSAT-NCBI-DEFECTS exceptions #2199 and #2199-2, at
+// `writedb::build_db::delete_blast_db`):
 //
 // * `db_base` is one name (`resolve_one_name`). NCBI splits it at spaces and
 //   double quotes, fails to resolve the pieces of a path that has one, and
-//   so leaves the existing database in place.
+//   so removes only the LMDB files of the name, which it removes by the name
+//   before this look-up; the volume and alias files of the existing database
+//   stay.
 // * A volume named in an alias file is looked for in the alias file's own
 //   directory only (an absolute name as it is). NCBI looks in the current
 //   directory first ("local copy", seqdbalias.cpp:831-840, cited at

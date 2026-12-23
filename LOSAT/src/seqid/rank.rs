@@ -209,8 +209,9 @@ pub struct RunRank {
 /// read gives, and the reads that its reading of the queries makes in NCBI's order but that LOSAT
 /// made ahead. NCBI reads the queries batch by batch (`GetNextSeqBatch`), each batch before its
 /// search and its loads of the database's subjects (`SubjectRank::at_load`); LOSAT reads them all
-/// before the search with a copy of the run's rank (`read_ahead`, `read_queries_ahead`), which
-/// notes where each of its failed reads came (`defer_query_reads`). The run makes those reads
+/// before the search with a copy of the run's rank (`read_ahead`; every such reading, BLASTN's
+/// stores of the records too, is `fasta_reader::read_queries_ahead_into`), which notes where each
+/// of its failed reads came (`defer_query_reads`). The run makes those reads
 /// where its batch loop reaches their batch (`read_queries_before`), so that a load of an earlier
 /// batch makes the run's first read where NCBI's does (line DBID item seqrank-batch-order, review
 /// 3 B2). A read of another kind (`read`) and the counts of `failures_left` take every noted read

@@ -233,3 +233,72 @@ fn a_held_batch_keeps_the_letters_of_the_positions_kept_alone() {
         .zip(&records)
         .all(|(record, original)| record.sequence == original.sequence));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
+/// BLASTN's stores of the records (`x_read_queries_packed`, the parts of `read_parts_of`) read the
+/// queries ahead as `read_queries_ahead` does (`fasta_reader::read_queries_ahead_into`): a failed
+/// read of the run's rank of a `gi` at a record of batch 2 waits for that batch, so batch 1's load
+/// of the database's subjects makes the run's first read and fails, as NCBI's does; at a record of
+/// batch 1 the batch makes it before its loads (line DBID item seqrank-batch-order, row
+/// db.sre.bn.db.bo.pj.6: the parts' reading made the run's read itself and posted it there).
+#[test]
+fn the_stores_leave_the_rank_reads_of_their_records_to_the_batch_loop() {
+    use crate::blastinput::fasta_reader::{read_queries_ahead, x_read_queries_packed};
+    use crate::seqid::model::ParsedSeqId;
+    use crate::seqid::rank::{enter, read_queries_before, GiRank, RankError, RunRank, SubjectRank};
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Last,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let gi = [ParsedSeqId::Gi(111)];
+    let config = ReaderConfig::query("BLASTN", false, false).with_parse_deflines(true);
+    // The records each reading keeps of `input`, read with the run's rank entered.
+    let read = |reading: &str, input: &[u8]| {
+        let mut source = FastaInputSource::from_bytes(input, config);
+        match reading {
+            "ahead" => read_queries_ahead(&mut source).records.len(),
+            "packed" => x_read_queries_packed(&mut source).0.records.len(),
+            _ => read_parts_of(&mut source, config.id_prefix, 64)
+                .0
+                .iter()
+                .map(Part::len)
+                .sum(),
+        }
+    };
+    for reading in ["ahead", "packed", "parts"] {
+        // The `gi` record is the second (batch 2: records 1..); its failed read ends the reading
+        // at its data line (`eNoDefline`), after record 0.
+        {
+            let _run = enter(RunRank::new(prefer));
+            let kept = read(
+                reading,
+                b">lcl|q1\nACGTACGT\n>gi|999|emb|X09998.1|\nACGTACGT\n",
+            );
+            assert_eq!(kept, 1, "{reading}");
+            read_queries_before(1);
+            assert_eq!(
+                SubjectRank::at_load(&gi),
+                Err(RankError(param)),
+                "{reading}"
+            );
+        }
+        // It is the first record: batch 1 reads it before its loads.
+        {
+            let _run = enter(RunRank::new(prefer));
+            let kept = read(reading, b">gi|999|emb|X09998.1|\n\n>lcl|q1\nACGTACGT\n");
+            assert_eq!(kept, 1, "{reading}");
+            read_queries_before(1);
+            assert_eq!(
+                SubjectRank::at_load(&gi),
+                Ok(SubjectRank::Ranked(crate::seqid::rank::Ranked::Last)),
+                "{reading}"
+            );
+        }
+    }
+}

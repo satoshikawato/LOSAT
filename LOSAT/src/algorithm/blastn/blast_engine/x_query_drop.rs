@@ -106,7 +106,7 @@ use crate::algorithm::blastn::coordination::QueryLetters;
 use crate::algorithm::blastn::hsp::BlastnOutputFormat;
 use crate::blastinput::earlier_records::EarlierRecords;
 use crate::blastinput::fasta_reader::{
-    FastaInputSource, FastaRecord, ParseErrorCode, QueryEnd, ReadError, RecordSource,
+    read_queries_ahead_into, FastaInputSource, FastaRecord, QueryEnd, RecordSource,
 };
 use crate::blastinput::seq_range::QueryInput;
 use crate::sequence::packed_letters::{unpack_from, PackedAt, PackedLetters};
@@ -799,9 +799,10 @@ pub(super) fn repeated_earlier_in_parts(parts: &[Part]) -> Vec<usize> {
 
 /// EXPERIMENT (LOSAT_X_BNQPARTS): `x_read_queries_packed` into parts of at most `PART_BYTES` bytes
 /// (a record that takes more has a part of its own): the records of `source` (their letters packed
-/// as they are read) and how the reading ended, as `read_queries` reads them. A part is closed before
-/// a record that would pass the mark, so its buffer is not copied as it grows, and then gives back
-/// the room it did not take.
+/// as they are read) and how the reading ended, as `read_queries_ahead` reads them (its reads of the
+/// run's rank of a `gi` left for the batch loop: `fasta_reader::read_queries_ahead_into`, line DBID
+/// item seqrank-batch-order). A part is closed before a record that would pass the mark, so its
+/// buffer is not copied as it grows, and then gives back the room it did not take.
 pub(super) fn read_parts<R: std::io::Read>(
     source: &mut FastaInputSource<R>,
     id_prefix: &str,
@@ -818,35 +819,15 @@ fn read_parts_of<R: std::io::Read>(
     source.x_pack_letters();
     let mut parts = Vec::new();
     let mut part = Part::with_capacity(part_bytes, 0);
-    let mut read = 0;
-    let end = loop {
-        if source.end() {
-            break QueryEnd::Input;
+    let end = read_queries_ahead_into(source, |source, record, index| {
+        let packed = source.x_take_packed();
+        if part.len() > 0 && part.bytes() + Part::bytes_for(&record, packed.as_ref()) > part_bytes {
+            let mut done = std::mem::replace(&mut part, Part::with_capacity(part_bytes, 0));
+            done.shrink();
+            parts.push(done);
         }
-        let mut warnings = Vec::new();
-        match source.next_sequence(&mut |message: &[u8]| {
-            warnings.extend_from_slice(message);
-            Ok(())
-        }) {
-            Ok(record) => {
-                let packed = source.x_take_packed();
-                read += 1;
-                if part.len() > 0
-                    && part.bytes() + Part::bytes_for(&record, packed.as_ref()) > part_bytes
-                {
-                    let mut done = std::mem::replace(&mut part, Part::with_capacity(part_bytes, 0));
-                    done.shrink();
-                    parts.push(done);
-                }
-                part.push(record, packed, id_prefix, read);
-            }
-            Err(ReadError::Parse {
-                code: ParseErrorCode::Eof,
-                ..
-            }) => break QueryEnd::EofError { warnings },
-            Err(error) => break QueryEnd::Error { error, warnings },
-        }
-    };
+        part.push(record, packed, id_prefix, index + 1);
+    });
     if part.len() > 0 || parts.is_empty() {
         part.shrink();
         parts.push(part);

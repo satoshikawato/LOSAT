@@ -1326,6 +1326,25 @@ pub fn read_queries<R: Read>(source: &mut FastaInputSource<R>) -> QueryRecords {
 /// (`seqid::rank::defer_query_reads`, `seqid::rank::read_queries_before`; line DBID item
 /// seqrank-batch-order, review 3 B2).
 pub(crate) fn read_queries_ahead<R: Read>(source: &mut FastaInputSource<R>) -> QueryRecords {
+    let mut records = Vec::new();
+    let end = read_queries_ahead_into(source, |_, record, _| records.push(record));
+    QueryRecords { records, end }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
+/// The reading of every run that reads its queries before its search (`read_queries_ahead`;
+/// BLASTN's stores of the records, `x_read_queries_packed` and LOSAT_X_BNQPARTS's
+/// `x_query_drop::read_parts`): `read_queries_into` with a copy of the run's rank of a `gi` as at
+/// its start (`seqid::rank::read_ahead`), and the reads that failed there, each noted with the
+/// number of query records read before it, left for the run's batch loop
+/// (`seqid::rank::defer_query_reads`, `query_batch::read_batch_ranks`), which makes them where
+/// NCBI's reading of their batch does (line DBID item seqrank-batch-order, review 3 B2). A
+/// reading that made the run's reads itself would make them before the loads of the database's
+/// subjects of the batches before (`SubjectRank::at_load`).
+pub(crate) fn read_queries_ahead_into<R: Read>(
+    source: &mut FastaInputSource<R>,
+    mut take: impl FnMut(&mut FastaInputSource<R>, FastaRecord, usize),
+) -> QueryEnd {
     let copy = crate::seqid::rank::enter(crate::seqid::rank::read_ahead());
     let mut deferred = Vec::new();
     let mut left = crate::seqid::rank::failures_left();
@@ -1334,15 +1353,18 @@ pub(crate) fn read_queries_ahead<R: Read>(source: &mut FastaInputSource<R>) -> Q
         deferred.resize(deferred.len() + usize::from(left.saturating_sub(now)), read);
         left = now;
     };
-    let records = read_queries_with(source, |_, index| note(index, &mut deferred));
-    note(records.records.len(), &mut deferred);
+    let (read, end) = read_queries_into(source, |source, record, index| {
+        take(source, record, index);
+        note(index, &mut deferred);
+    });
+    note(read, &mut deferred);
     drop(copy);
     crate::seqid::rank::defer_query_reads(&deferred);
-    records
+    end
 }
 
-/// EXPERIMENT (LOSAT_X_BNQPACK): `read_queries` with the letters of each record packed as it is
-/// read (`FastaInputSource::x_pack_letters`), so the letters of the whole input are never held:
+/// EXPERIMENT (LOSAT_X_BNQPACK): `read_queries_ahead` with the letters of each record packed as it
+/// is read (`FastaInputSource::x_pack_letters`), so the letters of the whole input are never held:
 /// the records (a packed one without letters) and the packed letters of the packed ones, with
 /// their positions among the records, in order.
 pub fn x_read_queries_packed<R: Read>(
@@ -1352,14 +1374,16 @@ pub fn x_read_queries_packed<R: Read>(
     Vec<(usize, crate::sequence::packed_letters::PackedLetters)>,
 ) {
     source.x_pack_letters();
+    let mut records = Vec::new();
     let mut packed = Vec::new();
-    let records = read_queries_with(source, |source, index| {
+    let end = read_queries_ahead_into(source, |source, record, index| {
+        records.push(record);
         if let Some(letters) = source.x_take_packed() {
             packed.push((index, letters));
         }
     });
     packed.shrink_to_fit();
-    (records, packed)
+    (QueryRecords { records, end }, packed)
 }
 
 /// `read_queries`, with `read` called after each record is read (with its position), before the
@@ -1369,12 +1393,24 @@ fn read_queries_with<R: Read>(
     mut read: impl FnMut(&mut FastaInputSource<R>, usize),
 ) -> QueryRecords {
     let mut records = Vec::new();
+    let (_, end) = read_queries_into(source, |source, record, index| {
+        records.push(record);
+        read(source, index);
+    });
+    QueryRecords { records, end }
+}
+
+/// The reading of the query records (`GetNextSeqBatch` until `End()`): each record read is handed
+/// to `take` with its position, before the next one is read; gives how many were read and what
+/// ended the reading.
+fn read_queries_into<R: Read>(
+    source: &mut FastaInputSource<R>,
+    mut take: impl FnMut(&mut FastaInputSource<R>, FastaRecord, usize),
+) -> (usize, QueryEnd) {
+    let mut read = 0;
     loop {
         if source.end() {
-            return QueryRecords {
-                records,
-                end: QueryEnd::Input,
-            };
+            return (read, QueryEnd::Input);
         }
         let mut warnings = Vec::new();
         match source.next_sequence(&mut |message: &[u8]| {
@@ -1382,24 +1418,14 @@ fn read_queries_with<R: Read>(
             Ok(())
         }) {
             Ok(record) => {
-                records.push(record);
-                read(source, records.len() - 1);
+                take(source, record, read);
+                read += 1;
             }
             Err(ReadError::Parse {
                 code: ParseErrorCode::Eof,
                 ..
-            }) => {
-                return QueryRecords {
-                    records,
-                    end: QueryEnd::EofError { warnings },
-                }
-            }
-            Err(error) => {
-                return QueryRecords {
-                    records,
-                    end: QueryEnd::Error { error, warnings },
-                }
-            }
+            }) => return (read, QueryEnd::EofError { warnings }),
+            Err(error) => return (read, QueryEnd::Error { error, warnings }),
         }
     }
 }

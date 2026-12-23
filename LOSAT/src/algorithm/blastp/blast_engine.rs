@@ -9358,7 +9358,6 @@ fn x_search_block_again<'r, 'o>(
             x_lookup_ahead::XAheadBlock::none(),
         );
         drop(span_outputs);
-        drop(offset);
         match again {
             Ok(()) => {
                 x_append_block_hits(

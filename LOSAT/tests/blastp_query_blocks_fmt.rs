@@ -2485,7 +2485,7 @@ fn a_parse_deflines_self_search_of_a_parsed_database_is_searched_in_blocks_as_in
 // `-task blastp-fast` at word sizes 5, 6 and 7 with a database of parsed Seq-ids, searched in
 // blocks, writes the bytes of the search of all queries: a self-search of the first nine records
 // of the database's FASTA (one batch each, `BATCH_SIZE=1`) in nine blocks at one thread and in two
-// blocks (of 2,500 letters: the first five records, 2,515 letters, then the last four) at two;
+// blocks (of 4,000 letters: the first eight records, 6,720 letters, then the last, 926) at two;
 // outfmt 6, and outfmt 0 (its descriptions of the parsed Seq-ids) at word size 6.
 #[test]
 fn blastp_fast_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
@@ -2504,11 +2504,11 @@ fn blastp_fast_with_parsed_seqids_is_searched_in_blocks_as_in_one_search() {
     // (word size, outfmt, threads, block letters, blocks)
     let cases = [
         ("5", "6", 1, "1", 9),
-        ("5", "6", 2, "2500", 2),
+        ("5", "6", 2, "4000", 2),
         ("6", "6", 1, "1", 9),
-        ("6", "0", 2, "2500", 2),
+        ("6", "0", 2, "4000", 2),
         ("7", "6", 1, "1", 9),
-        ("7", "6", 2, "2500", 2),
+        ("7", "6", 2, "4000", 2),
     ];
     for (word_size, spec, threads, letters, blocks) in cases {
         let mut args = outfmt(spec).to_vec();

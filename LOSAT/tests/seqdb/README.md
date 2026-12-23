@@ -135,7 +135,11 @@ tests, `view` being the taxfilter file with a view whose definition overflows, o
 three (an index key's parent and rowid) or five (a payload size), or take the root page's byte out of a `sqlite_master`
 record (moving the 68 bytes after it);
 `index_text.blastdbcmd.err` is NCBI's standard error of `blastdbcmd -db tfe_n -taxids 7742 -outfmt %a` on `index_text`,
-which `tests/blastdbcmd_taxonomy_damaged.rs` compares);
+which `tests/blastdbcmd_taxonomy_damaged.rs` compares; `root_real`, `root_nan` and `root_text_space` are the taxfilter
+file with the index's root page in `sqlite_master` stored as the real 3.999999999999995e127, as a real that is not a
+number, and as the text " 3" with the table's as the text "9", which NCBI BLAST+ 2.17.0 was run on, and
+`root_real.blastdbcmd.out` and `root_nan.blastdbcmd.err` are NCBI's standard output and error of
+`blastdbcmd -db tfe_n -taxids 7742 -outfmt '%a %T'` on the first two, which that test compares);
 their `.ref` files list, for every node,
 the count and FNV-1a digest of the descendants that NCBI's recursive query gave when run by SQLite (`notdb.bin` and
 `empty.bin` are not databases). `LOSAT_TEST_TAX_SQLITE` names the real file for the `#[ignore]` comparison, `LOSAT_TEST_TAX_SQLITE_EXPECTED` the file that

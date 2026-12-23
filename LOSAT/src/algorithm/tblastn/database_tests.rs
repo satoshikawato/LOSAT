@@ -753,6 +753,15 @@ fn what_the_run_reads_of_a_rank_is_the_most_that_a_query_that_reports_it_reads()
         6,
     );
     assert_eq!(reads, [Loaded, Never, SeqAligns, SeqAligns, Never, Never]);
+    // Rank 0: query 0's Seq-aligns, then query 2's batch, which the run does not reach: a later
+    // query that reads less leaves what an earlier one read.
+    let reads = rank_reads(
+        &hitlists,
+        &batches,
+        by_query([SeqAligns, Loaded, Never, Never, Never]),
+        6,
+    );
+    assert_eq!(reads, [SeqAligns, Loaded, Never, Never, Never, Never]);
     // The titles checked.
     let titles = shared::TitleReads::Reports;
     assert_eq!(Never.titles(titles), None);

@@ -902,6 +902,12 @@ searched against `ppig1` or `npig1` alone or after `pdo5_same pds5` or `ndo5_sam
 dlz/dm2`): NCBI's scope finds a reported subject whose Seq-id a query of the same batch holds as that query's Bioseq, so
 the lookup that throws on x001 never runs (exit 0, the query's record in outfmt 0-4); `thr_qz` (no query holds the id)
 and PSIBLAST's one-query batches are the controls whose lookup throws. Probe: `blastdb-ids-20261021/R/ad124/inv/thr/REPORT.md`.
+The queries of its reviews put x001 in one query batch and a query that does not hold its id in another
+(`BATCH_SIZE=1`, PSIBLAST's one-query batches, or a second batch at BLASTP's 10000 letters): `thr_qyr.faa` (x001 hd1,
+`lcl|qb` hd1), `thr_qr.faa` (x001 hd1, `lcl|qa` hd0), `thr_qm.faa` (`lcl|qc` hd0 and the first 70 letters of hd1, x001
+hd1) and `thr_qbig.faa` (x001 hd1, 100 fillers of 120 letters, `lcl|qb` hd1): only x001's own batch finds the subject
+as its query, and the other batch's lookup throws. TBLASTN refuses a subject that a batch of its call finds as its query
+(`db.thr.tblastn.*.reject`).
 
 Rewritten ends that NCBI cannot decode (merge 4 of line RG item T5c with item T7; rows `db.t5.sfu.*`, `db.t5.sfux.*`):
 `t5/make_t5.py NCBI_BIN --sfu-only` writes `t5/psfu_100009` (version 4 without `-parse_seqids`, `-taxid 100009`; the

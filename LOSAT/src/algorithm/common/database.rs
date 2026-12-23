@@ -3655,12 +3655,22 @@ impl BatchPrefetch {
     /// [`BatchPrefetch::may_warn_among`], and the `fails` of [`BatchPrefetch::of`] of BLASTX,
     /// TBLASTN and RPSTBLASTN, which pass no finds (`PrefetchQueries::found`: their found
     /// subjects are refused where the reports read the subjects' records, line RG item X7-4).
-    /// Open case (review 1 S2 of line DBID item dlz-thr-f0): where the reports do not read them
-    /// (outfmt 18 with the prefetch on), NCBI's scope finds the query, so its prefetch neither
-    /// throws nor warns, where these programs write `Error pre-fetching sequence data`. Its owner
-    /// is whichever of line RG-KB's X7-3 PR-D (which produces these programs' finds) and line
-    /// DBID's dlz-thr-f0 reaches dev second: it passes the finds here, to `CallReads::found` and
-    /// to [`PrefetchQueries::finding`], with rows.
+    /// Open case (reviews 1 S2 and 2 S4 of line DBID item dlz-thr-f0): where the reports do not
+    /// read them (outfmt 18 with the prefetch on), NCBI's scope finds the query, so its prefetch
+    /// neither throws nor warns, where these programs write `Error pre-fetching sequence data`;
+    /// and TBLASTN's readers of a throw read the call's record (`HitLoads::thrown`,
+    /// `stops_report`, `describes_thrown`, `HitLoads::merged`), not the report's
+    /// (`HitLoads::thrown_in`, `HitLoads::in_report`), which is the same while no TBLASTN report
+    /// finds a subject (its call spans the query batches): `report::pairwise`'s
+    /// `TblastnSections::thrown` and `write_blastn_description_table` (with BLASTN's and
+    /// TBLASTX's), `TblastnDatabase::open_for_rows` and `subject_read_texts`,
+    /// `tblastn::stage_e_report`'s default rows and `stopped_subject`,
+    /// `common::tabular::TabularSubjects::values_for` and `stopped_subject` (with BLASTN's) and
+    /// `blast_xml::HitNames::of`. Its owner is whichever of line RG-KB's X7-3 PR-D (which
+    /// produces these programs' finds) and line DBID's dlz-thr-f0 reaches dev second: it passes
+    /// the finds here, to `CallReads::found` and to [`PrefetchQueries::finding`], moves TBLASTN's
+    /// readers to the report's answer, with outfmt 18 rows and the rows `db.thr.tblastn.*`
+    /// (`BATCH_SIZE=1`: one batch finds the subject as its query, another's lookup throws).
     pub(crate) fn prefetch_fails_among<'s>(
         subjects: impl IntoIterator<Item = Option<&'s crate::report::db_subject::ParsedSubject>>,
     ) -> bool {

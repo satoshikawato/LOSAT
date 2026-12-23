@@ -6370,7 +6370,8 @@ fn write_blastn_description_table<W: Write>(
         },
         place,
         // The call's record (`HitLoads::merged`): BLASTN's and TBLASTX's calls are of one query
-        // batch; TBLASTN refuses a found subject before its reports.
+        // batch; TBLASTN refuses a found subject before its reports (open case and owner:
+        // `common::database::BatchPrefetch::prefetch_fails_among`).
         html.map(|(report, after)| HtmlRows {
             report,
             after,
@@ -8070,7 +8071,8 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
     }
 
     // The call's record (`HitLoads::merged`): TBLASTN refuses a subject that a query's scope finds
-    // before its reports (`common::database::refuse_id_of_a_query`), so no report finds one.
+    // before its reports (`common::database::refuse_id_of_a_query`), so no report finds one (open
+    // case and owner: `common::database::BatchPrefetch::prefetch_fails_among`).
     fn thrown(
         &self,
         _group: &super::x_pairwise_par::QueryGroup<'_>,

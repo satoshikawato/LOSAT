@@ -1628,6 +1628,15 @@ details > summary {
   flex: 1 0 100%;
 }
 
+/* A file option's row outside Algorithm parameters (PSIBLAST's PHI pattern in Task Selection) is the same
+   wrapping line as in Algorithm parameters: its box, then the file chosen beside it and its "?". In the
+   one column of `.param-control` the box and its "?" each took a line. */
+.param-row[data-kind='file'] .param-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
 .file-pick {
   display: flex;
   flex-wrap: wrap;

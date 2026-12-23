@@ -730,6 +730,72 @@ fn a_profile_of_the_reported_seq_id_past_the_cut_is_reported() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// Line DBID pig-rps-range: a reported profile that the alias files' range (`dpig_r23`:
+// `FIRST_OID 2`, `LAST_OID 3`) or OID list (`dpig_ol`: OIDs 1 and 2) leaves out, whose Seq-align
+// id `gnl|PIG|abc` NCBI's lookup throws on (`CObject_id::GetId`), is kept as an included profile
+// whose id throws (NCBI's reports: `Unknown`, as over `dpig` itself): under the ordinal id past
+// the included ones (`SeqDb::outside_ordinal`), which every read by ordinal id maps back to its
+// OID; an ordinal id past the included ones that names an included OID, or none, reads nothing.
+#[test]
+fn a_profile_out_of_the_range_whose_id_lookup_throws_is_kept_by_its_oid() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/dlz");
+    for alias in ["dpig_r23", "dpig_ol"] {
+        let db = crate::seqdb::SeqDb::open(
+            fixtures.join(alias).to_str().unwrap(),
+            crate::seqdb::SeqType::Protein,
+        )
+        .unwrap();
+        assert_eq!(
+            (0..3)
+                .map(|oid| db.included_ordinal(oid))
+                .collect::<Vec<_>>(),
+            [None, Some(0), Some(1)],
+            "{alias}"
+        );
+        assert_eq!(db.outside_ordinal(0), Some(2), "{alias}");
+        let mut lists = vec![Some(BlastpHitList {
+            hsplist_count: 1,
+            hsplist_max: 1,
+            worst_evalue: 0.0,
+            low_score: 0,
+            heapified: false,
+            hsplist_array: vec![BlastpHspList {
+                oid: 0,
+                query_index: 0,
+                hsps: vec![hsp(1, 10, (1, 9), (1, 9))],
+                best_evalue: 0.0,
+            }],
+            hsplist_current: 0,
+            num_hits: 0,
+        })];
+        assert_eq!(
+            report_ordinal_ids(&db, &mut lists, 1, PROGRAM, false).unwrap(),
+            None,
+            "{alias}"
+        );
+        assert_eq!(
+            lists[0]
+                .as_ref()
+                .unwrap()
+                .hsplist_array
+                .iter()
+                .map(|list| list.oid)
+                .collect::<Vec<_>>(),
+            [2],
+            "{alias}"
+        );
+        assert_eq!(db.oid(2).get(), 0, "{alias}");
+        assert_eq!(
+            db.read_header(2).unwrap(),
+            db.read_header_of_oid(0).unwrap(),
+            "{alias}"
+        );
+        for ordinal in [3, 4, 5] {
+            assert!(db.read_header(ordinal).is_err(), "{alias} {ordinal}");
+        }
+    }
+}
+
 // S1 of the review of PS12s: in a batch, a query's refusal of its cutoffs comes before an
 // earlier query's search error (base's and NCBI's order, blast_engine.c:1372-1374). `w45`'s
 // traceback reads the consensus letters, whose file is missing (NCBI's error); `p_tgg`'s frames

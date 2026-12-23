@@ -163,6 +163,31 @@ fn bits_past_the_last_oid_are_not_included() {
     assert_eq!(filter.select(69), 69);
 }
 
+// Line DBID pig-rps-range: an OID that the list leaves out gets the ordinal id `count + oid`
+// (RPS-BLAST's reports read such a profile by it), which maps back to that OID only; an ordinal id
+// past the included ones that names an included OID, or one past the OIDs, names none.
+#[test]
+fn an_oid_left_out_is_named_past_the_included_ordinal_ids() {
+    let filter = filter_of(3, &[1, 2]);
+    assert_eq!(filter.count(), 2);
+    assert_eq!(
+        (0..4).map(|oid| filter.outside_ordinal(oid)).collect::<Vec<_>>(),
+        [Some(2), None, None, None]
+    );
+    assert_eq!(
+        (0..6).map(|ordinal| filter.outside_oid(ordinal)).collect::<Vec<_>>(),
+        [None, None, Some(0), None, None, None]
+    );
+    assert_eq!(OidMap(Some(&filter)).oid(2).get(), 0);
+    assert_eq!(OidMap(Some(&filter)).oid(0).get(), 1);
+    // Every OID out: each one's own ordinal id from 0 on.
+    let none = filter_of(3, &[]);
+    assert_eq!(
+        (0..3).map(|oid| none.outside_ordinal(oid)).collect::<Vec<_>>(),
+        [Some(0), Some(1), Some(2)]
+    );
+}
+
 #[test]
 fn expanded_bitset_keeps_end_oid_for_walk_while_excluding_it_from_search() {
     use super::super::alias::{bitset_alloc_bytes, bound};

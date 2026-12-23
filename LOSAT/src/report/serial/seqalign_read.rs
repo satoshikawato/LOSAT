@@ -463,8 +463,9 @@ impl<'a> ReadAlign<'a> {
     /// Whether the Seq-align holds no segment: a Dense-seg whose `numseg` is 0 with no starts,
     /// lengths or strands (the counts that `CheckNumSegs` checks agree), or an empty list of
     /// Dense-diags (a piece is one Dense-diag). NCBI reads its ranges (`row_range`: of the
-    /// Dense-seg an exception, of the Dense-diags the empty range), and its alignment (`CAlnMap`
-    /// of no segment, `pair_dense_seg`) has no defined result.
+    /// Dense-seg an exception, of the Dense-diags the empty range); its pairwise alignment
+    /// (`CAlnMap` of no segment, `pair_dense_seg`) has no defined result, and a query-anchored
+    /// section's mix takes the Dense-seg without a row (`dense_seg_none`).
     pub(crate) fn segments_none(&self) -> bool {
         if self.piece.is_some() {
             return false;

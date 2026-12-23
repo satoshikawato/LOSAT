@@ -3657,7 +3657,8 @@ fn a_phi_batch_s_records_and_values_are_under_its_first_query() {
     let search = validate(Program::Psiblast, &options).unwrap();
     let queries = read_fasta(Program::Psiblast, Role::Query, &read(query)).unwrap();
     let absolute = losat_dir().join(database).to_string_lossy().into_owned();
-    let inputs = Inputs::database(&queries, &absolute).phi_pattern(&read(pattern));
+    let pattern = read(pattern);
+    let inputs = Inputs::database(&queries, &absolute).phi_pattern(&pattern);
     let outcome = losat::api::run_collect(&search, inputs, &["6"]).unwrap();
     let expected: Vec<String> = outcome
         .hsps
@@ -3679,7 +3680,10 @@ fn a_phi_batch_s_records_and_values_are_under_its_first_query() {
     );
     let field = |record: &str, name: &str| {
         let key = format!("\"{name}\":");
-        let rest = &record[record.find(&key).unwrap_or_else(|| panic!("{name}: {record}")) + key.len()..];
+        let rest = &record[record
+            .find(&key)
+            .unwrap_or_else(|| panic!("{name}: {record}"))
+            + key.len()..];
         rest[..rest.find([',', '}']).unwrap()].to_owned()
     };
     let records = text(&streams[&STREAM_HITS]);
@@ -3702,7 +3706,11 @@ fn a_phi_batch_s_records_and_values_are_under_its_first_query() {
             .collect()
     };
     let values = text(&streams[&STREAM_SUBJECT_SCORES]);
-    assert_eq!(pairs(&values), pairs(&records), "stream 15 follows the records");
+    assert_eq!(
+        pairs(&values),
+        pairs(&records),
+        "stream 15 follows the records"
+    );
     for line in values.lines() {
         let texts = &line[line.find("\"text\":").unwrap() + 7..];
         let (cover, cover_text) = (field(line, "query_cover"), field(texts, "query_cover"));

@@ -16,8 +16,8 @@ use std::sync::Arc;
 use super::error::Error;
 use super::input::{Inputs, QueryEnd};
 use super::local_blast::{
-    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutputSink, PhiOccurrence,
-    ReportOutputs, ReportedSubject,
+    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutputSink, PhiOccurrence, ReportOutputs,
+    ReportedSubject,
 };
 use super::parts::Parts;
 use super::run::{

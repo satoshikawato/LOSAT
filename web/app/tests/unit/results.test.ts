@@ -56,6 +56,8 @@ interface Spec {
   readonly out0?: { readonly heading?: string; readonly section?: string };
   /** NCBI's table has no row for the subject (at its first HSP). */
   readonly noValues?: true;
+  /** The query has no letters (at the subject's first HSP): no Query Cover, its text `N/A` (NCBI's tabular qcovs). */
+  readonly noCover?: true;
 }
 
 const SPECS: readonly Spec[] = [
@@ -76,11 +78,12 @@ function subjectLines(specs: readonly Spec[]): Uint8Array {
     groups.set(key, [...(groups.get(key) ?? []), spec]);
   }
   const lines = [...groups.values()].map((hsps) => {
-    const { q, s, round, occurrence, noValues } = hsps[0]!;
+    const { q, s, round, occurrence, noValues, noCover } = hsps[0]!;
     const best = hsps.reduce((a, b) => (b.bits > a.bits ? b : a));
     const total = hsps.reduce((sum, hsp) => sum + hsp.bits, 0);
-    const numbers = { max_score: best.bits, total_score: total, query_cover: 10 * (s + 1), e_value: best.e, percent_identity: 90 + s };
-    const text = { max_score: `${best.bits} bits`, total_score: `${total} bits`, query_cover: `${10 * (s + 1)}%`, e_value: `${best.e} E`, percent_identity: `${90 + s}.00%` };
+    const cover = noCover ? null : 10 * (s + 1);
+    const numbers = { max_score: best.bits, total_score: total, query_cover: cover, e_value: best.e, percent_identity: 90 + s };
+    const text = { max_score: `${best.bits} bits`, total_score: `${total} bits`, query_cover: cover === null ? 'N/A' : `${cover}%`, e_value: `${best.e} E`, percent_identity: `${90 + s}.00%` };
     const none = { max_score: null, total_score: null, query_cover: null, e_value: null, percent_identity: null, text: null };
     return JSON.stringify({
       q_idx: q,
@@ -960,6 +963,44 @@ describe('ResultsBrowser', () => {
       // Empty to the eye (the words are visually hidden), with the words as its title.
       expect(cell(1, field), field).toMatch(new RegExp(`^<span [^>]*title="${words}"[^>]*><span class="visually-hidden">${words}</span></span>`));
       expect(cell(0, field), field).not.toContain('No value');
+    }
+  });
+
+  it("shows Query Cover N/A, as NCBI's tabular qcovs, where the query has no letters", async () => {
+    const { results } = setup({
+      specs: [
+        { q: 0, s: 0, bits: 50, e: 1e-16, coords: [5, 45, 1, 41] },
+        { q: 0, s: 1, bits: 95, e: 0, coords: [1, 9, 1, 9], noCover: true },
+      ],
+    });
+    await results.open('r1');
+    expect(results.state.get().subjects.find((s) => s.sIdx === 1)!.values?.query_cover).toBeNull();
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    const cell = (sIdx: number, field: string) => {
+      const row = html.slice(html.indexOf(`data-testid="subject-row-${sIdx}"`));
+      const at = row.indexOf(`data-field="${field}"`);
+      return row.slice(row.lastIndexOf('<span', at), row.indexOf('role="gridcell"', at));
+    };
+    // The engine's text with its title, as every other value: not the cells of a subject without a row in NCBI's table.
+    expect(cell(1, 'querycover')).toMatch(/^<span [^>]*title="N\/A"[^>]*>N\/A(?:<!---->)?<\/span>/);
+    expect(cell(1, 'maxscore')).toMatch(/^<span [^>]*title="95 bits"[^>]*>95 bits(?:<!---->)?<\/span>/);
+    expect(cell(0, 'querycover')).toMatch(/^<span [^>]*title="10%"[^>]*>10%(?:<!---->)?<\/span>/);
+    expect(html).not.toContain('No value');
+  });
+
+  it('keeps the engine order by Query Cover in both directions where the query has no letters', async () => {
+    const { results } = setup({
+      specs: [
+        { q: 0, s: 2, bits: 95, e: 0, coords: [1, 9, 1, 9], noCover: true },
+        { q: 0, s: 0, bits: 60, e: 1e-10, coords: [1, 50, 101, 150], noCover: true },
+        { q: 0, s: 1, bits: 50, e: 1e-16, coords: [5, 45, 1, 41], noCover: true },
+      ],
+    });
+    await results.open('r1');
+    const subjects = () => results.state.get().subjects.map((s) => s.sIdx);
+    for (const descending of [false, true]) {
+      results.setSubjectSort({ key: 'query_cover', descending });
+      expect(subjects(), `${descending}`).toEqual([2, 0, 1]);
     }
   });
 

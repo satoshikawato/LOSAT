@@ -179,7 +179,10 @@ export interface SubjectScores {
   readonly max_score: number | null;
   /** The sum of their bit scores. */
   readonly total_score: number | null;
-  /** The part of the query that they cover together, in percent. */
+  /**
+   * The part of the query that they cover together, in percent. Also null, alone, for a query without letters (psiblast's
+   * PHI-BLAST results under a record of length 0): NCBI's tabular writes its qcovs `N/A`, and so does `text`.
+   */
   readonly query_cover: number | null;
   /** The E value and the identity, in percent and not rounded, of the HSP of the highest bit score. */
   readonly e_value: number | null;
@@ -187,7 +190,7 @@ export interface SubjectScores {
   readonly text: SubjectScoresText | null;
 }
 
-/** The values of `SubjectScores` as NCBI writes them: `99.90%` for the identity, `100%` for the cover. */
+/** The values of `SubjectScores` as NCBI writes them: `99.90%` for the identity, `100%` for the cover (`N/A` for a query without letters). */
 export interface SubjectScoresText {
   readonly max_score: string;
   readonly total_score: string;

@@ -325,6 +325,8 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
         occurrences: Vec<PhiOccurrence>,
     }
     impl crate::api::local_blast::FormatObserver for Seen {
+        fn hsp_begin(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+        fn hsp_end(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
         fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
             self.occurrences = occurrences;
         }
@@ -364,7 +366,7 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
         let mut list = BlastpHitList::new(1);
         list.hsplist_array.push(BlastpHspList {
             oid: 0,
-            query_index: q_idx as usize,
+            query_index: q_idx,
             hsps: (0..hsps).map(|_| hsp(q_idx)).collect(),
             best_evalue: 1e-3,
         });

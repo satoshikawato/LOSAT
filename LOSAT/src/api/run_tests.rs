@@ -981,7 +981,11 @@ fn psiblast_archive_beside_other_formats_of_several_queries_and_of_a_pattern() {
 // with that query's length, and counts its rank among that query's records.
 #[test]
 fn a_phi_batch_has_its_records_under_its_first_query() {
-    let search = validate(Program::Psiblast, &["-num_iterations", "1", "-evalue", "1e-3"]).unwrap();
+    let search = validate(
+        Program::Psiblast,
+        &["-num_iterations", "1", "-evalue", "1e-3"],
+    )
+    .unwrap();
     let query_name = "tests/fasta/psiblast/ps8_e1_q3.faa";
     let (queries, _) =
         crate::api::read_inputs(&search, &std::fs::read(query_name).unwrap(), b"").unwrap();
@@ -1000,7 +1004,12 @@ fn a_phi_batch_has_its_records_under_its_first_query() {
     assert_eq!(rows.len(), outcome.hsps.len());
     for (record, row) in outcome.hsps.iter().zip(&rows) {
         let qseqid = row.split(|&byte| byte == b'\t').next().unwrap();
-        assert_eq!(record.query_id.as_bytes(), qseqid, "record {}", record.index);
+        assert_eq!(
+            record.query_id.as_bytes(),
+            qseqid,
+            "record {}",
+            record.index
+        );
         assert_eq!(record.query_id.as_bytes(), queries[record.q_idx].shown_id());
         assert_eq!(record.query_length, queries[record.q_idx].seq().len());
         assert!(record.occurrence.is_some(), "record {}", record.index);

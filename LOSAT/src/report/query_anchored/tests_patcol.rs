@@ -183,11 +183,11 @@ fn rows_without_a_feature_keep_the_width_of_their_ids() {
 
 #[test]
 fn a_letter_in_an_insertion_of_the_anchored_map_has_no_alignment_position() {
-    // `GetAlnPosFromSeqPos(row, seq_pos)` with its default `eNone`: -1 for a letter within an
-    // insert, a segment of the map anchored on the query where the query's row has no letters
-    // (alnmap.cpp:541-545, `seg.GetOffset()`), so a pattern whose first letter lies there has no
-    // feature on that row (`x_GetQueryFeatureList`, showalign.cpp:4383-4388). The query 0..=2,
-    // gap, 3..=5; the subject 0..=2, 3..=4 (the insert), 5..=7.
+    // `GetAlnPosFromSeqPos` with its default `eNone`: -1 for a letter within an insert, a
+    // segment of the map anchored on the query where the query's row has no letters (the
+    // letter's segment has an offset, alnmap.cpp:541-545), so a pattern whose first letter lies
+    // there has no feature on that row (`x_GetQueryFeatureList`, showalign.cpp:4383-4388). The
+    // query 0..=2, gap, 3..=5; the subject 0..=2, 3..=4 (the insert), 5..=7.
     let ds = Denseg {
         ids: vec![SeqKey::Query, SeqKey::Subject(0)],
         lens: vec![3, 2, 3],

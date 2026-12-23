@@ -374,7 +374,7 @@ impl<'a> core::marker::UnsafeUnpin for losat::api::Inputs<'a>
 impl<'a> core::panic::unwind_safe::RefUnwindSafe for losat::api::Inputs<'a>
 impl<'a> core::panic::unwind_safe::UnwindSafe for losat::api::Inputs<'a>
 pub struct losat::api::LosatAlloc
-impl core::alloc::global_alloc::GlobalAlloc for losat::api::LosatAlloc
+impl core::alloc::global::GlobalAlloc for losat::api::LosatAlloc
 pub unsafe fn losat::api::LosatAlloc::alloc(&self, core::alloc::layout::Layout) -> *mut u8
 pub unsafe fn losat::api::LosatAlloc::alloc_zeroed(&self, core::alloc::layout::Layout) -> *mut u8
 pub unsafe fn losat::api::LosatAlloc::dealloc(&self, *mut u8, core::alloc::layout::Layout)

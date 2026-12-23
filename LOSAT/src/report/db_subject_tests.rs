@@ -4176,39 +4176,51 @@ fn a_pairwise_report_neither_loads_nor_throws_a_found_subject() {
     }
 }
 
-// Review 1 of line DBID dlz-thr-f0, B1 (NCBI BLAST+ 2.17.0, blastp `mir` and `rev_qy` with
-// `BATCH_SIZE=1`): where a subject whose lookup throws on its id is found as a query by the scope
-// of one query batch and reported unfound in another batch of the same call, its throw is the
-// unfound report's alone (`HitLoads::thrown_in`): the found query's report writes the query's
-// record (no `Unknown`, no end of its report), in either order of the two batches.
+// Review 1 of line DBID dlz-thr-f0, B1 (NCBI BLAST+ 2.17.0, rows `db.thr.blastp.pm.b1.*` and
+// `db.thr.blastp.pyr.b1.*`, `BATCH_SIZE=1`): where a subject whose lookup throws on its id is
+// found as a query by the scope of one query batch and reported unfound in another batch of the
+// same call, its throw is the unfound report's alone (`HitLoads::thrown_in`): the found query's
+// report writes the query's record (no `Unknown`, no end of its report), in either order of the
+// two batches. The run ends only where the unfound report's first alignment is the throwing
+// subject's (outfmt 0, `AfterThrow::alignment_end`): `pyr.b1.pf0.f0`, qb's report after x001's,
+// exit status 255; where another subject's alignment comes first, the run goes on
+// (`pm.b1.pf0.f0`, qc's report shows DUP00005.1 first, exit status 0).
 #[test]
 fn a_throw_in_one_batch_is_not_the_throw_of_a_report_whose_batch_finds_the_subject() {
-    let parsed: Vec<ParsedSubject> = vec![ParsedSubject::new(one_defline(vec![gb("AAA00001", 1)]))
-        .unwrap()
-        .found_instead(Some(FoundInstead::ThrowsOnId(
+    let plain = |accession: &str| ParsedSubject::new(one_defline(vec![gb(accession, 1)])).unwrap();
+    // 0 throws on its id; 1 loads.
+    let parsed: Vec<ParsedSubject> = vec![
+        plain("AAA00001").found_instead(Some(FoundInstead::ThrowsOnId(
             crate::ncbi_exception::NcbiException::new(
                 crate::seqdb::isam::OBJECT_ID_GET_ID,
                 "Invalid choice selection",
             ),
-        )))];
+        ))),
+        plain("AAA00002"),
+    ];
     let subject = |key: usize| parsed.get(key);
     let read = |batch: usize| ReportRead {
         one_by_one: true,
         batch: Some(batch),
         prefetch_fails: false,
     };
-    let report = |batch: usize| {
+    // The report of batch `batch`, which describes and aligns the hits of the subjects `hits`.
+    let report = |batch: usize, hits: &[usize]| {
         (
             read(batch),
             ReportKeys::Pairwise(PairwiseReads {
-                hits: vec![vec![0]],
-                described: vec![0],
-                aligned: 1,
+                hits: hits.iter().map(|&key| vec![key]).collect(),
+                described: (0..hits.len()).collect(),
+                aligned: hits.len(),
             }),
         )
     };
-    // `found`: the report whose batch's scope finds subject 0; `unfound`: the other.
-    for (found, unfound) in [(1, 0), (0, 1)] {
+    // `found`: the report whose batch's scope finds subject 0, which shows it alone; `unfound`:
+    // the other, which shows `unfound_hits`.
+    let found_hits: &[usize] = &[0];
+    let cases: [(usize, &[usize]); 4] = [(1, &[1, 0]), (0, &[1, 0]), (0, &[0]), (1, &[0])];
+    for (found, unfound_hits) in cases {
+        let unfound = 1 - found;
         let run = RunLoads::new(Some(RunThrow::every_row(AfterThrow::SkipsAlignment {
             html: false,
         })));
@@ -4218,11 +4230,18 @@ fn a_throw_in_one_batch_is_not_the_throw_of_a_report_whose_batch_finds_the_subje
                 [(found, 0)].into_iter().collect(),
                 NO_HOLDER_LINES,
             ),
-            [report(0), report(1)],
+            (0..2).map(|batch| {
+                let hits = if batch == found {
+                    found_hits
+                } else {
+                    unfound_hits
+                };
+                report(batch, hits)
+            }),
             subject,
             |_, _| 0,
         );
-        let case = format!("found in report {found}");
+        let case = format!("found in report {found}, unfound report's hits {unfound_hits:?}");
         // The call's answer keeps the unfound report's throw.
         assert!(loads.thrown(0).is_some(), "{case}");
         assert!(loads.thrown_in(unfound, 0).is_some(), "{case}");
@@ -4235,7 +4254,8 @@ fn a_throw_in_one_batch_is_not_the_throw_of_a_report_whose_batch_finds_the_subje
         assert!(!loads.stops_report_in(found, 0), "{case}");
         assert!(loads.in_report(found).thrown(0).is_none(), "{case}");
         assert!(!loads.in_report(found).stops_report(0), "{case}");
-        assert!(!run.ended(), "{case}");
+        // The run ends at the unfound report's first alignment where that is subject 0's.
+        assert_eq!(run.ended(), unfound_hits[0] == 0, "{case}");
     }
     // Where the throw ends the report (`EndsReport`, outfmt 15 and 16): the unfound report's, not
     // the found one's.

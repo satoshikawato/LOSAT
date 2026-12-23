@@ -54,16 +54,16 @@ use crate::report::pairwise::psiblast_round::{
     write_psiblast_epilog, write_psiblast_round_report, ReportRound,
 };
 use crate::report::pairwise::{
-    archive_section_aborts, blastp_section_frees, blastx_section_hsps, refuse_other_row_section,
-    scan_mode_definition_bytes, section_aborts, section_merge_stop, tblastn_section_hsps,
-    tblastx_section_hsps, write_blastn_pairwise_prolog, write_blastn_pairwise_report,
-    write_blastp_epilog, write_blastp_pairwise_prolog, write_blastp_pairwise_window,
-    write_blastx_epilog, write_blastx_pairwise_report, write_blastx_prolog,
-    write_tblastn_pairwise_prolog, write_tblastn_pairwise_report, write_tblastx_pairwise_prolog,
-    write_tblastx_pairwise_report, Ancillary, BlastnIntro, BlastnPairwiseQuery,
-    BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport, BlastxPairwiseOptions,
-    PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit, PairwiseView, ReportRows, SumN,
-    TblastxPairwiseQuery, TblastxPairwiseReport,
+    archive_section_aborts, archive_section_hsps, blastp_section_frees, blastx_section_hsps,
+    refuse_other_row_section, scan_mode_definition_bytes, section_aborts, section_merge_stop,
+    section_without_matches, tblastn_section_hsps, tblastx_section_hsps,
+    write_blastn_pairwise_prolog, write_blastn_pairwise_report, write_blastp_epilog,
+    write_blastp_pairwise_prolog, write_blastp_pairwise_window, write_blastx_epilog,
+    write_blastx_pairwise_report, write_blastx_prolog, write_tblastn_pairwise_prolog,
+    write_tblastn_pairwise_report, write_tblastx_pairwise_prolog, write_tblastx_pairwise_report,
+    Ancillary, BlastnIntro, BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery,
+    BlastpPairwiseReport, BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge,
+    PairwiseHit, PairwiseView, ReportRows, SumN, TblastxPairwiseQuery, TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
 use crate::report::query_anchored::{
@@ -1810,6 +1810,7 @@ pub(super) fn print_object(
             (nucleotide, rows_nucleotide),
             rows,
             matrix,
+            view,
             (
                 keep_s_idx_end,
                 if view == PairwiseView::Pairwise {
@@ -3020,6 +3021,7 @@ fn object_query_reads<'r>(
             (nucleotide, rows_nucleotide),
             rows,
             matrix,
+            view,
             (usize::MAX, 0),
             None,
             (&mut hits, &mut seq),
@@ -3161,6 +3163,9 @@ fn validate_object_hits<'r>(
     let mut checked_prot: Vec<bool> = vec![false; sources.len()];
     let mut checked_nucl = CheckedExtents::new(sources.len());
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
+    // The queries with a Dense-seg without segments that a query-anchored section shows
+    // (`PairwiseEdge::NoSegments`), whose sections are checked for a group of them alone.
+    let mut no_segment_queries: Vec<bool> = vec![false; planned.len()];
     // The table's values that the reads below find are the writer's (`build_query_hits`).
     let table_unused = RefCell::new(Vec::new());
     let table_unread = RefCell::new(Vec::new());
@@ -3241,6 +3246,17 @@ fn validate_object_hits<'r>(
                          the Seq-aligns of the description table, which NCBI BLAST+'s alignment \
                          display reads",
                     ))
+                }
+                // A Dense-seg without segments that a query-anchored section shows: no letters
+                // are read, its scores alone (`build_query_hits`, as the `empty_rows` HSP below).
+                // Outfmt 0 reads its last segment: refused (NCBI's `CAlnMap` of no segment).
+                Err(ReadStop::Stop(Stop::Undefined(_)))
+                    if view != PairwiseView::Pairwise
+                        && matches!(align.dense_seg_none(), Ok(true)) =>
+                {
+                    hsp_scores(align, table_sink, readers).map_err(table_err)?;
+                    no_segment_queries[q] = true;
+                    continue;
                 }
                 Err(other) => return Err(read_stop(other)),
             };
@@ -3397,7 +3413,7 @@ fn validate_object_hits<'r>(
                 db,
                 (translated, !(nucleotide || rows_nucleotide)),
             );
-            if !has_self_hit && !check_frees && other_rows.is_empty() {
+            if !has_self_hit && !check_frees && other_rows.is_empty() && !no_segment_queries[q] {
                 continue;
             }
             q_subject_titles.clear();
@@ -3422,6 +3438,7 @@ fn validate_object_hits<'r>(
                 (nucleotide, rows_nucleotide),
                 translated,
                 matrix,
+                view,
                 (usize::MAX, 0),
                 None,
                 (&mut q_hits, &mut q_seq),
@@ -3447,8 +3464,7 @@ fn validate_object_hits<'r>(
                 (nucleotide, rows_nucleotide),
                 usize::try_from(block_query.length).unwrap_or(0),
                 &other_rows,
-                check_frees,
-                has_self_hit,
+                (check_frees, has_self_hit, no_segment_queries[q]),
                 &q_found,
             )?;
             refuse_other_row_section(
@@ -3520,7 +3536,8 @@ fn pairwise_reads(
 /// read with the table's scores, whose values go there by the HSP's index in `out` where they can
 /// give the table its row (`TableSink`, `report::pairwise::GivenRows`).
 /// `seq_out`: under `-sorthits 3`, the `seq_` scores of the HSPs kept (`PlannedQuery::seq_scores`),
-/// which the writer's sort compares.
+/// which the writer's sort compares. A Dense-seg without segments is read for its scores alone
+/// where the report's `view` is query-anchored (`PairwiseEdge::NoSegments`).
 #[allow(clippy::too_many_arguments)]
 fn build_query_hits<'r>(
     pq: &PlannedQuery<'_>,
@@ -3536,6 +3553,7 @@ fn build_query_hits<'r>(
     (nucleotide, rows_nucleotide): (bool, bool),
     translated: Option<Translated>,
     matrix: ScoringMatrix,
+    view: PairwiseView,
     (keep_s_idx_end, align_s_idx_end): (usize, usize),
     given: Option<&RefCell<Vec<(u32, TableValues)>>>,
     (out, seq_out): (&mut Vec<PairwiseHit>, &mut Vec<(u32, [f64; 2])>),
@@ -3612,6 +3630,19 @@ fn build_query_hits<'r>(
             Ok(ds) => ds,
             Err(ReadStop::Stop(_)) if rank as usize >= pq.unread_from => {
                 out.push(unconverted_hit(align, q_idx, s_idx, &context, None));
+                continue;
+            }
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2083
+            // A Dense-seg without segments in a query-anchored section: its subject is looked up
+            // and `CAlnMix::Add` adds no segment of it; the report reads its scores alone, as of
+            // a subject without a Bioseq (`no_bioseq_hit`: no columns).
+            Err(ReadStop::Stop(Stop::Undefined(_)))
+                if view != PairwiseView::Pairwise && matches!(align.dense_seg_none(), Ok(true)) =>
+            {
+                let mut hit =
+                    no_bioseq_hit(align, q_idx, s_idx, &context, scratch).map_err(read_stop)?;
+                hit.edge = PairwiseEdge::NoSegments;
+                out.push(hit);
                 continue;
             }
             Err(other) => return Err(read_stop(other)),
@@ -4642,8 +4673,7 @@ fn refuse_anchored_aborts(
     (nucleotide, rows_nucleotide): (bool, bool),
     query_length: usize,
     other_rows: &[(SeqKey, bool)],
-    check_frees: bool,
-    has_self_hit: bool,
+    (check_frees, has_self_hit, no_segments): (bool, bool, bool),
     found: &[bool],
 ) -> Result<()> {
     let io_error = |error: io::Error| anyhow::Error::from(error);
@@ -4657,6 +4687,48 @@ fn refuse_anchored_aborts(
     // HSP on the block query's row, and `validate_object_hits` refuses a translated section with
     // another query row before this check, so every key here is `Query`.
     let query_of = |hsp: usize| hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query);
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:157-181
+    // A frame group of Dense-segs without segments alone (`section_without_matches`): NCBI's
+    // merge reads a match of its empty list (SIGSEGV before the section's first byte). The
+    // section's HSPs are those of the object's writer.
+    if no_segments
+        && section_without_matches(
+            view,
+            sort,
+            q,
+            hits,
+            subject_titles,
+            parsed,
+            |group| match rows {
+                Some(Translated::Tblastx) => tblastx_section_hsps(
+                    num_alignments,
+                    group,
+                    (parsed, None),
+                    is_query,
+                    query_length,
+                ),
+                Some(Translated::Blastx) => {
+                    blastx_section_hsps(num_alignments, group, (parsed, None), is_query)
+                }
+                Some(Translated::Tblastn) => {
+                    tblastn_section_hsps(num_alignments, group, (parsed, None), is_query)
+                }
+                None => archive_section_hsps(
+                    num_alignments,
+                    group,
+                    parsed,
+                    (nucleotide, rows_nucleotide),
+                    (is_query, query_of),
+                    (other_rows, found),
+                ),
+            },
+        )
+    {
+        return Err(refused(
+            "a query-anchored section whose frame group holds only Seq-aligns without \
+             segments, whose merge NCBI BLAST+ starts with no match and crashes on",
+        ));
+    }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
     // NCBI merges TBLASTX's HSPs with `fForceTranslation`, every other program's with
     // `fPreserveRows`: the section of the object's own writer tells whether NCBI aborts.

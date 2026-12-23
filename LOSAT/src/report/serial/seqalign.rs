@@ -637,6 +637,21 @@ pub(crate) fn empty_row_segments(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2041-2043, 2061-2072
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:105-205
+/// The segments of `blast_formatter`'s Dense-seg without segments that a query-anchored section
+/// shows (`report::pairwise::PairwiseEdge::NoSegments`): none. An archive's Dense-seg carries no
+/// widths, so `DisplaySeqalign` puts it in the first frame group (the query's frame +1) and adds
+/// it with `fPreserveRows` (TBLASTX's with `fForceTranslation`, `Hsps::add_flags`); its rows
+/// have no strands that a segment reads.
+pub(crate) fn no_segments(segments: &mut Segments) -> crate::report::query_anchored::HspStrands {
+    segments.clear();
+    crate::report::query_anchored::HspStrands {
+        query_frame: 1,
+        ..Default::default()
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:783-786,834-836
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmatch.cpp:126-140
 /// The Dense-seg segments of a TBLASTN `-in_pssm -window_size 0` `-db` negative-frame NULLB-start

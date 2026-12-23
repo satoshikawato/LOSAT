@@ -633,8 +633,9 @@ impl SamDocument {
                 // more records reads its query row's stop, NCBI's exception "Row is empty"
                 // (`start` none, `add_rows`); a record that is not sorted (alone, or with `SR`) is
                 // made of the empty ranges, and `AddRow` writes its position as the reference
-                // range's start plus one in `int`, `INT_MAX + 1`: a signed overflow, no defined
-                // result, refused in the record's place (the records before it may throw first).
+                // range's start plus one in `int`, one past the largest `int`: a signed overflow,
+                // no defined result, refused in the record's place (the records before it may
+                // throw first).
                 if align.dense_seg.numseg() == 0 {
                     scratch.rows.push(Rendered {
                         start: None,

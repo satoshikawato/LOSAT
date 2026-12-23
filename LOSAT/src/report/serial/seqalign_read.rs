@@ -856,22 +856,35 @@ impl<'a> ReadAlign<'a> {
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:203-237
     // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:157-183, 386-388
     /// The Dense-seg that the SAM formatter reads of this Seq-align: `pair_dense_seg`, or, of a
-    /// Dense-seg without segments (`segments_none`; its two rows checked), one of no segment and
-    /// plus rows. NCBI's SAM formatter reads no last segment of it: the sort of a query's records
-    /// reads its query row's stop (`GetSeqStop`, which reads the strands only where the list
-    /// holds one: its exception "Row is empty"), and `CAlnMap` of it is made without a read
+    /// Dense-seg without segments (`dense_seg_none`), one of no segment and plus rows. NCBI's SAM
+    /// formatter reads no last segment of it: the sort of a query's records reads its query row's
+    /// stop (`GetSeqStop`, which reads the strands only where the list holds one: its exception
+    /// "Row is empty"), and `CAlnMap` of it is made without a read
     /// (`report::sam::SamDocument::query_aligns` decides each).
     pub(crate) fn sam_dense_seg(&self) -> Result<PairDenseg, ReadStop> {
-        if self.segs_variant != SegsVariant::Denseg || !self.segments_none() {
+        if !self.dense_seg_none()? {
             return self.pair_dense_seg();
         }
-        self.none_rows()?;
         Ok(PairDenseg::of_cells(
             Vec::new(),
             WidePositions::default(),
             [Strand::Plus; 2],
             [1, 1],
         ))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:105-205
+    /// Whether the Seq-align is a Dense-seg without segments (`segments_none`), its two rows
+    /// checked as `pair_dense_seg` checks them (a stop of that check is the read's). The writers
+    /// that read no segment of it take it so: SAM (`sam_dense_seg`) and the query-anchored
+    /// sections of `blast_formatter`, whose `CAlnMix::Add` registers its rows' sequences and adds
+    /// no segment (`report::pairwise::PairwiseEdge::NoSegments`).
+    pub(crate) fn dense_seg_none(&self) -> Result<bool, ReadStop> {
+        if self.segs_variant != SegsVariant::Denseg || !self.segments_none() {
+            return Ok(false);
+        }
+        self.none_rows()?;
+        Ok(true)
     }
 
     /// `pair_dense_seg` of a Dense-seg: its lists read as the reader keeps them (`IntList`), the

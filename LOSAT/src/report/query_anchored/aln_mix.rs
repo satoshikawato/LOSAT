@@ -1068,7 +1068,9 @@ impl Mix {
             }
         }
         let Some(&first_seq) = self.order.first().filter(|_| !order.is_empty()) else {
-            // (Every HSP of a section has a segment.)
+            // (A group whose HSPs have no segment, blast_formatter's Dense-segs without segments
+            // alone, is refused before the object's first byte:
+            // `pairwise::section_without_matches`. Every other HSP has a segment.)
             return Err(MixError::Internal("a mix without matches"));
         };
         let mut refseq = first_seq;

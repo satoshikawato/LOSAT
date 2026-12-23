@@ -438,6 +438,19 @@ impl Hsps {
         groups
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2053-2082
+    /// Whether a frame group (`groups`) holds HSPs and none of them a segment: blast_formatter's
+    /// Dense-segs without segments alone (`pairwise::section_without_matches`), whose merge NCBI
+    /// starts with no match (`aln_mix::Mix::merge`).
+    pub(crate) fn group_without_segments(&self) -> bool {
+        self.groups().iter().any(|indices| {
+            !indices.is_empty()
+                && indices
+                    .iter()
+                    .all(|&index| self.hsp(index).segments.is_empty())
+        })
+    }
+
     /// The flag that `DisplaySeqalign` adds HSP `strands`' Dense-seg with.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072

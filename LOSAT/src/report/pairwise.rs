@@ -578,6 +578,15 @@ pub(crate) enum PairwiseEdge {
     /// A unit variant, not a field of `Unconverted`: a second variant with data would end the
     /// enum's one-byte layout and grow `PairwiseHit` by 8 bytes.
     UnconvertedUntranslated,
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2083
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:105-205, 274-279
+    /// `blast_formatter`: a Dense-seg without segments (`ReadAlign::dense_seg_none`) that a
+    /// query-anchored section shows: after its subject's lookup, `CAlnMix::Add` registers its
+    /// rows' sequences and adds no segment, so the section has no row of it
+    /// (`section_hsps_of`). The hit carries its Seq-align scores alone (no columns). A frame
+    /// group of such HSPs alone has NCBI's merge read past its empty list of matches
+    /// (`section_without_matches`); outfmt 0 reads its last segment and is refused.
+    NoSegments,
 }
 
 impl PairwiseEdge {
@@ -4011,7 +4020,11 @@ fn section_hsps_of(
             .iter()
             .zip(&group.subject_hit_indices[&key])
         {
-            let strands = segments_of(hit, &mut segments);
+            let strands = if hit.edge == PairwiseEdge::NoSegments {
+                super::serial::seqalign::no_segments(&mut segments)
+            } else {
+                segments_of(hit, &mut segments)
+            };
             // A query row that is a subject's Bioseq has that subject's row (as a subject does).
             let query = match query_of(hsp) {
                 super::query_anchored::SeqKey::Subject(subject) => {
@@ -4670,6 +4683,39 @@ pub(crate) fn refuse_other_row_section(
     ))
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2053-2082
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:157-181
+/// Whether a frame group of the query-anchored section (`view`) of query `q_idx` of a
+/// blast_formatter archive holds HSPs and none of them a segment (each a Dense-seg without
+/// segments, `PairwiseEdge::NoSegments`): `CAlnMix::Add` of each succeeds (the group's
+/// `hasAln`), so `DisplaySeqalign` merges the group, whose first pass reads the match at the end
+/// of its empty list of matches (a null read; NCBI BLAST+ dies of SIGSEGV before the section's
+/// first byte). The section is the report's, as for `section_aborts`: `rows` the rows of its hits
+/// in the final order, sorted by `sort`, joined by `parsed`; its HSPs are those of the object's
+/// writer (`hsps_of`, which takes the section's aligned subjects). Asked before the object's
+/// first byte, only for a query with such a Seq-align.
+pub(crate) fn section_without_matches(
+    view: PairwiseView,
+    sort: super::hit_sort::ReportSort,
+    q_idx: usize,
+    rows: ReportRows<'_>,
+    subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
+) -> bool {
+    if view == PairwiseView::Pairwise {
+        return false;
+    }
+    blastp_report_group(
+        (view.report_sort(sort), false),
+        q_idx,
+        rows,
+        subject_titles,
+        section_joins(parsed),
+    )
+    .is_some_and(|group| hsps_of(&group).group_without_segments())
+}
+
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
 /// blast_formatter archive (`section_aborts`), whose HSPs are the writer's
 /// (`archive_section_hsps`: its query rows of the other molecule `other_rows` too, which the
@@ -4718,8 +4764,8 @@ pub(crate) fn archive_section_aborts(
 /// or the section's rows' marked (`Hsps::set_other_query_rows`) and the subjects' rows of their
 /// found molecules `found` (`Hsps::set_subject_proteins`), as `write_anchored_section` marks
 /// them: one producer for the checks before the object's first byte (`archive_section_aborts`,
-/// `refuse_other_row_section`).
-fn archive_section_hsps(
+/// `refuse_other_row_section`, `section_without_matches`).
+pub(crate) fn archive_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],

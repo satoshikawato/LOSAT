@@ -603,6 +603,87 @@ fn a_dense_seg_without_segments_is_read_as_each_ncbi_writer_reads_it() {
     let (status, out, err) = run(10);
     assert_eq!((*status, out.as_str()), (255, ""), "{err}");
     assert!(err.contains("Row is empty"), "{err}");
+    // A query-anchored section adds no row of it: the report of `-num_alignments 1`.
+    let (status, out, err) = run(11);
+    assert_eq!(*status, 0, "{err}");
+    assert_eq!(out, &run(12).1);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1539-1541,1585
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1101,1134
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2914,4271
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2053-2082
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:157-181
+// A query-anchored section whose shown Seq-aligns are Dense-segs without segments alone (line WQA
+// item D63-n0, review r1 M2), here Query_2's first hit. NCBI writes the one-line descriptions
+// before the alignments: a description of the hit reads its query row's range first
+// (`GetSeqStop`'s exception after the query's head, exit status 255, whatever
+// `-num_alignments`). Without one, each `CAlnMix::Add` succeeds, so NCBI merges the group, whose
+// first pass reads a match of its empty list (SIGSEGV before the section's first byte): refused
+// before any output. With a Seq-align of segments shown after it, the section is written as
+// without it.
+#[test]
+fn a_query_anchored_group_of_dense_segs_without_segments_alone_is_refused() {
+    let (text, start, end) = mixnh_denseg(0);
+    let archive = format!(
+        "{}segs denseg {{\n          dim 2,\n          numseg 0,\n          ids {{\n            \
+         local str \"Query_2\",\n            local str \"Subject_9\"\n          }},\n          \
+         starts {{ }},\n          lens {{ }}\n        }}{}",
+        &text[..start],
+        &text[end..]
+    );
+    // The archive without that Seq-align: Query_2's hits from its second.
+    let open = text[..start].rfind("\n      {").expect("the Seq-align");
+    let close = end + text[end..].find("\n      },").expect("the next Seq-align");
+    let without = format!("{}{}", &text[..open], &text[close + "\n      },".len()..]);
+    let run_on = |archive: &str, num_descriptions: &str, num_alignments: &str, outfmt: &str| {
+        run_words(
+            &[
+                "-archive",
+                "-",
+                "-num_descriptions",
+                num_descriptions,
+                "-num_alignments",
+                num_alignments,
+                "-outfmt",
+                outfmt,
+            ],
+            archive.as_bytes(),
+        )
+    };
+    let run = |num_descriptions: &str, num_alignments: &str, outfmt: &str| {
+        run_on(&archive, num_descriptions, num_alignments, outfmt)
+    };
+    for outfmt in ["1", "2", "3", "4"] {
+        // Described: the table's read of its range, NCBI's exception after the query's head.
+        for num_alignments in ["1", "2"] {
+            let (status, out, err) = run("1", num_alignments, outfmt);
+            assert_eq!(status, 255, "{outfmt} {num_alignments}: {err}");
+            assert!(
+                out.ends_with("\nQuery= mq1 query matching several subjects\n\nLength=600\n"),
+                "{outfmt} {num_alignments}: {out}"
+            );
+            assert!(
+                err.contains("Dense-seg stop: Row is empty"),
+                "{outfmt} {num_alignments}: {err}"
+            );
+        }
+        // Not described: the merge of it alone, refused before any output.
+        let (status, out, err) = run("0", "1", outfmt);
+        assert_eq!((status, out.as_str()), (1, ""), "{outfmt}: {err}");
+        assert!(
+            err.contains("whose frame group holds only Seq-aligns without segments"),
+            "{outfmt}: {err}"
+        );
+        // With the next hit's Seq-align of segments: the section without a row of it, the report
+        // of the archive without it.
+        let (status, out, err) = run("0", "2", outfmt);
+        assert_eq!(status, 0, "{outfmt}: {err}");
+        let (status, alone, err) = run_on(&without, "0", "1", outfmt);
+        assert_eq!(status, 0, "{outfmt}: {err}");
+        assert!(alone.contains("Query_2"), "{outfmt}: {alone}");
+        assert_eq!(out, alone, "{outfmt}");
+    }
 }
 
 // No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40):

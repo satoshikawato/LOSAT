@@ -409,20 +409,348 @@ fn corrupt(what: &str) -> String {
     format!("{CORRUPT}: {what}")
 }
 
-// SQLite 3.26.0: src/prepare.c:90 (sqlite3InitCallback: `sqlite3Atoi` of the column's text)
-/// The root page of a `sqlite_master` row of serial type `t` as SQLite's schema load takes it: an
-/// integer in the range of an `int` is itself, any other integer 0. `None` for a real, a text or a
-/// blob, of whose text SQLite takes the integer it starts with (not read here).
-fn schema_root(root: &Small, t: u32) -> Option<i32> {
-    root.int(t).map(|r| i32::try_from(r).unwrap_or(0))
+// SQLite 3.26.0: src/prepare.c:75-90 and :128 (sqlite3InitCallback), src/legacy.c:91 (sqlite3_exec
+// hands the callback each column as text), src/util.c:738-801 (sqlite3GetInt32, sqlite3Atoi)
+/// The root page that SQLite's schema load takes from the `rootpage` column of a `sqlite_master`
+/// row. The schema load gets every column as text and takes the root page as the integer that
+/// text starts with ([`Int32Text`]): an integer is its decimal digits, a real the text SQLite
+/// writes for it ([`real_text`]), a text or a blob its characters in the database's encoding
+/// (UTF-16 turned into UTF-8 first, an odd last byte dropped). A NULL, which also covers the
+/// reserved serial types 10 and 11 and a real that is not a number (SQLite reads such a real as
+/// NULL, src/vdbeaux.c:3577), fails the schema load.
+struct RootColumn {
+    enc: Enc,
+    /// The bytes of an integer or a real column.
+    small: Small,
+    text: Int32Text,
+    /// The first byte of a UTF-16 code unit whose second byte is still to come.
+    odd: Option<u8>,
 }
 
-/// The refusal of a root page that [`schema_root`] does not read (LOSAT's own limit).
-fn not_an_integer_root(name: &str) -> String {
-    format!(
-        "the root page of {name} in the taxonomy file is not stored as an integer, which this \
-         reader does not read"
-    )
+impl RootColumn {
+    fn new(enc: Enc) -> RootColumn {
+        RootColumn {
+            enc,
+            small: Small::new(),
+            text: Int32Text::Start,
+            odd: None,
+        }
+    }
+
+    /// The next bytes of the column.
+    fn push(&mut self, b: &[u8]) {
+        self.small.push(b);
+        for &c in b {
+            if matches!(self.text, Int32Text::Done(_)) {
+                return;
+            }
+            let unit = match (self.enc, self.odd.take()) {
+                (Enc::Utf8, _) => u16::from(c),
+                (_, None) => {
+                    self.odd = Some(c);
+                    continue;
+                }
+                (Enc::Utf16Le, Some(first)) => u16::from_le_bytes([first, c]),
+                (Enc::Utf16Be, Some(first)) => u16::from_be_bytes([first, c]),
+            };
+            // A character outside ASCII ends the integer as a character that is not part of it
+            // does: its UTF-8 bytes are all 0x80 or above.
+            self.text.char(u8::try_from(unit).map_or(0x80, |c| c.min(0x80)));
+        }
+    }
+
+    /// The root page of a column of serial type `t`: `None` for a NULL.
+    fn page(self, t: u32) -> Option<i32> {
+        let mut text = Int32Text::Start;
+        match t {
+            0 | 10 | 11 => return None,
+            7 => {
+                let r = f64::from_bits(be_uint(&self.small.buf[..self.small.len]));
+                if r.is_nan() {
+                    return None;
+                }
+                real_text(r, &mut text);
+            }
+            12.. => return Some(self.text.value()),
+            _ => {
+                for &c in self.small.int(t)?.to_string().as_bytes() {
+                    text.char(c);
+                }
+            }
+        }
+        Some(text.value())
+    }
+}
+
+/// The integer a text starts with, fed one character at a time, as SQLite's `sqlite3GetInt32`
+/// reads it, or 0 when it finds none: an optional sign, then decimal digits, of which leading
+/// zeros are skipped and at most 10 more may follow, giving a value in the range of an `int`; or,
+/// without a sign, `0x` or `0X` and at least one hexadecimal digit, of which leading zeros are
+/// skipped and at most 8 more may follow, giving a value below 2^31. The first character that
+/// does not fit ends the text (a NUL ends it too); a white space before the number is such a
+/// character.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Int32Text {
+    Start,
+    /// After a sign: a digit must follow.
+    Sign { neg: bool },
+    /// After a first `0`.
+    Zero,
+    /// After `0x`: a hexadecimal digit must follow.
+    ZeroX,
+    /// `n` decimal digits after the sign and the leading zeros make `v`.
+    Dec { neg: bool, v: i64, n: u32 },
+    /// `n` hexadecimal digits after `0x` and its leading zeros make `u`.
+    Hex { u: u32, n: u32 },
+    Done(i32),
+}
+
+impl Int32Text {
+    fn char(&mut self, c: u8) {
+        let digit = c.is_ascii_digit().then(|| i64::from(c - b'0'));
+        let hex = char::from(c).to_digit(16);
+        *self = match (*self, digit, hex) {
+            (Int32Text::Done(v), ..) => Int32Text::Done(v),
+            (Int32Text::Start, ..) if c == b'-' || c == b'+' => Int32Text::Sign { neg: c == b'-' },
+            (Int32Text::Start, Some(0), _) => Int32Text::Zero,
+            (Int32Text::Zero, ..) if c == b'x' || c == b'X' => Int32Text::ZeroX,
+            (Int32Text::ZeroX, _, Some(h)) => Int32Text::Hex { u: 0, n: 0 }.hex_digit(h),
+            (Int32Text::Start | Int32Text::Zero, Some(d), _) => {
+                Int32Text::Dec { neg: false, v: 0, n: 0 }.digit(d)
+            }
+            (Int32Text::Sign { neg }, Some(d), _) => Int32Text::Dec { neg, v: 0, n: 0 }.digit(d),
+            (Int32Text::Dec { .. }, Some(d), _) => self.digit(d),
+            (Int32Text::Hex { .. }, _, Some(h)) => self.hex_digit(h),
+            (state, ..) => Int32Text::Done(state.value()),
+        };
+    }
+
+    fn digit(self, d: i64) -> Int32Text {
+        match self {
+            Int32Text::Dec { n: 0, .. } if d == 0 => self,
+            Int32Text::Dec { n: 10, .. } => Int32Text::Done(0),
+            Int32Text::Dec { neg, v, n } => Int32Text::Dec {
+                neg,
+                v: v * 10 + d,
+                n: n + 1,
+            },
+            state => state,
+        }
+    }
+
+    fn hex_digit(self, h: u32) -> Int32Text {
+        match self {
+            Int32Text::Hex { n: 0, .. } if h == 0 => self,
+            Int32Text::Hex { n: 8, .. } => Int32Text::Done(0),
+            Int32Text::Hex { u, n } => Int32Text::Hex {
+                u: u * 16 + h,
+                n: n + 1,
+            },
+            state => state,
+        }
+    }
+
+    /// The integer of the text read so far, at its end.
+    fn value(self) -> i32 {
+        match self {
+            Int32Text::Done(v) => v,
+            Int32Text::Dec { neg, v, .. } => {
+                i32::try_from(if neg { -v } else { v }).unwrap_or(0)
+            }
+            Int32Text::Hex { u, .. } => i32::try_from(u).unwrap_or(0),
+            _ => 0,
+        }
+    }
+}
+
+// SQLite 3.26.0: src/vdbemem.c:378 (a real becomes the text "%!.15g"), src/printf.c:120-130 and
+// :470-570 (the conversion, in `long double`)
+/// The text SQLite writes for the real `r` (not a NaN), to its decimal point, fed to `text`. SQLite
+/// writes 15 significant digits in the format of `%g`: one digit before the point when the
+/// exponent is below -4 or above 14, else the integer part ("0" below 1). It computes them in
+/// `long double`, which on NCBI's x86-64 Linux build is the 80-bit extended format that [`Ext`]
+/// computes: the absolute value is divided by 10^k made of factors 1e100, 1e10 and 10 (doubles, so
+/// 1e100 is not exact) or multiplied by 1e8 and 10 until it lies in [1, 10); the double nearest
+/// 0.5e-14 got by multiplying 0.5 by 0.1 fourteen times is added (above 10, the sum is multiplied
+/// by 0.1 and k rises by one); then each digit is the integer part, the rest multiplied by 10. So a
+/// real a hair below a digit can give the digit below where an exact rounding gives the one above
+/// it (3.999999999999995e127 gives 3). An infinity is written "Inf" or "-Inf".
+fn real_text(r: f64, text: &mut Int32Text) {
+    if r < 0.0 {
+        text.char(b'-');
+    }
+    let a = r.abs();
+    if a.is_infinite() {
+        text.char(b'I');
+        return;
+    }
+    if a == 0.0 {
+        text.char(b'0');
+        return;
+    }
+    let mut v = Ext::from_f64(a);
+    let mut k = 0i32;
+    let mut scale = Ext::from_f64(1.0);
+    for (factor, step) in [(1e100, 100), (1e10, 10), (10.0, 1)] {
+        let factor = Ext::from_f64(factor);
+        while v >= factor.mul(scale) && k <= 350 {
+            scale = scale.mul(factor);
+            k += step;
+        }
+    }
+    v = v.div(scale);
+    let (tiny, e8, ten) = (Ext::from_f64(1e-8), Ext::from_f64(1e8), Ext::from_f64(10.0));
+    while v < tiny {
+        v = v.mul(e8);
+        k -= 8;
+    }
+    while v < Ext::from_f64(1.0) {
+        v = v.mul(ten);
+        k -= 1;
+    }
+    let mut half_unit = 0.5f64;
+    for _ in 0..14 {
+        half_unit *= 0.1;
+    }
+    v = v.add(Ext::from_f64(half_unit));
+    if v >= ten {
+        v = v.mul(Ext::from_f64(0.1));
+        k += 1;
+    }
+    let digits = match k {
+        ..=-5 | 15.. => 1,
+        ..=-1 => {
+            text.char(b'0');
+            return;
+        }
+        _ => k + 1,
+    };
+    for _ in 0..digits {
+        let (d, rest) = v.split();
+        text.char(b'0' + d);
+        v = rest.mul(ten);
+    }
+    text.char(b'.');
+}
+
+/// A number of the x87 80-bit extended format, 0 or positive and finite: `m` × 2^`e` with the top
+/// bit of the 64-bit significand `m` set (0 is `m` = 0, `e` = 0). Each operation rounds its exact
+/// result to 64 significant bits, to nearest with ties to even, as the x87 unit does in its
+/// default (extended) precision. Only what [`real_text`] needs: the exponents of its values stay
+/// far within the format's range, so there is no overflow, underflow or subnormal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Ext {
+    m: u64,
+    e: i32,
+}
+
+impl Ext {
+    const ZERO: Ext = Ext { m: 0, e: 0 };
+
+    /// A double, 0 or positive and finite, exactly.
+    fn from_f64(x: f64) -> Ext {
+        let bits = x.to_bits();
+        let (field, frac) = ((bits >> 52) as i32 & 0x7ff, bits & ((1 << 52) - 1));
+        let (m, e) = if field == 0 {
+            (frac, -1074)
+        } else {
+            (frac | 1 << 52, field - 1075)
+        };
+        if m == 0 {
+            return Ext::ZERO;
+        }
+        let shift = m.leading_zeros();
+        Ext {
+            m: m << shift,
+            e: e - shift as i32,
+        }
+    }
+
+    /// `n` × 2^`e`, plus less than 2^`e` more when `sticky`, rounded; `n` has more than 64
+    /// significant bits whenever `sticky` is set.
+    fn round(n: u128, e: i32, sticky: bool) -> Ext {
+        if n == 0 {
+            return Ext::ZERO;
+        }
+        let bits = 128 - n.leading_zeros() as i32;
+        if bits <= 64 {
+            let shift = 64 - bits;
+            return Ext {
+                m: (n << shift) as u64,
+                e: e - shift,
+            };
+        }
+        let shift = bits - 64;
+        let rest = n & ((1u128 << shift) - 1);
+        let half = 1u128 << (shift - 1);
+        let mut m = n >> shift;
+        if rest > half || (rest == half && (sticky || m & 1 == 1)) {
+            m += 1;
+        }
+        if m >> 64 != 0 {
+            Ext {
+                m: 1 << 63,
+                e: e + shift + 1,
+            }
+        } else {
+            Ext {
+                m: m as u64,
+                e: e + shift,
+            }
+        }
+    }
+
+    fn mul(self, o: Ext) -> Ext {
+        Ext::round(u128::from(self.m) * u128::from(o.m), self.e + o.e, false)
+    }
+
+    /// `self` / `o`, `o` not 0.
+    fn div(self, o: Ext) -> Ext {
+        if self.m == 0 {
+            return Ext::ZERO;
+        }
+        // 66 or 67 bits of the quotient and a sticky bit from the remainder
+        let (num, den) = (u128::from(self.m) << 64, u128::from(o.m));
+        let (q, r) = (num / den, num % den);
+        let (q2, r2) = ((r << 2) / den, (r << 2) % den);
+        Ext::round(q << 2 | q2, self.e - o.e - 66, r2 != 0)
+    }
+
+    fn add(self, o: Ext) -> Ext {
+        let (a, b) = if o.m == 0 || (self.m != 0 && self.e >= o.e) {
+            (self, o)
+        } else {
+            (o, self)
+        };
+        if b.m == 0 {
+            return a;
+        }
+        let d = (a.e - b.e) as u32;
+        let wide = u128::from(b.m) << 63;
+        let (low, sticky) = if d >= 127 {
+            (0, true)
+        } else {
+            (wide >> d, wide & ((1u128 << d) - 1) != 0)
+        };
+        Ext::round((u128::from(a.m) << 63) + low, a.e - 63, sticky)
+    }
+
+    /// The integer part (below 10 here) and the rest, which is exact.
+    fn split(self) -> (u8, Ext) {
+        if self.m == 0 || self.e <= -64 {
+            return (0, self);
+        }
+        let shift = -self.e as u32;
+        let int = self.m >> shift;
+        let rest = self.m & ((1u64 << shift) - 1);
+        (int as u8, Ext::round(u128::from(rest), self.e, false))
+    }
+}
+
+impl PartialOrd for Ext {
+    fn partial_cmp(&self, o: &Ext) -> Option<Ordering> {
+        Some((self.m != 0, self.e, self.m).cmp(&(o.m != 0, o.e, o.m)))
+    }
 }
 
 /// SQLite file format, section 1.8 "Variable-Length Integers": big-endian, 7 bits

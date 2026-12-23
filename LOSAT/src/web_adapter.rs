@@ -277,7 +277,9 @@ pub use crate::report::archive::read::import::StrategyReads;
 // The NCBI application start of a run (`api::start`, line RG item E1w-3a): the words that it reads
 // before the arguments (`preparse`, NCBI's scan of `-logfile`), the registry files that the host
 // registered (`RegistryFiles`), and where the run's files go (`RunFiles`: the file of `-logfile`).
-pub use crate::api::start::{CallerSink, CallerStart, ErrorSource};
+// A search of records takes the start's settings for the taxonomy database of its reports
+// (`give_subject_taxdb`, as `api::run`'s call takes its own; line RG-XT X7-2h K9).
+pub use crate::api::start::{give_subject_taxdb, CallerSink, CallerStart, ErrorSource};
 pub use crate::blastinput::ncbi_environment::{
     log_file, preparse, ApplicationSettings, Preparsed, RegistryFiles, TextPlace,
 };

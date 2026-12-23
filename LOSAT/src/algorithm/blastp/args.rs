@@ -426,9 +426,9 @@ pub struct BlastpArgs {
     pub app: BlastpApp,
     /// The `[BLAST] BLASTDB` setting through which a `-subject` search's tabular reports look for
     /// the taxonomy database (`common::database::subject_taxonomy`), which a search of records of
-    /// the library (`api::run`) reads from the call's application settings when a report looks
-    /// every taxid up; `None` elsewhere (the command line passes its settings, LOSAT Web has no
-    /// files). Not a public option.
+    /// the library (`api::run`) or of LOSAT Web (`web/adapter`) takes from its run's application
+    /// settings (`api::start::give_subject_taxdb`); `None` on the command line, which passes its
+    /// settings. Not a public option.
     pub taxdb_setting: Option<crate::algorithm::common::database::TaxdbSetting>,
     /// The settings by which the options' resolution looks up the file of an ungapped search's
     /// `-matrix` that NCBI's tables do not have (`ResolvedBlastpArgs::matrix_file`): the command
@@ -864,9 +864,9 @@ pub struct ResolvedBlastpArgs {
     traceback_hitlist: usize,
     /// Whether `taxdb.bti` is on NCBI's search path for a `-subject` search whose custom tabular
     /// report looks every taxid up (`x_CheckTaxDB`; `common::database::subject_taxonomy`, asked
-    /// where the command line asks, `blast_engine.rs` `open_search_database`); false otherwise,
-    /// and in LOSAT Web, which has no files. A `-db` search asks its database
-    /// (`BlastpDatabase::taxdb_found`).
+    /// where the command line asks, `blast_engine.rs` `open_search_database`, and by the searches
+    /// of the library and of LOSAT Web with their run's settings); false otherwise. A `-db` search
+    /// asks its database (`BlastpDatabase::taxdb_found`).
     pub subject_taxdb_found: bool,
     /// The taxonomy database of a `-subject` search's organism report (outfmt 18), made with
     /// `subject_taxdb_found` (`common::database::SubjectTaxdb`); `None` otherwise.

@@ -5974,3 +5974,62 @@ fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
         let _ = std::fs::remove_file(&same_path);
     }
 }
+
+/// Line RG-XT item X7-6e: a query read with a `>?` gap line and a subject of its defline whose
+/// letters hold the gap's run are one record under `-parse_deflines`, as NCBI's reader makes one
+/// raw Bioseq of both (rows `pd.self.gap.*`, NCBI's bytes): one reading of them (`read_inputs`)
+/// writes the command line's reports (before: it refused the query, whose mark took the gap apart
+/// from its run).
+#[test]
+fn a_query_with_a_gap_and_the_subject_of_its_run_are_one_record() {
+    let fasta = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fasta/outfmt0")
+            .join(name)
+    };
+    let options: &'static [&'static str] = &["-parse_deflines"];
+    for (program, query, subject, formats) in [
+        (
+            Program::Blastp,
+            "pd_self_gap_p.faa",
+            "pd_self_gap_ps.faa",
+            &["0", "6"][..],
+        ),
+        (
+            Program::Tblastx,
+            "pd_self_gap_n.fna",
+            "pd_self_gap_ns.fna",
+            &["1", "6"][..],
+        ),
+    ] {
+        let case = Case {
+            program,
+            query: "",
+            subject: "",
+            options,
+            formats: &[],
+        };
+        let (query_path, subject_path) = (fasta(query), fasta(subject));
+        let search = validate(program, options).unwrap();
+        let (queries, subjects) = read_inputs(
+            &search,
+            &std::fs::read(&query_path).unwrap(),
+            &std::fs::read(&subject_path).unwrap(),
+        )
+        .unwrap_or_else(|error| panic!("{program}: {error}"));
+        let inputs = Inputs::new(&queries, &subjects)
+            .named(query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        for outfmt in formats {
+            let outcome = run_collect(&search, inputs, &[outfmt])
+                .unwrap_or_else(|error| panic!("{program} -outfmt {outfmt}: {error}"));
+            let (bytes, _) = cli(&case, &query_path, &subject_path, outfmt);
+            assert!(
+                outcome.reports[0].bytes == bytes,
+                "{program} -outfmt {outfmt}\n--- api\n{}\n--- cli\n{}",
+                String::from_utf8_lossy(&outcome.reports[0].bytes),
+                String::from_utf8_lossy(&bytes)
+            );
+            assert!(!outcome.hsps.is_empty(), "{program} -outfmt {outfmt}");
+        }
+    }
+}

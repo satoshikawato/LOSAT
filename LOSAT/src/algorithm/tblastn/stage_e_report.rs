@@ -2143,6 +2143,8 @@ fn found_query_rows(
             letters: RowSource::Held(letters, u64::try_from(offset)?),
             size: u64::try_from(offset + letters.len())?,
             protein: true,
+            // A protein's letters can hold a stored `-` (`RowSequence::gap_letters`).
+            gap_letters: true,
         })
     }
     let letters = RowLetters {

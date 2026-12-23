@@ -270,10 +270,11 @@ for (const place of ['notice', 'alignments'] as const) {
     await page.keyboard.press('Tab');
     expect.soft(await focused(page), 'Tab after Try again pressed').toBe(ids.cancel);
 
-    // The job ends by itself with the focus on its Cancel.
+    // The job ends by itself with the focus on its Cancel. The job is a run in the queue of the runs: it is given the time
+    // of a run (waitStatus), as in the first test; under load it took more than the 5 s of a check.
     await cancel.focus();
     await page.clock.resume();
-    await expect(notice).toHaveAttribute('data-made', 'ready');
+    await expect(notice).toHaveAttribute('data-made', 'ready', { timeout: 120_000 });
     await expect(cancel).toHaveCount(0);
     await expect.soft(holder, 'the job ended').toBeFocused();
     await page.keyboard.press('Tab');
@@ -376,7 +377,8 @@ for (const place of ['Download All', 'Outputs'] as const) {
     await paste(page, 'subject', THREE_SUBJECTS);
     await submit(page);
     await waitStatus(page, 1, 'completed');
-    await expect(madeNotice(page)).toHaveAttribute('data-made', /^(ready|failed)$/);
+    // The text made from the run's archive is a job in the queue of the runs: it is given the time of a run.
+    await expect(madeNotice(page)).toHaveAttribute('data-made', /^(ready|failed)$/, { timeout: 120_000 });
     const ids =
       place === 'Download All'
         ? { button: 'results-download-all', key: 'Enter', step: 'Tab', next: 'verification-badge' }

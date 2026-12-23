@@ -3819,9 +3819,10 @@ the same bytes (frozen rows `db.kb12ic.deltablast.pa1.*`); why NCBI does is not 
 the `pir` tree. Alias databases: `al1` (`aA`: `lcl|AB12|gb||AB12 ^A pir|AB12`; `aB`:
 `pir|AB12`), `al2` (`aA`, `aBx`: `gb|AB34|NAMEX` best, `pir|AB12`), `al3` and `al4` (`aAh`, the same lines as `aA` with
 letters that hit too, then `aB` or `aBx`), `al5` (`aN`: `lcl|ABCDE12|gb||ABCDE12 ^A pir|ABCDE12`; `aM`:
-`pir|ABCDE12`, a name of 5 letters that NCBI does not pack); NCBI orders an alias's volumes by name. The archives of
-`blastp -db al1`, `al3` and `al5` are blast_formatter's rows `kb12id2_al*` (`tests/blast_formatter/cases.tsv`, line RG-KB
-item 12i-d2). The query is `zq.faa` (`lcl|zzq`). Where `gb|AB34|NAMEX` is reported, NCBI
+`pir|ABCDE12`, a name of 5 letters that NCBI does not pack), `al6` (`aN`, then `aZ`: `pir|ABCDE12`), `al7` (`aP`:
+`gb|AB000001.1| ^A gb|AB000002.1|`; `aQ`: `gb|AB000002.1|`); NCBI orders an alias's volumes by name. The archives of
+`blastp -db al1`, `al3`, `al5`, `al6` and `al7` are blast_formatter's rows `kb12id2_al*` (`tests/blast_formatter/cases.tsv`,
+line RG-KB item 12i-d2). The query is `zq.faa` (`lcl|zzq`). Where `gb|AB34|NAMEX` is reported, NCBI
 writes `-db`'s `pir|AB12`, Unknown or warns `Failed to retrieve sequence pir|AB12|`; where no handle blocks the name it
 writes the line's sequence; LOSAT refuses both (DECISIONS KB-12ic-1).
 The outfmt 0 rows `db.kb12ic.blastp.al4.f0` and `db.kb12ic.deltablast.g2.f0` refuse where LOSAT reads the

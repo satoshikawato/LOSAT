@@ -4600,3 +4600,50 @@ kb12id2_al5_5	-archive in/kb12id2_al5.asn -outfmt 5
 kb12id2_al5_6c	-archive in/kb12id2_al5.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
 kb12id2_al5_16	-archive in/kb12id2_al5.asn -outfmt 16
 kb12id2_al5_18	-archive in/kb12id2_al5.asn -outfmt 18
+# Rows kb12id2_al6_0 to kb12id2_al7_np6 (line RG-KB item 12i-d2, agents i12d7 and i12d8 of ad-RG-KB-78, 2026-12-23): as the rows kb12id2_al1_0 to kb12id2_al5_18 before them (NCBI BLAST+ 2.17.0 on ws, env_blast, three identical runs per row; archives of `blastp -query ../db_search/kb12ic/zq.faa -db ../db_search/kb12ic/al<n> -outfmt 11`, the same bytes in two runs), by remaining-gaps-20261112/K/kb/m78/i12d7/ws/s2.sh. al6 (aN `lcl|ABCDE12|gb||ABCDE12` with `pir|ABCDE12` on its second line, then aZ `pir|ABCDE12`): the hit pir|ABCDE12| (aZ's letters) names aN's sequence, whose Bioseq (gb||ABCDE12, aN's letters) NCBI writes: a `pir` accession alone that does not pack finds a Bioseq by its name alone too (seq_id_tree.cpp's FindMatch asks the name match on both branches). al7 (aP `gb|AB000001.1|` with `gb|AB000002.1|` on its second line, then aQ `gb|AB000002.1|`): the hits gb|AB000002.1| (aQ's letters) and gb|AB000001.1| name aP's sequence, whose Bioseq NCBI writes for both, with each hit's description line by its own id (`AB000002.1 acc two`, `AB000001.1 loc one`); LOSAT writes the same bytes (dev 643ea78254 too). LOSAT gives NCBI's bytes in every row. NCBI ran al6 with an aN of the same letters and ids built at 1:29 PM; the posted date of al6 is the later of its volumes' (aZ's, 1:29 PM), so aN's earlier date in this copy (the al5 rows') changes no byte.
+kb12id2_al6_0	-archive in/kb12id2_al6.asn -outfmt 0
+kb12id2_al6_0h	-archive in/kb12id2_al6.asn -html -outfmt 0
+kb12id2_al6_1	-archive in/kb12id2_al6.asn -outfmt 1
+kb12id2_al6_2	-archive in/kb12id2_al6.asn -outfmt 2
+kb12id2_al6_3	-archive in/kb12id2_al6.asn -outfmt 3
+kb12id2_al6_4	-archive in/kb12id2_al6.asn -outfmt 4
+kb12id2_al6_5	-archive in/kb12id2_al6.asn -outfmt 5
+kb12id2_al6_6	-archive in/kb12id2_al6.asn -outfmt 6
+kb12id2_al6_6c	-archive in/kb12id2_al6.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al6_7	-archive in/kb12id2_al6.asn -outfmt 7
+kb12id2_al6_7c	-archive in/kb12id2_al6.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al6_10	-archive in/kb12id2_al6.asn -outfmt 10
+kb12id2_al6_10c	-archive in/kb12id2_al6.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al6_13	-archive in/kb12id2_al6.asn -outfmt 13 -out @OUT@/o.json
+kb12id2_al6_14	-archive in/kb12id2_al6.asn -outfmt 14 -out @OUT@/o.xml
+kb12id2_al6_15	-archive in/kb12id2_al6.asn -outfmt 15
+kb12id2_al6_16	-archive in/kb12id2_al6.asn -outfmt 16
+kb12id2_al6_17	-archive in/kb12id2_al6.asn -outfmt 17
+kb12id2_al6_17sqsr	-archive in/kb12id2_al6.asn -outfmt "17 SQ SR"
+kb12id2_al6_18	-archive in/kb12id2_al6.asn -outfmt 18
+kb12id2_al6_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al6.asn -outfmt 0
+kb12id2_al6_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al6.asn -outfmt 5
+kb12id2_al6_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al6.asn -outfmt 6
+kb12id2_al7_0	-archive in/kb12id2_al7.asn -outfmt 0
+kb12id2_al7_0h	-archive in/kb12id2_al7.asn -html -outfmt 0
+kb12id2_al7_1	-archive in/kb12id2_al7.asn -outfmt 1
+kb12id2_al7_2	-archive in/kb12id2_al7.asn -outfmt 2
+kb12id2_al7_3	-archive in/kb12id2_al7.asn -outfmt 3
+kb12id2_al7_4	-archive in/kb12id2_al7.asn -outfmt 4
+kb12id2_al7_5	-archive in/kb12id2_al7.asn -outfmt 5
+kb12id2_al7_6	-archive in/kb12id2_al7.asn -outfmt 6
+kb12id2_al7_6c	-archive in/kb12id2_al7.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al7_7	-archive in/kb12id2_al7.asn -outfmt 7
+kb12id2_al7_7c	-archive in/kb12id2_al7.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al7_10	-archive in/kb12id2_al7.asn -outfmt 10
+kb12id2_al7_10c	-archive in/kb12id2_al7.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id2_al7_13	-archive in/kb12id2_al7.asn -outfmt 13 -out @OUT@/o.json
+kb12id2_al7_14	-archive in/kb12id2_al7.asn -outfmt 14 -out @OUT@/o.xml
+kb12id2_al7_15	-archive in/kb12id2_al7.asn -outfmt 15
+kb12id2_al7_16	-archive in/kb12id2_al7.asn -outfmt 16
+kb12id2_al7_17	-archive in/kb12id2_al7.asn -outfmt 17
+kb12id2_al7_17sqsr	-archive in/kb12id2_al7.asn -outfmt "17 SQ SR"
+kb12id2_al7_18	-archive in/kb12id2_al7.asn -outfmt 18
+kb12id2_al7_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al7.asn -outfmt 0
+kb12id2_al7_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al7.asn -outfmt 5
+kb12id2_al7_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al7.asn -outfmt 6

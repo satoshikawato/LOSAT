@@ -171,11 +171,15 @@ fn an_oid_left_out_is_named_past_the_included_ordinal_ids() {
     let filter = filter_of(3, &[1, 2]);
     assert_eq!(filter.count(), 2);
     assert_eq!(
-        (0..4).map(|oid| filter.outside_ordinal(oid)).collect::<Vec<_>>(),
+        (0..4)
+            .map(|oid| filter.outside_ordinal(oid))
+            .collect::<Vec<_>>(),
         [Some(2), None, None, None]
     );
     assert_eq!(
-        (0..6).map(|ordinal| filter.outside_oid(ordinal)).collect::<Vec<_>>(),
+        (0..6)
+            .map(|ordinal| filter.outside_oid(ordinal))
+            .collect::<Vec<_>>(),
         [None, None, Some(0), None, None, None]
     );
     assert_eq!(OidMap(Some(&filter)).oid(2).get(), 0);
@@ -183,7 +187,9 @@ fn an_oid_left_out_is_named_past_the_included_ordinal_ids() {
     // Every OID out: each one's own ordinal id from 0 on.
     let none = filter_of(3, &[]);
     assert_eq!(
-        (0..3).map(|oid| none.outside_ordinal(oid)).collect::<Vec<_>>(),
+        (0..3)
+            .map(|oid| none.outside_ordinal(oid))
+            .collect::<Vec<_>>(),
         [Some(0), Some(1), Some(2)]
     );
 }

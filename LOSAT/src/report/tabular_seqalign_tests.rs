@@ -344,7 +344,7 @@ fn a_row_without_letters_throws_where_the_counts_block_reads_it() {
     use CountsRead::*;
     for (align, fields, expected) in [
         // Row 1's chunks in row 0's range never throw; its letters after row 0's; `sstart`
-        // reads `GetSeqStart(1)`. `sframe` alone opens no counts' block.
+        // reads row 1's start (`GetSeqStart`). `sframe` alone opens no counts' block.
         (&no_subject, "qseqid sseqid length gaps gapopen", None),
         (&no_subject, "qseqid qstart qend qframe", None),
         (&no_subject, "qseqid sframe", None),

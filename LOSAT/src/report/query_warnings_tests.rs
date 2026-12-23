@@ -252,9 +252,13 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     let mut sink = log.clone();
     report.write_all(b"{0}\n").unwrap();
     let mut posts = HitPosts::new(false);
-    posts.mark(2, 1, |texts| texts.write_all(b"T1\n")).unwrap();
-    posts.mark(2, 2, |_| Ok(())).unwrap();
-    posts.mark(2, 3, |texts| texts.write_all(b"T3\n")).unwrap();
+    posts
+        .mark(2, 1, None, |texts| texts.write_all(b"T1\n"))
+        .unwrap();
+    posts.mark(2, 2, None, |_| Ok(())).unwrap();
+    posts
+        .mark(2, 3, None, |texts| texts.write_all(b"T3\n"))
+        .unwrap();
     posts
         .write(
             b",\n{1}\n",
@@ -275,8 +279,12 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink).with_subject_reads(&reads);
     let mut posts = HitPosts::new(warnings.reads_with_texts(0));
-    posts.mark(0, 5, |texts| texts.write_all(b"P5\n")).unwrap();
-    posts.mark(4, 6, |texts| texts.write_all(b"P6\n")).unwrap();
+    posts
+        .mark(0, 5, None, |texts| texts.write_all(b"P5\n"))
+        .unwrap();
+    posts
+        .mark(4, 6, None, |texts| texts.write_all(b"P6\n"))
+        .unwrap();
     write_hit_posts(b"<H5><H6>", &posts, 0, &mut report, Some(&mut warnings)).unwrap();
     drop(warnings);
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
@@ -290,7 +298,7 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
         "{lost}"
     );
     let mut marks = HitPosts::new(true);
-    marks.mark(0, 5, |_| Ok(())).unwrap();
+    marks.mark(0, 5, None, |_| Ok(())).unwrap();
     let mut alone = Vec::new();
     write_hit_posts(b"<H5><H6>", &marks, 0, &mut alone, None).unwrap();
     assert_eq!(alone, b"<H5><H6>");
@@ -355,6 +363,73 @@ fn a_hits_title_read_posts_after_its_load_and_before_its_lookups() {
     assert_eq!(text, format!("A\n{t5}P5\n<H5><H6><H7>{t7}<H7>"));
 }
 
+// Line RL4 item xml-hitposts-stream (review 2 of #2056, finding N1): the marks of a query's `Hit`s
+// hold no text of their reads' posts, which a long title with k bytes that NCBI replaces makes k
+// of, each as long as the title; each is made where it is written, one at a time and in its own
+// write, as the other formats write a read's posts (`TitleDecodes::write_read`) and as NCBI posts
+// each (objistr.cpp:1884). The writer's own texts stay where it made them.
+#[test]
+fn a_hits_title_posts_are_made_one_at_a_time_where_they_are_written() {
+    use crate::report::serial::encoder::{ReplacedChar, ReplacedPosts, StreamPosition};
+    let title: std::sync::Arc<[u8]> = std::sync::Arc::from(&[b'a'; 4096][..]);
+    let posts = ReplacedPosts::new(
+        "blastn",
+        (20..28)
+            .map(|byte| ReplacedChar {
+                trace: "Blast-def-line-set.E.title".to_string(),
+                byte: 0xE9,
+                position: StreamPosition::Byte(byte),
+                string: title.clone(),
+                fixed: 0,
+            })
+            .collect(),
+    );
+    let texts: Vec<Vec<u8>> = posts.texts().collect();
+    assert!(texts.iter().all(|text| text.len() > 4096));
+    let mut decodes = TitleDecodes::default();
+    decodes.insert(3, posts);
+    let hit = crate::report::blast_xml::XmlHit {
+        id: b"gnl|BL_ORD_ID|3",
+        title: b"t",
+        accession: b"3",
+        len: 10,
+        taxid: 0,
+        taxonomy: crate::report::blast_xml::records::UNNAMED,
+        descriptions: &[],
+        defline_thrown: false,
+        unloaded: false,
+        lookup_throws: None,
+    };
+    let mut marks = HitPosts::new(false);
+    marks.hit(0, &hit, 3, Some(&decodes), |_| Ok(())).unwrap();
+    marks
+        .hit(4, &hit, 4, Some(&decodes), |texts| texts.write_all(b"L4\n"))
+        .unwrap();
+    marks.hit(8, &hit, 5, Some(&decodes), |_| Ok(())).unwrap();
+    assert_eq!(
+        marks.texts, b"L4\n",
+        "the marks hold no text of a read's posts"
+    );
+    /// Each write that the diagnostics take.
+    #[derive(Default)]
+    struct Writes(Vec<Vec<u8>>);
+    impl Write for Writes {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.push(bytes.to_vec());
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let (mut report, mut sink) = (Vec::new(), Writes::default());
+    write_posts_to(b"<H3><H4><H5>", &marks, 0, &mut report, &mut sink, None).unwrap();
+    assert_eq!(report, b"<H3><H4><H5>");
+    let mut want = texts;
+    want.push(b"L4\n".to_vec());
+    assert_eq!(sink.0, want, "one write for each text, in order");
+}
+
 /// A JSON report that raised an exception its report function catches (line DBID pfoff-1: the
 /// `Hit` of a subject whose lookup throws): the separator before it stays, the texts of the
 /// loads of the `Hit`s before it come after it, the read of the subject that throws and those
@@ -370,7 +445,9 @@ fn the_post_of_a_caught_exception_follows_the_loads_before_it() {
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink).with_subject_reads(&reads);
     let mut posts = HitPosts::new(warnings.reads_with_texts(0));
-    posts.mark(2, 1, |texts| texts.write_all(b"T1\n")).unwrap();
+    posts
+        .mark(2, 1, None, |texts| texts.write_all(b"T1\n"))
+        .unwrap();
     posts.document(crate::report::blast_xml::DocumentPosts {
         cut: true,
         ..Default::default()

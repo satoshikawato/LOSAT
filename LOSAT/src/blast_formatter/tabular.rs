@@ -60,9 +60,9 @@ use crate::report::tabular::{
     TabularQuery, TabularRows, TabularSpec, TabularTaxonomy, TabularWriter,
 };
 use crate::report::tabular_seqalign::{
-    caught_hsp, reads_letters, row_hsp, row_plan, row_reads, row_scores, subject_scores,
-    GeneticCodes, RowBuffers, RowCodes, RowContext, RowLetters, RowPlan, RowSequence, RowSource,
-    SubjectScores,
+    caught_hsp, query_coverage_catches, reads_letters, row_hsp, row_plan, row_reads, row_scores,
+    subject_scores, GeneticCodes, RowBuffers, RowCodes, RowContext, RowLetters, RowPlan,
+    RowSequence, RowSource, SubjectScores,
 };
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
@@ -4616,15 +4616,14 @@ pub(super) fn print_object(
     // (`subject_header_texts`).
     let subject_headers =
         commented && inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some();
+    // The rows' lookups, which the object's replay makes and the rows' reads follow.
+    let row_lookups = RowLookups::of(&spec, blastn);
     let aligns = PrefetchAligns {
         sets,
         alignments,
         runs: prefetches(prefetch_limit, sets),
         locations: true,
-        rows: RowIds::Fields {
-            query: query_block(&spec),
-            subject: spec.reads_subject_bioseq(),
-        },
+        rows: RowIds::Fields(row_lookups),
         cut: inputs.hitlist,
         headers: subject_headers.then(|| inputs.subject_index.get()),
         kept: None,
@@ -4693,6 +4692,7 @@ pub(super) fn print_object(
         made,
         length_throws: &length_throws,
         lookups: QueryLookups::new(),
+        row_lookups,
     };
     let mut plans: Vec<QueryPlan<'_>> = Vec::with_capacity(sets.len());
     let mut stop: Option<NcbiStop> = None;
@@ -5198,7 +5198,7 @@ pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) alignments: &'p [V<'a>],
     pub(super) runs: bool,
     pub(super) locations: bool,
-    pub(super) rows: RowIds,
+    pub(super) rows: RowIds<'p>,
     pub(super) cut: u32,
     pub(super) headers: Option<u32>,
     pub(super) kept: Option<&'p KeptAnswers>,
@@ -5557,13 +5557,11 @@ pub(super) struct SubjectScope {
 
 /// The Seq-ids of each Seq-align that a format's rows look up, in order ([`PrefetchAligns`]).
 #[derive(Clone, Copy)]
-pub(super) enum RowIds {
+pub(super) enum RowIds<'s> {
     /// The query's, then the subject's (the XML, XML2 and JSON reports).
     QuerySubject,
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:778-838
-    /// The query's where the rows print a field of its block (`query`, [`query_block`]), then
-    /// the subject's where they read its Bioseq (`subject`, `reads_subject_bioseq`).
-    Fields { query: bool, subject: bool },
+    /// The tabular rows' ([`RowLookups`], which the rows' reads follow too, `PrePass::row`).
+    Fields(RowLookups<'s>),
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181, 210
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:48, 90-93
     /// The reference's, then the target's (SAM): the query is the reference, or with `SR`
@@ -5594,10 +5592,18 @@ pub(super) enum RowIds {
     },
 }
 
-impl RowIds {
-    /// The rows (0: query, 1: subject) whose Seq-ids a Seq-align's lookups take, in order.
-    fn rows(self) -> [Option<usize>; 2] {
-        match self {
+impl RowIds<'_> {
+    /// The lookups of the Seq-ids of `align` that the rows make, in order, each by `look` of the
+    /// row (0: query, 1: subject) and its Seq-id, which returns whether it found a Bioseq: the
+    /// tabular rows' [`RowLookups::walk`], the others' the same rows of every Seq-align; `false`
+    /// where a read throws (the lookups end there).
+    fn walk(
+        self,
+        align: &ReadAlign<'_>,
+        mut look: impl FnMut(usize, &ParsedSeqId) -> bool,
+    ) -> bool {
+        let rows = match self {
+            RowIds::Fields(lookups) => return lookups.walk(align, look),
             RowIds::QuerySubject
             | RowIds::Pairwise { .. }
             | RowIds::RefTarget {
@@ -5606,9 +5612,117 @@ impl RowIds {
             RowIds::RefTarget {
                 subject_reference: true,
             } => [Some(1), Some(0)],
-            RowIds::Fields { query, subject } => [query.then_some(0), subject.then_some(1)],
             RowIds::TaxSubjects { .. } => [Some(1), None],
+        };
+        for row in rows.into_iter().flatten() {
+            let Ok(id) = align.seq_id(row) else {
+                return false;
+            };
+            look(row, id);
         }
+        true
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-130
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:791-792
+/// The one owner of the Seq-ids that a tabular row (`-outfmt 6`, `7`, `10`, `20`) of a field
+/// list looks up in NCBI's scope, in `CBlastTabularInfo::SetFields`' order; the object's replay
+/// makes them ([`Self::walk`], `SubjectScope::rows_of`), and the row's reads follow the same
+/// fields (`PrePass::row`), so each row reads the answer of its own lookups, which the scope
+/// keeps:
+/// 1. the query block's lookup of the query id (`query`: `qseqid`, `qgi`, `qacc`, `qaccver`,
+///    `qcovhsp`, `TabularSpec::reads_query`), then the subject block's of the subject id
+///    (`subject`, `TabularSpec::reads_subject_bioseq`); a block whose lookup finds no Bioseq,
+///    or whose query coverage throws (`RowPlan::leaves`), ends the row at its `catch`
+///    (`bioseqs_found` false) after both blocks;
+/// 2. in the counts' block (`TabularSpec::opens_counts`, by the Seq-align's identities with
+///    `nident` alone), `GetWholeAlnSeqString`'s lookups of the query id, then the subject id
+///    (`letters`, `reads_letters`: `qseq`, `sseq`, `positive`, `ppos`, `btop`, and `nident`,
+///    `mismatch` and `pident` but under BLASTN's `SetNoFetch`; `CAlnVec::GetBioseqHandle`
+///    throws where it finds no Bioseq, and the object ends there);
+/// 3. in that block of a Std-seg (`kTranslated`), `GetFrame`'s lookup of the query id
+///    (`frames[0]`: `qframe`, `frames`), then the subject id (`frames[1]`: `sframe`, `frames`).
+///
+/// A lookup that the scope kept before (the same handle) changes nothing. Line RG-F3 item
+/// WKF-L3, review 7 M-1: a row of `pident` or `sseq` without the subject's id fields looks the
+/// subject up at its own turn (cells `Rs_6p`, `Rs_6q`, `Pz_6sq0`, `Rn_6p`, `Rn_6q`, NCBI BLAST+
+/// 2.17.0 rc 0, each twice).
+#[derive(Clone, Copy)]
+pub(super) struct RowLookups<'s> {
+    spec: &'s TabularSpec,
+    pub(super) query: bool,
+    pub(super) subject: bool,
+    pub(super) letters: bool,
+    pub(super) frames: [bool; 2],
+}
+
+impl<'s> RowLookups<'s> {
+    /// The lookups of the rows of `spec` in a report of BLASTN (`blastn`, `SetNoFetch`) or not.
+    pub(super) fn of(spec: &'s TabularSpec, blastn: bool) -> Self {
+        RowLookups {
+            spec,
+            query: spec.reads_query(),
+            subject: spec.reads_subject_bioseq(),
+            letters: reads_letters(spec, blastn),
+            frames: [
+                spec.has_any(&[TabularField::QueryFrame, TabularField::Frames]),
+                spec.has_any(&[TabularField::SubjectFrame, TabularField::Frames]),
+            ],
+        }
+    }
+
+    /// The lookups of the row of `align` in order, each made by `look` of the row (0: query, 1:
+    /// subject) and its Seq-id, which returns whether it found a Bioseq; `false` where a read of
+    /// the row throws before or at a lookup, and the object ends there (`PrePass::row`): its
+    /// scores, a Seq-id, a letters' lookup that finds no Bioseq, a frame's of a row on the minus
+    /// strand (`GetFrame` reads the length of the null handle). The reads that the counts' block
+    /// makes between the lookups (the Dense-seg, the letters, the translation) end the object at
+    /// the row's reads, after which nothing reads the scope.
+    pub(super) fn walk(
+        &self,
+        align: &ReadAlign<'_>,
+        mut look: impl FnMut(usize, &ParsedSeqId) -> bool,
+    ) -> bool {
+        let Ok(scores) = row_scores(align, self.spec) else {
+            return false;
+        };
+        let mut found = true;
+        for (row, block) in [(0, self.query), (1, self.subject)] {
+            if block {
+                let Ok(id) = align.seq_id(row) else {
+                    return false;
+                };
+                found &= look(row, id) && (row == 1 || !query_coverage_catches(align));
+            }
+        }
+        let identities = usize::try_from(scores.num_ident()).unwrap_or(0);
+        if !found || !self.spec.opens_counts(&identities) {
+            return true;
+        }
+        let translated = align.variant() == "std";
+        // (row, looked up, whether no Bioseq throws): the letters', then the frames'.
+        let lookups = [
+            (0, self.letters, true),
+            (1, self.letters, true),
+            (0, translated && self.frames[0], false),
+            (1, translated && self.frames[1], false),
+        ];
+        for (row, looks, letters) in lookups {
+            if !looks {
+                continue;
+            }
+            let Ok(id) = align.seq_id(row) else {
+                return false;
+            };
+            if !look(row, id)
+                && (letters || matches!(align.row_strand(row), Ok(Strand::Minus) | Err(_)))
+            {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -5973,22 +6087,33 @@ impl SubjectScope {
         Ok(answers)
     }
 
-    /// The lookups of the Seq-ids of the rows `rows` of each Seq-align of the first `cut`
-    /// subjects of the result set `set` (`PruneSeqalign`); `false` where a read throws (the
-    /// lookups end there).
-    fn rows_of(&mut self, held: ScopeHeld<'_, '_>, set: &[V<'_>], rows: RowIds, cut: u32) -> bool {
+    /// The lookups of the Seq-ids that the rows `rows` make of each Seq-align of the first `cut`
+    /// subjects of the result set `set` (`PruneSeqalign`, [`RowIds::walk`]), each answer saying
+    /// whether a Bioseq was found ([`Self::found_by`]); `false` where a read throws (the lookups
+    /// end there).
+    fn rows_of(
+        &mut self,
+        held: ScopeHeld<'_, '_>,
+        set: &[V<'_>],
+        rows: RowIds<'_>,
+        cut: u32,
+    ) -> bool {
         let Ok(kept) = super::archive::prune_seqalign_len(set, cut, |_, _| {}) else {
             return false;
         };
-        for align in iter_set(&set[..kept], false) {
-            for row in rows.rows().into_iter().flatten() {
-                let Ok(id) = align.seq_id(row) else {
-                    return false;
-                };
-                let _ = self.find(held, id);
-            }
+        iter_set(&set[..kept], false)
+            .all(|align| rows.walk(&align, |_, id| self.found_by(held, id)))
+    }
+
+    /// The lookup of `id` ([`Self::find_after_queries`]) and whether it found a Bioseq: a query
+    /// Bioseq, or a `-subject` Bioseq (the first added of an untitled tie,
+    /// [`SubjectMiss::taken`]); a miss that LOSAT does not decide counts as found (its row
+    /// refuses where it reads the answer).
+    fn found_by(&mut self, held: ScopeHeld<'_, '_>, id: &ParsedSeqId) -> bool {
+        match self.find_after_queries(held, id) {
+            Err(_) => true,
+            Ok(answer) => !matches!(answer.or_else(SubjectMiss::taken), Ok(None)),
         }
-        true
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
@@ -6372,19 +6497,6 @@ fn post_row_texts(
     Ok(())
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:778-786
-/// Whether the rows of `spec` print a field of the query block (`qseqid`, `qgi`, `qacc`,
-/// `qaccver`, `qcovhsp`), which looks the Seq-align's query id up in the scope.
-fn query_block(spec: &TabularSpec) -> bool {
-    spec.has_any(&[
-        TabularField::QuerySeqId,
-        TabularField::QueryGi,
-        TabularField::QueryAccession,
-        TabularField::QueryAccessionVersion,
-        TabularField::QueryCovHsp,
-    ])
-}
-
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:153-160, 294-316
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-270
@@ -6546,6 +6658,8 @@ struct PrePass<'p, 'b, 'r> {
     length_throws: &'p [bool],
     /// The scope's lookups of the rows' query ids.
     lookups: QueryLookups<'r>,
+    /// The Seq-ids that each row looks up ([`RowLookups`]), whose fields the reads follow.
+    row_lookups: RowLookups<'p>,
 }
 
 impl<'p> PrePass<'p, '_, '_> {
@@ -6587,8 +6701,13 @@ impl<'p> PrePass<'p, '_, '_> {
         let query = self.lookups.entry(self.scope.queries, q_idx);
         // A query location's database sequence has no sequence map of the request.
         let [query_key, subject_key] = row_keys((q_idx, query), &subjects.sources[s_idx]);
-        let query_block = query_block(spec);
-        let subject_block = spec.reads_subject_bioseq();
+        let RowLookups {
+            query: query_block,
+            subject: subject_block,
+            letters,
+            frames,
+            ..
+        } = self.row_lookups;
         // A subject that no Bioseq holds: an empty Bioseq handle (`FailedLookup::empty_handle`).
         let no_bioseq = matches!(subjects.sources[s_idx], SubjectSource::NoBioseq(_));
         let made = &self.made;
@@ -6679,13 +6798,13 @@ impl<'p> PrePass<'p, '_, '_> {
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
         // `CAlnVec` reads the query row's letters first: a query that the scope does not give
         // throws there, unless the row has left at the query block's catch (`RowPlan::leaves`).
-        if !query.found() && !plan.leaves && reads_letters(spec, self.blastn) {
+        if !query.found() && !plan.leaves && letters {
             let exception = crate::report::tabular::unresolved_row(query_id);
             return Err(at_row(
                 crate::cli::NativeError::exception(&exception).into(),
             ));
         }
-        if reads_letters(spec, self.blastn) {
+        if letters {
             // A query location's letters are its database sequence's, read at the row.
             let keys = [query_key, subject_key];
             self.maps.set(self.scope, keys);
@@ -6749,12 +6868,8 @@ impl<'p> PrePass<'p, '_, '_> {
         // `GetFrame` of a translated alignment reads `GetBioseqLength` of each row on the minus
         // strand, after `GetWholeAlnSeqString` may have made its sequence map.
         if let Some(strands) = plan.translated_strands() {
-            let need = [
-                spec.has_any(&[TabularField::QueryFrame, TabularField::Frames]),
-                spec.has_any(&[TabularField::SubjectFrame, TabularField::Frames]),
-            ];
             for (i, key) in [query_key, subject_key].into_iter().enumerate() {
-                if need[i] && strands[i] == Strand::Minus {
+                if frames[i] && strands[i] == Strand::Minus {
                     // `GetBioseqLength` of the null Bioseq handle of a query that the scope does
                     // not give.
                     if i == 0 && !query.found() {

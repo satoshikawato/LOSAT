@@ -5582,6 +5582,12 @@ pub(super) struct SubjectScope {
     before: ScopeIndex,
     found: Vec<bool>,
     resolved: FxHashMap<FoundKey, (ScopeAnswer, u32)>,
+    /// The query Bioseqs that the query data source gave for each handle that it answered
+    /// ([`Self::queries_found`]): the binding of that handle for the rest of the object, as
+    /// `resolved` is of a `-subject` Bioseq's.
+    queries_bound: FxHashMap<FoundKey, Finds>,
+    /// The bytes of the last [`FoundKey`] made (`write_found_key`), reused by each lookup.
+    key: Vec<u8>,
     /// Whether the object is an XML2/JSON object 2..N, before which NCBI added the `-subject`
     /// Bioseqs again ([`Self::seed`]).
     readded: bool,
@@ -5877,6 +5883,8 @@ impl SubjectScope {
             before: ScopeIndex::default(),
             found: vec![false; count],
             resolved: FxHashMap::default(),
+            queries_bound: FxHashMap::default(),
+            key: Vec::new(),
             readded: false,
             turn: 0,
             handles,
@@ -6033,21 +6041,55 @@ impl SubjectScope {
         held: ScopeHeld<'_, '_>,
         id: &ParsedSeqId,
     ) -> std::result::Result<ScopeAnswer, Finds> {
-        let key = FoundKey::of(id);
-        if let Some((answer, _)) = key.as_ref().and_then(|key| self.resolved.get(key)) {
-            return Ok(answer.clone());
+        let keyed = self.key_of(id);
+        if keyed {
+            if let Some((answer, _)) = self.resolved.get(self.key.as_slice()) {
+                return Ok(answer.clone());
+            }
+            if let Some(&queries) = self.queries_bound.get(self.key.as_slice()) {
+                return Err(queries);
+            }
         }
         if let Some(handles) = &mut self.handles {
             handles.add_ids([id]);
         }
         let own = OwnKeys::of(id);
-        let queries = (held.queries_hold).and_then(|holds| holds(&own, id, self.blockers()));
-        if let Some(queries) = queries {
+        if let Some(queries) = self.queries_found(held, keyed, &own, id) {
             return Err(queries);
         }
         let answer = self.unresolved(held, &own, id, self.blockers());
+        let key = keyed.then(|| FoundKey(self.key.clone()));
         self.keep(held.subjects, key, &answer);
         Ok(answer)
+    }
+
+    /// Writes the [`FoundKey`] bytes of `id` into `self.key` (`write_found_key`); `false` for an
+    /// id without one (each of its lookups is made again).
+    fn key_of(&mut self, id: &ParsedSeqId) -> bool {
+        self.key.clear();
+        write_found_key(id, &mut self.key)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1857-1880, 2195-2240
+    /// The query Bioseqs that the query data source, which the scope asks first, finds for `id`
+    /// (own keys `own`; `held.queries_hold`, none in a run of query locations), kept as the
+    /// binding of its handle where it has one (`keyed`, its key in `self.key`): NCBI's scope binds
+    /// a handle at its first resolution (`x_GetBioseq_Info` keeps the `CBioseq_ScopeInfo` found),
+    /// so a later lookup of the handle reads the binding ([`Self::find_after_queries`]), as it
+    /// reads a `-subject` Bioseq's (`resolved`).
+    fn queries_found(
+        &mut self,
+        held: ScopeHeld<'_, '_>,
+        keyed: bool,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+    ) -> Option<Finds> {
+        let queries = (held.queries_hold).and_then(|holds| holds(own, id, self.blockers()))?;
+        if keyed {
+            self.queries_bound
+                .insert(FoundKey(self.key.clone()), queries);
+        }
+        Some(queries)
     }
 
     /// The `-subject` Bioseqs' answer of [`Self::find_after_queries`]: none where a query Bioseq
@@ -6063,11 +6105,15 @@ impl SubjectScope {
     /// the match of the data source, whatever was found before). Returns whether no `-subject`
     /// Bioseq holds it.
     fn find_by_source(&mut self, held: ScopeHeld<'_, '_>, own: &OwnKeys, id: &ParsedSeqId) -> bool {
-        let key = FoundKey::of(id);
-        if let Some((answer, _)) = key.as_ref().and_then(|key| self.resolved.get(key)) {
+        let keyed = self.key_of(id);
+        if let Some((answer, _)) = keyed
+            .then(|| self.resolved.get(self.key.as_slice()))
+            .flatten()
+        {
             return matches!(answer, Ok(None));
         }
         let answer = self.finds_in(held, false, own, id, self.blockers());
+        let key = keyed.then(|| FoundKey(self.key.clone()));
         self.keep(held.subjects, key, &answer);
         matches!(answer, Ok(None))
     }
@@ -6134,13 +6180,14 @@ impl SubjectScope {
                     handles.add_ids(firsts.iter().copied());
                 }
                 for id in firsts {
-                    let own = OwnKeys::of(id);
                     // `GetBlobs` asks the data sources by priority: the query data source's ids
-                    // are not asked of the `-subject` Bioseqs'.
-                    if held
-                        .queries_hold
-                        .is_some_and(|holds| holds(&own, id, self.blockers()).is_some())
-                    {
+                    // are not asked of the `-subject` Bioseqs' (and their handles are bound).
+                    let keyed = self.key_of(id);
+                    if keyed && self.queries_bound.contains_key(self.key.as_slice()) {
+                        continue;
+                    }
+                    let own = OwnKeys::of(id);
+                    if self.queries_found(held, keyed, &own, id).is_some() {
                         continue;
                     }
                     // NCBI's servers are asked for an unheld id ([`PREFETCH_ELSEWHERE`]).

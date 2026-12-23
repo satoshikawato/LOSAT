@@ -3,9 +3,11 @@
   accession in the Seq-align ids of `-outfmt 11`, `15` and `16`, and name a database entry with several definition
   lines by its accession's line (also in `-outfmt 0` and the tabular `sseqid` and `sacc`); `blast_formatter` names
   the `-subject` sequences of `-outfmt 15` and `16` the same way. A value that NCBI BLAST+ cannot read (`junk`)
-  is reported where NCBI BLAST+ reports it, at the first rank of a gi, with a message that names the environment
-  variable; the program stops there with NCBI BLAST+'s exit status, except `blast_formatter` `-outfmt 0`, `1`,
-  `3`, `5`, `13` to `16` and `18`, which go on as NCBI BLAST+ does and complete the report with exit status 0.
+  is reported where NCBI BLAST+ reports it, at the first rank of a gi (with several query batches, in NCBI BLAST+'s
+  order: a gi query of a later batch is ranked after the reports of the batches before it), with a message that
+  names the environment variable; the program stops there with NCBI BLAST+'s exit status, except
+  `blast_formatter` `-outfmt 0`, `1`, `3`, `5`, `13` to `16` and `18`, which go on as NCBI BLAST+ does and complete
+  the report with exit status 0.
   Runs that rank no gi complete as without the value. In the mask-information formats, `convert2blastmask`,
   `dustmasker`, `segmasker` and `windowmasker` write the message before the empty document that NCBI BLAST+
   still writes.

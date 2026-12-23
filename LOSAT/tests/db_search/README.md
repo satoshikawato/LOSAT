@@ -3979,3 +3979,11 @@ them with `-subject`, `-parse_deflines`, `BATCH_SIZE=50` (one query per batch) a
 the first entry's `gi` takes the failed read (the post) and the entry is skipped; the last query repeats the ids of the
 first local one, which LOSAT's blastn reads again from the query file in its later batch, with the same records as the
 first reading (exit 0, four rows).
+`bp_bo_q.fa`, `bn_bo_q.fa` and `tn_bo_q.faa` (review 3 B2 of 2026-12-24) are query files of two entries with the same
+letters, `lcl|q1` first and a `gi` second (`gi|999|emb|CAA09998.1|` or `gi|999|emb|X09998.1|`): 105 protein
+letters, `qn.fa`'s 300 bases and `qt.faa`'s 29 letters. The rows `db.sre.<bp|bn|tx|tn>.db.bo.*`
+(`<program>.sre.tsv`; blastp with `bp_bo_q.fa`, blastn and tblastx with `bn_bo_q.fa`, tblastn with `tn_bo_q.faa`)
+search `sp_mix` or `sn_mix` with `-parse_deflines` and `SEQ_ID_PREFER_ACCESSION_OVER_GI=junk`: with a `BATCH_SIZE`
+that the first entry fills (100, tblastn 20) the `gi` entry's read of the rank comes in the next batch, so the first
+batch's report fails first at a subject's `gi` (NCBI's exit status 255, its post and exception report, nothing written);
+without it both entries are one batch and the `gi` entry's read fails first (NCBI's FASTA reader's query error, exit 1).

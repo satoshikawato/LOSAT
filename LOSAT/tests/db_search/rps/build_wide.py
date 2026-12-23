@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The profile database rps_wide and its variant rps_wide_ug (line PS, series PR, item PS12m).
 
-No NCBI counterpart: test inputs for build.sh. Two subcommands:
+No NCBI counterpart: test inputs for build.sh. Three subcommands:
 
   build_wide.py tile F101.smp K OUT.smp
       Tiles the PSSM of f101 (build.sh: psiblast PSSM with the scores dropped) K times: a profile of
@@ -17,6 +17,14 @@ No NCBI counterpart: test inputs for build.sh. Two subcommands:
       cells reversed (every hit of the later group before every hit of the earlier one), rotated by
       a third, and with the first and the last hit swapped, in turn; the cell's first hit stays in
       the cell, the others in the overflow run (the layout is unchanged).
+
+  build_wide.py tile-freq RPS_MINI.freq K OUT.freq
+      Writes the .freq of one profile whose frequency ratios are those of rps_mini's first profile
+      (f101, 190 columns) repeated K times, as the tiled PSSM holds them: a header of one profile
+      of K x 190 + 1 rows, f101's 190 rows K times, then its last row (the profile's end). With
+      K = 700 it is rps_wide_tiled.freq (line RL4 item aux-k-zero-search), which a row puts in
+      place of rps_wide's left-out .freq (`!freq=rps_wide_tiled.freq.gz`) so that composition-based
+      statistics and deltablast's domain search can run on rps_wide.
 """
 
 import re
@@ -55,6 +63,24 @@ def tile(src: str, k: int, out: str) -> None:
     open(out, "w").write(text)
 
 
+FREQ_MAGIC = 7703
+FREQ_ROW = 28 * 4
+
+
+def tile_freq(src: str, k: int, out: str) -> None:
+    data = open(src, "rb").read()
+    magic, count = struct.unpack_from("<2i", data, 0)
+    assert magic == FREQ_MAGIC and count >= 1, (magic, count)
+    offsets = struct.unpack_from(f"<{count + 1}i", data, 8)
+    rows_at = 8 + 4 * (count + 1)
+    assert len(data) == rows_at + FREQ_ROW * offsets[-1], (len(data), offsets)
+    columns = offsets[1] - offsets[0] - 1
+    first = data[rows_at : rows_at + FREQ_ROW * columns]
+    end = data[rows_at + FREQ_ROW * columns : rows_at + FREQ_ROW * (columns + 1)]
+    header = struct.pack("<4i", FREQ_MAGIC, 1, 0, columns * k + 1)
+    open(out, "wb").write(header + first * k + end)
+
+
 def ungroup(src: str, out: str) -> None:
     data = bytearray(open(src, "rb").read())
     assert struct.unpack_from("<i", data, 32)[0] == HEADER
@@ -88,6 +114,8 @@ def ungroup(src: str, out: str) -> None:
 if __name__ == "__main__":
     if sys.argv[1] == "tile" and len(sys.argv) == 5:
         tile(sys.argv[2], int(sys.argv[3]), sys.argv[4])
+    elif sys.argv[1] == "tile-freq" and len(sys.argv) == 5:
+        tile_freq(sys.argv[2], int(sys.argv[3]), sys.argv[4])
     elif sys.argv[1] == "ungroup" and len(sys.argv) == 4:
         ungroup(sys.argv[2], sys.argv[3])
     else:

@@ -453,7 +453,7 @@ impl<'o> Output<'o> {
     pub(super) fn write_structured(
         &mut self,
         report: &[u8],
-        hits: &HitPosts,
+        hits: &HitPosts<'_>,
         query: usize,
         diag: &mut Diag,
     ) -> anyhow::Result<()> {
@@ -467,7 +467,7 @@ impl<'o> Output<'o> {
     pub(super) fn write_structured_part(
         &mut self,
         report: &[u8],
-        hits: &HitPosts,
+        hits: &HitPosts<'_>,
         query: usize,
         carry: &mut PartCarry,
         last: bool,

@@ -67,7 +67,7 @@ use crate::report::tabular_seqalign::{
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{
-    compare, compare_ordered, match_keys_hashed, ordered_key, tabular_id, Sic, TabularId,
+    compare, compare_ordered, ordered_key, tabular_id, MatchIndex, Sic, TabularId,
 };
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
@@ -457,72 +457,39 @@ fn refused(what: &str) -> anyhow::Error {
 /// earlier; one whose first id is not its best id, the later query whose first id is; a query
 /// without a result id its own.
 /// `None` where no query's Seq-id matches the result's: NCBI's report takes no query there and NCBI
-/// BLAST+ 2.17.0 crashes (`structured::shown_or_refused` refuses it). One pass over the queries'
-/// match keys (`defline_set::match_keys_hashed`, which every pair that matches shares), sorted, so
-/// that each result compares the queries of its keys alone, the least first. A result whose Seq-id
-/// is its query's own (the same id: a Bioseq whose first id is its best) has the keys of its query,
-/// the index's of the query: one walk over the index answers those, and only a result whose walk
-/// finds no query reads its keys again.
+/// BLAST+ 2.17.0 crashes (`structured::shown_or_refused` refuses it). Each result compares the
+/// queries that share a key with its Seq-id alone, the least first (`defline_set::MatchIndex`); a
+/// result whose Seq-id is its query's own (the same id: a Bioseq whose first id is its best) is
+/// not compared with its own query, which it matches (`compare`: each alternative's `Match` is
+/// reflexive where the id has the values that its keys hash), so no query after its own comes
+/// first: it is looked up as its query is added (`MatchIndex::add_first`, the id's keys hashed
+/// once), the other results once every query is added.
 pub(super) fn shown_of(ids: &[QueryIds<'_>]) -> Vec<Option<usize>> {
-    let query_id = |s: usize| ids[s][0];
-    // The index's keys are compared with its own alone: the faster hasher (`match_keys_hashed`).
-    let keys_of = |id: &ParsedSeqId, keys: &mut Vec<u64>| {
-        match_keys_hashed::<rustc_hash::FxHasher>(id, |key| keys.push(key));
-    };
-    let mut keys = Vec::new();
-    let mut index: Vec<(u64, usize)> = Vec::with_capacity(ids.len());
-    for (s, &[id, _]) in ids.iter().enumerate() {
-        if let Some(id) = id {
-            keys.clear();
-            keys_of(id, &mut keys);
-            index.extend(keys.iter().map(|&key| (key, s)));
-        }
-    }
-    index.sort_unstable();
-    index.dedup();
     let matches = |s: usize, id: &ParsedSeqId| {
-        query_id(s).is_some_and(|other| compare(other, id) == Sic::Yes)
+        ids[s][0].is_some_and(|other| std::ptr::eq(other, id) || compare(other, id) == Sic::Yes)
     };
-    // The first query of each key's queries that matches a result (the least of them). An id
-    // that has keys matches itself (`compare`: each alternative's `Match` is reflexive where the
-    // id has the values that its keys hash), so a query's own id is not compared.
-    let first_match = |from: usize, key: u64, id: &ParsedSeqId| {
-        index[from..]
-            .iter()
-            .take_while(|&&(each, _)| each == key)
-            .map(|&(_, s)| s)
-            .find(|&s| query_id(s).is_some_and(|other| std::ptr::eq(other, id)) || matches(s, id))
-    };
-    let mut shown: Vec<Option<usize>> = vec![None; ids.len()];
-    let mut group = 0;
-    for (at, &(key, q)) in index.iter().enumerate() {
-        if index[group].0 != key {
-            group = at;
-        }
-        if let [Some(query_id), Some(id)] = ids[q] {
-            if std::ptr::eq(query_id, id) {
-                if let Some(s) = first_match(group, key, id) {
-                    shown[q] = Some(shown[q].map_or(s, |least| least.min(s)));
+    let mut index = MatchIndex::with_capacity(ids.len());
+    let mut shown = Vec::with_capacity(ids.len());
+    let mut later = Vec::new();
+    for (q, &[query_id, id]) in ids.iter().enumerate() {
+        match (query_id, id) {
+            (Some(query_id), Some(id)) if std::ptr::eq(query_id, id) => {
+                shown.push(index.add_first(id, q, |s| matches(s, id)));
+            }
+            _ => {
+                if let Some(query_id) = query_id {
+                    index.add(query_id, q);
                 }
+                if id.is_some() {
+                    later.push(q);
+                }
+                shown.push(Some(q));
             }
         }
     }
-    let mut answer = |q: usize, id: Option<&ParsedSeqId>| {
-        let Some(id) = id else {
-            return Some(q);
-        };
-        keys.clear();
-        keys_of(id, &mut keys);
-        if keys.is_empty() {
-            return (0..ids.len()).find(|&s| matches(s, id));
-        }
-        keys.iter()
-            .filter_map(|&key| first_match(index.partition_point(|&(each, _)| each < key), key, id))
-            .min()
-    };
-    for (q, &[_, id]) in ids.iter().enumerate() {
-        if shown[q].is_none() {
-            shown[q] = answer(q, id);
+    for q in later {
+        if let Some(id) = ids[q][1] {
+            shown[q] = index.first(id, |s| matches(s, id));
         }
     }
     shown
@@ -768,8 +735,8 @@ impl<'r> QueryEntry<'r> {
     }
 
     /// The query of a later object of one XML2/JSON scope whose Seq-id this query location's
-    /// lookup resolved (`Document::obj1_located`): the scope gives the handle that it kept, so
-    /// the query is this sequence, not a location whose block loads it again.
+    /// lookup resolved (`structured::ScopeIds::obj1_located`): the scope gives the handle that it
+    /// kept, so the query is this sequence, not a location whose block loads it again.
     pub(super) fn kept(&self) -> Self {
         QueryEntry {
             location: None,
@@ -4294,7 +4261,9 @@ pub(super) enum TitlesRead<'a> {
 /// local id replaced by `s_ReplaceLocalId` (`replace_local_ids`): the subject id's form
 /// (`SetSubjectId`, whose flag is set where `m_ParseSubjectDefline` is not) and, where its flag
 /// `m_ParseLocalIds` makes other ids, the `sall` ids' (`x_SetSubjectIds` of a Bioseq without a
-/// Blast-def-line set).
+/// Blast-def-line set). The subject id's form has the Bioseq's generated titles where the report
+/// made them (a copy of those of its parsed subject, `BioseqRecords::titles_of`), whose first word
+/// `GetSeqIdList` puts in the place of a `lcl|Subject_` or `gnl|BL_ORD_ID` id.
 struct ReplacedLocals {
     subject: Arc<ParsedSubject>,
     all: Option<Arc<ParsedSubject>>,
@@ -4323,9 +4292,9 @@ fn replace_local_ids(ids: &[ParsedSeqId], title: &[u8], keep: bool) -> Vec<Parse
 /// Whether `SetSubjectId` makes the title of a Bioseq of the ids `ids` titled `title`: of its ids,
 /// each local id replaced by `s_ReplaceLocalId` with the flag `parse_local` (`replace_local_ids`),
 /// `GetSeqIdList` replaces a `gnl|BL_ORD_ID` or `lcl|Subject_` id by the title's first word
-/// (`report::db_subject::replaces_an_id`).
+/// (`seqid::defline_set::replaces_an_id`).
 fn subject_id_reads_title(ids: &[ParsedSeqId], title: &[u8], parse_local: bool) -> bool {
-    crate::report::db_subject::replaces_an_id(&replace_local_ids(ids, title, parse_local))
+    crate::seqid::defline_set::replaces_an_id(&replace_local_ids(ids, title, parse_local))
 }
 
 /// Whether `bioseq` is no nucleotide sequence (`CSeq_inst::IsNa` of its `inst.mol` false): NCBI's
@@ -4350,16 +4319,8 @@ pub(crate) fn bioseq_titles(
     bioseq: Bioseq<'_>,
     ids: &[ParsedSeqId],
 ) -> std::result::Result<BioseqTitles, &'static str> {
-    use crate::writedb::asn_source::LoneTitleEnd;
-    crate::writedb::asn_source::lone_bioseq_titles(bioseq.value().value, ids).map_err(|end| {
-        match end {
-            LoneTitleEnd::NullDescriptor => "with a descriptor stated as NULL",
-            LoneTitleEnd::Makeblastdb => {
-                "whose title LOSAT's makeblastdb does not make either (it refuses that Bioseq \
-                 as an entry of its own, or ends there)"
-            }
-        }
-    })
+    crate::writedb::asn_source::lone_bioseq_titles(bioseq.value().value, ids)
+        .map_err(crate::writedb::asn_source::LoneTitleEnd::reason)
 }
 
 /// Whether the descriptors `descr` of a Bioseq (`None` for none) hold a BioSource or an Org-ref,
@@ -4531,21 +4492,6 @@ impl BioseqRecords {
                     records.replaced.push(None);
                 }
                 _ => {
-                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
-                    // A local id among other ids (or several local ids): each replaced, the
-                    // subject id's as the one local id's above, the `sall` ids' where
-                    // `m_ParseLocalIds`.
-                    let form = |keep| {
-                        let ids = replace_local_ids(&ids, title, keep);
-                        Arc::new(ParsedSubject::of_record(
-                            &BelievedIds::new(ids, SeqLocStrand::Unknown),
-                            title,
-                        ))
-                    };
-                    records.replaced.push((locals > 0).then(|| ReplacedLocals {
-                        subject: form(parse_local),
-                        all: (believe != parse_local).then(|| form(believe)),
-                    }));
                     if row && subject_id_reads_title(&ids, title, parse_local) {
                         titles = Some(scope.made_titles(bioseq, subject, &ids));
                     }
@@ -4554,6 +4500,31 @@ impl BioseqRecords {
                             .title_refusals
                             .push(TitleRefusal { at: index, what });
                     }
+                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
+                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+                    // A local id among other ids (or several local ids): each replaced, the
+                    // subject id's as the one local id's above, the `sall` ids' where
+                    // `m_ParseLocalIds`. `GetSeqIdList` then replaces a `lcl|Subject_` or
+                    // `gnl|BL_ORD_ID` id of the subject id with the first word of the Bioseq's
+                    // generated title (its BioSource's name where it has no title), so the
+                    // subject id's form has the Bioseq's titles; the `sall` ids' form needs none
+                    // (`x_SetSubjectIds` of a Bioseq without a Blast-def-line set makes no title).
+                    let form = |keep, titles: Option<&BioseqTitles>| {
+                        let ids = replace_local_ids(&ids, title, keep);
+                        let subject = ParsedSubject::of_record(
+                            &BelievedIds::new(ids, SeqLocStrand::Unknown),
+                            title,
+                        );
+                        Arc::new(match titles {
+                            Some(titles) => subject.with_bioseq_titles(titles.clone()),
+                            None => subject,
+                        })
+                    };
+                    let made_titles = titles.as_ref().and_then(|titles| titles.as_ref().ok());
+                    records.replaced.push((locals > 0).then(|| ReplacedLocals {
+                        subject: form(parse_local, made_titles),
+                        all: (believe != parse_local).then(|| form(believe, None)),
+                    }));
                     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
                     let subject = ParsedSubject::of_record(&believed, title);
                     // The parsed subject owns the titles (`titles_of`).
@@ -5429,7 +5400,7 @@ pub(super) struct PrefetchAligns<'p, 'a> {
 /// formats `format` where NCBI asks its servers for one), after the prefetch of the object's
 /// Seq-aligns `aligns` (`None`: the locations alone, as a later XML2/JSON object looks object 1's
 /// locations of a database up again; one of the `-subject` Bioseqs reads object 1's answer,
-/// `Document::obj1_taken`).
+/// `ScopeIds::obj1_located`).
 pub(super) fn object_queries<'r>(
     inputs: &ObjectInputs<'_>,
     queries: &'r Queries,
@@ -8146,11 +8117,13 @@ pub(super) struct LetterCache<'r> {
     formats: FormatsName,
     maps: BioseqMaps<'r>,
     /// The letters of the current query given as a location (its index), its database
-    /// sequence's whole.
-    located: Option<(usize, Vec<u8>)>,
+    /// sequence's whole, and whether they hold a `-` (`RowSequence::gap_letters`).
+    located: Option<(usize, Vec<u8>, bool)>,
     /// The letters of the current database protein (its ordinal id) whole.
     protein: Option<(u32, Vec<u8>)>,
-    ambiguity: Option<(u32, NucleotideAmbiguity)>,
+    /// The ambiguity of the current database nucleotide (its ordinal id), and whether a run
+    /// holds NCBI4na 0 (`NucleotideAmbiguity::holds_gap_code`).
+    ambiguity: Option<(u32, NucleotideAmbiguity, bool)>,
     /// A database nucleotide's letters of the row's range, and where they start.
     range: (Vec<u8>, u64),
 }
@@ -8249,7 +8222,7 @@ impl<'r> LetterCache<'r> {
         self.maps.set(scope, keys);
         let db_failed = |error| LetterEnd::Refusal(database_error(error, PROGRAM));
         if matches!(query.sequence, QuerySequence::Database(_))
-            && self.located.as_ref().is_none_or(|(at, _)| *at != q_idx)
+            && self.located.as_ref().is_none_or(|(at, _, _)| *at != q_idx)
         {
             let db = inputs.database.map(|(_, db)| db);
             let Some(QueryLetters::Database(letters)) =
@@ -8257,7 +8230,10 @@ impl<'r> LetterCache<'r> {
             else {
                 unreachable!("a database query's letters come from the archive's database");
             };
-            self.located = Some((q_idx, letters));
+            // A database's letters: `-` only where a run holds NCBI4na 0, on either strand (the
+            // complement of `-` is `-`, of another IUPACna letter a letter).
+            let gap_letters = !query.nucleotide || letters.contains(&b'-');
+            self.located = Some((q_idx, letters, gap_letters));
         }
         let held = match *source {
             SubjectSource::Database { ordinal, .. } => {
@@ -8270,15 +8246,20 @@ impl<'r> LetterCache<'r> {
                         self.protein = Some((ordinal, letters));
                     }
                     let (_, letters) = self.protein.as_ref().expect("read above");
-                    Some((&letters[..], 0, letters.len(), true))
+                    Some((&letters[..], 0, letters.len(), true, true))
                 } else {
-                    if self.ambiguity.as_ref().is_none_or(|(at, _)| *at != ordinal) {
+                    if self
+                        .ambiguity
+                        .as_ref()
+                        .is_none_or(|(at, _, _)| *at != ordinal)
+                    {
                         let ambiguity = db
                             .nucleotide_ambiguity(ordinal, RebuildDna::Na8)
                             .map_err(db_failed)?;
-                        self.ambiguity = Some((ordinal, ambiguity));
+                        let gap_code = ambiguity.holds_gap_code();
+                        self.ambiguity = Some((ordinal, ambiguity, gap_code));
                     }
-                    let (_, ambiguity) = self.ambiguity.as_ref().expect("read above");
+                    let (_, ambiguity, gap_code) = self.ambiguity.as_ref().expect("read above");
                     // The letters of the range that the subject holds (`RowLetters` reads none
                     // past its end).
                     let length = ambiguity.length();
@@ -8292,26 +8273,28 @@ impl<'r> LetterCache<'r> {
                         Vec::new()
                     };
                     self.range = (letters, from as u64);
-                    Some((&self.range.0[..], self.range.1, length, false))
+                    Some((&self.range.0[..], self.range.1, length, false, *gap_code))
                 }
             }
             SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
             // No Bioseq: no letters (its rows are refused, its alignments skipped).
-            SubjectSource::NoBioseq(_) => Some((&[][..], 0, 0, false)),
+            SubjectSource::NoBioseq(_) => Some((&[][..], 0, 0, false, false)),
         };
         let subject = match held {
-            Some((letters, offset, length, protein)) => RowSequence {
+            Some((letters, offset, length, protein, gap_letters)) => RowSequence {
                 letters: RowSource::Held(letters, offset),
                 size: length as u64,
                 protein,
+                gap_letters,
             },
             None => map_sequence(self.maps.map(1)),
         };
         let query = match &self.located {
-            Some((at, letters)) if *at == q_idx => RowSequence {
+            Some((at, letters, gap_letters)) if *at == q_idx => RowSequence {
                 letters: RowSource::Held(letters, 0),
                 size: letters.len() as u64,
                 protein: !query.nucleotide,
+                gap_letters: *gap_letters,
             },
             _ => map_sequence(self.maps.map(0)),
         };
@@ -8346,6 +8329,7 @@ fn map_sequence<'m>(map: Option<&'m SeqMap<'m>>) -> RowSequence<'m> {
             letters: RowSource::Map(map),
             size: u64::from(map.length().unwrap_or(0)),
             protein: map.is_protein(),
+            gap_letters: map.gap_letters(),
         },
         None => RowSequence::NONE,
     }

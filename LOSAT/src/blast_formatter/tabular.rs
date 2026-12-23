@@ -1157,22 +1157,27 @@ fn subject_holding_own_handle(subjects: &[Bioseq<'_>], own: &OwnKeys, id: &Parse
 /// (`subject_finds`; NCBI BLAST+ 2.17.0 blast_formatter, probe of line WQA-AR item D75: a later
 /// copy of one id that differs in the title, the letters or another id is written as the first
 /// one). A Bioseq without a best id is written as read; refused (in the formats `format`) where
-/// the find depends on the order of the run's lookups (`subject_holding_own_handle`). The own
-/// keys of a best id are those that the index made for it (`scope_index`), else made here
-/// (a best id other than the first of a Bioseq that the index does not add, `repeated_bioseq`).
+/// the find depends on the order of the run's lookups (`subject_holding_own_handle`). The scope
+/// index of `subjects` is `index` where the run made it before (the lookups of a `seq-loc-list`'s
+/// queries, `located_loads`), else made here (`scope_index`). The own keys of a best id are those
+/// that the index made here for it, else made at its lookup (a best id of an index made before, or
+/// one other than the first of a Bioseq that the index does not add, `repeated_bioseq`).
 pub(super) fn archived_subjects<'b>(
     subjects: &[Bioseq<'b>],
+    index: Option<ScopeIndex>,
     format: FormatsName,
 ) -> Result<Vec<Bioseq<'b>>> {
     let mut best: Vec<(Option<&ParsedSeqId>, Option<OwnKeys>)> = subjects
         .iter()
         .map(|bioseq| (bioseq.best_id(), None))
         .collect();
-    let index = scope_index(subjects, |at, id, own| {
-        let (best_id, kept) = &mut best[at];
-        if best_id.is_some_and(|best_id| std::ptr::eq(best_id, id)) {
-            *kept = Some(*own);
-        }
+    let index = index.unwrap_or_else(|| {
+        scope_index(subjects, |at, id, own| {
+            let (best_id, kept) = &mut best[at];
+            if best_id.is_some_and(|best_id| std::ptr::eq(best_id, id)) {
+                *kept = Some(*own);
+            }
+        })
     });
     subjects
         .iter()
@@ -4935,13 +4940,14 @@ pub(super) fn query_load_texts<'q, 'r: 'q>(
 /// nothing is loaded before: each location finds its query as a block's query does
 /// (`QueryLookups::block_query`: the sequence found for its Seq-id before, one loaded before,
 /// else the database's loader). The query of each location (an index of `queries`: the scope
-/// finds no sequence but a location's) and the texts of the new loads in order
-/// (`query_load_texts`).
-pub(super) fn located_loads(
+/// finds no sequence but a location's), the texts of the new loads in order
+/// (`query_load_texts`), and the `-subject` Bioseqs that the archive writes in their places,
+/// looked up in the scope's index of them (`archived_subjects`).
+pub(super) fn located_loads<'b>(
     inputs: &ScopeInputs<'_>,
     queries: &[QueryEntry<'_>],
-    subjects: &[Bioseq<'_>],
-) -> Result<(Vec<usize>, Vec<u8>)> {
+    subjects: &[Bioseq<'b>],
+) -> Result<(Vec<usize>, Vec<u8>, Vec<Bioseq<'b>>)> {
     let scope = ScopeBioseqs::new(queries, subjects, inputs.loaders);
     let mut lookups = QueryLookups::new();
     let mut found = Subjects::default();
@@ -4957,7 +4963,8 @@ pub(super) fn located_loads(
         }
     }
     let texts = query_load_texts(inputs.database, inputs.taxdb, loads)?.concat();
-    Ok((lookups.blocks, texts))
+    let archived = archived_subjects(subjects, Some(scope.subject_ids), inputs.format)?;
+    Ok((lookups.blocks, texts, archived))
 }
 
 /// The letters of the database sequence `ordinal` as a row reads them (IUPAC, or the protein's

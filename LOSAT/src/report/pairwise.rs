@@ -4718,7 +4718,7 @@ fn blastx_anchored_stop(
     if config.ends_before_letters() {
         return Ok(None);
     }
-    blastx_section_frees(options.num_alignments, group)
+    blastx_section_frees(options.num_alignments, group, &config.strandless_query_rows)
 }
 
 /// Where the merge of the query-anchored section of a BLASTX query whose hits are `group` frees a
@@ -4726,9 +4726,12 @@ fn blastx_anchored_stop(
 /// of its aligned subjects, the first `num_alignments`): only a section with an HSP of length 0
 /// (`PairwiseHit::rows_empty`) gets there. The free of the BLASTX writer's check
 /// (`blastx_anchored_stop`) and of blast_formatter's (`blastx_archive_section_frees`).
+/// `strandless`: the HSPs whose translated query row has neither strand
+/// (`PairwiseConfig::strandless_query_rows`).
 fn blastx_section_frees(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
+    strandless: &[u32],
 ) -> io::Result<Option<EmptyRowsStop>> {
     let frees = group
         .aligned(num_alignments)
@@ -4739,7 +4742,7 @@ fn blastx_section_frees(
             group,
             (&[], None),
             |_| false,
-            &config.strandless_query_rows,
+            strandless,
         ))?;
     Ok(frees.then_some(EmptyRowsStop::MergeFreesSegment))
 }
@@ -4751,7 +4754,10 @@ fn blastx_section_frees(
 /// (`print_object`). `rows` the rows of the call's hits in the final order, with the `seq_` scores
 /// that `-sorthits 3` compares (`PairwiseConfig::seq_scores`), grouped by the report's joins of
 /// `parsed` (`section_joins`) and sorted by `sort` (`PairwiseView::report_sort`) as the writer's
-/// group (`QueryGroup::for_sections`); `None` in the pairwise view (outfmt 0).
+/// group (`QueryGroup::for_sections`); `None` in the pairwise view (outfmt 0). `strandless` the
+/// HSPs whose translated query row has neither strand (`PairwiseConfig::strandless_query_rows`),
+/// as `refuse_anchored_aborts`' HSPs.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn blastx_archive_section_frees(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
@@ -4760,6 +4766,7 @@ pub(crate) fn blastx_archive_section_frees(
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    strandless: &[u32],
 ) -> io::Result<Option<EmptyRowsStop>> {
     if view == PairwiseView::Pairwise {
         return Ok(None);
@@ -4769,7 +4776,7 @@ pub(crate) fn blastx_archive_section_frees(
     else {
         return Ok(None);
     };
-    blastx_section_frees(num_alignments, &group)
+    blastx_section_frees(num_alignments, &group, strandless)
 }
 
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a

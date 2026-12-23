@@ -5237,6 +5237,7 @@ fn refuse_anchored_aborts(
             hits,
             subject_titles,
             parsed,
+            strandless,
         )
         .map_err(io_error)?
         {

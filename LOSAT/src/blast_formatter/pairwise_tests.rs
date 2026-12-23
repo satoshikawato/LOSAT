@@ -1238,13 +1238,14 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
     assert!(plan.runs_differ(&[gi, record]));
 }
 
-// Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `rows_unread` is true where a
-// row's read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the
-// exception of NCBI's sequence vector, which the display's `catch` takes) and false where every
-// row reads, which its caller refuses (`letters_refusal`, the refusal's one owner); a row of no
-// Bioseq of the request is not read.
+// Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `LetterCache::display_end` (was
+// `rows_unread`) ends the display before it writes anything (`GroupEnd::Prepare`) where a row's
+// read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the exception
+// of NCBI's sequence vector, which the display's `catch` takes) and gives `None` where every row
+// reads, which its caller refuses (`letters_refusal`, the refusal's one owner); a row of no Bioseq
+// of the request is not read.
 #[test]
-fn rows_unread_is_false_where_every_row_reads() {
+fn display_end_is_none_where_every_row_reads() {
     use crate::report::serial::seqalign::Strand;
     let nucleotide = |id: &str, length: usize, held: usize| {
         format!(
@@ -1269,14 +1270,112 @@ fn rows_unread_is_false_where_every_row_reads() {
     );
     let mut buffers = MapBuffers::default();
     let aln = AlnMap::new_in(&denseg, &mut buffers).expect("a two-row Dense-seg");
-    let unread = |keys: [Option<usize>; 2]| {
-        rows_unread(&letters, &aln, &scope, |row| {
-            keys[row].map(BioseqKey::Query)
-        })
-        .expect("no refusal")
+    let codes = GeneticCodes::new(1, 1);
+    let end = |keys: [Option<usize>; 2]| {
+        letters
+            .display_end(
+                &aln,
+                &scope,
+                |row| keys[row].map(BioseqKey::Query),
+                None,
+                &codes,
+            )
+            .expect("no refusal")
     };
-    assert!(!unread([Some(0), Some(0)]));
-    assert!(unread([Some(0), Some(1)]));
-    assert!(unread([Some(1), None]));
-    assert!(!unread([Some(0), None]));
+    assert_eq!(end([Some(0), Some(0)]), None);
+    assert_eq!(end([Some(0), Some(1)]), Some(GroupEnd::Prepare));
+    assert_eq!(end([Some(1), None]), Some(GroupEnd::Prepare));
+    assert_eq!(end([Some(0), None]), None);
+}
+
+// D64-insreads round 1 (line WQA, agent I-D64ins1c, 2026-12-23; web-qa-20261119/fix-d64xn/
+// insreads/DESIGN.md): `LetterCache::display_end` on the group of the NCBI probes d10, c3050 and
+// c2300 (row 0: a query of 200 residues, 0..99 and 100..199; row 1: 0..99, 100..1999 against
+// row 0's gap, 2000..2099). d10's row 1 is a delta Bioseq of 3,200 residues whose second literal
+// (1000..1099) holds 10 of its 100 letters: the anchored views read the insertion 100..1999 only
+// in `x_DoFills`, whose throw ends the group at the block of the insertion (`Block(k)`: line 60
+// the second block, 50 the third, 101 the first); with no line length the reads stop after
+// `x_PrepareRowData`, and the flat map reads 100..1999 there (`Prepare`). c3050 and c2300: a raw
+// Bioseq of 3,200 residues holding 3,050 or 2,300 letters, read through the vector's cache of
+// 1,024 letters from each read's start: the anchored read of 2000..2099 fills to 3024 (c2300
+// throws there, c3050 reads every letter, the insertion too).
+#[test]
+fn display_end_is_the_block_of_an_insertion_whose_read_throws() {
+    use crate::report::serial::seqalign::Strand;
+    let residues = |n: usize| {
+        "ACDEFGHIKLMNPQRSTVWY"
+            .bytes()
+            .cycle()
+            .take(n)
+            .map(char::from)
+            .collect::<String>()
+    };
+    let literal = |length: usize, held: usize| {
+        format!(
+            "literal {{ length {length}, seq-data ncbieaa \"{}\" }}",
+            residues(held)
+        )
+    };
+    let delta = format!(
+        "seq {{ id {{ local str \"d10\" }}, inst {{ repr delta, mol aa, length 3200, ext delta \
+         {{ {}, {}, {} }} }} }}",
+        literal(1000, 1000),
+        literal(100, 10),
+        literal(2100, 2100)
+    );
+    let raw = |id: &str, length: usize, held: usize| {
+        format!(
+            "seq {{ id {{ local str \"{id}\" }}, inst {{ repr raw, mol aa, length {length}, \
+             seq-data ncbieaa \"{}\" }} }}",
+            residues(held)
+        )
+    };
+    let (value, count) = parse_query_bioseqs(&[
+        raw("q2", 200, 200),
+        delta,
+        raw("c3050", 3200, 3050),
+        raw("c2300", 3200, 2300),
+    ]);
+    let queries = query_entries_of(&value, count);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let letters = LetterCache::new(PAIRWISE_FORMATS);
+    let pair = PairDenseg::new(
+        &[0, 0, -1, 100, 100, 2000],
+        [100, 1900, 100],
+        [Strand::Plus, Strand::Plus],
+        [1, 1],
+    );
+    let denseg = Denseg::pair(
+        [SeqKey::Query, SeqKey::Subject(0)],
+        pair.stored_starts(),
+        pair.lens(),
+        pair.strands,
+        pair.widths,
+        pair.first_minus,
+    );
+    let codes = GeneticCodes::new(1, 1);
+    // Row 1 is the request's Bioseq `subject` (1: d10, 2: c3050, 3: c2300).
+    let end = |subject: usize, anchored: bool, line: Option<usize>| {
+        let mut buffers = MapBuffers::default();
+        let mut aln = AlnMap::new_in(&denseg, &mut buffers).expect("a two-row Dense-seg");
+        if anchored {
+            aln.set_anchor(0).expect("row 0 is anchored");
+        }
+        letters
+            .display_end(
+                &aln,
+                &scope,
+                |row| Some(BioseqKey::Query([0, subject][row])),
+                line,
+                &codes,
+            )
+            .expect("no refusal")
+    };
+    assert_eq!(end(1, true, Some(60)), Some(GroupEnd::Block(1)));
+    assert_eq!(end(1, true, Some(50)), Some(GroupEnd::Block(2)));
+    assert_eq!(end(1, true, Some(101)), Some(GroupEnd::Block(0)));
+    assert_eq!(end(1, true, None), None);
+    assert_eq!(end(1, false, None), Some(GroupEnd::Prepare));
+    assert_eq!(end(2, true, Some(60)), None);
+    assert_eq!(end(3, true, Some(60)), Some(GroupEnd::Prepare));
 }

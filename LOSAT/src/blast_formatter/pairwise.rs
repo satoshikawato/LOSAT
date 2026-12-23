@@ -67,7 +67,7 @@ use crate::report::pairwise::{
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
 use crate::report::query_anchored::{
-    fill_seqid, pair_plus, Denseg, Mask, MergeStop, ReportSequences, SeqKey,
+    fill_seqid, pair_plus, Denseg, GroupEnd, Mask, MergeStop, ReportSequences, SeqKey,
 };
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::seqalign::{Segments, Strand};
@@ -2944,35 +2944,6 @@ fn untranslatable(widths: [u32; 2], codes: &GeneticCodes) -> bool {
     (0..2).any(|row| widths[row] == 3 && codes.display(row).is_none())
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3956-3966
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2093-2110
-/// Whether the display of the alignment `aln`, whose row `row` reads the Bioseq `key(row)`,
-/// throws at a read of its rows' letters (`LetterCache::read_map_rows`: `x_PrepareRowData`'s
-/// `GetWholeAlnSeqString` of each row, its first step, before the display writes anything of
-/// the alignment; on the display's map, `aln`, whose anchor in outfmt 1 and 2 leaves the
-/// insertions' letters to the reads of each block of lines, `x_DoFills`), which NCBI's `catch`
-/// takes: outfmt 0's per-HSP `try` writes `Sequence with id <id> no longer exists in
-/// database...alignment skipped` in place of the HSP (`PairwiseEdge::NullbSkipTranslate`,
-/// `UnreadRows`), a query-anchored section's per-group `try` writes the group's heading alone
-/// (`query_anchored::unread_groups`). Asked where a Bioseq of the display does not read whole
-/// (`validate_object_hits`); `false` (the reads do not throw: NCBI writes the alignment, or in
-/// outfmt 1 and 2 its blocks up to one whose insertion's read throws) the caller refuses, as
-/// LOSAT's writer reads its Bioseqs' letters whole (`letters_refusal`), and a read that LOSAT
-/// refuses is the error.
-fn rows_unread<'r>(
-    letters: &LetterCache<'r>,
-    aln: &AlnMap<'_>,
-    scope: &ScopeBioseqs<'_, 'r>,
-    key: impl Fn(usize) -> Option<BioseqKey>,
-) -> Result<bool> {
-    match letters.read_map_rows(aln, scope, key) {
-        Err(LetterEnd::Exception(_)) => Ok(true),
-        Err(LetterEnd::Refusal(error)) => Err(error),
-        Ok(()) => Ok(false),
-    }
-}
-
 /// BLASTN's epilog after another program's writer showed the HSPs of a file whose first object is a
 /// BLASTN archive (`write_query_range`): BLASTN's writer of no query, whose epilog follows the
 /// last of the queries (`report.epilog`).
@@ -3163,12 +3134,13 @@ impl CheckedExtents {
 /// queries and subjects are of one molecule.
 type OtherRows = Vec<(usize, Vec<(SeqKey, bool)>)>;
 
-/// What the display of each query skips as a read of its rows' letters throws (`rows_unread`), by
-/// the query's index, in the queries' order: outfmt 0's Seq-aligns (their indices in
-/// `PlannedQuery::aligns`, ascending), which the writer skips (`build_query_hits`), or a
-/// query-anchored section's merged groups (their indices in `K_FRAME_CONVERSION`, ascending),
-/// which write their heading alone (`QueryArchiveSequences::unread_groups`). Asked once, before
-/// the object's first byte (`validate_object_hits`). Empty where every Bioseq reads whole.
+/// What the display of each query skips as a read of its rows' letters throws
+/// (`LetterCache::display_end`), by the query's index, in the queries' order: outfmt 0's
+/// Seq-aligns (their indices in `PlannedQuery::aligns`, ascending), which the writer skips
+/// (`build_query_hits`), or a query-anchored section's merged groups (their indices in
+/// `K_FRAME_CONVERSION`, ascending), which write their heading alone
+/// (`QueryArchiveSequences::unread_groups`). Asked once, before the object's first byte
+/// (`validate_object_hits`). Empty where every Bioseq reads whole.
 type UnreadRows = Vec<(usize, Vec<usize>)>;
 
 /// The entries of the query `q` in `by_query` (`OtherRows`, `UnreadRows`; none where it has none).
@@ -3183,8 +3155,8 @@ fn of_query<T>(by_query: &[(usize, Vec<T>)], q: usize) -> &[T] {
 /// does not scale with the whole object's alignment rows. Gives the query rows of the other
 /// molecule of a query-anchored view's queries (`OtherRows`; none for the pairwise view) and the
 /// HSPs that outfmt 0 skips, or the groups of a query-anchored section that write their heading
-/// alone, as a read of their rows' letters throws (`UnreadRows`, `rows_unread`). No
-/// query from `queries_end` on is checked: the plan's stop (`stopped`) ends the report at its
+/// alone, as a read of their rows' letters throws (`UnreadRows`, `LetterCache::display_end`).
+/// No query from `queries_end` on is checked: the plan's stop (`stopped`) ends the report at its
 /// start, as NCBI's exception there ends the run before any read of its letters. In a
 /// query-anchored view neither are the letters and the merge of the query whose alignment
 /// display throws (`PlannedQuery::end`, the last planned), whose exception comes first.
@@ -3217,7 +3189,8 @@ fn validate_object_hits<'r>(
     // `(kind, index)`: 0 a query (an index of `QueryLookups::entry`), 1 a `-subject` Bioseq;
     // `read_bioseqs[kind][index]` holds each one's result (no hash per HSP): `false` where the
     // read throws NCBI's exception, which outfmt 0's per-HSP `catch` takes where the HSP's own
-    // reads throw (`rows_unread`) and which is refused otherwise; LOSAT's refusal ends the run.
+    // reads throw (`LetterCache::display_end`) and which is refused otherwise; LOSAT's refusal
+    // ends the run.
     let db_err = |error| crate::algorithm::common::database::database_error(error, PROGRAM);
     let mut read_bioseqs = [
         vec![None; lookups.entries(queries)],
@@ -3251,7 +3224,8 @@ fn validate_object_hits<'r>(
     // display writes their heading alone (`UnreadRows`).
     let mut unread_by_query: UnreadRows = Vec::new();
     // The queries of a query-anchored view a Bioseq of whose section does not read whole, whose
-    // groups are read as their display reads them (`rows_unread`, `section_unread_groups`).
+    // groups are read as their display reads them (`LetterCache::display_end`,
+    // `section_group_ends`).
     let mut unread_sections: Vec<bool> = vec![false; planned.len()];
     let mut checked_prot: Vec<bool> = vec![false; sources.len()];
     let mut checked_nucl = CheckedExtents::new(sources.len());
@@ -3359,11 +3333,11 @@ fn validate_object_hits<'r>(
             }
             let range = row_extent(&ds, 1);
             // The query's Bioseq is read whole, then the subject's (`check_read`); where one
-            // throws, outfmt 0 skips the HSP if its own reads throw (`rows_unread`, `UnreadRows`),
-            // else it is refused, and a query-anchored view reads its section's groups as their
-            // display does (`unread_sections`). The reads below read no letter of such an HSP,
-            // nor of the query whose display throws first (`ended`); the rest of a skipped HSP is
-            // read as the writer reads it (`hsp_core`, `pairwise_hit`).
+            // throws, outfmt 0 skips the HSP if its own reads throw (`LetterCache::display_end`,
+            // `UnreadRows`), else it is refused, and a query-anchored view reads its section's
+            // groups as their display does (`unread_sections`). The reads below read no letter of
+            // such an HSP, nor of the query whose display throws first (`ended`); the rest of a
+            // skipped HSP is read as the writer reads it (`hsp_core`, `pairwise_hit`).
             let whole = !reads_letters
                 || (check_read((0, row))?
                     && match *source {
@@ -3378,7 +3352,14 @@ fn validate_object_hits<'r>(
                 let mut buffers = MapBuffers::default();
                 let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(refused)?;
                 let keys = row_keys((row, lookups.entry(queries, row)), source);
-                if !rows_unread(letters, &aln, scope, |at| keys.get(at).copied().flatten())? {
+                let end = letters.display_end(
+                    &aln,
+                    scope,
+                    |at| keys.get(at).copied().flatten(),
+                    None,
+                    codes,
+                )?;
+                if end.is_none() {
                     return Err(letters_refusal());
                 }
                 unread.push(i);
@@ -3640,7 +3621,7 @@ fn validate_object_hits<'r>(
                     |s_idx: u32| pq.self_runs.get(s_idx as usize).copied().unwrap_or(false);
                 let query_of =
                     |hsp: usize| pq.hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query);
-                let groups = crate::report::pairwise::section_unread_groups(
+                let groups = crate::report::pairwise::section_group_ends(
                     view,
                     report_sort,
                     q,
@@ -3658,9 +3639,9 @@ fn validate_object_hits<'r>(
                             (&other_rows, &q_found),
                         )
                     },
-                    |aln| -> Result<bool> {
-                        // A group whose every Bioseq reads whole reads; else its display
-                        // throws, or is refused (`rows_unread`).
+                    |aln| -> Result<Option<GroupEnd>> {
+                        // A group whose every Bioseq reads whole reads; else its display ends
+                        // at a read that throws, or is refused (`LetterCache::display_end`).
                         let mut whole = true;
                         for row in 0..aln.num_rows() {
                             whole &= match bioseq_of(aln.seq_key(row)) {
@@ -3670,17 +3651,24 @@ fn validate_object_hits<'r>(
                             };
                         }
                         if whole {
-                            return Ok(false);
+                            return Ok(None);
                         }
-                        if rows_unread(letters, aln, scope, |row| bioseq_of(aln.seq_key(row)))? {
-                            Ok(true)
-                        } else {
-                            Err(letters_refusal())
+                        match letters.display_end(
+                            aln,
+                            scope,
+                            |row| bioseq_of(aln.seq_key(row)),
+                            None,
+                            codes,
+                        )? {
+                            None => Err(letters_refusal()),
+                            end => Ok(end),
                         }
                     },
                 )?;
                 if !groups.is_empty() {
-                    unread_by_query.push((q, groups));
+                    // With no line length (`None` above) every end is `GroupEnd::Prepare`: the
+                    // group writes its heading alone.
+                    unread_by_query.push((q, groups.into_iter().map(|(group, _)| group).collect()));
                 }
             }
             q_hits.clear();
@@ -3829,7 +3817,7 @@ fn build_query_hits<'r>(
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
         // A row that the display cannot translate, or whose letters' read throws: outfmt 0 skips
-        // the HSP (`untranslatable`, `rows_unread`).
+        // the HSP (`untranslatable`, `LetterCache::display_end`).
         if untranslatable(ds.widths, codes) || letters_unread.binary_search(&i).is_ok() {
             let mut hit = pairwise_hit(align, &ds, q_idx, s_idx, &context, None, scratch)
                 .map_err(read_stop)?;
@@ -4859,7 +4847,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// molecule `other_rows`), the subjects that are the query's own record `is_query`, the
 /// subjects' rows of their found molecules `found`. One producer of the section's HSPs for the
 /// checks before the object's first byte: NCBI's aborts (`refuse_anchored_aborts`) and the
-/// groups whose display throws (`section_unread_groups`).
+/// groups whose display throws (`section_group_ends`).
 #[allow(clippy::too_many_arguments)]
 fn archive_hsps(
     num_alignments: usize,

@@ -811,6 +811,12 @@ impl<'m, 'a> RowVector<'m, 'a> {
             vector.get_seq_data(seq_from, seq_to.wrapping_add(1))
         }
     }
+
+    /// `m_Size` of the row's vector (the map's length when the first read made it), which bounds
+    /// what a read gives (`row_letters::seq_string_range`); `None` before the first read.
+    pub(crate) fn size(&self) -> Option<u32> {
+        self.vector.as_ref().map(|vector| vector.size)
+    }
 }
 
 #[cfg(test)]

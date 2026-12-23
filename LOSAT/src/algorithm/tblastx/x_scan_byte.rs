@@ -518,11 +518,13 @@ pub(crate) fn x_scan_one_range_held(
 /// at most its backbone length, checked once (`new`, the only way to make one): every byte of 1
 /// is then the index of a cell of this table's backbone (`build_presence`), so `scan` reads the
 /// cell of a candidate unchecked. An `XScanHeld` keeps one for its life (`XScanHeld::new`), so the
-/// candidates of a held block are always those of the table and bytes it scans.
+/// candidates of a held block are always those of the table and bytes it scans. It keeps the
+/// bytes themselves, so a scan reads their address once (`scan`), not through the `XPresence`
+/// in every block.
 #[derive(Clone, Copy)]
 pub(crate) struct XByteTable<'a> {
     lookup: &'a BlastAaLookupTable,
-    presence: &'a XPresence,
+    presence: &'a [u8; X_MASK + 1],
 }
 
 impl<'a> XByteTable<'a> {
@@ -543,7 +545,10 @@ impl<'a> XByteTable<'a> {
             presence.cells,
             lookup.backbone.len()
         );
-        XByteTable { lookup, presence }
+        XByteTable {
+            lookup,
+            presence: &presence.bytes,
+        }
     }
 }
 
@@ -553,10 +558,10 @@ impl<'a> XByteTable<'a> {
 /// the first candidate not copied, and the call that resumes it. Its indexes and candidates are
 /// scratch that the candidate stage writes before any read (a block's words, its first `n`
 /// candidates), so a new one leaves them unwritten: the scan of `x_scan_one_range_byte`, which
-/// makes one per call, writes no 512 bytes of zeros first.
+/// makes one per call, writes no 512 bytes of zeros first. `repr(C)` keeps the indexes at its
+/// address (the table last), so the scan's block loop has one pointer for both.
+#[repr(C)]
 pub(crate) struct XScanHeld<'a> {
-    /// The table and presence bytes of every call with this one.
-    table: XByteTable<'a>,
     /// The index of each word of the block (`index[k]` for word `k`), written for its words.
     index: [MaybeUninit<u16>; X_BLOCK],
     cand: [MaybeUninit<u16>; X_BLOCK],
@@ -569,19 +574,21 @@ pub(crate) struct XScanHeld<'a> {
     /// The resuming call: the subject's address and length, `s_range[1]` and `s_range[2]`
     /// (`held_at`).
     at: (usize, usize, i32, i32),
+    /// The table and presence bytes of every call with this one.
+    table: XByteTable<'a>,
 }
 
 impl<'a> XScanHeld<'a> {
     /// One that holds nothing, for the scans of `table`.
     pub(crate) fn new(table: XByteTable<'a>) -> Self {
         XScanHeld {
-            table,
             index: [MaybeUninit::uninit(); X_BLOCK],
             cand: [MaybeUninit::uninit(); X_BLOCK],
             n: 0,
             next: 0,
             block_first: 0,
             at: (0, 0, 0, 0),
+            table,
         }
     }
 }

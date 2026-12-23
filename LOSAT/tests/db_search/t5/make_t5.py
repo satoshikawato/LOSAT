@@ -97,7 +97,7 @@ order of such a load to a lookup that throws on its id and to another such load 
 `--sw-only` (merge 6 of T5d) it writes the databases of the reads of the composition-based redo's fetches
 before its Smith-Waterman redo fails a batch (`sw_main`); with `--nsw-only` (merge 12) TBLASTN's copies of
 line RG item X4b-1's `../x4b/excl` with a UTF8String title (`nsw_main`, no makeblastdb); with `--bnsw-only`
-(merge 15) BLASTX's copies of line RG item X4b-2's `../x4b2/excl` (`bnsw_main`). With `--dmg-only` it
+BLASTX's copies of `../x4b2/excl` (`bnsw_main`). With `--dmg-only` it
 writes `pz_dmg`, a database whose header NCBI's read fails on, listed after `pdo_none pds` by a psiblast
 search that posts NCBI's warning of a UTF8String header before that failure (`dmg_main`).
 

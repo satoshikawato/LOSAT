@@ -1765,8 +1765,9 @@ pub struct SeqDb {
     /// The load of that model that posts the warning (`SeqDb::claim_utf8_post`): its
     /// `Utf8Load`, 0 where none does.
     utf8_claimed: AtomicU8,
-    /// Whether a header read posted that warning for the BLAST archive alone, after a load that a
-    /// run of the archive alone does not make posted it (`SeqDb::take_archive_utf8_post`).
+    /// Whether a header read decided that warning for the BLAST archive alone, after a load that a
+    /// run of the archive alone does not make posted it (`SeqDb::take_archive_utf8_post`, whose
+    /// first read decides it whether it posts or not).
     utf8_archive_posted: AtomicBool,
     /// Whether the loads modelled now are not NCBI's (`SeqDb::without_scope_utf8_loads`).
     scope_utf8_held: AtomicBool,
@@ -5029,7 +5030,7 @@ impl SeqDb {
     /// Whether a read of a header still names the member of that warning
     /// (`algorithm::common::database::HeaderReader::first_utf8`): the run has not posted it
     /// (`utf8_posted`), or the load that posts it is one that a run of the BLAST archive alone may
-    /// not make (a prefetch's or a report's, `Utf8Load`) and no header read has posted it for that
+    /// not make (a prefetch's or a report's, `Utf8Load`) and no header read has decided it for that
     /// archive yet (`take_archive_utf8_post`).
     pub fn names_utf8_reads(&self) -> bool {
         if self.utf8_posted.load(std::sync::atomic::Ordering::Relaxed) {

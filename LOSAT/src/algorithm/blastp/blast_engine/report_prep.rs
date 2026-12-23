@@ -5737,12 +5737,43 @@ pub(super) fn format_report_rows(
     outfmt.read_as(phi).report_rows(archive_after_prefetch)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
+/// The number of HSP lists of each query's hit list that the formatter's cut to `max_target_seqs`
+/// subjects keeps where the subjects are `-subject` records read with `-parse_deflines`
+/// (`records`, by subject index, `prefetch_call`'s `records_parsed`): a following record whose
+/// Seq-align id matches the one before it counts as the same subject (`pruned_kept`, the one count
+/// of that cut), as the reports show the two in one hit (`db_subject::rank_joins_in_hit`). Line
+/// DBID item s7v-mts: `emb||X` after `gb||X`, where NCBI keeps one more record (row
+/// `db.x7.s7.v.ps.u.mts1`). A database's lists: `ListedTitles::joined_cut`; the frame of both:
+/// `database::lists_kept`.
+fn records_joined_cut(
+    hit_lists: &[Option<BlastpHitList>],
+    records: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    max_target_seqs: usize,
+) -> Vec<usize> {
+    let Ok(kept) = database::lists_kept(hit_lists, max_target_seqs, |_, hsp_lists| {
+        crate::algorithm::common::database::pruned_kept(
+            max_target_seqs,
+            hsp_lists
+                .iter()
+                .map(|hsp_list| Ok::<_, std::convert::Infallible>(hsp_list.oid as usize)),
+            |&earlier, &later| {
+                Ok(crate::report::db_subject::rank_joins_in_hit(
+                    records, earlier, later,
+                ))
+            },
+        )
+    });
+    kept
+}
+
 /// What the reports read of the Seq-aligns of the final hit lists, made from them before any
 /// report: the lists in the Seq-aligns' order, whether and how each batch prefetches the
 /// subjects, the PSSMs' reads, `-out_pssm`'s PSSM files (`PssmFiles`, each saved after its
 /// query's report) and a psiblast round's outcome, psiblast's cut of the lists to the formatter's
-/// (after the prefetch's ranks and the PSSMs, which read the lists before it), and the identities
-/// that the reports show (`recount_shown_identities`).
+/// (after the prefetch's ranks and the PSSMs, which read the lists before it; `records_parsed`
+/// gives the `-subject` records whose ids the cut compares, `records_joined_cut`), and the
+/// identities that the reports show (`recount_shown_identities`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1549-1551
 pub(super) fn report_values<'a>(
@@ -5752,6 +5783,7 @@ pub(super) fn report_values<'a>(
     shown_subjects: ShownSubjects<'a>,
     hit_lists: &mut [Option<BlastpHitList>],
     prefetch_limit: Option<i32>,
+    records_parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
 ) -> Result<ReportValues<'a>> {
     let ReportSetup {
         args,
@@ -5780,7 +5812,9 @@ pub(super) fn report_values<'a>(
     // NCBI's cut counts the Seq-aligns of subjects whose Seq-align ids match as those of one
     // subject (`PruneSeqalign`, cited at `joined_cut`): a copy of one record that follows
     // another is kept with it; where it keeps another subject for others, the run is LOSAT's
-    // refusal before any format is written.
+    // refusal before any format is written. `-subject` records read with `-parse_deflines`
+    // (`records_parsed`) are cut so too: a following record whose Seq-align id matches is kept
+    // with the one before it (`records_joined_cut`).
     // The archive holds the results as the search made them: no formatter cuts rpsblast's merged
     // volumes or psiblast's lists before `WriteArchive` (the other formats' formatters cut them).
     // psiblast's XML formatter cuts the round's results themselves (`TrimSeqAlign`, the subjects
@@ -5793,6 +5827,11 @@ pub(super) fn report_values<'a>(
         (_, Some(titles)) if prunes_lists => {
             Some(titles.joined_cut(hit_lists, args.max_target_seqs)?)
         }
+        (_, None) if prunes_lists && !records_parsed.is_empty() => Some(records_joined_cut(
+            hit_lists,
+            records_parsed,
+            args.max_target_seqs,
+        )),
         _ => None,
     };
     let archive_after_prefetch = args.archive_after_prefetch();

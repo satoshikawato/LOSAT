@@ -347,6 +347,15 @@ pub(crate) struct FastaReader<R: Read> {
     x_pack: bool,
     /// The packed letters of the record assembled last, until the caller takes them.
     x_packed: Option<crate::sequence::packed_letters::PackedLetters>,
+    /// Where the reading would have gone on from the query record being read, had the run's
+    /// first read of its rank of a `gi` failed at its defline (`super::ReadOn`), until the caller
+    /// takes it (`take_read_on`): set at the defline of a record whose ids hold a `gi`, its data
+    /// line at the record's first data or gap line (`note_data_line`).
+    read_on: Option<super::ReadOn>,
+    /// The query records noted in `read_on` so far: a run's reads of its rank fail at most twice
+    /// (`seqid::rank::failures_left`), at its first two records with a `gi`, so the reader notes
+    /// those two only.
+    read_on_noted: u8,
 }
 
 /// Where a reader message goes: a warning posted with `LOG_POST_X` (subcode 1) with no listener.
@@ -377,6 +386,8 @@ impl<R: Read> FastaReader<R> {
             bad_positions: Vec::new(),
             x_pack: false,
             x_packed: None,
+            read_on: None,
+            read_on_noted: 0,
         }
     }
 
@@ -413,6 +424,21 @@ impl<R: Read> FastaReader<R> {
         &mut self,
     ) -> Option<crate::sequence::packed_letters::PackedLetters> {
         self.x_packed.take()
+    }
+
+    /// Where the reading would have gone on from the record read last (`read_on`), taken once.
+    pub(crate) fn take_read_on(&mut self) -> Option<super::ReadOn> {
+        self.read_on.take()
+    }
+
+    /// The record's first data or gap line, the current line (`check_data_line`,
+    /// `parse_gap_line`), noted where the record notes where its reading would have gone on
+    /// (`read_on`).
+    fn note_data_line(&mut self) {
+        let line = self.line_number();
+        if let Some(read_on) = self.read_on.as_mut() {
+            read_on.data_line.get_or_insert(line);
+        }
     }
 
     /// `LineNumber()`.
@@ -584,14 +610,7 @@ impl<R: Read> FastaReader<R> {
                 if self.config.parse_deflines {
                     let line_number = self.line_number();
                     self.lines.put_line(raw);
-                    return Err(ReadError::Parse {
-                        code: super::ParseErrorCode::NoDefline,
-                        message: format!(
-                            "CFastaReader: Input doesn't start with a defline or comment around \
-                             line {line_number}"
-                        ),
-                        line: line_number,
-                    });
+                    return Err(ReadError::no_defline(line_number));
                 }
                 self.parse_def_line(b">");
                 need_defline = false;
@@ -662,12 +681,14 @@ impl<R: Read> FastaReader<R> {
             refuse_range_in_archive, refused_id, BelievedIds,
         };
         self.titles.clear();
+        self.read_on = None;
         if self.config.keep_defline {
             self.defline.clear();
             self.defline.extend_from_slice(defline);
         }
         let line_number = self.line_number();
         let mut written = Ok(());
+        let mut posted = 0;
         let parsed = parse_believed_defline(
             defline,
             self.config.protein,
@@ -676,6 +697,7 @@ impl<R: Read> FastaReader<R> {
             &mut |message: &[u8]| {
                 let mut line = message.to_vec();
                 line.push(b'\n');
+                posted += line.len();
                 if written.is_ok() {
                     written = warn(&line);
                 }
@@ -770,6 +792,14 @@ impl<R: Read> FastaReader<R> {
         .with_named_molecule(self.believed_molecule);
         believed.written_ids = written_ids && !believed.subject_local();
         believed.ranged = ranged;
+        // Where the batch reader would go on from here had this read failed (`super::ReadOn`).
+        if self.skips_failed_rank() && self.read_on_noted < 2 && believed.has_gi() {
+            self.read_on_noted += 1;
+            self.read_on = Some(super::ReadOn {
+                defline_warnings: posted,
+                data_line: None,
+            });
+        }
         self.local_id = Some(believed.bare_id());
         self.believed = Some(std::sync::Arc::new(believed));
         Ok(())
@@ -786,10 +816,11 @@ impl<R: Read> FastaReader<R> {
     /// `bIsNuc` only feeds `eProblem_TooManyAmbiguousResidues`, which `CBlastFastaInputSource`
     /// ignores (`blast_fasta_input.cpp:360`), and the other warning needs `good == 0`, which
     /// the format error before has already thrown.
-    fn check_data_line(&self, s: &[u8]) -> Result<(), ReadError> {
+    fn check_data_line(&mut self, s: &[u8]) -> Result<(), ReadError> {
         if !self.seq_data.is_empty() {
             return Ok(());
         }
+        self.note_data_line();
         let (mut good, mut bad) = (0usize, 0usize);
         let len_to_check = s.len().min(70);
         for &c in &s[..len_to_check] {
@@ -946,6 +977,7 @@ impl<R: Read> FastaReader<R> {
     /// `ParseGapLine` (`gap_line_size`): the gap of the line, as a run of `N` or `X` that
     /// `AssembleSeq` puts at this position.
     fn parse_gap_line(&mut self, line: &[u8], warn: Warn<'_>) -> Result<(), ReadError> {
+        self.note_data_line();
         let position = self.seq_data.len() as u32;
         let gap_size = gap_line_size(line, self.line_number(), warn)?;
         self.gaps.push(Gap {

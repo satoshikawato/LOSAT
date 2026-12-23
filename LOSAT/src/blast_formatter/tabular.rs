@@ -2351,6 +2351,7 @@ impl<'r> QueryLookups<'r> {
         let source = if asks_no_server(id) {
             let Some(resolved) =
                 lookup_database_oid((name, db), lookup, id, inputs.loaders, inputs.format)?
+                    .found(inputs.format)?
             else {
                 return match scope.row_ids.finds(id) {
                     Some(Finds::One(at)) if !scope.queries[at].found() => Ok(at),
@@ -2482,7 +2483,8 @@ pub(super) enum SubjectSource {
     /// A Seq-align id that no Bioseq of the request and no database sequence holds and for which
     /// NCBI asks no server (`asks_no_server`): NCBI's scope gets no Bioseq for it
     /// (`ParsedSubject::no_bioseq`, whose `scope_finds_none` the reports' empty-handle branches
-    /// read).
+    /// read). Also a Seq-align id whose lookup in the database throws on the id itself
+    /// (`SubjectSource::thrown`): its subject's `ParsedSubject::lookup_throws` gives the exception.
     NoBioseq(Arc<ParsedSubject>),
 }
 
@@ -2493,6 +2495,32 @@ impl SubjectSource {
     fn no_bioseq(id: &ParsedSeqId) -> Option<SubjectSource> {
         (asks_no_server(id) && FoundKey::of(id).is_some())
             .then(|| SubjectSource::NoBioseq(Arc::new(ParsedSubject::no_bioseq(id.clone()))))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:760-786
+    /// The subject of the Seq-align id `id` whose lookup in the database throws `exception` on the
+    /// id itself (`LoaderOid::Throws`): NCBI's scope gets no Bioseq for it, as for a subject of
+    /// [`SubjectSource::no_bioseq`], and each load of it throws (`ParsedSubject::lookup_throws` of
+    /// `FoundInstead::ThrowsOnId`): the prefetch writes its warning (`Subjects::prefetch`), outfmt 0
+    /// to 4 end where the alignments load it (`pairwise`'s `HitLoads::of_throws`), XML2 and JSON
+    /// leave the query's report there (`SubjectNames::of_lookup_throw`), and the others write the
+    /// empty handle (NCBI BLAST+ 2.17.0, line DBID pig-bf-throws).
+    fn thrown(id: &ParsedSeqId, exception: crate::ncbi_exception::NcbiException) -> SubjectSource {
+        SubjectSource::NoBioseq(Arc::new(
+            ParsedSubject::no_bioseq(id.clone()).found_instead(Some(
+                crate::report::db_subject::FoundInstead::ThrowsOnId(exception),
+            )),
+        ))
+    }
+
+    /// The exception that each load of the source throws (`SubjectSource::thrown`), `None` for
+    /// every other source.
+    pub(super) fn load_throws(&self) -> Option<crate::ncbi_exception::NcbiException> {
+        match self {
+            SubjectSource::NoBioseq(subject) => subject.lookup_throws(),
+            _ => None,
+        }
     }
 
     /// The sequence of the source in the scope `scope` (`ScopeSequence`): one subject index
@@ -2825,13 +2853,17 @@ impl<'db> Subjects<'db> {
     /// (`ScopeBioseqs::keeps_handles`), a database loads and an id of the pass asks the
     /// handles (`relation::asks_name_blockers`); elsewhere the pieces are not taken. With a
     /// database: whether one of them is a subject that no Bioseq holds
-    /// (`SubjectSource::NoBioseq`; `false` without one).
+    /// (`SubjectSource::NoBioseq`; `false` without one), and whether the load of one of those
+    /// throws (`SubjectSource::load_throws`), which ends NCBI's loads there
+    /// (`GetBioseqHandles`, whose loop over the handles stops at the throw; the prefetch's `catch`
+    /// writes its warning): the object is refused where the prefetch loads a database sequence
+    /// too, as the loads made before the throw follow the order of NCBI's handles.
     pub(super) fn prefetch<'i>(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
         ids: &[&'i ParsedSeqId],
-    ) -> Result<bool> {
+    ) -> Result<(bool, bool)> {
         let mut seen: FxHashSet<&ParsedSeqId> = FxHashSet::default();
         let mut last_seen: Option<&ParsedSeqId> = None;
         let has_known = !self.keys.is_empty();
@@ -2898,6 +2930,21 @@ impl<'db> Subjects<'db> {
         }
         let mut order = Vec::new();
         let mut finds_none = false;
+        let throws = pending
+            .iter()
+            .any(|(_, source)| source.load_throws().is_some());
+        if throws
+            && pending
+                .iter()
+                .any(|(_, source)| matches!(source, SubjectSource::Database { .. }))
+        {
+            return Err(refused_in(
+                inputs.formats(),
+                "a database sequence that NCBI BLAST+'s prefetch loads with an id whose lookup in \
+                 the database throws, where the loads made before the throw follow the order of \
+                 NCBI BLAST+'s Seq-id handles",
+            ));
+        }
         if let Some((_, db)) = inputs.database {
             let parsed = pending
                 .iter()
@@ -2942,7 +2989,7 @@ impl<'db> Subjects<'db> {
                 self.admit(inputs, scope, id, source, loads_noted)?;
             }
         }
-        Ok(finds_none)
+        Ok((finds_none, throws))
     }
 
     /// Whether the Seq-align subject id `id`, found before, is that of a subject that no Bioseq
@@ -3187,10 +3234,16 @@ fn source_facts(
 /// says of the subject `subject` that no Bioseq holds ([`SubjectSource::NoBioseq`]): its
 /// Seq-align id, as `failed_database_subject` names a database sequence.
 fn failed_no_bioseq(subject: &ParsedSubject) -> String {
+    let id = String::from_utf8_lossy(&subject.alignment_fasta()).into_owned();
+    if subject.lookup_throws().is_some() {
+        return format!(
+            "subject Seq-id {id}, whose lookup in the database throws on the id itself, by which \
+             NCBI BLAST+'s scope gets no Bioseq"
+        );
+    }
     format!(
-        "subject Seq-id {} is a local or SRA Seq-id that neither the request nor the database \
-         holds, by which NCBI BLAST+'s scope gets no Bioseq",
-        String::from_utf8_lossy(&subject.alignment_fasta())
+        "subject Seq-id {id} is a local or SRA Seq-id that neither the request nor the database \
+         holds, by which NCBI BLAST+'s scope gets no Bioseq"
     )
 }
 
@@ -3199,27 +3252,61 @@ fn failed_no_bioseq(subject: &ParsedSubject) -> String {
 const SCOPE_ELSEWHERE: &str =
     "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is";
 
-/// The refusal of a Seq-id whose lookup in the database throws (`resolve_database_oid`).
+/// The refusal of a Seq-id whose lookup in the database fails on a file, or of a row's query id
+/// or a query location whose lookup throws (`LoaderOid::found`).
 const LOOKUP_THROWS: &str = "an id whose lookup in the database throws, where NCBI BLAST+'s \
      data loader may give a sequence loaded before";
 
+/// What NCBI's BLAST database data loader resolves for a Seq-id (`resolve_database_oid`).
+#[derive(Debug, PartialEq, Eq)]
+enum LoaderOid {
+    /// This OID, and whether an earlier load supplied it.
+    Found(u32, bool),
+    /// Neither an earlier load nor the database's lookup holds the id.
+    NotFound,
+    /// No earlier load holds the id, and the database's lookup throws this exception on the id
+    /// itself, before it reads a file (`SeqidLookup::throws_on_id`).
+    Throws(crate::ncbi_exception::NcbiException),
+}
+
+impl LoaderOid {
+    /// The OID and whether an earlier load supplied it, `None` where nothing holds the id; a
+    /// lookup that throws is refused in the formats `format` (`LOOKUP_THROWS`): a row's query id
+    /// and a query location, which LOSAT does not take through such a lookup.
+    fn found(self, format: FormatsName) -> Result<Option<(u32, bool)>> {
+        match self {
+            LoaderOid::Found(oid, from_loader) => Ok(Some((oid, from_loader))),
+            LoaderOid::NotFound => Ok(None),
+            LoaderOid::Throws(_) => Err(refused_in(format, LOOKUP_THROWS)),
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1459
 /// The database OID that NCBI's BLAST database data loader resolves from an earlier load's
 /// registered OID (`hit`, `LoaderRun::resolve`) and the restricted database's own lookup
-/// (`found`, `SeqidLookup::seqid_to_oid`), with whether the earlier load supplied it:
-/// `Ok(Some((oid, from_loader)))` when found, `Ok(None)` when neither holds the id, and
-/// `Err` (`LOOKUP_THROWS`) when no earlier load holds it and the database's lookup throws.
+/// (`found`, `SeqidLookup::seqid_to_oid`): `Found` with whether the earlier load supplied it,
+/// `NotFound` where neither holds the id, and where no earlier load holds it and the lookup
+/// fails, `Throws` with the exception that the lookup throws on the id itself (`throws`,
+/// `SeqidLookup::throws_on_id`: the line `PIG:abc` of an archive over a database that makeblastdb
+/// made with `gnl|PIG|abc`, NCBI BLAST+ 2.17.0, line DBID pig-bf-throws), else (a file's error)
+/// LOSAT's refusal in the formats `format` (`LOOKUP_THROWS`).
 fn resolve_database_oid<E>(
     hit: Option<u32>,
     found: std::result::Result<Option<u32>, E>,
+    throws: impl FnOnce() -> Option<crate::ncbi_exception::NcbiException>,
     format: FormatsName,
-) -> Result<Option<(u32, bool)>> {
+) -> Result<LoaderOid> {
     match (hit, found) {
-        (Some(oid), _) => Ok(Some((oid, true))),
-        (None, Ok(Some(oid))) => Ok(Some((oid, false))),
-        (None, Ok(None)) => Ok(None),
-        (None, Err(_)) => Err(refused_in(format, LOOKUP_THROWS)),
+        (Some(oid), _) => Ok(LoaderOid::Found(oid, true)),
+        (None, Ok(Some(oid))) => Ok(LoaderOid::Found(oid, false)),
+        (None, Ok(None)) => Ok(LoaderOid::NotFound),
+        (None, Err(_)) => match throws() {
+            Some(exception) => Ok(LoaderOid::Throws(exception)),
+            None => Err(refused_in(format, LOOKUP_THROWS)),
+        },
     }
 }
 
@@ -3232,7 +3319,7 @@ fn lookup_database_oid(
     id: &ParsedSeqId,
     loaders: &LoaderRun,
     format: FormatsName,
-) -> Result<Option<(u32, bool)>> {
+) -> Result<LoaderOid> {
     let found = lookup.seqid_to_oid(id);
     let hit = loaders.resolve(
         (name, db),
@@ -3240,7 +3327,7 @@ fn lookup_database_oid(
         found.as_ref().ok().copied().flatten(),
         format,
     )?;
-    resolve_database_oid(hit, found, format)
+    resolve_database_oid(hit, found, || lookup.throws_on_id(id), format)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393
@@ -3252,7 +3339,8 @@ fn lookup_database_oid(
 /// search programs' Seq-align id). Not found is NCBI's ask of its servers, or for an id of
 /// `asks_no_server` no sequence and no ask (`SubjectSource::NoBioseq`: an empty Bioseq handle,
 /// which every format writes as NCBI does, the tables up to a row where NCBI has no result,
-/// `failed_no_bioseq`); a lookup that throws, a
+/// `failed_no_bioseq`); a lookup that throws on the id itself is such a subject whose loads
+/// throw (`SubjectSource::thrown`); a lookup that fails on a file, a
 /// header with a UTF8String, a parsed header whose Bioseq NCBI's lookup or loader may not give as
 /// it is ([`load_given_elsewhere`]: `ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`,
 /// `scope_finds_none`, or a Bioseq whose ids NCBI's scope may not find for `id`,
@@ -3268,17 +3356,21 @@ fn database_sequence(
     loaders: &LoaderRun,
     format: FormatsName,
 ) -> Result<SubjectSource> {
-    let Some(resolved) = lookup_database_oid((name, db), lookup, id, loaders, format)? else {
-        if let Some(source) = SubjectSource::no_bioseq(id) {
-            return Ok(source);
+    let resolved = match lookup_database_oid((name, db), lookup, id, loaders, format)? {
+        LoaderOid::Found(oid, from_loader) => (oid, from_loader),
+        LoaderOid::Throws(exception) => return Ok(SubjectSource::thrown(id, exception)),
+        LoaderOid::NotFound => {
+            if let Some(source) = SubjectSource::no_bioseq(id) {
+                return Ok(source);
+            }
+            let mut fasta = Vec::new();
+            crate::seqid::label::fasta(id, &mut fasta);
+            return Err(Refusal::NotInDatabase {
+                database: String::from_utf8_lossy(name).into_owned(),
+                id: String::from_utf8_lossy(&fasta).into_owned(),
+            }
+            .into());
         }
-        let mut fasta = Vec::new();
-        crate::seqid::label::fasta(id, &mut fasta);
-        return Err(Refusal::NotInDatabase {
-            database: String::from_utf8_lossy(name).into_owned(),
-            id: String::from_utf8_lossy(&fasta).into_owned(),
-        }
-        .into());
     };
     database_sequence_of(db, headers, id, resolved, format)
 }
@@ -4619,7 +4711,8 @@ pub(super) fn located_queries<'r>(
     let mut out = Vec::new();
     for id in ids() {
         let id = id?;
-        let Some(resolved) = lookup_database_oid((name, db), &lookup, id, inputs.loaders, format)?
+        let Some(resolved) =
+            lookup_database_oid((name, db), &lookup, id, inputs.loaders, format)?.found(format)?
         else {
             if !asks_no_server(id) {
                 return Ok(Located::Elsewhere);
@@ -5540,7 +5633,8 @@ pub(super) fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) ->
 /// (`PrefetchRun::threw`): without a database before any load, for an id that no Bioseq of the
 /// object holds (`ScopeBioseqs::holds_none`; the rows load their subjects); with one after the
 /// loads, for an id of a subject that no Bioseq holds (`SubjectSource::NoBioseq`), whose ids the
-/// database's lookups did not find. Otherwise the subjects of the Seq-aligns are taken by
+/// database's lookups did not find, and at the load of a subject whose lookup throws
+/// (`SubjectSource::load_throws`, `Subjects::prefetch`). Otherwise the subjects of the Seq-aligns are taken by
 /// `Subjects::prefetch` in the order of NCBI's loads (an unheld id has none) and, where `made` is
 /// given, the sequence maps are made (`prefetch_maps`). Refusals name the run's formats
 /// (`ObjectInputs::formats`).
@@ -5577,7 +5671,16 @@ pub(super) fn prefetch_object<'db, 'r>(
     {
         return Ok(PrefetchRun::THREW);
     }
-    if subjects.prefetch(inputs, scope, &ids)?
+    let (finds_none, throws) = subjects.prefetch(inputs, scope, &ids)?;
+    // A load that throws ends the loads and the prefetch there: no length is taken and no map
+    // is made.
+    if throws {
+        return Ok(PrefetchRun {
+            loaded: true,
+            threw: true,
+        });
+    }
+    if finds_none
         && !keep_held(
             &mut ids,
             aligns(),

@@ -10892,6 +10892,19 @@ fn held_hits<'p>(
 }
 
 impl HitLoads {
+    /// The loads of a report whose subjects `thrown` (by key, with the exception) throw where the
+    /// report loads them, every other subject loaded: blast_formatter's subjects whose lookup in
+    /// the database throws on the id (`blast_formatter::tabular::SubjectSource::load_throws`),
+    /// which its writers load one by one after the failed prefetch.
+    pub fn of_throws(
+        thrown: impl IntoIterator<Item = (usize, crate::ncbi_exception::NcbiException)>,
+    ) -> Self {
+        Self {
+            throws: thrown.into_iter().collect(),
+            ..Self::default()
+        }
+    }
+
     /// The loads of the query reports `reports`, in the order of the reports: whether the
     /// query's batch has its prefetch off, so that its report loads each subject where it reaches
     /// it (`one_by_one`, `common::database::BatchPrefetch::loads_one_by_one`), and the subject key

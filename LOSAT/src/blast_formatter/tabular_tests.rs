@@ -322,31 +322,43 @@ fn a_row_query_id_finds_what_the_scope_found_for_its_handle() {
 #[test]
 fn resolve_database_oid_refuses_lookup_errors_without_an_earlier_load() {
     let format = super::super::refusals::TABULAR_FORMATS;
+    let none = || None;
     assert_eq!(
-        resolve_database_oid::<()>(Some(4), Ok(Some(0)), format).unwrap(),
-        Some((4, true))
+        resolve_database_oid::<()>(Some(4), Ok(Some(0)), none, format).unwrap(),
+        LoaderOid::Found(4, true)
     );
     assert_eq!(
-        resolve_database_oid::<()>(Some(4), Ok(None), format).unwrap(),
-        Some((4, true))
+        resolve_database_oid::<()>(Some(4), Ok(None), none, format).unwrap(),
+        LoaderOid::Found(4, true)
     );
     assert_eq!(
-        resolve_database_oid(Some(4), Err(()), format).unwrap(),
-        Some((4, true))
+        resolve_database_oid(Some(4), Err(()), none, format).unwrap(),
+        LoaderOid::Found(4, true)
     );
     assert_eq!(
-        resolve_database_oid::<()>(None, Ok(Some(2)), format).unwrap(),
-        Some((2, false))
+        resolve_database_oid::<()>(None, Ok(Some(2)), none, format).unwrap(),
+        LoaderOid::Found(2, false)
     );
     assert_eq!(
-        resolve_database_oid::<()>(None, Ok(None), format).unwrap(),
-        None
+        resolve_database_oid::<()>(None, Ok(None), none, format).unwrap(),
+        LoaderOid::NotFound
     );
-    let err = resolve_database_oid(None, Err(()), format).unwrap_err();
+    let err = resolve_database_oid(None, Err(()), none, format).unwrap_err();
     assert!(
         err.to_string().contains(LOOKUP_THROWS),
         "unexpected error: {err}"
     );
+    // A lookup that throws on the id itself gives its exception (line DBID pig-bf-throws).
+    let exception = crate::ncbi_exception::NcbiException::new(
+        crate::ncbi_exception::ThrowSite::generated("CInvalidChoiceSelection::eFail"),
+        "CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str",
+    );
+    assert_eq!(
+        resolve_database_oid(None, Err(()), || Some(exception.clone()), format).unwrap(),
+        LoaderOid::Throws(exception.clone())
+    );
+    let err = LoaderOid::Throws(exception).found(format).unwrap_err();
+    assert!(err.to_string().contains(LOOKUP_THROWS), "{err}");
 }
 
 #[test]

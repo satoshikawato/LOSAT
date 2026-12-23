@@ -1750,6 +1750,14 @@ pub(super) fn print_object(
         }
         // Before the swap: `q_run_parsed` holds this query's runs' subjects.
         pq.seq_align_ids(&q_run_parsed, &mut config.seq_align_ids);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1881, 1950-1981
+        // The loads of the query's subjects whose lookup throws on the id
+        // (`SubjectSource::load_throws`), by run: the writers end the run where the alignments
+        // load one (`x_pairwise_par::alignment_end`) or write NCBI's skipped line in its place,
+        // as the search programs do where the prefetch fails (`AfterThrow`).
+        let q_loads = HitLoads::of_throws(q_run_parsed.iter().enumerate().filter_map(
+            |(run, parsed)| Some((run, parsed.as_deref()?.lookup_throws()?)),
+        ));
         swap_run_values(
             (
                 blastn_report.as_mut().filter(|_| swap_blastn),
@@ -1851,7 +1859,7 @@ pub(super) fn print_object(
             &mut out,
             &config,
             &mut warnings,
-            &loads,
+            &q_loads,
             blastn_report.as_mut(),
             &blastn_queries,
             (translated, rows),
@@ -6758,7 +6766,15 @@ impl<'s> SinkCell<'s> {
     pub(super) fn error_of(&self, error: io::Error) -> anyhow::Error {
         match self.failed.borrow_mut().take() {
             Some(failed) => failed,
-            None => crate::cli::NativeError::of_writer(error),
+            // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:456-462
+            // A serial exception that a writer raises (`CInvalidChoiceSelection` of a subject's
+            // load that throws, `HitLoads::of_throws`) is the loop's `catch`: an invalid archive.
+            None => match crate::ncbi_exception::NcbiException::of_io_error(&error) {
+                Some(exception) if super::archive::is_serial_exception(&exception) => {
+                    super::archive::invalid_archive()
+                }
+                _ => crate::cli::NativeError::of_writer(error),
+            },
         }
     }
 }

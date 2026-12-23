@@ -207,6 +207,9 @@ pub(crate) struct IterationState {
     done: u32,
     previous: InclusionSet,
     current: InclusionSet,
+    /// The union of every set that `Advance` took (`ever_found`), which NCBI's state does not
+    /// keep.
+    ever: InclusionSet,
 }
 
 impl IterationState {
@@ -240,6 +243,7 @@ impl IterationState {
     /// while `go`).
     pub(crate) fn advance(&mut self, set: InclusionSet) {
         debug_assert!(self.go());
+        self.ever.extend(set.iter().cloned());
         self.previous = std::mem::replace(&mut self.current, set);
         self.done += 1;
     }
@@ -252,6 +256,17 @@ impl IterationState {
     /// `GetPreviouslyFoundSeqIds`: the inclusion set of the round before the current one.
     pub(crate) fn previously_found(&self) -> &InclusionSet {
         &self.current
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:306-308
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:521
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:442-446
+    /// The inclusion sets of every round before the current one, joined: the subjects whose
+    /// Bioseqs the PSSMs of those rounds read through the scope that the query's rounds keep
+    /// (`PsiBlastComputePssmFromAlignment` reads each included Hit's aligned subject there,
+    /// `CPsiBlastInputData::x_GetSubjectSequence`).
+    pub(crate) fn ever_found(&self) -> &InclusionSet {
+        &self.ever
     }
 }
 

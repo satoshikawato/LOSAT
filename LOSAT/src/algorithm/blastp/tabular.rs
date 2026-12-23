@@ -140,10 +140,10 @@ pub(super) enum TabularSubjects<'a> {
         /// `-show_domain_hits` first), which the rows that read nothing else of that subject show
         /// as `slen` (`TabularSpec::light_length`).
         caught: &'a dyn CaughtLengthRead,
-        /// By subject index, whether the PSSM of the round before read the subject (psiblast's
-        /// and deltablast's rounds after the first: the previous round's inclusion set,
-        /// `psi_round::FoundBefore`; empty otherwise), which the query's scope then holds
-        /// (`HeldBioseq::of`).
+        /// By subject index, whether the PSSM of an earlier round of the query read the subject
+        /// (psiblast's and deltablast's rounds after the first: the subject is in the inclusion
+        /// set of some round before, `psi_round::FoundBefore::pssm_read`; empty otherwise), which
+        /// the query's scope then holds (`HeldBioseq::of`).
         pssm_read: &'a [bool],
         /// The prefetch of `-db` that runs in the batch's scope before the report besides its own
         /// (`PrefetchBefore`: a domain section's of deltablast's `-show_domain_hits`).

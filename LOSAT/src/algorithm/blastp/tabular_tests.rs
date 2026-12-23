@@ -386,10 +386,11 @@ fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
 // round 1 of the batch writes `slen` 200 (nothing holds the sequence, the domain loader is asked
 // first), round 2 writes 220 (round 1's PSSM loaded it); with the prefetch on, 220 (the prefetch
 // holds `-db`'s Bioseq). LOSAT writes the first round's 200, the prefetch's 220 and a later round's
-// 220 where the round before included the subject (its PSSM read it), and refuses what it does not
-// follow: a later round without the prefetch whose round before did not include the subject, a
-// field that reads the sequence, loads not made by a call's walk. A domain database without the
-// id, or of the same length, gives 220.
+// 220 where an earlier round of the query included the subject (its PSSM read it into the scope
+// that the query's rounds keep: round 3 after round 1's set, whether round 2's holds it or not),
+// and refuses what it does not follow: a later round without the prefetch whose earlier rounds did
+// not include the subject, a field that reads the sequence, loads not made by a call's walk. A
+// domain database without the id, or of the same length, gives 220.
 #[test]
 fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it() {
     use crate::report::db_subject::{AfterThrow, HitLoads, LoadsBefore, RunThrow};
@@ -435,7 +436,8 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
         vec![Some(Arc::from(&b"pdb|1AB1|A"[..]))];
     let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"loaded"[..])];
     let length = |_: usize| 220_usize;
-    // `pssm_read`: round 1's PSSM read the subject (the previous round's inclusion set).
+    // `pssm_read`: an earlier round's PSSM read the subject (the subject is in the inclusion set of
+    // some round before, `psi_round::FoundBefore::pssm_read`).
     let slen_read = |domain: Option<&str>,
                      loads: &HitLoads,
                      fields: &str,
@@ -488,6 +490,15 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
         Ok(220)
     );
     assert_eq!(slen_read(domn, &unwalked, light, Some(3), &[true]), Ok(220));
+    // Round 3 without the prefetch, the subject in round 1's set and not in round 2's: round 1's
+    // PSSM read it, and the query's scope keeps it.
+    assert_eq!(
+        slen_read(domn, &one_by_one, light, Some(3), &[true]),
+        Ok(220)
+    );
+    assert!(slen_read(domn, &one_by_one, light, Some(3), &[false])
+        .unwrap_err()
+        .contains("the prefetch or report of an earlier round of the query batch"));
     assert!(slen_read(domn, &one_by_one, light, Some(2), &[false])
         .unwrap_err()
         .contains("an earlier round of the query batch"));
@@ -525,10 +536,10 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
 
 // What the scope of a report's batch holds of a sequence whose load does not throw when a row
 // reads its length alone (`HeldBioseq::of`): the prefetch's `-db` Bioseq where it runs and does
-// not fail, or the one that the PSSM of the round before read; nothing without them in the
-// batch's first round where no row reads the sequence and no `-db` prefetch ran before (a domain
-// section with one round after a `-db` prefetch that did not run); else what LOSAT does not
-// follow.
+// not fail, or the one that the PSSM of an earlier round of the query read; nothing without them
+// in the batch's first round where no row reads the sequence and no `-db` prefetch ran before (a
+// domain section with one round after a `-db` prefetch that did not run); else what LOSAT does
+// not follow.
 #[test]
 fn the_scope_of_a_batch_holds_the_prefetched_bioseq_or_nothing() {
     use crate::report::db_subject::ReportRead;
@@ -567,7 +578,7 @@ fn the_scope_of_a_batch_holds_the_prefetched_bioseq_or_nothing() {
         ),
         HeldBioseq::Loaded
     );
-    // Round 2 or later, where the round before read the sequence for its PSSM.
+    // Round 2 or later, where an earlier round of the query read the sequence for its PSSM.
     for report in [None, Some(read(true, false)), Some(read(true, true))] {
         for fetch in [never, SubjectFetch::Every] {
             assert_eq!(
@@ -634,8 +645,8 @@ fn the_scope_of_a_batch_holds_the_prefetched_bioseq_or_nothing() {
 // rows of `dbs`' OIDs 0 and 1 (369 and 359 long) show 364 and 369, `deltatest`'s OIDs 0 and 1;
 // with the prefetch on, 369 and 359 (the prefetch holds `-db`'s Bioseqs). A subject at an OID that
 // the domain database lacks (`dbs`' OID 3, 1203 long; `deltatest` has 3 sequences) shows its own
-// length, as without a domain database. In round 2 without the prefetch, a subject that round 1
-// included (its PSSM read it) shows its own length; another one is refused.
+// length, as without a domain database. In a later round without the prefetch, a subject that an
+// earlier round included (its PSSM read it) shows its own length; another one is refused.
 #[test]
 fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid() {
     use crate::report::db_subject::{AfterThrow, HitLoads, LoadsBefore, RunThrow};
@@ -704,6 +715,8 @@ fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid
     assert_eq!(slen(oid0, true, &one_by_one, Some(2), &[true]), Ok(369));
     assert_eq!(slen(oid1, true, &one_by_one, Some(2), &[true]), Ok(359));
     assert_eq!(slen(oid3, true, &one_by_one, Some(2), &[false]), Ok(1203));
+    // Round 3, the subject included in round 1 and not in round 2.
+    assert_eq!(slen(oid0, true, &one_by_one, Some(3), &[true]), Ok(369));
     let refusal = slen(oid0, true, &one_by_one, Some(2), &[false]).unwrap_err();
     assert!(
         refusal.contains("the slen of gnl|BL_ORD_ID|0")

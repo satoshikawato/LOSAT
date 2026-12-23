@@ -2335,7 +2335,7 @@ pub(super) fn write_custom_tabular(
             pssm_read: view
                 .psi_found_before
                 .as_ref()
-                .map_or(&[][..], |found| found.found.as_slice()),
+                .map_or(&[][..], |found| found.pssm_read.as_slice()),
             before,
             seen: listed_titles
                 .as_ref()

@@ -4129,8 +4129,8 @@ pub trait CaughtLengthRead {
 /// earlier round of the query loads it there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldBioseq {
-    /// The Bioseq that the batch's prefetch of the reported sequences, or the PSSM of the round
-    /// before, loaded from `-db`.
+    /// The Bioseq that the batch's prefetch of the reported sequences, or the PSSM of an earlier
+    /// round of the query, loaded from `-db`.
     Loaded,
     /// Nothing: no prefetch of the batch ran before the report, no row of the report reads the
     /// sequence and the report is of its batch's first round.
@@ -4168,17 +4168,18 @@ impl HeldBioseq {
     /// `fetch` reads its length (`read`: how the report reads its subjects, `None` where LOSAT
     /// does not know it; `fetch`: which rows of the report read the subject,
     /// `TabularSpec::subject_fetch`; `first_round`: the report is of its batch's first round;
-    /// `pssm_read`: the round before read the sequence for its PSSM; `before`: the prefetch of
+    /// `pssm_read`: an earlier round of the query read the sequence for its PSSM, as one of its
+    /// inclusion set (`IterationState::ever_found`); `before`: the prefetch of
     /// `-db` that runs in the batch's scope before the report, [`PrefetchBefore`]).
     /// The PSSM of a round reads the aligned subject of each Hit that it includes through the
     /// run's scope (`PsiBlastComputePssmFromAlignment` takes it, and
     /// `CPsiBlastInputData::x_GetSubjectSequence` reads each subject by its Seq-align id there),
-    /// which the query's next rounds keep, so such a sequence is held. A failed prefetch may have
-    /// loaded the sequence before its failure, a row that reads it loads it for the rows after
-    /// (the HSPs of one subject and the subjects of the queries before in the batch), the PSSMs
-    /// and prefetches of the rounds before the round before read the sequences that they include
-    /// or report, and `-db`'s prefetch before a domain section loads the batch's `-db` results,
-    /// which LOSAT follows in none of these.
+    /// which every later round of the query keeps, so such a sequence is held. A failed prefetch
+    /// may have loaded the sequence before its failure, a row that reads it loads it for the rows
+    /// after (the HSPs of one subject and the subjects of the queries before in the batch), the
+    /// prefetch or a field of an earlier round's report loads the sequences that it reports, and
+    /// `-db`'s prefetch before a domain section loads the batch's `-db` results, which LOSAT
+    /// follows in none of these.
     pub fn of(
         read: Option<crate::report::db_subject::ReportRead>,
         fetch: crate::report::tabular::SubjectFetch,
@@ -4197,8 +4198,7 @@ impl HeldBioseq {
                 HeldBioseq::Untold("a field of the report reads the sequence")
             }
             Some(_) if !first_round => HeldBioseq::Untold(
-                "an earlier round of the query batch may have read it, other than for the PSSM \
-                 of the round before",
+                "the prefetch or report of an earlier round of the query batch may have loaded it",
             ),
             Some(_) => match before {
                 PrefetchBefore::None => HeldBioseq::Nothing,

@@ -17,6 +17,7 @@ fn id(text: &str) -> SetKey {
 fn only_a_shown_unsure_subject_is_refused() {
     let found = FoundBefore {
         found: vec![true, false, false],
+        pssm_read: vec![true, false, false],
         unsure: [(2, (id("gb|ABC12.1|"), id("emb|ABC12.1|")))]
             .into_iter()
             .collect(),
@@ -29,6 +30,33 @@ fn only_a_shown_unsure_subject_is_refused() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("gb|ABC12.1| and emb|ABC12.1|"), "{error}");
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:442-446 (cited at
+// `IterationState::ever_found`): each round's PSSM reads its included subjects through the scope
+// that the query's rounds keep. Round 3 reads the two-part table of round 2's set alone, and holds
+// the Bioseqs of the sets of rounds 1 and 2 both; round 2 after round 1's empty set has neither.
+#[test]
+fn a_round_holds_the_subjects_of_every_earlier_set_and_tables_the_previous_one() {
+    let index = |key: u32| SetKey::Index(key);
+    let mut state = IterationState::new(0);
+    let subjects = [
+        (0, index(10)),
+        (1, index(11)),
+        (3, index(12)),
+        (1, index(11)),
+    ];
+    state.advance([index(10)].into_iter().collect());
+    state.advance([index(11)].into_iter().collect());
+    let earlier = HandleIndex::new(state.previously_found(), BlastpApp::Psiblast).unwrap();
+    let found = FoundBefore::of(subjects.iter().cloned(), &state, &earlier).unwrap();
+    assert_eq!(found.found, [false, true, false, false]);
+    assert_eq!(found.pssm_read, [true, true, false, false]);
+    assert!(found.unsure.is_empty());
+    let mut state = IterationState::new(0);
+    state.advance(Default::default());
+    let earlier = HandleIndex::new(state.previously_found(), BlastpApp::Psiblast).unwrap();
+    assert!(FoundBefore::of(subjects.iter().cloned(), &state, &earlier).is_none());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:512-545 (cited at

@@ -53,6 +53,19 @@ fn the_rounds_run_out_and_number_from_one() {
     assert!(state.has_converged(), "converged on the last allowed round");
 }
 
+// psi_pssm_input.cpp:442-446 (cited at `ever_found`): the sets of every round before, joined,
+// where the previous set is the last one alone.
+#[test]
+fn every_earlier_set_joins_the_ever_found_ones() {
+    let mut state = IterationState::new(0);
+    assert!(state.ever_found().is_empty());
+    state.advance(set(&[1, 2]));
+    state.advance(set(&[3]));
+    state.advance(set(&[2, 3, 4]));
+    assert_eq!(state.previously_found(), &set(&[2, 3, 4]));
+    assert_eq!(state.ever_found(), &set(&[1, 2, 3, 4]));
+}
+
 // The round io of a plan of `total` rounds (0: until convergence) with `done` rounds done; the one
 // literal of `PsiRoundIo` that the tests of this file build.
 fn round_io(total: u32, done: u32, save_last: bool) -> PsiRoundIo {

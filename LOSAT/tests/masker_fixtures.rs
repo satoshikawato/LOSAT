@@ -3653,6 +3653,25 @@ fn dustmasker_posts_where_ncbi_does_in_one_file() {
     }
 }
 
+/// segmasker's `maskinfo_*` document of a run whose read fails at the first rank of a `gi`
+/// (`sre_*`): the read's post, then the document that the writer's destructor writes as the
+/// exception leaves NCBI's `Run`, then the exception's report.
+#[test]
+fn segmasker_posts_where_ncbi_does_in_one_file() {
+    for binary in [
+        PathBuf::from(env!("CARGO_BIN_EXE_losat")),
+        example_binary("library_command_line"),
+    ] {
+        let (ran, differ) = merged_rows_that_differ(&binary, "segmasker");
+        assert!(ran >= 2, "{ran} rows with a merged stream");
+        assert!(
+            differ.is_empty(),
+            "{}: rows whose merged stream differs from NCBI's: {differ:?}",
+            binary.display()
+        );
+    }
+}
+
 /// windowmasker's `-mk_counts` writes the counts files of `tests/winmask/counts` that NCBI BLAST+
 /// 2.17.0 wrote (`tests/winmask/README.md`, 2026-10-19 and 11-12): the units of 9 letters of
 /// `tests/fasta/MG1655.fna` (4.6 Mb) in the optimized binary, ascii and optimized ascii formats,

@@ -23,8 +23,15 @@ pub(crate) trait RunFailure: Sized {
     /// subcode 7, exit status 3), with its `what()`.
     fn std_exception(what: String) -> Self;
     /// The failed rank of a `gi` (`seqid::rank::RankError`): its exception leaves NCBI's `Run`,
-    /// whose handler ends the program as the tool's (`Failure::Rank`).
+    /// whose handler ends the program as the tool's (`Failure::Rank`: the post, then the
+    /// exception's report), unless the run's end posts it first (`finish`, `thrown`).
     fn rank(error: crate::seqid::rank::RankError) -> Self;
+    /// The failed rank that this failure is (`rank`), whose post is not written yet.
+    fn unposted_rank(&self) -> Option<crate::seqid::rank::RankError>;
+    /// The exception of a failed rank that leaves NCBI's `Run` after the read posted it
+    /// (`RankError::exception`, `finish`): the tool's failure of an NCBI exception that leaves
+    /// `Run` (or that its `catch` reports), without the post.
+    fn thrown(exception: crate::ncbi_exception::NcbiException) -> Self;
     /// Whether the run stops writing at this failure: LOSAT's refusal comes before NCBI's run
     /// would end, and a closed pipe ends it where SIGPIPE ends NCBI's.
     fn stops_writing(&self) -> bool;
@@ -153,8 +160,12 @@ fn closed_object<F: RunFailure>(
     Ok(())
 }
 
-/// The end of the run whose masking ended with `result`: the writer writes its object (a
-/// `maskinfo_*` writer's destructor writes it also when an exception leaves NCBI's `Run`)
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+/// The end of the run whose masking ended with `result`: a failed rank of a `gi` posts first, as
+/// NCBI's read posts it before its exception leaves `Run` (`RunFailure::unposted_rank`; the run
+/// goes on with the exception, `RunFailure::thrown`); the writer writes its object (a
+/// `maskinfo_*` writer's destructor writes it also when an exception leaves NCBI's `Run`, after
+/// that post: the `sre_*` rows' `2>&1` streams of convert2blastmask, dustmasker and windowmasker)
 /// unless the run stopped writing; then the serial stream's posts of a failed write of that
 /// object (`closed_object`) and the run's result, else the result and the serial stream's report
 /// of a failed write (`serial_write_failure`). The diagnostics of a failure come after NCBI's writes of the output (`Diag`'s tie; a
@@ -168,6 +179,13 @@ pub(crate) fn finish<F: RunFailure>(
     outfmt: &str,
     program: &str,
 ) -> Result<(), F> {
+    if let Some(error) = result.as_ref().err().and_then(F::unposted_rank) {
+        diag.err_post(&error.post());
+        if diag.closed() {
+            return Err(F::closed_pipe());
+        }
+        result = Err(F::thrown(error.exception().clone()));
+    }
     let mut object = None;
     if !matches!(&result, Err(failure) if failure.stops_writing()) {
         match writer.finish(out, diag) {

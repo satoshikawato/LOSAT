@@ -307,6 +307,10 @@ struct HeldHit<'n> {
     /// of `Document::object`), posted before `tax_note`.
     load_lines: Vec<u8>,
     tax_note: Vec<u8>,
+    /// The failed read of the run's rank that the making of the `Hit`'s descriptions made
+    /// (`SubjectNames::xml2_read_at_hit`; `names` are then the `catch`'s), posted after
+    /// `tax_note` (the lookups of the lines before the one that read it).
+    rank_failed: Option<crate::seqid::rank::RankError>,
 }
 
 impl HeldHit<'_> {
@@ -319,6 +323,7 @@ impl HeldHit<'_> {
             thrown: self.thrown,
             load_lines: self.load_lines,
             tax_note: self.tax_note,
+            rank_failed: self.rank_failed,
         }
     }
 
@@ -1446,9 +1451,8 @@ impl Document {
             self.buf.clear();
             let run = self.head.xml_run();
             // BLAST XML's `Hit` reads the run's rank where it makes its names
-            // (`SubjectNames::read_at_hit`); XML2's and JSON's where they make the descriptions
-            // (`SubjectNames::xml2_read_at_hit`).
-            let xml2 = self.writer.is_xml2();
+            // (`SubjectNames::read_at_hit`; XML2's and JSON's `Hit`s are made before their report,
+            // `HspMaker::fill_hits`).
             let written = self.writer.query(&run, &xml_query, &mut self.buf, |sink| {
                 for HitGroup {
                     subject: src_idx,
@@ -1480,32 +1484,19 @@ impl Document {
                         }
                     }
                     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-407
-                    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:363-417
                     // After the subject's load, the `Hit`'s making ranks its ids: a failed read
                     // posts inside it, before the `Hit`, whose names are the `catch`'s. A subject
                     // whose length throws there is a Bioseq of the archive, whose names read
                     // nothing (`BioseqKey::of_subject`).
-                    let caught_xml2;
                     let (names, failed) = match &thrown_names {
                         Some(thrown) => (thrown, None),
-                        None if !xml2 => made.read_at_hit(),
-                        None => match made.xml2_read_at_hit() {
-                            (std::borrow::Cow::Borrowed(names), failed) => (names, failed),
-                            (std::borrow::Cow::Owned(names), failed) => {
-                                caught_xml2 = names;
-                                (&caught_xml2, failed)
-                            }
-                        },
+                        None => made.read_at_hit(),
                     };
                     if let Some(error) = failed {
                         hit_posts.document(DocumentPosts {
                             posts: vec![crate::report::blast_xml::writer::DocumentPost {
                                 at: sink.position(),
-                                text: crate::ncbi_exception::error_post_line(
-                                    None,
-                                    crate::ncbi_exception::program_prefix(run.app),
-                                    error.post().as_bytes(),
-                                ),
+                                text: error.post_line(run.app),
                                 cerr: false,
                             }],
                             ..Default::default()
@@ -1953,9 +1944,15 @@ fn write_held(
         // The posts of the making, at the report's start, before its first part.
         let pos = sink.position();
         for h in &mut hits {
+            let rank_post = h
+                .rank_failed
+                .take()
+                .map(|error| error.post_line(run.app))
+                .unwrap_or_default();
             for (text, cerr) in [
                 (std::mem::take(&mut h.load_lines), true),
                 (std::mem::take(&mut h.tax_note), false),
+                (rank_post, false),
             ] {
                 if !text.is_empty() {
                     hit_posts.document(DocumentPosts {
@@ -2297,9 +2294,17 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
             let own = own_sources(own, &object.subjects.sources, object.lengths);
             let (thrown_names, slen) =
                 self.hit_subject(object.lengths.get(*src_idx), source, aligns)?;
-            let names = match thrown_names {
-                Some(names) => Cow::Owned(names),
-                None => Cow::Borrowed(&object.names[*src_idx]),
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:363-417
+            // After the subject's load, the making of the `Hit`'s descriptions ranks their ids: a
+            // failed read posts there (`rank_failed`), and the `Hit` has the `catch`'s
+            // descriptions. A subject whose length throws there is a Bioseq of the archive, whose
+            // names read nothing (`BioseqKey::of_subject`).
+            let (names, rank_failed) = match thrown_names {
+                Some(names) => (Cow::Owned(names), None),
+                None => {
+                    let made: &'n SubjectNames = &object.names[*src_idx];
+                    made.xml2_read_at_hit()
+                }
             };
             let mut load_lines = Vec::new();
             if let Some(load) = first_load.as_deref_mut().filter(|_| !conflicted) {
@@ -2319,6 +2324,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
                 thrown: None,
                 load_lines,
                 tax_note,
+                rank_failed,
             };
             // The `Hit` whose lookup throws leaves the report before anything of it is made.
             if !lookup_throws {

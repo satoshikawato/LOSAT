@@ -98,6 +98,17 @@ impl RunFailure for Failure {
         Failure::Rank(error)
     }
 
+    fn unposted_rank(&self) -> Option<crate::seqid::rank::RankError> {
+        match self {
+            Failure::Rank(error) => Some(*error),
+            _ => None,
+        }
+    }
+
+    fn thrown(exception: NcbiException) -> Self {
+        Failure::Ncbi(exception)
+    }
+
     fn closed_pipe() -> Self {
         Failure::ClosedPipe
     }

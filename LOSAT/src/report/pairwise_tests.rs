@@ -868,6 +868,7 @@ fn alignment_rows_of_one_column_step_one_letter() {
             "ACDEW",
             Default::default(),
             None,
+            &[],
             &config,
             &PlainRows,
         )
@@ -918,6 +919,7 @@ fn alignment_rows_of_one_column_step_one_letter() {
         "MQ",
         Default::default(),
         None,
+        &[],
         &config,
         &PlainRows,
     )
@@ -1071,6 +1073,7 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
                 "MRKVL",
                 Default::default(),
                 None,
+                &[],
                 &PairwiseConfig {
                     program: "blastp".into(),
                     ..config(line_length)
@@ -1147,8 +1150,9 @@ fn sbjct_positions_past_int4_are_their_values() {
                     "ACGTA",
                     Default::default(),
                     None,
+                    &[],
                     &blastn_config,
-                    &PlainRows,
+                    &PlainRows
                 )),
                 rows(
                     "ACGTA",
@@ -1309,6 +1313,7 @@ fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
             subject,
             Default::default(),
             None,
+            &[],
             &config,
             decoration,
         )
@@ -1378,6 +1383,7 @@ fn a_query_row_past_int4_keeps_ncbis_int_and_a_subject_row_its_values() {
             &s8_minus,
             Default::default(),
             None,
+            &[],
             &config,
             &PlainRows,
         )
@@ -1429,6 +1435,7 @@ fn the_writer_s_estimate_of_an_hsp_holds_at_every_line_length() {
             &letters,
             Default::default(),
             None,
+            &[],
             &PairwiseConfig {
                 line_length,
                 program: "blastp".into(),
@@ -2099,6 +2106,7 @@ fn html_rows_put_each_mask_of_the_rows_list_in_a_span() {
             &subject,
             Default::default(),
             masks,
+            &[],
             &config,
             &PlainRows,
         )

@@ -520,6 +520,22 @@ the CPU count at once; pass `-- --test-threads N` on a busy machine.
 A helper directory module (`run_local_support/`, `reach_support/`) is compiled once per file that
 declares it, so a `static` in it is per copy, and a name it makes needs `module_path!()`.
 
+The tables of rows frozen from NCBI BLAST+ 2.17.0 that `masker_fixtures.rs` runs from `cases.tsv`
+(dustmasker, segmasker, windowmasker, convert2blastmask and blast_formatter) are one per program:
+`<program>/cases.tsv`, then each file `<program>/cases.d/<name>.tsv` in the byte order of the names, all
+of one form (`<name>`, a tab, the arguments as shell words), with the outputs in
+`<program>/ncbi/<name>.{out,err,rc}` (blast_formatter's `streams.tsv` stays a table of its own, without
+a `cases.d/`);
+the table of the mask FASTA reader's unit test, `dustmasker/reader/`, is made of the same files (its rows
+name the program too). Add new rows in a file of your own,
+`<program>/cases.d/<item>.tsv` (one file name: a branch name has its `/` written `-`), not at the end of
+`cases.tsv`: rows that every pull request added at the end of `cases.tsv` made the other open ones
+conflict there whenever one merged. Give each
+row a name no other row has, the name of its outputs: a name that an earlier row has, in `cases.tsv` or in
+`cases.d/`, fails the tests and names both rows (a row whose name a later row took ran never). `cases.d/` holds only `.tsv` files; another file there fails the tests, so that no row is
+left out unread. `case_table_support/mod.rs` lists the files for both tests, and
+`windowmasker/make_fixtures.py` freezes the rows of the same files.
+
 Coverage: Nightly's `coverage (k/4)` jobs run the test set of ci.yml's `rust-tests`
 (`cargo llvm-cov nextest --all-features --partition count:k/4`), and `coverage report` adds the shards'
 lcov files (`coverage_summary.py`, tested by `test_coverage_summary.py`) into the line and function

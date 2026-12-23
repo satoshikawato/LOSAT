@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "dtie",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "dtie.faa",
+  "number-of-letters": 108,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-24T07:11:00",
+  "number-of-volumes": 1,
+  "bytes-total": 544,
+  "bytes-to-cache": 208,
+  "files": [
+    "dtie.phr",
+    "dtie.pin",
+    "dtie.pog",
+    "dtie.psd",
+    "dtie.psi",
+    "dtie.psq"
+  ]
+}

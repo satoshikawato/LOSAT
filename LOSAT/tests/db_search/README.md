@@ -3756,6 +3756,23 @@ ends with the profile files' error (exit status 3) before any lookup: `tests/del
 input's lookup, which would write it again, comes after the files. dev before the item exited 1 with the exception's text,
 before the profile files (probes in `blastdb-ids-20261021/R/ad124/inv/pig/`).
 
+Line DBID item pig-rps-range (2026-12-24): a reported profile that an alias of `dpig` leaves out, whose Seq-align id NCBI's
+lookup throws on. `dpig_r23.pal` (`DBLIST dpig`, `FIRST_OID 2`, `LAST_OID 3`) and `dpig_ol.pal` (`DBLIST dpig`, `OIDLIST
+dpig_ol.msk`, whose bytes `00 00 00 02 60` keep OIDs 1 and 2) leave OID 0, `gnl|PIG|abc`, out. `qab.faa` with rpsblast against
+`-db dpig_r23` (`db.dlz.rpig.r23.f0`, `.f5`, `.f11`, `.f15`, `.f18`, `.f6.reject`) or `-db dpig_ol` (`db.dlz.rpig.ol.f0`,
+`.f5`), and `qn.fna` (`lcl|qn`, `lcl|qa`'s 24 residues back-translated) with rpstblastn against `-db dpig_r23`
+(`db.dlz.rtpig.r23.f0`, `.f5`): RPS-BLAST searches every profile of the volume, and NCBI's reports look the reported
+`gnl|PIG|abc` up, whose lookup throws on the id itself (`CObject_id::GetId`) before the range counts, so NCBI writes it as
+over `dpig` itself (outfmt 0: `PIG:abc Unknown`, then the exception, exit status 255; 5, 11, 15, 18: `Unknown`, exit
+status 0; 6: a null pointer exception, which LOSAT refuses as over `dpig`). The OID list changes only the statistics.
+`dtie` holds one 36-letter sequence three times, as `gnl|PIG|abc`, `lcl|tin` and `gnl|PIG|xyz` (sequence files:
+`makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` of `dtie.faa`; RPS files `.aux .freq .loo .rps`: `makeprofiledb
+-dbtype rps -threshold 9.82 -scale 100` of three copies of `../../fixtures/makeprofiledb/in/pc.smp` with the local ids `pc`,
+`pd`, `pe`), and `dtie_r.pal` (`FIRST_OID 2`, `LAST_OID 2`) keeps `lcl|tin` only. With `qtie.faa` (the 36 letters) the
+three hits tie in E-value and score, and NCBI orders them by OID downwards, `gnl|PIG|xyz`, `lcl|tin`, `gnl|PIG|abc`, the two
+out of the range among them, as over `dtie` itself (`db.dlz.rpig.tie.f0`, `.f5`). dev before the item ended each with
+LOSAT's database error (exit status 2; probes in `blastdb-ids-20261021/R/ad129/pig/i1/` and `R/ad129/pigr/`).
+
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 
 Inputs of the rows `db.x7.s7.*` of `../db_search_manifest/<program>.x7.tsv` (NCBI BLAST+ 2.17.0, 2026-12-04; probes

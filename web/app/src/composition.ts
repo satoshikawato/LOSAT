@@ -155,6 +155,7 @@ export function createApp(options: AppOptions = {}): App {
     answers,
     enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
     getSessionArchiveFile: (runId, fileName) => coordinator.getArchiveFile(runId, fileName),
+    getSessionArchiveReads: (runId) => coordinator.archiveReadsOf(runId),
     isBusy: () => coordinator.isBusy(),
   });
   const makeblastdbDraft = new MakeblastdbDraft({

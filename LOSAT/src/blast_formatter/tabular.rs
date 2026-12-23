@@ -2351,7 +2351,7 @@ impl<'r> QueryLookups<'r> {
         let source = if asks_no_server(id) {
             let Some(resolved) =
                 lookup_database_oid((name, db), lookup, id, inputs.loaders, inputs.format)?
-                    .found(inputs.format)?
+                    .taken(inputs.format)?
             else {
                 return match scope.row_ids.finds(id) {
                     Some(Finds::One(at)) if !scope.queries[at].found() => Ok(at),
@@ -3282,7 +3282,7 @@ const SCOPE_ELSEWHERE: &str =
     "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is";
 
 /// The refusal of a Seq-id whose lookup in the database fails on a file, or of a row's query id
-/// or a query location whose lookup throws (`LoaderOid::found`).
+/// or a query location whose lookup throws (`LoaderOid::taken`).
 const LOOKUP_THROWS: &str = "an id whose lookup in the database throws, where NCBI BLAST+'s \
      data loader may give a sequence loaded before";
 
@@ -3308,7 +3308,7 @@ impl LoaderOid {
     /// The OID and whether an earlier load supplied it, `None` where nothing holds the id; a
     /// lookup that throws is refused in the formats `format` (`LOOKUP_THROWS`): a row's query id
     /// and a query location, which LOSAT does not take through such a lookup.
-    fn found(self, format: FormatsName) -> Result<Option<(u32, bool)>> {
+    fn taken(self, format: FormatsName) -> Result<Option<(u32, bool)>> {
         match self {
             LoaderOid::Found(oid, from_loader) => Ok(Some((oid, from_loader))),
             LoaderOid::NotFound => Ok(None),
@@ -4747,7 +4747,7 @@ pub(super) fn located_queries<'r>(
     for id in ids() {
         let id = id?;
         let Some(resolved) =
-            lookup_database_oid((name, db), &lookup, id, inputs.loaders, format)?.found(format)?
+            lookup_database_oid((name, db), &lookup, id, inputs.loaders, format)?.taken(format)?
         else {
             if !asks_no_server(id) {
                 return Ok(Located::Elsewhere);

@@ -357,7 +357,7 @@ fn resolve_database_oid_refuses_lookup_errors_without_an_earlier_load() {
         resolve_database_oid(None, Err(()), || Some(exception.clone()), format).unwrap(),
         LoaderOid::Throws(exception.clone())
     );
-    let err = LoaderOid::Throws(exception).found(format).unwrap_err();
+    let err = LoaderOid::Throws(exception).taken(format).unwrap_err();
     assert!(err.to_string().contains(LOOKUP_THROWS), "{err}");
 }
 

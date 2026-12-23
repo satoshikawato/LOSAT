@@ -1065,10 +1065,7 @@ fn subject_finds<'h>(
     if found.is_none() {
         return Ok(found);
     }
-    let registered = || subjects.iter().flat_map(|bioseq| bioseq.ids());
-    let finds = |id_held: &ParsedSeqId| {
-        loaded_find(std::slice::from_ref(id_held), registered, id, blockers)
-    };
+    let finds = |id_held: &ParsedSeqId| finds_held(subjects, id_held, id, blockers);
     if let Some(Finds::One(at)) = found {
         let mut unsure = false;
         for id_held in subjects[at].ids() {
@@ -1084,8 +1081,31 @@ fn subject_finds<'h>(
             Ok(None)
         };
     }
-    // Each handle with its first added Bioseq (`held`), and the later Bioseqs of a handle
-    // (`later`: the first, the later one).
+    let (held, later) = walk_holders(subjects, skipped, id, blockers)?;
+    if held.is_empty() {
+        return Ok(None);
+    }
+    match weak_match_choice_in(&held, ranks()) {
+        Some(at) => {
+            let others = later.iter().filter(|&&(first, _)| first == at);
+            first_added(subjects, at, others.map(|&(_, other)| other))
+        }
+        None => Ok(found),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1449-1468
+/// The handles of the walk of [`subject_finds`] (`x_GetSeqMatch`'s weak matches of `id`, at the
+/// handles whose unpacked accessions are `blockers`) among `subjects` but those that `skipped`
+/// leaves out: each handle with its first added Bioseq (`held`, in the order of the Bioseqs), and
+/// the later Bioseqs of a handle (`later`: the first, the later one).
+#[allow(clippy::type_complexity)]
+fn walk_holders<'r>(
+    subjects: &[Bioseq<'r>],
+    skipped: impl Fn(usize) -> bool,
+    id: &ParsedSeqId,
+    blockers: NameBlockers<'_>,
+) -> std::result::Result<(Vec<(&'r ParsedSeqId, usize)>, Vec<(usize, usize)>), SubjectMiss> {
     let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
     let mut later: Vec<(usize, usize)> = Vec::new();
     for (at, &bioseq) in subjects.iter().enumerate() {
@@ -1093,7 +1113,7 @@ fn subject_finds<'h>(
             continue;
         }
         for id_held in bioseq.ids() {
-            match finds(id_held) {
+            match finds_held(subjects, id_held, id, blockers) {
                 LoadedFind::Found => {}
                 LoadedFind::NotFound => continue,
                 LoadedFind::Unsure => return Err(SubjectMiss::Unsure),
@@ -1105,16 +1125,20 @@ fn subject_finds<'h>(
             }
         }
     }
-    if held.is_empty() {
-        return Ok(None);
-    }
-    match weak_match_choice_in(&held, ranks()) {
-        Some(at) => {
-            let others = later.iter().filter(|&&(first, _)| first == at);
-            first_added(subjects, at, others.map(|&(_, other)| other))
-        }
-        None => Ok(found),
-    }
+    Ok((held, later))
+}
+
+/// How the lookup of `id` at the handles whose unpacked accessions are `blockers` finds the
+/// handle `id_held` of a `-subject` Bioseq (`relation::loaded_find`, with the handles of the ids
+/// of `subjects`; [`subject_finds`]).
+fn finds_held(
+    subjects: &[Bioseq<'_>],
+    id_held: &ParsedSeqId,
+    id: &ParsedSeqId,
+    blockers: NameBlockers<'_>,
+) -> LoadedFind {
+    let registered = || subjects.iter().flat_map(|bioseq| bioseq.ids());
+    loaded_find(std::slice::from_ref(id_held), registered, id, blockers)
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:240-250, 1389-1431
@@ -1163,8 +1187,15 @@ pub(super) enum SubjectMiss {
     /// the `-subject` Bioseqs again ([`SubjectScope::readded`]): two copies of them hold it and
     /// NCBI's lookup finds no Bioseq; the report's `Hit` is then the unloaded subject's, whose
     /// length is that of the `-subject` Bioseq at `source`, which the data source finds for the
-    /// Seq-id (`ScopeBioseqs::subject_conflict`).
-    Conflict { source: usize },
+    /// Seq-id (`ScopeBioseqs::subject_conflict`). Where the data source's walk of the handles
+    /// that the Seq-id matches weakly finds several alike (`subject_finds`' several), each copy
+    /// still finds one, so the lookup conflicts as well (cell `F3o` of WKFL3-14j); `source` is
+    /// then the first added of their Bioseqs (`walk_holders`), and `by_address` says that their
+    /// lengths differ: NCBI's length is then that of the one which its walk takes by the memory
+    /// addresses of its records, which a reader of the length refuses ([`PICKED_BY_ADDRESS`];
+    /// where no length is read, as of an interval location, or the lengths are equal, any of
+    /// them gives NCBI's bytes: cells `F3o`, `F3w` of WKFL3-16j2).
+    Conflict { source: usize, by_address: bool },
 }
 
 impl SubjectMiss {
@@ -1183,6 +1214,21 @@ impl SubjectMiss {
             SubjectMiss::UntitledTie { first, .. } => Ok(Some(Finds::One(first))),
             miss => Err(miss),
         }
+    }
+}
+
+/// A located run's query lookup `found` (`ScopeBioseqs::queries_holding_keys`) as a subject
+/// lookup reads it: two copies of the `-subject` Bioseqs that hold the Seq-id
+/// ([`SubjectMiss::Conflict`]) find none of the queries, and the `-subject` Bioseqs' lookup gives
+/// that miss (`ScopeBioseqs::subjects_holding`: the `catch`'s `Hit`, cell `LFc` of WKFL3-16f);
+/// the lookup of a row's query reads the data source's Bioseq instead
+/// (`ScopeBioseqs::row_query`).
+fn subject_side(
+    found: std::result::Result<Option<Finds>, SubjectMiss>,
+) -> std::result::Result<Option<Finds>, SubjectMiss> {
+    match found {
+        Err(SubjectMiss::Conflict { .. }) => Ok(None),
+        found => found,
     }
 }
 
@@ -1595,7 +1641,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// `AddedHandles::finds`); several where two handles are alike.
     /// The miss of a located run's `-subject` lookup (`queries_holding_keys`) is that lookup's,
     /// which the lookups of query ids refuse with its words (`row_query`, `accver_query`; review 3
-    /// L-e2 of line RG-F3 item WKF-L3).
+    /// L-e2 of line RG-F3 item WKF-L3), but two copies' ([`SubjectMiss::Conflict`]), whose
+    /// data source's Bioseq `row_query` reads.
     pub(super) fn queries_holding(
         &self,
         id: &ParsedSeqId,
@@ -1618,13 +1665,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// `queries_holding` of `id`, whose own keys the caller made for its lookups of `id` in both
     /// data sources (`own`, [`OwnKeys::of`] of `id`: `subjects_holding` next), with the miss of a
     /// located run's `-subject` lookup (`queries_holding_keys`), whose words the subject
-    /// lookups give.
+    /// lookups give; two copies of `-subject` Bioseqs that hold `id` find none of the queries
+    /// ([`subject_side`]).
     fn queries_holding_own(
         &self,
         own: &OwnKeys,
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
-        self.with_blockers(|blockers| self.queries_holding_keys(own, id, blockers))
+        subject_side(self.with_blockers(|blockers| self.queries_holding_keys(own, id, blockers)))
     }
 
     /// `queries_holding` of `id`, whose own keys the caller made (`own`, [`OwnKeys::of`] of
@@ -1643,25 +1691,27 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             // several that hold `id`, as this lookup makes no title (`SubjectMiss::taken`); its
             // other miss is that lookup's own (`subject_finds`; the handles of a name alone are
             // known here, `ScopeBioseqs::handles`, kept where a `-subject` Bioseq has one).
-            let found = match self.subjects_holding_with(own, id, blockers) {
-                // Two copies of the `-subject` Bioseqs hold `id` (an XML2/JSON object 2..N,
-                // `SubjectScope::seed`): NCBI's lookup finds no Bioseq, so none of the queries';
-                // the `-subject` Bioseqs' lookup gives the miss (`subjects_holding`).
-                Err(SubjectMiss::Conflict { .. }) => return Ok(None),
-                found => found,
-            };
+            // Two copies of the `-subject` Bioseqs that hold `id` (an XML2/JSON object 2..N,
+            // `SubjectScope::seed`) give their miss, [`SubjectMiss::Conflict`]: the lookup of a
+            // row's query reads the query of the data source's Bioseq (`row_query`), the
+            // subject lookups none of the queries (`queries_holding_own`).
+            let found = self.subjects_holding_with(own, id, blockers);
             let Some(found) = found.or_else(SubjectMiss::taken)? else {
                 return Ok(None);
             };
             return Ok(match found {
-                Finds::One(at) => self
-                    .query_of
-                    .get(&ScopeSequence::Bioseq(self.subjects[at].place()))
-                    .map(|&query| Finds::One(query)),
+                Finds::One(at) => self.located_query(at),
                 Finds::Several => Some(Finds::Several),
             });
         }
         Ok(self.query_bioseqs_holding(own, id, blockers))
+    }
+
+    /// The query whose location names the `-subject` Bioseq at `at` (`query_of`), of a located
+    /// run's lookups (`queries_holding_keys`, `row_query`).
+    fn located_query(&self, at: usize) -> Option<Finds> {
+        let bioseq = ScopeSequence::Bioseq(self.subjects[at].place());
+        self.query_of.get(&bioseq).map(|&query| Finds::One(query))
     }
 
     /// The query Bioseqs (`query_ids`: of a located run, the query locations' `-subject`
@@ -1727,7 +1777,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     ) -> Option<Finds> {
         // A miss needs `-subject` Bioseqs, which a run with a database has none of: several,
         // which the callers refuse.
-        self.queries_holding_at(subject.display_other_id()?, moment)
+        subject_side(self.queries_holding_at(subject.display_other_id()?, moment))
             .unwrap_or(Some(Finds::Several))
     }
 
@@ -1797,7 +1847,17 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
         self.note_handles([id]);
         let refuse = |miss: SubjectMiss| refused_in(inputs.format, &miss.words());
-        let at = match self.queries_holding(id).map_err(refuse)? {
+        let found = match self.queries_holding(id) {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-150, 582-596
+            // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157
+            // A located run's query id that two copies of the `-subject` Bioseqs hold: the
+            // query of the data source's Bioseq, as of its location (`located_in`), whose report
+            // and HSPs are the `catch`'s (`QueryScope::conflicted`), as of query Bioseqs (cells
+            // `Eb`, `Ew`, `Na` of WKFL3-14h, `LFm` of WKFL3-16f).
+            Err(SubjectMiss::Conflict { source, .. }) => self.located_query(source),
+            found => found.map_err(refuse)?,
+        };
+        let at = match found {
             Some(Finds::One(at)) => at,
             Some(Finds::Several) => {
                 return Err(refused_in(
@@ -2095,13 +2155,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// The `-subject` Bioseq (position) whose length NCBI's catch gives the `Hit` of the
     /// Seq-align subject id `id`, whose lookup in an XML2/JSON object 2..N finds two copies
-    /// ([`SubjectMiss::Conflict`]; no query Bioseq holds it); `None` for any other lookup.
-    pub(super) fn subject_conflict(&self, id: &ParsedSeqId) -> Option<usize> {
+    /// ([`SubjectMiss::Conflict`]; no query Bioseq holds it), with whether NCBI picks that
+    /// length by memory addresses (`by_address`); `None` for any other lookup.
+    pub(super) fn subject_conflict(&self, id: &ParsedSeqId) -> Option<(usize, bool)> {
         if !self.readded() {
             return None;
         }
         match self.subject_answer(id) {
-            Some(Err(SubjectMiss::Conflict { source })) => Some(source),
+            Some(Err(SubjectMiss::Conflict { source, by_address })) => Some((source, by_address)),
             _ => None,
         }
     }
@@ -5301,13 +5362,19 @@ fn located_in<'r>(
         }
         let answers = scope.replay(held, plan, &locations, format)?;
         let mut out = Vec::new();
-        for (&id, answer) in locations.iter().zip(answers) {
+        for ((&id, answer), loc) in locations.iter().zip(answers).zip(queries.seq_locs()) {
             // A location that two copies of the `-subject` Bioseqs hold (an XML2/JSON object
             // 2..N): its report is the `catch`'s (`QueryScope::conflicted`, which reads the kept
             // answers), whose query the data source's Bioseq is (cells `LFc`, `LFm` of
-            // WKFL3-16f).
+            // WKFL3-16f), which gives it only the length of a whole location (`location_length`):
+            // where NCBI picks that by memory addresses (`by_address`), several (refused below).
             let answer = match answer {
-                Err(SubjectMiss::Conflict { source }) => Ok(Some(Finds::One(source))),
+                Err(SubjectMiss::Conflict { source, by_address })
+                    if !(by_address && loc.choice().0 == "whole") =>
+                {
+                    Ok(Some(Finds::One(source)))
+                }
+                Err(SubjectMiss::Conflict { .. }) => Ok(Some(Finds::Several)),
                 other => other,
             };
             // The lookups of the query locations make no title.
@@ -5667,9 +5734,13 @@ impl SubjectScope {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157, 2935-2966
     /// The lookup of `id` that no answer kept answers: [`Self::unkept`]; after the `-subject`
     /// Bioseqs were added again ([`Self::readded`]), the data source's, where it holds `id` a
-    /// [`SubjectMiss::Conflict`] (found before no longer counts: both copies hold it).
+    /// [`SubjectMiss::Conflict`] (found before no longer counts: both copies hold it), several
+    /// alike too: each copy's walk takes one of them (`x_GetSeqMatch`), and the length that the
+    /// data source then gives is sure where all of them have one (`by_address` otherwise).
     fn unresolved(
         &self,
         held: ScopeHeld<'_, '_>,
@@ -5682,7 +5753,21 @@ impl SubjectScope {
         }
         match self.finds_in(held, false, own, id, blockers) {
             Ok(Some(Finds::One(source))) | Err(SubjectMiss::UntitledTie { first: source, .. }) => {
-                Err(SubjectMiss::Conflict { source })
+                Err(SubjectMiss::Conflict {
+                    source,
+                    by_address: false,
+                })
+            }
+            Ok(Some(Finds::Several)) => {
+                let (holders, _) = walk_holders(held.subjects, |_| false, id, blockers)?;
+                let length = |&(_, at): &(&ParsedSeqId, usize)| held.subjects[at].length();
+                match holders.first() {
+                    Some(first) => Err(SubjectMiss::Conflict {
+                        source: first.1,
+                        by_address: holders.iter().any(|holder| length(holder) != length(first)),
+                    }),
+                    None => Ok(Some(Finds::Several)),
+                }
             }
             other => other,
         }

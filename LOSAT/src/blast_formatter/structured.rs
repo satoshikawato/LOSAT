@@ -374,14 +374,24 @@ struct HeldIter<'n> {
 
 /// The subject id (`id`) of a held report's `Hit` (`hit`, its position in `HeldIter::hits`) and
 /// the answer that the report's object gave it (`answer`, `ScopeBioseqs::subject_answer`),
-/// looked up again at its flush (`rebind_held`); where the data source gives another `-subject`
-/// Bioseq for it (`ScopeBioseqs::subject_source`), the `Hit` made of that one too (`rebound`:
-/// its position, `HspMaker::rebound_hit`).
+/// looked up again by each later object (`later`, [`note_later`]) and applied at its flush
+/// (`rebind_held`); where the data source gives another `-subject` Bioseq for it
+/// (`ScopeBioseqs::subject_source`), the `Hit` made of that one too (`rebound`: its position,
+/// `HspMaker::rebound_hit`).
 struct HeldSubject {
     hit: usize,
     id: ParsedSeqId,
     answer: Option<ScopeAnswer>,
     rebound: Option<(usize, HeldHit<'static>)>,
+    later: Option<LaterAnswer>,
+}
+
+/// What the scope of the latest XML2/JSON object after a held report's own answers for a subject
+/// id of its `Hit`s ([`note_later`]): `ScopeBioseqs::subject_answer` (`answer`) and, of two
+/// copies (`SubjectMiss::Conflict`), the `catch`'s length (`conflict`, [`conflict_len`]).
+struct LaterAnswer {
+    answer: Option<ScopeAnswer>,
+    conflict: Option<Result<SubjectPos>>,
 }
 
 /// Static parameters captured from object 1 that stay fixed for every object of the archive
@@ -1217,7 +1227,10 @@ impl Document {
                     } else {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
-                        let len = conflict.map_or(-1, |at| conflict_len(&scope, at));
+                        let len = conflict
+                            .map(|(at, by_address)| conflict_len(&scope, at, by_address))
+                            .transpose()?
+                            .unwrap_or(-1);
                         let at = unscoped.iter().position(|(seen, _)| *seen == fasta_id);
                         HitSubject::Unscoped(at.unwrap_or_else(|| {
                             unscoped.push((fasta_id, len));
@@ -1601,6 +1614,12 @@ impl Document {
             // query Bioseqs or of query locations (cell `LFe` of WKFL3-16f), and one of query
             // locations its location too (`QueryScope::conflicted`).
             let tail = query_groups.len().saturating_sub(self.held_iters.len());
+            // The reports held from earlier objects, whose subject ids their own object noted
+            // (this object's are noted below): this object's answers, which their flush past it
+            // applies (`note_later`; cell `LFe` of WKFL3-16f).
+            for iter in &mut self.held_iters {
+                note_later(iter, &scope);
+            }
             if !self.subject_kept.readded {
                 self.subject_kept.answers.keep_from(lookups, tail);
             }
@@ -1632,6 +1651,7 @@ impl Document {
                         id: id.clone(),
                         answer,
                         rebound,
+                        later: None,
                     });
                 }
             }
@@ -2013,10 +2033,11 @@ fn flush_held_iters(
     if iters.is_empty() {
         return Ok(());
     }
-    if let Some(scope) = flush_scope {
-        for iter in &mut iters {
-            rebind_held(iter, scope)?;
+    for iter in &mut iters {
+        if let Some(scope) = flush_scope {
+            note_later(iter, scope);
         }
+        rebind_held(iter)?;
     }
     head.report_data()?;
     let conflicted =
@@ -2050,9 +2071,45 @@ fn flush_held_iters(
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
 /// The `len` of the `catch`'s `Hit` of a subject id whose lookup finds two copies of the
 /// `-subject` Bioseqs (`SubjectMiss::Conflict`): the length that the data source gives, of its
-/// Bioseq at `source` (`GetSequenceLength`; cells `Fc`, `Ff` of WKFL3-16a).
-fn conflict_len(scope: &ScopeBioseqs<'_, '_>, source: usize) -> SubjectPos {
-    SubjectPos::from(scope.subjects[source].length().unwrap_or(0))
+/// Bioseq at `source` (`GetSequenceLength`; cells `Fc`, `Ff` of WKFL3-16a); refused where it
+/// takes that Bioseq among several of differing lengths by memory addresses (`by_address`).
+fn conflict_len(
+    scope: &ScopeBioseqs<'_, '_>,
+    source: usize,
+    by_address: bool,
+) -> Result<SubjectPos> {
+    if by_address {
+        return Err(refused(&format!(
+            "a subject id that names several -subject Bioseqs, {}",
+            crate::seqid::relation::PICKED_BY_ADDRESS
+        )));
+    }
+    let length = scope.subjects[source].length().unwrap_or(0);
+    Ok(SubjectPos::from(length))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
+/// Notes in each subject id of the held report `iter` (`HeldIter::subjects`) what the scope
+/// `scope` of a later XML2/JSON object (`ScopeBioseqs::readded`) answers for it now
+/// ([`LaterAnswer`]), which the report's flush applies (`rebind_held`): at that object's end,
+/// as NCBI's flush past the last object (`PrintEpilog`, or an Error object's) finds the scope
+/// that the last object left (cell `LFe` of WKFL3-16f: the second object's prefetch bound the
+/// id), and at a flush in that object, after its prefetch. A later object's note replaces an
+/// earlier one's.
+fn note_later(iter: &mut HeldIter<'_>, scope: &ScopeBioseqs<'_, '_>) {
+    if !scope.readded() {
+        return;
+    }
+    for held in &mut iter.subjects {
+        let answer = scope.subject_answer(&held.id);
+        let conflict = match answer {
+            Some(Err(SubjectMiss::Conflict { source, by_address })) => {
+                Some(conflict_len(scope, source, by_address))
+            }
+            _ => None,
+        };
+        held.later = Some(LaterAnswer { answer, conflict });
+    }
 }
 
 /// Whether the scope's answer `answer` (`ScopeBioseqs::subject_answer`) binds the `-subject`
@@ -2066,9 +2123,10 @@ fn answer_binds(answer: &Option<ScopeAnswer>, at: usize) -> bool {
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157, 2935-2969
 /// The `Hit`s of the report `iter` held past its object, as NCBI makes them at its flush in a
 /// later XML2/JSON object, after that object added the `-subject` Bioseqs again and ran its
-/// prefetch (`scope`, `ScopeBioseqs::readded`): of each subject id noted at the object's end
-/// (`HeldIter::subjects`: the ids that the scope does not keep), the scope's answer now
-/// (`ScopeBioseqs::subject_answer`). The answer of the report's object keeps its `Hit`; the
+/// prefetch, or past the last object, in the scope that the last object left: of each subject
+/// id noted at the object's end (`HeldIter::subjects`: the ids that the scope does not keep), the
+/// latest later object's answer ([`note_later`]; none keeps the `Hit`). The answer of the
+/// report's object keeps its `Hit`; the
 /// Bioseq that the data source gives (`HeldSubject::rebound`), which the next object's prefetch
 /// bound, makes it that Bioseq's `Hit`, made at the report's object (`HspMaker::rebound_hit`;
 /// cells `Fi`, `Fj` of WKFL3-16d: its names, length and letters); two copies
@@ -2076,16 +2134,17 @@ fn answer_binds(answer: &Option<ScopeAnswer>, at: usize) -> bool {
 /// `ScopeBioseqs::subject_conflict`) make it the `catch`'s: the Seq-id alone
 /// (`SubjectNames::of_unloaded`), the data source's length (`conflict_len`) and its HSPs of their
 /// scores alone (`OwnedHsp::unaligned`); cell `Ff` of WKFL3-16a (NCBI BLAST+ 2.17.0, rc 0,
-/// twice). Any other answer is refused (`HELD_SUBJECT_CHANGED`), as is a `Hit` whose making threw
-/// where the new one's does not (the `Hit`s after it would be made).
-fn rebind_held(iter: &mut HeldIter<'_>, scope: &ScopeBioseqs<'_, '_>) -> Result<()> {
+/// twice), or `F3w` of WKFL3-16j2 where the data source has several alike. Any other answer is
+/// refused (`HELD_SUBJECT_CHANGED`), as is a `Hit` whose making threw where the new one's does
+/// not (the `Hit`s after it would be made).
+fn rebind_held(iter: &mut HeldIter<'_>) -> Result<()> {
     let subjects = std::mem::take(&mut iter.subjects);
-    if !scope.readded() {
-        return Ok(());
-    }
     for held in subjects {
+        let Some(later) = held.later else {
+            continue;
+        };
         let hit = &mut iter.hits[held.hit];
-        let now = scope.subject_answer(&held.id);
+        let now = later.answer;
         if now == held.answer {
             continue;
         }
@@ -2102,13 +2161,13 @@ fn rebind_held(iter: &mut HeldIter<'_>, scope: &ScopeBioseqs<'_, '_>) -> Result<
                 continue;
             }
         }
-        let (Some(Err(SubjectMiss::Conflict { source })), false) = (now, hit.throws()) else {
+        let (Some(len), false) = (later.conflict, hit.throws()) else {
             return Err(refused(HELD_SUBJECT_CHANGED));
         };
         let mut fasta_id = Vec::new();
         crate::seqid::label::fasta(&held.id, &mut fasta_id);
         hit.names = Cow::Owned(SubjectNames::of_unloaded(fasta_id));
-        hit.slen = conflict_len(scope, source);
+        hit.slen = len?;
         hit.tax_note.clear();
         for hsp in &mut iter.data.hsps[hit.hsps.clone()] {
             *hsp = OwnedHsp {

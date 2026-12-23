@@ -1397,6 +1397,21 @@ fn a_root_page_of_1_on_a_table_fails_the_schema_load() {
         let error = open_error(view_with_all(&changes));
         assert!(error.starts_with(CORRUPT), "{changes:?}: {error}");
     }
+    // The statement of the table says IF NOT EXISTS, written in the same number of bytes: it makes
+    // nothing on page 1, and the index on the table then fails the load (probe tine1).
+    let table = b"CREATE TABLE TaxidInfo (\n    taxid           INTEGER PRIMARY KEY,\n    parent          INTEGER\n)";
+    let may_exist = b"CREATE TABLE IF NOT EXISTS TaxidInfo (\n    taxid INTEGER PRIMARY KEY,\n    parent      INTEGER\n)";
+    let mut data = view_with_all(&[(416, 2, 1)]);
+    let at = data
+        .windows(table.len())
+        .position(|w| w == table)
+        .expect("the statement of the table");
+    data[at..at + table.len()].copy_from_slice(may_exist);
+    let error = open_error(data.clone());
+    assert!(error.starts_with(CORRUPT), "{error}");
+    // the same statement on the table's own page opens
+    data[416] = 2;
+    assert!(TaxonomySqlite::open(&data).is_ok());
     // the view's root page as 0 still opens
     assert!(TaxonomySqlite::open(&load("view.sqlite3")).is_ok());
 }

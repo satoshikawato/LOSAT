@@ -1,0 +1,83 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/x76/sp_subj1_titled.fa).
+           1 sequences; 160 total letters
+
+
+
+Query= Subject_1 later
+
+Length=150
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+later                                                                 11.5    7.2  
+
+
+> later
+Length=150
+
+ Score = 11.5 bits (18),  Expect = 7.2, Method: Compositional matrix adjust.
+ Identities = 1/6 (17%), Positives = 2/6 (33%), Gaps = 0/6 (0%)
+
+Query  60  RWNQFV  65
+           +  Q  
+Sbjct  50  QRVQGA  55
+
+
+ Score = 11.5 bits (18),  Expect = 7.5, Method: Compositional matrix adjust.
+ Identities = 0/5 (0%), Positives = 0/5 (0%), Gaps = 0/5 (0%)
+
+Query  56   WSPHR  60
+                 
+Sbjct  153  -----  157
+
+
+ Score = 11.5 bits (18),  Expect = 8.2, Method: Compositional matrix adjust.
+ Identities = 0/10 (0%), Positives = 0/10 (0%), Gaps = 0/10 (0%)
+
+Query  108  EDNQPSRMYN  117
+                      
+Sbjct  17   IMVCAQWYPI  26
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.137    0.489    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 19019
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/x76/sp_subj1_titled.fa).
+    Posted date:  Unknown
+  Number of letters in database: 160
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

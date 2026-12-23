@@ -42,10 +42,18 @@ jobs:
           workspaces: LOSAT -> target
           cache-on-failure: true
           save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
+      # PyYAML for check_github_yaml.py, by version and wheel hash, as ci.yml's job rust-lint
+      # installs it.
+      - name: PyYAML for the workflow YAML check
+        run: |
+          python3 -m venv "$RUNNER_TEMP/github-yaml"
+          "$RUNNER_TEMP/github-yaml/bin/python" -m pip install --disable-pip-version-check --require-hashes \
+            --only-binary=:all: -r LOSAT/tests/requirements-github-yaml.txt
       # The checks of ci.yml's job rust-lint that read the tree and need no build, in its order.
       - name: Ratchets and source checks
         run: |
           set -euo pipefail
+          python3 -I LOSAT/tests/check_conflict_markers.py --root .
           python3 LOSAT/tests/check_pure_rust_runtime_boundary.py --root .
           python3 LOSAT/tests/check_lint_allow_ratchet.py --root .
           python3 LOSAT/tests/check_foreign_quotes.py --root .
@@ -54,6 +62,7 @@ jobs:
           python3 LOSAT/tests/check_crate_test_files.py --root .
           python3 LOSAT/tests/check_inline_test_modules.py --root .
           python3 LOSAT/tests/check_tests_in_ci.py --root .
+          "$RUNNER_TEMP/github-yaml/bin/python" -I LOSAT/tests/check_github_yaml.py --root .
           python3 LOSAT/tests/check_fp_contract.py source
           python3 -I LOSAT/tests/check_pd_numbers.py --root .
           python3 -I LOSAT/tests/check_decision_fragments.py --root .

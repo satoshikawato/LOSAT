@@ -10,6 +10,7 @@ fn no_writers() -> crate::report::query_bioseq::FoundWriters<'static> {
         writers: Vec::new(),
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
+        alone: false,
     }
 }
 
@@ -390,6 +391,30 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
             }
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// Line DBID item s7sort, review 2 note a: BLASTN's model joins two `-subject` records whose
+// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as the writer does
+// (`joins_in_hit`), not only copies of one record: two hits otherwise.
+#[test]
+fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
+    let parsed = crate::report::db_subject::records_joined_in_hit();
+    let reading = crate::report::pairwise::PairwiseReading {
+        sort: crate::report::hit_sort::ReportSort::default(),
+        shown: crate::report::db_subject::Shown {
+            descriptions: 500,
+            alignments: 250,
+        },
+    };
+    let reads = pairwise_read_order(
+        &[hit_list(vec![(0, 1e-10), (1, 1e-9)], 2)],
+        |_| 0,
+        false,
+        reading,
+        |key| parsed[key as usize].as_deref(),
+    );
+    assert_eq!(reads.hits, [vec![0, 1]]);
 }
 
 // Review R2 finding 1: for an ungapped `-query_loc` search with one HSP lifted to >= 0 by the
@@ -1382,4 +1407,65 @@ fn database_rows_show_the_masks_of_their_seq_id() {
             Some("ACGTaCGTTG")
         ]
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:338-345 (cited at
+// `shared::names_total_length`)
+// The total that BLASTN's mixer reads for its first size from the opening that the search takes
+// (`shared::open_for_total`, line RG-XT item X7-2h V1: one opening per call) is the
+// reports' total of the database opened alone (`pairwise_database`, as `open` reads it), for each
+// form: versions 4 and 5, volumes of an alias file, alias files of several databases, with
+// `LENGTH`, `NSEQ`, OID ranges and id lists, a `-db` of two names; 0 where the database does not
+// open.
+#[test]
+fn the_total_of_the_first_batch_size_is_the_reports_total_of_each_form() {
+    let settings = ApplicationSettings::default();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut names: Vec<String> = [
+        "nucl_v4",
+        "nucl_v5",
+        "nucl_mv",
+        "mask_nucl_v5",
+        "mask_remap",
+    ]
+    .into_iter()
+    .map(fixture)
+    .collect();
+    names.push(format!("{} {}", fixture("nucl_v4"), fixture("nucl_v5")));
+    names.push(root.join("tests/db_search/nslice").display().to_string());
+    names.push(root.join("tests/seqdb/db/missing_db").display().to_string());
+    for dir in [
+        "tests/db_search/aliaskeys",
+        "tests/db_search/idlist",
+        "tests/db_search/oidrange",
+    ] {
+        let mut aliases: Vec<String> = std::fs::read_dir(root.join(dir))
+            .expect(dir)
+            .map(|entry| entry.expect(dir).path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "nal"))
+            .map(|path| path.with_extension("").display().to_string())
+            .collect();
+        aliases.sort();
+        names.extend(aliases);
+    }
+    let mut compared = 0;
+    for name in &names {
+        // The names' records read with their masks (a search with a database mask) or without.
+        let [(total, opened), (masked, _)] = [false, true].map(|masks| {
+            shared::open_for_total(name.as_bytes(), SeqType::Nucleotide, &settings, masks)
+        });
+        assert_eq!(masked, total, "{name}: the masks are not counted");
+        if opened.is_err() {
+            assert_eq!(total, 0, "{name}: does not open");
+        }
+        if let Ok(database) = BlastnDatabase::open(name, &settings) {
+            assert_eq!(
+                total,
+                database.pairwise_database().total_letters,
+                "{name}: the reports' total"
+            );
+            compared += 1;
+        }
+    }
+    assert!(compared >= 20, "{compared} forms opened");
 }

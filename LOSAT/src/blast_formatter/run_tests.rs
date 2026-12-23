@@ -248,13 +248,32 @@ fn the_run_s_errors_go_to_the_logfile() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// The list is what a `-logfile` that names a file is compared with, so these words name one
+// (`run.log`; `read_files` does not open it). Without such a `-logfile` the list is none (line WQA
+// ARCH3): nothing reads a blast_formatter run's list then (`received_log_target` builds its view of
+// the list only for the name of a file; `strategy_target` is reached from a search's
+// `-export_search_strategy` alone), and the archive is not read for it
+// (`report::log_inputs_tests::blast_formatter_reads_the_archive_for_a_log_file_alone`).
 #[test]
 fn read_files_collects_archive_only_for_logfile() {
-    let words = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
+    let words = |items: &[&str]| {
+        items
+            .iter()
+            .chain(&["-logfile", "run.log"])
+            .map(OsString::from)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
         read_files(&words(&["-archive", "in/bn.asn", "-outfmt", "8"])),
         (vec![b"in/bn.asn".to_vec()], vec![])
     );
+    let logs: [&[&str]; 3] = [&[], &["-logfile", "-"], &["-logfile", "/dev/null"]];
+    for log in logs {
+        let mut alone = vec!["-archive", "in/bn.asn", "-outfmt", "8"];
+        alone.extend_from_slice(log);
+        let alone: Vec<OsString> = alone.into_iter().map(OsString::from).collect();
+        assert_eq!(read_files(&alone), (vec![], vec![]), "{log:?}");
+    }
     assert_eq!(
         read_files(&words(&["-archive", "-", "-outfmt", "8"])),
         (vec![], vec![])
@@ -304,6 +323,72 @@ fn check_in_mirrors_run_before_opening_archive() {
             format!("Error: {}\n", super::refusals::Refusal::Rid.reason())
         )
     );
+}
+
+/// The `CL:` tag of a SAM report's `@PG` line (`-outfmt 17`) holds the run's command line
+/// (`OpenFiles::cmdline_args`): LOSAT Web's run (`web_adapter::run_blast_formatter` with a
+/// `Receiver`) writes `losat blast_formatter ` and its words, each followed by one space, as a Web
+/// search's SAM does; the library (`api::run_blast_formatter`) and a run on the file system that
+/// is not the command line's (`run_in` with `RunFiles::Disk`) write none. The rest of the report
+/// is the library's, byte for byte (line WUX, WUX-3 E2).
+#[test]
+fn a_web_run_s_sam_names_its_words_and_a_library_call_none() {
+    use crate::report::run_files::{FileReceiver, RunFiles};
+    struct Nothing;
+    impl FileReceiver for Nothing {
+        fn receive(&self, _name: &[u8], _bytes: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let archive = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/blast_formatter/in/bn.asn"
+    );
+    for outfmt in ["17", "17 SQ"] {
+        let words = ["-archive", archive, "-outfmt", outfmt];
+        let mut library = Vec::new();
+        crate::api::run_blast_formatter(
+            &words,
+            &mut std::io::empty(),
+            &mut library,
+            &mut std::io::sink(),
+        )
+        .expect("the library's run");
+        let library = String::from_utf8(library).unwrap();
+        assert!(!library.contains("\tCL:"), "{library}");
+        let web = |files: &RunFiles| {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            let status = crate::web_adapter::run_blast_formatter(
+                &words,
+                files,
+                &mut std::io::empty(),
+                &mut out,
+                &mut err,
+            );
+            (
+                status,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        };
+        let pg = library.find("\tPN:").expect("the @PG line");
+        let expected = format!(
+            "{}\tCL:losat blast_formatter -archive {archive} -outfmt {outfmt} {}",
+            &library[..pg],
+            &library[pg..]
+        );
+        assert_eq!(
+            web(&RunFiles::receiver(std::sync::Arc::new(Nothing))),
+            (0, expected, String::new()),
+            "outfmt {outfmt}"
+        );
+        assert_eq!(
+            web(&RunFiles::Disk),
+            (0, library.clone(), String::new()),
+            "outfmt {outfmt}"
+        );
+    }
 }
 
 /// Loads the `blastn_subject_mixnh.asn` fixture together with the byte range of its first

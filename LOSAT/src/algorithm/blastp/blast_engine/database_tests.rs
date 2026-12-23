@@ -2142,8 +2142,8 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
         .unwrap()
         .is_empty());
     let decodes = titles.title_decodes(&database);
-    assert_eq!(decodes.of(1), post);
-    assert!(decodes.of(0).is_empty());
+    assert_eq!(decodes.of(1).map(|posts| posts.text()), Some(post.to_vec()));
+    assert!(decodes.of(0).is_none());
     drop(database);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -2477,27 +2477,30 @@ fn a_pssm_read_held_after_the_report_takes_the_holders_letters_first() {
     reads.read.insert(2, None);
     reads.read.insert(4, Some(b"\0READ\0".to_vec()));
     let own = || Ok(std::borrow::Cow::Borrowed(&b"OWN"[..]));
-    assert_eq!(reads.letters(0, 2, own).unwrap(), None);
+    assert_eq!(reads.letters(None, 0, 2, own).unwrap(), None);
     assert_eq!(
-        reads.letters(0, 3, own).unwrap().as_deref(),
+        reads.letters(None, 0, 3, own).unwrap().as_deref(),
         Some(&b"OWN"[..])
     );
     assert_eq!(
-        reads.letters(0, 4, own).unwrap().as_deref(),
+        reads.letters(None, 0, 4, own).unwrap().as_deref(),
         Some(&b"READ"[..])
     );
     let held =
         std::collections::BTreeMap::from([((0, 2), Some(b"\0HOLDER\0".to_vec())), ((1, 3), None)]);
     assert!(reads.held.set(held).is_ok());
     // A read held already is lent, not copied.
-    let holder = reads.letters(0, 2, own).unwrap();
+    let holder = reads.letters(None, 0, 2, own).unwrap();
     assert_eq!(holder.as_deref(), Some(&b"HOLDER"[..]));
     assert!(matches!(holder, Some(std::borrow::Cow::Borrowed(_))));
-    assert!(reads.is_held(0, 2) && !reads.is_held(1, 2));
-    assert_eq!(reads.letters(1, 2, own).unwrap(), None);
-    assert_eq!(reads.letters(1, 3, own).unwrap(), None);
+    assert!(reads.is_held(None, 0, 2) && !reads.is_held(None, 1, 2));
+    // An apart answer's walk holds its own reads, in place of the lead walk's.
+    let apart = std::collections::BTreeMap::from([((1, 2), None)]);
+    assert!(!reads.is_held(Some(&apart), 0, 2) && reads.is_held(Some(&apart), 1, 2));
+    assert_eq!(reads.letters(None, 1, 2, own).unwrap(), None);
+    assert_eq!(reads.letters(None, 1, 3, own).unwrap(), None);
     assert_eq!(
-        reads.letters(0, 3, own).unwrap().as_deref(),
+        reads.letters(None, 0, 3, own).unwrap().as_deref(),
         Some(&b"OWN"[..])
     );
 }
@@ -2517,6 +2520,577 @@ fn pssm_reads_without_parsed_ids_reach_the_domain_loader_and_not_the_db_walk() {
     assert_eq!(reads.domain_reads(3), vec![vec![3, 5], vec![], vec![5]]);
     // Only the call's first `queries` queries.
     assert_eq!(reads.domain_reads(1), vec![vec![3, 5]]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:3408-3460
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/PDB_seq_id.cpp:53-66
+/// `LoaderAnswers` (line DBID item dlzpdb) in one query batch: two PDB ids that differ only in the
+/// case of the molecule name are one handle, so a domain hit `pdb|2XYZ|B` answered by its own
+/// domain sequence and a main report's `pdb|2xyz|B` answered by `-db` join, in either order
+/// (probes `pr.dm2.*`, `pp.dm3.*`); a chain's case gives another handle (probe `pt.dm6.*`), the
+/// same sequence answers any id, and two asks of the main reports that `-db` answers are the
+/// walk's.
+#[test]
+fn loader_answers_join_asks_of_one_handle() {
+    let main_own = loader_ask(false, false, 0, true);
+    let section_own = loader_ask(true, true, 1, false);
+    for (first, second) in [(section_own, main_own), (main_own, section_own)] {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(false, false, LastReport::InBatch);
+        assert_eq!(one_ask(&mut answers, b"pdb|2XYZ|B", first), None);
+        assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", second), Some(first));
+    }
+    let mut answers = LoaderAnswers::default();
+    answers.next_batch(false, false, LastReport::InBatch);
+    assert_eq!(one_ask(&mut answers, b"pdb|1ABC|A", section_own), None);
+    assert_eq!(one_ask(&mut answers, b"pdb|1ABC|a", main_own), None);
+    // The domain sequence answers the main report's id too (an accession's case: `ps.dm4.*`).
+    assert_eq!(one_ask(&mut answers, b"sp|P00002.1|", section_own), None);
+    assert_eq!(
+        one_ask(
+            &mut answers,
+            b"sp|p00002.1|",
+            loader_ask(false, true, 1, true)
+        ),
+        None
+    );
+    // Two -db sequences of one handle in the main reports: the walk's, not a join here.
+    let main_db = |ordinal| loader_ask(false, false, ordinal, true);
+    assert_eq!(one_ask(&mut answers, b"pdb|3DEF|C", main_db(2)), None);
+    assert_eq!(one_ask(&mut answers, b"pdb|3def|C", main_db(3)), None);
+    // A domain sequence for one of them is a join.
+    assert_eq!(
+        one_ask(
+            &mut answers,
+            b"pdb|3DEF|C",
+            loader_ask(false, true, 4, true)
+        ),
+        Some(main_db(2))
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2313
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+/// `LoaderAnswers` across query batches (review 1 of line DBID item dlzpdb, S1): NCBI resets the
+/// scope after each batch but with `-outfmt 5`, and each loader answers a later ask by the
+/// sequence that it found for an earlier one of the handle; the domain loader is asked first. So
+/// `-db`'s `pdb|2xyz|B` of batch 1 and the domain hit `pdb|2XYZ|B` of batch 2 each show their own
+/// (`xb.ab.*`), while the domain hit of batch 1 answers `-db`'s id of batch 2 (`xb.ba.*`), and
+/// `-outfmt 5` joins both orders (`xb.ab.f5`).
+#[test]
+fn loader_answers_join_across_batches() {
+    let main_db = |ordinal| loader_ask(false, false, ordinal, true);
+    let section_own = loader_ask(true, true, 1, false);
+    let section_db = loader_ask(true, false, 5, false);
+    let asks = |keeps_scope: bool, first: (&[u8], LoaderAsk), second: (&[u8], LoaderAsk)| {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(false, keeps_scope, LastReport::InBatch);
+        assert_eq!(one_ask(&mut answers, first.0, first.1), None);
+        answers.next_batch(false, keeps_scope, LastReport::InBatch);
+        one_ask(&mut answers, second.0, second.1)
+    };
+    let lower = b"pdb|2xyz|B".as_slice();
+    let upper = b"pdb|2XYZ|B".as_slice();
+    assert_eq!(asks(false, (lower, main_db(0)), (upper, section_own)), None);
+    assert_eq!(
+        asks(true, (lower, main_db(0)), (upper, section_own)),
+        Some(main_db(0))
+    );
+    assert_eq!(
+        asks(false, (upper, section_own), (lower, main_db(0))),
+        Some(section_own)
+    );
+    // `-db`'s loader answers its later ask by its earlier sequence where the domain's declines.
+    assert_eq!(
+        asks(false, (lower, main_db(0)), (upper, section_db)),
+        Some(main_db(0))
+    );
+}
+
+/// `LoaderAnswers` of the other ids of a domain Bioseq (`sp|P00002.1|MAIN2|pdb|2XYZ|B`; probes
+/// `px.dm7.*` of line DBID item dlzpdb): they join an ask of their handle made after the Bioseq's
+/// load (the main reports' loads without a prefetch, `px.dm7.pf0`; rounds, whose domain sections
+/// come first, `px.dm7.it2`; a later batch), not one made before it (the prefetch of one round,
+/// `px.dm7.f6c`; an earlier batch), and are the ones named.
+#[test]
+fn loader_answers_join_other_ids_of_a_domain_bioseq() {
+    let (main2, upper, lower) = (
+        test_id(b"sp|P00002.1|MAIN2"),
+        test_id(b"pdb|2XYZ|B"),
+        test_id(b"pdb|2xyz|B"),
+    );
+    let section_own = loader_ask(true, true, 1, false);
+    let held = [&main2, &main2, &upper];
+    // (rounds follow, the main report's ask is prefetched, the two asks are of two batches, they
+    // join in one batch)
+    for (sections_first, prefetched, batches, joins) in [
+        (false, true, false, false),
+        (false, false, false, true),
+        (true, true, false, true),
+        (false, true, true, false),
+    ] {
+        let main_db = loader_ask(false, false, 0, prefetched);
+        for section_first in [true, false] {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(sections_first, false, LastReport::InBatch);
+            let ask = |answers: &mut LoaderAnswers, section: bool| match section {
+                true => answers.ask_joins(&main2, held, section_own),
+                false => answers.ask_joins(&lower, [], main_db),
+            };
+            assert_eq!(ask(&mut answers, section_first), None);
+            if batches {
+                answers.next_batch(sections_first, false, LastReport::InBatch);
+            }
+            let named = match section_first {
+                true => (&lower, section_own, true),
+                false => (&upper, main_db, true),
+            };
+            // Across batches only the main report's ask after the section's load joins.
+            let expected = (joins || (batches && section_first)).then_some(named);
+            assert_eq!(
+                ask(&mut answers, !section_first),
+                expected,
+                "{sections_first} {prefetched} {batches} {section_first}"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+/// `LoaderAnswers` keeps one record per handle and answer (review 2 of line DBID item dlzpdb, S1),
+/// as each NCBI loader keeps one sequence per handle (`m_Ids`): 2000 query batches of one query
+/// (`BATCH_SIZE=1`) that ask the same ids with the same answers join nothing and leave one record
+/// per handle.
+#[test]
+fn loader_answers_keep_one_record_per_handle() {
+    let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
+    let (main_db, section_own) = (
+        loader_ask(false, false, 0, true),
+        loader_ask(true, true, 1, false),
+    );
+    let lower = test_id(b"pdb|1abc|A");
+    let mut answers = LoaderAnswers::default();
+    for _ in 0..2000 {
+        answers.next_batch(false, false, LastReport::InBatch);
+        assert_eq!(
+            answers.ask_joins(&main2, [&main2, &upper], section_own),
+            None
+        );
+        assert_eq!(answers.ask_joins(&lower, [], main_db), None);
+        assert_eq!(answers.ask_joins(&lower, [], main_db), None);
+    }
+    assert_eq!(answers.by_handle.len(), 3);
+    assert!(answers.by_handle.values().all(|records| records.len() == 1));
+}
+
+/// A record's ask that a later batch makes again joins the asks of that batch that the record's
+/// first ask does not (`AskRecord::record`): `-db`'s `pdb|2xyz|B` reported in batches 1 to 3 and,
+/// in batch 3, the domain section's hit `pdb|2XYZ|B` (one scope: review 1 of line DBID item
+/// dlzpdb, `xb.*`) or, where rounds follow, the other id `pdb|2XYZ|B` of the domain sequence
+/// `sp|P00002.1|MAIN2` that the batch's domain section loads before the main report's ask.
+#[test]
+fn loader_answers_join_the_latest_batch_of_a_record() {
+    let (main_db, section_own) = (
+        loader_ask(false, false, 0, true),
+        loader_ask(true, true, 1, false),
+    );
+    let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
+    for sections_first in [false, true] {
+        let mut answers = LoaderAnswers::default();
+        for _ in 0..3 {
+            answers.next_batch(sections_first, false, LastReport::InBatch);
+            assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+        }
+        let joined = match sections_first {
+            false => answers.ask_joins(&upper, [], section_own),
+            true => answers.ask_joins(&main2, [&main2, &upper], section_own),
+        };
+        assert_eq!(joined, Some((&upper, main_db, sections_first)));
+        assert_eq!(answers.by_handle.values().map(Vec::len).sum::<usize>(), 1);
+    }
+}
+
+/// `LoaderAnswers`' records give the answers of the registry of fix round 1 of line DBID item
+/// dlzpdb, which kept each batch's ask of a handle (`EveryBatchAsk`), for asks of ids of a few
+/// handles by both databases and both kinds of call over many query batches, in each scope rule:
+/// whether an ask joins one and the id that does, with one of the asks that it joins (a later one
+/// than the registry's first may be named: `AskRecord::first_join`).
+#[test]
+fn loader_answers_records_answer_as_every_batch_ask() {
+    let ids: Vec<_> = [
+        b"pdb|2xyz|B".as_slice(),
+        b"pdb|2XYZ|B",
+        b"pdb|1ABC|A",
+        b"pdb|1abc|A",
+        b"pdb|1ABC|a",
+        b"sp|P00002.1|MAIN2",
+        b"sp|p00002.1|",
+    ]
+    .into_iter()
+    .map(test_id)
+    .collect();
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % n
+    };
+    let (mut joined, mut asked) = (0, 0);
+    let last_reports = [LastReport::InBatch, LastReport::NextBatch, LastReport::Both];
+    let rules = [false, true]
+        .into_iter()
+        .flat_map(|keeps_scope| last_reports.map(|last_report| (keeps_scope, last_report)));
+    for (keeps_scope, last_report) in rules {
+        // Short runs, so that the asks of a later batch also find records whose first ask does
+        // not join them.
+        for _ in 0..400 {
+            let mut answers = LoaderAnswers::default();
+            let mut reference = EveryBatchAsk::default();
+            for _ in 0..24 {
+                if answers.batch == 0 || next(3) == 0 {
+                    answers.next_batch(next(2) == 0, keeps_scope, last_report);
+                }
+                let id = &ids[next(ids.len() as u64) as usize];
+                let pssm_read = next(3) == 0;
+                let ask = LoaderAsk {
+                    last_report: next(2) == 0,
+                    batch_load: pssm_read || next(2) == 0,
+                    pssm_read,
+                    ..loader_ask(next(2) == 0, next(2) == 0, next(2) as u32, next(2) == 0)
+                };
+                let held: Vec<_> = match ask.domain && next(2) == 0 {
+                    true => vec![&ids[5], &ids[next(5) as usize]],
+                    false => Vec::new(),
+                };
+                let expected = reference.ask_joins(&answers, id, &held, ask);
+                match (answers.ask_joins(id, held.iter().copied(), ask), &expected) {
+                    (None, None) => {}
+                    (Some((named_id, earlier, either_held)), Some((joined_id, joining))) => {
+                        assert_eq!(named_id, *joined_id);
+                        let named = (earlier, either_held);
+                        assert!(joining.contains(&named), "{named:?} {joining:?}");
+                    }
+                    (named, reference) => panic!("{named:?} {reference:?}"),
+                }
+                (joined, asked) = (joined + usize::from(expected.is_some()), asked + 1);
+            }
+        }
+    }
+    assert!(
+        joined > asked / 10 && joined < asked * 9 / 10,
+        "{joined} of {asked}"
+    );
+}
+
+/// The registry of fix round 1 of line DBID item dlzpdb (each batch's ask of a handle kept and
+/// scanned), the reference of `loader_answers_records_answer_as_every_batch_ask`: the first id
+/// with an earlier ask of its handle that joins, with every such ask.
+#[derive(Default)]
+struct EveryBatchAsk(
+    std::collections::HashMap<crate::report::db_subject::HandleKey, Vec<AskEntry>>,
+);
+
+impl EveryBatchAsk {
+    fn ask_joins<'a>(
+        &mut self,
+        answers: &LoaderAnswers,
+        id: &'a crate::seqid::ParsedSeqId,
+        held: &[&'a crate::seqid::ParsedSeqId],
+        ask: LoaderAsk,
+    ) -> Option<(&'a crate::seqid::ParsedSeqId, Vec<(LoaderAsk, bool)>)> {
+        use crate::report::db_subject::handle_key;
+        let entry = |held| answers.entry(ask, held);
+        let asked = handle_key(id);
+        let keyed: Vec<_> = (asked.map(|key| (id, key, entry(false))).into_iter())
+            .chain(held.iter().filter_map(|&id| {
+                let key = handle_key(id).filter(|key| Some(*key) != asked)?;
+                Some((id, key, entry(true)))
+            }))
+            .collect();
+        for &(id, key, later) in &keyed {
+            let entries = self.0.get(&key).map_or(&[][..], Vec::as_slice);
+            let joining: Vec<_> = (entries.iter())
+                .filter(|&&earlier| answers.joins(earlier, later))
+                .map(|earlier| (earlier.ask, earlier.held || later.held))
+                .collect();
+            if !joining.is_empty() {
+                return Some((id, joining));
+            }
+        }
+        for (_, key, later) in keyed {
+            let entries = self.0.entry(key).or_default();
+            if !entries.contains(&later) {
+                entries.push(later);
+            }
+        }
+        None
+    }
+}
+
+/// With outfmt 13 to 16 (`LastReport::NextBatch`), NCBI makes the batch's last report in the next
+/// batch's scope, after its prefetches, or in the epilog's after the last batch
+/// (`AskEntry::scopes`): batch 1's ask of `-db`'s `pdb|2xyz|B` joins batch 2's domain hit
+/// `pdb|2XYZ|B` or `sp|P00002.1|MAIN2|pdb|2XYZ|B` where it is the last report's (probes `xb.ab.f13`
+/// and `xh.ab.f15` of fix round 2 of line DBID item dlzpdb, `BATCH_SIZE=1`), not where an earlier
+/// query of the batch asks it (a 3-query batch: `b1.a3z`, `y.a3z`), nor batch 3's.
+#[test]
+fn loader_answers_join_the_next_scope_of_the_last_report() {
+    let section_own = loader_ask(true, true, 1, false);
+    let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
+    let of = |defers: bool| match defers {
+        true => LastReport::NextBatch,
+        false => LastReport::InBatch,
+    };
+    for (defers, last_report, gap) in [
+        (false, true, 1),
+        (true, false, 1),
+        (true, true, 1),
+        (true, true, 2),
+    ] {
+        let main_db = LoaderAsk {
+            last_report,
+            ..loader_ask(false, false, 0, true)
+        };
+        let joins = defers && last_report && gap == 1;
+        let batch_one = || {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(false, false, of(defers));
+            // An earlier query of the batch.
+            let earlier = loader_ask(false, false, 2, true);
+            assert_eq!(one_ask(&mut answers, b"pdb|1abc|A", earlier), None);
+            assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+            for _ in 0..gap {
+                answers.next_batch(false, false, of(defers));
+            }
+            answers
+        };
+        assert_eq!(
+            one_ask(&mut batch_one(), b"pdb|2XYZ|B", section_own),
+            joins.then_some(main_db)
+        );
+        assert_eq!(
+            batch_one().ask_joins(&main2, [&main2, &upper], section_own),
+            joins.then_some((&upper, main_db, true))
+        );
+        // The batch's earlier queries' asks: batch 2's ask of their handle does not join them.
+        assert_eq!(one_ask(&mut batch_one(), b"pdb|1ABC|A", section_own), None);
+    }
+    // One batch (`px.dm7.f15`): the domain section that the prefetch loads after `-db`'s
+    // `pdb|2xyz|B` holds its id where NCBI makes the report in the epilog's scope.
+    for (defers, last_report) in [(false, true), (true, false), (true, true)] {
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(false, false, of(defers));
+        let ask = |ask: LoaderAsk| LoaderAsk { last_report, ..ask };
+        let main_db = ask(loader_ask(false, false, 0, true));
+        assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+        assert_eq!(
+            answers.ask_joins(&main2, [&main2, &upper], ask(section_own)),
+            (defers && last_report).then_some((&upper, main_db, true))
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2361-2375
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-418
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-748
+/// With outfmt 13 to 16, NCBI's `x_PrintXML2Report` only stores the batch's last report, so its
+/// batch's scope asks for the report's ids only through a load of the batch (`LoaderAsk::batch_load`,
+/// `LoaderAnswers::entry`; review 3 of line DBID item dlzpdb, B2): batch 1's `-db` hit
+/// `pdb|2xyz|B` and batch 2's domain hit `pdb|2XYZ|B` (or the other id of the domain sequence
+/// `sp|P00002.1|MAIN2|pdb|2XYZ|B`), each the last report's, join where batch 2's prefetch loads the
+/// domain hit before batch 1's report is made there (`xb.ab.f15`), not with
+/// `PRE_FETCH_SEQS_LIMIT=0` (`xb.ab.f15.pf0`) nor where rounds follow, whose domain sections no
+/// prefetch loads (`it.xb.ab.f15`: the sections' `BatchPrefetch` runs none, `DomainPrefetch::None`,
+/// while the main reports' runs); where another format of the call makes the report in its batch
+/// (`LastReport::Both`), they join. A main report's domain answer of batch 2 joins too where a
+/// PSSM reads it there.
+#[test]
+fn loader_answers_ask_the_last_report_in_its_batch_where_a_load_makes_it() {
+    let (main2, upper) = (test_id(b"sp|P00002.1|MAIN2"), test_id(b"pdb|2XYZ|B"));
+    // (rounds follow, the main reports' and the sections' loads of the batch run, the call's
+    // formats, the two asks join)
+    for (sections_first, (loads, section_loads), last_report, joins) in [
+        (false, (true, true), LastReport::NextBatch, true),
+        (false, (false, false), LastReport::NextBatch, false),
+        (true, (true, false), LastReport::NextBatch, false),
+        (true, (false, false), LastReport::NextBatch, false),
+        (false, (false, false), LastReport::Both, true),
+        (true, (true, false), LastReport::Both, true),
+    ] {
+        let last = |ask: LoaderAsk, batch_load| LoaderAsk {
+            last_report: true,
+            batch_load,
+            ..ask
+        };
+        let main_db = last(loader_ask(false, false, 0, loads), loads);
+        let section_own = last(loader_ask(true, true, 1, false), section_loads);
+        let batch_one = || {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(sections_first, false, last_report);
+            assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+            answers.next_batch(sections_first, false, last_report);
+            answers
+        };
+        let case = format!("{sections_first} {loads} {section_loads} {last_report:?}");
+        assert_eq!(
+            one_ask(&mut batch_one(), b"pdb|2XYZ|B", section_own),
+            joins.then_some(main_db),
+            "{case}"
+        );
+        assert_eq!(
+            batch_one().ask_joins(&main2, [&main2, &upper], section_own),
+            joins.then_some((&upper, main_db, true)),
+            "{case}"
+        );
+    }
+    // Rounds, no prefetch of batch 2's subjects: its main report's subject `pdb|2XYZ|B`, which
+    // the domain database answers, is asked in batch 2's scope where a PSSM reads it.
+    for pssm_read in [false, true] {
+        let main_db = LoaderAsk {
+            last_report: true,
+            ..loader_ask(false, false, 0, true)
+        };
+        let main_domain = LoaderAsk {
+            batch_load: pssm_read,
+            pssm_read,
+            last_report: true,
+            ..loader_ask(false, true, 1, false)
+        };
+        let mut answers = LoaderAnswers::default();
+        answers.next_batch(true, false, LastReport::NextBatch);
+        assert_eq!(one_ask(&mut answers, b"pdb|2xyz|B", main_db), None);
+        answers.next_batch(true, false, LastReport::NextBatch);
+        assert_eq!(
+            one_ask(&mut answers, b"pdb|2XYZ|B", main_domain),
+            pssm_read.then_some(main_db)
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2361-2375
+/// In one batch of one round NCBI's main reports' prefetch loads their subjects before the domain
+/// prefetch loads the domain hits, and with outfmt 13 to 16 the batch's last report is made in the
+/// next batch's scope (here the epilog's), so a load of the batch for that report answers only the
+/// batch's asks that come after it (`AskEntry::shows_load_of`; review 4 of line DBID item dlzpdb,
+/// S2, `1b.ab.f15`: `lcl|qa`'s `-db` hit `pdb|2xyz|B`, which the main prefetch loads, and the last
+/// report's domain hit `pdb|2XYZ|B`, `lcl|zzq`'s, each show their own sequence). It joins an ask
+/// made after it: `lcl|qa`'s `-db` hit where no prefetch loads it, `lcl|qa`'s domain hit where the
+/// main prefetch loads the last report's `-db` hit; and the two join where the batch's scope makes
+/// the last report too (outfmt 6, `1b.ab.f6`; a library call of outfmt 6 and 15).
+#[test]
+fn loader_answers_join_a_load_for_the_next_scope_only_to_later_asks_of_its_batch() {
+    let last = |ask: LoaderAsk| LoaderAsk {
+        last_report: true,
+        batch_load: true,
+        ..ask
+    };
+    let (main_db, section_own) = (
+        loader_ask(false, false, 0, true),
+        loader_ask(true, true, 1, false),
+    );
+    let main_read = loader_ask(false, false, 0, false);
+    // (the first query's ask, the last report's, the call's formats, the two join)
+    for (first, last_ask, last_report, joins) in [
+        (main_db, last(section_own), LastReport::NextBatch, false),
+        (main_read, last(section_own), LastReport::NextBatch, true),
+        (section_own, last(main_db), LastReport::NextBatch, true),
+        (main_db, last(section_own), LastReport::InBatch, true),
+        (main_db, last(section_own), LastReport::Both, true),
+    ] {
+        let id = |ask: LoaderAsk| match ask.domain {
+            true => b"pdb|2XYZ|B".as_slice(),
+            false => b"pdb|2xyz|B",
+        };
+        // Either recording order.
+        for [earlier, later] in [[first, last_ask], [last_ask, first]] {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(false, false, last_report);
+            assert_eq!(one_ask(&mut answers, id(earlier), earlier), None);
+            assert_eq!(
+                one_ask(&mut answers, id(later), later),
+                joins.then_some(earlier),
+                "{earlier:?} {later:?} {last_report:?}"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-418
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:518-539
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:569-577
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2361-2375
+/// Where rounds follow in a batch of several queries (`-num_iterations 0`), NCBI formats every
+/// query's domain section first, and from round 2 on the first query's rounds make the batch's
+/// last report, which outfmt 13 to 16 write in the next batch's scope; the PSSM of the next round
+/// reads each round's subjects in the batch's scope after the round's prefetch, and so does the
+/// PSSM that `-save_pssm_after_last_round` saves after the last round (`LoaderAsk::pssm_read`,
+/// `InBatch::Shown`; review 5 of line DBID item dlzpdb, S1): a later query's domain hit
+/// `pdb|2xyz|B` that `-db` answers, loaded first, and the first query's round 2 subject
+/// `pdb|2XYZ|B` that the domain database answers join where a PSSM reads that subject, not where
+/// nothing of the batch reads it (the last round without `-save_pssm_after_last_round`, fix
+/// round 4's rule), and with outfmt 6, whose scope makes every report in the batch.
+#[test]
+fn loader_answers_join_the_last_report_where_a_pssm_reads_it_in_its_batch() {
+    let section_db = loader_ask(true, false, 0, false);
+    // (a PSSM of the batch reads the round's subject, the call's formats, the two join)
+    for (pssm_read, last_report, joins) in [
+        (true, LastReport::NextBatch, true),
+        (false, LastReport::NextBatch, false),
+        (true, LastReport::InBatch, true),
+        (false, LastReport::InBatch, true),
+        (true, LastReport::Both, true),
+    ] {
+        let round_two = LoaderAsk {
+            last_report: true,
+            pssm_read,
+            ..loader_ask(false, true, 1, true)
+        };
+        let id = |ask: LoaderAsk| match ask.domain {
+            true => b"pdb|2XYZ|B".as_slice(),
+            false => b"pdb|2xyz|B",
+        };
+        // Either recording order.
+        for [earlier, later] in [[section_db, round_two], [round_two, section_db]] {
+            let mut answers = LoaderAnswers::default();
+            answers.next_batch(true, false, last_report);
+            assert_eq!(one_ask(&mut answers, id(earlier), earlier), None);
+            assert_eq!(
+                one_ask(&mut answers, id(later), later),
+                joins.then_some(earlier),
+                "{earlier:?} {later:?} {last_report:?}"
+            );
+        }
+    }
+}
+
+fn test_id(text: &[u8]) -> crate::seqid::ParsedSeqId {
+    crate::seqid::parse::parse_ids(text, 0, &mut |_| {}).expect("an id")[0]
+        .clone()
+        .expect("a parsed id")
+}
+
+/// An ask that is not the batch's last report's, whose batch's load makes it where its prefetch
+/// does (`prefetched`), and that no PSSM reads.
+fn loader_ask(section: bool, domain: bool, ordinal: u32, prefetched: bool) -> LoaderAsk {
+    LoaderAsk {
+        section,
+        domain,
+        ordinal,
+        prefetched,
+        batch_load: prefetched,
+        pssm_read: false,
+        last_report: false,
+    }
+}
+
+/// The earlier ask that the ask `later` of the one id `text` joins.
+fn one_ask(answers: &mut LoaderAnswers, text: &[u8], later: LoaderAsk) -> Option<LoaderAsk> {
+    answers
+        .ask_joins(&test_id(text), [], later)
+        .map(|(_, earlier, _)| earlier)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424

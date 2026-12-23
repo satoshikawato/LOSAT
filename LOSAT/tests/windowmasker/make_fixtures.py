@@ -11,8 +11,9 @@ the taxonomy database is). First makes db/wm and db/wm_ps with NCBI makeblastdb 
 -parse_seqids), db/cd from in/cd.fa, db/wm_tx from in/tx.fa (-parse_seqids -taxid_map
 in/tx_taxid.txt), and the counts files of the -convert rows in counts/ with NCBI windowmasker
 (units of 4 letters of dm2L_60k.fa in each format; the ascii file without its ##pct lines, with
-a unit size of 0 and of 256, and with ##pct lines whose values NCBI fails to read; the binary
-file with a cut ##pct line; the optimized binary file of -t_high 1000, whose counts above 511
+a unit size of 0 and of 256, with ##pct lines whose values NCBI fails to read, and with ##pct
+lines whose numbers libc++ reads otherwise; the binary file with a cut ##pct line, and with ##pct
+lines whose numbers libc++ reads otherwise; the optimized binary file of -t_high 1000, whose counts above 511
 overflow; the files of -t_high_pct 0; the binary counts written to the standard output). NCBI is
 run here only, never by the tests.
 
@@ -98,14 +99,29 @@ def make_counts(windowmasker, env):
     at = next(i for i, line in enumerate(kept) if not line.startswith(b"##"))
     with open(os.path.join(counts, "u4_pctwords.ascii"), "wb") as f:
         f.write(b"\n".join(kept[:at] + words + kept[at:]))
+    # ##pct: lines whose numbers libc++ (NCBI's macOS builds) reads otherwise: an infinity or a
+    # NaN, a number with a letter after it, one beyond the range of a double, a subnormal one, and
+    # a negative one below the subnormals (NCBI's Linux build reads it as -0).
+    numbers = [b"0", b"-nan", b"INF", b"infinity", b"0x10", b"5x", b"2.5f", b"1e5e", b"1e999", b"-1e999",
+               b"1e-320", b"nan", b"2.5e-308", b"0e999x", b"1P3", b"-1e-400"]
+    words = [b"##pct: %d %s" % (i, number) for i, number in enumerate(numbers)]
+    with open(os.path.join(counts, "u4_pctlib.ascii"), "wb") as f:
+        f.write(b"\n".join(kept[:at] + words + kept[at:]))
     # The binary file's ##pct: line cut after two values, a word that is not a number between.
     with open(os.path.join(counts, "u4.binary"), "rb") as f:
         data = f.read()
     length = int.from_bytes(data[4:8], "little")
-    metadata = b"\0".join(b"##pct: 500 0 0.1 abc 0.3" if field.startswith(b"##pct:") else field
-                          for field in data[8:8 + length].split(b"\0"))
-    with open(os.path.join(counts, "u4_pctcut.binary"), "wb") as f:
-        f.write(data[:4] + len(metadata).to_bytes(4, "little") + metadata + data[8 + length:])
+    for name, line in (("u4_pctcut.binary", b"##pct: 500 0 0.1 abc 0.3"),
+                       # Numbers that libc++ reads otherwise. In NCBI's Linux build, in a,
+                       # `1e-320` reads (a subnormal) and `5x` reads 5, and the next read, of the
+                       # `x`, fails the stream; in b `1e999` and in c `inf` fail it.
+                       ("u4_pctlib_a.binary", b"##pct: 5 0 1e-320 5x 7 8"),
+                       ("u4_pctlib_b.binary", b"##pct: 4 0 50 1e999 99 100"),
+                       ("u4_pctlib_c.binary", b"##pct: 3 0 inf 50 60")):
+        metadata = b"\0".join(line if field.startswith(b"##pct:") else field
+                              for field in data[8:8 + length].split(b"\0"))
+        with open(os.path.join(counts, name), "wb") as f:
+            f.write(data[:4] + len(metadata).to_bytes(4, "little") + metadata + data[8 + length:])
 
 
 def main():

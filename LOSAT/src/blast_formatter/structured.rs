@@ -61,7 +61,7 @@ use crate::report::blast_xml::{
     REFERENCE_MEGABLAST, REFERENCE_PHI_BLAST,
 };
 use crate::report::blast_xml2::framing::{RunSideFiles, Xml2Kind};
-use crate::report::blast_xml2::{Xml2Run, Xml2Target, Xml2Writer};
+use crate::report::blast_xml2::{subject_name, Xml2Run, Xml2Target, Xml2Writer};
 use crate::report::pairwise::Ancillary;
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_warnings::{HitPosts, PartCarry};
@@ -523,14 +523,16 @@ fn xml_reference(program: EProgram, xml2: bool) -> &'static str {
     }
 }
 
-/// XML2 `Target::subjects` strings from object 1's `-subject` Bioseqs (`GetSeqIdString`, believing
-/// local ids).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:174-185
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:236-246
+/// XML2 `Target::subjects` strings from object 1's `-subject` Bioseqs: the `subject_name` of the
+/// id of each Bioseq's Seq-loc, the `BestRank` best of its ids (`s_ConvertSubjects2TSeqLocVector`;
+/// `check_subjects` refused a Bioseq without one).
 fn xml2_subject_names(subject: &Subject) -> Arc<[String]> {
     let names: Vec<String> = subject
         .bioseqs()
         .into_iter()
-        .map(|bioseq| seq_id_string(bioseq.ids()))
+        .map(|bioseq| bioseq.best_id().map_or_else(String::new, subject_name))
         .collect();
     Arc::from(names)
 }
@@ -1402,7 +1404,7 @@ impl Document {
                             });
                         }
                     }
-                    let hit = XmlHit::of(names, hit_len(slen));
+                    let hit = XmlHit::of(names, slen);
                     sink.hit(&hit, |hsp_sink| {
                         maker.write_group_hsps(
                             hsp_sink,
@@ -1603,14 +1605,6 @@ fn own_sources<'s>(
     own.iter()
         .map(|&(at, source)| (at, &sources[source], lengths.get(source)))
         .collect()
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:398-399
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:410-411
-/// The `Hit`'s `len` of a subject of length `slen` (`hit_subject`): NCBI's `int` of the length
-/// (`sequence::GetLength`, `GetBioseqLength`), also for a subject of 2^31 letters or more.
-fn hit_len(slen: SubjectPos) -> SubjectPos {
-    SubjectPos::from(slen as i32)
 }
 
 /// The own subject of a hit's Seq-align `at` (`own_sources`) with its declared length, where it is
@@ -1857,7 +1851,7 @@ fn write_held(
         }
         // Each `Hit` is dropped once written.
         for h in hits {
-            let mut hit = XmlHit::of(&h.names, hit_len(h.slen));
+            let mut hit = XmlHit::of(&h.names, h.slen);
             if conflicted {
                 hit.unloaded = true;
             }
@@ -2114,8 +2108,12 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     /// made the sequence map of a Bioseq that declares 4294967295 letters (`MadeMaps::map_length`),
     /// the map's length, or where that throws the names of NCBI's catch
     /// (`SubjectNames::of_lookup_throw`, of the Seq-align id) in place of the subject's own; with the
-    /// length read, whose NCBI `int` the `Hit` writes (`hit_len`; probes `c_dlen_p`, `p_huge`,
-    /// `slen_huge` of agents 5A4 and 5A7).
+    /// length read, which the `Hit` writes at its value, as LOSAT's searches write a subject's
+    /// length: a length of 2^31 letters or more, nucleotide or protein, which NCBI's `int` of it
+    /// makes negative (`<Hit_len>-1</Hit_len>` for a Bioseq that declares 4294967295 letters), is
+    /// the true one (`PD-LOSAT-NCBI-DEFECTS` approved exception 40, as
+    /// `PD-LOSAT-NCBI-DEFECTS #2066` extends it, Owner 2026-12-10 and 2026-12-22; probes
+    /// `c_dlen_p`, `p_huge`, `slen_huge` of agents 5A4 and 5A7).
     fn hit_subject(
         &self,
         length: SubjectPos,
@@ -2138,9 +2136,9 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     /// `GetBioseqLength` of the Bioseq `key` (`None`: a database sequence) that declares `length`
     /// letters: where NCBI's scope has made the sequence map of a Bioseq that declares 4294967295
     /// letters (`MadeMaps::map_length`), the map's length (its `TSeqPos`) or the map's exception
-    /// (`Err`), else `length`. Its value, not NCBI's `int` of it: the readers that keep NCBI's
-    /// `int` narrow it (`hit_len`, the query row's frame in `OwnedHsp::set_translated`), and a
-    /// subject's frame counts from it. `what` names the Bioseq in a refusal.
+    /// (`Err`), else `length`. Its value, not NCBI's `int` of it: the query row's frame narrows it
+    /// (`OwnedHsp::set_translated`); a subject's `Hit` length and frame are its value. `what`
+    /// names the Bioseq in a refusal.
     fn bioseq_length(
         &self,
         key: Option<BioseqKey>,
@@ -2776,7 +2774,7 @@ fn flush_prolog(bytes: &[u8], output: &mut Output<'_>, diag: &mut Diag) -> Resul
 /// status 1. A failure of the stream is the stream's (`Output::end_object`).
 fn flush_hit_posts(
     report: &[u8],
-    hit_posts: &HitPosts,
+    hit_posts: &HitPosts<'_>,
     query: usize,
     serial_end: bool,
     output: &mut Output<'_>,
@@ -2797,7 +2795,7 @@ fn flush_hit_posts(
 /// made (`HitSink::drain`, `Output::write_structured_part`), ending in `carry`.
 fn flush_report_end(
     report: &[u8],
-    hit_posts: &HitPosts,
+    hit_posts: &HitPosts<'_>,
     query: usize,
     serial_end: bool,
     carry: &mut PartCarry,

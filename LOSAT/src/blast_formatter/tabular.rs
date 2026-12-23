@@ -1000,7 +1000,11 @@ fn repeated_bioseq(
 /// item s7dl, `blastdb-ids-20261021/R/ad85/s7dl/m2/probe/`, n_s1 and c_s1q). Where the handles are
 /// not known (`NameBlockers::Unknown`), refused ([`subject_unsure`]) where they decide whether a
 /// handle is found (`LoadedFind::Unsure`, line RG-KB item 12i-c): of the one Bioseq that the keys
-/// find, where none of its ids is surely found; of several, any such handle.
+/// find, where none of its ids is surely found; of several, any such handle. blast_formatter's
+/// lookups know the handles wherever a `-subject` Bioseq holds a name alone (`ScopeBioseqs`
+/// keeps them for its trees), so they find or skip that Bioseq as NCBI does and never refuse it:
+/// NCBI's own `-subject` archive of probe n_s1 is written (line RG-KB item 12i-d, decision
+/// KB-12id-1); one that asks `Unknown` has no name alone among the `-subject` Bioseqs to find.
 fn subject_finds(
     index: &ScopeIndex,
     subjects: &[Bioseq<'_>],
@@ -3500,9 +3504,9 @@ fn replace_local_ids(ids: &[ParsedSeqId], title: &[u8], keep: bool) -> Vec<Parse
 /// Whether `SetSubjectId` makes the title of a Bioseq of the ids `ids` titled `title`: of its ids,
 /// each local id replaced by `s_ReplaceLocalId` with the flag `parse_local` (`replace_local_ids`),
 /// `GetSeqIdList` replaces a `gnl|BL_ORD_ID` or `lcl|Subject_` id by the title's first word
-/// (`report::db_subject::replaces_an_id`).
+/// (`seqid::defline_set::replaces_an_id`).
 fn subject_id_reads_title(ids: &[ParsedSeqId], title: &[u8], parse_local: bool) -> bool {
-    crate::report::db_subject::replaces_an_id(&replace_local_ids(ids, title, parse_local))
+    crate::seqid::defline_set::replaces_an_id(&replace_local_ids(ids, title, parse_local))
 }
 
 /// Whether `bioseq` is no nucleotide sequence (`CSeq_inst::IsNa` of its `inst.mol` false): NCBI's
@@ -3937,6 +3941,7 @@ fn subject_entries<'d>(
                         length: &*records.length_of,
                         parsed: &[],
                         records: &records.records,
+                        seen: Default::default(),
                     }
                     .values(index, spec, PROGRAM)?,
                 };

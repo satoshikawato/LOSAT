@@ -223,7 +223,8 @@ pub(crate) fn outfmts_have_both_spans<O: AsRef<[u8]>>(
 /// The one reader of the query records under `-parse_deflines` (line RG-XT item
 /// pp-names-distinct-bioseq, the cost round of its p4ab): each record is read once, here, for the
 /// count and for the scopes of the queries (`QueryScopes`), which take what the count read of the
-/// batch (`take_counted`, `CountedBatch`) instead of reading its records again, in every
+/// batch (`take_counted`, `CountedBatch`) instead of reading its records again (the run's scope
+/// of `QueryScopes` keys the ids again for the reports' finds, `add_batch_records`), in every
 /// program's batch loop: the count meets each record with its scope (`QueryScope::meets_with_keys`)
 /// and adds it there as the scopes add it (`QueryScope::add`, with LOSAT's refusal of a record
 /// whose id another record of the scope has; `name`: the name in that refusal).
@@ -1872,11 +1873,12 @@ pub(crate) struct QueryScopes {
     /// The searched queries of the batches added that repeat an earlier record's ids in a batch
     /// that NCBI searches (`RepeatQuery`), ascending; empty in a run without them.
     repeats: Vec<(usize, RepeatQuery)>,
-    /// The count of the batches that come without what a count read of them (`add_batch_records`
-    /// of `None`: the empty batch that BLASTX's loop takes, the tests' batches), made at the first
-    /// such batch with the scopes' span, program and name (`BatchCount::of`): each batch is read
-    /// once, by the loop's count (`BatchCount::take_counted`) or by this one. `None` in every run
-    /// whose loop counts its batches.
+    /// The count of the batches with records that come without what a count read of them
+    /// (`add_batch_records` of `None`: the tests' batches), made at the first such batch with the
+    /// scopes' span, program and name (`BatchCount::of`): each batch is read once, by the loop's
+    /// count (`BatchCount::take_counted`) or by this one. A batch without records needs no count
+    /// (`count_own`; the empty batch that BLASTX's loop takes). `None` in every run whose loop
+    /// counts its batches.
     own_count: Option<Box<BatchCount>>,
 }
 
@@ -3586,7 +3588,8 @@ impl QueryScopes {
 
     /// What the scopes' own count read of the records `records` of a batch that comes without
     /// what its count read (`add_batch_records` of `None`; `own_count`, made at the first such
-    /// batch: with the run's scope, the run's first batch, so that it reads every batch).
+    /// batch with records: with the run's scope, before any record of the run, so that it reads
+    /// every record). A batch without records reads nothing: no count is made for it.
     fn count_own<'r>(
         &mut self,
         records: impl Iterator<
@@ -3597,12 +3600,14 @@ impl QueryScopes {
                 ),
             > + Clone,
     ) -> CountedBatch {
+        if records.clone().next().is_none() {
+            return CountedBatch::default();
+        }
         debug_assert!(
             self.own_count.is_some()
                 || self.span == QueryScopeSpan::Batch
-                || self.starts.is_empty()
-                || records.clone().next().is_none(),
-            "the run's scope counts its batches by one count from the first"
+                || self.adding.records == 0,
+            "the run's scope counts its records by one count from the first"
         );
         if self.own_count.is_none() {
             self.own_count = BatchCount::of(Some(&*self)).map(Box::new);

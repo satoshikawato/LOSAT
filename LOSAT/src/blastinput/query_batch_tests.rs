@@ -525,7 +525,16 @@ fn a_batch_s_scope_takes_what_its_count_read() {
             Some(repeat_of(3, None, 0, 3).1),
             "{span:?}"
         );
-        assert!(taking.of_query(0).found(&local_keys("q4")).is_some());
+        // The record after the one without ids is number 4 in either span: a count that left
+        // the record without ids unnumbered (dev's) would name it 3 here, and both scopes with it.
+        assert_eq!(
+            taking.of_query(0).found(&local_keys("q4")),
+            Some(crate::seqid::relation::Found::Query {
+                item: 4,
+                weak: false
+            }),
+            "{span:?}"
+        );
     }
     // The run's scope: the second batch was read and not taken.
     let first = parsed_records(b">q1 x\nMK\n");

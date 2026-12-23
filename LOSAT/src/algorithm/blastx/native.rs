@@ -1776,6 +1776,7 @@ fn xml_report_cut(
             record.seq_loc_believed(),
             &record.title,
             false,
+            None,
         )
     })
 }
@@ -2436,6 +2437,7 @@ impl<'a> SubjectRecords<'a> {
                         title: &[],
                         length,
                         letters: &[],
+                        source: None,
                     }
                 }
             })
@@ -2560,6 +2562,7 @@ fn query_record_ref(
         title: &record.title,
         length: record.placement().length,
         letters: &[],
+        source: None,
     })
 }
 
@@ -2594,6 +2597,7 @@ fn batch_skipped(
                     title: record.held.as_deref().map_or(&[][..], |held| held.title()),
                     length: record.length,
                     letters: &[],
+                    source: None,
                 },
             ))
         })

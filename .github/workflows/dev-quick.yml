@@ -53,6 +53,7 @@ jobs:
       - name: Ratchets and source checks
         run: |
           set -euo pipefail
+          python3 -I LOSAT/tests/check_conflict_markers.py --root .
           python3 LOSAT/tests/check_pure_rust_runtime_boundary.py --root .
           python3 LOSAT/tests/check_lint_allow_ratchet.py --root .
           python3 LOSAT/tests/check_foreign_quotes.py --root .

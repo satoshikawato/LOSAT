@@ -935,6 +935,7 @@ impl RankedInputs {
                                 query,
                                 subject,
                                 end: Some(QueryEnd::Error(error)),
+                                end_warnings: Vec::new(),
                             });
                         }
                         continue;

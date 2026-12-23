@@ -1,5 +1,5 @@
 import type { ProgramId } from 'losat/domain';
-import { inputsRenamedIn, optionValue, twoFilesOfOneName, type CommandInputs } from './argv';
+import { inputsRenamedIn, namesDiffer, optionValue, twoFilesOfOneName, type CommandInputs } from './argv';
 
 /**
  * Whether NCBI BLAST+ refuses the argv of a search that LOSAT runs, so that no command of BLAST+ can be shown for it: the
@@ -58,8 +58,11 @@ export function commandInputsNote(argv: readonly string[], inputs: CommandInputs
     const whose = file.commands.has('losat') ? 'the losat command' : "NCBI BLAST+'s command";
     if (file.role === 'subject' && twoFiles) {
       const [query, subject] = [argv[2]!, argv[4]!];
-      // Names that are one only where case is ignored (`X.fa`, `x.fa`; `ß.fa`, `ss.fa`: Unicode's caseless match) are said.
-      const names = query.normalize('NFC') === subject.normalize('NFC') ? 'The query and the subject are two files of one name' : `The query ${query} and the subject ${subject} are two files of one name where case is ignored`;
+      // Names that are one only where case is ignored (`X.fa`, `x.fa`; `ß.fa`, `ss.fa`: Unicode's caseless match), or where
+      // Windows drops the dots and spaces at their end (`x.fa`, `x.fa.`), are said, with what makes them one (REV-NCBICMD6 F1).
+      const { inCase, atEnd } = namesDiffer(query, subject);
+      const where = atEnd ? ` on Windows, which ${inCase ? 'ignores case and ' : ''}drops the dots and spaces at the end of a name` : ' where case is ignored';
+      const names = !inCase && !atEnd ? 'The query and the subject are two files of one name' : `The query ${query} and the subject ${subject} are two files of one name${where}`;
       sentences.push(`${names}: copy the subject ${file.name} to ${file.to} ${inAll ? 'first' : `for ${whose}`}.`);
     } else {
       // "a file named results", "the query file results": not the results of a search (REV-NCBICMD3 N2).

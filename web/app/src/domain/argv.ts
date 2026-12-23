@@ -2,7 +2,7 @@
 // is validated and run by the engine, shown as the CLI command, and stored in sessions.
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type ProgramId, type RunOutput, type StoredOutput } from 'losat/domain';
 import { seqdbNameList } from './list-flags';
-import { FILES_OUT, formatNumber, isFilesOutput, OUTFMT_FLAG, outfmtOption } from './output-format';
+import { FILES_OUT, isFilesOutput, OUTFMT_FLAG, outfmtOption, sideFileExtension } from './output-format';
 
 /**
  * Flags that the application manages itself; users cannot set them. A run writes outfmt 0, 6
@@ -390,20 +390,17 @@ function lastName(word: string): string | undefined {
   return last === '..' || last === '' ? undefined : last;
 }
 
-/** The extension of the reports that -outfmt 13 and 14 write beside their -out (`writesName`). */
-const REPORT_EXTENSIONS: Readonly<Record<number, string | undefined>> = { 13: '.json', 14: '.xml' };
-
 /**
  * Whether one of `commands` writes a file of `name` (`fileNameKey`, `lastName`): the value of its `-out`, and with
  * -outfmt 13 or 14 the reports `<-out>_1.json`, `<-out>_2.json`, … or `.xml` (BLAST+ 2.17.0 writes one for each query,
- * REV-NCBICMD3 N1). The number is read as the command reads it (`formatNumber`, as `isFilesOutput` does: `014`, `+14`,
- * REV-NCBICMD4 R2). The argv has no -out (RESERVED_FLAGS): those are the page's own.
+ * REV-NCBICMD3 N1), their extension from the one table of those formats (`sideFileExtension`, which reads the number as the
+ * command reads it, as `isFilesOutput` does: `014`, `+14`, REV-NCBICMD4 R2). The argv has no -out (RESERVED_FLAGS): those are
+ * the page's own.
  */
 function writesName(commands: readonly (readonly string[])[]): (name: string) => boolean {
   const written = commands.flatMap((words) => {
     const outs = words.flatMap((word, index) => (word === '-out' && index + 1 < words.length ? [words[index + 1]!] : word.startsWith('-out=') ? [word.slice(5)] : []));
-    const number = formatNumber(outfmtOption(words)?.value ?? '');
-    const reports = number === undefined ? undefined : REPORT_EXTENSIONS[number];
+    const reports = sideFileExtension(outfmtOption(words)?.value ?? '');
     return outs.map((out) => ({ out: fileNameKey(lastName(out) ?? out), reports }));
   });
   return (name) => {
@@ -430,15 +427,36 @@ export function inputsRenamedIn(argv: readonly string[], command: readonly strin
 }
 
 /**
- * A file name as a file system that ignores case may compare it (macOS, Windows): Unicode's composed form (NFC), then
- * Unicode's caseless match, which folds case in full (U+017F `ſ` is `s`, final `ς` is `σ`, `ß` is `ss`), where `toLowerCase`
- * alone does not. It takes more names for one than NTFS does, which maps one character to one (`ß.fa` and `ss.fa` are two
- * files there): such an input is copied where it need not be, which costs a copy and loses nothing (REV-NCBICMD3 N4).
- * Without the dots and spaces at its end, which Windows drops from a file's name (`x_1.fa.` and `x_1.fa ` are x_1.fa
- * there, REV-NCBICMD5 N1): two names that differ only there are one name, of the other words' and of the names chosen.
+ * A file name as a file system that ignores case may compare it (macOS, Windows; `caseless`), without the dots and spaces at
+ * its end, which Windows drops from a file's name (`withoutEnd`: `x_1.fa.` and `x_1.fa ` are x_1.fa there, REV-NCBICMD5
+ * N1): two names that differ only there are one name, of the other words' and of the names chosen.
  */
 function fileNameKey(name: string): string {
-  return name.normalize('NFC').toUpperCase().toLowerCase().replace(/[. ]+$/, '');
+  return withoutEnd(caseless(name));
+}
+
+/**
+ * Unicode's composed form (NFC), then Unicode's caseless match, which folds case in full (U+017F `ſ` is `s`, final `ς` is
+ * `σ`, `ß` is `ss`), where `toLowerCase` alone does not. It takes more names for one than NTFS does, which maps one
+ * character to one (`ß.fa` and `ss.fa` are two files there): such an input is copied where it need not be, which costs a
+ * copy and loses nothing (REV-NCBICMD3 N4).
+ */
+function caseless(name: string): string {
+  return name.normalize('NFC').toUpperCase().toLowerCase();
+}
+
+/** `name` without the dots and spaces at its end, which Windows drops from a file's name. */
+function withoutEnd(name: string): string {
+  return name.replace(/[. ]+$/, '');
+}
+
+/**
+ * Where two names that `fileNameKey` takes for one differ as written (REV-NCBICMD6 F1): in case (`inCase`: `X.fa` and
+ * `x.fa`, `ß.fa` and `ss.fa`), in the dots and spaces at their end (`atEnd`: `x.fa` and `x.fa.`), or in both (`X.fa` and
+ * `x.fa.`); in neither where they are one name in Unicode's composed form (NFC).
+ */
+export function namesDiffer(a: string, b: string): { readonly inCase: boolean; readonly atEnd: boolean } {
+  return { inCase: withoutEnd(a.normalize('NFC')) !== withoutEnd(b.normalize('NFC')), atEnd: caseless(a) !== caseless(b) };
 }
 
 /** `name`, or the first of `name_1`, `name_2`, … (before the extension) that is not `taken`. */

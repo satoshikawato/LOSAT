@@ -3992,15 +3992,12 @@ fn a_name_given_again_fails_the_test_and_names_both_rows() {
 /// table, written into a table of their own whose `cases.tsv` holds none, give NCBI's bytes.
 #[test]
 fn a_row_of_cases_d_runs_as_a_row_of_cases_tsv() {
-    let table = fs::read_to_string(fixtures("dustmasker").join("cases.tsv")).unwrap();
+    let table = case_table_support::rows(&fixtures("dustmasker"));
     let rows: String = ["basic_int", "basic_fasta"]
         .iter()
         .map(|name| {
-            let line = table
-                .lines()
-                .find(|line| line.split_once('\t').is_some_and(|(row, _)| row == *name))
-                .unwrap();
-            format!("{line}\n")
+            let (_, rest) = table.iter().find(|(row, _)| row == name).unwrap();
+            format!("{name}\t{rest}\n")
         })
         .collect();
     let dir = table_directory("runs");

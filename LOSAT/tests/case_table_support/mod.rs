@@ -5,8 +5,8 @@
 //! file `cases.d/<name>.tsv` in the byte order of `<name>`, all of one row form: a name, a tab,
 //! then what the reader reads (lines that start with `#` and empty lines are not rows).
 //!
-//! A pull request that adds rows writes them into a file of its own, `cases.d/<item or
-//! branch>.tsv`, so that two pull requests that add rows change different files. Rows added at
+//! A pull request that adds rows writes them into a file of its own, `cases.d/<item>.tsv`
+//! (one file name: a branch name has its `/` written `-`), so that two pull requests that add rows change different files. Rows added at
 //! the end of `cases.tsv` made every other open pull request that added rows there conflict when
 //! one of them merged (2026-12-23, line RG-KB: 6 of the line's 9 branches, each a new dev merge
 //! and CI run). Each row has a name of its own, the name of its NCBI output `ncbi/<name>.*`: a

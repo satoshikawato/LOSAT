@@ -1,4 +1,5 @@
 use super::{drive, search_in_order, WaitingBound, Window};
+use crate::utils::thread_wait_tests::Signal;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn pool(threads: usize) -> rayon::ThreadPool {
@@ -185,19 +186,21 @@ fn no_item_is_searched_before_every_thread_has_started_its_loop() {
 // item order.
 //
 // The first chunk (run inline by the thread that searches item 0, while the other chunks wait
-// in its deque) holds until another thread has run a chunk, so that the test does not depend
-// on the other threads being scheduled before item 0 ends on a loaded host (CI ran it at ~50 %
-// failures), or until a deadline. Where help must come the deadline is 30 s, so that the
-// assertion fails instead of the test hanging: an owner and helpers of `=0` that ignored
-// `assist` (the `-db` path's) would never take a chunk. The `=0` loop without `assist` (the
-// `-subject` path's) runs no pending job, so no other thread takes a chunk there before the
-// deadline of 200 ms: one that took one would have changed that loop.
+// in its deque) holds until another thread has run a chunk (`Signal`), so that the test does not
+// depend on the other threads being scheduled before item 0 ends on a loaded host (CI ran it at
+// ~50 % failures). An owner and helpers of `=0` that ignored `assist` (the `-db` path's) would
+// never take a chunk: the wait gives up after a minute, and the assertion fails instead of the
+// test hanging. The `=0` loop without `assist` (the `-subject` path's) runs no pending job: there
+// the first chunk holds until the other threads have searched the items that the window lets
+// them claim before item 0 is handed over (1 to 7, `Signal`), so that each of them has been
+// refused a claim and waits, and then 200 ms more, in which a waiting loop that ran a pending job
+// would take a chunk. That time decides nothing for a right loop (no other thread can take a chunk
+// before item 0 ends, nor leave the pass); it only bounds how long a wrong one has to show itself.
 #[test]
 fn waiting_threads_run_a_long_items_nested_jobs_with_assist() {
     use rayon::prelude::*;
     use std::collections::HashSet;
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
+    const WINDOW: usize = 8;
     let threads = 4;
     for (hand_any, assist, helped) in [
         (false, true, true),
@@ -205,28 +208,34 @@ fn waiting_threads_run_a_long_items_nested_jobs_with_assist() {
         (true, true, true),
         (true, false, true),
     ] {
-        let hold = Duration::from_millis(if helped { 30_000 } else { 200 });
-        let runners: Mutex<HashSet<usize>> = Mutex::new(HashSet::new());
+        let runners = Signal::<HashSet<usize>>::default();
+        // how many of the items 1 to `WINDOW - 1` have been searched
+        let searched = Signal::<usize>::default();
         let search = |_: &mut (), i: usize| -> u64 {
             if i == 0 {
                 (0..256usize)
                     .into_par_iter()
                     .map(|x| {
-                        runners
-                            .lock()
-                            .unwrap()
-                            .insert(rayon::current_thread_index().unwrap());
+                        runners.update(|runners| {
+                            runners.insert(rayon::current_thread_index().unwrap());
+                        });
                         if x == 0 {
-                            let deadline = Instant::now() + hold;
-                            while runners.lock().unwrap().len() < 2 && Instant::now() < deadline {
-                                std::thread::yield_now();
+                            if helped {
+                                runners.wait_until(|runners| runners.len() >= 2);
+                            } else {
+                                searched.wait_until(|&searched| searched == WINDOW - 1);
+                                std::thread::sleep(std::time::Duration::from_millis(200));
                             }
                         }
                         (0..20_000u64).fold(x as u64, |a, y| a.wrapping_mul(31).wrapping_add(y))
                     })
                     .reduce(|| 0, u64::wrapping_add)
             } else {
-                work(i)
+                let value = work(i);
+                if i < WINDOW {
+                    searched.update(|searched| *searched += 1);
+                }
+                value
             }
         };
         let handed = pool(threads).install(|| {
@@ -234,7 +243,7 @@ fn waiting_threads_run_a_long_items_nested_jobs_with_assist() {
             pass(
                 hand_any,
                 64,
-                8,
+                WINDOW,
                 assist,
                 None,
                 &|| (),
@@ -245,10 +254,15 @@ fn waiting_threads_run_a_long_items_nested_jobs_with_assist() {
         });
         let what = format!("hand_any {hand_any} assist {assist}");
         assert_eq!(handed, (0..64).collect::<Vec<_>>(), "{what}");
-        let ran = runners.lock().unwrap().len();
+        let ran = runners.read(|runners| runners.len());
         if helped {
             assert!(ran > 1, "the long item ran on one thread ({what})");
         } else {
+            assert!(
+                !searched.gave_up(),
+                "the other threads did not search items 1 to {} ({what})",
+                WINDOW - 1
+            );
             assert_eq!(ran, 1, "a waiting thread ran a chunk ({what})");
         }
     }
@@ -341,56 +355,82 @@ fn a_failed_search_stops_the_pass() {
 
 // While the bytes are above the bound, no item past `floor` is claimed until the first ones are
 // handed over; below it, the claims go on to the whole window. Item 0 holds the start of the
-// window until the other threads have gone as far as they may.
-#[test]
-fn the_bytes_narrow_the_window_to_its_floor() {
+// window until every other thread has been refused a claim: it queues one job per other thread on
+// its own deque, and only a thread whose claim found no room runs one (a thread that waits for
+// room runs a pending job of the pool: with `=0` only with `assist`, with LOSAT_X_BNHANDANY
+// whatever `assist` says; nothing else in the pass does, and item 0's thread is in the item). Each
+// job holds its thread until all of them have started, so that then no thread can claim and each
+// has searched every item it claimed: the highest item searched is the last one the window let
+// them claim, `floor - 1` with the bytes above the bound and `window - 1` below it, whatever the
+// scheduling. A window that lets one more item be claimed, or narrows when it should not, gives
+// another value. The wait (`Signal`) gives up after a minute (a thread that is never refused a
+// claim), and the test then fails. With `reopen`, the hand-over of item 0 lowers the bytes, so
+// that the window opens again.
+fn bytes_narrow_the_window_to_its_floor(hand_any: bool, assist: bool, reopen: bool) {
+    use std::sync::Arc;
     const N: usize = 64;
     const WINDOW: usize = 32;
     const FLOOR: usize = 8;
-    for hand_any in [false, true] {
-        for (waiting, last_while_held) in [(1usize, FLOOR - 1), (0, WINDOW - 1)] {
-            let waiting_bytes = AtomicUsize::new(waiting);
-            let highest = AtomicUsize::new(0);
-            let mut handed = Vec::new();
-            pool(4).install(|| {
-                pass(
-                    hand_any,
-                    N,
-                    WINDOW,
-                    true,
-                    Some(WaitingBound {
-                        floor: FLOOR,
-                        waiting_bytes: &waiting_bytes,
-                        max_bytes: 0,
-                    }),
-                    &|| (),
-                    &|_: &mut (), i| {
-                        highest.fetch_max(i, Ordering::SeqCst);
-                        if i == 0 {
-                            let deadline =
-                                std::time::Instant::now() + std::time::Duration::from_secs(30);
-                            while highest.load(Ordering::SeqCst) < last_while_held
-                                && std::time::Instant::now() < deadline
-                            {
-                                std::thread::yield_now();
-                            }
-                            std::thread::sleep(std::time::Duration::from_millis(50));
-                            assert_eq!(highest.load(Ordering::SeqCst), last_while_held);
+    const THREADS: usize = 4;
+    for (waiting, last_while_held) in [(1usize, FLOOR - 1), (0, WINDOW - 1)] {
+        let what = format!("waiting {waiting} hand_any {hand_any} assist {assist}");
+        let waiting_bytes = AtomicUsize::new(waiting);
+        let highest = AtomicUsize::new(0);
+        // (the jobs started on refused threads, whether item 0 has read `highest`)
+        let refused = Arc::new(Signal::<(usize, bool)>::default());
+        let mut handed = Vec::new();
+        pool(THREADS).install(|| {
+            pass(
+                hand_any,
+                N,
+                WINDOW,
+                assist,
+                Some(WaitingBound {
+                    floor: FLOOR,
+                    waiting_bytes: &waiting_bytes,
+                    max_bytes: 0,
+                }),
+                &|| (),
+                &|_: &mut (), i| {
+                    highest.fetch_max(i, Ordering::SeqCst);
+                    if i == 0 {
+                        for _ in 1..THREADS {
+                            let refused = Arc::clone(&refused);
+                            rayon::spawn(move || {
+                                refused.update(|state| state.0 += 1);
+                                // item 0 sets `.1` whether or not every job started
+                                refused.wait_until(|state| state.1);
+                            });
                         }
-                        i
-                    },
-                    &mut |i, value| {
-                        assert_eq!(i, value);
-                        handed.push(i);
-                    },
-                );
-            });
-            assert_eq!(
-                handed,
-                (0..N).collect::<Vec<_>>(),
-                "waiting {waiting} hand_any {hand_any}"
+                        refused.wait_until(|state| state.0 == THREADS - 1);
+                        let seen = highest.load(Ordering::SeqCst);
+                        refused.update(|state| state.1 = true);
+                        assert!(
+                            !refused.gave_up(),
+                            "{what}: a thread was never refused a claim"
+                        );
+                        assert_eq!(seen, last_while_held, "{what}");
+                    }
+                    i
+                },
+                &mut |i, value| {
+                    assert_eq!(i, value);
+                    if reopen && i == 0 {
+                        // the first hand-over lowers the bytes: the window opens
+                        waiting_bytes.store(0, Ordering::SeqCst);
+                    }
+                    handed.push(i);
+                },
             );
-        }
+        });
+        assert_eq!(handed, (0..N).collect::<Vec<_>>(), "{what}");
+    }
+}
+
+#[test]
+fn the_bytes_narrow_the_window_to_its_floor() {
+    for hand_any in [false, true] {
+        bytes_narrow_the_window_to_its_floor(hand_any, true, false);
     }
 }
 
@@ -678,56 +718,11 @@ fn hand_any_claims_stay_within_the_window() {
 }
 
 // The bytes narrow the switch's window to its floor as they narrow the owner's
-// (`the_bytes_narrow_the_window_to_its_floor`), and the window opens again when a hand-over
-// lowers them.
+// (`the_bytes_narrow_the_window_to_its_floor`), also without `assist`, and the window opens again
+// when a hand-over lowers them.
 #[test]
 fn hand_any_bytes_narrow_the_window_to_its_floor() {
-    const N: usize = 64;
-    const WINDOW: usize = 32;
-    const FLOOR: usize = 8;
-    for (waiting, last_while_held) in [(1usize, FLOOR - 1), (0, WINDOW - 1)] {
-        let waiting_bytes = AtomicUsize::new(waiting);
-        let highest = AtomicUsize::new(0);
-        let mut handed = Vec::new();
-        pool(4).install(|| {
-            pass(
-                true,
-                N,
-                WINDOW,
-                false,
-                Some(WaitingBound {
-                    floor: FLOOR,
-                    waiting_bytes: &waiting_bytes,
-                    max_bytes: 0,
-                }),
-                &|| (),
-                &|_: &mut (), i| {
-                    highest.fetch_max(i, Ordering::SeqCst);
-                    if i == 0 {
-                        let deadline =
-                            std::time::Instant::now() + std::time::Duration::from_secs(30);
-                        while highest.load(Ordering::SeqCst) < last_while_held
-                            && std::time::Instant::now() < deadline
-                        {
-                            std::thread::yield_now();
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(50));
-                        assert_eq!(highest.load(Ordering::SeqCst), last_while_held);
-                    }
-                    i
-                },
-                &mut |i, value| {
-                    assert_eq!(i, value);
-                    if i == 0 {
-                        // the first hand-over lowers the bytes: the window opens
-                        waiting_bytes.store(0, Ordering::SeqCst);
-                    }
-                    handed.push(i);
-                },
-            );
-        });
-        assert_eq!(handed, (0..N).collect::<Vec<_>>(), "waiting {waiting}");
-    }
+    bytes_narrow_the_window_to_its_floor(true, false, true);
 }
 
 // A search that panics, and a hand-over that panics, end the switch's pass (the panic reaches the
@@ -800,30 +795,24 @@ fn hand_any_a_nested_parallel_call_in_every_participant_does_not_hang() {
 // No owner waits for the slow first item: the thread that searched the other item finds none
 // left, leaves the pass and, a free worker of the pool, runs the chunks that the slow item's
 // search hands out (without `assist`; with `=0` the owner, when it is not the thread of item 0,
-// spins and runs none). The first chunk holds until another thread has run a chunk; the deadline
-// ends the wait so that the assertion fails instead of the test hanging.
+// spins and runs none). The first chunk holds until another thread has run a chunk (`Signal`);
+// the wait gives up after a minute, and the assertion fails instead of the test hanging.
 #[test]
 fn hand_any_a_thread_with_no_item_left_leaves_the_pass() {
     use rayon::prelude::*;
     use std::collections::HashSet;
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
     for _ in 0..4 {
-        let runners: Mutex<HashSet<usize>> = Mutex::new(HashSet::new());
+        let runners = Signal::<HashSet<usize>>::default();
         let search = |_: &mut (), i: usize| -> u64 {
             if i == 0 {
                 (0..64usize)
                     .into_par_iter()
                     .map(|x| {
-                        runners
-                            .lock()
-                            .unwrap()
-                            .insert(rayon::current_thread_index().unwrap());
+                        runners.update(|runners| {
+                            runners.insert(rayon::current_thread_index().unwrap());
+                        });
                         if x == 0 {
-                            let deadline = Instant::now() + Duration::from_secs(30);
-                            while runners.lock().unwrap().len() < 2 && Instant::now() < deadline {
-                                std::thread::yield_now();
-                            }
+                            runners.wait_until(|runners| runners.len() >= 2);
                         }
                         work(x)
                     })
@@ -841,7 +830,7 @@ fn hand_any_a_thread_with_no_item_left_leaves_the_pass() {
         });
         assert_eq!(handed, vec![0, 1]);
         assert_eq!(
-            runners.lock().unwrap().len(),
+            runners.read(|runners| runners.len()),
             2,
             "the slow item's chunks ran on one thread"
         );

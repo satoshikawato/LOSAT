@@ -1318,8 +1318,9 @@ fn x_job_costs<P>(
 // No NCBI counterpart: the order in which the threads take a window's jobs; it changes no value
 // NCBI computes.
 /// EXPERIMENT (LOSAT_X_BPREDOLPT): the job indices by `costs`, largest first; jobs of equal cost
-/// in index order.
-pub(super) fn x_lpt_order(costs: &[u64]) -> Vec<usize> {
+/// in index order. psiblast's PSSM redo orders its windows' jobs with it at every thread count
+/// with a pool (`pssm_search::redo1::windows`).
+pub(crate) fn x_lpt_order(costs: &[u64]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..costs.len()).collect();
     order.sort_by_key(|&job| (std::cmp::Reverse(costs[job]), job));
     order
@@ -1331,7 +1332,9 @@ pub(super) fn x_lpt_order(costs: &[u64]) -> Vec<usize> {
 /// EXPERIMENT (LOSAT_X_BPREDOLPT): `run_job(scratch, job)` for every job index of `order`, run
 /// in one `rayon::scope` on `pool` by `tasks` tasks. Each task takes the next index of `order`
 /// from one counter until none is left, with one scratch (`new_scratch`, made for its first job);
-/// each job's result goes to the job's own slot. Returns the results by job index.
+/// each job's result goes to the job's own slot. Returns the results by job index. psiblast's
+/// PSSM redo runs its windows' jobs with it at every thread count with a pool
+/// (`pssm_search::redo1::windows`, whose header says why its output is the one-thread loop's).
 ///
 /// Why the window's results are the `par_iter` path's: a job's results are a function of its
 /// matches (`run_job` is the same function with the same arguments); the query workspaces it
@@ -1346,7 +1349,7 @@ pub(super) fn x_lpt_order(costs: &[u64]) -> Vec<usize> {
 /// operation changes order: jobs share no reduction. A task waits for nothing but a workspace
 /// another job is building, and that building runs no rayon work, so no task depends on a task
 /// that could be stolen below it.
-pub(super) fn x_compute_window_lpt<S, R>(
+pub(crate) fn x_compute_window_lpt<S, R>(
     pool: &SearchPool<'_>,
     tasks: usize,
     order: &[usize],

@@ -4,9 +4,10 @@
 // displayed beside "Run LOSAT" as `losat windowmasker ...` and shown in Run details. Defaults are
 // omitted; Make counts and Convert counts write `-out wmasker.<sformat>` until the user edits it.
 import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
-import { splitOptions } from './argv';
+import { envWords, optionValue, splitOptions, type CommandEnv } from './argv';
 import { primaryBlastDb } from './blast-db';
-import { isSeqdbList } from './list-flags';
+import { FILES_OUT, formatNumber } from './output-format';
+import { isSeqdbList, seqdbNames } from './list-flags';
 import { writtenValue, type FieldValue, type FormValues } from './parameters';
 import {
   allMaskingParameters,
@@ -148,6 +149,19 @@ function changedOptionsCount(params: readonly ToolParameterDescription[], values
 }
 
 /**
+ * Whether a tool's form has an option that differs from its default, or words in Additional options. Without the
+ * `description` of the tool, any value set counts.
+ */
+export function toolOptionsSet(values: FormValues, extra: string, description: ToolDescription | undefined): boolean {
+  if (extra.trim() !== '') return true;
+  return Object.entries(values).some(([flag, value]) => {
+    const param = description?.parameters.find((each) => each.flag === flag);
+    if (param !== undefined) return toolWrittenValue(param, value) !== undefined;
+    return value === true || (typeof value === 'string' && value.trim() !== '');
+  });
+}
+
+/**
  * Builds `['windowmasker', stageFlag, ...]` for validation, execution and display.
  * Throws for a word of `extra` that Additional options refuse (`pushExtraWords`).
  */
@@ -224,6 +238,48 @@ export function buildBlastFormatterArgv(input: BlastFormatterArgvInput): readonl
   pushOptionWords(argv, blastFormatterOptionParameters(input.description), input.values, BLAST_FORMATTER_BLOCK_FLAGS, input.fileNames);
   pushExtraWords(argv, input.extra);
   return Object.freeze(argv);
+}
+
+/**
+ * The values of blast_formatter's formatting options (`blastFormatterOptionParameters`) that a search's argv gives, for an
+ * output made from the search's archive (DESIGN §5.3): the options that blast_formatter takes; the search's other options
+ * are in the archive. A flag is set where the argv names it, an option with a value takes the argv's (`optionValue`).
+ */
+export function formatterValues(argv: readonly string[], description: ToolDescription | undefined): FormValues {
+  const values: Record<string, FieldValue> = {};
+  for (const param of blastFormatterOptionParameters(description)) {
+    if (param.kind === 'Flag') {
+      if (argv.includes(param.flag)) values[param.flag] = true;
+    } else {
+      const value = optionValue(argv, param.flag);
+      if (value !== undefined) values[param.flag] = value;
+    }
+  }
+  return values;
+}
+
+/**
+ * The blast_formatter argv that makes -outfmt `value` from the archive of a search of `argv`, kept under `archiveName`
+ * (`archiveFileName`): the form's builder (`buildBlastFormatterArgv`) with the search's formatting options
+ * (`formatterValues`), `-out results` for 13 and 14, whose files the CLI writes under that base (FILES_OUT), and the
+ * search's `-conffile` name where it read a registry file (`conffile`), which the made output reads too (WUX-3 design §5.2).
+ */
+export function madeFormatterArgv(
+  argv: readonly string[],
+  archiveName: string,
+  value: string,
+  description: ToolDescription | undefined,
+  conffile?: string,
+): readonly string[] {
+  const number = formatNumber(value);
+  return buildBlastFormatterArgv({
+    archiveName,
+    outfmt: value,
+    ...(number === 13 || number === 14 ? { outName: FILES_OUT } : {}),
+    values: formatterValues(argv, description),
+    ...(description === undefined ? {} : { description }),
+    ...(conffile === undefined ? {} : { extra: ['-conffile', conffile] }),
+  });
 }
 
 /** Count of changed options inside the collapsible "Formatting options" section (plus Additional options). */
@@ -340,9 +396,12 @@ export function runFileNames(files: readonly { readonly name: string }[]): Reado
   return new Set(files.map((file) => file.name));
 }
 
-/** The command words as shown beside Run LOSAT and in Run details (`losat windowmasker ...`). */
-export function toolCommandWords(argv: readonly string[]): readonly string[] {
-  return ['losat', ...argv];
+/**
+ * The command words as shown beside Run LOSAT and in Run details (`losat windowmasker ...`), with the `BLASTDB=<folders>`
+ * before `losat` of a run that has one (`env`: Format Archive's archive of a search of this session, `ToolRunSnapshot.blastdb`).
+ */
+export function toolCommandWords(argv: readonly string[], env?: CommandEnv): readonly string[] {
+  return [...envWords(env), 'losat', ...argv];
 }
 
 /** Count of changed options inside the collapsible "WindowMasker options" section (plus Additional options). */
@@ -404,6 +463,21 @@ export function toolOptionValue(argv: readonly string[], flag: string): string |
     }
   }
   return found;
+}
+
+/**
+ * The files of the run's directory (`fileNames`) that are a tool run's `-in`, when the share of their bytes that the run
+ * has read says how far it is (`ToolRunOptions.input`): files that the tool works through once, from the start to the end
+ * (a look at a file's start before that counts once). None otherwise: `windowmasker -mk_counts` works through its input
+ * several times, a BLAST database is read in parts, a file named twice is worked through twice, and a name that is no file
+ * of the directory (`-`, `./a.fa`) is not looked up.
+ */
+export function toolInputNames(argv: readonly string[], fileNames: ReadonlySet<string>): readonly string[] {
+  const value = toolOptionValue(argv, '-in');
+  if (value === undefined || argv.includes('-mk_counts')) return [];
+  if (toolOptionValue(argv, '-input_type') === 'blastdb' || (toolOptionValue(argv, '-infmt') ?? 'fasta') !== 'fasta') return [];
+  const names = isSeqdbList({ command: argv[0]!, flag: '-in' }) ? seqdbNames(value) : [value];
+  return new Set(names).size === names.length && names.every((name) => fileNames.has(name)) ? names : [];
 }
 
 // The engine's model of a Linux path walk (`LOSAT/src/report/run_files.rs`: `Walk`, `LINKS`, `procfs_link`, `SELF`,

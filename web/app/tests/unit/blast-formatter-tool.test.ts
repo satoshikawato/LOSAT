@@ -2,8 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { parseToolDescription } from 'losat/domain';
 import type { ToolEngine } from 'losat/ports';
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
-import type { EnqueueAllResult, ToolRequest } from '../../src/application/coordinator';
-import { buildBlastFormatterArgv, changedBlastFormatterOptionsCount, isCountsOutputFile } from '../../src/domain/tool-argv';
+import type { ArchiveReads, EnqueueAllResult, ToolRequest } from '../../src/application/coordinator';
+import { archiveFileName, formatLabel, SAM_TAGS } from '../../src/domain/output-format';
+import {
+  buildBlastFormatterArgv,
+  changedBlastFormatterOptionsCount,
+  formatterValues,
+  isCountsOutputFile,
+  madeFormatterArgv,
+} from '../../src/domain/tool-argv';
 import {
   BLAST_FORMATTER_DEFAULT_OUTFMT,
   BLAST_FORMATTER_OUTFMT_CHOICES,
@@ -13,6 +20,8 @@ import {
 } from '../../src/domain/tools';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import BLAST_FORMATTER_XMLHELP_DOC from '../../src/infra/fake/blast_formatter-xmlhelp.json';
+import { blastFormatterFormModel } from '../../src/ui/form-model';
+import { shownField } from './support/ssr';
 
 const BF_DESC = parseToolDescription(BLAST_FORMATTER_XMLHELP_DOC.xml);
 
@@ -80,6 +89,21 @@ describe('blast_formatter domain helpers', () => {
     expect(BLAST_FORMATTER_DEFAULT_OUTFMT).toBe('0');
   });
 
+  // Coordinator decision D-31-2 (2026-12-09): one name per format on the page, the Outputs' (`formatLabel`).
+  it('names each -outfmt choice as the Outputs name the format', () => {
+    for (const choice of BLAST_FORMATTER_OUTFMT_CHOICES) expect(choice.label).toBe(formatLabel(choice.value));
+    expect(BLAST_FORMATTER_OUTFMT_CHOICES[0]!.label).toBe('0 — Pairwise');
+    expect(BLAST_FORMATTER_OUTFMT_CHOICES.at(-1)!.label).toBe('20 — Comma-separated values with header lines');
+  });
+
+  // The Outputs' Tags of 17 name SAM's tags in BLAST+'s words (output-format.ts SAM_TAGS, line WUX's D-W1b-4): those of
+  // the engine's -outfmt help (the columns come from the engine's describe, `ProgramOutfmts.fields`).
+  it("names SAM's tags as blast_formatter's -outfmt help does", () => {
+    const help = BF_DESC.parameters.find((param) => param.flag === '-outfmt')!.help;
+    expect(SAM_TAGS.map((tag) => tag.name)).toEqual(['SQ', 'SR']);
+    for (const tag of SAM_TAGS) expect(help).toMatch(new RegExp(`^\\s+${tag.name} means ${tag.help}$`, 'm'));
+  });
+
   it('counts changed formatting options and identifies labels', () => {
     expect(changedBlastFormatterOptionsCount({}, '', BF_DESC)).toBe(0);
     expect(changedBlastFormatterOptionsCount({ '-max_target_seqs': '10', '-html': true }, '-logfile a.log', BF_DESC)).toBe(3);
@@ -89,8 +113,43 @@ describe('blast_formatter domain helpers', () => {
   });
 });
 
+// WUX-3 design §5.3: a format made from a run's archive takes the run's formatting options that blast_formatter takes.
+describe('made formats (formatterValues, madeFormatterArgv)', () => {
+  const argv = [
+    'blastp', '-query', 'q.faa', '-subject', 's.faa', '-evalue', '1e-5', '-line_length', '80', '-max_target_seqs=5', '-html',
+    '-parse_deflines', '-sorthits', '2', '-outfmt', '6 qseqid', '-num_descriptions', '3', '-show_gis', '-num_alignments', '4', '-sorthsps', '1',
+  ];
+  const archive = 'losat-run2-blastp-20251104T111640Z.outfmt11.asn';
+
+  it("takes the run's formatting options that blast_formatter takes, and drops the others", () => {
+    expect(formatterValues(argv, BF_DESC)).toEqual({
+      '-show_gis': true,
+      '-num_descriptions': '3',
+      '-num_alignments': '4',
+      '-line_length': '80',
+      '-html': true,
+      '-sorthits': '2',
+      '-sorthsps': '1',
+      '-max_target_seqs': '5',
+      '-parse_deflines': true,
+    });
+    expect(formatterValues(['blastp', '-query', 'q.faa', '-subject', 's.faa', '-evalue', '1e-5'], BF_DESC)).toEqual({});
+  });
+
+  it("writes blast_formatter's argv in its usage order, with -out results for 13 and 14", () => {
+    expect(madeFormatterArgv(argv, archive, '5', BF_DESC)).toEqual([
+      'blast_formatter', '-archive', archive, '-outfmt', '5', '-show_gis', '-num_descriptions', '3', '-num_alignments', '4',
+      '-line_length', '80', '-html', '-sorthits', '2', '-sorthsps', '1', '-max_target_seqs', '5', '-parse_deflines',
+    ]);
+    const plain = ['blastp', '-query', 'q.faa', '-subject', 's.faa'];
+    expect(madeFormatterArgv(plain, archive, '13', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '13', '-out', 'results']);
+    expect(madeFormatterArgv(plain, archive, ' 14 ', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '14', '-out', 'results']);
+    expect(madeFormatterArgv(plain, archive, '10 qseqid sseqid', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '10 qseqid sseqid']);
+  });
+});
+
 describe('BlastFormatterDraft', () => {
-  function setup(options: { readonly busy?: boolean } = {}) {
+  function setup(options: { readonly busy?: boolean; readonly searches?: ReadonlyArray<readonly [string, ArchiveReads]> } = {}) {
     const fake = new FakeEngine();
     const validateTool = vi.fn((...args: Parameters<ToolEngine['validateTool']>) => fake.validateTool(args[0]));
     const engine = { describeTool: (tool: string) => fake.describeTool(tool), validateTool, start: (argv: readonly string[]) => fake.start(argv) };
@@ -100,10 +159,14 @@ describe('BlastFormatterDraft', () => {
       return { ok: true, runIds: requests.map((_, idx) => `run-${idx + 1}`) };
     });
     const getSessionArchiveFile = vi.fn(async (_runId: string, name: string) => new File(['Blast4-archive ::= {}'], name));
+    // What blast_formatter is given beside the archive of a search of this session (`Coordinator.archiveReadsOf`).
+    const searches = new Map<string, ArchiveReads>(options.searches ?? []);
+    const getSessionArchiveReads = vi.fn((runId: string): ArchiveReads | undefined => searches.get(runId) ?? { files: [] });
     const draft = new BlastFormatterDraft({
       engine,
       enqueueToolAll,
       getSessionArchiveFile,
+      getSessionArchiveReads,
       isBusy: () => options.busy === true,
       debounceMs: 0,
     });
@@ -162,16 +225,66 @@ describe('BlastFormatterDraft', () => {
     expect(queued[0]!.directory.map((d) => d.name)).toEqual(['db.asn', 'in/db/s3.nin']);
   });
 
+  it.each<[string, boolean, (draft: BlastFormatterDraft) => void]>([
+    ['the format', true, (draft) => draft.setOutfmt('12')],
+    ['the format, taken back', false, (draft) => (draft.setOutfmt('12'), draft.setOutfmt('0'))],
+    ['the name of -out', true, (draft) => draft.setOutName('report.json')],
+    ['an option', true, (draft) => draft.setField('-max_target_seqs', '2')],
+    ['Additional options', true, (draft) => draft.setExtra('-html')],
+  ])('holds options that a reload would clear after a change of %s: %s', async (_name, holds, change) => {
+    const { draft } = setup();
+    draft.ensureLoaded();
+    await waitDescribed(draft);
+    expect(draft.holdsOptions()).toBe(false);
+    change(draft);
+    expect(draft.holdsOptions()).toBe(holds);
+    expect(draft.holdsInputs()).toBe(false);
+  });
+
+  it('keeps an option box that the user empties empty, the default as its placeholder, until a value is typed (B-1)', async () => {
+    // LOSAT's -xmlhelp gives no default to the options of this form; this one gives -line_length the 60 of its help text.
+    const { engine } = setup();
+    const draft = new BlastFormatterDraft({
+      engine: {
+        ...engine,
+        describeTool: async (tool: string) => {
+          const description = await engine.describeTool(tool);
+          return { ...description, parameters: description.parameters.map((p) => (p.flag === '-line_length' ? { ...p, defaultValue: '60' } : p)) };
+        },
+      },
+      enqueueToolAll: async (): Promise<EnqueueAllResult> => ({ ok: true, runIds: [] }),
+      getSessionArchiveFile: async (_runId: string, name: string) => new File([''], name),
+      getSessionArchiveReads: () => ({ files: [] }),
+      debounceMs: 0,
+    });
+    draft.ensureLoaded();
+    await waitDescribed(draft);
+    const shown = () => shownField(blastFormatterFormModel(draft, draft.state.get()), '-line_length', 'bf-param-line_length');
+    expect(await shown()).toEqual({ value: '60', placeholder: '60', changed: false });
+    draft.setField('-line_length', '');
+    expect(await shown()).toEqual({ value: '', placeholder: '60', changed: false });
+    expect(draft.previewArgv()).not.toContain('-line_length');
+    draft.setField('-line_length', '32');
+    expect(await shown()).toEqual({ value: '32', placeholder: '60', changed: true });
+    expect(draft.previewArgv().join(' ')).toContain('-line_length 32');
+    draft.resetOptions();
+    expect(await shown()).toEqual({ value: '60', placeholder: '60', changed: false });
+  });
+
   it('supports session -outfmt 11 shortcut and refuses -rid via validateTool', async () => {
     const { draft, queued, getSessionArchiveFile } = setup();
-    draft.useSessionArchive({ runId: 'r1', runNumber: 1, program: 'blastn', name: 'run_1_blastn.asn' });
+    // The archive's one name (WUX-3 design §5.4), from the run's snapshot: the file in the run directory and `-archive`.
+    const name = archiveFileName({ number: 1, program: 'blastn', task: 'megablast', queuedAt: 1_764_807_015_000 });
+    expect(name).toBe('losat-run1-blastn-megablast-20251204T001015Z.outfmt11.asn');
+    draft.useSessionArchive({ runId: 'r1', runNumber: 1, program: 'blastn', name });
     await waitDescribed(draft);
 
     const res = await draft.submit();
     expect(res.ok).toBe(true);
-    expect(getSessionArchiveFile).toHaveBeenCalledWith('r1', 'run_1_blastn.asn');
+    expect(getSessionArchiveFile).toHaveBeenCalledWith('r1', name);
+    expect(queued[0]!.argv).toEqual(['blast_formatter', '-archive', name]);
     expect(queued[0]!.directory[0]).toMatchObject({
-      name: 'run_1_blastn.asn',
+      name,
       origin: { kind: 'archive', runNumber: 1 },
     });
 
@@ -184,22 +297,66 @@ describe('BlastFormatterDraft', () => {
     expect(!bad.ok && bad.message).toMatch(/BLAST_FORMATTER|Choose|Paste/);
   });
 
+  // Line WPUB-COLTITLE, item COLTITLE-FASESSION (2026-12-22): the archive of a search of this session is formatted with the
+  // files given to that search and its BLASTDB (`Coordinator.archiveReadsOf`), in the directory that the form's check sees
+  // too (review F1 round 1, F-1); the command shows its BLASTDB.
+  it("gives a session archive's run the files and the BLASTDB of its search, and shows that BLASTDB before losat", async () => {
+    const pin = new Blob(['pin']);
+    const { draft, queued, validateTool } = setup({ searches: [['r1', { files: [{ name: 'protdb/tfp.pin', file: pin }], blastdb: 'protdb' }]] });
+    const name = archiveFileName({ number: 1, program: 'blastp', queuedAt: 0 });
+    draft.useSessionArchive({ runId: 'r1', runNumber: 1, program: 'blastp', name });
+    await waitDescribed(draft);
+    draft.setOutfmt('6');
+    expect(draft.previewCommandWords()).toEqual(['BLASTDB=protdb', 'losat', 'blast_formatter', '-archive', name, '-outfmt', '6']);
+    expect((await draft.submit()).ok).toBe(true);
+    expect(queued[0]!.blastdb).toBe('protdb');
+    expect(queued[0]!.directory.map((entry) => [entry.name, entry.origin])).toEqual([
+      ['protdb/tfp.pin', { kind: 'given', runNumber: 1 }],
+      [name, { kind: 'archive', runNumber: 1 }],
+    ]);
+    expect(queued[0]!.directory[0]!.file).toBe(pin);
+    expect(validateTool.mock.calls.at(-1)![1]!.directory!.map((entry) => entry.name)).toEqual(['protdb/tfp.pin', name]);
+    // A command that prints its help or the version reads no archive: no BLASTDB, no files of the search.
+    draft.setExtra('-version');
+    await vi.waitFor(() => expect(draft.previewCommandWords()[0]).toBe('losat'));
+    expect((await draft.submit()).ok).toBe(true);
+    expect(queued[1]!.directory).toEqual([]);
+    expect('blastdb' in queued[1]!).toBe(false);
+    expect(validateTool.mock.calls.at(-1)![1]!.directory).toEqual([]);
+    draft.setExtra('');
+
+    // A search without one (-subject) gives no BLASTDB and no file beside its archive.
+    draft.useSessionArchive({ runId: 'r2', runNumber: 2, program: 'blastp', name });
+    expect(draft.previewCommandWords()[0]).toBe('losat');
+    expect((await draft.submit()).ok).toBe(true);
+    expect('blastdb' in queued[2]!).toBe(false);
+    expect(queued[2]!.directory.map((entry) => entry.name)).toEqual([name]);
+
+    // An archive chosen as a file or pasted is read with the run's own files only.
+    draft.setArchiveFile(new File(['Blast4-archive ::= {}'], 'bn.asn'));
+    expect(draft.previewCommandWords().slice(0, 4)).toEqual(['losat', 'blast_formatter', '-archive', 'bn.asn']);
+    expect((await draft.submit()).ok).toBe(true);
+    expect('blastdb' in queued[3]!).toBe(false);
+    expect(queued[3]!.directory.map((entry) => entry.name)).toEqual(['bn.asn']);
+  });
+
   it('keeps the chosen outfmt for the session archives of every program, translated searches included', async () => {
     for (const program of ['blastx', 'tblastn', 'tblastx', 'blastp'] as const) {
       const { draft, queued } = setup();
       expect(draft.state.get().outfmt).toBe('0');
-      draft.useSessionArchive({ runId: `r-${program}`, runNumber: 1, program, name: `run_1_${program}.asn` });
+      const name = archiveFileName({ number: 1, program, queuedAt: 0 });
+      draft.useSessionArchive({ runId: `r-${program}`, runNumber: 1, program, name });
       await waitDescribed(draft);
       expect(draft.state.get().outfmt).toBe('0');
       const res = await draft.submit();
       expect(res.ok).toBe(true);
-      expect(queued[0]!.argv).toEqual(['blast_formatter', '-archive', `run_1_${program}.asn`]);
+      expect(queued[0]!.argv).toEqual(['blast_formatter', '-archive', name]);
     }
 
     // Selecting a translated session archive from the dropdown keeps a query-anchored format.
     const { draft: dropdown } = setup();
     dropdown.setOutfmt('2');
-    dropdown.selectSessionArchive({ runId: 'r-tx', runNumber: 2, program: 'tblastx', name: 'run_2_tblastx.asn' });
+    dropdown.selectSessionArchive({ runId: 'r-tx', runNumber: 2, program: 'tblastx', name: archiveFileName({ number: 2, program: 'tblastx', queuedAt: 0 }) });
     expect(dropdown.state.get().outfmt).toBe('2');
   });
   it('refuses a second file under a name already in the run directory, as WindowMasker does', async () => {

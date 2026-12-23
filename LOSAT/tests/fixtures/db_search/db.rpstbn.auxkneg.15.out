@@ -1,0 +1,3768 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "stopq",
+          "query_len": 600,
+          "hits": [
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 27,
+            "eff_space": 82388,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          },
+          "message": "No hits found"
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_2",
+          "query_title": "YP_009220476.1 bt strand=+ flank=0",
+          "query_len": 637,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 28,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 9,
+                  "query_from": 385,
+                  "query_to": 447,
+                  "query_frame": 1,
+                  "hit_from": 54,
+                  "hit_to": 74,
+                  "align_len": 21,
+                  "gaps": 0,
+                  "qseq": "NNTKRDITVDSVSLSPGLNAT",
+                  "hseq": "SNSNRQTPITRIEESLGLRFI",
+                  "midline": "+N+ R   +  +  S GL   "
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 9,
+                  "query_from": 197,
+                  "query_to": 247,
+                  "query_frame": 2,
+                  "hit_from": 11,
+                  "hit_to": 27,
+                  "align_len": 17,
+                  "gaps": 0,
+                  "qseq": "L*MGRYKHETTGKFTWL",
+                  "hseq": "LVLEKMKNKTTDSLLLL",
+                  "midline": "L + + K++TT     L"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 8,
+                  "query_from": 591,
+                  "query_to": 626,
+                  "query_frame": -3,
+                  "hit_from": 92,
+                  "hit_to": 103,
+                  "align_len": 12,
+                  "gaps": 0,
+                  "qseq": "SPTLNKSLPGLN",
+                  "hseq": "SPNMNVTAAGMD",
+                  "midline": "SP +N +  G++"
+                },
+                {
+                  "num": 4,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 3,
+                  "positive": 8,
+                  "query_from": 455,
+                  "query_to": 499,
+                  "query_frame": 2,
+                  "hit_from": 103,
+                  "hit_to": 116,
+                  "align_len": 15,
+                  "gaps": 1,
+                  "qseq": "NFLPISLFCTLSQQC",
+                  "hseq": "DYFP-EIVCDINMQF",
+                  "midline": "++ P  + C ++ Q "
+                },
+                {
+                  "num": 5,
+                  "bit_score": -1,
+                  "score": 24,
+                  "evalue": 0,
+                  "identity": 3,
+                  "positive": 5,
+                  "query_from": 158,
+                  "query_to": 172,
+                  "query_frame": 2,
+                  "hit_from": 138,
+                  "hit_to": 142,
+                  "align_len": 5,
+                  "gaps": 0,
+                  "qseq": "LPLMV",
+                  "hseq": "LPIML",
+                  "midline": "LP+M+"
+                },
+                {
+                  "num": 6,
+                  "bit_score": -1,
+                  "score": 22,
+                  "evalue": 0,
+                  "identity": 7,
+                  "positive": 10,
+                  "query_from": 332,
+                  "query_to": 385,
+                  "query_frame": 2,
+                  "hit_from": 88,
+                  "hit_to": 109,
+                  "align_len": 22,
+                  "gaps": 4,
+                  "qseq": "ST*TRPNLK----NWNYTPEYI",
+                  "hseq": "CTNTSPNMNVTAAGMDYFPEIV",
+                  "midline": " T T PN+       +Y PE +"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 18.9251,
+                  "score": 38,
+                  "evalue": 0.148319,
+                  "identity": 5,
+                  "positive": 11,
+                  "query_from": 9,
+                  "query_to": 53,
+                  "query_frame": -3,
+                  "hit_from": 115,
+                  "hit_to": 129,
+                  "align_len": 15,
+                  "gaps": 0,
+                  "qseq": "KVNPAKMAA*TPHIC",
+                  "hseq": "QINSARIETGTPYVC",
+                  "midline": "++N A++   TP++C"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 13.9175,
+                  "score": 25,
+                  "evalue": 6.64108,
+                  "identity": 4,
+                  "positive": 5,
+                  "query_from": 252,
+                  "query_to": 266,
+                  "query_frame": 3,
+                  "hit_from": 13,
+                  "hit_to": 17,
+                  "align_len": 5,
+                  "gaps": 0,
+                  "qseq": "GDKRQ",
+                  "hseq": "GDKRR",
+                  "midline": "GDKR+"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 13.5323,
+                  "score": 24,
+                  "evalue": 7.33359,
+                  "identity": 6,
+                  "positive": 10,
+                  "query_from": 215,
+                  "query_to": 262,
+                  "query_frame": 2,
+                  "hit_from": 96,
+                  "hit_to": 111,
+                  "align_len": 16,
+                  "gaps": 0,
+                  "qseq": "KHETTGKFTWLVRGQA",
+                  "hseq": "KYEAEGKGKEVVKARA",
+                  "midline": "K+E  GK   +V+ +A"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 13.9412,
+                  "score": 25,
+                  "evalue": 6.28382,
+                  "identity": 9,
+                  "positive": 14,
+                  "query_from": 142,
+                  "query_to": 231,
+                  "query_frame": 1,
+                  "hit_from": 28,
+                  "hit_to": 56,
+                  "align_len": 30,
+                  "gaps": 1,
+                  "qseq": "SEIINLTINGVARGNHFNFVNGTLQTRNYG",
+                  "hseq": "TYLKNIYQQENGGNKHCLFVKHSLETR-YG",
+                  "midline": "+ + N+         H  FV  +L+TR YG"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 13.9412,
+                  "score": 25,
+                  "evalue": 7.00023,
+                  "identity": 5,
+                  "positive": 10,
+                  "query_from": 541,
+                  "query_to": 591,
+                  "query_frame": -2,
+                  "hit_from": 139,
+                  "hit_to": 155,
+                  "align_len": 17,
+                  "gaps": 0,
+                  "qseq": "PHTQKIVSVSVIYILIK",
+                  "hseq": "PYTNSIVKLASKCMICK",
+                  "midline": "P+T  IV ++   ++ K"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 28,
+            "eff_space": 87584,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_3",
+          "query_title": "YP_009220478.1 bt strand=- flank=0",
+          "query_len": 905,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 27,
+                  "evalue": 0,
+                  "identity": 7,
+                  "positive": 9,
+                  "query_from": 812,
+                  "query_to": 871,
+                  "query_frame": 2,
+                  "hit_from": 87,
+                  "hit_to": 106,
+                  "align_len": 20,
+                  "gaps": 0,
+                  "qseq": "FCTQLSRQKNKSFCRGSYFP",
+                  "hseq": "WCTNTSPNMNVTAAGMDYFP",
+                  "midline": "+CT  S   N +     YFP"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 7,
+                  "positive": 11,
+                  "query_from": 807,
+                  "query_to": 893,
+                  "query_frame": -1,
+                  "hit_from": 8,
+                  "hit_to": 36,
+                  "align_len": 29,
+                  "gaps": 0,
+                  "qseq": "RQRSGVWRGNSCLYKSFYFSGAIIECKKI",
+                  "hseq": "RDRLVLEKMKNKTTDSLLLLDVIDECNQI",
+                  "midline": "R R  + +  +    S      I EC +I"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 23,
+                  "evalue": 0,
+                  "identity": 3,
+                  "positive": 5,
+                  "query_from": 433,
+                  "query_to": 453,
+                  "query_frame": -3,
+                  "hit_from": 53,
+                  "hit_to": 59,
+                  "align_len": 7,
+                  "gaps": 0,
+                  "qseq": "HANSNSP",
+                  "hseq": "NSNSNRQ",
+                  "midline": "++NSN  "
+                },
+                {
+                  "num": 4,
+                  "bit_score": -1,
+                  "score": 19,
+                  "evalue": 0,
+                  "identity": 2,
+                  "positive": 5,
+                  "query_from": 218,
+                  "query_to": 259,
+                  "query_frame": 2,
+                  "hit_from": 92,
+                  "hit_to": 105,
+                  "align_len": 14,
+                  "gaps": 0,
+                  "qseq": "PPQTCPSLNGIKAY",
+                  "hseq": "SPNMNVTAAGMDYF",
+                  "midline": " P    +  G+  +"
+                },
+                {
+                  "num": 5,
+                  "bit_score": -1,
+                  "score": 6,
+                  "evalue": 0,
+                  "identity": 7,
+                  "positive": 12,
+                  "query_from": 196,
+                  "query_to": 279,
+                  "query_frame": 1,
+                  "hit_from": 31,
+                  "hit_to": 58,
+                  "align_len": 28,
+                  "gaps": 0,
+                  "qseq": "DEASKSTSSPDMPVSKRDKSVSRSSSSS",
+                  "hseq": "DECNQIVLSEYRPIDIAVASWKNSNSNR",
+                  "midline": "DE ++   S   P+     S   S+S+ "
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 18.1547,
+                  "score": 36,
+                  "evalue": 0.375074,
+                  "identity": 7,
+                  "positive": 15,
+                  "query_from": 140,
+                  "query_to": 220,
+                  "query_frame": 2,
+                  "hit_from": 27,
+                  "hit_to": 53,
+                  "align_len": 27,
+                  "gaps": 0,
+                  "qseq": "YSPNARYFLRLQDLAGCKPMRHRNLLP",
+                  "hseq": "WHLDVKDFIDCRKNAGNEDLRTRDLFP",
+                  "midline": "+  + + F+  +  AG + +R R+L P"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 16.2287,
+                  "score": 31,
+                  "evalue": 1.55408,
+                  "identity": 5,
+                  "positive": 12,
+                  "query_from": 84,
+                  "query_to": 161,
+                  "query_frame": 3,
+                  "hit_from": 126,
+                  "hit_to": 151,
+                  "align_len": 26,
+                  "gaps": 0,
+                  "qseq": "PYITFASV*HFPGFHRI*GIVRTLDI",
+                  "hseq": "PYVCFKDTINRKSNQENVGIIKSSNL",
+                  "midline": "PY+ F    +        GI+++ ++"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 15.0731,
+                  "score": 28,
+                  "evalue": 3.69394,
+                  "identity": 7,
+                  "positive": 12,
+                  "query_from": 810,
+                  "query_to": 872,
+                  "query_frame": -1,
+                  "hit_from": 17,
+                  "hit_to": 39,
+                  "align_len": 23,
+                  "gaps": 2,
+                  "qseq": "RGNSCLYKSFYFSGA--IIECKK",
+                  "hseq": "RGAAAIYISDWHLDVKDFIDCRK",
+                  "midline": "RG + +Y S +       I+C+K"
+                },
+                {
+                  "num": 4,
+                  "bit_score": 14.3027,
+                  "score": 26,
+                  "evalue": 7.75498,
+                  "identity": 4,
+                  "positive": 6,
+                  "query_from": 231,
+                  "query_to": 248,
+                  "query_frame": -1,
+                  "hit_from": 119,
+                  "hit_to": 124,
+                  "align_len": 6,
+                  "gaps": 0,
+                  "qseq": "SRLETG",
+                  "hseq": "ARIETG",
+                  "midline": "+R+ETG"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 14.7116,
+                  "score": 27,
+                  "evalue": 4.87613,
+                  "identity": 9,
+                  "positive": 14,
+                  "query_from": 789,
+                  "query_to": 866,
+                  "query_frame": 3,
+                  "hit_from": 97,
+                  "hit_to": 122,
+                  "align_len": 26,
+                  "gaps": 0,
+                  "qseq": "EHHYYTNFFALNYRARKIKAFVEAAI",
+                  "hseq": "EGQFFTDLVLVNRLADKGKRIVIAAL",
+                  "midline": "E  ++T+   +N  A K K  V AA+"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 30,
+            "eff_space": 127370,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_4",
+          "query_title": "YP_009220482.1 bt strand=+ flank=1",
+          "query_len": 624,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 34,
+                  "evalue": 0,
+                  "identity": 6,
+                  "positive": 10,
+                  "query_from": 491,
+                  "query_to": 544,
+                  "query_frame": -3,
+                  "hit_from": 125,
+                  "hit_to": 142,
+                  "align_len": 18,
+                  "gaps": 0,
+                  "qseq": "NFVPVLLQYRLHSVPIYV",
+                  "hseq": "HIAPASLEYMLQVLPIML",
+                  "midline": "+  P  L+Y L  +PI +"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 28,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 7,
+                  "query_from": 59,
+                  "query_to": 100,
+                  "query_frame": -3,
+                  "hit_from": 31,
+                  "hit_to": 44,
+                  "align_len": 14,
+                  "gaps": 0,
+                  "qseq": "DG*NEEHSYHHRPV",
+                  "hseq": "DECNQIVLSEYRPI",
+                  "midline": "D  N+     +RP+"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 27,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 7,
+                  "query_from": 542,
+                  "query_to": 586,
+                  "query_frame": -3,
+                  "hit_from": 3,
+                  "hit_to": 17,
+                  "align_len": 15,
+                  "gaps": 0,
+                  "qseq": "QIIGLRTRFTVPHTN",
+                  "hseq": "QIMQLRDRLVLEKMK",
+                  "midline": "QI+ LR R  +    "
+                },
+                {
+                  "num": 4,
+                  "bit_score": -1,
+                  "score": 27,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 4,
+                  "query_from": 511,
+                  "query_to": 537,
+                  "query_frame": -1,
+                  "hit_from": 71,
+                  "hit_to": 79,
+                  "align_len": 9,
+                  "gaps": 0,
+                  "qseq": "FRFFSNTDC",
+                  "hseq": "LRFIENLDA",
+                  "midline": " RF  N D "
+                },
+                {
+                  "num": 5,
+                  "bit_score": -1,
+                  "score": 27,
+                  "evalue": 0,
+                  "identity": 3,
+                  "positive": 4,
+                  "query_from": 433,
+                  "query_to": 447,
+                  "query_frame": 1,
+                  "hit_from": 143,
+                  "hit_to": 147,
+                  "align_len": 5,
+                  "gaps": 0,
+                  "qseq": "VDRPR",
+                  "hseq": "IDRPY",
+                  "midline": "+DRP "
+                },
+                {
+                  "num": 6,
+                  "bit_score": -1,
+                  "score": 24,
+                  "evalue": 0,
+                  "identity": 8,
+                  "positive": 11,
+                  "query_from": 461,
+                  "query_to": 559,
+                  "query_frame": -3,
+                  "hit_from": 91,
+                  "hit_to": 112,
+                  "align_len": 33,
+                  "gaps": 11,
+                  "qseq": "TVPHTNFVPVLLQYRLHSVPIYVRILLENMCDI",
+                  "hseq": "TSPNMNVTAAGMDY-----------FPEIVCDI",
+                  "midline": "T P+ N     + Y             E +CDI"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 16.6139,
+                  "score": 32,
+                  "evalue": 0.733906,
+                  "identity": 7,
+                  "positive": 14,
+                  "query_from": 383,
+                  "query_to": 466,
+                  "query_frame": 2,
+                  "hit_from": 101,
+                  "hit_to": 128,
+                  "align_len": 28,
+                  "gaps": 0,
+                  "qseq": "GRGEFGPEKHSLAETIQSTVQDMSEPYI",
+                  "hseq": "GKGKEVVKARALFDQINSARIETGTPYV",
+                  "midline": "G+G+   +  +L + I S   +   PY+"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 15.4583,
+                  "score": 29,
+                  "evalue": 1.65285,
+                  "identity": 5,
+                  "positive": 8,
+                  "query_from": 341,
+                  "query_to": 382,
+                  "query_frame": 2,
+                  "hit_from": 167,
+                  "hit_to": 180,
+                  "align_len": 14,
+                  "gaps": 0,
+                  "qseq": "CLLASAEAYRRIRY",
+                  "hseq": "CNLASIAVNKFVKY",
+                  "midline": "C LAS    + ++Y"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 15.4583,
+                  "score": 29,
+                  "evalue": 1.9439,
+                  "identity": 4,
+                  "positive": 6,
+                  "query_from": 29,
+                  "query_to": 55,
+                  "query_frame": -3,
+                  "hit_from": 126,
+                  "hit_to": 134,
+                  "align_len": 9,
+                  "gaps": 0,
+                  "qseq": "PFGCYYDFI",
+                  "hseq": "PYVCFKDTI",
+                  "midline": "P+ C+ D I"
+                },
+                {
+                  "num": 4,
+                  "bit_score": 14.3027,
+                  "score": 26,
+                  "evalue": 4.71637,
+                  "identity": 4,
+                  "positive": 6,
+                  "query_from": 82,
+                  "query_to": 117,
+                  "query_frame": 1,
+                  "hit_from": 1,
+                  "hit_to": 12,
+                  "align_len": 12,
+                  "gaps": 0,
+                  "qseq": "VLHSSHHCVSSG",
+                  "hseq": "IFNVSVKKVSQG",
+                  "midline": "+ + S   VS G"
+                },
+                {
+                  "num": 5,
+                  "bit_score": 13.1471,
+                  "score": 23,
+                  "evalue": 9.88588,
+                  "identity": 5,
+                  "positive": 9,
+                  "query_from": 513,
+                  "query_to": 590,
+                  "query_frame": 3,
+                  "hit_from": 59,
+                  "hit_to": 76,
+                  "align_len": 26,
+                  "gaps": 8,
+                  "qseq": "NLYWRRTGTKFVWGTVKRVRRPIICP",
+                  "hseq": "DLFMERVKAGKNWS--------LMCP",
+                  "midline": "+L+  R      W         ++CP"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 16.2524,
+                  "score": 31,
+                  "evalue": 0.94807,
+                  "identity": 10,
+                  "positive": 15,
+                  "query_from": 377,
+                  "query_to": 496,
+                  "query_frame": 2,
+                  "hit_from": 54,
+                  "hit_to": 92,
+                  "align_len": 40,
+                  "gaps": 1,
+                  "qseq": "RYGRGEFGPEKHSLAETIQSTVQDMSEPYITHIFKKNTDV",
+                  "hseq": "RYGCGTGTIVTHA-GEVIEGCTTVSSIKELISVLPEVVDV",
+                  "midline": "RYG G      H+  E I+      S   +  +  +  DV"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 13.556,
+                  "score": 24,
+                  "evalue": 8.01931,
+                  "identity": 6,
+                  "positive": 10,
+                  "query_from": 334,
+                  "query_to": 408,
+                  "query_frame": -1,
+                  "hit_from": 23,
+                  "hit_to": 44,
+                  "align_len": 25,
+                  "gaps": 3,
+                  "qseq": "FSGPNSPLPYLIRRYASAEASKQKC",
+                  "hseq": "FAGKST---YLKNIYQQENGGNKHC",
+                  "midline": "F+G ++   YL   Y       + C"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 28,
+            "eff_space": 85680,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_5",
+          "query_title": "YP_009220483.1 bt strand=- flank=1",
+          "query_len": 864,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 29,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 6,
+                  "query_from": 22,
+                  "query_to": 48,
+                  "query_frame": -1,
+                  "hit_from": 120,
+                  "hit_to": 128,
+                  "align_len": 9,
+                  "gaps": 0,
+                  "qseq": "VEDDYSVAP",
+                  "hseq": "VNDDMHIAP",
+                  "midline": "V DD  +AP"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 26,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 6,
+                  "query_from": 756,
+                  "query_to": 791,
+                  "query_frame": -2,
+                  "hit_from": 161,
+                  "hit_to": 172,
+                  "align_len": 12,
+                  "gaps": 0,
+                  "qseq": "EQDFDVLELDYS",
+                  "hseq": "EDILSELEKDFS",
+                  "midline": "E     LE D+S"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 24,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 5,
+                  "query_from": 332,
+                  "query_to": 385,
+                  "query_frame": 2,
+                  "hit_from": 80,
+                  "hit_to": 97,
+                  "align_len": 18,
+                  "gaps": 0,
+                  "qseq": "GSQRRSYWIGICSPSNQV",
+                  "hseq": "EKTNNKTWCTNTSPNMNV",
+                  "midline": "       W    SP+  V"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 18.5399,
+                  "score": 37,
+                  "evalue": 0.283837,
+                  "identity": 10,
+                  "positive": 14,
+                  "query_from": 252,
+                  "query_to": 317,
+                  "query_frame": 3,
+                  "hit_from": 62,
+                  "hit_to": 82,
+                  "align_len": 22,
+                  "gaps": 1,
+                  "qseq": "IKRV*AGIYRSWKCGPNQLPGL",
+                  "hseq": "MERVKAGKNWSLMC-PHECPGL",
+                  "midline": "++RV AG   S  C P++ PGL"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 14.6879,
+                  "score": 27,
+                  "evalue": 4.97177,
+                  "identity": 4,
+                  "positive": 5,
+                  "query_from": 76,
+                  "query_to": 105,
+                  "query_frame": -1,
+                  "hit_from": 96,
+                  "hit_to": 105,
+                  "align_len": 10,
+                  "gaps": 0,
+                  "qseq": "KYIGEGTVRV",
+                  "hseq": "KYEAEGKGKE",
+                  "midline": "KY  EG  + "
+                },
+                {
+                  "num": 3,
+                  "bit_score": 14.3027,
+                  "score": 26,
+                  "evalue": 5.94575,
+                  "identity": 6,
+                  "positive": 12,
+                  "query_from": 363,
+                  "query_to": 431,
+                  "query_frame": -2,
+                  "hit_from": 118,
+                  "hit_to": 143,
+                  "align_len": 26,
+                  "gaps": 3,
+                  "qseq": "AVKLAKNTPVL---DTITKLDWMANI",
+                  "hseq": "SARIETGTPYVCFKDTINRKSNQENV",
+                  "midline": "+ ++   TP +   DTI +     N+"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 17.7932,
+                  "score": 35,
+                  "evalue": 0.559189,
+                  "identity": 7,
+                  "positive": 11,
+                  "query_from": 348,
+                  "query_to": 416,
+                  "query_frame": -2,
+                  "hit_from": 136,
+                  "hit_to": 158,
+                  "align_len": 23,
+                  "gaps": 0,
+                  "qseq": "KNTPVLDTITKLDWMANICQSNK",
+                  "hseq": "KLLPYTNSIVKLASKCMICKIDT",
+                  "midline": "K  P  ++I KL     IC+ + "
+                },
+                {
+                  "num": 2,
+                  "bit_score": 14.7116,
+                  "score": 27,
+                  "evalue": 4.84194,
+                  "identity": 8,
+                  "positive": 17,
+                  "query_from": 678,
+                  "query_to": 788,
+                  "query_frame": -2,
+                  "hit_from": 88,
+                  "hit_to": 124,
+                  "align_len": 37,
+                  "gaps": 0,
+                  "qseq": "QDFDVLELDYSKIIHDITAMLSVAAPPPNSILDASDG",
+                  "hseq": "EVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDG",
+                  "midline": "+  DV+ +D  +   D+  +  +A      ++ A DG"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 13.9412,
+                  "score": 25,
+                  "evalue": 7.9083,
+                  "identity": 4,
+                  "positive": 10,
+                  "query_from": 157,
+                  "query_to": 207,
+                  "query_frame": 1,
+                  "hit_from": 110,
+                  "hit_to": 126,
+                  "align_len": 17,
+                  "gaps": 0,
+                  "qseq": "MSSRGRRLSLLPFDSAS",
+                  "hseq": "LADKGKRIVIAALDGTS",
+                  "midline": "++ +G+R+ +   D  S"
+                },
+                {
+                  "num": 4,
+                  "bit_score": 13.9412,
+                  "score": 25,
+                  "evalue": 9.12059,
+                  "identity": 7,
+                  "positive": 18,
+                  "query_from": 469,
+                  "query_to": 576,
+                  "query_frame": 1,
+                  "hit_from": 131,
+                  "hit_to": 166,
+                  "align_len": 36,
+                  "gaps": 0,
+                  "qseq": "FSVLLVLIFFSDADSPK*SSCLMIESTSIVSLFTNS",
+                  "hseq": "FSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVR",
+                  "midline": "FS +  L+ ++++     S C++ +  +  + FT  "
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 30,
+            "eff_space": 121260,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_6",
+          "query_title": "YP_009220649.1 bt strand=+ flank=2",
+          "query_len": 712,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 34,
+                  "evalue": 0,
+                  "identity": 16,
+                  "positive": 34,
+                  "query_from": 237,
+                  "query_to": 476,
+                  "query_frame": 3,
+                  "hit_from": 15,
+                  "hit_to": 102,
+                  "align_len": 88,
+                  "gaps": 8,
+                  "qseq": "KYNWSKSGHERFSDMSNNCLD---NITRPSEVIESVIKKTSSDFKMKYTRSLMDHTEKYYFSGDQKLSKISSWCT-----TPITTVGM",
+                  "hseq": "KMKNKTTDSLLLLDVIDECNQIVLSEYRPIDIAVASWKNSNSNRQTPITRIEESLGLRFIENLDAEKTNNKTWCTNTSPNMNVTAAGM",
+                  "midline": "K     +      D+ + C     +  RP ++  +  K ++S+ +   TR       ++  + D + +   +WCT       +T  GM"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 34,
+                  "evalue": 0,
+                  "identity": 8,
+                  "positive": 9,
+                  "query_from": 216,
+                  "query_to": 269,
+                  "query_frame": -3,
+                  "hit_from": 139,
+                  "hit_to": 156,
+                  "align_len": 18,
+                  "gaps": 0,
+                  "qseq": "PFMTTFRPVIFYHISTHK",
+                  "hseq": "PIMLIDRPYIGAHITAGK",
+                  "midline": "P M   RP I  HI+  K"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 8,
+                  "query_from": 310,
+                  "query_to": 360,
+                  "query_frame": 1,
+                  "hit_from": 144,
+                  "hit_to": 160,
+                  "align_len": 17,
+                  "gaps": 0,
+                  "qseq": "DRPRSSSLSLRKQAQTL",
+                  "hseq": "DRPYIGAHITAGKCRTL",
+                  "midline": "DRP   +     + +TL"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 17.7695,
+                  "score": 35,
+                  "evalue": 0.445607,
+                  "identity": 8,
+                  "positive": 9,
+                  "query_from": 175,
+                  "query_to": 234,
+                  "query_frame": 1,
+                  "hit_from": 37,
+                  "hit_to": 56,
+                  "align_len": 20,
+                  "gaps": 0,
+                  "qseq": "CRITWSRRFLPTRSLWVLIW",
+                  "hseq": "CRKNAGNEDLRTRDLFPAIW",
+                  "midline": "CR       L TR L+  IW"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 15.8672,
+                  "score": 30,
+                  "evalue": 1.45091,
+                  "identity": 4,
+                  "positive": 8,
+                  "query_from": 166,
+                  "query_to": 207,
+                  "query_frame": 1,
+                  "hit_from": 151,
+                  "hit_to": 162,
+                  "align_len": 14,
+                  "gaps": 2,
+                  "qseq": "CLVCRITWSRRFLP",
+                  "hseq": "CMICKID--TKEAP",
+                  "midline": "C++C+I    +  P"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 13.9412,
+                  "score": 25,
+                  "evalue": 7.55642,
+                  "identity": 6,
+                  "positive": 7,
+                  "query_from": 388,
+                  "query_to": 444,
+                  "query_frame": -2,
+                  "hit_from": 40,
+                  "hit_to": 58,
+                  "align_len": 19,
+                  "gaps": 0,
+                  "qseq": "MN*FCLVFGHLRNSTSLCG",
+                  "hseq": "GNKHCLFVKHSLETRYGCG",
+                  "midline": " N  CL   H   +   CG"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 29,
+            "eff_space": 98384,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_7",
+          "query_title": "YP_009220484.1 bt strand=- flank=2",
+          "query_len": 718,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 39,
+                  "evalue": 0,
+                  "identity": 11,
+                  "positive": 15,
+                  "query_from": 219,
+                  "query_to": 293,
+                  "query_frame": 3,
+                  "hit_from": 23,
+                  "hit_to": 46,
+                  "align_len": 25,
+                  "gaps": 1,
+                  "qseq": "SMALLPFIPICKQYILLIFYEPVDV",
+                  "hseq": "SLLLLDVIDECNQ-IVLSEYRPIDI",
+                  "midline": "S+ LL  I  C Q I+L  Y P+D+"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 27,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 5,
+                  "query_from": 81,
+                  "query_to": 101,
+                  "query_frame": 3,
+                  "hit_from": 145,
+                  "hit_to": 151,
+                  "align_len": 7,
+                  "gaps": 0,
+                  "qseq": "KPRSGAH",
+                  "hseq": "RPYIGAH",
+                  "midline": "+P  GAH"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 23,
+                  "evalue": 0,
+                  "identity": 3,
+                  "positive": 10,
+                  "query_from": 606,
+                  "query_to": 662,
+                  "query_frame": -3,
+                  "hit_from": 51,
+                  "hit_to": 69,
+                  "align_len": 19,
+                  "gaps": 0,
+                  "qseq": "WSSTVTNTRHYQQQLNRAL",
+                  "hseq": "WKNSNSNRQTPITRIEESL",
+                  "midline": "W ++ +N +    ++  +L"
+                },
+                {
+                  "num": 4,
+                  "bit_score": -1,
+                  "score": 22,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 9,
+                  "query_from": 169,
+                  "query_to": 219,
+                  "query_frame": -2,
+                  "hit_from": 52,
+                  "hit_to": 68,
+                  "align_len": 17,
+                  "gaps": 0,
+                  "qseq": "KSTTPNSQIEQQAIEKT",
+                  "hseq": "KNSNSNRQTPITRIEES",
+                  "midline": "K++  N Q     IE++"
+                },
+                {
+                  "num": 5,
+                  "bit_score": -1,
+                  "score": 21,
+                  "evalue": 0,
+                  "identity": 3,
+                  "positive": 4,
+                  "query_from": 556,
+                  "query_to": 570,
+                  "query_frame": -2,
+                  "hit_from": 86,
+                  "hit_to": 90,
+                  "align_len": 5,
+                  "gaps": 0,
+                  "qseq": "TWSSN",
+                  "hseq": "TWCTN",
+                  "midline": "TW +N"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 29,
+            "eff_space": 99330,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_8",
+          "query_title": "YP_009220489.1 bt strand=+ flank=0",
+          "query_len": 612,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 31,
+                  "evalue": 0,
+                  "identity": 13,
+                  "positive": 15,
+                  "query_from": 83,
+                  "query_to": 178,
+                  "query_frame": -3,
+                  "hit_from": 124,
+                  "hit_to": 158,
+                  "align_len": 36,
+                  "gaps": 5,
+                  "qseq": "LPIHPWLLENARSVLP----SSPSPGQAQSPSGPCR",
+                  "hseq": "MHIAPASLEYMLQVLPIMLIDRPYIG-AHITAGKCR",
+                  "midline": "+ I P  LE    VLP      P  G A   +G CR"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 30,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 7,
+                  "query_from": 531,
+                  "query_to": 575,
+                  "query_frame": 3,
+                  "hit_from": 73,
+                  "hit_to": 87,
+                  "align_len": 15,
+                  "gaps": 0,
+                  "qseq": "FNKKSQKGKESTRTW",
+                  "hseq": "FIENLDAEKTNNKTW",
+                  "midline": "F +     K + +TW"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 29,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 11,
+                  "query_from": 25,
+                  "query_to": 69,
+                  "query_frame": -1,
+                  "hit_from": 134,
+                  "hit_to": 148,
+                  "align_len": 15,
+                  "gaps": 0,
+                  "qseq": "VVHIFDIMIINRRFV",
+                  "hseq": "MLQVLPIMLIDRPYI",
+                  "midline": "++ +  IM+I+R ++"
+                },
+                {
+                  "num": 4,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 7,
+                  "query_from": 8,
+                  "query_to": 40,
+                  "query_frame": 2,
+                  "hit_from": 50,
+                  "hit_to": 60,
+                  "align_len": 11,
+                  "gaps": 0,
+                  "qseq": "SWTFPHTNRRL",
+                  "hseq": "SWKNSNSNRQT",
+                  "midline": "SW   ++NR+ "
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 16.2287,
+                  "score": 31,
+                  "evalue": 0.992773,
+                  "identity": 13,
+                  "positive": 23,
+                  "query_from": 100,
+                  "query_to": 237,
+                  "query_frame": 1,
+                  "hit_from": 89,
+                  "hit_to": 138,
+                  "align_len": 50,
+                  "gaps": 4,
+                  "qseq": "ETELVLEMAKKEGR---YVRSLATMDELEVPE-EPATCYTCGYTFIRRRA",
+                  "hseq": "EFKALYEKYEAEGKGKEVVKARALFDQINSARIETGTPYVCFKDTINRKS",
+                  "midline": "E + + E  + EG+    V++ A  D++     E  T Y C    I R++"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 13.9175,
+                  "score": 25,
+                  "evalue": 5.5298,
+                  "identity": 6,
+                  "positive": 7,
+                  "query_from": 451,
+                  "query_to": 477,
+                  "query_frame": -1,
+                  "hit_from": 166,
+                  "hit_to": 174,
+                  "align_len": 9,
+                  "gaps": 0,
+                  "qseq": "VANLASLWV",
+                  "hseq": "VCNLASIAV",
+                  "midline": "V NLAS+ V"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 14.7116,
+                  "score": 27,
+                  "evalue": 3.36347,
+                  "identity": 5,
+                  "positive": 6,
+                  "query_from": 23,
+                  "query_to": 64,
+                  "query_frame": -3,
+                  "hit_from": 139,
+                  "hit_to": 152,
+                  "align_len": 14,
+                  "gaps": 0,
+                  "qseq": "PYLRYYDNQSSICM",
+                  "hseq": "PYTNSIVKLASKCM",
+                  "midline": "PY       +S CM"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 14.3264,
+                  "score": 26,
+                  "evalue": 4.06537,
+                  "identity": 4,
+                  "positive": 8,
+                  "query_from": 133,
+                  "query_to": 180,
+                  "query_frame": 1,
+                  "hit_from": 97,
+                  "hit_to": 112,
+                  "align_len": 16,
+                  "gaps": 0,
+                  "qseq": "EGRYVRSLATMDELEV",
+                  "hseq": "EGQFFTDLVLVNRLAD",
+                  "midline": "EG++   L  ++ L  "
+                },
+                {
+                  "num": 3,
+                  "bit_score": 14.3264,
+                  "score": 26,
+                  "evalue": 5.00266,
+                  "identity": 3,
+                  "positive": 8,
+                  "query_from": 41,
+                  "query_to": 88,
+                  "query_frame": -3,
+                  "hit_from": 154,
+                  "hit_to": 169,
+                  "align_len": 16,
+                  "gaps": 0,
+                  "qseq": "CRLPVEGRPYLRYYDN",
+                  "hseq": "CKIDTKEAPFTVRFGN",
+                  "midline": "C++  +  P+   + N"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 27,
+            "eff_space": 84783,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_9",
+          "query_title": "YP_009220491.1 bt strand=- flank=0",
+          "query_len": 627,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 6,
+                  "positive": 10,
+                  "query_from": 148,
+                  "query_to": 219,
+                  "query_frame": 1,
+                  "hit_from": 24,
+                  "hit_to": 46,
+                  "align_len": 24,
+                  "gaps": 1,
+                  "qseq": "KVLLPILFHPCTSTTLNGLTLFDI",
+                  "hseq": "LLLLDVI-DECNQIVLSEYRPIDI",
+                  "midline": " +LL ++   C    L+     DI"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 6,
+                  "query_from": 193,
+                  "query_to": 210,
+                  "query_frame": -1,
+                  "hit_from": 156,
+                  "hit_to": 161,
+                  "align_len": 6,
+                  "gaps": 0,
+                  "qseq": "KCKTIE",
+                  "hseq": "KCRTLE",
+                  "midline": "KC+T+E"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 24,
+                  "evalue": 0,
+                  "identity": 8,
+                  "positive": 13,
+                  "query_from": 235,
+                  "query_to": 315,
+                  "query_frame": -1,
+                  "hit_from": 39,
+                  "hit_to": 65,
+                  "align_len": 27,
+                  "gaps": 0,
+                  "qseq": "TEENPIDKCGVAFLYSNYNEGDGMTHL",
+                  "hseq": "SEYRPIDIAVASWKNSNSNRQTPITRI",
+                  "midline": "+E  PID    ++  SN N    +T +"
+                },
+                {
+                  "num": 4,
+                  "bit_score": -1,
+                  "score": 24,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 5,
+                  "query_from": 511,
+                  "query_to": 537,
+                  "query_frame": 1,
+                  "hit_from": 138,
+                  "hit_to": 146,
+                  "align_len": 9,
+                  "gaps": 0,
+                  "qseq": "FPVTKIDLP",
+                  "hseq": "LPIMLIDRP",
+                  "midline": " P+  ID P"
+                },
+                {
+                  "num": 5,
+                  "bit_score": -1,
+                  "score": 23,
+                  "evalue": 0,
+                  "identity": 3,
+                  "positive": 7,
+                  "query_from": 363,
+                  "query_to": 389,
+                  "query_frame": -2,
+                  "hit_from": 43,
+                  "hit_to": 51,
+                  "align_len": 9,
+                  "gaps": 0,
+                  "qseq": "PIEVWRSAW",
+                  "hseq": "PIDIAVASW",
+                  "midline": "PI++  ++W"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 14.3264,
+                  "score": 26,
+                  "evalue": 4.10261,
+                  "identity": 4,
+                  "positive": 6,
+                  "query_from": 583,
+                  "query_to": 606,
+                  "query_frame": -1,
+                  "hit_from": 129,
+                  "hit_to": 136,
+                  "align_len": 8,
+                  "gaps": 0,
+                  "qseq": "QKFAPVIK",
+                  "hseq": "QMFSPIHK",
+                  "midline": "Q F+P+ K"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 14.3264,
+                  "score": 26,
+                  "evalue": 4.53022,
+                  "identity": 6,
+                  "positive": 12,
+                  "query_from": 32,
+                  "query_to": 103,
+                  "query_frame": -3,
+                  "hit_from": 45,
+                  "hit_to": 68,
+                  "align_len": 24,
+                  "gaps": 0,
+                  "qseq": "IFKLYFFQRRHGRGIRTQTSHVYQ",
+                  "hseq": "LFVKHSLETRYGCGTGTIVTHAGE",
+                  "midline": "+F  +  + R+G G  T  +H  +"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 13.556,
+                  "score": 24,
+                  "evalue": 9.06175,
+                  "identity": 5,
+                  "positive": 7,
+                  "query_from": 336,
+                  "query_to": 356,
+                  "query_frame": -2,
+                  "hit_from": 13,
+                  "hit_to": 19,
+                  "align_len": 7,
+                  "gaps": 0,
+                  "qseq": "GRLELVS",
+                  "hseq": "GRVELVT",
+                  "midline": "GR+ELV+"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 28,
+            "eff_space": 86156,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_10",
+          "query_title": "YP_009220493.1 bt strand=+ flank=1",
+          "query_len": 884,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 9,
+                  "query_from": 677,
+                  "query_to": 727,
+                  "query_frame": -2,
+                  "hit_from": 25,
+                  "hit_to": 41,
+                  "align_len": 17,
+                  "gaps": 0,
+                  "qseq": "LYMSIVDMCIAES*NEF",
+                  "hseq": "LLLDVIDECNQIVLSEY",
+                  "midline": "L + ++D C     +E+"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 16.2524,
+                  "score": 31,
+                  "evalue": 1.66064,
+                  "identity": 10,
+                  "positive": 20,
+                  "query_from": 89,
+                  "query_to": 229,
+                  "query_frame": 2,
+                  "hit_from": 124,
+                  "hit_to": 170,
+                  "align_len": 47,
+                  "gaps": 0,
+                  "qseq": "GTGTLSIFGPQMRFSLRDDTIPVLTTKKIFWRGVVEELSWFIRGNTD",
+                  "hseq": "GTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGND",
+                  "midline": "GT    +F P  +     ++I  L +K +  +   +E  + +R   D"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 15.8672,
+                  "score": 30,
+                  "evalue": 2.20817,
+                  "identity": 6,
+                  "positive": 8,
+                  "query_from": 392,
+                  "query_to": 427,
+                  "query_frame": -2,
+                  "hit_from": 79,
+                  "hit_to": 90,
+                  "align_len": 12,
+                  "gaps": 0,
+                  "qseq": "ISQLIYTLPSVI",
+                  "hseq": "IKELISVLPEVV",
+                  "midline": "I +LI  LP V+"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 14.6879,
+                  "score": 27,
+                  "evalue": 5.73226,
+                  "identity": 4,
+                  "positive": 6,
+                  "query_from": 329,
+                  "query_to": 358,
+                  "query_frame": -2,
+                  "hit_from": 80,
+                  "hit_to": 89,
+                  "align_len": 10,
+                  "gaps": 0,
+                  "qseq": "PPLEAIYGPE",
+                  "hseq": "PGLSDVHGEE",
+                  "midline": "P L  ++G E"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 30,
+            "eff_space": 124080,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_11",
+          "query_title": "YP_009220496.1 bt strand=- flank=1",
+          "query_len": 845,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 30,
+                  "evalue": 0,
+                  "identity": 6,
+                  "positive": 14,
+                  "query_from": 467,
+                  "query_to": 541,
+                  "query_frame": 2,
+                  "hit_from": 6,
+                  "hit_to": 30,
+                  "align_len": 25,
+                  "gaps": 0,
+                  "qseq": "RFKARRIFEEMKSTTVSSADFTEIV",
+                  "hseq": "QLRDRLVLEKMKNKTTDSLLLLDVI",
+                  "midline": "+ + R + E+MK+ T  S    +++"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 7,
+                  "positive": 12,
+                  "query_from": 752,
+                  "query_to": 826,
+                  "query_frame": -2,
+                  "hit_from": 25,
+                  "hit_to": 49,
+                  "align_len": 25,
+                  "gaps": 0,
+                  "qseq": "VILDKIETIAKRASPSYGSIDVGTA",
+                  "hseq": "LLLDVIDECNQIVLSEYRPIDIAVA",
+                  "midline": "++LD I+   +     Y  ID+  A"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 6,
+                  "positive": 10,
+                  "query_from": 40,
+                  "query_to": 102,
+                  "query_frame": 1,
+                  "hit_from": 26,
+                  "hit_to": 46,
+                  "align_len": 21,
+                  "gaps": 0,
+                  "qseq": "LLAHQESCGQTKSRCYAPLEL",
+                  "hseq": "LLDVIDECNQIVLSEYRPIDI",
+                  "midline": "LL   + C Q     Y P+++"
+                },
+                {
+                  "num": 4,
+                  "bit_score": -1,
+                  "score": 23,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 11,
+                  "query_from": 215,
+                  "query_to": 271,
+                  "query_frame": -2,
+                  "hit_from": 163,
+                  "hit_to": 181,
+                  "align_len": 19,
+                  "gaps": 0,
+                  "qseq": "FMTKIEKRPNNVAENLIIR",
+                  "hseq": "ILSELEKDFSVEKDEEIIR",
+                  "midline": " ++++EK  +   +  IIR"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 15.8435,
+                  "score": 30,
+                  "evalue": 1.84893,
+                  "identity": 5,
+                  "positive": 11,
+                  "query_from": 440,
+                  "query_to": 535,
+                  "query_frame": -2,
+                  "hit_from": 62,
+                  "hit_to": 93,
+                  "align_len": 32,
+                  "gaps": 0,
+                  "qseq": "FGKISTGDGGTFHLFEDTPGFESALKAEYKNV",
+                  "hseq": "MERVKAGKNWSLMCPHECPGLSDVHGEEFKAL",
+                  "midline": "  ++  G   +     + PG       E+K +"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 13.9175,
+                  "score": 25,
+                  "evalue": 8.01934,
+                  "identity": 7,
+                  "positive": 9,
+                  "query_from": 47,
+                  "query_to": 130,
+                  "query_frame": 2,
+                  "hit_from": 112,
+                  "hit_to": 137,
+                  "align_len": 28,
+                  "gaps": 2,
+                  "qseq": "LIRNLADKRKVGATPL*SFGFLDVVWYK",
+                  "hseq": "LFDQINSARIETGTPY--VCFKDTINRK",
+                  "midline": "L   +   R    TP     F D +  K"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 13.9175,
+                  "score": 25,
+                  "evalue": 8.09136,
+                  "identity": 6,
+                  "positive": 7,
+                  "query_from": 90,
+                  "query_to": 125,
+                  "query_frame": -1,
+                  "hit_from": 133,
+                  "hit_to": 144,
+                  "align_len": 12,
+                  "gaps": 0,
+                  "qseq": "TIQRPENQSSKG",
+                  "hseq": "TINRKSNQENVG",
+                  "midline": "TI R  NQ + G"
+                },
+                {
+                  "num": 4,
+                  "bit_score": 13.9175,
+                  "score": 25,
+                  "evalue": 8.84808,
+                  "identity": 8,
+                  "positive": 12,
+                  "query_from": 490,
+                  "query_to": 549,
+                  "query_frame": -3,
+                  "hit_from": 150,
+                  "hit_to": 171,
+                  "align_len": 22,
+                  "gaps": 2,
+                  "qseq": "NLCT--ISVKSALETVVLFISS",
+                  "hseq": "NLCTEIVQYSDSEETAVCNLAS",
+                  "midline": "NLCT  +    + ET V  ++S"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 15.0968,
+                  "score": 28,
+                  "evalue": 3.99345,
+                  "identity": 13,
+                  "positive": 24,
+                  "query_from": 161,
+                  "query_to": 307,
+                  "query_frame": 2,
+                  "hit_from": 93,
+                  "hit_to": 139,
+                  "align_len": 49,
+                  "gaps": 2,
+                  "qseq": "LIIDEKYHTHDIVLLIRDSDDQVFCHIIRSLLNLRHKDELFGTGILLVP",
+                  "hseq": "ILIDEGQFFTDLVLVNRLADKGK--RIVIAALDGTSDQQMFSPIHKLLP",
+                  "midline": "++IDE     D+VL+ R +D      I+ + L+     ++F     L+P"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 14.7116,
+                  "score": 27,
+                  "evalue": 4.13872,
+                  "identity": 4,
+                  "positive": 6,
+                  "query_from": 124,
+                  "query_to": 159,
+                  "query_frame": -3,
+                  "hit_from": 35,
+                  "hit_to": 46,
+                  "align_len": 12,
+                  "gaps": 0,
+                  "qseq": "QKRGSQRKKCLY",
+                  "hseq": "QQENGGNKHCLF",
+                  "midline": "Q+     K CL+"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 30,
+            "eff_space": 117970,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_12",
+          "query_title": "YP_009220497.1 bt strand=+ flank=2",
+          "query_len": 909,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 36,
+                  "evalue": 0,
+                  "identity": 10,
+                  "positive": 17,
+                  "query_from": 213,
+                  "query_to": 311,
+                  "query_frame": -2,
+                  "hit_from": 135,
+                  "hit_to": 167,
+                  "align_len": 33,
+                  "gaps": 0,
+                  "qseq": "LEVISNILLDHPFKGIFEKAKRSAIRRDIVDSL",
+                  "hseq": "LQVLPIMLIDRPYIGAHITAGKCRTLEDILSEL",
+                  "midline": "L+V+  +L+D P+ G    A +     DI+  L"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 29,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 8,
+                  "query_from": 350,
+                  "query_to": 382,
+                  "query_frame": -3,
+                  "hit_from": 124,
+                  "hit_to": 134,
+                  "align_len": 11,
+                  "gaps": 0,
+                  "qseq": "LKIAPVARDFM",
+                  "hseq": "MHIAPASLEYM",
+                  "midline": "+ IAP + ++M"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 26,
+                  "evalue": 0,
+                  "identity": 7,
+                  "positive": 8,
+                  "query_from": 725,
+                  "query_to": 763,
+                  "query_frame": -3,
+                  "hit_from": 83,
+                  "hit_to": 95,
+                  "align_len": 13,
+                  "gaps": 0,
+                  "qseq": "NNKGACTSASSEM",
+                  "hseq": "NNKTWCTNTSPNM",
+                  "midline": "NNK  CT+ S  M"
+                },
+                {
+                  "num": 4,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 3,
+                  "positive": 6,
+                  "query_from": 505,
+                  "query_to": 528,
+                  "query_frame": 1,
+                  "hit_from": 140,
+                  "hit_to": 147,
+                  "align_len": 8,
+                  "gaps": 0,
+                  "qseq": "IMMMTKPR",
+                  "hseq": "IMLIDRPY",
+                  "midline": "IM++ +P "
+                },
+                {
+                  "num": 5,
+                  "bit_score": -1,
+                  "score": 24,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 8,
+                  "query_from": 703,
+                  "query_to": 756,
+                  "query_frame": -1,
+                  "hit_from": 147,
+                  "hit_to": 164,
+                  "align_len": 18,
+                  "gaps": 0,
+                  "qseq": "KVPAHLRPRKCSPDSQLL",
+                  "hseq": "YIGAHITAGKCRTLEDIL",
+                  "midline": " + AH+   KC     +L"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 17.0228,
+                  "score": 33,
+                  "evalue": 0.86165,
+                  "identity": 8,
+                  "positive": 13,
+                  "query_from": 18,
+                  "query_to": 95,
+                  "query_frame": 3,
+                  "hit_from": 110,
+                  "hit_to": 135,
+                  "align_len": 26,
+                  "gaps": 0,
+                  "qseq": "MALQEKDITIGNVSAALRELMYSPTH",
+                  "hseq": "LADKGKRIVIAALDGTSDQQMFSPIH",
+                  "midline": "+A + K I I  +     + M+SP H"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 15.482,
+                  "score": 29,
+                  "evalue": 3.18957,
+                  "identity": 7,
+                  "positive": 12,
+                  "query_from": 34,
+                  "query_to": 108,
+                  "query_frame": 1,
+                  "hit_from": 136,
+                  "hit_to": 157,
+                  "align_len": 25,
+                  "gaps": 3,
+                  "qseq": "RISPSVTSVPR*ESSCILQLICNIT",
+                  "hseq": "KLLPYTNSIVKLASKC---MICKID",
+                  "midline": "++ P   S+ +  S C   +IC I "
+                },
+                {
+                  "num": 3,
+                  "bit_score": 14.3264,
+                  "score": 26,
+                  "evalue": 7.77742,
+                  "identity": 5,
+                  "positive": 7,
+                  "query_from": 797,
+                  "query_to": 823,
+                  "query_frame": -3,
+                  "hit_from": 130,
+                  "hit_to": 138,
+                  "align_len": 9,
+                  "gaps": 0,
+                  "qseq": "FFSSIYRLL",
+                  "hseq": "MFSPIHKLL",
+                  "midline": " FS I++LL"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 16.6139,
+                  "score": 32,
+                  "evalue": 1.30474,
+                  "identity": 5,
+                  "positive": 12,
+                  "query_from": 216,
+                  "query_to": 275,
+                  "query_frame": -2,
+                  "hit_from": 90,
+                  "hit_to": 109,
+                  "align_len": 20,
+                  "gaps": 0,
+                  "qseq": "FKGIFEKAKRSAIRRDIVDS",
+                  "hseq": "FKALYEKYEAEGKGKEVVKA",
+                  "midline": "FK ++EK +     +++V +"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 16.6139,
+                  "score": 32,
+                  "evalue": 1.30474,
+                  "identity": 5,
+                  "positive": 8,
+                  "query_from": 240,
+                  "query_to": 272,
+                  "query_frame": 3,
+                  "hit_from": 124,
+                  "hit_to": 134,
+                  "align_len": 11,
+                  "gaps": 0,
+                  "qseq": "GTAFSLFEDTL",
+                  "hseq": "GTPYVCFKDTI",
+                  "midline": "GT +  F+DT+"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 16.6139,
+                  "score": 32,
+                  "evalue": 1.32825,
+                  "identity": 9,
+                  "positive": 11,
+                  "query_from": 585,
+                  "query_to": 656,
+                  "query_frame": 3,
+                  "hit_from": 89,
+                  "hit_to": 116,
+                  "align_len": 28,
+                  "gaps": 4,
+                  "qseq": "EIPDSYSKVEAE----HTVEGRKMTFNI",
+                  "hseq": "EFKALYEKYEAEGKGKEVVKARALFDQI",
+                  "midline": "E    Y K EAE      V+ R +   I"
+                },
+                {
+                  "num": 4,
+                  "bit_score": 15.0731,
+                  "score": 28,
+                  "evalue": 3.94678,
+                  "identity": 6,
+                  "positive": 6,
+                  "query_from": 318,
+                  "query_to": 338,
+                  "query_frame": 3,
+                  "hit_from": 33,
+                  "hit_to": 39,
+                  "align_len": 7,
+                  "gaps": 0,
+                  "qseq": "DFIDGRK",
+                  "hseq": "DFIDCRK",
+                  "midline": "DFID RK"
+                },
+                {
+                  "num": 5,
+                  "bit_score": 13.9175,
+                  "score": 25,
+                  "evalue": 9.30349,
+                  "identity": 4,
+                  "positive": 4,
+                  "query_from": 742,
+                  "query_to": 759,
+                  "query_frame": 1,
+                  "hit_from": 74,
+                  "hit_to": 79,
+                  "align_len": 6,
+                  "gaps": 0,
+                  "qseq": "MCRHLC",
+                  "hseq": "MCPHEC",
+                  "midline": "MC H C"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 30,
+            "eff_space": 128310,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_13",
+          "query_title": "YP_009220507.1 bt strand=- flank=2",
+          "query_len": 706,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 30,
+                  "evalue": 0,
+                  "identity": 3,
+                  "positive": 8,
+                  "query_from": 223,
+                  "query_to": 285,
+                  "query_frame": 1,
+                  "hit_from": 51,
+                  "hit_to": 71,
+                  "align_len": 21,
+                  "gaps": 0,
+                  "qseq": "WTTLFLYSPISLSRFSKNLAI",
+                  "hseq": "WKNSNSNRQTPITRIEESLGL",
+                  "midline": "W          ++R  ++L +"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 28,
+                  "evalue": 0,
+                  "identity": 10,
+                  "positive": 11,
+                  "query_from": 227,
+                  "query_to": 307,
+                  "query_frame": -1,
+                  "hit_from": 43,
+                  "hit_to": 69,
+                  "align_len": 27,
+                  "gaps": 0,
+                  "qseq": "PHDNAAAKWLSSLRNAIKI*VNIETKL",
+                  "hseq": "PIDIAVASWKNSNSNRQTPITRIEESL",
+                  "midline": "P D A A W +S  N       IE  L"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 24,
+                  "evalue": 0,
+                  "identity": 6,
+                  "positive": 15,
+                  "query_from": 309,
+                  "query_to": 422,
+                  "query_frame": -3,
+                  "hit_from": 14,
+                  "hit_to": 51,
+                  "align_len": 38,
+                  "gaps": 0,
+                  "qseq": "SKYSNIQRAASCMAYAVDLLNNHNITSDQFDFMAMTAW",
+                  "hseq": "EKMKNKTTDSLLLLDVIDECNQIVLSEYRPIDIAVASW",
+                  "midline": " K  N    +  +   +D  N   ++  +   +A+ +W"
+                },
+                {
+                  "num": 4,
+                  "bit_score": -1,
+                  "score": 23,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 7,
+                  "query_from": 362,
+                  "query_to": 415,
+                  "query_frame": 2,
+                  "hit_from": 142,
+                  "hit_to": 159,
+                  "align_len": 18,
+                  "gaps": 0,
+                  "qseq": "LIDLPRTPYRRRLVECSS",
+                  "hseq": "LIDRPYIGAHITAGKCRT",
+                  "midline": "LID P         +C +"
+                },
+                {
+                  "num": 5,
+                  "bit_score": -1,
+                  "score": 19,
+                  "evalue": 0,
+                  "identity": 8,
+                  "positive": 15,
+                  "query_from": 75,
+                  "query_to": 203,
+                  "query_frame": -3,
+                  "hit_from": 60,
+                  "hit_to": 102,
+                  "align_len": 43,
+                  "gaps": 0,
+                  "qseq": "TRTTEMNKRAKIILEQQQRREAAAAAAATGATAPIPTTSAAGV",
+                  "hseq": "TPITRIEESLGLRFIENLDAEKTNNKTWCTNTSPNMNVTAAGM",
+                  "midline": "T  T + +   +   +    E          T+P    +AAG+"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 14.7116,
+                  "score": 27,
+                  "evalue": 4.21677,
+                  "identity": 5,
+                  "positive": 8,
+                  "query_from": 383,
+                  "query_to": 421,
+                  "query_frame": 2,
+                  "hit_from": 139,
+                  "hit_to": 151,
+                  "align_len": 13,
+                  "gaps": 0,
+                  "qseq": "PYRRRLVECSSTC",
+                  "hseq": "PYTNSIVKLASKC",
+                  "midline": "PY   +V+ +S C"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 13.9412,
+                  "score": 25,
+                  "evalue": 6.31447,
+                  "identity": 6,
+                  "positive": 6,
+                  "query_from": 42,
+                  "query_to": 65,
+                  "query_frame": 3,
+                  "hit_from": 68,
+                  "hit_to": 75,
+                  "align_len": 8,
+                  "gaps": 0,
+                  "qseq": "ETICGCTT",
+                  "hseq": "EVIEGCTT",
+                  "midline": "E I GCTT"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 13.9175,
+                  "score": 25,
+                  "evalue": 6.43473,
+                  "identity": 4,
+                  "positive": 7,
+                  "query_from": 387,
+                  "query_to": 419,
+                  "query_frame": -3,
+                  "hit_from": 157,
+                  "hit_to": 167,
+                  "align_len": 11,
+                  "gaps": 0,
+                  "qseq": "KYSNIQRAASC",
+                  "hseq": "QYSDSEETAVC",
+                  "midline": "+YS+ +  A C"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 13.9175,
+                  "score": 25,
+                  "evalue": 7.84153,
+                  "identity": 4,
+                  "positive": 6,
+                  "query_from": 383,
+                  "query_to": 412,
+                  "query_frame": -1,
+                  "hit_from": 47,
+                  "hit_to": 56,
+                  "align_len": 10,
+                  "gaps": 0,
+                  "qseq": "RTFNEPPPVW",
+                  "hseq": "RTRDLFPAIW",
+                  "midline": "RT +  P +W"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 13.5323,
+                  "score": 24,
+                  "evalue": 8.35053,
+                  "identity": 4,
+                  "positive": 4,
+                  "query_from": 34,
+                  "query_to": 51,
+                  "query_frame": 1,
+                  "hit_from": 56,
+                  "hit_to": 61,
+                  "align_len": 6,
+                  "gaps": 0,
+                  "qseq": "WYSRLF",
+                  "hseq": "WVSDLF",
+                  "midline": "W S LF"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 29,
+            "eff_space": 97438,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_14",
+          "query_title": "YP_009220508.1 bt strand=+ flank=0",
+          "query_len": 585,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 26,
+                  "evalue": 0,
+                  "identity": 7,
+                  "positive": 9,
+                  "query_from": 34,
+                  "query_to": 90,
+                  "query_frame": 1,
+                  "hit_from": 81,
+                  "hit_to": 99,
+                  "align_len": 19,
+                  "gaps": 0,
+                  "qseq": "STSAATTSSNTLPICTTTA",
+                  "hseq": "KTNNKTWCTNTSPNMNVTA",
+                  "midline": " T+  T  +NT P    TA"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 26,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 7,
+                  "query_from": 55,
+                  "query_to": 93,
+                  "query_frame": 1,
+                  "hit_from": 81,
+                  "hit_to": 93,
+                  "align_len": 13,
+                  "gaps": 0,
+                  "qseq": "SSNTLPICTTTAP",
+                  "hseq": "KTNNKTWCTNTSP",
+                  "midline": " +N    CT T+P"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 25,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 5,
+                  "query_from": 364,
+                  "query_to": 390,
+                  "query_frame": 1,
+                  "hit_from": 53,
+                  "hit_to": 61,
+                  "align_len": 9,
+                  "gaps": 0,
+                  "qseq": "NQNGNRSSD",
+                  "hseq": "NSNSNRQTP",
+                  "midline": "N N NR + "
+                },
+                {
+                  "num": 4,
+                  "bit_score": -1,
+                  "score": 24,
+                  "evalue": 0,
+                  "identity": 3,
+                  "positive": 5,
+                  "query_from": 22,
+                  "query_to": 39,
+                  "query_frame": -1,
+                  "hit_from": 110,
+                  "hit_to": 115,
+                  "align_len": 6,
+                  "gaps": 0,
+                  "qseq": "CAVNMR",
+                  "hseq": "CDINMQ",
+                  "midline": "C +NM+"
+                },
+                {
+                  "num": 5,
+                  "bit_score": -1,
+                  "score": 24,
+                  "evalue": 0,
+                  "identity": 6,
+                  "positive": 7,
+                  "query_from": 37,
+                  "query_to": 75,
+                  "query_frame": -1,
+                  "hit_from": 144,
+                  "hit_to": 157,
+                  "align_len": 14,
+                  "gaps": 1,
+                  "qseq": "DRKSIAAR-RRGRC",
+                  "hseq": "DRPYIGAHITAGKC",
+                  "midline": "DR  I A    G+C"
+                },
+                {
+                  "num": 6,
+                  "bit_score": -1,
+                  "score": 17,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 4,
+                  "query_from": 67,
+                  "query_to": 93,
+                  "query_frame": 1,
+                  "hit_from": 138,
+                  "hit_to": 146,
+                  "align_len": 9,
+                  "gaps": 0,
+                  "qseq": "LPICTTTAP",
+                  "hseq": "LPIMLIDRP",
+                  "midline": "LPI     P"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 14.3027,
+                  "score": 26,
+                  "evalue": 4.34818,
+                  "identity": 6,
+                  "positive": 15,
+                  "query_from": 438,
+                  "query_to": 560,
+                  "query_frame": -2,
+                  "hit_from": 90,
+                  "hit_to": 130,
+                  "align_len": 41,
+                  "gaps": 0,
+                  "qseq": "FRHMFPSSGVGRKGRGGASVSLFLSAVVVAKLVTQEYFLFF",
+                  "hseq": "FKALYEKYEAEGKGKEVVKARALFDQINSARIETGTPYVCF",
+                  "midline": "F+ ++       KG+           +  A++ T   ++ F"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 14.3027,
+                  "score": 26,
+                  "evalue": 4.38774,
+                  "identity": 5,
+                  "positive": 8,
+                  "query_from": 495,
+                  "query_to": 530,
+                  "query_frame": -2,
+                  "hit_from": 13,
+                  "hit_to": 24,
+                  "align_len": 12,
+                  "gaps": 0,
+                  "qseq": "GRKGRGGASVSL",
+                  "hseq": "GDKRRGAAAIYI",
+                  "midline": "G K RG A++ +"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 13.9175,
+                  "score": 25,
+                  "evalue": 4.93598,
+                  "identity": 5,
+                  "positive": 11,
+                  "query_from": 102,
+                  "query_to": 161,
+                  "query_frame": 3,
+                  "hit_from": 117,
+                  "hit_to": 136,
+                  "align_len": 20,
+                  "gaps": 0,
+                  "qseq": "SSARRGNCITYICVRRNVHK",
+                  "hseq": "NSARIETGTPYVCFKDTINR",
+                  "midline": "+SAR      Y+C +  +++"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 13.556,
+                  "score": 24,
+                  "evalue": 6.88782,
+                  "identity": 5,
+                  "positive": 6,
+                  "query_from": 23,
+                  "query_to": 43,
+                  "query_frame": 2,
+                  "hit_from": 3,
+                  "hit_to": 9,
+                  "align_len": 7,
+                  "gaps": 0,
+                  "qseq": "LILTAHL",
+                  "hseq": "LILSHHL",
+                  "midline": "LIL+ HL"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 13.556,
+                  "score": 24,
+                  "evalue": 7.01327,
+                  "identity": 5,
+                  "positive": 7,
+                  "query_from": 138,
+                  "query_to": 191,
+                  "query_frame": 3,
+                  "hit_from": 73,
+                  "hit_to": 90,
+                  "align_len": 18,
+                  "gaps": 0,
+                  "qseq": "CVRRNVHKFQLYVLVRNV",
+                  "hseq": "CTTVSSIKELISVLPEVV",
+                  "midline": "C   +  K  + VL   V"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 13.1708,
+                  "score": 23,
+                  "evalue": 9.27613,
+                  "identity": 4,
+                  "positive": 6,
+                  "query_from": 255,
+                  "query_to": 293,
+                  "query_frame": 3,
+                  "hit_from": 32,
+                  "hit_to": 44,
+                  "align_len": 13,
+                  "gaps": 0,
+                  "qseq": "RIYRHEDELYSKC",
+                  "hseq": "NIYQQENGGNKHC",
+                  "midline": " IY+ E+     C"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 27,
+            "eff_space": 80472,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_15",
+          "query_title": "YP_009220514.1 bt strand=- flank=0",
+          "query_len": 472,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 30,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 10,
+                  "query_from": 107,
+                  "query_to": 172,
+                  "query_frame": 2,
+                  "hit_from": 83,
+                  "hit_to": 104,
+                  "align_len": 22,
+                  "gaps": 0,
+                  "qseq": "NYGDWDMLMPPTIDLISVNIDF",
+                  "hseq": "NNKTWCTNTSPNMNVTAAGMDY",
+                  "midline": "N   W     P +++ +  +D+"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 27,
+                  "evalue": 0,
+                  "identity": 7,
+                  "positive": 8,
+                  "query_from": 417,
+                  "query_to": 461,
+                  "query_frame": 3,
+                  "hit_from": 140,
+                  "hit_to": 155,
+                  "align_len": 16,
+                  "gaps": 1,
+                  "qseq": "LMLFDLP-IAGRILLG",
+                  "hseq": "IMLIDRPYIGAHITAG",
+                  "midline": "+ML D P I   I  G"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 5,
+                  "evalue": 0,
+                  "identity": 1,
+                  "positive": 4,
+                  "query_from": 225,
+                  "query_to": 236,
+                  "query_frame": 3,
+                  "hit_from": 141,
+                  "hit_to": 144,
+                  "align_len": 4,
+                  "gaps": 0,
+                  "qseq": "LVVD",
+                  "hseq": "MLID",
+                  "midline": "+++D"
+                },
+                {
+                  "num": 4,
+                  "bit_score": -1,
+                  "score": 3,
+                  "evalue": 0,
+                  "identity": 1,
+                  "positive": 1,
+                  "query_from": 188,
+                  "query_to": 193,
+                  "query_frame": -1,
+                  "hit_from": 58,
+                  "hit_to": 59,
+                  "align_len": 2,
+                  "gaps": 0,
+                  "qseq": "TQ",
+                  "hseq": "RQ",
+                  "midline": " Q"
+                },
+                {
+                  "num": 5,
+                  "bit_score": -1,
+                  "score": 3,
+                  "evalue": 0,
+                  "identity": 3,
+                  "positive": 3,
+                  "query_from": 308,
+                  "query_to": 322,
+                  "query_frame": 2,
+                  "hit_from": 128,
+                  "hit_to": 132,
+                  "align_len": 5,
+                  "gaps": 0,
+                  "qseq": "PKSLS",
+                  "hseq": "PASLE",
+                  "midline": "P SL "
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 16.2287,
+                  "score": 31,
+                  "evalue": 0.756432,
+                  "identity": 7,
+                  "positive": 10,
+                  "query_from": 214,
+                  "query_to": 270,
+                  "query_frame": -2,
+                  "hit_from": 38,
+                  "hit_to": 54,
+                  "align_len": 19,
+                  "gaps": 2,
+                  "qseq": "RRNNTRSSSVLRRRPVLPA",
+                  "hseq": "RKNA--GNEDLRTRDLFPA",
+                  "midline": "R+N    +  LR R + PA"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 13.9175,
+                  "score": 25,
+                  "evalue": 4.58397,
+                  "identity": 4,
+                  "positive": 6,
+                  "query_from": 6,
+                  "query_to": 26,
+                  "query_frame": -3,
+                  "hit_from": 14,
+                  "hit_to": 20,
+                  "align_len": 7,
+                  "gaps": 0,
+                  "qseq": "NKPQGAA",
+                  "hseq": "DKRRGAA",
+                  "midline": "+K +GAA"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 15.0968,
+                  "score": 28,
+                  "evalue": 1.73831,
+                  "identity": 10,
+                  "positive": 16,
+                  "query_from": 143,
+                  "query_to": 235,
+                  "query_frame": 2,
+                  "hit_from": 83,
+                  "hit_to": 116,
+                  "align_len": 35,
+                  "gaps": 5,
+                  "qseq": "IDLISVNIDFIFI----FFLRVTVARRGAGSTGRR",
+                  "hseq": "ISVLPEVVDVILIDEGQFFTDLVLVNRLA-DKGKR",
+                  "midline": "I ++   +D I I    FF  + +  R A   G+R"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 14.7116,
+                  "score": 27,
+                  "evalue": 2.72089,
+                  "identity": 3,
+                  "positive": 6,
+                  "query_from": 424,
+                  "query_to": 453,
+                  "query_frame": 1,
+                  "hit_from": 151,
+                  "hit_to": 160,
+                  "align_len": 10,
+                  "gaps": 0,
+                  "qseq": "CLICPLRAEF",
+                  "hseq": "CMICKIDTKE",
+                  "midline": "C+IC +  + "
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 25,
+            "eff_space": 64020,
+            "kappa": -0.04996776,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "rpstblastn",
+      "version": "RPSTBLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "rps_mini"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 1,
+        "query_gencode": 1
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_16",
+          "query_title": "YP_009220601.1 bt strand=+ flank=1",
+          "query_len": 1018,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "gnl|CDD|103",
+                  "accession": "103",
+                  "title": "f103 DNA polymerase [White spot syndrome virus] residues 1101-1290"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": -1,
+                  "score": 30,
+                  "evalue": 0,
+                  "identity": 4,
+                  "positive": 9,
+                  "query_from": 847,
+                  "query_to": 906,
+                  "query_frame": 1,
+                  "hit_from": 7,
+                  "hit_to": 26,
+                  "align_len": 20,
+                  "gaps": 0,
+                  "qseq": "LQDKTTSRRWNPCSHGQVLL",
+                  "hseq": "LRDRLVLEKMKNKTTDSLLL",
+                  "midline": "L+D+    +    +   +LL"
+                },
+                {
+                  "num": 2,
+                  "bit_score": -1,
+                  "score": 27,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 6,
+                  "query_from": 557,
+                  "query_to": 586,
+                  "query_frame": 2,
+                  "hit_from": 149,
+                  "hit_to": 158,
+                  "align_len": 10,
+                  "gaps": 0,
+                  "qseq": "GAEMYAAACR",
+                  "hseq": "GAHITAGKCR",
+                  "midline": "GA + A  CR"
+                },
+                {
+                  "num": 3,
+                  "bit_score": -1,
+                  "score": 24,
+                  "evalue": 0,
+                  "identity": 5,
+                  "positive": 9,
+                  "query_from": 55,
+                  "query_to": 111,
+                  "query_frame": -2,
+                  "hit_from": 41,
+                  "hit_to": 59,
+                  "align_len": 19,
+                  "gaps": 0,
+                  "qseq": "FR*VDLPANIGPVTNSTRP",
+                  "hseq": "YRPIDIAVASWKNSNSNRQ",
+                  "midline": "+R +D+       +NS R "
+                },
+                {
+                  "num": 4,
+                  "bit_score": -1,
+                  "score": 14,
+                  "evalue": 0,
+                  "identity": 3,
+                  "positive": 7,
+                  "query_from": 554,
+                  "query_to": 607,
+                  "query_frame": -1,
+                  "hit_from": 102,
+                  "hit_to": 119,
+                  "align_len": 18,
+                  "gaps": 0,
+                  "qseq": "VDFFITVTTSGGIHFCTP",
+                  "hseq": "MDYFPEIVCDINMQFAAK",
+                  "midline": "+D+F  +     + F   "
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "gnl|CDD|101",
+                  "accession": "101",
+                  "title": "f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190"
+                }
+              ],
+              "len": 190,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 315.938,
+                  "score": 809,
+                  "evalue": 1.99302e-113,
+                  "identity": 190,
+                  "positive": 190,
+                  "query_from": 20,
+                  "query_to": 589,
+                  "query_frame": 2,
+                  "hit_from": 1,
+                  "hit_to": 190,
+                  "align_len": 190,
+                  "gaps": 0,
+                  "qseq": "MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD",
+                  "hseq": "MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD",
+                  "midline": "MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 15.8672,
+                  "score": 30,
+                  "evalue": 2.25953,
+                  "identity": 11,
+                  "positive": 18,
+                  "query_from": 677,
+                  "query_to": 808,
+                  "query_frame": -1,
+                  "hit_from": 57,
+                  "hit_to": 100,
+                  "align_len": 44,
+                  "gaps": 0,
+                  "qseq": "CMIVELYLLSEIVINQLTSVARPIRKAHILPAV*R*IFISK*EF",
+                  "hseq": "CGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQF",
+                  "midline": "C    +   +  VI   T+V+       +LP V   I I + +F"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 14.7116,
+                  "score": 27,
+                  "evalue": 6.44655,
+                  "identity": 4,
+                  "positive": 5,
+                  "query_from": 202,
+                  "query_to": 249,
+                  "query_frame": -2,
+                  "hit_from": 61,
+                  "hit_to": 76,
+                  "align_len": 16,
+                  "gaps": 0,
+                  "qseq": "DTVVHPSMTSPACVTM",
+                  "hseq": "TIVTHAGEVIEGCTTV",
+                  "midline": "  V H       C T+"
+                },
+                {
+                  "num": 4,
+                  "bit_score": 14.3264,
+                  "score": 26,
+                  "evalue": 7.04558,
+                  "identity": 9,
+                  "positive": 12,
+                  "query_from": 607,
+                  "query_to": 687,
+                  "query_frame": 1,
+                  "hit_from": 35,
+                  "hit_to": 61,
+                  "align_len": 27,
+                  "gaps": 0,
+                  "qseq": "QKEK*GEVSCLGRRRSLWQEHSSETPT",
+                  "hseq": "QQENGGNKHCLFVKHSLETRYGCGTGT",
+                  "midline": "Q+E  G   CL  + SL   +   T T"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "gnl|CDD|102",
+                  "accession": "102",
+                  "title": "f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480"
+                }
+              ],
+              "len": 180,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 19.3103,
+                  "score": 39,
+                  "evalue": 0.20253,
+                  "identity": 10,
+                  "positive": 15,
+                  "query_from": 665,
+                  "query_to": 751,
+                  "query_frame": 2,
+                  "hit_from": 106,
+                  "hit_to": 140,
+                  "align_len": 35,
+                  "gaps": 6,
+                  "qseq": "STQAKLLLTNKNSPLY--GGEYMCFPD----RSSH",
+                  "hseq": "VVKARALFDQINSARIETGTPYVCFKDTINRKSNQ",
+                  "midline": "  +A+ L    NS     G  Y+CF D    +S+ "
+                },
+                {
+                  "num": 2,
+                  "bit_score": 15.4583,
+                  "score": 29,
+                  "evalue": 3.61079,
+                  "identity": 4,
+                  "positive": 5,
+                  "query_from": 487,
+                  "query_to": 522,
+                  "query_frame": 1,
+                  "hit_from": 16,
+                  "hit_to": 27,
+                  "align_len": 12,
+                  "gaps": 0,
+                  "qseq": "RHKRGALYRPFW",
+                  "hseq": "RRGAAAIYISDW",
+                  "midline": "R    A+Y   W"
+                },
+                {
+                  "num": 3,
+                  "bit_score": 14.6879,
+                  "score": 27,
+                  "evalue": 6.16475,
+                  "identity": 5,
+                  "positive": 10,
+                  "query_from": 701,
+                  "query_to": 760,
+                  "query_frame": 2,
+                  "hit_from": 83,
+                  "hit_to": 102,
+                  "align_len": 20,
+                  "gaps": 0,
+                  "qseq": "SPLYGGEYMCFPDRSSHTGK",
+                  "hseq": "SDVHGEEFKALYEKYEAEGK",
+                  "midline": "S ++G E+    ++    GK"
+                },
+                {
+                  "num": 4,
+                  "bit_score": 14.3027,
+                  "score": 26,
+                  "evalue": 7.4994,
+                  "identity": 4,
+                  "positive": 4,
+                  "query_from": 79,
+                  "query_to": 90,
+                  "query_frame": 1,
+                  "hit_from": 126,
+                  "hit_to": 129,
+                  "align_len": 4,
+                  "gaps": 0,
+                  "qseq": "PYVC",
+                  "hseq": "PYVC",
+                  "midline": "PYVC"
+                },
+                {
+                  "num": 5,
+                  "bit_score": 14.3027,
+                  "score": 26,
+                  "evalue": 8.12521,
+                  "identity": 4,
+                  "positive": 6,
+                  "query_from": 991,
+                  "query_to": 1017,
+                  "query_frame": 1,
+                  "hit_from": 80,
+                  "hit_to": 88,
+                  "align_len": 9,
+                  "gaps": 0,
+                  "qseq": "PGSTDVASQ",
+                  "hseq": "PGLSDVHGE",
+                  "midline": "PG +DV  +"
+                },
+                {
+                  "num": 6,
+                  "bit_score": 14.3027,
+                  "score": 26,
+                  "evalue": 8.2712,
+                  "identity": 3,
+                  "positive": 4,
+                  "query_from": 278,
+                  "query_to": 298,
+                  "query_frame": 2,
+                  "hit_from": 29,
+                  "hit_to": 35,
+                  "align_len": 7,
+                  "gaps": 0,
+                  "qseq": "PEVVDVI",
+                  "hseq": "LDVKDFI",
+                  "midline": " +V D I"
+                },
+                {
+                  "num": 7,
+                  "bit_score": 13.9175,
+                  "score": 25,
+                  "evalue": 9.2038,
+                  "identity": 7,
+                  "positive": 11,
+                  "query_from": 388,
+                  "query_to": 462,
+                  "query_frame": -2,
+                  "hit_from": 58,
+                  "hit_to": 80,
+                  "align_len": 25,
+                  "gaps": 2,
+                  "qseq": "ANLTIELVYGKSLWMGLNIC*SEVP",
+                  "hseq": "SDLFMERVKAGKNWSLM--CPHECP",
+                  "midline": "++L +E V     W  +  C  E P"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 560,
+            "hsp_len": 31,
+            "eff_space": 143836,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+]
+}

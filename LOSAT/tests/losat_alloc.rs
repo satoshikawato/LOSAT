@@ -74,7 +74,9 @@ fn realloc_keeps_the_bytes_over_and_under_the_large_size() {
         5 * MIB,
         4 * KIB,
     ];
-    for align in [1, 8, 64, 4096] {
+    // 8 KiB: past a page, so every step is System's, also those the allocator decides out of line
+    // (an old or new size of `LARGE` or more)
+    for align in [1, 8, 64, 4096, 8 * KIB] {
         let mut l = layout(sizes[0], align);
         // SAFETY: a nonzero size.
         let mut p = unsafe { alloc(l) };

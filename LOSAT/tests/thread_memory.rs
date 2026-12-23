@@ -35,30 +35,34 @@
 //! median of `REPEATS` searches. A search of each task at the first size runs first, unmeasured,
 //! so that the process's one-time tables are not in a measured peak.
 //!
-//! `TASKS` holds the shape of each task on dev (`Grows`: the extra grows with the input). A change
-//! that gives a task's workspaces a constant size per thread turns its row to `Flat`, and from then
-//! on the row guards it; the test fails when a row no longer holds, either way.
+//! `TASKS` holds the shape of each task (`Grows`: the extra grows with the input). A change that
+//! gives a task's workspaces a constant size per thread turns its row to `Flat`, and from then on
+//! the row guards it; the test fails when a row no longer holds, either way.
 //!
-//! Measured on dev 8a5656f7f (test profile, default features; peaks in KiB; extra = T4 - T1;
+//! Measured on 33ded26e31 (test profile, default features; peaks in KiB; extra = T4 - T1;
 //! growth = this extra / the previous size's):
 //!
 //! | task | units | T1 | T4 (median of 3) | extra | extra / 3 | growth |
 //! |---|---|---|---|---|---|---|
-//! | blastn | 4 | 22,237 | 22,763 | 525 | 175 | - |
-//! | blastn | 16 | 23,348 | 24,324 | 976 | 325 | 1.86 |
-//! | blastn | 64 | 35,455 | 40,863 | 5,407 | 1,802 | 5.54 |
-//! | dc-megablast | 4 | 17,884 | 19,663 | 1,778 | 592 | - |
-//! | dc-megablast | 16 | 21,293 | 25,736 | 4,443 | 1,481 | 2.50 |
-//! | dc-megablast | 64 | 34,746 | 39,971 | 5,225 | 1,741 | 1.18 |
-//! | megablast | 4 | 22,298 | 22,554 | 255 | 85 | - |
-//! | megablast | 16 | 53,584 | 53,919 | 335 | 111 | 1.31 |
-//! | megablast | 64 | 65,740 | 66,300 | 560 | 186 | 1.67 |
+//! | blastn | 4 | 22,195 | 26,969 | 4,773 | 1,591 | - |
+//! | blastn | 16 | 23,184 | 28,065 | 4,881 | 1,627 | 1.02 |
+//! | blastn | 64 | 36,013 | 41,982 | 5,969 | 1,989 | 1.22 |
+//! | dc-megablast | 4 | 17,838 | 22,539 | 4,701 | 1,567 | - |
+//! | dc-megablast | 16 | 21,122 | 25,874 | 4,752 | 1,584 | 1.01 |
+//! | dc-megablast | 64 | 34,154 | 39,971 | 5,817 | 1,939 | 1.22 |
+//! | megablast | 4 | 22,266 | 27,056 | 4,789 | 1,596 | - |
+//! | megablast | 16 | 53,457 | 58,302 | 4,845 | 1,615 | 1.01 |
+//! | megablast | 64 | 65,230 | 70,242 | 5,012 | 1,670 | 1.03 |
 //!
-//! blastn grows (5,407 > 1.25 x 976 + 1,024) and dc-megablast grows (4,443 > 1.25 x 1,778 +
-//! 1,024); megablast is flat. With `--all-features` (as CI) and with `--release` the verdicts are the
-//! same (blastn at 64 units: extra 6,253 and 6,049 KiB; the four-thread median moves by up to 0.9 MiB
-//! between runs). No size is above 2.1 MiB per added thread. The binary takes 4 s on an idle
-//! workstation of 32 CPUs and up to 11 s under load.
+//! Every task is flat: its largest step is from 16 to 64 units, blastn 4,881 -> 5,969 (at most
+//! 1.25 x 4,881 + 1,024 = 7,125), dc-megablast 4,752 -> 5,817 (at most 6,964) and megablast 4,845
+//! -> 5,012 (at most 7,080). On dev 8a5656f7f blastn and dc-megablast grew (extra at 64 units 5,407
+//! and 5,225 KiB) while the table left out the blocks of 32 MiB and one page (lookup fill lines per
+//! worker, one-thread ungapped hits) that LOSAT no longer makes; the vectors that replace them are
+//! counted at the size used, so the extras at 4 units rose (blastn 525 -> 4,773 KiB, megablast 255
+//! -> 4,789): counted bytes, not resident pages. With `--all-features` (as CI) the verdicts are the
+//! same and every extra is within 4 KiB of these. No size is above 2.0 MiB per added thread. The
+//! binary took 6-10 s on the workstation during a 16-CPU booking at high load.
 //!
 //! The file is built with the `parallel` feature only: without it `-num_threads 4` is rejected
 //! (`threading.rs:121-130`).

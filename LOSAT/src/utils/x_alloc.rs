@@ -588,7 +588,6 @@ mod large {
     }
 
     /// A large block of `size` bytes (zero when `zero`), null when the kernel refuses.
-    // Out of line, so that each GlobalAlloc method stays a size test and a call.
     #[cold]
     #[inline(never)]
     pub(super) unsafe fn alloc(size: usize, zero: bool) -> *mut u8 {
@@ -639,7 +638,6 @@ mod large {
     }
 
     /// Frees a large block of `size` bytes: it goes to the idle list.
-    // Out of line, so that each GlobalAlloc method stays a size test and a call.
     #[cold]
     #[inline(never)]
     pub(super) unsafe fn free(p: *mut u8, size: usize) {
@@ -660,7 +658,6 @@ mod large {
 
     /// A large block of `old` bytes resized to `new` bytes (both large), null when the kernel
     /// refuses (the old block then unchanged).
-    // Out of line, so that each GlobalAlloc method stays a size test and a call.
     #[cold]
     #[inline(never)]
     pub(super) unsafe fn realloc(p: *mut u8, old: usize, new: usize) -> *mut u8 {
@@ -841,16 +838,73 @@ unsafe fn realloc_down(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8
     q
 }
 
+/// A request of `LARGE` bytes or more (`zero`: zeroed): `large`'s block when `owned` says so, else
+/// `System`'s.
+// The GlobalAlloc methods are inlined at every allocation site (fat LTO); with the whole rule there
+// (`owned`, whose `large::ready` reads the page size and asks the kernel at first use) the release
+// binary's code was 3.7 MB (9 %) larger than with `System` alone: `large::ready` at each of 35,510
+// sites. So a method tests the size only and calls the rest of the rule here, out of line.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[cold]
+#[inline(never)]
+unsafe fn alloc_big(layout: Layout, zero: bool) -> *mut u8 {
+    if owned(layout.size(), layout.align()) {
+        // SAFETY: a request of a nonzero size.
+        return unsafe { large::alloc(layout.size(), zero) };
+    }
+    // SAFETY: the caller's layout.
+    unsafe {
+        if zero {
+            System.alloc_zeroed(layout)
+        } else {
+            System.alloc(layout)
+        }
+    }
+}
+
+/// Frees a block of `LARGE` bytes or more, by the rule that chose it (`alloc_big`).
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[cold]
+#[inline(never)]
+unsafe fn dealloc_big(ptr: *mut u8, layout: Layout) {
+    if owned(layout.size(), layout.align()) {
+        // SAFETY: `ptr` came from `large::alloc` with this size (same rule).
+        return unsafe { large::free(ptr, layout.size()) };
+    }
+    // SAFETY: `ptr` came from System with this layout.
+    unsafe { System.dealloc(ptr, layout) }
+}
+
+/// `realloc` where the old or the new size is `LARGE` bytes or more.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[cold]
+#[inline(never)]
+unsafe fn realloc_big(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+    let align = layout.align();
+    match (owned(layout.size(), align), owned(new_size, align)) {
+        // SAFETY: `ptr` is System's with `layout`.
+        (false, false) => unsafe { System.realloc(ptr, layout, new_size) },
+        // SAFETY: `ptr` is `large`'s block of `layout.size()` bytes.
+        (true, true) => unsafe { large::realloc(ptr, layout.size(), new_size) },
+        // SAFETY: `ptr` is System's with `layout`; `new_size` is nonzero.
+        (false, true) => unsafe { realloc_up(ptr, layout, new_size) },
+        // SAFETY: `ptr` is `large`'s block of `layout.size()` bytes.
+        (true, false) => unsafe { realloc_down(ptr, layout, new_size) },
+    }
+}
+
 // SAFETY: every block is either System's (and freed or resized by System, by the same rule of size
 // and alignment that chose it) or a mapping of `large`, whose length is the request's rounded up to
-// whole pages (pages are 4 KiB or more, so a mapping's base meets any alignment up to 4 KiB).
+// whole pages (pages are 4 KiB or more, so a mapping's base meets any alignment up to 4 KiB). A
+// block below `LARGE` bytes is never `large`'s (`owned`), so each method decides the rest out of
+// line (`alloc_big`, `dealloc_big`, `realloc_big`).
 unsafe impl GlobalAlloc for LosatAlloc {
     #[inline]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-        if owned(layout.size(), layout.align()) {
-            // SAFETY: a request of a nonzero size.
-            return unsafe { large::alloc(layout.size(), false) };
+        if layout.size() >= large::LARGE {
+            // SAFETY: the caller's layout, of a nonzero size.
+            return unsafe { alloc_big(layout, false) };
         }
         // SAFETY: the caller's layout, as `GlobalAlloc::alloc` asks.
         unsafe { System.alloc(layout) }
@@ -859,9 +913,9 @@ unsafe impl GlobalAlloc for LosatAlloc {
     #[inline]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-        if owned(layout.size(), layout.align()) {
-            // SAFETY: a request of a nonzero size.
-            return unsafe { large::alloc(layout.size(), true) };
+        if layout.size() >= large::LARGE {
+            // SAFETY: the caller's layout, of a nonzero size.
+            return unsafe { alloc_big(layout, true) };
         }
         // SAFETY: the caller's layout.
         unsafe { System.alloc_zeroed(layout) }
@@ -870,30 +924,22 @@ unsafe impl GlobalAlloc for LosatAlloc {
     #[inline]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-        if owned(layout.size(), layout.align()) {
-            // SAFETY: `ptr` came from `large::alloc` with this size (same rule).
-            return unsafe { large::free(ptr, layout.size()) };
+        if layout.size() >= large::LARGE {
+            // SAFETY: `ptr` came from this allocator with `layout`.
+            return unsafe { dealloc_big(ptr, layout) };
         }
-        // SAFETY: `ptr` came from System with this layout.
+        // SAFETY: `ptr` came from System with this layout (below `LARGE`, never `large`'s).
         unsafe { System.dealloc(ptr, layout) }
     }
 
     #[inline]
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-        {
-            let align = layout.align();
-            match (owned(layout.size(), align), owned(new_size, align)) {
-                (false, false) => {}
-                // SAFETY: `ptr` is `large`'s block of `layout.size()` bytes.
-                (true, true) => return unsafe { large::realloc(ptr, layout.size(), new_size) },
-                // SAFETY: `ptr` is System's with `layout`; `new_size` is nonzero.
-                (false, true) => return unsafe { realloc_up(ptr, layout, new_size) },
-                // SAFETY: `ptr` is `large`'s block of `layout.size()` bytes.
-                (true, false) => return unsafe { realloc_down(ptr, layout, new_size) },
-            }
+        if layout.size().max(new_size) >= large::LARGE {
+            // SAFETY: `ptr` came from this allocator with `layout`; `new_size` is nonzero.
+            return unsafe { realloc_big(ptr, layout, new_size) };
         }
-        // SAFETY: `ptr` is System's with `layout`.
+        // SAFETY: `ptr` is System's with `layout` (both sizes below `LARGE`).
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }

@@ -4970,6 +4970,30 @@ pub(crate) fn blastp_described_subjects(
     })
 }
 
+/// The first two subjects of the report of query `q_idx` (outfmt 0 to 4) that NCBI groups
+/// otherwise after the sort `sort`, in the report's first `shown` hits (`max(-num_descriptions,
+/// -num_alignments)`): `QueryGroup::sorted_rejoin` of the report's group (`blastp_report_group`
+/// of `rows`, grouped by `joins`; `tblastx`: TBLASTX's sort). `None` where `sort` sorts nothing.
+/// Asked before any format of the call is written (`common::database::refuse_sorted_record_joins`).
+pub(crate) fn sorted_rejoin(
+    sort: super::hit_sort::ReportSort,
+    (shown, tblastx): (usize, bool),
+    q_idx: usize,
+    rows: &[PairwiseHit],
+    joins: impl Fn(u32, u32) -> bool,
+) -> Option<(u32, u32)> {
+    if !sort.sorts() {
+        return None;
+    }
+    let query_hits: Vec<(HspIndex, &PairwiseHit)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, hit)| hit.hit.q_idx as usize == q_idx)
+        .collect();
+    super::x_pairwise_par::QueryGroup::sorted(&query_hits, &[], &joins, sort, (tblastx, &[]))?
+        .sorted_rejoin(shown, &joins)
+}
+
 impl BlastpSections<'_> {
     /// The gapped Karlin block of query `q_idx`'s footer: the report's, with rpsblast's K of
     /// the query (the first query of a batch has the K that the RPS traceback wrote).

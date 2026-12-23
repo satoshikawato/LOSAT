@@ -6525,8 +6525,9 @@ pub(crate) fn check_shown_subject_titles(
 /// description lines the report prints, `report_prep::described_in`: the first review of line
 /// RG-KB item 12) or a FASTA set's (`check_shown_subject_titles`, then the same refusals of the
 /// description lines of the records whose ids `-parse_deflines` read, the view's
-/// `listed_parsed`: the second review, N2). `rows_of` is `run_call`'s closure of the rows of a
-/// range of queries.
+/// `listed_parsed`: the second review, N2; and of the records that a sort puts side by side where
+/// NCBI groups them otherwise, `refuse_sorted_record_joins`). `rows_of` is `run_call`'s closure of
+/// the rows of a range of queries.
 fn check_pairwise_shown_titles(
     view: &report_write::ReportView<'_>,
     pairwise: crate::report::pairwise::PairwiseView,
@@ -6555,9 +6556,8 @@ fn check_pairwise_shown_titles(
             if view.listed_parsed.is_empty() {
                 return Ok(());
             }
-            crate::algorithm::common::database::refuse_described_records(
-                view.hit_lists.len(),
-                |query| match &view.hit_lists[query] {
+            let reported = |query: usize| -> Vec<u32> {
+                match &view.hit_lists[query] {
                     Some(hit_list) => hit_list
                         .hsplist_array
                         .iter()
@@ -6565,10 +6565,43 @@ fn check_pairwise_shown_titles(
                         .filter_map(|hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx))
                         .collect(),
                     None => Vec::new(),
-                },
+                }
+            };
+            crate::algorithm::common::database::refuse_described_records(
+                view.hit_lists.len(),
+                reported,
                 described,
                 view.listed_parsed,
                 true,
+                view.args.app.name(),
+            )?;
+            // The records that the sort puts side by side where NCBI groups them otherwise
+            // (review 5 B1 of line DBID item s7v).
+            let sort = pairwise.report_sort(view.args.sort);
+            crate::algorithm::common::database::refuse_sorted_record_joins(
+                view.hit_lists.len(),
+                sort,
+                reported,
+                |q_idx| {
+                    let rows = report_prep::query_rows(view.pairwise_hits, rows_of, q_idx)?;
+                    Ok(crate::report::pairwise::sorted_rejoin(
+                        sort,
+                        (
+                            view.args.num_descriptions.max(view.args.num_alignments),
+                            false,
+                        ),
+                        q_idx,
+                        &rows,
+                        |previous, s_idx| {
+                            crate::report::db_subject::rank_joins_in_hit(
+                                view.listed_parsed,
+                                previous as usize,
+                                s_idx as usize,
+                            )
+                        },
+                    ))
+                },
+                view.listed_parsed,
                 view.args.app.name(),
             )
         }

@@ -1166,6 +1166,38 @@ fn write_pairwise(
             PROTEIN_SUBJECTS,
             options.program().refusal,
         )?;
+        // The records that the sort puts side by side where NCBI groups them otherwise (review
+        // 5 B1 of line DBID item s7v).
+        crate::algorithm::common::database::refuse_sorted_record_joins(
+            queries.len(),
+            view.report_sort(options.report_sort()),
+            |q_idx| {
+                hits.iter()
+                    .filter(|hit| hit.hit.q_idx as usize == q_idx)
+                    .map(|hit| hit.hit.s_idx)
+                    .collect()
+            },
+            |q_idx| {
+                Ok(crate::report::pairwise::sorted_rejoin(
+                    view.report_sort(options.report_sort()),
+                    (
+                        (options.num_descriptions as usize).max(options.num_alignments as usize),
+                        false,
+                    ),
+                    q_idx,
+                    hits,
+                    |previous, s_idx| {
+                        crate::report::db_subject::rank_joins_in_hit(
+                            records_parsed,
+                            previous as usize,
+                            s_idx as usize,
+                        )
+                    },
+                ))
+            },
+            records_parsed,
+            options.program().refusal,
+        )?;
     }
     if let ShownSubjects::Database { reported, .. } = shown {
         let parsed = reported.parsed();

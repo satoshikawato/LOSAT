@@ -260,6 +260,31 @@ pub(super) fn refuse_pairwise_reports(
                 false,
                 report.app.name(),
             )?;
+            // The records that the sort puts side by side where NCBI groups them otherwise
+            // (review 5 B1 of line DBID item s7v).
+            crate::algorithm::common::database::refuse_sorted_record_joins(
+                hit_lists.len(),
+                view.report_sort(sort),
+                reported_ranks,
+                |q_idx| {
+                    let rows = rows_of_query(q_idx)?;
+                    Ok(crate::report::pairwise::sorted_rejoin(
+                        view.report_sort(sort),
+                        (report.num_descriptions.max(report.num_alignments), false),
+                        q_idx,
+                        &rows,
+                        |previous, s_idx| {
+                            crate::report::db_subject::rank_joins_in_hit(
+                                report.database_parsed,
+                                previous as usize,
+                                s_idx as usize,
+                            )
+                        },
+                    ))
+                },
+                report.database_parsed,
+                report.app.name(),
+            )?;
         }
         Ok(())
     })

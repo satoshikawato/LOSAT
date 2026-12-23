@@ -343,6 +343,49 @@ impl<'h> QueryGroup<'h> {
             .collect();
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3103-3117
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:697-699
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
+    // NCBI flattens its sorted hits back into one list of Seq-aligns; its description table
+    // (`previous_id`), its alignments' headings (`previousId`, cited at `heading`) and its cut to
+    // `-num_alignments` (`PruneSeqalign`) then take each Seq-align whose subject id `Match`es that
+    // of the Seq-align before it for that subject's, so they group the hits again after the sort.
+    /// Under a sort ([`Self::sort`] of `-sorthits` or `-sorthsps`), the first two HSPs of the
+    /// group, by their own subjects in the group's order, that NCBI's report groups otherwise than
+    /// the group's hits: a hit's first HSP that NCBI shows in the hit before it (its subject is
+    /// that of the HSP before it or `joins` it, as [`Self::new`] joins), or an HSP inside a hit
+    /// with which NCBI starts a line and a heading of its own (its subject neither), where the hit
+    /// whose line changes (the one before, or the one itself) is one of the first `shown`
+    /// (`max(-num_descriptions, -num_alignments)`: the hits after the first such pair are past it
+    /// too). `None` where every shown hit is NCBI's. The group is grouped before the sort only
+    /// (review 5 B1 of line DBID item s7v): LOSAT refuses such a pair
+    /// (`common::database::refuse_sorted_record_joins`) until the writer groups the hits again
+    /// after the sort (line WQA item D63-sh1, `db_subject::rejoins_in_hit`; whichever of the two
+    /// reaches dev second replaces the refusal with that grouping).
+    pub(crate) fn sorted_rejoin(
+        &self,
+        shown: usize,
+        joins: impl Fn(u32, u32) -> bool,
+    ) -> Option<(u32, u32)> {
+        let mut previous: Option<u32> = None;
+        for (hit, s_idx) in self.subject_order.iter().enumerate() {
+            for (k, row) in self.subject_hits[s_idx].iter().enumerate() {
+                let own = row.hit.s_idx;
+                if let Some(before) = previous {
+                    let continues = before == own || joins(before, own);
+                    // A hit's first HSP (`k == 0`) differs where NCBI continues the hit before;
+                    // a later one where NCBI does not continue its own hit.
+                    if continues == (k == 0) {
+                        let changed = if k == 0 { hit - 1 } else { hit };
+                        return (changed < shown).then_some((before, own));
+                    }
+                }
+                previous = Some(own);
+            }
+        }
+        None
+    }
+
     /// The number of the hits of subject `s_idx` that are its own, not those of the subjects
     /// shown in its hit.
     pub(crate) fn own_hsps(&self, s_idx: u32) -> usize {

@@ -5846,6 +5846,60 @@ pub(crate) fn refuse_described_records(
     }
 }
 
+/// LOSAT's refusal of two `-subject` records whose ids `-parse_deflines` read (`records`, by
+/// subject index, as `refuse_described_records` takes them) that the outfmt 0 to 4 report of a
+/// query (`0..num_queries`) sorted by `sort` (`-sorthits`, `-sorthsps`) groups otherwise than
+/// NCBI: `rejoined` of the query, `pairwise::sorted_rejoin` of its report's group (review 5 B1 of
+/// line DBID item s7v, probe `blastdb-ids-20261021/R/ad126/s7v/rv5/work/probe/`, p_adj and
+/// p_adjn: NCBI BLAST+ 2.17.0 shows `gb|AAA00001|` and `gb|AAA00001.1|`, or `emb||LOCUSY` and
+/// `gb||LOCUSY`, apart in the hit list and side by side after `-sorthits 3`, as one hit). Asked
+/// before any byte of the format, only under a sort and only for a query of whose reported
+/// subjects (`reported`, by subject index) two records join (`db_subject::rank_joins_in_hit`, the
+/// writer's `QuerySections::joins`), so a report that sorts nothing, or whose records join none,
+/// costs nothing. Line WQA item D63-sh1 owns the grouping after the sort
+/// (`db_subject::rejoins_in_hit`): whichever of the two reaches dev second replaces this refusal
+/// with it. A database's copies of one sequence, which the writer joins too
+/// (`db_subject::joins_as_copy`), are that item's, as on dev.
+pub(crate) fn refuse_sorted_record_joins(
+    num_queries: usize,
+    sort: crate::report::hit_sort::ReportSort,
+    mut reported: impl FnMut(usize) -> Vec<u32>,
+    mut rejoined: impl FnMut(usize) -> Result<Option<(u32, u32)>>,
+    records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    program: &str,
+) -> Result<()> {
+    if !sort.sorts() || records.iter().flatten().nth(1).is_none() {
+        return Ok(());
+    }
+    for query in 0..num_queries {
+        let mut ranks = reported(query);
+        ranks.sort_unstable();
+        ranks.dedup();
+        ranks.retain(|&rank| records.get(rank as usize).is_some_and(Option::is_some));
+        let joins = |a: u32, b: u32| {
+            crate::report::db_subject::rank_joins_in_hit(records, a as usize, b as usize)
+        };
+        let joinable = ranks
+            .iter()
+            .enumerate()
+            .any(|(at, &a)| ranks[at + 1..].iter().any(|&b| joins(a, b) || joins(b, a)));
+        if !joinable {
+            continue;
+        }
+        // The pair's subjects are records with parsed ids: two that join, or two of one hit,
+        // which only joined records share.
+        let record = |index: u32| records.get(index as usize).and_then(Option::as_deref);
+        if let Some((Some(earlier), Some(later))) =
+            rejoined(query)?.map(|(earlier, later)| (record(earlier), record(later)))
+        {
+            return Err(crate::report::db_subject::sorted_join_refusal(
+                earlier, later, query, program,
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The first refused description line of `refuse_described_lines`: its rank and the reason.
 fn described_refusal(
     num_queries: usize,

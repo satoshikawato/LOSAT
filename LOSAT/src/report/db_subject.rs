@@ -7653,6 +7653,35 @@ pub fn rank_joins_in_hit(
     }
 }
 
+/// LOSAT's refusal of the `-subject` records `earlier` and `later` (with parsed ids), whose HSPs
+/// follow each other in the sorted report of query `query` (from 0) where NCBI groups them
+/// otherwise than LOSAT's report (`x_pairwise_par::QueryGroup::sorted_rejoin`): NCBI shows
+/// `later`'s in `earlier`'s hit where their Seq-align ids match (`joins_in_hit`), else it starts
+/// a hit of `later`'s inside the hit that LOSAT shows them in. Named by their Seq-align ids.
+pub fn sorted_join_refusal(
+    earlier: &ParsedSubject,
+    later: &ParsedSubject,
+    query: usize,
+    program: &str,
+) -> anyhow::Error {
+    let name = |subject: &ParsedSubject| {
+        let mut fasta = Vec::new();
+        label::fasta(&subject.alignment_id, &mut fasta);
+        String::from_utf8_lossy(&fasta).into_owned()
+    };
+    let shown = if joins_in_hit(earlier, later) {
+        "one hit (their Seq-ids match: one description line and one alignment heading)"
+    } else {
+        "two hits (their Seq-ids do not match: a description line and an alignment heading each)"
+    };
+    crate::algorithm::common::database::parsed_records_refusal(format!(
+        "the subject records {} and {} follow each other in the report of query {} after -sorthits or -sorthsps, where NCBI BLAST+ shows them as {shown}; this is not supported by LOSAT's {program}",
+        name(earlier),
+        name(later),
+        query + 1
+    ))
+}
+
 /// Subjects 0 and 1 for the tests of each program's `pairwise_read_order`: the `-subject`
 /// records `emb||LOCUSY x` and `gb||LOCUSY y` read with `-parse_deflines` (one name under two
 /// types), which the writer shows in one hit (`joins_in_hit`) and which are no copies of one

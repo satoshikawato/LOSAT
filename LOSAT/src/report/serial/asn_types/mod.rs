@@ -21,14 +21,6 @@
 //! (empty for an anonymous type, as `CTypeInfo::GetName` reports an internal type,
 //! serial/typeinfo.cpp:249-252), which the reader's stack names in NCBI's exception reports.
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the held XML2/JSON report's storage of blast_formatter::structured (the next \
-                  commit of review 7 M-2) is its first user; this attribute goes with it"
-    )
-)]
 pub(crate) mod compact;
 mod hooks;
 pub(crate) mod read;

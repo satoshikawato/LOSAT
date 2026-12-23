@@ -108,6 +108,7 @@ pub(super) fn print_object(
     let aligns = PrefetchAligns {
         sets,
         alignments,
+        held: &[],
         runs: prefetches(prefetch_limit, sets),
         locations: false,
         rows: RowIds::RefTarget {

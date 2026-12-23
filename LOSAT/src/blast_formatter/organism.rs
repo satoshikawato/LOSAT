@@ -198,6 +198,7 @@ pub(super) fn print_object(
     let aligns = PrefetchAligns {
         sets,
         alignments,
+        held: &[],
         runs: prefetch_limit
             .as_ref()
             .is_ok_and(|limit| prefetches(*limit, sets)),

@@ -952,6 +952,7 @@ pub(super) fn print_object(
     let aligns = super::tabular::PrefetchAligns {
         sets,
         alignments,
+        held: &[],
         runs: prefetches,
         locations: true,
         rows: super::tabular::RowIds::Pairwise {

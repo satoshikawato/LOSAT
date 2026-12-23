@@ -27,10 +27,9 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    bioseq_protein, object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey,
-    FoundKey, KeptAnswers, LetterCache, LetterEnd, MadeMaps, ObjectInputs, PrefetchAligns,
-    QueryEntry, QueryIds, QueryLookups, RowIds, ScopeAnswer, ScopeBioseqs, ScopeInputs,
-    SubjectMiss, SubjectSource, Subjects,
+    object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, FoundKey,
+    KeptAnswers, LetterCache, LetterEnd, MadeMaps, ObjectInputs, PrefetchAligns, QueryEntry,
+    QueryIds, QueryLookups, RowIds, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -48,6 +47,7 @@ use crate::report::archive::read::options::{BuiltOptions, EProgram};
 use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Subject};
 use crate::report::archive::read::results::{MaskRange, Results};
+use crate::report::archive::read::seq_loc_id;
 use crate::report::blast_xml::hsp::translation_frame;
 use crate::report::blast_xml::matrix::{unsupported_score_matrix, FormattingMatrix};
 use crate::report::blast_xml::records::{
@@ -67,15 +67,16 @@ use crate::report::pairwise::Ancillary;
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_warnings::{HitPosts, PartCarry};
 use crate::report::record::ProgramType;
+use crate::report::serial::asn_types::compact::CompactValue;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
+use crate::report::serial::asn_types::Value;
 use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular_seqalign::GeneticCodes;
 use crate::report::tabular_seqalign::{pair_denseg, row_extent};
 use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
-use crate::seqid::relation::Finds;
 use crate::seqid::ParsedSeqId;
 
 /// Whether `outfmt` is one of the structured XML / JSON formats (5, 13, 14, 15, 16) that span
@@ -90,17 +91,6 @@ pub(super) fn is_structured(outfmt: i32) -> bool {
 fn refused(what: &str) -> anyhow::Error {
     super::tabular::refused_in(STRUCTURED_FORMATS, what)
 }
-
-/// LOSAT's words for an XML2 or JSON report (of query Bioseqs or of query locations) written
-/// after the next archive object added the `-subject` sequences again, one of whose subject ids
-/// the next object's scope answers otherwise than the report's object did, other than by finding
-/// two copies (`rebind_held`: that one is NCBI's `catch`, cell `Ff` of WKFL3-16a of line RG-F3
-/// item WKF-L3) or by the Bioseq that the data source gives (`HeldSubject::rebound`, cells `Fi`,
-/// `Fj` of WKFL3-16d, `LFe` of WKFL3-16f): a handle that the next object's lookups bind otherwise
-/// (a query Bioseq, an untitled tie), a `Hit` of Seq-aligns of their own subject, or one whose
-/// making threw where the new one's does not.
-const HELD_SUBJECT_CHANGED: &str = "queries whose last report of an archive object reads a \
-    subject id that the next object's lookups bind to another sequence";
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
@@ -340,19 +330,15 @@ impl HitData {
     }
 }
 
-/// One iteration or `-subject` search of an XML2/JSON query: buffered for the currently held
-/// query so `CScope::AddScope` conflicts from subsequent iterations of the same query are
-/// evaluated at NCBI's flush point (`x_PrintXML2Report` / `PrintEpilog`), or, where it is not
-/// held, written at once with the query's names borrowed.
+/// One iteration or `-subject` search of an XML2/JSON query whose `Hit`s are made
+/// (`HspMaker::fill_hits`), written at once with the query's names borrowed, or at the flush of
+/// the currently held query (`HeldReport::made`, `flush_held_iters`) with them owned.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
 struct HeldIter<'n> {
     /// The query's ids and title: owned by an iteration held for a later flush (`held_iters`),
     /// borrowed from the object's query (`stale_queries`) by one written at once.
     seq_id: Option<Cow<'n, ParsedSeqId>>,
-    /// The results' query id (`ends_held`, `StaleQuery::result_id`), owned or borrowed as
-    /// `seq_id`.
-    result_id: Option<Cow<'n, ParsedSeqId>>,
     /// The shown query's `-subject` location (`StaleQuery::location`), owned or borrowed as
     /// `seq_id`.
     location: Option<Cow<'n, ParsedSeqId>>,
@@ -366,32 +352,100 @@ struct HeldIter<'n> {
     hits: Vec<HeldHit<'n>>,
     /// The HSPs and rows of `hits`.
     data: HitData,
-    /// The subject ids of `hits` that the scope does not keep (`KeptAnswers`) with their
-    /// object's answers, noted where the report (of query Bioseqs or of query locations) is held
-    /// past its object (`rebind_held`); empty otherwise.
-    subjects: Vec<HeldSubject>,
 }
 
-/// The subject id (`id`) of a held report's `Hit` (`hit`, its position in `HeldIter::hits`) and
-/// the answer that the report's object gave it (`answer`, `ScopeBioseqs::subject_answer`),
-/// looked up again by each later object (`later`, [`note_later`]) and applied at its flush
-/// (`rebind_held`); where the data source gives another `-subject` Bioseq for it
-/// (`ScopeBioseqs::subject_source`), the `Hit` made of that one too (`rebound`: its position,
-/// `HspMaker::rebound_hit`).
-struct HeldSubject {
-    hit: usize,
-    id: ParsedSeqId,
-    answer: Option<ScopeAnswer>,
-    rebound: Option<(usize, HeldHit<'static>)>,
-    later: Option<LaterAnswer>,
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
+/// One iteration or `-subject` search of the currently held XML2/JSON query (`holds_back()`):
+/// its query's ids, names, statistics, masks and result, and its result set (`set`), whose
+/// `Hit`s NCBI makes at the report's flush (`x_PrintXML2Report` / `PrintEpilog`), in the scope
+/// that the flush finds (line RG-F3 item WKF-L3, review 7 M-2 and L-3, decision D93-3).
+struct HeldReport {
+    seq_id: Option<ParsedSeqId>,
+    result_id: Option<ParsedSeqId>,
+    location: Option<ParsedSeqId>,
+    id: Vec<u8>,
+    title: Vec<u8>,
+    fasta_id: Vec<u8>,
+    len: i32,
+    stats: XmlStats,
+    masks: Vec<QueryMask>,
+    result: ResultSet,
+    set: HeldSet,
 }
 
-/// What the scope of the latest XML2/JSON object after a held report's own answers for a subject
-/// id of its `Hit`s ([`note_later`]): `ScopeBioseqs::subject_answer` (`answer`) and, of two
-/// copies (`SubjectMiss::Conflict`), the `catch`'s length (`conflict`, [`conflict_len`]).
-struct LaterAnswer {
-    answer: Option<ScopeAnswer>,
-    conflict: Option<Result<SubjectPos>>,
+/// The result set of a held report ([`HeldReport`]).
+enum HeldSet {
+    /// An Error object's result: no Seq-aligns.
+    Empty,
+    /// The result set `q` of the object that `Document::object` formats, whose `Hit`s its flush
+    /// makes of the object's groups of it.
+    Object(usize),
+    /// Kept past its object (D93-5): a compact copy of each Seq-align that its pruning reads,
+    /// with the value's type, and the query that its rows read ([`HeldQuery`]); the flushing
+    /// object looks its rows up first (`PrefetchAligns::held`) and groups it in its own scope
+    /// (cells `Fe1_15`, `Fe1_16`, `Fq_15` of WKFL3-17c of line RG-F3 item WKF-L3, NCBI BLAST+
+    /// 2.17.0, rc 0, each twice).
+    Kept {
+        aligns: Vec<(u16, CompactValue)>,
+        query: HeldQuery,
+    },
+}
+
+/// The query whose sequence the rows of a result set kept past its object read
+/// ([`HeldSet::Kept`]), a query of the flushing object's scope after its own: one of object 1's
+/// query Bioseqs (`Obj1`, its position: the document keeps them, `Document::obj1_queries`), a
+/// `-subject` Bioseq (`Subject`, its position), a compact copy of another query Bioseq with the
+/// value's type (`Own`; NCBI's one scope keeps every object's query Bioseqs), or none: a
+/// database's sequence, which the rows' lookups find in the database.
+enum HeldQuery {
+    None,
+    Obj1(usize),
+    Subject(usize),
+    Own(u16, CompactValue),
+}
+
+impl HeldReport {
+    /// The held report of the query `q_stale` of an object whose statistics are `stats`, of its
+    /// masks `masks`, result `result` and result set `set`.
+    fn new(
+        q_stale: &StaleQuery,
+        stats: XmlStats,
+        masks: Vec<QueryMask>,
+        result: ResultSet,
+        set: HeldSet,
+    ) -> Self {
+        HeldReport {
+            seq_id: q_stale.seq_id.clone(),
+            result_id: q_stale.result_id().cloned(),
+            location: q_stale.location.as_deref().cloned(),
+            id: q_stale.id.clone(),
+            title: q_stale.title.clone(),
+            fasta_id: q_stale.fasta_id.clone(),
+            len: q_stale.len,
+            stats,
+            masks,
+            result,
+            set,
+        }
+    }
+
+    /// The report with its `Hit`s `hits` and their HSPs and rows `data`, made at its flush.
+    fn made<'n>(self, hits: Vec<HeldHit<'n>>, data: HitData) -> HeldIter<'n> {
+        HeldIter {
+            seq_id: self.seq_id.map(Cow::Owned),
+            location: self.location.map(Cow::Owned),
+            id: Cow::Owned(self.id),
+            title: Cow::Owned(self.title),
+            fasta_id: Cow::Owned(self.fasta_id),
+            len: self.len,
+            stats: self.stats,
+            masks: self.masks,
+            result: self.result,
+            hits,
+            data,
+        }
+    }
 }
 
 /// Static parameters captured from object 1 that stay fixed for every object of the archive
@@ -428,6 +482,25 @@ struct DocHead {
 }
 
 impl DocHead {
+    /// The scope inputs of an object of the document (a search object's, or the Error object's
+    /// whose flush makes held `Hit`s, `made_at_error`): the run's `run` with the document's.
+    fn object_inputs<'h>(&'h self, run: RunInputs<'h>) -> ObjectInputs<'h> {
+        ObjectInputs {
+            settings: run.settings,
+            options: run.options,
+            believe: self.believe,
+            choice: &self.choice,
+            formatter: &self.formatter,
+            matrix_name: self.matrix_name.as_deref().map(str::as_bytes),
+            hitlist: self.hitlist,
+            database: run.database.map(|db| (self.db_name.as_slice(), db)),
+            taxdb: run.taxdb,
+            loaders: run.loaders,
+            iteration: run.iteration,
+            subject_index: run.subject_index,
+        }
+    }
+
     fn xml_run(&self) -> XmlRun<'_> {
         XmlRun {
             program: self.program_name,
@@ -523,7 +596,7 @@ pub(super) struct Document {
     /// (`QueryScope::conflicted`).
     subject_kept: SubjectKept,
     /// Iterations / `-subject` searches of the currently held XML2/JSON query (`holds_back()`).
-    held_iters: Vec<HeldIter<'static>>,
+    held_iters: Vec<HeldReport>,
     buf: Vec<u8>,
     /// The buffers of the `Hit`s of the query written now (`HitData`), kept from query to query.
     hit_data: HitData,
@@ -554,9 +627,9 @@ pub(super) struct OpenArgs<'a> {
     pub(super) side_file_sink: Option<crate::report::blast_xml2::SideFileSink>,
 }
 
-/// Per-object inputs when formatting an object into an already-open `Document`: the run's, and
-/// the object's queries, service and results, with the result sets, Seq-aligns and masks read
-/// from them.
+/// Per-object inputs when formatting an object into an already-open `Document`: the run's
+/// (`run`), and the object's queries, service and results, with the result sets, Seq-aligns and
+/// masks read from them.
 pub(super) struct ObjectArgs<'a> {
     pub(super) queries: &'a Queries,
     pub(super) service: &'a [u8],
@@ -564,6 +637,15 @@ pub(super) struct ObjectArgs<'a> {
     pub(super) sets: &'a [Range<usize>],
     pub(super) alignments: &'a [V<'a>],
     pub(super) masks: &'a [Vec<MaskRange<'a>>],
+    pub(super) run: RunInputs<'a>,
+}
+
+/// What formatting an object into the open `Document` reads of the run, a search object's and an
+/// Error object's alike (`DocHead::object_inputs`): the settings, the first search object's
+/// options, its database, the taxonomy database, the loaders, the iteration and outfmt 7's
+/// subject index.
+#[derive(Clone, Copy)]
+pub(super) struct RunInputs<'a> {
     pub(super) settings: &'a ApplicationSettings,
     pub(super) options: &'a BuiltOptions,
     pub(super) database: Option<&'a SeqDb>,
@@ -909,11 +991,13 @@ impl Document {
     }
 
     /// Formats one search object inside the open document (`blast_formatter.cpp:453-489`); object
-    /// 1 with what `open` asked of its query Bioseqs (`obj1`).
+    /// 1 with what `open` asked of its query Bioseqs (`obj1`); the archive's last object (`last`)
+    /// flushes the held XML2/JSON report at its end, in its scope (`PrintEpilog`).
     pub(super) fn object(
         &mut self,
         args: &ObjectArgs<'_>,
         obj1: Option<Obj1Queries<'_>>,
+        last: bool,
         output: &mut Output<'_>,
         diag: &mut Diag,
     ) -> Result<()> {
@@ -962,20 +1046,7 @@ impl Document {
             .as_ref()
             .map(Subject::bioseqs)
             .unwrap_or_default();
-        let inputs = ObjectInputs {
-            settings: args.settings,
-            options: args.options,
-            believe: self.head.believe,
-            choice: &self.head.choice,
-            formatter: &self.head.formatter,
-            matrix_name: self.head.matrix_name.as_deref().map(str::as_bytes),
-            hitlist: self.head.hitlist,
-            database: args.database.map(|db| (self.head.db_name.as_slice(), db)),
-            taxdb: args.taxdb,
-            loaders: args.loaders,
-            iteration: args.iteration,
-            subject_index: args.subject_index,
-        };
+        let inputs = self.head.object_inputs(args.run);
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
         // The queries of a `seq-loc-list` are the sequences that NCBI's scope gives for their
         // locations (`object_queries`, the one lookup of the pairwise and tabular formats);
@@ -985,9 +1056,22 @@ impl Document {
         // locations in `object_queries`, of query Bioseqs in `ScopeBioseqs::replay_subjects`.
         // Both read the object's scope: of an XML2/JSON object 2..N, the document's one scope
         // with the answers that it keeps (`SubjectKept`, `SubjectScope::seed`).
-        let aligns = PrefetchAligns {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
+        // The reports held past their objects (`HeldSet::Kept`) that this object flushes
+        // (`HeldValues::flushed`): NCBI makes their `Hit`s at the flush, so their rows are looked
+        // up after the prefetch and before this object's result sets (`PrefetchAligns::held`),
+        // their queries are the scope's after this object's own (`HeldValues::entries`) and
+        // their Seq-aligns are grouped in this object's scope, before its own result sets.
+        let held_values: HeldValues;
+        let held_sets: Vec<Vec<V<'_>>>;
+        let obj1_bioseqs = match &self.obj1_queries {
+            Some(queries) => queries.bioseqs(),
+            None => request_queries.bioseqs(),
+        };
+        let mut aligns = PrefetchAligns {
             sets,
             alignments,
+            held: &[],
             runs: prefetches(prefetch_limit, sets),
             locations: true,
             rows: RowIds::QuerySubject,
@@ -996,6 +1080,10 @@ impl Document {
             kept: is_xml2.then(|| self.subject_kept.kept()).flatten(),
         };
         let queries: Vec<QueryEntry<'_>> = if located {
+            let ids = request_queries.seq_locs().map(seq_loc_id);
+            held_values = HeldValues::flushed(&self.held_iters, last, ids.take(sets.len()));
+            held_sets = held_values.sets();
+            aligns.held = &held_sets;
             object_queries(
                 &inputs,
                 request_queries,
@@ -1062,11 +1150,24 @@ impl Document {
                 };
                 entries.push(QueryEntry::new(resolved, self.head.believe));
             }
+            let ids = entries.iter().map(QueryEntry::result_id);
+            held_values = HeldValues::flushed(&self.held_iters, last, ids.take(sets.len()));
+            held_sets = held_values.sets();
+            aligns.held = &held_sets;
             entries
         };
         if sets.len() > queries.len() {
             return Err(refused("a result set without its query Bioseq"));
         }
+        let own_queries = queries.len();
+        let mut queries = queries;
+        let held_entries = held_values.entries(
+            &self.held_iters,
+            &obj1_bioseqs,
+            &subject_bioseqs,
+            self.head.believe,
+        );
+        queries.extend(held_entries);
         // The scope of the queries and the query that the report shows for each result, refused
         // before the object's first byte where none (`shown_or_refused`), of one ask of each
         // query's ids (`QueryEntry::seq_ids`): object 1's query Bioseqs' as `open` asked them
@@ -1086,7 +1187,9 @@ impl Document {
                     inputs.loaders,
                     |at| {
                         let ids = queries[at].seq_ids();
-                        asked.push(ids);
+                        if at < own_queries {
+                            asked.push(ids);
+                        }
                         ids
                     },
                 );
@@ -1095,9 +1198,9 @@ impl Document {
         };
         // The rows' lookups of the `-subject` Bioseqs read the object's scope (`aligns.kept`).
         scope.replay_subjects(&aligns, STRUCTURED_FORMATS)?;
-        // XML2/JSON's one scope keeps the answers of the prefetch's lookups (`SubjectKept`); a
-        // report held from the object before looks its rows up after them, at its flush
-        // (`rebind_held`).
+        // XML2/JSON's one scope keeps the answers of the prefetch's lookups and of the rows of
+        // the reports held past their objects that this object flushes (`SubjectKept`,
+        // `PrefetchAligns::held`).
         if let Some(lookups) = scope.subject_scope().filter(|_| is_xml2) {
             self.subject_kept.answers.keep_from(lookups, 0);
         }
@@ -1158,6 +1261,26 @@ impl Document {
         let mut query_groups: Vec<Vec<HitGroup<'_, HitSubject>>> = Vec::with_capacity(sets.len());
         // The subject id of each Seq-align that the pruning keeps (`group_set`'s scratch).
         let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
+        let mut held_groups = Vec::with_capacity(held_sets.len());
+        for set in &held_sets {
+            let place = GroupPlace {
+                scope: &scope,
+                inputs: &inputs,
+                scope_inputs: &scope_inputs,
+            };
+            held_groups.push(group_set(
+                set,
+                ungapped && !set.is_empty(),
+                self.head.hitlist,
+                &place,
+                GroupState {
+                    lookups: &mut lookups,
+                    subjects: &mut subjects,
+                    unscoped: &mut unscoped,
+                    subject_ids: &mut subject_ids,
+                },
+            )?);
+        }
         for (q, set) in sets.iter().enumerate() {
             if located {
                 let shown = shown_by_result[q];
@@ -1183,20 +1306,8 @@ impl Document {
             )?);
         }
         let sources = subjects.sources.len();
-        let query_groups: Vec<Vec<HitGroup<'_, usize>>> = query_groups
-            .into_iter()
-            .map(|groups| {
-                groups
-                    .into_iter()
-                    .map(|group| HitGroup {
-                        subject: group.subject.index(sources),
-                        aligns: group.aligns,
-                        rows: group.rows,
-                        own: group.own,
-                    })
-                    .collect()
-            })
-            .collect();
+        let query_groups = indexed_groups(query_groups, sources);
+        let held_groups = indexed_groups(held_groups, sources);
 
         // Prefetch messages & taxonomy lookup (XML2/JSON).
         let load_texts = if let Some((_, db)) = inputs.database {
@@ -1243,12 +1354,12 @@ impl Document {
         }
 
         // `GetPsiNumberOfIterations` check per object (matches `blast_formatter.cpp:458-462`).
-        psi_round(args.iteration, sets.len())?;
+        psi_round(args.run.iteration, sets.len())?;
 
         // Build `SubjectNames` (and XML2 taxonomy notes if needed) for every referenced subject;
         // a `Hit` is written of each subject of a group.
         let mut written = vec![false; subjects.sources.len()];
-        for group in query_groups.iter().flatten() {
+        for group in query_groups.iter().chain(&held_groups).flatten() {
             if let Some(hit) = written.get_mut(group.subject) {
                 *hit = true;
             }
@@ -1275,7 +1386,7 @@ impl Document {
         let query_protein = !self.head.nucleotide;
         let mut stale = Vec::with_capacity(queries.len());
         let locs: Vec<_> = request_queries.seq_locs().collect();
-        for (q, query) in queries.iter().enumerate() {
+        for (q, query) in queries[..own_queries].iter().enumerate() {
             // The report shows the first query whose Seq-id matches the result's
             // (`shown_of`; a query Bioseq's first id matches a later one's best
             // id, as gb `AB000011` and `AB000011.1`): its identity and length, of the
@@ -1364,41 +1475,38 @@ impl Document {
             if is_xml2 {
                 if holds_back {
                     if ends_held(&self.held_iters, q_stale.result_id()) {
+                        let groups = HeldGroups {
+                            object: &query_groups,
+                            kept: &held_groups,
+                        };
+                        let made = make_held(
+                            std::mem::take(&mut self.held_iters),
+                            &groups,
+                            &mut |groups, data| {
+                                let taxonomy = &mut tax_printer;
+                                maker.fill_hits(
+                                    groups,
+                                    &object_subjects,
+                                    taxonomy,
+                                    None,
+                                    false,
+                                    data,
+                                )
+                            },
+                        )?;
                         flush_held_iters(
-                            &mut self.held_iters,
+                            made,
                             &mut self.writer,
                             &self.head,
                             &query_scope,
-                            Some(&scope),
                             &mut self.buf,
                             output,
                             diag,
                         )?;
                     }
-                    let mut data = HitData::default();
-                    let hits = maker.fill_hits(
-                        groups,
-                        &object_subjects,
-                        &mut tax_printer,
-                        None,
-                        false,
-                        &mut data,
-                    )?;
-                    self.held_iters.push(HeldIter {
-                        seq_id: q_stale.seq_id.clone().map(Cow::Owned),
-                        result_id: q_stale.result_id().cloned().map(Cow::Owned),
-                        location: q_stale.location.as_deref().cloned().map(Cow::Owned),
-                        id: Cow::Owned(q_stale.id.clone()),
-                        title: Cow::Owned(q_stale.title.clone()),
-                        fasta_id: Cow::Owned(q_stale.fasta_id.clone()),
-                        len: q_stale.len,
-                        stats: obj_stats,
-                        masks: q_masks,
-                        result,
-                        hits: hits.into_iter().map(HeldHit::into_owned).collect(),
-                        data,
-                        subjects: Vec::new(),
-                    });
+                    let set = HeldSet::Object(q_idx);
+                    let report = HeldReport::new(q_stale, obj_stats, q_masks, result, set);
+                    self.held_iters.push(report);
                     continue;
                 }
                 let conflicted =
@@ -1415,7 +1523,6 @@ impl Document {
                 )?;
                 let iter = HeldIter {
                     seq_id: q_stale.seq_id.as_ref().map(Cow::Borrowed),
-                    result_id: q_stale.result_id().map(Cow::Borrowed),
                     location: q_stale.location.as_deref().map(Cow::Borrowed),
                     id: Cow::Borrowed(&q_stale.id),
                     title: Cow::Borrowed(&q_stale.title),
@@ -1426,7 +1533,6 @@ impl Document {
                     result,
                     hits,
                     data,
-                    subjects: Vec::new(),
                 };
                 let place = HeldPlace {
                     joins_held: false,
@@ -1541,52 +1647,47 @@ impl Document {
         if is_xml2 {
             self.subject_ties = scope.untitled_ties();
         }
-        if let Some(lookups) = scope.subject_scope().filter(|_| is_xml2) {
-            // Object 1: the answers that its lookups made before its held tail (written after
-            // the `-subject` Bioseqs are added again) stay in the scope. A held tail looks its
-            // rows up at its flush (`rebind_held`: its subject ids and their answers here), of
-            // query Bioseqs or of query locations (cell `LFe` of WKFL3-16f), and one of query
-            // locations its location too (`QueryScope::conflicted`).
-            let tail = query_groups.len().saturating_sub(self.held_iters.len());
-            // The reports held from earlier objects, whose subject ids their own object noted
-            // (this object's are noted below): this object's answers, which their flush past it
-            // applies (`note_later`; cell `LFe` of WKFL3-16f).
-            for iter in &mut self.held_iters {
-                note_later(iter, &scope);
+        if last {
+            // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:489-491
+            // The archive's last object: `PrintEpilog` flushes the held report in the scope
+            // that it left, and nothing comes between.
+            let groups = HeldGroups {
+                object: &query_groups,
+                kept: &held_groups,
+            };
+            let made = make_held(
+                std::mem::take(&mut self.held_iters),
+                &groups,
+                &mut |groups, data| {
+                    let taxonomy = &mut tax_printer;
+                    maker.fill_hits(groups, &object_subjects, taxonomy, None, false, data)
+                },
+            )?;
+            flush_held_iters(
+                made,
+                &mut self.writer,
+                &self.head,
+                &query_scope,
+                &mut self.buf,
+                output,
+                diag,
+            )?;
+        } else {
+            if let Some(lookups) = scope.subject_scope().filter(|_| is_xml2) {
+                // Object 1: the answers that its lookups made before its held tail (written
+                // after the `-subject` Bioseqs are added again) stay in the scope; a held tail
+                // looks its rows up at its flush (`PrefetchAligns::held`).
+                let tail = query_groups.len().saturating_sub(self.held_iters.len());
+                if !self.subject_kept.readded {
+                    self.subject_kept.answers.keep_from(lookups, tail);
+                }
             }
-            if !self.subject_kept.readded {
-                self.subject_kept.answers.keep_from(lookups, tail);
-            }
-            // A subject id that the scope keeps keeps its answer at the flush; the others are
-            // noted, with the `Hit` of the Bioseq that the data source gives for the id where the
-            // object's answer is another (a later object's prefetch binds the id to it).
-            let kept = &self.subject_kept.answers;
-            let held = self.held_iters.iter_mut().rev();
-            for (iter, groups) in held.zip(query_groups.iter().rev()) {
-                for (hit, group) in groups[..iter.hits.len()].iter().enumerate() {
-                    let align = group.aligns.first().expect("a Hit has a Seq-align");
-                    let id = align.seq_id(1).map_err(stop_error)?;
-                    if FoundKey::of(id).is_some_and(|key| kept.contains(&key)) {
-                        continue;
-                    }
-                    let answer = scope.subject_answer(id);
-                    let rebound = scope
-                        .subject_source(id)
-                        .filter(|&at| group.own.is_empty() && !answer_binds(&answer, at))
-                        .and_then(|at| {
-                            let protein = self.head.protein_subjects;
-                            let data = &mut iter.data;
-                            let made =
-                                maker.rebound_hit(group, at, protein, &mut tax_printer, data);
-                            made.map(|made| (at, made))
-                        });
-                    iter.subjects.push(HeldSubject {
-                        hit,
-                        id: id.clone(),
-                        answer,
-                        rebound,
-                        later: None,
-                    });
+            // A report held past its object keeps its Seq-aligns and its query (D93-5).
+            for report in &mut self.held_iters {
+                if let HeldSet::Object(q) = report.set {
+                    let set = &alignments[sets[q].clone()];
+                    let (query, hitlist) = (&queries[q], self.head.hitlist);
+                    report.set = kept_set(set, hitlist, query, &obj1_bioseqs, &subject_bioseqs);
                 }
             }
         }
@@ -1613,8 +1714,17 @@ impl Document {
 
     /// Formats an Error object that arrives after object 1 (D3): reuses `stale_queries` from the
     /// previous request with 0 hits, `"No hits found"`, and zero statistics (or -1 for psiblast).
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:457-481
-    pub(super) fn error_object(&mut self, output: &mut Output<'_>, diag: &mut Diag) -> Result<()> {
+    /// A held XML2/JSON report that one of its results ends, or that it ends as the archive's
+    /// last object (`last`), is flushed with its `Hit`s made in the scope of its re-add
+    /// (`made_at_error`, of the run's inputs `run`).
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:457-491
+    pub(super) fn error_object(
+        &mut self,
+        run: RunInputs<'_>,
+        last: bool,
+        output: &mut Output<'_>,
+        diag: &mut Diag,
+    ) -> Result<()> {
         let psi_task = self.head.program == EProgram::PsiBlast;
         let ancillary = Ancillary::of_archive((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0, psi_task, false);
         let obj_stats = XmlStats::of_archive(&ancillary, 0);
@@ -1623,49 +1733,28 @@ impl Document {
         if self.obj1_queries.is_some() {
             self.subject_kept.readded = true;
         }
-        let query_scope = QueryScope::new(
-            self.obj1_queries.as_ref(),
-            &self.obj1_located,
-            &self.added_query_counts,
-            self.subject_kept.kept(),
-        );
         let is_xml2 = self.writer.is_xml2();
         let holds_back = self.writer.holds_back();
 
         for q_idx in 0..self.stale_queries.len() {
             if holds_back {
                 if ends_held(&self.held_iters, self.stale_queries[q_idx].result_id()) {
-                    flush_held_iters(
-                        &mut self.held_iters,
-                        &mut self.writer,
-                        &self.head,
-                        &query_scope,
-                        None,
-                        &mut self.buf,
-                        output,
-                        diag,
-                    )?;
+                    self.flush_at_error(run, output, diag)?;
                 }
+                // An Error object's result has no alignments: the trim keeps its empty set.
                 let q_stale = &self.stale_queries[q_idx];
-                self.held_iters.push(HeldIter {
-                    seq_id: q_stale.seq_id.clone().map(Cow::Owned),
-                    result_id: q_stale.result_id().cloned().map(Cow::Owned),
-                    location: q_stale.location.as_deref().cloned().map(Cow::Owned),
-                    id: Cow::Owned(q_stale.id.clone()),
-                    title: Cow::Owned(q_stale.title.clone()),
-                    fasta_id: Cow::Owned(q_stale.fasta_id.clone()),
-                    len: q_stale.len,
-                    stats: obj_stats,
-                    masks: Vec::new(),
-                    // An Error object's result has no alignments: the trim keeps its empty set.
-                    result: ResultSet::Searched,
-                    hits: Vec::new(),
-                    data: HitData::default(),
-                    subjects: Vec::new(),
-                });
+                let (searched, empty) = (ResultSet::Searched, HeldSet::Empty);
+                let report = HeldReport::new(q_stale, obj_stats, Vec::new(), searched, empty);
+                self.held_iters.push(report);
                 continue;
             }
             let q_stale = &self.stale_queries[q_idx];
+            let query_scope = QueryScope::new(
+                self.obj1_queries.as_ref(),
+                &self.obj1_located,
+                &self.added_query_counts,
+                self.subject_kept.kept(),
+            );
             let conflicted = is_xml2
                 && query_scope.conflicted(q_stale.seq_id.as_ref(), q_stale.location.as_deref());
             let xml_query = XmlQuery {
@@ -1703,29 +1792,53 @@ impl Document {
             hit_posts.document(doc_posts);
             flush_hit_posts(&self.buf, &hit_posts, q_idx, serial_end, output, diag)?;
         }
+        if last && !self.held_iters.is_empty() {
+            // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:489-491
+            // The archive's last object: `PrintEpilog` flushes the held report in the scope
+            // that the re-add left.
+            self.flush_at_error(run, output, diag)?;
+        }
         Ok(())
     }
 
-    /// Closes the document on clean EOF (`PrintEpilog`, `blast_formatter.cpp:491`).
+    /// Flushes the held XML2/JSON report at an Error object (`error_object`), its `Hit`s made in
+    /// the scope of the object's re-add (`made_at_error`, of the run's inputs `run`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2393
+    fn flush_at_error(
+        &mut self,
+        run: RunInputs<'_>,
+        output: &mut Output<'_>,
+        diag: &mut Diag,
+    ) -> Result<()> {
+        let made = made_at_error(
+            std::mem::take(&mut self.held_iters),
+            &self.head,
+            self.obj1_queries.as_ref(),
+            &mut self.subject_kept,
+            &mut self.subject_ties,
+            run,
+        )?;
+        let query_scope = QueryScope::new(
+            self.obj1_queries.as_ref(),
+            &self.obj1_located,
+            &self.added_query_counts,
+            self.subject_kept.kept(),
+        );
+        flush_held_iters(
+            made,
+            &mut self.writer,
+            &self.head,
+            &query_scope,
+            &mut self.buf,
+            output,
+            diag,
+        )
+    }
+
+    /// Closes the document on clean EOF (`PrintEpilog`, `blast_formatter.cpp:491`): the epilog
+    /// alone, as the archive's last object flushed the held XML2/JSON report at its end
+    /// (`object`, `error_object`).
     pub(super) fn finish(&mut self, output: &mut Output<'_>, diag: &mut Diag) -> Result<()> {
-        if !self.held_iters.is_empty() {
-            let query_scope = QueryScope::new(
-                self.obj1_queries.as_ref(),
-                &self.obj1_located,
-                &self.added_query_counts,
-                self.subject_kept.kept(),
-            );
-            flush_held_iters(
-                &mut self.held_iters,
-                &mut self.writer,
-                &self.head,
-                &query_scope,
-                None,
-                &mut self.buf,
-                output,
-                diag,
-            )?;
-        }
         self.buf.clear();
         let finished = self.writer.finish(&mut self.buf);
         let caught = self.writer.caught(finished)?;
@@ -1749,9 +1862,9 @@ impl Document {
 /// Whether NCBI's held XML2/JSON report of `held` ends before the results of the query id
 /// `result_id` (`StaleQuery::result_id`): it holds results and their first one's query id does
 /// not match `result_id` (`CSeq_id::Match`; no id matches none).
-fn ends_held(held: &[HeldIter<'_>], result_id: Option<&ParsedSeqId>) -> bool {
+fn ends_held(held: &[HeldReport], result_id: Option<&ParsedSeqId>) -> bool {
     held.first()
-        .is_some_and(|first| match (first.result_id.as_deref(), result_id) {
+        .is_some_and(|first| match (first.result_id.as_ref(), result_id) {
             (Some(a), Some(b)) => compare(a, b) != Sic::Yes,
             _ => true,
         })
@@ -1932,6 +2045,26 @@ struct HitGroup<'a, S> {
     own: Vec<(usize, usize)>,
 }
 
+/// The groups of result sets `groups` with each subject an index among the object's `sources`
+/// subjects and its unscoped ids after them (`HitSubject::index`).
+fn indexed_groups(
+    groups: Vec<Vec<HitGroup<'_, HitSubject>>>,
+    sources: usize,
+) -> Vec<Vec<HitGroup<'_, usize>>> {
+    (groups.into_iter())
+        .map(|groups| {
+            (groups.into_iter())
+                .map(|group| HitGroup {
+                    subject: group.subject.index(sources),
+                    aligns: group.aligns,
+                    rows: group.rows,
+                    own: group.own,
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// The scope that `group_set` groups a result set's Seq-aligns in: the object's scope, its inputs
 /// and those of its lookups.
 struct GroupPlace<'p, 'b, 'r, 'db> {
@@ -2074,27 +2207,20 @@ struct HitOf<'s, 'n> {
     own: Vec<(usize, &'s SubjectSource, SubjectPos)>,
 }
 
-/// Flushes all buffered iterations of the currently held XML2/JSON query to `writer` and `output`.
+/// Writes the iterations of the currently held XML2/JSON query, their `Hit`s made at its flush
+/// (`make_held`), to `writer` and `output`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2393
 fn flush_held_iters(
-    held_iters: &mut Vec<HeldIter<'static>>,
+    iters: Vec<HeldIter<'_>>,
     writer: &mut DocWriter,
     head: &DocHead,
     query_scope: &QueryScope<'_, '_>,
-    flush_scope: Option<&ScopeBioseqs<'_, '_>>,
     buf: &mut Vec<u8>,
     output: &mut Output<'_>,
     diag: &mut Diag,
 ) -> Result<()> {
-    let mut iters = std::mem::take(held_iters);
     if iters.is_empty() {
         return Ok(());
-    }
-    for iter in &mut iters {
-        if let Some(scope) = flush_scope {
-            note_later(iter, scope);
-        }
-        rebind_held(iter)?;
     }
     head.report_data()?;
     let conflicted =
@@ -2145,100 +2271,287 @@ fn conflict_len(
     Ok(SubjectPos::from(length))
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
-/// Notes in each subject id of the held report `iter` (`HeldIter::subjects`) what the scope
-/// `scope` of a later XML2/JSON object (`ScopeBioseqs::readded`) answers for it now
-/// ([`LaterAnswer`]), which the report's flush applies (`rebind_held`): at that object's end,
-/// as NCBI's flush past the last object (`PrintEpilog`, or an Error object's) finds the scope
-/// that the last object left (cell `LFe` of WKFL3-16f: the second object's prefetch bound the
-/// id), and at a flush in that object, after its prefetch. A later object's note replaces an
-/// earlier one's.
-fn note_later(iter: &mut HeldIter<'_>, scope: &ScopeBioseqs<'_, '_>) {
-    if !scope.readded() {
-        return;
-    }
-    for held in &mut iter.subjects {
-        let answer = scope.subject_answer(&held.id);
-        let conflict = match answer {
-            Some(Err(SubjectMiss::Conflict { source, by_address })) => {
-                Some(conflict_len(scope, source, by_address))
+/// The values of the reports held past their objects (`held`, [`HeldSet::Kept`]), expanded for
+/// the object that flushes them: each kept result set's Seq-aligns (`sets`) and each one's query
+/// of its own ([`HeldQuery::Own`], `queries`; `None` for the others).
+#[derive(Default)]
+struct HeldValues {
+    sets: Vec<Vec<(u16, Value)>>,
+    queries: Vec<Option<(u16, Value)>>,
+}
+
+impl HeldValues {
+    /// The values of the kept reports of `held`.
+    fn of(held: &[HeldReport]) -> Self {
+        let mut values = HeldValues::default();
+        for report in held {
+            if let HeldSet::Kept { aligns, query } = &report.set {
+                let set = aligns.iter().map(|(ty, align)| (*ty, align.expand()));
+                values.sets.push(set.collect());
+                values.queries.push(match query {
+                    HeldQuery::Own(ty, bioseq) => Some((*ty, bioseq.expand())),
+                    _ => None,
+                });
             }
+        }
+        values
+    }
+
+    /// The values of the kept reports of `held` that an object flushes, whose results' query ids
+    /// are `result_ids`: where one of them ends the held report (`ends_held`) or the object is the
+    /// archive's last (`last`, whose end flushes it); none otherwise.
+    fn flushed<'i>(
+        held: &[HeldReport],
+        last: bool,
+        mut result_ids: impl Iterator<Item = Option<&'i ParsedSeqId>>,
+    ) -> Self {
+        let kept = held
+            .iter()
+            .any(|report| matches!(report.set, HeldSet::Kept { .. }));
+        if kept && (last || result_ids.any(|id| ends_held(held, id))) {
+            Self::of(held)
+        } else {
+            HeldValues::default()
+        }
+    }
+
+    /// The Seq-aligns of each kept result set (`PrefetchAligns::held`, `group_set`).
+    fn sets(&self) -> Vec<Vec<V<'_>>> {
+        (self.sets.iter())
+            .map(|set| set.iter().map(|(ty, align)| V::new(*ty, align)).collect())
+            .collect()
+    }
+
+    /// The queries of the kept reports of `held` (whose values these are) in the flushing
+    /// object's scope, after its own ([`HeldQuery`]): of object 1's query Bioseqs `obj1`, of the
+    /// `-subject` Bioseqs `subjects`, or their own; none for a database's sequence.
+    fn entries<'v>(
+        &'v self,
+        held: &[HeldReport],
+        obj1: &[Bioseq<'v>],
+        subjects: &[Bioseq<'v>],
+        believe: bool,
+    ) -> Vec<QueryEntry<'v>> {
+        let kept = held.iter().filter_map(|report| match &report.set {
+            HeldSet::Kept { query, .. } => Some(query),
             _ => None,
-        };
-        held.later = Some(LaterAnswer { answer, conflict });
+        });
+        kept.zip(&self.queries)
+            .filter_map(|(query, own)| match (query, own) {
+                (HeldQuery::Obj1(at), _) => obj1.get(*at).copied(),
+                (HeldQuery::Subject(at), _) => subjects.get(*at).copied(),
+                (HeldQuery::Own(..), Some((ty, value))) => Some(Bioseq::of(V::new(*ty, value))),
+                _ => None,
+            })
+            .map(|bioseq| QueryEntry::new(bioseq, believe))
+            .collect()
     }
 }
 
-/// Whether the scope's answer `answer` (`ScopeBioseqs::subject_answer`) binds the `-subject`
-/// Bioseq at `at`.
-fn answer_binds(answer: &Option<ScopeAnswer>, at: usize) -> bool {
-    matches!(answer, Some(Ok(Some(Finds::One(found)))) if *found == at)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157, 2935-2969
-/// The `Hit`s of the report `iter` held past its object, as NCBI makes them at its flush in a
-/// later XML2/JSON object, after that object added the `-subject` Bioseqs again and ran its
-/// prefetch, or past the last object, in the scope that the last object left: of each subject
-/// id noted at the object's end (`HeldIter::subjects`: the ids that the scope does not keep), the
-/// latest later object's answer ([`note_later`]; none keeps the `Hit`). The answer of the
-/// report's object keeps its `Hit`; the
-/// Bioseq that the data source gives (`HeldSubject::rebound`), which the next object's prefetch
-/// bound, makes it that Bioseq's `Hit`, made at the report's object (`HspMaker::rebound_hit`;
-/// cells `Fi`, `Fj` of WKFL3-16d: its names, length and letters); two copies
-/// (`SubjectMiss::Conflict`, as a `Hit` of the flush's own object,
-/// `ScopeBioseqs::subject_conflict`) make it the `catch`'s: the Seq-id alone
-/// (`SubjectNames::of_unloaded`), the data source's length (`conflict_len`) and its HSPs of their
-/// scores alone (`OwnedHsp::unaligned`); cell `Ff` of WKFL3-16a (NCBI BLAST+ 2.17.0, rc 0,
-/// twice), or `F3w` of WKFL3-16j2 where the data source has several alike. Any other answer is
-/// refused (`HELD_SUBJECT_CHANGED`), as is a `Hit` whose making threw where the new one's does
-/// not (the `Hit`s after it would be made).
-fn rebind_held(iter: &mut HeldIter<'_>) -> Result<()> {
-    let subjects = std::mem::take(&mut iter.subjects);
-    for held in subjects {
-        let Some(later) = held.later else {
-            continue;
-        };
-        let hit = &mut iter.hits[held.hit];
-        let now = later.answer;
-        if now == held.answer {
-            continue;
-        }
-        if let Some((at, rebound)) = held.rebound {
-            // A later object's prefetch bound the id to the Bioseq that the data source gives:
-            // the `Hit` of that Bioseq, whose making may end the report.
-            if answer_binds(&now, at) && (!hit.throws() || rebound.throws()) {
-                let ends = rebound.throws();
-                *hit = rebound;
-                if ends {
-                    iter.hits.truncate(held.hit + 1);
-                    break;
-                }
-                continue;
+/// The result set `set` of a held report as it is kept past its object ([`HeldSet::Kept`]): a
+/// compact copy of each Seq-align up to the last one that the pruning to `hitlist` subjects
+/// keeps (`prune_seqalign_len`; the grouping reads no other), and the query `query` whose
+/// sequence its rows read, by its place: one of object 1's query Bioseqs `obj1`, one of the
+/// `-subject` Bioseqs `subjects`, else a copy of its own Bioseq ([`HeldQuery`]).
+fn kept_set(
+    set: &[V<'_>],
+    hitlist: u32,
+    query: &QueryEntry<'_>,
+    obj1: &[Bioseq<'_>],
+    subjects: &[Bioseq<'_>],
+) -> HeldSet {
+    let kept = prune_seqalign_len(set, hitlist, |_, _| {}).unwrap_or(set.len());
+    let aligns = set[..kept]
+        .iter()
+        .map(|align| (align.ty, CompactValue::compact(align.value)))
+        .collect();
+    let at = |bioseqs: &[Bioseq<'_>], bioseq: Bioseq<'_>| {
+        bioseqs.iter().position(|b| b.place() == bioseq.place())
+    };
+    let query = match query.bioseq() {
+        None => HeldQuery::None,
+        Some(bioseq) => match (at(obj1, bioseq), at(subjects, bioseq)) {
+            (Some(at), _) => HeldQuery::Obj1(at),
+            (None, Some(at)) => HeldQuery::Subject(at),
+            (None, None) => {
+                let value = bioseq.value();
+                HeldQuery::Own(value.ty, CompactValue::compact(value.value))
             }
-        }
-        let (Some(len), false) = (later.conflict, hit.throws()) else {
-            return Err(refused(HELD_SUBJECT_CHANGED));
+        },
+    };
+    HeldSet::Kept { aligns, query }
+}
+
+/// The groups of the result sets of a flushing object and of the reports kept past their
+/// objects that it groups ([`HeldValues`]), of which `make_held` makes held reports' `Hit`s.
+struct HeldGroups<'g, 'r> {
+    object: &'g [Vec<HitGroup<'r, usize>>],
+    kept: &'g [Vec<HitGroup<'r, usize>>],
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2393
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:750-760
+/// The held reports `reports` with their `Hit`s, which NCBI makes at the report's flush, in
+/// order, by `fill` (`HspMaker::fill_hits` of the flushing scope): of a result set of the
+/// flushing object its groups (`groups.object`), of one kept past its object the next of
+/// `groups.kept`, of an Error object's none.
+fn make_held<'g, 'r, 'n>(
+    reports: Vec<HeldReport>,
+    groups: &HeldGroups<'g, 'r>,
+    fill: &mut dyn FnMut(&'g [HitGroup<'r, usize>], &mut HitData) -> Result<Vec<HeldHit<'n>>>,
+) -> Result<Vec<HeldIter<'n>>> {
+    let mut kept = groups.kept.iter();
+    let mut made = Vec::with_capacity(reports.len());
+    for report in reports {
+        let of: &'g [HitGroup<'r, usize>] = match report.set {
+            HeldSet::Empty => &[],
+            HeldSet::Object(q) => &groups.object[q],
+            HeldSet::Kept { .. } => kept
+                .next()
+                .expect("the flushing object groups every kept report"),
         };
-        let mut fasta_id = Vec::new();
-        crate::seqid::label::fasta(&held.id, &mut fasta_id);
-        hit.names = Cow::Owned(SubjectNames::of_unloaded(fasta_id));
-        hit.slen = len?;
-        hit.tax_note.clear();
-        for hsp in &mut iter.data.hsps[hit.hsps.clone()] {
-            *hsp = OwnedHsp {
-                caught: hsp.caught,
-                ..OwnedHsp::unaligned(HspScores {
-                    score: hsp.score,
-                    bit_score: hsp.bit_score,
-                    evalue: hsp.evalue,
-                    alignment_identities: hsp.alignment_identities,
-                })
-            };
+        let mut data = HitData::default();
+        let hits = fill(of, &mut data)?;
+        made.push(report.made(hits, data));
+    }
+    Ok(made)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:479-491
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2393
+/// The held reports `reports` with their `Hit`s made at an Error object's flush, in the scope of
+/// its re-add (no Seq-align of its own and no prefetch): of the queries of the reports kept past
+/// their objects ([`HeldValues::entries`]: object 1's query Bioseqs of `obj1`, the `-subject`
+/// Bioseqs, their own), the rows of their result sets looked up as the flush of a search object
+/// does (`PrefetchAligns::held`, with the answers that the one scope keeps, `kept`, which then
+/// keeps these too, and the untitled ties of the earlier objects, `ties`, which these update),
+/// then grouped and made (`make_held`, `HspMaker::fill_hits`) with the document's `head` and the
+/// run's inputs `run` (cells `Fe1_15`, `Fe1_16` of WKFL3-17c of line RG-F3 item WKF-L3, NCBI
+/// BLAST+ 2.17.0, rc 0, twice: the `catch`'s `Hit`).
+fn made_at_error(
+    reports: Vec<HeldReport>,
+    head: &DocHead,
+    obj1: Option<&Queries>,
+    kept: &mut SubjectKept,
+    ties: &mut Vec<usize>,
+    run: RunInputs<'_>,
+) -> Result<Vec<HeldIter<'static>>> {
+    let values = HeldValues::of(&reports);
+    if values.sets.is_empty() {
+        let groups = HeldGroups {
+            object: &[],
+            kept: &[],
+        };
+        return make_held(reports, &groups, &mut |_, _| Ok(Vec::new()));
+    }
+    let sets = values.sets();
+    let obj1_bioseqs = obj1.map(Queries::bioseqs).unwrap_or_default();
+    let subject_bioseqs = (head.subjects.as_ref())
+        .map(Subject::bioseqs)
+        .unwrap_or_default();
+    let queries = values.entries(&reports, &obj1_bioseqs, &subject_bioseqs, head.believe);
+    let inputs = head.object_inputs(run);
+    let mut scope =
+        ScopeBioseqs::with_query_ids(&queries, &subject_bioseqs, inputs.loaders, |at| {
+            queries[at].seq_ids()
+        });
+    let aligns = PrefetchAligns {
+        sets: &[],
+        alignments: &[],
+        held: &sets,
+        runs: false,
+        locations: true,
+        rows: RowIds::QuerySubject,
+        cut: head.hitlist,
+        headers: None,
+        kept: kept.kept(),
+    };
+    scope.replay_subjects(&aligns, STRUCTURED_FORMATS)?;
+    if let Some(lookups) = scope.subject_scope() {
+        kept.answers.keep_from(lookups, 0);
+    }
+    scope.carry_untitled_ties(ties);
+    let mut subjects = Subjects::default();
+    let made = MadeMaps::new(scope.queries.len(), scope.subjects.len());
+    let scope_inputs = ScopeInputs {
+        format: STRUCTURED_FORMATS,
+        ..inputs.scope()
+    };
+    let mut lookups = QueryLookups::new();
+    let mut unscoped: Vec<(Vec<u8>, SubjectPos)> = Vec::new();
+    let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
+    let mut groups = Vec::with_capacity(sets.len());
+    for set in &sets {
+        let place = GroupPlace {
+            scope: &scope,
+            inputs: &inputs,
+            scope_inputs: &scope_inputs,
+        };
+        groups.push(group_set(
+            set,
+            !head.formatter.gapped && !set.is_empty(),
+            head.hitlist,
+            &place,
+            GroupState {
+                lookups: &mut lookups,
+                subjects: &mut subjects,
+                unscoped: &mut unscoped,
+                subject_ids: &mut subject_ids,
+            },
+        )?);
+    }
+    let groups = indexed_groups(groups, subjects.sources.len());
+    let mut written = vec![false; subjects.sources.len()];
+    for group in groups.iter().flatten() {
+        if let Some(hit) = written.get_mut(group.subject) {
+            *hit = true;
         }
     }
-    Ok(())
+    let (mut names, mut lengths, taxdb_notes) = build_subject_names(
+        &subjects.sources,
+        &written,
+        &scope,
+        inputs.database.map(|(_, db)| db),
+        inputs.taxdb,
+        head.protein_subjects,
+        true,
+    )?;
+    for (fasta_id, len) in unscoped {
+        names.push(SubjectNames::of_unloaded(fasta_id));
+        lengths.push(len);
+    }
+    *ties = scope.untitled_ties();
+    let mut maker = HspMaker {
+        scope: &scope,
+        lookups: &lookups,
+        inputs: &inputs,
+        codes: report_genetic_codes(inputs.options, true),
+        letters: LetterCache::new(inputs.formats()),
+        map_bufs: MapBuffers::default(),
+        made,
+        scratch: HitData::default(),
+    };
+    let mut tax_printer = taxdb_notes.printer();
+    let object_subjects = ObjectSubjects {
+        subjects: &subjects,
+        names: &names,
+        lengths: &lengths,
+    };
+    let groups = HeldGroups {
+        object: &[],
+        kept: &groups,
+    };
+    make_held(reports, &groups, &mut |groups, data| {
+        let hits = maker.fill_hits(
+            groups,
+            &object_subjects,
+            &mut tax_printer,
+            None,
+            false,
+            data,
+        )?;
+        Ok(hits.into_iter().map(HeldHit::into_owned).collect())
+    })
 }
 
 /// Where the report of a query whose `Hit`s were made before it (`HspMaker::fill_hits`) goes
@@ -2717,46 +3030,6 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
             )?;
         }
         Ok(hit)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3369
-    /// The `Hit` of a held report's subject group `group` (no Seq-align of its own subject) made of
-    /// the `-subject` Bioseq at `at` (`protein`: the run's subjects are proteins), its HSPs into
-    /// `data`: the Bioseq that the data source gives for its subject id
-    /// (`ScopeBioseqs::subject_source`), which a later object's prefetch binds where no lookup
-    /// kept the id, so that the report's flush writes its `Hit` of that Bioseq
-    /// (`rebind_held`; cells `Fi`, `Fj` of WKFL3-16d of line RG-F3 item WKF-L3, NCBI BLAST+ 2.17.0
-    /// rc 0, twice). `None` where its making is refused: the flush then refuses the report where
-    /// it reads that Bioseq, and nothing of it is kept.
-    fn rebound_hit(
-        &mut self,
-        group: &HitGroup<'r, usize>,
-        at: usize,
-        protein: bool,
-        taxonomy: &mut TaxdbPrinter<'_>,
-        data: &mut HitData,
-    ) -> Option<HeldHit<'static>> {
-        let bioseq = self.scope.subjects[at];
-        let (names, length) =
-            bioseq_subject_names(self.scope, bioseq, Some(at), protein, true).ok()?;
-        let source = SubjectSource::Bioseq(at);
-        let subject = HitOf {
-            source: Some(&source),
-            names: Cow::Owned(names),
-            length,
-            na: !bioseq_protein(bioseq),
-            own: Vec::new(),
-        };
-        let kept = (data.hsps.len(), data.ops.len(), data.rows.len());
-        match self.fill_hit(group, subject, taxonomy, Vec::new(), false, data) {
-            Ok(hit) => Some(hit.into_owned()),
-            Err(_) => {
-                data.hsps.truncate(kept.0);
-                data.ops.truncate(kept.1);
-                data.rows.truncate(kept.2);
-                None
-            }
-        }
     }
 
     /// Collects the HSPs of one subject group into `data` (their range is `HeldHit::hsps` of

@@ -161,7 +161,8 @@ impl CompactValue {
     }
 
     /// The bytes the compact form holds on the heap (its node bytes and Seq-id handles; the
-    /// Seq-ids themselves are shared with the value it was made of).
+    /// Seq-ids themselves are shared with the value it was made of): the tests' measure.
+    #[cfg(test)]
     pub(crate) fn heap_bytes(&self) -> usize {
         self.bytes.len() + self.ids.len() * std::mem::size_of::<Arc<ParsedSeqId>>()
     }

@@ -2179,43 +2179,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// What the object's scope answers now for the `Hit` of the Seq-align subject id `id`:
     /// `None` where a query Bioseq holds it, else the `-subject` Bioseqs' answer
-    /// (`subjects_holding`). A report held past its object compares the answers of its object
-    /// and of the object of its flush (`structured::rebind_held`).
+    /// (`subjects_holding`).
     pub(super) fn subject_answer(&self, id: &ParsedSeqId) -> Option<ScopeAnswer> {
         let own = OwnKeys::of(id);
         if !matches!(self.queries_holding_own(&own, id), Ok(None)) {
             return None;
         }
         Some(self.subjects_holding(&own, id))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3369
-    /// The `-subject` Bioseq (position) that the data source gives for the Seq-align subject id
-    /// `id`, where it gives one and no query Bioseq holds `id`: what a later XML2/JSON object's
-    /// prefetch binds a handle to that no lookup kept (`SubjectScope::find_by_source`). A report
-    /// held past its object makes its `Hit` of that Bioseq too where its object's answer is
-    /// another (`structured::rebind_held`).
-    pub(super) fn subject_source(&self, id: &ParsedSeqId) -> Option<usize> {
-        let own = OwnKeys::of(id);
-        if !matches!(self.queries_holding_own(&own, id), Ok(None)) {
-            return None;
-        }
-        let found = self.with_blockers(|blockers| {
-            let ranks = || self.handle_ranks();
-            subject_finds(
-                &self.subject_ids,
-                None,
-                self.subjects,
-                &own,
-                id,
-                blockers,
-                ranks,
-            )
-        });
-        match found {
-            Ok(Some(Finds::One(at))) => Some(at),
-            _ => None,
-        }
     }
 }
 
@@ -4621,6 +4591,7 @@ pub(super) fn print_object(
     let aligns = PrefetchAligns {
         sets,
         alignments,
+        held: &[],
         runs: prefetches(prefetch_limit, sets),
         locations: true,
         rows: RowIds::Fields(row_lookups),
@@ -5189,13 +5160,18 @@ const UNRESOLVED_FRAME: &str =
 /// reach (`cut`, `PruneSeqalign`'s; `u32::MAX`: every one) and, where outfmt 7's header of each
 /// result set names a `-subject` Bioseq (`BL2SEQ_LEGACY`, no database: `subject_header_texts`),
 /// the run's index of its first subject (`headers`, `ObjectInputs::subject_index`; `None`
-/// elsewhere), and the answers that XML2/JSON's one scope keeps where the object is one of
+/// elsewhere), the answers that XML2/JSON's one scope keeps where the object is one of
 /// objects 2..N (`kept`, [`SubjectScope::seed`]: of its query Bioseqs or of its query locations;
-/// `None` elsewhere).
+/// `None` elsewhere), and the result sets of an earlier object's held XML2/JSON report whose
+/// flush this object makes (`held`, each the Seq-aligns that its pruning reads; empty
+/// elsewhere): NCBI makes that report's `Hit`s at the flush, after this object's prefetch and
+/// before the result sets of this object that join or follow it, so the rows of `held` are the
+/// first of the plan's result sets and the prefetch does not read them.
 #[derive(Clone, Copy)]
 pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) sets: &'p [std::ops::Range<usize>],
     pub(super) alignments: &'p [V<'a>],
+    pub(super) held: &'p [Vec<V<'a>>],
     pub(super) runs: bool,
     pub(super) locations: bool,
     pub(super) rows: RowIds<'p>,
@@ -5483,8 +5459,8 @@ struct ScopeHeld<'h, 'r> {
 /// `-subject` Bioseqs again before each object 2..N): of each object's lookups before its held
 /// tail ([`Self::keep_from`]), a lookup that found two copies ([`SubjectMiss::Conflict`])
 /// resolving nothing; an object 2..N starts from them ([`SubjectScope::seed`]). The rows of the
-/// held tail are looked up again at its flush, after the next object's re-add and prefetch
-/// (`structured::rebind_held`).
+/// held tail are looked up at its flush, after the next object's re-add and prefetch
+/// ([`PrefetchAligns::held`]).
 #[derive(Default)]
 pub(super) struct KeptAnswers {
     answers: FxHashMap<FoundKey, ScopeAnswer>,
@@ -6008,7 +5984,9 @@ impl SubjectScope {
     ///    them by the data source ([`Self::find_by_source`]); an id that none holds and that
     ///    NCBI's servers are asked for is refused ([`PREFETCH_ELSEWHERE`]). Where one of NCBI's
     ///    exceptions ends its reads, none (where LOSAT refuses them, `prefetch_object` refuses).
-    /// 2. For each result set in order: its query location's lookup where the format makes one
+    /// 2. The rows of the result sets of an earlier object's held XML2/JSON report that the
+    ///    object flushes (`plan.held`), whose `Hit`s NCBI makes at the flush.
+    /// 3. For each result set in order: its query location's lookup where the format makes one
     ///    (`plan.locations`; SAM does not), then of each Seq-align of the first `plan.cut`
     ///    subjects (`PruneSeqalign`) the Seq-ids of the rows that the format looks up
     ///    (`plan.rows`; the organism report's [`RowIds::TaxSubjects`] and the pairwise reports'
@@ -6057,7 +6035,12 @@ impl SubjectScope {
             }
         }
         let mut answers = Vec::with_capacity(locations.len());
+        // The rows of a held report that the object's flush makes (`plan.held`), at the
+        // prefetch's turn: no location of theirs is looked up again (`QueryScope::conflicted`).
         let mut stopped = false;
+        for set in plan.held {
+            stopped = stopped || !self.rows_of(held, set, plan.rows, plan.cut);
+        }
         let mut header = plan.headers;
         for at in 0..locations.len().max(plan.sets.len()) {
             // The lookups of the result set `at` (`kept_before`; the prefetch's are turn 0).

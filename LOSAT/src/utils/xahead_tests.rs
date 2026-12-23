@@ -24,6 +24,7 @@ fn ordered_sum(n: usize, window: usize, helpers: usize, form: &str) -> (u64, Vec
     let ahead = match form {
         "leaving" => Ahead::x_new_leaving(window),
         "napping" => Ahead::x_new_napping(window),
+        "flow" => Ahead::x_new_flow_napping(window, false),
         _ => Ahead::new(window),
     };
     let mut kept: Vec<usize> = Vec::new();
@@ -80,6 +81,8 @@ fn x_ahead_owner_result_is_independent_of_helpers() {
             assert_eq!(ordered_sum(5000, window, helpers, "leaving"), serial);
             // And whose waits nap (BLASTX's composition redo).
             assert_eq!(ordered_sum(5000, window, helpers, "napping"), serial);
+            // Whose waits nap and whose helpers stay (the flow across BLASTX chunks).
+            assert_eq!(ordered_sum(5000, window, helpers, "flow"), serial);
         }
     }
 }

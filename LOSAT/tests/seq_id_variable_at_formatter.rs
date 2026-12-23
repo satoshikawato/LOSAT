@@ -194,7 +194,12 @@ fn blastn_ends_at_its_formatter_before_it_reads_a_query() {
     for (subjects, outfmt, variable, words) in [
         (&database, "13", false, xinclude),
         (&subject, "13", false, xinclude),
-        (&database, "6", true, "the environment variable SEQ_ID_AVOID_GI"),
+        (
+            &database,
+            "6",
+            true,
+            "the environment variable SEQ_ID_AVOID_GI",
+        ),
     ] {
         let label = format!("{subjects:?} -outfmt {outfmt} variable {variable}");
         let from_file = run(
@@ -202,8 +207,11 @@ fn blastn_ends_at_its_formatter_before_it_reads_a_query() {
             &command_line("blastn", &file, subjects, outfmt),
             variable,
         );
-        let (mut command, _files) =
-            losat(&dir, &command_line("blastn", "-", subjects, outfmt), variable);
+        let (mut command, _files) = losat(
+            &dir,
+            &command_line("blastn", "-", subjects, outfmt),
+            variable,
+        );
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

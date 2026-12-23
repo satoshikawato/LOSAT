@@ -483,13 +483,16 @@ fn translated_rows_show_the_masks_of_their_frame() {
 }
 
 /// A plan of one query whose Seq-aligns are in the runs `align_s_idx`, the sources of `runs` (the
-/// first `hits` the runs'), and the `joined_aligns`.
+/// first `hits` the runs'), and the `joined_aligns`; each run's first Seq-align id is `RUN_ID`
+/// (the run's source's parsed subject, `run_parsed`).
 fn plan_of(
     align_s_idx: Vec<u32>,
     runs: Vec<u32>,
     hits: usize,
     joined_aligns: Vec<(usize, usize)>,
 ) -> PlannedQuery<'static> {
+    static RUN_ID: ParsedSeqId = ParsedSeqId::Gi(1);
+    let run_ids = vec![&RUN_ID; runs.len()];
     let hits_by_runs =
         !joined_aligns.is_empty() || bioseq_in_hits(runs[..hits].iter().copied().enumerate());
     PlannedQuery {
@@ -508,8 +511,9 @@ fn plan_of(
         unread_from: usize::MAX,
         placeholders: Vec::new(),
         query_id: None,
-        run_ids: Vec::new(),
+        run_ids,
         ids_shared: false,
+        ids_differ: false,
         table_unchecked: false,
         sort_unchecked: false,
         table_rows: 0,
@@ -1387,4 +1391,71 @@ fn a_read_error_of_a_query_named_database_subject_keeps_the_reader_s_refusal() {
         );
         assert_eq!(got, other, "outfmt {outfmt}");
     }
+}
+
+#[test]
+fn run_parsed_gives_another_text_of_a_no_bioseq_id_its_own_subject() {
+    // A source that no Bioseq holds (`lcl|nowhere`) whose run's first Seq-align id is another
+    // text of it (`lcl|NOWHERE`): the run's subject is that id's alone; the source's own text
+    // keeps the source's subject.
+    use crate::seqid::model::ObjectId;
+    let local = |text: &[u8]| ParsedSeqId::Local(ObjectId::Str(text.to_vec()));
+    let source = Arc::new(ParsedSubject::no_bioseq(local(b"nowhere")));
+    let shown = SourceShown {
+        title: Arc::from(&b""[..]),
+        parsed: Some(Arc::clone(&source)),
+        source: SourceTaxname::default(),
+        length: 0,
+        oid: None,
+    };
+    let own = run_parsed(&shown, &local(b"NOWHERE")).unwrap();
+    assert!(!Arc::ptr_eq(&own, &source));
+    assert!(own.scope_finds_none());
+    assert_eq!(own.alignment_id(), &local(b"NOWHERE"));
+    assert_eq!(own.skipped_id(), b"NOWHERE");
+    let same = run_parsed(&shown, &local(b"nowhere")).unwrap();
+    assert!(Arc::ptr_eq(&same, &source));
+    // A source without a parsed subject stays without one.
+    let unparsed = SourceShown {
+        parsed: None,
+        ..shown
+    };
+    assert!(run_parsed(&unparsed, &local(b"NOWHERE")).is_none());
+}
+
+#[test]
+fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
+    // A Bioseq (a `-subject` record or a query) with the ids `ref|NM_000001.1|` and
+    // `gb|AB000001.1|` is parsed as its best id, `gb|AB000001.1|`; a run whose first Seq-align id
+    // is `ref|NM_000001.1|` has NCBI's line in place of each alignment name `NM_000001`
+    // (showalign.cpp:1976-1981): the report holds the Seq-align ids. Row 6hd_la_b_0h.
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use std::sync::LazyLock;
+    fn text(accession: &[u8]) -> crate::seqid::model::TextseqId {
+        crate::seqid::model::TextseqId {
+            accession: Some(accession.to_vec()),
+            version: Some(1),
+            ..Default::default()
+        }
+    }
+    static NM: LazyLock<ParsedSeqId> = LazyLock::new(|| ParsedSeqId::Other(text(b"NM_000001")));
+    static AB: LazyLock<ParsedSeqId> = LazyLock::new(|| ParsedSeqId::Genbank(text(b"AB000001")));
+    let ids = BelievedIds::new(vec![NM.clone(), AB.clone()], SeqLocStrand::Unknown);
+    let record = Some(Arc::new(ParsedSubject::of_record(&ids, b"t")));
+    assert_eq!(
+        record.as_deref().map(ParsedSubject::alignment_id),
+        Some(&*AB)
+    );
+    let gi = Some(Arc::new(ParsedSubject::no_bioseq(ParsedSeqId::Gi(1))));
+    let mut plan = plan_of(vec![0, 1], vec![0, 1], 2, Vec::new());
+    // Each run's first id (`RUN_ID`, gi 1) is its subject's, or the subject has no parsed id.
+    assert!(!plan.runs_differ(&[gi.clone(), gi.clone()]));
+    assert!(!plan.runs_differ(&[gi.clone(), None]));
+    // The run 1 of the record found by its best id: the same text.
+    plan.run_ids[1] = &AB;
+    assert!(!plan.runs_differ(&[gi.clone(), record.clone()]));
+    // Found by its other id.
+    plan.run_ids[1] = &NM;
+    assert!(plan.runs_differ(&[gi, record]));
 }

@@ -32,6 +32,7 @@ import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
 import { archiveLostParts, NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 import AlignmentsView from '../../src/ui/AlignmentsView.vue';
+import ResultNotices from '../../src/ui/ResultNotices.vue';
 import ResultsPanel from '../../src/ui/ResultsPanel.vue';
 import SubjectTable from '../../src/ui/SubjectTable.vue';
 import { optionText, renderHtml } from './support/ssr';
@@ -317,8 +318,10 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
       { occurrence: 3, position: 300, total: 0, rows: [] },
     ]);
     expect(state.occurrences[1]!.subjects.map((s) => s.values?.text?.total_score)).toEqual(['5.8 bits', '2.7 bits']);
-    // The hit list limit is each occurrence's: three subjects in the round, at most two in an occurrence.
-    expect(state.atSubjectLimit).toBe(false);
+    // The hit list limit is the round's (NCBI cuts the query's one hit list, then splits it by occurrence): three subjects
+    // in the round with -max_target_seqs 3 reach it, though no occurrence has more than two.
+    expect(state.atSubjectLimit).toBe(true);
+    expect(await renderHtml(ResultNotices, { state })).toContain('data-kind="subject-limit"');
     // The sort orders each table by its own values.
     results.setSubjectSort({ key: 'max_score', descending: false });
     expect(results.state.get().occurrences[0]!.subjects.map((s) => s.sIdx)).toEqual([2, 1]);
@@ -349,6 +352,37 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     const round = await renderHtml(SubjectTable, { results, state });
     expect(round).not.toContain('subject-occurrence');
     expect(round).toContain('aria-label="Subjects"');
+  });
+
+  it('says why outfmt 0 has no hits for a query whose first pattern occurrence found none, not a hit list limit', async () => {
+    // outfmt 0 writes "No hits found" for the query (NCBI's PrintPhiResult asks only the first occurrence): no HSP has a
+    // section in it, while outfmt 6 and 7 hold the HSPs of occurrences 2 and 3.
+    const LATER: readonly Spec[] = [
+      { q: 0, s: 1, round: 1, occurrence: [2, PHI_AT], bits: 5.8, e: 0.25, coords: [200, 230, 51, 81], shown: false },
+      { q: 0, s: 1, round: 1, occurrence: [3, PHI_AT], bits: 4.1, e: 0.9, coords: [300, 320, 90, 110], shown: false },
+      { q: 0, s: 0, round: 1, occurrence: [3, PHI_AT], bits: 2.7, e: 2.1, coords: [301, 316, 5, 20], shown: false },
+    ];
+    const notices = async (argv: readonly string[]) => {
+      const { results } = setup({ specs: LATER, argv });
+      await results.open('r1');
+      results.selectRound(1);
+      const state = results.state.get();
+      expect(state.outfmt0Subjects).toBe(0);
+      const html = await renderHtml(ResultNotices, { state });
+      return html.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ').replaceAll('&quot;', '"').replaceAll('&#39;', "'");
+    };
+    const html = await notices(PHI_ARGV);
+    expect(html).toContain('data-kind="outfmt0-phi-no-hits"');
+    expect(html).toContain(
+      'outfmt 0 writes "No hits found" for this query, because the first pattern occurrence (at position 20) found no hits: outfmt 0 then shows none of the later occurrences\' hits either. Their HSPs are in outfmt 6 and 7.',
+    );
+    expect(html).not.toContain('data-kind="outfmt0-partial"');
+    // -num_alignments of the tabular formats' size: outfmt 0 is the same search, with the same answer.
+    expect(await notices([...PHI_ARGV, '-num_alignments', '500', '-num_descriptions', '500'])).toContain('data-kind="outfmt0-phi-no-hits"');
+    // An outfmt 0 of its own search (another hit list size) may find hits in the first occurrence: the notice of that search.
+    const separate = await notices([...PHI_ARGV, '-num_alignments', '7']);
+    expect(separate).not.toContain('outfmt0-phi-no-hits');
+    expect(separate).toContain('data-kind="outfmt0-partial"');
   });
 });
 

@@ -692,8 +692,6 @@ export class ResultsBrowser {
     const hsps = selected === undefined ? [] : selected.rows.map((row) => this.hspEntry(loaded, row));
     const ranges = selected === undefined ? [] : this.rangeEntries(loaded, unfiltered.get(selected.sIdx)!, new Set(selected.rows));
     const limit = loaded.limits.maxTargetSeqs;
-    // A PHI-BLAST round keeps up to the limit's subjects in each occurrence's hit list.
-    const lists = query.occurrences.length > 0 ? query.occurrences : [query];
     this.set({
       subjects,
       occurrences,
@@ -701,7 +699,9 @@ export class ResultsBrowser {
       ranges,
       hidden: { subjects: filtered.hiddenSubjects, hsps: filtered.hiddenHsps },
       queryTotals: { subjects: query.subjects.length, hsps: query.hspCount },
-      atSubjectLimit: limit !== undefined && lists.some((list) => list.subjects.length > 0 && list.subjects.length >= limit),
+      // The hit list limit is the round's, a PHI-BLAST round's too: NCBI cuts the query's one hit list at the limit and only
+      // then splits it by pattern occurrence (NCBI's `PHIBlast_HSPResultsSplit`, blast_hits.c:3571-3632).
+      atSubjectLimit: limit !== undefined && query.subjects.length > 0 && query.subjects.length >= limit,
       outfmt0Subjects: query.subjects.filter((s) => out0SubjectRange(table, s.rows[0]!) !== undefined).length,
     });
   }

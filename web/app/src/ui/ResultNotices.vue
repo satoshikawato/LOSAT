@@ -34,6 +34,17 @@ const tabularError = computed(() => {
   const loaded = props.state.loaded;
   return loaded?.tabularError === undefined ? undefined : placeParts(loaded.tabularError, loaded.run);
 });
+/**
+ * The first pattern occurrence of psiblast's PHI-BLAST round, where it found no hits and outfmt 0 is the search of outfmt 6
+ * and 7: outfmt 0 then writes "No hits found" for the query and nothing of the later occurrences, whose HSPs outfmt 6 and 7
+ * hold (NCBI's `CBlastFormat::PrintPhiResult` asks only the first occurrence's results whether there are hits,
+ * blast_format.cpp:2110-2116). Undefined otherwise.
+ */
+const phiFirstEmpty = computed(() => {
+  const first = props.state.occurrences[0];
+  const sameSearch = outfmt0.value === undefined || !outfmt0.value.separate;
+  return first !== undefined && first.total === 0 && sameSearch ? { position: first.position } : undefined;
+});
 /** Why the selected query shows no HSP. */
 const reason = computed(() => noHspReason(props.state));
 /** What the engine wrote to the warnings (BLAST+'s "Query is Empty!"), as it wrote it. */
@@ -84,6 +95,12 @@ const plural = (count: number, one: string, many = `${one}s`) => `${formatCount(
       <p v-if="totals.subjects > 0 && outfmt0Error !== undefined" class="notice" data-testid="results-notice" data-kind="outfmt0-failed">
         outfmt 0 could not be written (its error is <PlaceWords :parts="outfmt0Error" />), so no alignment is linked to this query's
         {{ plural(totals.subjects, 'subject') }}. outfmt 6 and 7 hold the HSPs.
+      </p>
+      <p v-else-if="totals.subjects > 0 && phiFirstEmpty !== undefined" class="notice" data-testid="results-notice" data-kind="outfmt0-phi-no-hits">
+        outfmt 0 writes "No hits found" for this query, because the first pattern occurrence<template v-if="phiFirstEmpty.position !== undefined">
+          (at position {{ phiFirstEmpty.position }})</template
+        >
+        found no hits: outfmt 0 then shows none of the later occurrences' hits either. Their HSPs are in outfmt 6 and 7.
       </p>
       <p
         v-else-if="totals.subjects > 0 && state.outfmt0Subjects < totals.subjects && outfmt0 === undefined"

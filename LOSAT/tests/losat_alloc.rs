@@ -2,10 +2,12 @@
 //! installed as this process's, as in the `losat` binary: blocks keep their bytes across a
 //! `realloc` over and under its large-block size (128 KiB), blocks asked for zeroed read zero after
 //! the allocator reuses a freed block, blocks aligned past a page are served, and threads that
-//! allocate, resize and free at once keep their bytes. On 64-bit Linux with glibc also: its large
-//! blocks begin on a page, freed blocks do not pile up in the address space, and a forked child
-//! reads its own `/proc/<pid>/statm` and allocates although a thread of its parent held the idle
-//! list's lock at the fork. The bounds of its idle list and its lock are tested in the crate
+//! allocate, resize and free at once keep their bytes. On 64-bit Linux with glibc also: a freed
+//! block serves the next request of its size, a shorter one and (joined with the idle bytes next to
+//! it) a longer one, a zeroed reuse keeps which pages are resident, a block grows in place into the
+//! idle bytes after it, its large blocks begin on a page, freed blocks do not pile up in the
+//! address space, and a forked child reads its own `/proc/<pid>/statm` and allocates although a
+//! thread of its parent held the idle list's lock at the fork. The bounds of its idle list and its lock are tested in the crate
 //! (`src/utils/x_alloc_tests.rs`).
 
 use std::alloc::{alloc, alloc_zeroed, dealloc, realloc, Layout};
@@ -133,8 +135,8 @@ fn zeroed_blocks_read_zero_after_reuse() {
     // case frees is the closest idle block to its next request.
     let lay = |size| layout(size, 8);
     // The run's resident high water raised past every block below: a block touched whole, then
-    // an event while it is live (the anchor's allocation), so that the resident bound keeps the
-    // dirty blocks idle. The first dirty block takes the peak's block and gives back its tail.
+    // an event while it is live (the anchor's allocation). The first dirty block takes the peak
+    // block's first bytes; the rest stays idle after it.
     let peak = 24 * MIB;
     // SAFETY: nonzero sizes; each block is freed with its own layout.
     let anchor = unsafe {
@@ -147,9 +149,9 @@ fn zeroed_blocks_read_zero_after_reuse() {
         dealloc(std::hint::black_box(big), lay(peak));
         anchor
     };
-    let mut reused = 0;
-    // a dirty block freed, then zeroed requests of the same, a shorter and a longer size (the
-    // allocator takes the freed block for each: as it is, by giving back its tail, by growing it)
+    // a dirty block freed, then zeroed requests of the same, a shorter and a longer size (on
+    // 64-bit Linux with glibc the allocator takes the freed block for each: as it is, its first
+    // bytes, or joined again with the rest of the peak's block, which the first request split)
     for (dirty, want) in [
         (16 * MIB, 16 * MIB),
         (16 * MIB, 12 * MIB + 600 * KIB),
@@ -165,17 +167,16 @@ fn zeroed_blocks_read_zero_after_reuse() {
                 assert!(!p.is_null());
                 std::ptr::write_bytes(p, 0xa5, dirty);
                 dealloc(p, lay(dirty));
-                // the freed block stays idle: a request of its size takes it back
                 let p2 = alloc(lay(dirty));
+                // the freed block stays idle: a request of its size takes it back
+                #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
                 assert_eq!(p2, p, "{dirty}: the freed block is idle");
                 std::ptr::write_bytes(p2, 0xa5, dirty);
                 dealloc(p2, lay(dirty));
                 let q = alloc_zeroed(lay(want));
                 assert!(!q.is_null());
-                if want <= dirty {
-                    assert_eq!(q, p, "{dirty} -> {want}: the idle block taken");
-                }
-                reused += 1;
+                #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+                assert_eq!(q, p, "{dirty} -> {want}: the idle block taken");
                 let s = std::slice::from_raw_parts(q, want);
                 assert_eq!(s.iter().position(|&b| b != 0), None, "{dirty} -> {want}");
                 std::ptr::write_bytes(q, 0x5a, want);
@@ -183,7 +184,6 @@ fn zeroed_blocks_read_zero_after_reuse() {
             }
         }
     }
-    assert_eq!(reused, 15);
     // SAFETY: the anchor's block, with its layout.
     unsafe { dealloc(anchor, lay(128 * KIB)) };
     // a zeroed vector after dirty ones of the same size
@@ -342,6 +342,92 @@ fn vm_size_kib() -> usize {
         .expect("a size")
         .parse()
         .expect("KiB")
+}
+
+/// Which pages of `[p, p + len)` are resident (`mincore`, one entry per page).
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+fn resident_pages(p: *mut u8, len: usize) -> Vec<bool> {
+    // SAFETY: sysconf has no preconditions.
+    let pg = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+    let mut v = vec![0u8; len.div_ceil(pg)];
+    // SAFETY: `p` is page-aligned (a large block) and `v` has one byte per page of the range.
+    let rc = unsafe { libc::mincore(p.cast(), len, v.as_mut_ptr()) };
+    assert_eq!(rc, 0, "mincore");
+    v.iter().map(|&b| b & 1 != 0).collect()
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn zeroed_reuse_keeps_which_pages_are_resident() {
+    let _one = serial();
+    // SAFETY: sysconf has no preconditions.
+    let pg = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
+    let size = 2 * MIB + 3 * pg;
+    let lay = layout(size, 8);
+    // SAFETY: a nonzero size; the block is freed with its layout; madvise covers whole pages of it.
+    unsafe {
+        let p = std::hint::black_box(alloc(lay));
+        assert!(!p.is_null());
+        std::ptr::write_bytes(p, 0xa5, size);
+        // every page but the first two handed back, as pages its user never touched
+        assert_eq!(
+            libc::madvise(p.add(2 * pg).cast(), size - 2 * pg, libc::MADV_DONTNEED),
+            0
+        );
+        dealloc(std::hint::black_box(p), lay);
+        let q = std::hint::black_box(alloc_zeroed(lay));
+        assert_eq!(q, p, "the freed block taken");
+        // the pages the last user left resident stay resident (written zero, not faulted again);
+        // the others stay absent until touched
+        let res = resident_pages(q, size);
+        assert_eq!(&res[..2], &[true, true]);
+        assert_eq!(
+            res[2..].iter().position(|&r| r),
+            None,
+            "untouched pages absent"
+        );
+        *q.add(5 * pg) = 1;
+        let res = resident_pages(q, size);
+        assert_eq!(res.iter().filter(|&&r| r).count(), 3);
+        *q.add(5 * pg) = 0;
+        let s = std::slice::from_raw_parts(q, size);
+        assert_eq!(s.iter().position(|&b| b != 0), None);
+        dealloc(std::hint::black_box(q), lay);
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn a_block_grows_in_place_into_idle_bytes() {
+    let _one = serial();
+    // Sizes above every block the other tests leave idle (24 MiB at most), so that the freed
+    // block is the closest idle block to the next request.
+    let lay = |size| layout(size, 8);
+    // SAFETY: nonzero sizes; each block is freed or resized with its own layout.
+    unsafe {
+        let big = std::hint::black_box(alloc(lay(40 * MIB)));
+        assert!(!big.is_null());
+        std::ptr::write_bytes(big, 1, 40 * MIB);
+        dealloc(std::hint::black_box(big), lay(40 * MIB));
+        // its first bytes, the rest idle after them
+        let p = std::hint::black_box(alloc(lay(33 * MIB)));
+        assert_eq!(p, big);
+        fill(p, 33 * MIB, 7);
+        // grown into the idle bytes that follow: same place, no copy
+        let q = realloc(p, lay(33 * MIB), 36 * MIB);
+        assert_eq!(q, p, "grown in place");
+        assert_eq!(first_wrong(q, 33 * MIB, 7), None);
+        fill(q, 36 * MIB, 8);
+        // past them (the next request found no idle block that long): `mremap`, bytes kept
+        let r = realloc(q, lay(36 * MIB), 50 * MIB);
+        assert!(!r.is_null());
+        assert_eq!(first_wrong(r, 36 * MIB, 8), None);
+        // shrunk: its tail freed, the block in place
+        let t = realloc(r, lay(50 * MIB), 20 * MIB);
+        assert_eq!(t, r);
+        assert_eq!(first_wrong(t, 20 * MIB, 8), None);
+        dealloc(std::hint::black_box(t), lay(20 * MIB));
+    }
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]

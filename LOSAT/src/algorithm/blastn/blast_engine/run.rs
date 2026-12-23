@@ -9625,6 +9625,7 @@ fn check_batch_subject_finds(
                         title: &[],
                         length: *lengths.get(query)?,
                         letters: &[],
+                        source: None,
                     });
                 }
                 None => {}
@@ -11279,6 +11280,7 @@ fn run_in_pool(
                             record.seq_loc_believed(),
                             &record.title,
                             false,
+                            None,
                         )
                     })
                 };

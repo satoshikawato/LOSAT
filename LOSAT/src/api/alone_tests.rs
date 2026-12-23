@@ -246,6 +246,8 @@ struct Scripted {
     posts: Vec<u8>,
     runs: Vec<Option<usize>>,
     events: Vec<(usize, HspIndex, bool)>,
+    /// Whether each format holds a `FailsCallAt` after the call (`scripted_by`).
+    placed: Vec<bool>,
 }
 
 /// How the shared search of `scripted` meets each format: by place, `Diverge` (an error of the
@@ -290,6 +292,22 @@ fn scripted(
     alone_fails: &[usize],
     events: bool,
 ) -> Scripted {
+    let refusal = |_: usize, fails_alone: bool| match fails_alone {
+        true => FormatRefusal::FailsAlone,
+        false => FormatRefusal::FailsCall,
+    };
+    scripted_by(formats, &refusal, meets, alone_fails, events).0
+}
+
+/// [`scripted`] whose format at each place takes the refusal `refusal(place, fails_alone)`, with
+/// the call's result as it ends.
+fn scripted_by(
+    formats: &[(&str, bool)],
+    refusal: &dyn Fn(usize, bool) -> FormatRefusal,
+    meets: &[(usize, Meets)],
+    alone_fails: &[usize],
+    events: bool,
+) -> (Scripted, anyhow::Result<()>) {
     let mut sinks = vec![Vec::new(); formats.len()];
     let mut posts = Vec::new();
     let mut observed = Events::default();
@@ -300,20 +318,18 @@ fn scripted(
             .find(|(at, _)| *at == place)
             .map(|&(_, meets)| meets)
     };
-    let (result, refused) = {
+    let (result, refused, placed) = {
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
             html_posts: None,
             formats: formats
                 .iter()
                 .zip(sinks.iter_mut())
-                .map(|(&(outfmt, fails_alone), sink)| FormatOutput {
+                .enumerate()
+                .map(|(place, (&(outfmt, fails_alone), sink))| FormatOutput {
                     outfmt: outfmt.as_bytes(),
                     sink: OutputSink::Writer(sink),
-                    refusal: match fails_alone {
-                        true => FormatRefusal::FailsAlone,
-                        false => FormatRefusal::FailsCall,
-                    },
+                    refusal: refusal(place, fails_alone),
                 })
                 .collect(),
             diagnostics: &mut posts,
@@ -387,21 +403,29 @@ fn scripted(
             }
             Ok(())
         });
+        let placed: Vec<bool> = (outputs.formats.iter())
+            .map(|format| matches!(format.refusal, FormatRefusal::FailsCallAt(_)))
+            .collect();
         let refused: Vec<Option<String>> = outputs
             .formats
             .iter_mut()
             .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
             .collect();
-        (result, refused)
+        (result, refused, placed)
     };
-    Scripted {
-        result: result.map_err(|error| error.to_string()),
+    let scripted = Scripted {
+        result: match &result {
+            Ok(()) => Ok(()),
+            Err(error) => Err(error.to_string()),
+        },
         sinks,
         refused,
         posts,
         runs,
         events: observed.0,
-    }
+        placed,
+    };
+    (scripted, result)
 }
 
 // A call that the shared search serves whole is that search: no run alone, every format whole.
@@ -515,6 +539,68 @@ fn an_error_of_the_run_diverges_every_format() {
     );
     assert_eq!(fails.result, Err("format 0 alone".to_owned()));
     assert_eq!(fails.runs, [None, Some(0)]);
+}
+
+// A search of a library call of several searches (`api::run`'s searches of its groups, whose
+// formats fail the call at their places in it, `FormatRefusal::FailsCallAt` of `SpanCalls`, since
+// #2221) diverges as a call of one search: a format whose check meets an error of the call's model
+// is its run alone (before, such a search kept the model's error, a text of no format's run
+// alone). The error with which a format fails the call there, its run alone's or its own writer's
+// (`AloneExact`, not searched again), is noted at its place in the call, by which the call orders
+// the errors of its searches (`SpanCalls::after_step`), and each format gets its `FailsCallAt`
+// back. Here the search holds the call's formats at places 0 and 2, and a later search the format
+// at place 1, which may come before the error at place 2: the call holds that error and goes on
+// (keyed by the step's first place instead, 0, it would end the call at once).
+#[test]
+fn a_search_of_a_call_of_several_searches_diverges_and_keys_its_error_by_place() {
+    let calls = SpanCalls::of_steps(vec![Some(0), Some(2), Some(0)]).expect("two steps");
+    let places = [0, 2];
+    let at_places = |at: usize, fails_alone: bool| {
+        let refusal = match fails_alone {
+            true => FormatRefusal::FailsAlone,
+            false => FormatRefusal::FailsCall,
+        };
+        SpanCalls::refusal(Some(&calls), places[at], refusal)
+    };
+    let formats = [("6", false), ("7", false)];
+    let served = scripted_by(&formats, &at_places, &[], &[], false).0;
+    assert_eq!(served.result, Ok(()));
+    assert_eq!(served.runs, [None]);
+    assert_eq!(served.placed, [true, true]);
+    let diverged = scripted_by(&formats, &at_places, &[(1, Meets::Diverge)], &[], false).0;
+    assert_eq!(diverged.result, Ok(()));
+    assert_eq!(diverged.runs, [None, Some(1)]);
+    assert_eq!(diverged.sinks, [alone_bytes(b"6"), alone_bytes(b"7")]);
+    assert_eq!(diverged.placed, [true, true]);
+    for (meets, runs, own) in [
+        (Meets::Diverge, &[None, Some(1)][..], false),
+        (Meets::Own, &[None][..], true),
+    ] {
+        let (call, result) = scripted_by(&formats, &at_places, &[(1, meets)], &[1], false);
+        assert_eq!(call.runs, runs, "{own}");
+        assert_eq!(call.placed, [true, true], "{own}");
+        let error = result.as_ref().map_err(ToString::to_string).unwrap_err();
+        match own {
+            true => assert!(error.contains("format 1's own"), "{error}"),
+            false => assert_eq!(error, "format 1 alone"),
+        }
+        let mut held = None;
+        assert!(
+            SpanCalls::after_step(Some(&calls), 0, &mut held, result).is_ok(),
+            "{own}: the call holds the error at place 2 for the later search"
+        );
+        assert_eq!(
+            held.as_ref().map(|(key, _)| *key),
+            Some((false, 2)),
+            "{own}"
+        );
+        let ended = SpanCalls::after_step(Some(&calls), 2, &mut held, Ok(()));
+        assert_eq!(
+            ended.map_err(|ended| ended.to_string()),
+            Err(error),
+            "{own}"
+        );
+    }
 }
 
 // The call's diagnostics are its first format's posts whatever the call's end (PLAN_X72H U7b: the

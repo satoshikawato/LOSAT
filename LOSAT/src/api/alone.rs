@@ -106,6 +106,13 @@ struct CallDiverging {
     /// its run alone (`Diverging::diverge`), and the shared search's posts reach the call's
     /// diagnostics while its run writes the file (`HeldPosts`).
     strategy: Arc<CallStrategy>,
+    /// By the place of each format here, its place in the call around this search where the
+    /// caller's refusal of it fails that call at its place (`FormatRefusal::FailsCallAt`:
+    /// `api::run`'s searches of its groups, `SpanCalls`), else `None`; empty where no format's
+    /// does. The error with which such a format fails the call (its run alone's, or its own
+    /// writer's) is noted there (`CallDiverging::note`), by which that call orders the errors of
+    /// its searches, and the format gets that refusal back after the call (`fails_call`).
+    outer: Vec<Option<CallPlace>>,
 }
 
 impl Default for CallDiverging {
@@ -113,6 +120,7 @@ impl Default for CallDiverging {
         CallDiverging {
             failed_at: AtomicUsize::new(usize::MAX),
             strategy: Arc::default(),
+            outer: Vec::new(),
         }
     }
 }
@@ -123,13 +131,30 @@ impl CallDiverging {
         let at = self.failed_at.load(Ordering::SeqCst);
         (at != usize::MAX).then_some(at)
     }
+
+    /// Notes that `error` fails the call at the format at `place`, in the call around this search
+    /// where that format fails it at its place there (`outer`, `CallPlace::note`).
+    fn note(&self, place: usize, error: &anyhow::Error) {
+        if let Some(Some(outer)) = self.outer.get(place) {
+            outer.note(error);
+        }
+    }
+
+    /// The caller's refusal of the format at `place` that fails the call: `FailsCallAt` of its
+    /// place in the call around this search (`outer`), else `FailsCall`.
+    fn fails_call(&self, place: usize) -> FormatRefusal {
+        match self.outer.get(place) {
+            Some(Some(outer)) => FormatRefusal::FailsCallAt(outer.clone()),
+            _ => FormatRefusal::FailsCall,
+        }
+    }
 }
 
 /// The mark of a format of a call of several formats in the call's shared search
 /// (`FormatRefusal::Diverges`, and `FormatRefusal::Diverged` once an error diverged it): its
-/// place in the call, whether the caller's refusal fails the call (`FormatRefusal::FailsCall`,
-/// else `FailsAlone`), and the call's state (`CallDiverging`). One pointer, so that a refusal
-/// keeps the size of its error and tag (as `CallPlace`).
+/// place in the call, whether the caller's refusal fails the call (`FormatRefusal::FailsCall` or
+/// `FailsCallAt`, else `FailsAlone`), and the call's state (`CallDiverging`). One pointer, so that
+/// a refusal keeps the size of its error and tag (as `CallPlace`).
 #[doc(hidden)]
 #[derive(Clone, Debug)]
 pub struct Diverging(Arc<DivergingFormat>);
@@ -784,16 +809,20 @@ impl<'a> ReportOutputs<'a> {
     /// on (`diverges`).
     ///
     /// 1. The shared search: each format whose refusal is the caller's (`FailsCall`,
-    ///    `FailsAlone`) diverges at an error (`FormatRefusal::Diverges`): it writes no more and the
-    ///    search goes on for the others. Its bytes, side files and events are counted, and the
-    ///    search's posts are held (`HeldPosts`), but those before a write of its strategy file
-    ///    while its first format has not diverged. An error of the format's own writer, with
-    ///    which its run alone ends alike (`AloneExact`), does not diverge it: it fails the call at
-    ///    the format's place, or the format alone, at once. An error of the shared search itself
-    ///    (no format's check gives one back) diverges every format that it did not refuse.
+    ///    `FailsCallAt`, `FailsAlone`) diverges at an error (`FormatRefusal::Diverges`): it writes
+    ///    no more and the search goes on for the others. Its bytes, side files and events are
+    ///    counted, and the search's posts are held (`HeldPosts`), but those before a write of its
+    ///    strategy file while its first format has not diverged. An error of the format's own
+    ///    writer, with which its run alone ends alike (`AloneExact`), does not diverge it: it
+    ///    fails the call at the format's place, or the format alone, at once. An error of the
+    ///    shared search itself (no format's check gives one back) diverges every format that it
+    ///    did not refuse.
     /// 2. The formats that fail the call, in their order (before the format whose own error failed
     ///    the call, where one did), each in its run alone: the first whose run alone fails gives
-    ///    the call's error, else the own error that failed it.
+    ///    the call's error, else the own error that failed it. In a search of a call of several
+    ///    searches whose formats fail it at their places (`FailsCallAt`: `api::run`'s searches of
+    ///    its groups), that error is noted at its format's place there, by which that call orders
+    ///    the errors of its searches (`SpanCalls`).
     /// 3. Else the formats that fail alone, in their order, each in its run alone, which writes
     ///    the format or refuses it (`FormatRefusal::Refused`); each later diverged format's posts
     ///    are its receiver's (`later_warnings`; none in a later search, whose formats write their
@@ -847,7 +876,7 @@ impl<'a> ReportOutputs<'a> {
                 }
                 if !any {
                     let written = self.call_posts(None, &posts);
-                    self.take_shared(shared);
+                    self.take_shared(shared, &call);
                     written?;
                     return Err(error);
                 }
@@ -896,8 +925,9 @@ impl<'a> ReportOutputs<'a> {
 
     /// Whether the formats of these outputs diverge in their search
     /// (`search_formats_alone`): a call of several formats, or one search of several of a call
-    /// (`other_outfmts`), with a format whose refusal is the caller's, whose every sink a run alone
-    /// can go on: after the bytes written (`Writer` and `Files`: the library's and LOSAT Web's), or
+    /// (`other_outfmts`), with a format whose refusal is the caller's (`FailsCall`, `FailsCallAt`
+    /// of `api::run`'s searches of its groups, `FailsAlone`), whose every sink a run alone can go
+    /// on: after the bytes written (`Writer` and `Files`: the library's and LOSAT Web's), or
     /// written anew (`File`), where no other format's sink names that file
     /// (`local_blast::kept_key`: the sinks of one name share it, `KeptFile::of`).
     fn diverges(&self) -> bool {
@@ -905,7 +935,9 @@ impl<'a> ReportOutputs<'a> {
             && self.formats.iter().any(|format| {
                 matches!(
                     format.refusal,
-                    FormatRefusal::FailsCall | FormatRefusal::FailsAlone
+                    FormatRefusal::FailsCall
+                        | FormatRefusal::FailsCallAt(_)
+                        | FormatRefusal::FailsAlone
                 )
             })
             && self.formats.iter().all(|format| {
@@ -936,7 +968,25 @@ impl<'a> ReportOutputs<'a> {
         &mut self,
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
     ) -> SharedEnd {
-        let call_state = Arc::new(CallDiverging::default());
+        // The places in the call around this search of the formats that fail it at theirs
+        // (`CallDiverging::outer`).
+        let outer: Vec<Option<CallPlace>> = match self
+            .formats
+            .iter()
+            .any(|format| matches!(format.refusal, FormatRefusal::FailsCallAt(_)))
+        {
+            true => (self.formats.iter())
+                .map(|format| match &format.refusal {
+                    FormatRefusal::FailsCallAt(place) => Some(place.clone()),
+                    _ => None,
+                })
+                .collect(),
+            false => Vec::new(),
+        };
+        let call_state = Arc::new(CallDiverging {
+            outer,
+            ..CallDiverging::default()
+        });
         let ReportOutputs {
             other_outfmts,
             formats,
@@ -950,7 +1000,7 @@ impl<'a> ReportOutputs<'a> {
         let mut parts: Vec<SharedFormat<'_, 'a>> = Vec::with_capacity(formats.len());
         for (place, format) in formats.iter_mut().enumerate() {
             let kind = match format.refusal {
-                FormatRefusal::FailsCall => Some(true),
+                FormatRefusal::FailsCall | FormatRefusal::FailsCallAt(_) => Some(true),
                 FormatRefusal::FailsAlone => Some(false),
                 _ => None,
             };
@@ -1089,13 +1139,14 @@ impl<'a> ReportOutputs<'a> {
     }
 
     /// Gives each format its refusal after the call (`search_formats_alone`): the caller's where
-    /// it was written (by the shared search or its run alone), its kept refusal else; the error of
-    /// a format's run alone that fails alone is given to its check after this (`end_alone`).
-    fn take_shared(&mut self, shared: Vec<Shared>) {
-        for (format, state) in self.formats.iter_mut().zip(shared) {
+    /// it was written (by the shared search or its run alone; `FailsCallAt` of its place in the
+    /// call around this search, `call`), its kept refusal else; the error of a format's run alone
+    /// that fails alone is given to its check after this (`end_alone`).
+    fn take_shared(&mut self, shared: Vec<Shared>, call: &CallDiverging) {
+        for (place, (format, state)) in self.formats.iter_mut().zip(shared).enumerate() {
             format.refusal = match state {
                 Shared::Written(spliced) | Shared::Diverged(spliced) => match spliced.fails_call {
-                    true => FormatRefusal::FailsCall,
+                    true => call.fails_call(place),
                     false => FormatRefusal::FailsAlone,
                 },
                 Shared::Kept(refusal) => refusal,
@@ -1105,7 +1156,8 @@ impl<'a> ReportOutputs<'a> {
 
     /// Steps 2 and 3 of `search_formats_alone`, after the shared search: `held` its posts, `given`
     /// what it gave of the search's own; `failed`: the place of the format whose own error failed
-    /// the call, and that error; `call` the call's state (`run_alone`).
+    /// the call, and that error; `call` the call's state (`run_alone`), where the call's error is
+    /// noted at its format's place in the call around this search (`CallDiverging::note`).
     fn end_alone(
         &mut self,
         shared: Vec<Shared>,
@@ -1134,21 +1186,23 @@ impl<'a> ReportOutputs<'a> {
             if let Err(error) = std::mem::replace(&mut alone.result, Ok(())) {
                 // The call's error, with its first format's posts: this run alone's where it is
                 // the first format's.
+                call.note(place, &error);
                 let first = match place {
                     0 => Some(&alone),
                     _ => posts.first().and_then(Option::as_ref),
                 };
                 let written = self.call_posts(first, &held);
-                self.take_shared(shared);
+                self.take_shared(shared, call);
                 written?;
                 return Err(error);
             }
             posts[place] = Some(alone);
         }
-        if let Some((_, error)) = failed {
+        if let Some((at, error)) = failed {
+            call.note(at, &error);
             let first = posts.first().and_then(Option::as_ref);
             let written = self.call_posts(first, &held);
-            self.take_shared(shared);
+            self.take_shared(shared, call);
             written?;
             return Err(error);
         }
@@ -1160,7 +1214,7 @@ impl<'a> ReportOutputs<'a> {
             refused[place] = std::mem::replace(&mut alone.result, Ok(())).err();
             posts[place] = Some(alone);
         }
-        self.take_shared(shared);
+        self.take_shared(shared, call);
         for (format, error) in self.formats.iter_mut().zip(refused) {
             if let Some(error) = error {
                 format.refusal.check(Err(error))?;

@@ -619,12 +619,12 @@ pub enum FormatRefusal {
     /// it had back after the search; a caller never sees it.
     #[doc(hidden)]
     FailsCallAt(CallPlace),
-    /// `FailsCall` or `FailsAlone` of a format of a call of several formats in the call's shared
-    /// search (`ReportOutputs::search_formats_alone`, `api::alone`): an error of the format
-    /// diverges it (`Diverged`): the format writes no more, the search goes on for the others,
-    /// and the format's run alone decides it after the search (line RG-XT item X7-2h, PLAN_X72H
-    /// rule 2). The call gives the format its own refusal back after the search; a caller never
-    /// sees it.
+    /// `FailsCall`, `FailsCallAt` or `FailsAlone` of a format of a call of several formats in the
+    /// call's shared search (`ReportOutputs::search_formats_alone`, `api::alone`): an error of the
+    /// format diverges it (`Diverged`): the format writes no more, the search goes on for the
+    /// others, and the format's run alone decides it after the search (line RG-XT item X7-2h,
+    /// PLAN_X72H rule 2). The call gives the format its own refusal back after the search; a
+    /// caller never sees it.
     #[doc(hidden)]
     Diverges(Diverging),
     /// A format of a call's shared search that an error diverged (`Diverges`): it writes no more

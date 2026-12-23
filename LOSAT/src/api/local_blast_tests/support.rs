@@ -613,7 +613,9 @@ fn call_command(argv: &[String], outfmt: Option<i32>, files: bool) -> crate::cli
 /// hit list size, psiblast's formats that cut the lists before each round's PSSM apart), each with
 /// the `-outfmt` values of the others (`ReportOutputs::other_outfmts`), in the order of the
 /// searches, a failing search ending the call (the kept harness of 0af08fe9b3, branch -2lk: one
-/// search of psiblast's [6, 15] is refused before the search, the library's two are not). A later
+/// search of psiblast's [6, 15] is refused before the search, the library's two are not; `api::run`
+/// orders the errors of several failing searches by their formats' places, `call_steps`, whose
+/// composition with the runs alone `api::alone`'s tests and `tests/library_api.rs` test). A later
 /// search's diagnostics repeat the first's and are dropped, and its `-html` posts follow the
 /// first's (`api::run`'s `later_html_posts`); the hit lists, the later formats' receivers and the
 /// observer are the first search's.

@@ -495,6 +495,75 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532,836-877
+// deltablast `-show_domain_hits`: a domain section's subject whose `-db` load throws, which every
+// format of the call catches (`HitLoads::note_section_throws`): its row is NCBI's `catch` of
+// `GetBioseqHandle` (`SubjectValues::thrown`: the Seq-align id alone, which keeps the subject id
+// of the row before, and `slen` 0, the `catch` returning before the length's read), not the
+// empty handle's form; a subject not noted has its own values.
+#[test]
+fn a_domain_section_subject_whose_db_load_throws_writes_the_catch_of_the_load() {
+    use crate::report::db_subject::HitLoads;
+    use crate::report::query_bioseq::CaughtLength;
+    let ids = crate::seqid::parse::parse_ids(b"pdb|1AB1|A", 0, &mut |_| {})
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .collect();
+    let subject = ParsedSubject::new(crate::seqid::DeflineSet {
+        deflines: vec![crate::seqid::BlastDefline {
+            title: Some(b"loaded".to_vec()),
+            ids,
+            ..Default::default()
+        }],
+        utf8: false,
+    })
+    .unwrap();
+    let parsed = vec![Some(Arc::new(subject))];
+    let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
+        vec![Some(Arc::from(&b"pdb|1AB1|A"[..]))];
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"loaded"[..])];
+    let length = |_: usize| 220_usize;
+    let caught = CaughtLength::of(None);
+    let spec = custom_tabular_spec("6 qseqid sseqid slen evalue", BlastpApp::Deltablast).unwrap();
+    // The row's subject id, length and whether it is a load's throw (`FailedValues::thrown`).
+    let row = |loads: &HitLoads| {
+        let subjects = TabularSubjects::Database {
+            ids: &ids,
+            accessions: &[],
+            ordinals: &[0],
+            oids: crate::seqdb::OidMap::unrestricted(),
+            titles: &titles,
+            parsed: &parsed,
+            sources: &[],
+            length: &length,
+            taxonomy: &[],
+            loads,
+            caught: &caught,
+            seen: Default::default(),
+        };
+        // A local, dropped before the subjects and the lookups that its values borrow.
+        let values = subjects.values(0, 0, spec, BlastpApp::Deltablast, None);
+        values
+            .map(|values| {
+                let thrown = (values.failed.as_ref()).is_some_and(|failed| failed.thrown.is_some());
+                (values.id.to_vec(), values.length, thrown)
+            })
+            .map_err(|refusal| refusal.to_string())
+    };
+    let mut section = HitLoads::default();
+    section.note_section_throws(&[0]);
+    assert!(section.thrown(0).is_none() && section.section_thrown(0).is_some());
+    assert_eq!(row(&section), Ok((Vec::new(), 0, true)));
+    assert_eq!(
+        row(&HitLoads::default()),
+        Ok((b"pdb|1AB1|A".to_vec(), 220, false))
+    );
+    // The key follows the walk's renaming, as the other answers' do.
+    let renamed = section.renamed(|old| Some(old + 1));
+    assert!(renamed.section_thrown(0).is_none() && renamed.section_thrown(1).is_some());
+}
+
 // What the scope of a report's batch holds of a sequence whose load does not throw when a row
 // reads its length alone (`HeldBioseq::of`): the prefetch's `-db` Bioseq where it runs and does
 // not fail; nothing without it in the batch's first round where no row reads the sequence; else

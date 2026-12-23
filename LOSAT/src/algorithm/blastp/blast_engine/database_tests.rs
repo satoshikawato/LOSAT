@@ -3254,23 +3254,32 @@ fn a_domain_load_that_throws_is_the_catch_of_a_subject_whose_own_load_throws_ali
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:359-415
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
 /// deltablast's `-show_domain_hits` domain section (`ListedTitles::section_shown`) whose subject
 /// the domain database's loader serves no Bioseq for (`pdbdualdomn`'s dual record `dom notkept`,
 /// OID 1, Seq-align id `pdb|1AB1|A`) and no query of the report's scope finds, so that the scope
 /// asks `-db`'s loader, whose load of `pdbdual`'s dual record throws (`LoaderShown::Throws`):
-/// where every format of the call is XML2 or JSON (`LastReport::NextBatch`), whose `Hit` catches
-/// the throw as the record's empty handle, the subject stays the domain database's, nothing
-/// shown, whether the report is the batch's last or not, where the batch's prefetch does not run
-/// (NCBI BLAST+ 2.17.0: `PRE_FETCH_SEQS_LIMIT=0 deltablast -db pdbdual -rpsdb pdbdualdomn
-/// -show_domain_hits` of `qdn` alone, `-outfmt 15` and 16, rc 0, the `Hit` as the id alone and
-/// the length 200) or the batch's scope at its prefetch holds a query of the id, which the
+/// where every format of the call writes NCBI's catch of it (`LoaderAnswers::catch_sections`:
+/// XML2 and JSON, outfmt 5, a table whose rows read the subject block), the subject stays the
+/// domain database's, nothing shown, its rank returned as caught, whether the report is the
+/// batch's last or not, where the batch's prefetch does not run (NCBI BLAST+ 2.17.0:
+/// `PRE_FETCH_SEQS_LIMIT=0 deltablast -db pdbdual -rpsdb pdbdualdomn -show_domain_hits` of `qdn`
+/// alone, rc 0: `-outfmt 15` and 16, the `Hit` as the id alone and the length 200; `-outfmt 5`,
+/// the `Hit` `Unknown` of `Hit_len` 0; `-outfmt "6 qseqid sseqid slen evalue"`, the row `qdn
+/// Unknown 0 2.14e-150`) or the batch's scope at its prefetch holds a query of the id, which the
 /// prefetch skips (`-parse_deflines` of `pdb|1AB1|A` then `qdn`, `-outfmt 15`, rc 0). LOSAT still
-/// refuses where the call has another format (NCBI's outfmt 0 and 6 exit non-zero, outfmt 5 and a
-/// custom 6 write their own catch) and where the prefetch runs and no query of its scope finds
-/// the id (`qdn` alone: NCBI's prefetch stops the run, rc 2).
+/// refuses where a format of the call does not write that catch (NCBI's default outfmt 6 exits
+/// 255, outfmt 0 exits 2; a table whose rows read only the length of the subject ends at the
+/// throw), where the call's formats end apart after the throw (outfmt 15 with outfmt 5), and
+/// where the prefetch runs and no query of its scope finds the id (`qdn` alone: NCBI's prefetch
+/// stops the run, rc 2).
 #[test]
-fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_catches_alike() {
+fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_catches_it() {
+    use crate::blastinput::app::Program;
+    use crate::report::archive::options::RequestKind;
+    use crate::report::db_subject::FormatThrow;
     use crate::seqid::relation::QueryIndex;
     let pdbchain =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/pdbchain");
@@ -3303,15 +3312,26 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
         QueryIndex::default(),
         QueryIndex::of_shown([(0, subject.alignment_id())]),
     );
-    // The section's answer, by the call's formats (`last`), `PRE_FETCH_SEQS_LIMIT` (`limit`:
-    // `Some(0)`, no prefetch; `None`, the batch's prefetch runs), the batch's scope at its
-    // prefetch and whether the report is the batch's last.
-    let shown = |last: LastReport, limit: Option<i32>, scope: &QueryIndex, last_report: bool| {
+    // The section's answer, by the call's `-outfmt` values (`outfmts`, as `search_delta_batch`
+    // gives them to `LoaderAnswers`), `PRE_FETCH_SEQS_LIMIT` (`limit`: `Some(0)`, no prefetch;
+    // `None`, the batch's prefetch runs), the batch's scope at its prefetch and whether the report
+    // is the batch's last: the number of subjects shown and the caught ranks.
+    let shown = |outfmts: &[&str], limit: Option<i32>, scope: &QueryIndex, last_report: bool| {
         let answers = std::sync::Mutex::new(LoaderAnswers::default());
-        answers
-            .lock()
-            .expect("answers")
-            .next_batch(false, false, last);
+        {
+            let mut answers = answers.lock().expect("answers");
+            answers.next_batch(
+                false,
+                false,
+                LastReport::of(outfmts.iter().map(FormatThrow::is_xml2)),
+            );
+            answers.catch_sections(FormatThrow::of_outfmts(
+                outfmts,
+                Program::Blastp,
+                RequestKind::Deltablast,
+                false,
+            ));
+        }
         let prefetch = shared::BatchPrefetch::at(
             limit,
             shared::PrefetchFormat::of(15, false),
@@ -3329,32 +3349,42 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
                 (&answers, &prefetch),
                 (last_report, &|| scope.clone()),
             )
-            .map(|records| records.len())
+            .map(|(records, caught)| (records.len(), caught))
     };
-    for last_report in [true, false] {
-        assert_eq!(
-            shown(LastReport::NextBatch, Some(0), &none, last_report).unwrap(),
-            0,
-            "{last_report}"
-        );
-    }
-    assert_eq!(
-        shown(LastReport::NextBatch, None, &holding, true).unwrap(),
-        0
-    );
-    for (last, limit, scope) in [
-        (LastReport::InBatch, Some(0), &none),
-        (LastReport::Both, Some(0), &none),
-        (LastReport::NextBatch, None, &none),
+    let custom = "6 qseqid sseqid slen evalue";
+    for outfmts in [
+        &["15"][..],
+        &["16"][..],
+        &["15", "16"][..],
+        &["5"][..],
+        &[custom][..],
+        &["5", custom][..],
     ] {
-        let words = shown(last, limit, scope, true).unwrap_err().to_string();
+        for last_report in [true, false] {
+            assert_eq!(
+                shown(outfmts, Some(0), &none, last_report).unwrap(),
+                (0, vec![0]),
+                "{outfmts:?} {last_report}"
+            );
+        }
+    }
+    assert_eq!(shown(&["15"], None, &holding, true).unwrap(), (0, vec![0]));
+    for (outfmts, limit, scope) in [
+        (&["6"][..], Some(0), &none),
+        (&["0"][..], Some(0), &none),
+        (&["6 qseqid slen evalue"][..], Some(0), &none),
+        (&["15", "5"][..], Some(0), &none),
+        (&[custom, "6"][..], Some(0), &none),
+        (&["15"][..], None, &none),
+    ] {
+        let words = shown(outfmts, limit, scope, true).unwrap_err().to_string();
         assert!(
             words.contains(
                 "has a Seq-align id that -db gives for a sequence none of whose definition lines \
                  holds it or its local form, whose load throws in NCBI BLAST+ (oid headers do not \
                  contain target gi/seq_id) (deltablast -show_domain_hits"
             ),
-            "{last:?} {limit:?}: {words}"
+            "{outfmts:?} {limit:?}: {words}"
         );
     }
 }

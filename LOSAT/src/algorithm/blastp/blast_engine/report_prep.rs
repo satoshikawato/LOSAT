@@ -1304,7 +1304,7 @@ pub(super) fn prefetch_reported_subjects(
     // deltablast's `-show_domain_hits` with a domain database of its own: the subjects whose
     // Seq-align id NCBI's scope finds in the domain database (`ListedTitles::domain_shown`),
     // which the walk leaves out of `-db`'s loads as the found ones (one test per call otherwise).
-    let domain = call_domain_records(
+    let (domain, section_caught) = call_domain_records(
         args,
         listed_titles,
         reported_lists,
@@ -1343,13 +1343,19 @@ pub(super) fn prefetch_reported_subjects(
         Some(other) => (&other.reads, other.reported_lists),
         None => (&call_reads, reported_lists),
     };
-    let (walks, mut walk_ids): (Vec<_>, Vec<_>) = call_hit_loads(
+    let (mut walks, mut walk_ids): (Vec<_>, Vec<_>) = call_hit_loads(
         prep,
         (&answers, &reads_of),
         (pairwise_reading, found_before),
     )
     .into_iter()
     .unzip();
+    // A domain section's subjects whose `-db` load throws, which every format of the call catches
+    // (`ListedTitles::section_shown`): a table's rows write NCBI's `catch` of the throw
+    // (`HitLoads::section_thrown`), whatever the walk.
+    for walk in &mut walks {
+        walk.note_section_throws(&section_caught);
+    }
     // The run-wide reads take the first format's answer's walk (the posts and texts of the first
     // format's own).
     let hit_loads = &walks[crate::report::db_subject::FormatAnswers::FIRST];
@@ -3531,7 +3537,8 @@ pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
 /// a domain section's query records of the batch's scope at its prefetch
 /// (`ListedTitles::section_shown`). The domain loader's loads of both go to the run's record
 /// (`DroppedQueries::note_domain_loads`), which the end of a run's one batch checks its dropped
-/// queries against.
+/// queries against. With them, the ranks of a domain section's subjects whose `-db` load throws
+/// and which every format of the call catches (`database::SectionShown`).
 fn call_domain_records(
     args: &ResolvedBlastpArgs,
     listed_titles: &Option<database::ListedTitles<'_>>,
@@ -3550,8 +3557,10 @@ fn call_domain_records(
         &dyn Fn() -> crate::seqid::relation::QueryIndex,
     ),
     call_reads: &mut crate::report::db_subject::CallReads,
-) -> Result<Option<DomainRecords>> {
-    Ok(
+) -> Result<(Option<DomainRecords>, Vec<usize>)> {
+    let mut caught = Vec::new();
+    // The domain records, then the caught ranks that the match gives (`caught`).
+    Ok((
         match (
             args.delta
                 .as_deref()
@@ -3588,7 +3597,7 @@ fn call_domain_records(
             (None, Some(titles)) => match scope_next {
                 Some((main, answers)) => {
                     let mut loads = Vec::new();
-                    let records = titles.section_shown(
+                    let (records, section_caught) = titles.section_shown(
                         reported_lists,
                         (database.expect("listed titles are a database's"), main),
                         &mut loads,
@@ -3596,6 +3605,7 @@ fn call_domain_records(
                         (last_report, section_scope),
                     )?;
                     args.dropped_queries.note_domain_loads(loads);
+                    caught = section_caught;
                     (!records.is_empty()).then_some(DomainRecords {
                         side: None,
                         records,
@@ -3606,7 +3616,8 @@ fn call_domain_records(
             },
             _ => None,
         },
-    )
+        caught,
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299 (cited at

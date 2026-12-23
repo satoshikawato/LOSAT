@@ -1889,6 +1889,16 @@ fn search_delta_batch(
         );
         let mut answers = side.answers().lock().expect("deltablast's loader answers");
         answers.next_batch(!one_round, keeps_scope, last_report);
+        // Whether every format of the call, its other searches' too, writes NCBI's catch of a
+        // domain section `Hit` whose `-db` load throws (`ListedTitles::section_shown`).
+        answers.catch_sections(crate::report::db_subject::FormatThrow::of_outfmts(
+            (outputs.formats.iter())
+                .map(|format| format.outfmt)
+                .chain(outputs.other_outfmts.iter().map(|outfmt| outfmt.as_bytes())),
+            crate::blastinput::app::Program::Blastp,
+            args.app.request_kind(),
+            args.html.is_some(),
+        ));
     }
     let scope_next = scope_side
         .as_deref()

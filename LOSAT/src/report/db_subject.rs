@@ -10518,6 +10518,12 @@ pub struct HitLoads {
     /// The found subjects whose Bioseq is a sequence of deltablast's domain database
     /// ([`CallReads::domain`]): loaded, though `-db`'s loader is not asked for them.
     domain: std::collections::HashSet<usize>,
+    /// The subjects of a deltablast domain section whose `-db` load throws, which every format
+    /// of the call catches, with the exception (`ListedTitles::section_shown`,
+    /// [`HitLoads::note_section_throws`]): kept apart from `throws`, which the walk's own loads
+    /// answer (an XML2 report ends at those, while its catch of these writes the `Hit`), and read
+    /// only by a table's rows ([`HitLoads::section_thrown`]).
+    section_throws: std::collections::HashMap<usize, crate::ncbi_exception::NcbiException>,
     /// The records of the walk's scopes where the reports are of more than one
     /// ([`HitLoads::scope_of`], the `_in` forms of the per-subject answers).
     scoped: CallScopes,
@@ -12756,6 +12762,11 @@ impl HitLoads {
             found_only: self.found_only.into_iter().filter_map(&key).collect(),
             made_reads: self.made_reads.into_iter().filter_map(&key).collect(),
             domain: self.domain.into_iter().filter_map(&key).collect(),
+            section_throws: self
+                .section_throws
+                .into_iter()
+                .filter_map(|(old, exception)| Some((key(old)?, exception)))
+                .collect(),
             // The scopes are the reports': only the subjects' keys are renamed.
             scoped: self.scoped.renamed(&key),
             reads: self.reads,
@@ -12971,6 +12982,32 @@ impl HitLoads {
             return None;
         }
         self.throws.get(&key)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-532,836-877
+    /// Notes the subjects `keys` of a deltablast domain section whose `-db` load throws, which
+    /// every format of the call catches (`ListedTitles::section_shown`): the load of `-db`'s
+    /// sequence throws as a database sequence whose headers hold no Seq-id of it does
+    /// (`ParsedSubject::lookup_throws`), so that a table's row of one is NCBI's `catch` of
+    /// `GetBioseqHandle`, which sets the Seq-align id alone and keeps the subject id of the row
+    /// before (`SetSubjectId` of a Bioseq handle clears it, the `catch`'s of a Seq-id list does
+    /// not), where its empty handle would clear it ([`HitLoads::section_thrown`]).
+    pub fn note_section_throws(&mut self, keys: &[usize]) {
+        self.section_throws.extend(keys.iter().map(|&key| {
+            (
+                key,
+                crate::ncbi_exception::NcbiException::new(
+                    crate::seqdb::GET_BIOSEQ_SITE,
+                    crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
+                ),
+            )
+        }));
+    }
+
+    /// The exception of the domain section's subject `key` whose `-db` load throws
+    /// ([`HitLoads::note_section_throws`]), which a table's rows write as NCBI's `catch` of it.
+    pub fn section_thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
+        self.section_throws.get(&key)
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at

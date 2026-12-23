@@ -502,8 +502,11 @@ impl<'a> TabularSubjects<'a> {
                 caught,
                 ..
             } => {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877
+                // Also a deltablast domain section's subject whose `-db` load throws
+                // (`HitLoads::section_thrown`): the `catch` of `GetBioseqHandle` alike.
                 if let (Some(exception), Some(subject)) = (
-                    loads.thrown_in(q_idx, s_idx),
+                    (loads.thrown_in(q_idx, s_idx)).or_else(|| loads.section_thrown(s_idx)),
                     parsed.get(s_idx).and_then(Option::as_deref),
                 ) {
                     // Only a row that reads nothing else of the subject prints its length

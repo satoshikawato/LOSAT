@@ -47,8 +47,10 @@
 //! * the schema load reads the columns `name`, `rootpage` and `sql` of every `sqlite_master` row
 //!   (a NULL `rootpage`, as a real that is not a number reads, fails it) and takes the root page
 //!   as the integer that the text of `rootpage` starts with, whether it is stored as an integer,
-//!   a real, a text or a blob ([`RootColumn`]); NCBI's sanity check then reads `type` of every row,
-//!   and `name` of the rows whose type is `index` or `table` ([`TaxonomySqlite::open`]);
+//!   a real, a text or a blob ([`RootColumn`]); a root page of 1 fails it on a row whose `sql`
+//!   makes a table, a view or a virtual table there ([`CreateWords`]) and on the row of the table
+//!   `TaxidInfo`, which SQLite then never makes; NCBI's sanity check then reads `type` of every
+//!   row, and `name` of the rows whose type is `index` or `table` ([`TaxonomySqlite::open`]);
 //! * the query of [`TaxonomySqlite::descendants`] seeks the index with SQLite's binary search and
 //!   steps through it entry by entry; the whole key of each entry is read (the end test and the
 //!   rowid, which is the taxid), then its first column. When the root page of the index is 0 or
@@ -70,14 +72,17 @@
 //!
 //! * SQLite parses the whole schema when it prepares the first statement; a
 //!   file whose other `CREATE` statements are malformed fails in NCBI and works
-//!   here.
+//!   here (a statement on page 1 is read as far as [`CreateWords`] reads it).
 //! * A database in WAL mode (header bytes 18/19 equal 2) is refused: the
 //!   write-ahead log is a second file this reader does not see.
 //! * Only the NCBI index definition `(parent,taxid)` is read (checked on the
 //!   text of its `CREATE INDEX`); anything else is refused by `descendants`.
 //!   The definition of the table is not read: the query of an index whose root
 //!   page is 0 or below reads `TaxidInfo` as NCBI's table, whose rowid is the
-//!   taxid and whose second column is the parent.
+//!   taxid and whose second column is the parent. When the row of the table has
+//!   root page 1 and says `IF NOT EXISTS` and the `sql` of the index is empty,
+//!   SQLite makes neither and NCBI's query fails when it is prepared ("\[1\] no
+//!   such table: TaxidInfo", line RL4 probe tine1_idxempty); here the open fails.
 //! * When the root page of the index is 0 or below, the query of a taxid that is a
 //!   row of `TaxidInfo` finds that taxid as its own child again and again under
 //!   SQLite, so NCBI never finishes; LOSAT fails the query as a damaged file
@@ -878,6 +883,244 @@ impl IndexDef {
     }
 }
 
+// SQLite 3.26.0: src/prepare.c:77-93 (sqlite3InitCallback), src/build.c:887-891 and :946-952
+// (sqlite3StartTable), src/build.c:2224 (sqlite3CreateView), src/vtab.c:334
+// (sqlite3VtabBeginParse), src/tokenize.c:276-325 and :501-511 (sqlite3GetToken), src/utf.c:108-125
+// (READ_UTF16LE, READ_UTF16BE)
+/// What SQLite's schema load does with the `sql` of a `sqlite_master` row whose root page is 1,
+/// fed the bytes of the column in pieces. The load parses a text that starts with `create ` (any
+/// case, then a space), the root page being the page of what the statement makes. A table, a view
+/// or a virtual table made on page 1 while the schema loads is taken for `sqlite_master` itself,
+/// which is already there, so the load fails ("table ... already exists"); with `IF NOT EXISTS` the
+/// statement makes nothing. An index or a trigger takes page 1 as it is. Any other word after
+/// `create` is a syntax error, which fails the load too. The text is read as SQLite's tokenizer
+/// reads it, up to the word that decides: white space (of which a vertical tab can continue a run
+/// but not start one), `--` and `/* */` comments between the words, keywords in any case, and a word
+/// followed by a digit, a `$` or a character outside ASCII being a name. SQLite gets the text in
+/// UTF-8: a UTF-16 text is turned into UTF-8 first, a surrogate taking the code unit after it with
+/// it whatever that unit is, an odd last byte dropped; a NUL ends the text. A text, or a blob in the
+/// database's encoding, can start with `create `; an integer, a real or a NULL cannot.
+struct CreateWords {
+    enc: Enc,
+    /// The first byte of a UTF-16 code unit whose second byte is still to come.
+    odd: Option<u8>,
+    /// A UTF-16 surrogate, which takes the next code unit with it.
+    surrogate: bool,
+    /// Characters of `create ` matched so far.
+    prefix: usize,
+    lex: Lex,
+    /// The word being read, in lower case, as far as a keyword of [`CreateWords::end_word`] reaches.
+    word: [u8; 9],
+    word_len: usize,
+    step: Step,
+}
+
+/// Where SQLite's tokenizer is in the text of a [`CreateWords`].
+#[derive(Clone, Copy, PartialEq)]
+enum Lex {
+    /// At the start of a token.
+    Start,
+    /// In a run of white space.
+    Space,
+    /// After a `-` or a `/` that starts a token.
+    Minus,
+    Slash,
+    /// In a `--` comment, which a new line ends.
+    Line,
+    /// In a `/* */` comment, `star` after a `*`.
+    Block {
+        star: bool,
+    },
+    Word,
+}
+
+/// The words of a [`CreateWords`] read so far, or what root page 1 does to the schema load.
+#[derive(Clone, Copy, PartialEq)]
+enum Step {
+    /// After `create`.
+    Create,
+    /// After `create temp` or `create temporary`.
+    Temp,
+    /// After `create unique`.
+    Unique,
+    /// After `create virtual`.
+    Virtual,
+    /// After the word `table` or `view`, where `IF NOT EXISTS` can follow.
+    Table,
+    If,
+    Not,
+    /// The load fails.
+    Fails,
+    /// Root page 1 does not fail the load: the statement makes an index or a trigger, or nothing
+    /// (`IF NOT EXISTS`), or the text is not a `create ` statement.
+    Keeps,
+}
+
+impl CreateWords {
+    fn new(enc: Enc) -> CreateWords {
+        CreateWords {
+            enc,
+            odd: None,
+            surrogate: false,
+            prefix: 0,
+            lex: Lex::Space,
+            word: [0; 9],
+            word_len: 0,
+            step: Step::Create,
+        }
+    }
+
+    fn decided(&self) -> bool {
+        matches!(self.step, Step::Fails | Step::Keeps)
+    }
+
+    /// The next bytes of the column.
+    fn push(&mut self, b: &[u8]) {
+        for &c in b {
+            if self.decided() {
+                return;
+            }
+            let unit = match (self.enc, self.odd.take()) {
+                (Enc::Utf8, _) => {
+                    self.char(c);
+                    continue;
+                }
+                (_, None) => {
+                    self.odd = Some(c);
+                    continue;
+                }
+                (Enc::Utf16Le, Some(first)) => u16::from_le_bytes([first, c]),
+                (Enc::Utf16Be, Some(first)) => u16::from_be_bytes([first, c]),
+            };
+            if std::mem::take(&mut self.surrogate) {
+                self.char(0x80);
+            } else if (0xd800..0xe000).contains(&unit) {
+                self.surrogate = true;
+            } else {
+                // A character outside ASCII is UTF-8 bytes of 0x80 and above.
+                self.char(u8::try_from(unit).map_or(0x80, |c| c.min(0x80)));
+            }
+        }
+    }
+
+    /// The next character of the text: ASCII as it is, a character outside ASCII as 0x80.
+    fn char(&mut self, c: u8) {
+        if c == 0 {
+            self.end();
+        } else if self.prefix < 7 {
+            if c.to_ascii_lowercase() == b"create "[self.prefix] {
+                self.prefix += 1;
+            } else {
+                self.step = Step::Keeps;
+            }
+        } else {
+            self.token(c);
+        }
+    }
+
+    fn token(&mut self, c: u8) {
+        let space = matches!(c, b'\t' | b'\n' | 0x0c | b'\r' | b' ');
+        let keyword = c.is_ascii_alphabetic() || c == b'_';
+        match self.lex {
+            Lex::Space if space || c == 0x0b => {}
+            Lex::Line => {
+                if c == b'\n' {
+                    self.lex = Lex::Space;
+                }
+            }
+            Lex::Block { star } => {
+                self.lex = if star && c == b'/' {
+                    Lex::Start
+                } else {
+                    Lex::Block { star: c == b'*' }
+                };
+            }
+            Lex::Minus if c == b'-' => self.lex = Lex::Line,
+            Lex::Slash if c == b'*' => self.lex = Lex::Block { star: false },
+            Lex::Minus | Lex::Slash => self.step = Step::Fails,
+            Lex::Word if keyword => {
+                if let Some(w) = self.word.get_mut(self.word_len) {
+                    *w = c.to_ascii_lowercase();
+                }
+                self.word_len += 1;
+            }
+            Lex::Word if c.is_ascii_digit() || c == b'$' || c >= 0x80 => self.step = Step::Fails,
+            Lex::Word => {
+                self.end_word();
+                if !self.decided() {
+                    self.lex = Lex::Start;
+                    self.token(c);
+                }
+            }
+            Lex::Start | Lex::Space => {
+                if space {
+                    self.lex = Lex::Space;
+                } else if c == b'-' {
+                    self.lex = Lex::Minus;
+                } else if c == b'/' {
+                    self.lex = Lex::Slash;
+                } else if keyword {
+                    self.lex = Lex::Word;
+                    self.word_len = 0;
+                    self.token(c);
+                } else {
+                    self.step = Step::Fails;
+                }
+            }
+        }
+    }
+
+    fn end_word(&mut self) {
+        let word = self.word.get(..self.word_len).unwrap_or_default();
+        self.step = match (self.step, word) {
+            (Step::Create, b"temp" | b"temporary") => Step::Temp,
+            (Step::Create, b"unique") => Step::Unique,
+            (Step::Create, b"virtual") => Step::Virtual,
+            (Step::Create | Step::Temp, b"table" | b"view") | (Step::Virtual, b"table") => {
+                Step::Table
+            }
+            (Step::Create | Step::Unique, b"index") | (Step::Create | Step::Temp, b"trigger") => {
+                Step::Keeps
+            }
+            (Step::Table, b"if") => Step::If,
+            (Step::If, b"not") => Step::Not,
+            (Step::Not, b"exists") => Step::Keeps,
+            _ => Step::Fails,
+        };
+    }
+
+    /// The end of the text: a statement that stops before the word that decides is incomplete,
+    /// which SQLite's parser refuses.
+    fn end(&mut self) {
+        if self.decided() {
+            return;
+        }
+        if self.prefix < 7 {
+            self.step = Step::Keeps;
+            return;
+        }
+        if self.lex == Lex::Word {
+            self.end_word();
+        }
+        if !self.decided() {
+            self.step = Step::Fails;
+        }
+    }
+
+    /// Whether the schema load fails on the row when its root page is 1, the column being of
+    /// serial type `t`.
+    fn fails_on_page_1(mut self, t: u32) -> bool {
+        if t < 12 {
+            return false;
+        }
+        if std::mem::take(&mut self.surrogate) && !self.decided() {
+            self.char(0x80);
+        }
+        self.end();
+        self.step == Step::Fails
+    }
+}
+
 impl Header {
     // SQLite 3.26.0: src/vdbe.c:2500-2730 (OP_Column: a new row)
     /// The state of a record of `size` bytes, of which `on_page` are on its page, at its first
@@ -1244,7 +1487,9 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 let t_root = me.column(&mut row, 3, &mut |b| root.push(b))?;
                 let named = name.is_text(t_name, &index_name);
                 let mut def = IndexDef::new(enc);
+                let mut words = CreateWords::new(enc);
                 let t_sql = me.column(&mut row, 4, &mut |b| {
+                    words.push(b);
                     if named {
                         def.push(b)
                     }
@@ -1254,6 +1499,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 let Some(root_page) = root.page(t_root) else {
                     return Err(corrupt("a row of sqlite_master without a root page").into());
                 };
+                // A table made on page 1 is taken for sqlite_master ([`CreateWords`]; NCBI BLAST+
+                // 2.17.0 on extra rows of the taxfilter file: line RL4 probes xtab1, xtemp1, xview1,
+                // xvt1, xtabif1 warn and expand nothing, xtabine1, xviewine1, xvtine1, xidx1,
+                // xtrg1, u16swal expand as on the intact file).
+                if root_page == 1 && words.fails_on_page_1(t_sql) {
+                    return Err(corrupt("a table of sqlite_master on page 1").into());
+                }
                 // the sanity check
                 let mut row = me.row(pl)?;
                 let mut kind = Small::new();
@@ -1275,6 +1527,12 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                         });
                     }
                     if is_table && name.is_text(t_name, &table_name) {
+                        // The table of this row is then never made: its statement fails above,
+                        // or makes nothing with IF NOT EXISTS, after which SQLite's load of the
+                        // index on the table fails ("no such table"; probe tine1).
+                        if root_page == 1 {
+                            return Err(corrupt("the table TaxidInfo on page 1").into());
+                        }
                         n_table += 1;
                         table_root = root_page;
                     }

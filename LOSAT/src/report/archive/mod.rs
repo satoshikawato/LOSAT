@@ -1211,9 +1211,14 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // manual footer (`USER_MANUAL_FOOTER`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12) as a
     // second one.
     // The post of a stream's failure that `cli::NativeError::thrown` writes before
-    // `CATCH_ALL`'s report (`encoder::NullElement::post`) is a post of its own too.
+    // `CATCH_ALL`'s report (`encoder::NullElement::post`) is a post of its own too, as is the post
+    // of a parameter's failed read that `cli::NativeError::rank` writes before it
+    // (`seqid::rank::RankError::split_post`; NCBI BLAST+ 2.17.0 -outfmt 11 of the rows
+    // db.sre.*.db.lcl.pj.11: `Error reading CParam value SeqId/PreferAccessionOverGi`, then the
+    // conversion's exception, two messages).
     let refer_line = crate::wording::USER_MANUAL_FOOTER.as_bytes();
     let (stream_post, report) = crate::report::serial::encoder::NullElement::split_post(&message);
+    let (rank_post, report) = crate::seqid::rank::RankError::split_post(report);
     let text = &report[..report
         .iter()
         .rposition(|&byte| byte != b'\n')
@@ -1225,6 +1230,7 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     Some(
         stream_post
             .into_iter()
+            .chain(rank_post)
             .chain(std::iter::once(first))
             .chain(refer)
             .filter_map(|part| {

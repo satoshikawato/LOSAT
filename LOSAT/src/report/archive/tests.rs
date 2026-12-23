@@ -778,6 +778,59 @@ fn the_error_archive_of_a_failed_report_has_ncbis_length_in_losats_words() {
     assert!(sink.ends_with(b"}\n"));
 }
 
+/// The error archive of a run that a failed rank of a `gi` ended (`cli::NativeError::rank`: an
+/// unreadable `SEQ_ID_PREFER_ACCESSION_OVER_GI`) holds NCBI's two messages, the parameter's post
+/// and `CATCH_ALL`'s report of the conversion's exception (`seqid::rank::RankError::split_post`),
+/// in every search program: NCBI BLAST+ 2.17.0 -outfmt 11 of the rows db.sre.*.db.lcl.pj.11
+/// (`LOSAT/tests/fixtures/db_search/`, in LOSAT's words: `wording::losat_output_bytes`). LOSAT
+/// wrote the post and the report as one message before (gate sre7 of line DBID).
+#[test]
+fn the_error_archive_of_a_failed_rank_holds_the_post_and_the_report() {
+    use crate::seqid::rank::{GiRank, RankError};
+    let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let GiRank::Unreadable(param) = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        exception,
+        GiRank::Default,
+    ) else {
+        panic!("an unreadable rank");
+    };
+    for (row, program) in [
+        ("bp", "blastp"),
+        ("bn", "blastn"),
+        ("tn", "tblastn"),
+        ("bx", "blastx"),
+        ("tx", "tblastx"),
+        ("ps", "psiblast"),
+        ("dl", "deltablast"),
+    ] {
+        let handle = ArchiveHandle::new(
+            ArchiveEncoding::Text,
+            ArchiveRequest {
+                program,
+                application: program,
+                service: "plain",
+                algorithm: Vec::new(),
+                database: None,
+                step_number: None,
+            },
+            OptionsHandle::default(),
+        );
+        let error: anyhow::Error = crate::cli::NativeError::rank(program, &RankError(param)).into();
+        let lines = error_lines(&error, false).expect("the rank's lines");
+        assert_eq!(lines.len(), 2, "{program}");
+        let mut sink = Vec::new();
+        write_error_archive(&handle, &lines, &mut sink).unwrap();
+        let ncbi = db_search_freeze(&format!("db.sre.{row}.db.lcl.pj.11.out"));
+        assert_eq!(
+            String::from_utf8_lossy(&sink),
+            String::from_utf8_lossy(&crate::wording::losat_output_bytes(&ncbi)),
+            "{program}"
+        );
+    }
+}
+
 /// Line RG item T8f: NCBI's handler saves the 803.7 posts of the bytes that the archive's stream
 /// replaces (blast_aux.cpp:1155-1172) after the archive took its messages; the application's
 /// `ResetMessages` drops them after a written archive (blastn_app.cpp:304-306), and where the

@@ -127,6 +127,39 @@ impl RankError {
         )
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1170
+    /// The post at the start of `message`, the text of `cli::NativeError::rank` (`post_line` of
+    /// a parameter that this process met unreadable, for any program's name or none), without its
+    /// line feed, and the rest (`CATCH_ALL`'s report of the exception); `None` and `message` when
+    /// no such post starts it. NCBI's handler saves the post and the report as two messages
+    /// (`CBlastAppDiagHandler::Post`, one per post), which the error archive of `-outfmt 11`
+    /// holds (`report::archive::error_lines`).
+    pub fn split_post(message: &[u8]) -> (Option<&[u8]>, &[u8]) {
+        let Some(end) = message.iter().position(|&byte| byte == b'\n') else {
+            return (None, message);
+        };
+        let line = &message[..=end];
+        // The name between `Error: [` and `] ` (`ncbi_exception::program_prefix`), or none.
+        let program = line
+            .strip_prefix(b"Error: [")
+            .and_then(|rest| {
+                let close = rest.windows(2).position(|pair| pair == b"] ")?;
+                std::str::from_utf8(&rest[..close]).ok()
+            })
+            .unwrap_or_default();
+        let known = UNREADABLE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if known
+            .iter()
+            .any(|&param| RankError(param).post_line(program) == line)
+        {
+            (Some(&message[..end]), &message[end + 1..])
+        } else {
+            (None, message)
+        }
+    }
+
     /// The exception that NCBI throws after the post.
     pub fn exception(&self) -> &'static crate::ncbi_exception::NcbiException {
         &self.0.exception

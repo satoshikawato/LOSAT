@@ -394,3 +394,43 @@ fn two_calls_at_once_rank_with_their_own_ranks() {
         }
     });
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1170
+/// The post of a failed rank at the start of the run's end (`cli::NativeError::rank`) splits from
+/// `CATCH_ALL`'s report, for any program's name or none (blast_formatter's), as NCBI's handler
+/// saves them, two messages (NCBI BLAST+ 2.17.0 -outfmt 11 of the rows db.sre.*.db.lcl.pj.11,
+/// `LOSAT/tests/fixtures/db_search/db.sre.bp.db.lcl.pj.11.out`); a text without that post, or
+/// with the post of another program's spelling, does not split.
+#[test]
+fn the_post_of_a_failed_rank_splits_from_the_report() {
+    let junk = || crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let GiRank::Unreadable(param) = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk(),
+        GiRank::Default,
+    ) else {
+        panic!("an unreadable rank");
+    };
+    let rank = RankError(param);
+    // `CATCH_ALL`'s report of the conversion's exception.
+    let caught = crate::cli::NativeError::exception(&junk()).message;
+    for program in ["blastp", "BLASTN", "deltablast", ""] {
+        let ended = crate::cli::NativeError::rank(program, &rank);
+        let post = rank.post_line(program);
+        let (split, report) = RankError::split_post(&ended.message);
+        assert_eq!(split, Some(&post[..post.len() - 1]), "{program:?}");
+        assert_eq!(report, &ended.message[post.len()..], "{program:?}");
+        assert_eq!(report, &caught[..], "{program:?}");
+    }
+    let report = caught;
+    assert_eq!(RankError::split_post(&report), (None, &report[..]));
+    let upper = [
+        b"Error: [BLASTP] ".as_slice(),
+        rank.post().as_bytes(),
+        b"\n".as_slice(),
+        report.as_slice(),
+    ]
+    .concat();
+    assert_eq!(RankError::split_post(&upper), (None, &upper[..]));
+}

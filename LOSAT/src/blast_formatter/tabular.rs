@@ -3427,8 +3427,8 @@ pub(super) struct BioseqRecords {
     pub(super) parsed: Vec<Option<Arc<ParsedSubject>>>,
     /// The definition lines that a Bioseq carries in its own `ASN1_BlastDefLine` user object
     /// (`request_deflines`) as a database sequence's record, by subject index; `None` for a
-    /// Bioseq without them and for one whose rows do not print (the tabular rows read them
-    /// only).
+    /// Bioseq without them and for one whose report does not read them (the tabular rows read
+    /// them where they print, the organism report where the taxonomy database is found).
     deflines: Vec<Option<Arc<ParsedSubject>>>,
     /// The tabular rows' forms of a Bioseq with a local id among several ids (`ReplacedLocals`).
     replaced: Vec<Option<ReplacedLocals>>,
@@ -3451,8 +3451,8 @@ pub(super) struct BioseqRecords {
     pub(super) title_refusals: Vec<TitleRefusal>,
 }
 
-/// LOSAT's reason where an outfmt 0 to 4 or organism report shows a subject Bioseq with
-/// definition lines of its own (an `ASN1_BlastDefLine` user object), which NCBI's formatters
+/// LOSAT's reason where an outfmt 0 to 4 report shows a subject Bioseq with definition lines of
+/// its own (an `ASN1_BlastDefLine` user object), which NCBI's formatters
 /// write in place of the Bioseq's ids and titles.
 pub(super) const UNREAD_DEFLINES: &str = "a subject Bioseq with definition lines of its own (an \
      ASN1_BlastDefLine user object), whose description and heading this report does not write \
@@ -3591,6 +3591,12 @@ impl BioseqRecords {
             .map(|refusal| refusal.what)
     }
 
+    /// The definition lines that the Bioseq of subject index `at` carries as a database
+    /// sequence's record, where the report reads them (`deflines`).
+    pub(super) fn request_deflines(&self, at: usize) -> Option<&Arc<ParsedSubject>> {
+        self.deflines[at].as_ref()
+    }
+
     /// The titles that LOSAT made of the Bioseq of subject index `at`: its own (`titles`) or its
     /// parsed subject's (`ParsedSubject::bioseq_titles`).
     pub(super) fn titles_of(&self, at: usize) -> Option<&BioseqTitles> {
@@ -3713,7 +3719,10 @@ impl BioseqRecords {
                 // taxonomy database (`catch`: the next line): no line is listed, as LOSAT lists
                 // none of a Bioseq.
                 (Some(Ok(_)), TitlesRead::Every { taxdb_found }) if !taxdb_found() => None,
-                (Some(Ok(_)), _) => return Err(refused(UNREAD_DEFLINES)),
+                // Where it is found, the report lists each line by its taxid's names as a
+                // database sequence's lines (`ParsedSubject::tax_deflines`).
+                (Some(Ok(set)), TitlesRead::Every { .. }) => Some(set),
+                (Some(Ok(_)), TitlesRead::Shown(_)) => return Err(refused(UNREAD_DEFLINES)),
             };
             let request = match request {
                 None => None,

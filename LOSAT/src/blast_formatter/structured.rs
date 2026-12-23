@@ -58,8 +58,8 @@ use crate::report::blast_xml::writer::{
     caught_post, BlastXmlWriter, DocumentPosts, HitSink, StructuredXml,
 };
 use crate::report::blast_xml::{
-    CaughtException, HitTaxonomy, REFERENCE_COMP_BASED_STATS, REFERENCE_DELTA_BLAST,
-    REFERENCE_GAPPED_BLAST, REFERENCE_MEGABLAST, REFERENCE_PHI_BLAST,
+    CaughtException, REFERENCE_COMP_BASED_STATS, REFERENCE_DELTA_BLAST, REFERENCE_GAPPED_BLAST,
+    REFERENCE_MEGABLAST, REFERENCE_PHI_BLAST,
 };
 use crate::report::blast_xml2::framing::{RunSideFiles, Xml2Kind};
 use crate::report::blast_xml2::{subject_name, Xml2Run, Xml2Target, Xml2Writer};

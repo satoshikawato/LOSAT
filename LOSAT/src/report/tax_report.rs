@@ -541,6 +541,8 @@ impl TaxSource<'_> {
     /// A `-subject` record is not loaded from a database.
     fn looks_taxid_up(&self) -> bool {
         match (self.parsed, self.plain) {
+            // The definition lines that a request's Bioseq carries: no database loads it.
+            (Some(_), TaxPlain::Bioseq { .. }) => false,
             (Some(subject), _) => subject.first_source_taxid().is_some(),
             (None, TaxPlain::Stored { taxid, .. }) => taxid > 0,
             (None, TaxPlain::Record { .. } | TaxPlain::Bioseq { .. }) => false,

@@ -366,6 +366,13 @@ pub(super) fn print_object(
                         "a subject Bioseq of another residue type than the program's subjects",
                     ));
                 }
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1035
+                // A Bioseq's own definition lines (`ExtractBlastDefline`) are listed as a
+                // database sequence's, by their taxids, its title unread.
+                if let Some(lines) = records.request_deflines(at) {
+                    parsed.push(Some(Arc::clone(lines)));
+                    continue;
+                }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:926,1033-1035
                 // The report drops a Bioseq without a Blast-def-line (taxid 0) whatever its
                 // title, which decides only whether NCBI crashes, for a protein

@@ -1112,7 +1112,7 @@ fn int32_text_reads_the_integer_a_text_starts_with() {
     // The text of an integer column, its decimal digits, gives the integer itself in the range of
     // an `int` and 0 outside it, which `RootColumn::page` takes directly.
     for v in [
-        0,
+        0i64,
         1,
         -1,
         2147483647,

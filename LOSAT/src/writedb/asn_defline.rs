@@ -19,7 +19,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 use super::asn_autodef::{
     build_autodef_bioseq_input, find_autodef_options_user, resolve_gene_for_feature, AutoDefTseData,
 };
-use super::asn_source::LoneTitleEnd;
+use super::asn_source::{FeatureTables, LoneTitleEnd};
 use super::fasta_source::{post_seq_id_warning, Warn};
 use super::WriteDbError;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
@@ -803,6 +803,34 @@ pub(crate) fn annots_record_features(annots: &[Value]) -> bool {
                     feat.member(member::seq_feat::DATA.index())
                         .and_then(as_choice)
                         .is_some_and(|(fchoice, fval)| recorded_kind(fchoice, fval))
+                })
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Whether the Seq-annots `annots` of a Bioseq hold a CDS with a product in a feature table: what
+/// a CDS that `GetCDSForProduct` may find for the Bioseq needs, read before the TSE feature index
+/// tells whether that product is the Bioseq (`TseFeatureIndex::has_cds_for_product`,
+/// `asn_source::TableRows`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2558-2580
+pub(crate) fn annots_hold_product_cds(annots: &[Value]) -> bool {
+    annots.iter().any(|annot| {
+        match annot
+            .member(member::seq_annot::DATA.index())
+            .and_then(as_choice)
+        {
+            Some((choice, feats)) if choice == member::seq_annot::data::FTABLE.index() => {
+                as_list(feats).unwrap_or_default().iter().any(|feat| {
+                    feat.member(member::seq_feat::PRODUCT.index()).is_some()
+                        && feat
+                            .member(member::seq_feat::DATA.index())
+                            .and_then(as_choice)
+                            .is_some_and(|(fchoice, _)| {
+                                fchoice == member::seqfeatdata::CDREGION.index()
+                            })
                 })
             }
             _ => false,
@@ -3511,6 +3539,19 @@ impl TseFeatureIndex {
 
     pub(crate) fn has_autodef(&self) -> bool {
         self.autodef.is_some()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2558-2580
+    /// Whether a CDS of the TSE has a product on the Bioseq `bio_idx`: one that `GetCDSForProduct`
+    /// may find for it (`first_cds_by_product` picks among them).
+    pub(crate) fn has_cds_for_product(&self, bio_idx: usize) -> bool {
+        self.cds_by_product.contains_key(&bio_idx)
+    }
+
+    /// Whether a source feature of the TSE names the taxname of its organism, which
+    /// `x_GetSourceFeatViaCDS` may give a protein's title (`source_taxname_via_cds`).
+    pub(crate) fn has_source_taxname(&self) -> bool {
+        self.biosrcs.iter().any(|src| src.taxname.is_some())
     }
 
     pub(crate) fn enable_autodef(&mut self) {
@@ -9429,7 +9470,8 @@ fn asn_defline_input<'a>(
 /// has an `AutodefOptions` descriptor): `make_asn_bioseq_title` makes them then. The end
 /// `NullDescriptor` where a descriptor is stated as NULL, and `FeatureTable` where its
 /// annotations hold a Seq-table of features (`feature_tables`), which the TSE feature index does
-/// not record, and a title asks the Bioseq's features (`titles_ask_features`). The accession
+/// not record, and a title asks the Bioseq's features what its rows can answer
+/// (`titles_ask_features`). The accession
 /// guide's warnings are not written, as the formatters' other titles write none
 /// (`report::defline::bioseq_facts`).
 ///
@@ -9439,7 +9481,7 @@ pub(super) fn lone_titles_without_index(
     bio_descr: &[Value],
     inst: &Value,
     shape: BioseqShape,
-    feature_tables: bool,
+    feature_tables: Option<FeatureTables>,
     index_answers: impl FnOnce(bool) -> bool,
 ) -> Result<Option<crate::report::defline::BioseqTitles>, LoneTitleEnd> {
     let mut posts = Vec::new();
@@ -9447,8 +9489,10 @@ pub(super) fn lone_titles_without_index(
     // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
     asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts, &mut inp)
         .map_err(|()| LoneTitleEnd::NullDescriptor)?;
-    if feature_tables && titles_ask_features(&inp) {
-        return Err(LoneTitleEnd::FeatureTable);
+    if let Some(tables) = feature_tables {
+        if titles_ask_features(&inp, tables) {
+            return Err(LoneTitleEnd::FeatureTable);
+        }
     }
     if index_answers(inp.has_autodef) {
         return Ok(None);
@@ -9456,39 +9500,49 @@ pub(super) fn lone_titles_without_index(
     Ok(Some(crate::report::defline::generate_defline_titles(&inp)))
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3263-3300,3952-3971
-/// Whether NCBI's generator reads the features of the Bioseq of `inp` as it makes its title with
-/// the flags 0 or `fLeavePrefixSuffix`. `generate_defline_core` asks them through
-/// `DeflineFeatures` alone, and reads nothing of them before its first question, so a run whose
-/// questions go unanswered (`AskedFeatures`) asks where NCBI's first reads them: a Bioseq that
-/// keeps its title asks none, but for a protein heading whose title ends in its organism
-/// (`x_AdjustProteinTitleSuffix`, whose taxname may come from a source feature via the CDS).
-fn titles_ask_features(inp: &DeflineInput<'_>) -> bool {
-    let asked = AskedFeatures::default();
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2097,3263-3300
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3393-3404,3952-3971
+/// Whether NCBI's generator reads, as it makes the title of the Bioseq of `inp` with the flags 0
+/// or `fLeavePrefixSuffix`, a feature that the rows of its Seq-tables `tables` can give.
+/// `generate_defline_core` asks the features through `DeflineFeatures` alone, and reads nothing
+/// of them before its first question, so a run whose questions go unanswered (`AskedFeatures`)
+/// asks where NCBI's first reads them: a Bioseq that keeps its title asks none, but for a
+/// protein heading whose title ends in its organism (`x_AdjustProteinTitleSuffix`), whose
+/// taxname may come from the source feature via the CDS (`x_GetSourceFeatViaCDS`), the last
+/// question of that title, whose answer leads to no other. That question reads the rows only
+/// where they can answer it (`FeatureTables::source_via_cds`); every other question counts
+/// whatever the rows are, as its answer leads to the questions that follow.
+fn titles_ask_features(inp: &DeflineInput<'_>, tables: FeatureTables) -> bool {
+    let asked = AskedFeatures {
+        asked: Cell::new(false),
+        tables,
+    };
     let mut flagged = inp.clone();
     [false, true].into_iter().any(|leave_prefix_suffix| {
         flagged.leave_prefix_suffix = leave_prefix_suffix;
         let _ = generate_defline_core(&flagged, Some(&asked));
-        asked.0.get()
+        asked.asked.get()
     })
 }
 
-/// Features that answer no question of `DeflineFeatures` and note that one was asked
-/// (`titles_ask_features`). The walk of a sequence map (`suffix_map_walk`) reads no feature: it
-/// keeps its default answer.
-#[derive(Default)]
-struct AskedFeatures(Cell<bool>);
+/// Features that answer no question of `DeflineFeatures` and note that one was asked that the
+/// rows of the Seq-tables `tables` can answer (`titles_ask_features`). The walk of a sequence map
+/// (`suffix_map_walk`) reads no feature: it keeps its default answer.
+struct AskedFeatures {
+    asked: Cell<bool>,
+    tables: FeatureTables,
+}
 
 impl AskedFeatures {
     fn asked<T>(&self) -> Option<T> {
-        self.0.set(true);
+        self.asked.set(true);
         None
     }
 }
 
 impl DeflineFeatures for AskedFeatures {
     fn has_biosrc_clone_feature(&self) -> bool {
-        self.0.set(true);
+        self.asked.set(true);
         false
     }
 
@@ -9513,7 +9567,11 @@ impl DeflineFeatures for AskedFeatures {
     }
 
     fn source_taxname_via_cds(&self) -> Option<Vec<u8>> {
-        self.asked()
+        if self.tables.source_via_cds {
+            self.asked()
+        } else {
+            None
+        }
     }
 
     fn segseq_info_via_cds(&self) -> Option<SegSeqCdsInfo> {

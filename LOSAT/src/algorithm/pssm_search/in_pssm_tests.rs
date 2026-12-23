@@ -1921,46 +1921,133 @@ fn the_found_querys_held_hit_is_named_after_its_prot_feature() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3263-3300,3952-3971
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2097,3263-3300
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3393-3404,3952-3971
+// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1100-1225,2558-2580
 // A PSSM query with a title, a BioSource and a Seq-table of features keeps its title: NCBI's
 // generator reads no feature for it (probe `t_src_tab` of review r2 of the found PSSM query:
 // NCBI BLAST+ 2.17.0 writes `hemoglobin alpha` in the query definition of outfmt 5 and 15, rows
-// db.fqb.st.*). Where the title ends in its organism, the alignment heading may take the
-// taxname of a source feature via the CDS, and without a title the title is made of the
-// features: those read the table's rows, which LOSAT does not record
-// (`LoneTitleEnd::FeatureTable`).
+// db.fqb.st.*). Where the title ends in its organism, the alignment heading takes the taxname of
+// a source feature over the CDS whose product is the query, if one is found
+// (`x_GetSourceFeatViaCDS`): rows of prot features answer neither, so the title is the one made
+// without them (probe `org` of review r3: NCBI BLAST+ 2.17.0 writes `hemoglobin alpha [Homo
+// sapiens]` with and without the table, rows db.fqb.st.org.*). Rows of source features answer
+// neither where no feature CDS has the query as its product (probe `bsrctax_cdso` of review r4:
+// `hemoglobin alpha [Homo sapiens]` beside rows of taxname `Mus musculus` and a CDS for another
+// protein), or where no source over the CDS can set a taxname: no column of the rows names it and
+// no source feature sets one (probes `bsrc_cdsp` of review r4, `srcnotax` and `gencol` of fix r4:
+// `hemoglobin alpha [Homo sapiens]`); the title is then the one that the feature index makes
+// without the rows. Rows of CDS features (by their table's feat-type, or its feat-subtype where
+// it sets one), whatever their products, or rows of source features beside a feature CDS for the
+// query where a column of the rows may name its taxname or a source feature names one, which
+// the rows out-rank or not by their places (probes `srcbig`, `srcsmall` of fix r4), may answer
+// it. Without a title the title is made of the features. Those read the table's rows, which LOSAT
+// does not record (`LoneTitleEnd::FeatureTable`).
 #[test]
 fn a_titled_pssm_query_with_a_feature_table_keeps_its_title() {
     use crate::report::blast_xml::subjects::SubjectNames;
     use crate::report::query_bioseq::QuerySource;
+    use crate::writedb::asn_source::LoneTitleEnd;
     const SOURCE: &str =
         "source { org { taxname \"Homo sapiens\", db { { db \"taxon\", tag id 9606 } } } }";
+    const ROWS: &str = "num-rows 1, columns { { header { field-id location-id }, data id { local \
+                        str \"Query_1\" } }, { header { field-id location-from }, data int { 0 } \
+                        }, { header { field-id location-to }, data int { 9 } } } } }";
+    const CDS_ROWS: &str = "num-rows 1, columns { { header { field-id location-id }, data id { \
+                            local str \"nuc1\" } }, { header { field-id location-from }, data \
+                            int { 0 } }, { header { field-id location-to }, data int { 29 } }, { \
+                            header { field-id product-id }, data id { local str \"Query_1\" } } \
+                            } } }";
+    const CDS: &str = "{ data cdregion { }, product whole local str \"Query_1\", location int { \
+                       from 0, to 29, id local str \"nuc1\" } }";
+    // The rows of a source feature over the CDS, before the end of their table: with no other
+    // column, with a column of their taxname (named with one trailing `.` too, which NCBI's
+    // setter reads as the bare name; with two it ignores the column: probes `dottax` of review r5
+    // and `dot2tax` of fix r5, NCBI BLAST+ 2.17.0 `[Mus musculus]` and `[Homo sapiens]`), or with
+    // one of another field of their BioSource.
+    const SRC_ROW: &str = "num-rows 1, columns { { header { field-id location-id }, data id { \
+                           local str \"nuc1\" } }, { header { field-id location-from }, data int \
+                           { 0 } }, { header { field-id location-to }, data int { 999 } }";
+    const TAX_COLUMN: &str =
+        ", { header { field-name \"data.biosrc.org.taxname\" }, data string { \"Mus musculus\" } }";
+    const GENOME_COLUMN: &str =
+        ", { header { field-name \"data.biosrc.genome\" }, data int { 5 } }";
+    let src_rows = format!("{SRC_ROW} }} }} }}");
+    let src_tax_rows = format!("{SRC_ROW}{TAX_COLUMN} }} }} }}");
+    let src_dot_tax_rows = src_tax_rows.replace("taxname\"", "taxname.\"");
+    let src_dots_tax_rows = src_tax_rows.replace("taxname\"", "taxname..\"");
+    let src_genome_rows = format!("{SRC_ROW}{GENOME_COLUMN} }} }} }}");
+    let cds_rows_other = CDS_ROWS.replace("Query_1", "Query_2");
+    // An annotation of features after the table's (`more`): the CDS for the query, alone, for
+    // another protein, or beside a source feature over it with a taxname or without one.
+    let ftable = |feats: String| format!(", {{ data ftable {{ {feats} }} }}");
+    let source = |org: &str| {
+        format!(
+            "{CDS}, {{ data biosrc {{ org {{ {org} }} }}, location int {{ from 0, to 1999, id \
+             local str \"nuc1\" }} }}"
+        )
+    };
+    let cds_feat = ftable(CDS.to_string());
+    let cds_other = ftable(CDS.replace("Query_1", "Query_2"));
+    let cds_src_tax = ftable(source("taxname \"Mus musculus\""));
+    let cds_src_notax = ftable(source("common \"mouse\""));
+    let (src_rows, src_tax_rows, src_genome_rows, cds_rows_other) = (
+        src_rows.as_str(),
+        src_tax_rows.as_str(),
+        src_genome_rows.as_str(),
+        cds_rows_other.as_str(),
+    );
+    let (src_dot_tax_rows, src_dots_tax_rows) =
+        (src_dot_tax_rows.as_str(), src_dots_tax_rows.as_str());
+    let (cds_feat, cds_other) = (cds_feat.as_str(), cds_other.as_str());
+    let (cds_src_tax, cds_src_notax) = (cds_src_tax.as_str(), cds_src_notax.as_str());
     let text = String::from_utf8(fixture("db_search/db.ps.asn.rnd.6.asn")).unwrap();
     let end_of_inst = "080A14160F'H\n      }\n    },";
     assert_eq!(text.matches(end_of_inst).count(), 1);
-    let tabled = text.replace(
-        end_of_inst,
-        "080A14160F'H\n      },\n      annot { { data seq-table { feat-type 4, num-rows 1, \
-         columns { { header { field-id location-id }, data id { local str \"Query_1\" } }, \
-         { header { field-id location-from }, data int { 0 } }, { header { field-id \
-         location-to }, data int { 9 } } } } } }\n    },",
-    );
-    for (title, kept) in [
-        ("title \"rnd random\", ", true),
-        ("title \"rnd random [Homo sapiens]\", ", false),
-        ("", false),
+    let plain = "title \"rnd random\", ";
+    let org = "title \"rnd random [Homo sapiens]\", ";
+    let ended = Some(LoneTitleEnd::FeatureTable.reason());
+    // (title, the Seq-table's type, rows and other annots, whether the title ends there)
+    for (title, table, rows, more, ends) in [
+        (plain, "feat-type 4", ROWS, "", false),
+        (org, "feat-type 4", ROWS, "", false),
+        ("", "feat-type 4", ROWS, "", true),
+        (plain, "feat-type 3", CDS_ROWS, "", false),
+        (org, "feat-type 3", CDS_ROWS, "", true),
+        (org, "feat-type 4, feat-subtype 3", ROWS, "", true),
+        (org, "feat-type 3, feat-subtype 4", ROWS, "", false),
+        (org, "feat-type 20", ROWS, "", false),
+        (org, "feat-type 20", ROWS, cds_feat, false),
+        (org, "feat-type 20", src_rows, cds_feat, false),
+        (org, "feat-type 20", src_rows, cds_src_notax, false),
+        (org, "feat-type 20", src_genome_rows, cds_feat, false),
+        (org, "feat-type 20", src_tax_rows, cds_other, false),
+        (org, "feat-type 20", src_tax_rows, cds_feat, true),
+        (org, "feat-type 20", src_dot_tax_rows, cds_feat, true),
+        (org, "feat-type 20", src_dots_tax_rows, cds_feat, false),
+        (org, "feat-type 20", src_rows, cds_src_tax, true),
+        (org, "feat-type 3", cds_rows_other, "", true),
     ] {
-        let text = tabled.replace("title \"rnd random\"", &format!("{title}{SOURCE}"));
+        let annot = format!(
+            "080A14160F'H\n      }},\n      annot {{ {{ data seq-table {{ {table}, {rows}{more} \
+             }}\n    }},"
+        );
+        let text = text
+            .replace(end_of_inst, &annot)
+            .replace("title \"rnd random\"", &format!("{title}{SOURCE}"));
         let pssm =
             crate::blastinput::pssm_text::read_pssm_with_parameters(text.as_bytes()).unwrap();
         let search = psi_search_of(pssm).unwrap();
         let refusal = QuerySource::titles_refusal(search.query_source.as_deref());
-        assert_eq!(refusal.is_none(), kept, "{title} {refusal:?}");
-        if kept {
+        let case = format!("{title} {table} {rows}{more}: {refusal:?}");
+        assert_eq!(refusal == ended, ends, "{case}");
+        if !ends {
+            assert!(refusal.is_none(), "{case}");
             let names =
                 SubjectNames::of_found_query(search.query_ref(), true, b"lcl|Query_1".to_vec())
                     .unwrap();
-            assert_eq!(names.title, b"rnd random");
+            let kept = &title["title \"".len()..title.len() - "\", ".len()];
+            assert_eq!(names.title, kept.as_bytes(), "{case}");
         }
     }
 }

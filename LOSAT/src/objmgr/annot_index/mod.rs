@@ -27,7 +27,7 @@ mod range;
 mod table;
 
 use range::{Handle, HandleRangeMap, LiveHandles, Mode, Range};
-pub(crate) use table::is_good_feat_table;
+pub(crate) use table::{is_good_feat_table, table_may_set_feat_field};
 use view::V;
 
 use crate::ncbi_exception::{post_line_in, NcbiException, Severity};

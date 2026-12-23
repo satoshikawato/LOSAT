@@ -41,8 +41,8 @@ const BITSCORE_FIELD = OUTFMT6_FIELDS.indexOf('bitscore');
 
 /**
  * The numbers that the outfmt 6 row of each HSP shows as its E value and bit score, as the
- * engine wrote them: NCBI writes an E value below 1e-180 as 0.0 and a bit score of 100 or more
- * without decimals, so these are not the record's values. The view filters compare these, so
+ * engine wrote them: NCBI writes an E value below 1e-180 as 0.0 and a bit score above 99.9 with its
+ * fraction cut off (above 99999 in the form `1.235e+05`), so these are not the record's values. The view filters compare these, so
  * that a row shown as 0.0 passes "E value ≤ 0". A record without an outfmt 6 row, or a field that
  * is not a number, keeps the record's value. Built once per run, without an object per row.
  */

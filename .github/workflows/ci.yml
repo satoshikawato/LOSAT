@@ -48,6 +48,16 @@ jobs:
         with:
           workspaces: LOSAT -> target
           save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
+      # No NCBI counterpart: no line of a tracked text file is a Git conflict marker. `git merge-tree
+      # --write-tree` exits 1 on a conflict and still writes a tree that holds the markers; #2168
+      # committed such a tree without reading that status, and its six unresolved hunks reached main
+      # and failed losat.app's deploy (2026-12-22, fixed by #2170). It needs no build, so it runs
+      # first. A marker also breaks other checks, but node, Python and TOML readers stop at it with
+      # an error that names no marker (rustfmt does name it).
+      - name: Conflict-marker check
+        run: python3 -I LOSAT/tests/check_conflict_markers.py --root .
+      - name: Conflict-marker check tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_conflict_markers.py'
       # NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1379-1381
       # calls qsort for HSP ordering. This fail-fast ratchet prevents LOSAT from
       # adding another project-owned native implementation boundary.
@@ -176,6 +186,23 @@ jobs:
         run: python3 LOSAT/tests/check_tests_in_ci.py --root .
       - name: Tests-in-CI checker tests
         run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_tests_in_ci.py'
+      # No NCBI counterpart: CI wiring. Every YAML file under .github/ parses with PyYAML's safe
+      # loader, no mapping gives a key twice, and no plain scalar loses text to a YAML comment: a
+      # step whose `run:` line held ": " did not load (2026-11-20), and one whose `run:` line held
+      # " #" lost the rest of its command (2026-12-11, #2050, fixed by #2094). PyYAML, the one
+      # module of these checks outside Python's own, is installed by version and wheel hash into a
+      # virtual environment, so the other steps keep the runner's python3 as it is.
+      - name: PyYAML for the workflow YAML check
+        run: |
+          python3 -m venv "$RUNNER_TEMP/github-yaml"
+          "$RUNNER_TEMP/github-yaml/bin/python" -m pip install --disable-pip-version-check --require-hashes \
+            --only-binary=:all: -r LOSAT/tests/requirements-github-yaml.txt
+      - name: Workflow YAML
+        run: |
+          "$RUNNER_TEMP/github-yaml/bin/python" -I LOSAT/tests/check_github_yaml.py --root .
+      - name: Workflow YAML checker tests
+        run: |
+          "$RUNNER_TEMP/github-yaml/bin/python" -m unittest discover -s LOSAT/tests -p 'test_check_github_yaml.py'
       # No NCBI counterpart: the license texts of the code in LOSAT's binaries. THIRD_PARTY_LICENSES is
       # generated from the three Cargo.lock files, the Rust standard library inputs and wasi-libc
       # (scripts/third_party_licenses.py); a dependency change that leaves it stale fails here, and so
@@ -308,6 +335,8 @@ jobs:
       # warnings only.
       - name: Line IDs
         run: python3 scripts/line_ids.py check
+      - name: Line ID reader tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_line_ids.py'
       - run: cd LOSAT && cargo fmt --check
       - run: cd LOSAT && cargo clippy --locked --all-targets --all-features -- -D warnings
       # No NCBI counterpart: the crate's rustdoc builds without a warning (SWEBOK 2026-11-04 audit,

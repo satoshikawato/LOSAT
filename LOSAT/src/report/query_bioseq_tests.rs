@@ -2854,7 +2854,7 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
 /// A call of a title writer and a table, whose formats `per_format` walks alone with the call's
 /// one `FoundShown`, finds the PSSM query whose whole Bioseq's titles LOSAT does not make: the
 /// table takes the record of the query's title whichever of the two formats comes first, and the
-/// title writer is refused alone, also after the table's walk made that record (`MadeOf`), by
+/// title writer is refused alone, also after the table's walk made that record, by
 /// the query's generated id and by its own id.
 #[test]
 fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {

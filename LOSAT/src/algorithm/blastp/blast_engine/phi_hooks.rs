@@ -290,10 +290,20 @@ impl PhiCall {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3572-3632 (cited at
     // `split_occurrences`)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712 (cited at
+    // `PhiBatch`)
     /// The rows of the call's hit list that the library's records read (`ReportOutputs::hits`,
     /// item PS8b): each batch's occurrences' lists one after the other, as the reports write them
     /// (`report::phi_round`), each row of its searched query (`Hit::q_idx`), whose letters it
-    /// reads. `library_results` gives the result that reports each.
+    /// reads. With `results` (`query_lengths` and the observer), also the result that reports each
+    /// row, by its index (`FormatObserver::phi_occurrences`), for the tables' values
+    /// (`SubjectScores::of_occurrences`): the query that the reports name for the result
+    /// (`result_queries`: the batch's first), the length that the tables' `qlen` writes for it
+    /// (`query_lengths` of that query, as `report_write`'s tabular result does), and the pattern
+    /// occurrence (1-based); before them the observer receives the positions of each searched
+    /// batch's occurrences, all of them, under the query that heads the batch's report
+    /// (`FormatObserver::phi_pattern_positions`). One walk gives both, so that row `i` is reported
+    /// by result `i`.
     #[cold]
     #[inline(never)]
     #[allow(clippy::type_complexity)]
@@ -303,74 +313,56 @@ impl PhiCall {
             &[Option<BlastpHitList>],
             usize,
         ) -> Result<Vec<crate::report::PairwiseHit>>,
-    ) -> Result<Vec<crate::report::PairwiseHit>> {
-        let mut rows = Vec::new();
+        results: Option<(
+            &[usize],
+            Option<&mut (dyn crate::api::local_blast::FormatObserver + Send + '_)>,
+        )>,
+    ) -> Result<(Vec<crate::report::PairwiseHit>, Vec<PhiOccurrence>)> {
+        let (query_lengths, observer) = results.unzip();
+        let (mut rows, mut occurrences, mut positions) = (Vec::new(), Vec::new(), Vec::new());
         for batch in self.batches.iter() {
-            if self.search_of(batch).is_none() {
+            let Some(search) = self.search_of(batch) else {
                 continue;
+            };
+            let result_queries = query_lengths.map(|_| self.result_queries(batch));
+            if query_lengths.is_some() {
+                // The positions that outfmt 0 writes (`report::phi_round`'s `PhiQueryInfo`).
+                positions.push((
+                    batch.first(),
+                    search
+                        .occurrences
+                        .iter()
+                        .map(|occurrence| 1 + u64::from(occurrence.offset as u32))
+                        .collect(),
+                ));
             }
-            for list in self.occurrence_lists(batch.searched) {
+            for (occurrence, list) in self.occurrence_lists(batch.searched).iter().enumerate() {
                 if list.is_none() {
                     continue;
                 }
                 let part = rows_of_lists(std::slice::from_ref(list), batch.searched)?;
                 debug_assert_eq!(part.len(), list_hsps(list), "one row per HSP (`first_hsp`)");
+                if let (Some(query_lengths), Some(result_queries)) =
+                    (query_lengths, result_queries.as_ref())
+                {
+                    let query = result_queries[occurrence];
+                    let result = PhiOccurrence {
+                        query: u32::try_from(query).unwrap_or(u32::MAX),
+                        query_length: query_lengths[query],
+                        number: u32::try_from(occurrence + 1).unwrap_or(u32::MAX),
+                    };
+                    occurrences.extend(std::iter::repeat_n(result, part.len()));
+                }
                 rows.extend(part);
             }
         }
-        Ok(rows)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712 (cited at
-    // `PhiBatch`)
-    /// The result that reports each row of `library_rows`, by its index there
-    /// (`FormatObserver::phi_occurrences`), which it returns for the tables' values
-    /// (`SubjectScores::of_occurrences`): the query that the reports name for the result
-    /// (`result_queries`: the batch's first), the length that the tables' `qlen` writes for it
-    /// (`query_lengths` of that query, as `report_write`'s tabular result does), and the pattern
-    /// occurrence (1-based). Before them `observer` receives the positions of each searched
-    /// batch's occurrences, all of them, under the query that heads the batch's report
-    /// (`FormatObserver::phi_pattern_positions`).
-    #[cold]
-    #[inline(never)]
-    pub(super) fn library_results(
-        &self,
-        query_lengths: &[usize],
-        observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send + '_)>,
-    ) -> Vec<PhiOccurrence> {
-        let (mut occurrences, mut positions) = (Vec::new(), Vec::new());
-        for batch in self.batches.iter() {
-            let Some(search) = self.search_of(batch) else {
-                continue;
-            };
-            // The positions that outfmt 0 writes (`report::phi_round`'s `PhiQueryInfo`).
-            positions.push((
-                batch.first(),
-                search
-                    .occurrences
-                    .iter()
-                    .map(|occurrence| 1 + u64::from(occurrence.offset as u32))
-                    .collect(),
-            ));
-            let result_queries = self.result_queries(batch);
-            for (occurrence, list) in self.occurrence_lists(batch.searched).iter().enumerate() {
-                let query = result_queries[occurrence];
-                let result = PhiOccurrence {
-                    query: u32::try_from(query).unwrap_or(u32::MAX),
-                    query_length: query_lengths[query],
-                    number: u32::try_from(occurrence + 1).unwrap_or(u32::MAX),
-                };
-                // The rows of a list (`library_rows`): one per HSP.
-                occurrences.extend(std::iter::repeat_n(result, list_hsps(list)));
-            }
-        }
-        if let Some(observer) = observer {
+        if let Some(observer) = observer.flatten() {
             for (query, positions) in positions {
                 observer.phi_pattern_positions(query, positions);
             }
             observer.phi_occurrences(occurrences.clone());
         }
-        occurrences
+        Ok((rows, occurrences))
     }
 
     /// The pattern occurrences of query `q_idx` (0 for a query that is not searched).

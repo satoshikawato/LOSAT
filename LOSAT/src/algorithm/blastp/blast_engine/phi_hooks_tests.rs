@@ -399,7 +399,44 @@ fn each_library_row_is_reported_under_its_batch_s_first_query() {
         vec![list(1, 2)],
     ];
     let mut seen = Seen::default();
-    let results = call.library_results(&[0, 15, 9], Some(&mut seen));
+    // One row per HSP, of the searched query (`first`), as the engine's `row_inputs.build` gives them.
+    let rows_of_lists = |lists: &[Option<BlastpHitList>],
+                         first: usize|
+     -> Result<Vec<crate::report::PairwiseHit>> {
+        let row = crate::report::PairwiseHit::from(crate::common::Hit {
+            identity: 100.0,
+            length: 3,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 2,
+            q_end: 4,
+            s_start: 1,
+            s_end: 3,
+            e_value: 1e-3,
+            bit_score: 20.0,
+            num_ident: 3,
+            query_frame: 0,
+            query_length: 15,
+            q_idx: first as u32,
+            s_idx: 0,
+            raw_score: 40,
+            sort_query_offset: 1,
+            sort_query_end: 4,
+            sort_subject_offset: 0,
+            sort_subject_end: 3,
+            has_sort_offsets: true,
+            gap_info: None,
+            num_positives: 3,
+        });
+        Ok(vec![row; lists.iter().map(list_hsps).sum()])
+    };
+    let (rows, results) = call
+        .library_rows(&rows_of_lists, Some((&[0, 15, 9], Some(&mut seen))))
+        .unwrap();
+    // The rows keep their searched query, whose letters they read; their results name the batch's
+    // first.
+    let row_queries: Vec<u32> = rows.iter().map(|row| row.hit.q_idx).collect();
+    assert_eq!(row_queries, [1, 1, 1, 2]);
     let result = |query, query_length, number| PhiOccurrence {
         query,
         query_length,

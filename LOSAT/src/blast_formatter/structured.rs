@@ -1155,98 +1155,32 @@ impl Document {
         let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
         // Each with its `len` (`SubjectMiss::Conflict`'s data source length, else -1).
         let mut unscoped: Vec<(Vec<u8>, SubjectPos)> = Vec::new();
-        let formats = inputs.formats();
-        let unheld = |id: &ParsedSeqId| -> Result<bool> {
-            Ok(inputs.database.is_none() && scope.holds_none(id, formats)?)
-        };
-        let no_bioseq = |subjects: &Subjects<'_>, at: usize| {
-            matches!(subjects.sources[at], SubjectSource::NoBioseq(_))
-        };
         let mut query_groups: Vec<Vec<HitGroup<'_, HitSubject>>> = Vec::with_capacity(sets.len());
-        // The subject id of each Seq-align that the pruning keeps (`None`: `disc`) and whether it
-        // starts a new subject there (`prune_seqalign_len`).
+        // The subject id of each Seq-align that the pruning keeps (`group_set`'s scratch).
         let mut subject_ids: Vec<(Option<&ParsedSeqId>, bool)> = Vec::new();
         for (q, set) in sets.iter().enumerate() {
             if located {
                 let shown = shown_by_result[q];
                 blocks.push(lookups.block_query(&scope, shown, &scope_inputs, &mut subjects)?);
             }
-            let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
-            subject_ids.clear();
-            let kept = prune_seqalign_len(&all, self.head.hitlist, |id, new_subject| {
-                subject_ids.push((id, new_subject));
-            })
-            .map_err(stop_error)?;
-            let mut groups: Vec<HitGroup<'_, HitSubject>> = Vec::new();
-            let mut prev_id: Option<&ParsedSeqId> = None;
-            for (&align, &(sid, new_subject)) in all[..kept].iter().zip(&subject_ids) {
-                let Some(sid) = sid else {
-                    return Err(refused("a discontinuous (disc) Seq-align"));
-                };
-                let query_id = align.seq_id(0).map_err(stop_error)?;
-                let row = scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects)?;
-                // Where the hit so far is the Seq-align before alone, the pruning compared the two
-                // ids already (`prev_id` is that Seq-align's subject id).
-                let same = if groups.last().is_none_or(|group| group.aligns.len() == 1) {
-                    !new_subject
-                } else {
-                    prev_id.is_some_and(|prev| compare(sid, prev) == Sic::Yes)
-                };
-                if same {
-                    if let Some(group) = groups.last_mut() {
-                        // A Seq-align of another `-subject` Bioseq than the hit's first Seq-align's
-                        // (their ids match): the hit is that one's, the HSP its own Bioseq's (its
-                        // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
-                        // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
-                        if let HitSubject::Source(first) = group.subject {
-                            if inputs.database.is_none() && !unheld(sid)? {
-                                let source = subjects.index_of(&inputs, &scope, sid)?;
-                                if source != first {
-                                    group.own.push((group.aligns.len(), source));
-                                }
-                            }
-                        }
-                        group.aligns.push(align);
-                        group.rows.push(row);
-                    }
-                } else {
-                    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157, 2935-2969
-                    // A Seq-id whose lookup in an XML2/JSON object 2..N finds two copies of the
-                    // `-subject` Bioseqs (`ScopeBioseqs::subject_conflict`): the `catch`'s `Hit`,
-                    // whose `len` the data source gives (cells `Fc`, `Ff` of WKFL3-16a).
-                    let conflict = scope.subject_conflict(sid);
-                    let source = if conflict.is_some() || unheld(sid)? {
-                        None
-                    } else {
-                        Some(subjects.index_of(&inputs, &scope, sid)?)
-                    };
-                    let subject = if let Some(source) =
-                        source.filter(|&source| !no_bioseq(&subjects, source))
-                    {
-                        HitSubject::Source(source)
-                    } else {
-                        let mut fasta_id = Vec::new();
-                        crate::seqid::label::fasta(sid, &mut fasta_id);
-                        let len = conflict
-                            .map(|(at, by_address)| conflict_len(&scope, at, by_address))
-                            .transpose()?
-                            .unwrap_or(-1);
-                        let at = unscoped.iter().position(|(seen, _)| *seen == fasta_id);
-                        HitSubject::Unscoped(at.unwrap_or_else(|| {
-                            unscoped.push((fasta_id, len));
-                            unscoped.len() - 1
-                        }))
-                    };
-                    groups.push(HitGroup {
-                        subject,
-                        aligns: vec![align],
-                        rows: vec![row],
-                        own: Vec::new(),
-                    });
-                    prev_id = Some(sid);
-                }
-            }
-            query_groups.push(groups);
+            let set = &alignments[set.clone()];
+            let place = GroupPlace {
+                scope: &scope,
+                inputs: &inputs,
+                scope_inputs: &scope_inputs,
+            };
+            query_groups.push(group_set(
+                set,
+                ungapped && !set.is_empty(),
+                self.head.hitlist,
+                &place,
+                GroupState {
+                    lookups: &mut lookups,
+                    subjects: &mut subjects,
+                    unscoped: &mut unscoped,
+                    subject_ids: &mut subject_ids,
+                },
+            )?);
         }
         let sources = subjects.sources.len();
         let query_groups: Vec<Vec<HitGroup<'_, usize>>> = query_groups
@@ -1996,6 +1930,137 @@ struct HitGroup<'a, S> {
     aligns: Vec<ReadAlign<'a>>,
     rows: Vec<usize>,
     own: Vec<(usize, usize)>,
+}
+
+/// The scope that `group_set` groups a result set's Seq-aligns in: the object's scope, its inputs
+/// and those of its lookups.
+struct GroupPlace<'p, 'b, 'r, 'db> {
+    scope: &'p ScopeBioseqs<'b, 'r>,
+    inputs: &'p ObjectInputs<'db>,
+    scope_inputs: &'p ScopeInputs<'db>,
+}
+
+/// What `group_set` adds to: the queries of the Seq-aligns (`ScopeBioseqs::row_query`), the
+/// object's subjects (`Subjects::index_of`), the Seq-align subject ids that no Bioseq of the scope
+/// holds, each with its `len` (`SubjectMiss::Conflict`'s data source length, else -1), and the
+/// subject id of each Seq-align that the pruning keeps (scratch, `prune_seqalign_len`).
+struct GroupState<'s, 'r, 'db, 'a> {
+    lookups: &'s mut QueryLookups<'r>,
+    subjects: &'s mut Subjects<'db>,
+    unscoped: &'s mut Vec<(Vec<u8>, SubjectPos)>,
+    subject_ids: &'s mut Vec<(Option<&'a ParsedSeqId>, bool)>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157, 2935-2969
+/// The `Hit`s of one result set's Seq-aligns `set` (`ungapped`: of an ungapped search, whose
+/// Dense-diags `read_set` makes Seq-aligns of their own) after the pruning to `hitlist` subjects
+/// (`prune_seqalign_len`), each of one subject (`HitGroup`), looked up in `place`'s scope: each
+/// Seq-align's query (`ScopeBioseqs::row_query`) and each `Hit`'s subject, one of the object's
+/// subjects (`Subjects::index_of`) or a Seq-align id that the scope gets no Bioseq for: of an
+/// object without a database that no Bioseq of it holds (`ScopeBioseqs::holds_none`), that a
+/// database lacks (`SubjectSource::NoBioseq`) or that the scope finds in two copies of the
+/// `-subject` Bioseqs (`ScopeBioseqs::subject_conflict`), whose `Hit` is the `catch`'s, named
+/// after the object's subjects (`HitSubject::Unscoped`).
+fn group_set<'a, 'r, 'db>(
+    set: &[V<'a>],
+    ungapped: bool,
+    hitlist: u32,
+    place: &GroupPlace<'_, '_, 'r, 'db>,
+    state: GroupState<'_, 'r, 'db, 'a>,
+) -> Result<Vec<HitGroup<'a, HitSubject>>> {
+    let GroupPlace {
+        scope,
+        inputs,
+        scope_inputs,
+    } = *place;
+    let GroupState {
+        lookups,
+        subjects,
+        unscoped,
+        subject_ids,
+    } = state;
+    let formats = inputs.formats();
+    let unheld = |id: &ParsedSeqId| -> Result<bool> {
+        Ok(inputs.database.is_none() && scope.holds_none(id, formats)?)
+    };
+    let no_bioseq = |subjects: &Subjects<'_>, at: usize| {
+        matches!(subjects.sources[at], SubjectSource::NoBioseq(_))
+    };
+    let all = read_set(set, ungapped);
+    subject_ids.clear();
+    let kept = prune_seqalign_len(&all, hitlist, |id, new_subject| {
+        subject_ids.push((id, new_subject));
+    })
+    .map_err(stop_error)?;
+    let mut groups: Vec<HitGroup<'a, HitSubject>> = Vec::new();
+    let mut prev_id: Option<&ParsedSeqId> = None;
+    for (&align, &(sid, new_subject)) in all[..kept].iter().zip(subject_ids.iter()) {
+        let Some(sid) = sid else {
+            return Err(refused("a discontinuous (disc) Seq-align"));
+        };
+        let query_id = align.seq_id(0).map_err(stop_error)?;
+        let row = scope.row_query(query_id, lookups, scope_inputs, subjects)?;
+        // Where the hit so far is the Seq-align before alone, the pruning compared the two
+        // ids already (`prev_id` is that Seq-align's subject id).
+        let same = if groups.last().is_none_or(|group| group.aligns.len() == 1) {
+            !new_subject
+        } else {
+            prev_id.is_some_and(|prev| compare(sid, prev) == Sic::Yes)
+        };
+        if same {
+            if let Some(group) = groups.last_mut() {
+                // A Seq-align of another `-subject` Bioseq than the hit's first Seq-align's
+                // (their ids match): the hit is that one's, the HSP its own Bioseq's (its
+                // letters), as in the pairwise report (`PlannedQuery::subject_of`; NCBI
+                // BLAST+ 2.17.0, line DBID s7wk S1). A database's subjects stay the hit's.
+                if let HitSubject::Source(first) = group.subject {
+                    if inputs.database.is_none() && !unheld(sid)? {
+                        let source = subjects.index_of(inputs, scope, sid)?;
+                        if source != first {
+                            group.own.push((group.aligns.len(), source));
+                        }
+                    }
+                }
+                group.aligns.push(align);
+                group.rows.push(row);
+            }
+        } else {
+            // A Seq-id whose lookup in an XML2/JSON object 2..N finds two copies of the
+            // `-subject` Bioseqs (`ScopeBioseqs::subject_conflict`): the `catch`'s `Hit`,
+            // whose `len` the data source gives (cells `Fc`, `Ff` of WKFL3-16a).
+            let conflict = scope.subject_conflict(sid);
+            let source = if conflict.is_some() || unheld(sid)? {
+                None
+            } else {
+                Some(subjects.index_of(inputs, scope, sid)?)
+            };
+            let subject =
+                if let Some(source) = source.filter(|&source| !no_bioseq(subjects, source)) {
+                    HitSubject::Source(source)
+                } else {
+                    let mut fasta_id = Vec::new();
+                    crate::seqid::label::fasta(sid, &mut fasta_id);
+                    let len = conflict
+                        .map(|(at, by_address)| conflict_len(scope, at, by_address))
+                        .transpose()?
+                        .unwrap_or(-1);
+                    let at = unscoped.iter().position(|(seen, _)| *seen == fasta_id);
+                    HitSubject::Unscoped(at.unwrap_or_else(|| {
+                        unscoped.push((fasta_id, len));
+                        unscoped.len() - 1
+                    }))
+                };
+            groups.push(HitGroup {
+                subject,
+                aligns: vec![align],
+                rows: vec![row],
+                own: Vec::new(),
+            });
+            prev_id = Some(sid);
+        }
+    }
+    Ok(groups)
 }
 
 /// The subject of a `Hit` that `HspMaker::fill_hit` makes: its source (`None`: a Seq-align id that

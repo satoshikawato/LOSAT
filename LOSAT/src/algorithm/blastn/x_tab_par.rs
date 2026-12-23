@@ -110,7 +110,8 @@
 //! counted at six bytes with their delimiter, which write at most 20 characters and the delimiter
 //! (21 / 6), and `btop`, at most twice its letters: ~0.5 MiB per thread (3.5 x `WINDOW_BYTES`),
 //! ~16 MiB at 32 threads, and 3.5 times the window's last piece. The estimate leaves out the
-//! posts. With warnings, a row of a report with taxonomy names (`checks_taxdb`,
+//! posts (Owner-delegated 2026-12-24, a row of `docs/decisions/OWNER_DECISIONS.d/2079.md`).
+//! With warnings, a row of a report with taxonomy names (`checks_taxdb`,
 //! `has_singular_names`) that looks taxids up adds one `(usize, Post)` of 32 B to
 //! `PieceLines::posts` and 4 B for each taxid to `PieceLines::lookups`, and each `Vec` can hold up
 //! to twice that through its growth. For `-outfmt "6 sskingdoms"` with one taxid per subject, a

@@ -1487,7 +1487,9 @@ fn a_refused_build_ahead_leaves_the_block_to_build_its_own_table() {
 }
 
 /// The pool's threads but the caller's, held by `x_hold_other_threads` until this is dropped (also
-/// on a panic); the signal holds the number of threads held and their release.
+/// on a panic); the signal holds the number of threads held and their release. The drop fails the
+/// test if the hold let its threads go before (a held task's wait gave up after a minute): what
+/// the test did after that ran without the hold it asked for.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1501,6 +1503,12 @@ struct XHeldThreads(Arc<Signal<(usize, bool)>>);
 impl Drop for XHeldThreads {
     fn drop(&mut self) {
         self.0.update(|(_, release)| *release = true);
+        if !std::thread::panicking() {
+            assert!(
+                !self.0.gave_up(),
+                "the hold let the pool's threads go after a minute"
+            );
+        }
     }
 }
 
@@ -1508,8 +1516,7 @@ impl Drop for XHeldThreads {
 /// hold is dropped, so that a task spawned on this thread runs only where this thread takes it
 /// (`rayon::yield_local`). The waits block (`Signal`) and give up only after a minute: this
 /// thread's wait for the held threads then fails the test, and a hold that has lasted a minute
-/// lets its threads go, after which a task spawned here may run elsewhere (the callers assert that
-/// `yield_local` ran it).
+/// lets its threads go and fails the test when it is dropped.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")

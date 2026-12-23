@@ -1905,13 +1905,13 @@ fn note_shown_subjects_read(
         loaders.note_subjects_read(
             shown
                 .iter()
-                .filter(|run| extracts(*run))
+                .filter(|run| extracts(run))
                 .map(source)
                 .chain(described.iter().map(|&at| &sources[at as usize])),
             SubjectRead::Extracts(scope),
         );
         loaders.note_subjects_read(
-            shown.iter().filter(|run| !extracts(*run)).map(source),
+            shown.iter().filter(|run| !extracts(run)).map(source),
             SubjectRead::Loads,
         );
     }

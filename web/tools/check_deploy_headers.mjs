@@ -2,7 +2,7 @@
 // Post-deploy HTTP header and 304 revalidation checks for LOSAT Web on Cloudflare Workers Static Assets.
 //
 // Reads `web/app/public/_headers` as the single source of truth for expected response headers and checks:
-//   0. With `--dist` (web-deploy.yml always passes it), the checks wait until the live `/` is of the release of
+//   0. With `--dist` (web/deploy/deploy.mjs always passes it), the checks wait until the live `/` is of the release of
 //      that dist: until its `<meta name="losat-release">` has the id that the dist's `index.html` has
 //      (app/build/release-list.ts); a deploy that changes only `_headers` has another id too. For a few seconds
 //      after a deploy the host may still serve the previous version, whose engine files have other names; a site
@@ -24,8 +24,8 @@
 //      conditional request that gets 404, is asked again (the host may not yet serve a file that it has just
 //      uploaded), with the backoff of `/`, but within one bound shared by the whole check: the waits after 404s add
 //      up to at most the waits of `/` (90 s by default; the one race of a deploy is one event), so a deploy that
-//      really lacks files fails within the job's 15 minutes (web-deploy.yml). Any other status than 200 (304 for a
-//      conditional request) is an error at once.
+//      really lacks files fails within the 20 minutes that Cloudflare gives a build (web/deploy/deploy.mjs). Any
+//      other status than 200 (304 for a conditional request) is an error at once.
 //   4. Both engine files `/engine/losat-web-{serial,threads}-*.wasm.gzip` (each a module compressed
 //      with gzip, app/build/reactors.ts) return 200, asked for as a browser asks (it accepts gzip),
 //      with the Content-Type `_headers` gives them (the host knows no type for `.gzip`),
@@ -36,7 +36,7 @@
 //      `--dist`, equals that of the module in the dist file of that name.
 //   5. Required public metadata and license files return 200, and an unknown path returns 404.
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -78,7 +78,7 @@ const SCRIPT_SRC_RE = /<script\b[^>]*\bsrc=["']([^"']+\.js)["']/gi;
  * fails within about two minutes. A site that already serves it passes at the first attempt. The requests for the
  * files of this release that get 404 (getRetrying404) use the same attempts and base, but all of them together
  * wait at most the 90 s of `/` by default (`retryDelayMs * retries * (retries - 1) / 2`): at worst the check
- * waits about 90 s for `/` and 90 s for those 404s, well inside the deploy job's 15 minutes.
+ * waits about 90 s for `/` and 90 s for those 404s, well inside the 20 minutes that Cloudflare gives a build.
  */
 const DEFAULT_RETRIES = 10;
 const DEFAULT_RETRY_DELAY_MS = 2000;
@@ -144,31 +144,6 @@ export function parseCfPreviewJson(rawText) {
     throw new Error(`cf JSON output is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
   }
   return extractCfPreviewUrl(parsed);
-}
-
-/**
- * Resolves the production base URL without reading `cf deploy` stdout (which emits no JSON).
- * Uses `https://<first domain>` when `domains` is set; otherwise uses `workersDevUrl`.
- */
-export function resolveProductionUrl(options = {}) {
-  const domains = String(options.domains ?? '')
-    .split(',')
-    .map((d) => d.trim())
-    .filter((d) => d.length > 0);
-  if (domains.length > 0) {
-    const first = domains[0].replace(/^https?:\/\//, '').replace(/\/+$/, '');
-    return `https://${first}`;
-  }
-  const workersDevUrl = String(options.workersDevUrl ?? '').trim().replace(/\/+$/, '');
-  if (workersDevUrl.length > 0) {
-    if (!/^https?:\/\/\S+$/.test(workersDevUrl)) {
-      throw new Error(`invalid workers.dev URL: ${JSON.stringify(workersDevUrl)}`);
-    }
-    return workersDevUrl;
-  }
-  throw new Error(
-    'cannot determine production URL: pass --url, or set LOSAT_WEB_DOMAINS or LOSAT_WEB_WORKERS_DEV_URL',
-  );
 }
 
 function assertHeadersMatch(sitePath, actualHeaders, expectedMap, errors, label = sitePath) {
@@ -610,32 +585,24 @@ function parseCliArgs(argv) {
   const args = {
     url: undefined,
     cfJson: undefined,
-    target: 'preview',
-    domains: '',
-    workersDevUrl: '',
     dist: undefined,
     headers: 'web/app/public/_headers',
     expectNoindex: false,
     retries: DEFAULT_RETRIES,
     timeoutMs: 15_000,
-    writeUrlFile: undefined,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === '--url') args.url = argv[++i];
     else if (flag === '--cf-json') args.cfJson = argv[++i];
-    else if (flag === '--target') args.target = argv[++i];
-    else if (flag === '--domains') args.domains = argv[++i];
-    else if (flag === '--workers-dev-url') args.workersDevUrl = argv[++i];
     else if (flag === '--dist') args.dist = argv[++i];
     else if (flag === '--headers') args.headers = argv[++i];
     else if (flag === '--expect-noindex') args.expectNoindex = true;
     else if (flag === '--retries') args.retries = positiveInteger(flag, argv[++i]);
     else if (flag === '--timeout-ms') args.timeoutMs = Number(argv[++i]);
-    else if (flag === '--write-url-file') args.writeUrlFile = argv[++i];
     else if (flag === '--help' || flag === '-h') {
       console.log(
-        'Usage: node web/tools/check_deploy_headers.mjs (--url <url> | --cf-json <preview-json-path> | --target production [--domains <csv>] [--workers-dev-url <url>]) [--dist <dir>] [--headers <path>] [--expect-noindex] [--write-url-file <path>]',
+        'Usage: node web/tools/check_deploy_headers.mjs (--url <url> | --cf-json <preview-json-path>) [--dist <dir>] [--headers <path>] [--expect-noindex]',
       );
       process.exit(0);
     } else {
@@ -645,7 +612,7 @@ function parseCliArgs(argv) {
   return args;
 }
 
-/** Resolves the target URL from CLI flags without ever parsing `cf deploy` stdout for production. */
+/** The URL to check: `--url`, or that of the preview whose `cf previews deploy` wrote the JSON of `--cf-json`. */
 export function resolveTargetUrlFromCli(cli) {
   if (cli.url) {
     const trimmed = String(cli.url).trim().replace(/\/+$/, '');
@@ -655,18 +622,10 @@ export function resolveTargetUrlFromCli(cli) {
     return trimmed;
   }
   if (cli.cfJson) {
-    if (cli.target === 'production') {
-      throw new Error(
-        '--cf-json is only supported for preview deployments (`cf deploy` does not write JSON to stdout); pass --url for production',
-      );
-    }
     const raw = readFileSync(resolve(cli.cfJson), 'utf8');
     return parseCfPreviewJson(raw);
   }
-  if (cli.target === 'production' || cli.domains || cli.workersDevUrl) {
-    return resolveProductionUrl({ domains: cli.domains, workersDevUrl: cli.workersDevUrl });
-  }
-  throw new Error('provide --url <url>, --cf-json <preview-json-path>, or --target production with --domains / --workers-dev-url');
+  throw new Error('provide --url <url> or --cf-json <preview-json-path>');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
@@ -678,9 +637,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   } catch (error) {
     console.error(`ERROR: ${error instanceof Error ? error.message : String(error)}`);
     process.exit(1);
-  }
-  if (cli.writeUrlFile) {
-    writeFileSync(resolve(cli.writeUrlFile), `${targetUrl}\n`, 'utf8');
   }
 
   let result;

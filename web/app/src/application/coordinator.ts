@@ -156,6 +156,11 @@ export interface ToolRequest {
   readonly stage: ToolStage;
   readonly argv: readonly string[];
   readonly directory: readonly ToolDirectoryFile[];
+  /**
+   * The `BLASTDB` of the run's command (`ToolRunSnapshot.blastdb`): for Format Archive on the archive of a search of this
+   * session, the search's (`Coordinator.archiveReadsOf`), as a format made from that archive has it.
+   */
+  readonly blastdb?: string;
   readonly prints?: PrintedKind;
   /** A masking run's `-outfmt` default from `-xmlhelp` (`maskOutfmtDefault`); the run keeps it for its mask data. */
   readonly outfmtDefault?: string;
@@ -229,6 +234,16 @@ export interface SessionArchiveEntry {
   readonly runNumber: number;
   readonly program: ProgramId;
   readonly name: string;
+}
+
+/**
+ * What blast_formatter is given beside the archive of a search (WUX-3 design §5.2), under the names that the search gave
+ * them: the files given to the search that it keeps for its archive (its database, filter lists, -filtering_db, a PSSM or
+ * MSA query) and its registry file under its -conffile name, and the search's `BLASTDB` (`Coordinator.archiveReadsOf`).
+ */
+export interface ArchiveReads {
+  readonly files: readonly DirectoryFile[];
+  readonly blastdb?: string;
 }
 
 /** The archive of `run` as Format Archive's archive: a completed search whose archive is stored (`archiveOf`). */
@@ -311,6 +326,8 @@ export interface AppState {
   readonly storage?: StorageInfo;
   /** The outputs being made from runs' archives (`format`), in the order of the queue; none when nothing is made. */
   readonly formats?: readonly FormatJobView[];
+  /** The self-test has the engine (`withEngine`), and a run waits for it meanwhile. `running` as for a run: the engine has started a search of it. */
+  readonly selfTest?: Extract<RunStatus, 'preparing' | 'running'> | undefined;
   /**
    * What the engine's *describe* of each program says of its -outfmt (`ProgramOutfmts`: its numbers, its columns, whether
    * it reads `delim=`), once read: recorded from the describe that queueing a run asks (`taskOfArgv`) or that the Outputs
@@ -441,31 +458,63 @@ export class Coordinator {
     return turn;
   }
 
-  /** Validates and queues one tool run in the shared queue. */
-  async enqueueTool(request: ToolRequest): Promise<EnqueueResult> {
-    const result = await this.enqueueToolAll([request]);
+  /** Validates and queues one tool run in the shared queue (`onQueued`: as in enqueueToolAll). */
+  async enqueueTool(request: ToolRequest, onQueued?: (runId: string) => void): Promise<EnqueueResult> {
+    const result = await this.enqueueToolAll([request], onQueued === undefined ? undefined : (runIds) => onQueued(runIds[0]!));
     return result.ok ? { ok: true, runId: result.runIds![0]! } : result;
   }
 
-  /** Validates every tool request and queues them together in the single queue shared with searches. */
-  async enqueueToolAll(requests: readonly ToolRequest[]): Promise<EnqueueAllResult> {
+  /**
+   * Validates every tool request and queues them together in the single queue shared with searches. `onQueued` gets the runs'
+   * ids in the step that puts them into the state, before the first can start, so that the caller follows its runs from their
+   * first state (Make database, which must not take its own run for one that it waits for); the result comes later.
+   */
+  async enqueueToolAll(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
     if (requests.length === 0) return { ok: false, reason: 'argv', message: 'There is nothing to run.' };
-    const turn = this.enqueueTurn.then(() => this.enqueueToolInTurn(requests));
+    const turn = this.enqueueTurn.then(() => this.enqueueToolInTurn(requests, onQueued));
     this.enqueueTurn = turn.then(() => undefined, () => undefined);
     return turn;
   }
 
-  /** Whether a search or tool run is currently executing on the Engine worker. */
+  /** Whether a search, a tool run or the self-test (`withEngine`) has the engine. */
   isBusy(): boolean {
     return this.active !== undefined;
   }
 
-  /** Whether the engine has started that run, which shows that LOSAT works: until then its engine file may still not download. */
+  /** Whether the engine has started that job, which shows that LOSAT works: until then its engine file may still not download. */
   hasStarted(): boolean {
     return this.active !== undefined && this.active === this.started;
   }
 
-  private async enqueueToolInTurn(requests: readonly ToolRequest[]): Promise<EnqueueAllResult> {
+  /**
+   * Runs `task` with the engine to itself: the self-test (application/self-test.ts), which is no run, so that `AppState`
+   * says only that it runs (`selfTest`). It has the engine as a run has it (`active`): what is asked meanwhile waits in the queue, and starts
+   * when it ends. `task` calls `onStart` when the engine has started a search of it. False, and nothing runs, while anything
+   * has the engine or waits for it: whatever its kind, a job waits only behind an active one (`pump`). The end of the Data
+   * worker aborts `stop`, as it ends a run (`dataWorkerEnded`).
+   */
+  async withEngine(stop: AbortController, task: (onStart: () => void) => Promise<void>): Promise<boolean> {
+    if (this.isBusy()) return false;
+    const id = (this.active = this.deps.newRunId());
+    const show = (selfTest: AppState['selfTest']): void => this.state.set({ ...this.state.get(), selfTest });
+    this.stopActive = (error) => stop.abort(error);
+    show('preparing');
+    try {
+      await task(() => {
+        if (this.active !== id || this.started === id) return;
+        this.started = id;
+        show('running');
+      });
+    } finally {
+      this.stopActive = undefined;
+      this.active = undefined;
+      show(undefined);
+      this.pump();
+    }
+    return true;
+  }
+
+  private async enqueueToolInTurn(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
     if (this.deps.engine.validateTool === undefined || this.deps.engine.runTool === undefined) {
       return { ok: false, reason: 'argv', message: 'This engine does not support running tools.' };
     }
@@ -504,6 +553,7 @@ export class Coordinator {
         ),
         ...(request.prints === undefined ? {} : { prints: request.prints }),
         ...(request.outfmtDefault === undefined ? {} : { outfmtDefault: request.outfmtDefault }),
+        ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
         queuedAt,
         ...(groupId === undefined ? {} : { group: Object.freeze({ groupId, position: index + 1, size: requests.length }) }),
       }),
@@ -527,8 +577,14 @@ export class Coordinator {
       this.toolDirectories.set(snapshot.runId, directories[index]!);
       this.queue.push(snapshot.runId);
     }
-    this.pump();
-    return { ok: true, runIds: snapshots.map((snapshot) => snapshot.runId) };
+    const runIds = snapshots.map((snapshot) => snapshot.runId);
+    // The runs are in the queue now: they start even if the caller's code throws (the enqueue then rejects).
+    try {
+      onQueued?.(runIds);
+    } finally {
+      this.pump();
+    }
+    return { ok: true, runIds };
   }
 
   private async enqueueInTurn(requests: readonly SearchRequest[]): Promise<EnqueueAllResult> {
@@ -1454,7 +1510,10 @@ export class Coordinator {
           });
         }
       };
-      const { status, summary } = await this.runStagedTool(runId, snapshot.argv, directory, undefined, onPhase, { input });
+      const { status, summary } = await this.runStagedTool(runId, snapshot.argv, directory, undefined, onPhase, {
+        input,
+        ...(snapshot.blastdb === undefined ? {} : { blastdb: snapshot.blastdb }),
+      });
       const stdout: ToolOutputEntry = Object.freeze({
         key: 'stdout',
         name: 'stdout',
@@ -1523,12 +1582,11 @@ export class Coordinator {
       // blast_formatter's options and their defaults: without them the run's formatting options could not be given.
       const { argv, command } = madeFormat(view.snapshot, job.value, await this.formatterDescription());
       if (this.cancelRequested.has(job.id)) throw new RunCancelledError(job.id);
-      // The archive, and the run's registry file under the name that its -conffile gives (`madeFormat` passes it).
-      const conffile = view.snapshot.conffile === undefined ? undefined : this.conffiles.get(job.runId);
-      const own: DirectoryFile[] = [{ name: archiveName, file: archive }, ...(conffile === undefined ? [] : [{ name: view.snapshot.conffile!.name, file: conffile }])];
-      const directory = [...(this.runDirectories.get(job.runId) ?? []).filter((file) => !own.some((mine) => mine.name === file.name)), ...own];
-      // The search's BLASTDB, which the Command: line shows before blast_formatter (`runCommandEnv`; line WUX's W5-c).
-      const blastdb = runCommandEnv(view.snapshot)?.blastdb;
+      // The archive, beside the files and the BLASTDB that it is formatted with (`archiveReads`: the Command: line's BLASTDB,
+      // line WUX's W5-c; the registry file under its -conffile name, which `madeFormat` passes).
+      const own: DirectoryFile[] = [{ name: archiveName, file: archive }];
+      const { files, blastdb } = this.archiveReads(view);
+      const directory = [...notNamedIn(files, own), ...own];
       const { status, summary } = await this.runStagedTool(job.id, argv, directory, job.runId, () => undefined, blastdb === undefined ? {} : { blastdb });
       if (status !== 0) {
         // blast_formatter's refusal, in its words (standard error), is the value's answer: it is not asked again.
@@ -1550,6 +1608,30 @@ export class Coordinator {
       void this.refreshStorage();
       this.pump();
     }
+  }
+
+  /**
+   * What blast_formatter is given beside the archive of search `runId` (`ArchiveReads`), or undefined for a run that is
+   * not a search of this session: Format Archive's form builds its run directory with these files (`BlastFormatterDraft`).
+   */
+  archiveReadsOf(runId: string): ArchiveReads | undefined {
+    const view = this.findSearch(runId);
+    return view === undefined ? undefined : this.archiveReads(view);
+  }
+
+  /**
+   * What blast_formatter is given beside the archive of search `view` (`ArchiveReads`): the files given to the search that
+   * the run keeps for its archive (`runDirectories`) and its registry file under its -conffile name (`conffiles`), and the
+   * search's BLASTDB (`runCommandEnv`). The one source of both blast_formatter runs on a run's archive: a format made from
+   * it (`executeFormat`) and Format Archive's archive of this session (`archiveReadsOf`).
+   */
+  private archiveReads(view: SearchRunView): ArchiveReads {
+    const { snapshot } = view;
+    const conffile = snapshot.conffile === undefined ? undefined : this.conffiles.get(snapshot.runId);
+    const registry: DirectoryFile[] = conffile === undefined ? [] : [{ name: snapshot.conffile!.name, file: conffile }];
+    const files = [...notNamedIn(this.runDirectories.get(snapshot.runId) ?? [], registry), ...registry];
+    const blastdb = runCommandEnv(snapshot)?.blastdb;
+    return blastdb === undefined ? { files } : { files, blastdb };
   }
 
   /** Asks the engine for blast_formatter's description (`formatterDescription`); a failure is forgotten, so that it is asked again. */
@@ -1850,4 +1932,9 @@ async function readable(file: Blob): Promise<boolean> {
 /** The last part of a path (`db.nin` of `sub/dir/db.nin`), a File's name. */
 function baseName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1);
+}
+
+/** The files of `files` that no file of `own` has the name of: a run's own file of a name is the one that its directory holds. */
+function notNamedIn<T extends { readonly name: string }>(files: readonly T[], own: readonly { readonly name: string }[]): T[] {
+  return files.filter((file) => !own.some((mine) => mine.name === file.name));
 }

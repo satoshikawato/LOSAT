@@ -328,12 +328,18 @@ fn blocks_write_the_rows_to_one_output_file() {
 #[test]
 fn one_block_takes_the_search_of_all_queries() {
     let query = queries("other");
-    for (letters, outfmt) in [("100000000", "6"), ("100000000", "7")] {
+    // Four threads: the one block's reports run after its search on the block's thread, beside no
+    // search (`x_block_overlap::x_last_tail`).
+    for (letters, outfmt, threads) in [
+        ("100000000", "6", 1),
+        ("100000000", "7", 1),
+        ("100000000", "7", 4),
+    ] {
         let (reference, reference_searches, _log) =
-            blastp(&query, 1, &[BATCH, SWITCH_OFF], &["-outfmt", outfmt]);
+            blastp(&query, threads, &[BATCH, SWITCH_OFF], &["-outfmt", outfmt]);
         let (report, searches, _log) = blastp(
             &query,
-            1,
+            threads,
             &[BATCH, ("LOSAT_X_BPQBLOCK", letters)],
             &["-outfmt", outfmt],
         );
@@ -347,6 +353,52 @@ fn one_block_takes_the_search_of_all_queries() {
         );
     }
     std::fs::remove_dir_all(query.parent().unwrap()).unwrap();
+}
+
+// The search strategy that `-export_search_strategy` writes (a request per batch, with the
+// batch's searched space) is the strategy of the search of all queries when each block's final
+// stage and reports run beside the next block's search (`x_block_overlap`: a block's search sets
+// the searched spaces of its requests, which its reports write), at one thread (one after the
+// other) and at four (beside), in blocks of one batch and of several.
+#[test]
+fn the_blocks_export_the_search_strategy_of_the_search_of_all_queries() {
+    let query = queries("strategy");
+    let dir = query.parent().unwrap().to_path_buf();
+    let strategy_of = |threads: u32, vars: &[(&str, &str)], name: &str| {
+        let file = dir.join(name);
+        let (rows, searches, _log) = blastp(
+            &query,
+            threads,
+            vars,
+            &[
+                "-outfmt",
+                "6",
+                "-export_search_strategy",
+                file.to_str().expect("a UTF-8 temporary path"),
+            ],
+        );
+        let strategy = std::fs::read(&file).expect("the strategy file");
+        (rows, searches, strategy)
+    };
+    for (threads, letters) in [(1, "1"), (4, "1"), (4, TWO_BLOCKS)] {
+        let what = format!("threads {threads} blocks of {letters}");
+        let (reference, reference_searches, reference_strategy) =
+            strategy_of(threads, &[BATCH, SWITCH_OFF], "all.asn");
+        assert_eq!(reference_searches, 1, "{what}: the reference");
+        assert!(!reference_strategy.is_empty(), "{what}: a strategy");
+        let (rows, searches, strategy) = strategy_of(
+            threads,
+            &[BATCH, ("LOSAT_X_BPQBLOCK", letters)],
+            "blocks.asn",
+        );
+        assert!(rows == reference, "{what}: rows differ");
+        assert_eq!(searches, blocks(letters), "{what}: searches");
+        assert!(
+            strategy == reference_strategy,
+            "{what}: the strategy differs"
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// One blastp run with unified P-values (`-comp_based_stats 2u`, outfmt 6, one thread) of a query

@@ -1238,7 +1238,13 @@ pub fn run_local(
     subject_records: &[FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
-    run_local_reading(args, query_records, query_end.into(), subject_records, outputs)
+    run_local_reading(
+        args,
+        query_records,
+        query_end.into(),
+        subject_records,
+        outputs,
+    )
 }
 
 /// `run_local` of a call whose reading of the query records ended at `query_end`, with the

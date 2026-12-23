@@ -23,8 +23,8 @@ pub use run_impl::check_options;
 pub(crate) use run_impl::library_batch_sizes;
 pub use run_impl::run;
 pub use run_impl::run_local;
-pub(crate) use run_impl::{run_local_database_reading, run_local_reading};
 pub use run_impl::run_local_database;
+pub(crate) use run_impl::{run_local_database_reading, run_local_reading};
 // EXPERIMENT (PAIRPAR): the summary line `main` prints at exit.
 pub use run_impl::x_pair_par_print_summary;
 // The seed release's `LOSAT_X_STATS` line `main` prints at exit. No NCBI

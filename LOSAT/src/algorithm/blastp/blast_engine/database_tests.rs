@@ -1729,7 +1729,9 @@ fn listed_subjects_are_read_by_ordinal_and_renamed_to_ranks() {
     let mut hit_lists = vec![Some(first), None, Some(second)];
     let listed = ListedSubjects::read(&database, &mut hit_lists, &mut []).unwrap();
     assert_eq!(listed.ordinals, [0, 2, 7, 9]);
-    let titles = listed.read_titles(&database, &hit_lists, &[0], None).unwrap();
+    let titles = listed
+        .read_titles(&database, &hit_lists, &[0], None)
+        .unwrap();
     let oids = |hit_list: &Option<BlastpHitList>| -> Vec<(u32, Vec<u32>)> {
         let hit_list = hit_list.as_ref().unwrap();
         hit_list.hsplist_array[..hit_list.hsplist_count]
@@ -1891,7 +1893,9 @@ fn lean_titles_are_the_records_titles_and_letters() {
     let first = hit_lists[0].as_mut().unwrap();
     first.hsplist_array.retain(|hsp_list| hsp_list.oid == 1);
     first.hsplist_count = first.hsplist_array.len();
-    let records = listed.read_titles(&database, &hit_lists, &[0], None).unwrap();
+    let records = listed
+        .read_titles(&database, &hit_lists, &[0], None)
+        .unwrap();
     let lean = listed
         .x_read_titles_lean(&database, &hit_lists, &[0], None)
         .unwrap();
@@ -1972,7 +1976,9 @@ fn titles_are_read_for_the_final_hit_lists_in_ncbis_order() {
     let mut hit_lists = vec![None, hit_list(vec![list(3, 1e-9), list(1, 1e-3)], 1)];
     let listed = ListedSubjects::read(&database, &mut hit_lists, &mut []).unwrap();
     assert_eq!(listed.ordinals, [1, 3]);
-    let titles = listed.read_titles(&database, &hit_lists, &[0], None).unwrap();
+    let titles = listed
+        .read_titles(&database, &hit_lists, &[0], None)
+        .unwrap();
     assert_eq!(
         titles.records()[1].title(),
         b"p04 lower case and ambiguity codes"
@@ -2076,7 +2082,9 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     clean.update(list(0));
     let mut hit_lists = vec![Some(clean)];
     let listed = ListedSubjects::read(&database, &mut hit_lists, &mut []).unwrap();
-    let titles = listed.read_titles(&database, &hit_lists, &[0], None).unwrap();
+    let titles = listed
+        .read_titles(&database, &hit_lists, &[0], None)
+        .unwrap();
     titles
         .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)
         .unwrap();
@@ -2086,7 +2094,9 @@ fn a_reported_title_with_a_byte_outside_the_visible_range_is_rejected() {
     bad.update(list(0));
     let mut hit_lists = vec![Some(bad)];
     let listed = ListedSubjects::read(&database, &mut hit_lists, &mut []).unwrap();
-    let titles = listed.read_titles(&database, &hit_lists, &[0], None).unwrap();
+    let titles = listed
+        .read_titles(&database, &hit_lists, &[0], None)
+        .unwrap();
     assert_eq!(titles.records()[1].title(), b"p10 l#st protein");
     let error = titles
         .check_reported_titles(&database, &hit_lists, shared::TitleReads::Reports)

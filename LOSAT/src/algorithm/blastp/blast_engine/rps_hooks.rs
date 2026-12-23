@@ -341,14 +341,12 @@ pub(super) fn rps_search(
     let x_drops = rps.x_drop_bits();
     // The reports' identities (`RpsSearchRun::recount_identities`).
     let recount_identities = run.recount_identities;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-250
-    // A query that NCBI's engine would cut into chunks (`s_GetNextSubjectChunk`) is refused.
-    if let Some(long) = run.contexts.iter().find(|ctx| ctx.aa_len > MAX_DBSEQ_LEN) {
-        bail!(
-            "a query of {} letters (NCBI BLAST+ searches a query above {MAX_DBSEQ_LEN} letters in chunks) is not supported by LOSAT's {program}",
-            long.aa_len
-        );
-    }
+    // The first valid query that NCBI's engine would cut into chunks, refused in its batch's
+    // search (`RpsRun::chunked_query`); an invalid query gets no hits, chunked or not.
+    let chunked_query = run
+        .contexts
+        .iter()
+        .position(|ctx| ctx.is_valid && ctx.aa_len > MAX_DBSEQ_LEN);
     // The first query of each query's batch: its length (`-qcov_hsp_perc`) and, among the batch's
     // valid queries, the ungapped block that the redo's score block copy holds (`kbp_psi[0]`).
     let mut first_query_length = vec![0usize; run.contexts.len()];
@@ -379,20 +377,21 @@ pub(super) fn rps_search(
         RpsVolumeSetup::new(program).with_database(database.name(), db_volumes.len())
     });
     let workers = RpsWorkers::new(pool.threads());
-    // The first failing batch (its number and error) of the volumes searched so far.
+    // The first failing batch (its number and error) of the volumes searched so far: the run
+    // ends there after the reports of the batches before it (`batch_report_error`).
     let spans: Vec<usize> = run.batches.iter().map(|batch| batch.len()).collect();
     let mut failed: Option<(usize, anyhow::Error)> = None;
     // The first query batch whose merge of the volumes compared a Seq-align without its E-value
     // (`merge_volume`): refused where NCBI would report it, after its searches of every volume
     // and the reports of the batches before it (`batch_report_error`).
     let mut merge_evalue_absent: Option<usize> = None;
-    // Whether a query of the run is searched (NCBI's engine runs for a batch with a valid query).
-    let searches = run
-        .contexts
-        .iter()
-        .any(|ctx| ctx.is_valid && ctx.aa_len > 0);
     for ((position, &index), unit) in order.iter().enumerate().zip(units.units()) {
         let volume = &db_volumes[index];
+        // The query batches (`run.batches`) whose search of this volume NCBI reaches: NCBI
+        // finishes batch 0 over every volume before it sets up batch 1, so a failing batch ends
+        // the run only when it is batch 0; otherwise the later volumes go on for the batches
+        // before it (one of them may fail there first), as `search_window` of RPSTBLASTN does.
+        let live = failed.as_ref().map_or(spans.len(), |(batch, _)| *batch);
         // The unit's Gumbel block (none with `-searchsp`, at any value, or `OLD_FSC`), from its
         // own length (`RpsUnits::gumbel_length`).
         let gumbel = if run.gumbel {
@@ -425,11 +424,9 @@ pub(super) fn rps_search(
         };
         // The unit's concatenated length where NCBI's engine meets it, in the unit's search of the
         // first batch with a valid query (after the queries' set-up and the unit's setup, which
-        // `run_call` checked): LOSAT's refusal (`RpsUnit::check_engine_length`; none where no
-        // query is searched).
-        if searches {
-            unit.check_engine_length(args.window_size, program)?;
-        }
+        // `run_call` checked): LOSAT's refusal (`RpsUnit::check_engine_length`), held for that
+        // batch (`RpsRun::refused_volume`; none where no query is searched).
+        let engine_length = unit.check_engine_length(args.window_size, program).err();
         let masked: Vec<Option<Vec<u8>>> = run
             .contexts
             .iter()
@@ -547,42 +544,27 @@ pub(super) fn rps_search(
             x_drop_gapped_bits: x_drops.gapped,
             x_drop_final_bits: x_drops.final_,
             gap_trigger_bits: x_drops.gap_trigger,
+            chunked_query,
             options: rps,
             program,
         };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-873
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:559-561
-        // With sum statistics (`-sum_stats true`) NCBI's RPS search links the HSPs of each
-        // profile with the user query's one-context `query_info` while the HSPs carry the
-        // profile's context (0 to the number of profiles), so `BLAST_LinkHsps` reads past its
-        // arrays (valgrind: invalid reads; a segmentation fault on some queries; e-values of 0.0
-        // otherwise): undefined behaviour, refused where the first volume's search would start,
-        // after NCBI's errors of the options, the database and its files.
-        if rps.sum_stats {
-            bail!(
-                "-sum_stats true (NCBI BLAST+ 2.17.0's rpsblast links HSPs with the profiles' contexts as query indexes and reads past its arrays: its output depends on memory contents or it crashes) is not supported by LOSAT's {program}"
-            );
-        }
-        // The run's query batches (`run.batches`) in NCBI's order: each batch's first refusal of
-        // its cutoffs, else its first search error in query order (`RpsVolumeResults::batches`).
-        // NCBI finishes batch 0 over every volume before it sets up batch 1, so a failing batch
-        // ends the run only when it is batch 0; otherwise the later volumes go on for the
-        // batches before it (one of them may fail there first), as `search_window` of
-        // RPSTBLASTN does.
-        let live = failed.as_ref().map_or(spans.len(), |(batch, _)| *batch);
+        // The volume's search, or its refusal before any query is searched (the unit's
+        // concatenated length, then `-sum_stats true`), which the first batch with a valid query
+        // meets (`RpsRun::refused_volume`).
+        let results =
+            match engine_length.or_else(|| rps.sum_stats.then(|| sum_stats_refusal(program))) {
+                Some(refusal) => engine.refused_volume(refusal),
+                None => engine.search_volume(
+                    &files,
+                    &ProfileLetters::new(setup, volume, starts[index]),
+                    pool,
+                    &workers,
+                ),
+            };
+        // The live batches' results in NCBI's order (`RpsVolumeResults::batches`): each batch's
+        // traced lists, up to the first batch that fails.
         let mut traced = Vec::new();
-        for (number, batch) in engine
-            .search_volume(
-                &files,
-                &ProfileLetters::new(setup, volume, starts[index]),
-                pool,
-                &workers,
-            )?
-            .batches(&spans)
-            .into_iter()
-            .take(live)
-            .enumerate()
-        {
+        for (number, batch) in results.batches(&spans).into_iter().take(live).enumerate() {
             match batch {
                 Ok(results) => traced.extend(results),
                 Err(error) => {
@@ -600,7 +582,8 @@ pub(super) fn rps_search(
         // After a failing batch, the volume's lists of the batches before it (`traced` holds only
         // those) are merged still, as NCBI searches each of them over every volume before it
         // reaches the failing one, whose reports they precede (`search_window` of RPSTBLASTN).
-        // A failure of batch 0 leaves nothing to merge or report.
+        // A failure of batch 0 leaves nothing to merge or report: blastp's driver writes what
+        // NCBI writes before it (`batch_report_error`).
         if matches!(failed, Some((0, _))) {
             break;
         }
@@ -621,9 +604,9 @@ pub(super) fn rps_search(
         }
         if position == 0 {
             // The K of the footers: volume 0's marks and `.aux` Ks (`thread_results[0]`), of every
-            // batch (a failed run reports none of them here: at NCBI's error its batches before
-            // are searched again alone; a LOSAT refusal of a batch's search ends the run as it
-            // is, with no batch searched again or reported).
+            // batch (a failed run reports none of them here: at the failing batch, NCBI's error
+            // or LOSAT's refusal, blastp's driver searches the batches before again alone and
+            // reports them, `batch_report_error`).
             if failed.is_none() {
                 gapped_k = batch_gapped_k(
                     &run.batches,
@@ -655,7 +638,8 @@ pub(super) fn rps_search(
     // ends the run at its batch; one past that cut leaves the list, its HSPs counted
     // (`RpsSearched::unlisted`). A batch whose merge compared a Seq-align without its E-value is
     // refused before its reports (`merge_evalue_absent_refusal`). Either refusal ends the run
-    // after the reports of the batches before (`batch_report_error`), as RPSTBLASTN's `replay`.
+    // after the reports of the batches before (`batch_report_error`), as RPSTBLASTN's `replay`,
+    // and so does a failure of a batch's search.
     let live = failed
         .as_ref()
         .map_or(run.batches.len(), |(batch, _)| *batch);
@@ -686,7 +670,7 @@ pub(super) fn rps_search(
         }
     }
     if let Some((batch, error)) = failed {
-        return Err(failed_batch_error(&run.batches, batch, error));
+        return Err(batch_report_error(&run.batches, batch, error));
     }
     Ok(RpsSearched {
         gapped_k,
@@ -721,37 +705,21 @@ pub(super) fn request_space(
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:193-213
-/// The run's error when the search of the query batch `batch` of `batches` fails (`rps_search`).
-/// NCBI reads, writes the search strategy request of, searches and reports one batch before it
-/// reads the next, so an error of its own in a batch's search (a profile volume's sequence file
-/// that the batch's traceback reads, `ProfileLetters`: `BLAST Database error`, exit status 2) ends
-/// the run after the reports of the batches before it (without the epilog) and after that batch's
-/// reader messages and request: the error of a header file that a batch reaches
-/// (`ErrorAfterBatchReports`, named by the batch's first query), whose batches before blastp's
-/// driver searches again and reports alone (`search`). LOSAT's refusals of a batch's search end
-/// the run as they are; those of its reports end it after the batches before
-/// (`batch_report_error`).
-#[cold]
-#[inline(never)]
-fn failed_batch_error(
-    batches: &[std::ops::Range<usize>],
-    batch: usize,
-    error: anyhow::Error,
-) -> anyhow::Error {
-    if !error.is::<crate::cli::NativeError>() {
-        return error;
-    }
-    // The traceback fails before the batch's Seq-aligns: NCBI read none of its headers.
-    batch_report_error(batches, batch, error)
-}
-
-// NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:193-213
-/// The run's error at the query batch `batch` of `batches`, after the reports of the batches
-/// before it: the batch's (`ErrorAfterBatchReports`, named by its first query), as in RPSTBLASTN's
-/// `replay`. That is a refusal of the batch's reports (`rps_search`), which NCBI meets at them: a
-/// merge that compared a Seq-align without its E-value (`merge_evalue_absent_refusal`), a profile
-/// that the reports would not find or NCBI's error of a header that they read
-/// (`report_ordinal_ids`); and NCBI's error of the batch's search (`failed_batch_error`).
+/// The run's error at the query batch `batch` of `batches` (`rps_search`), the one owner of a
+/// batch's failure. NCBI reads, writes the search strategy request of, searches and reports one
+/// batch before it reads the next, so a failure of a batch ends the run after the reports of the
+/// batches before it (without the epilog; for the first batch after the outfmt 0 prolog) and
+/// after that batch's reader messages and request: the batch's (`ErrorAfterBatchReports`, named
+/// by its first query), whose batches before blastp's driver searches again and reports alone
+/// (`search`), as in RPSTBLASTN's `replay`. That is every failure of a batch's search: NCBI's
+/// error of its own (a profile volume's sequence file that the batch's traceback reads,
+/// `ProfileLetters`: `BLAST Database error`, exit status 2; the traceback fails before the
+/// batch's Seq-aligns, so NCBI read none of its headers) and LOSAT's refusal of a step that
+/// NCBI's search of the batch meets (`RpsVolumeResults::batches`: the query's batch, or for a
+/// refusal of the volume the first batch with a valid query); and every refusal of its reports,
+/// which NCBI meets at them: a merge that compared a Seq-align without its E-value
+/// (`merge_evalue_absent_refusal`), a profile that the reports would not find or NCBI's error of
+/// a header that they read (`report_ordinal_ids`).
 #[cold]
 #[inline(never)]
 fn batch_report_error(
@@ -760,6 +728,23 @@ fn batch_report_error(
     error: anyhow::Error,
 ) -> anyhow::Error {
     crate::blastinput::app::ErrorAfterBatchReports::of_batch(batches[batch].start, error).into()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-873
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:559-561
+/// The refusal of `-sum_stats true`. With sum statistics NCBI's RPS search links the HSPs of
+/// each profile with the user query's one-context `query_info` while the HSPs carry the profile's
+/// context (0 to the number of profiles), so `BLAST_LinkHsps` reads past its arrays (valgrind:
+/// invalid reads; a segmentation fault on some queries; e-values of 0.0 otherwise): undefined
+/// behaviour, refused where the first volume's search of the first batch with a valid query
+/// would start (`RpsRun::refused_volume`), after NCBI's errors of the options, the database and
+/// its files. A run without a valid query links nothing: NCBI's output, not refused.
+#[cold]
+#[inline(never)]
+fn sum_stats_refusal(program: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "-sum_stats true (NCBI BLAST+ 2.17.0's rpsblast links HSPs with the profiles' contexts as query indexes and reads past its arrays: its output depends on memory contents or it crashes) is not supported by LOSAT's {program}"
+    )
 }
 
 // `MAX_DBSEQ_LEN`: the longest subject (here a user query) that NCBI's engine searches whole (the

@@ -228,6 +228,10 @@ pub(crate) struct RpsRun<'a> {
     pub(crate) x_drop_gapped_bits: f64,
     pub(crate) x_drop_final_bits: f64,
     pub(crate) gap_trigger_bits: f64,
+    /// The first valid query above `MAX_DBSEQ_LEN` letters, which NCBI's engine cuts into chunks
+    /// in its batch's search: LOSAT's refusal of that query's search (`chunked_query_refusal`).
+    /// `None` for RPSTBLASTN, whose frames the engine searches whole.
+    pub(crate) chunked_query: Option<usize>,
     pub(crate) options: &'a RpsSearch,
     /// The program of LOSAT's refusals (`RPSBLAST`, `RPSTBLASTN`).
     pub(crate) program: &'static str,
@@ -240,6 +244,22 @@ fn scale_overflow(scale: f64, program: &str) -> anyhow::Error {
         "a profile database of the scale {scale} (its scaled gap costs, X-drops or score cutoffs leave 32-bit integers) is not supported by LOSAT's {program}"
     )
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-250
+/// The refusal of a query of `length` letters that NCBI's engine would cut into chunks
+/// (`s_GetNextSubjectChunk`; `RpsRun::chunked_query`).
+#[cold]
+#[inline(never)]
+fn chunked_query_refusal(length: usize, program: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "a query of {length} letters (NCBI BLAST+ searches a query above {MAX_DBSEQ_LEN} letters in chunks) is not supported by LOSAT's {program}"
+    )
+}
+
+// `MAX_DBSEQ_LEN`: the longest subject (here a user query) that NCBI's engine searches whole.
+//
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:54
+use crate::core::subject_split::MAX_DBSEQ_LEN;
 
 /// The refusal of an X-drop in bits whose raw score (the bits over Lambda, converted to `Int4`,
 /// times the database's scale where NCBI multiplies) leaves NCBI's `Int4`, or whose quotient by
@@ -423,24 +443,24 @@ impl RpsRun<'_> {
     }
 
     /// Every query's traced results on the volume `files`, whose profiles' `.psq` letters are
-    /// `letters`, in query order, on the scratch of the run's
-    /// workers (`workers`): the volume's refusals before the queries' cutoffs (`Err`), else the
-    /// queries' results (`RpsVolumeResults`), which a caller reads batch by batch in the order
-    /// NCBI's search of a batch meets its errors (the queries search at the same time on several
-    /// threads).
+    /// `letters`, in query order, on the scratch of the run's workers (`workers`), with the
+    /// volume's refusals before the queries' cutoffs (`refused_volume`) and after them
+    /// (`RpsVolumeResults::late`): a caller reads them batch by batch in the order NCBI's search
+    /// of a batch meets its errors (`RpsVolumeResults::batches`; the queries search at the same
+    /// time on several threads).
     pub(crate) fn search_volume(
         &self,
         files: &RpsVolumeFiles,
         letters: &super::volumes::ProfileLetters<'_>,
         pool: &crate::utils::threading::SearchPool<'_>,
         workers: &RpsWorkers,
-    ) -> Result<RpsVolumeResults> {
+    ) -> RpsVolumeResults {
         let rows = files.rows();
         let offsets = files.offsets();
         let scale = files.aux.scale;
         // (A whole number of 1 or more, `rps_hooks::rps_search`.)
         if scale > f64::from(i32::MAX) {
-            return Err(scale_overflow(scale, self.program));
+            return self.refused_volume(scale_overflow(scale, self.program));
         }
         let int_scale = scale as i32;
         let table = RpsTable {
@@ -455,10 +475,13 @@ impl RpsRun<'_> {
             files.aux.gap_open.checked_mul(int_scale),
             files.aux.gap_extend.checked_mul(int_scale),
         ) else {
-            return Err(scale_overflow(scale, self.program));
+            return self.refused_volume(scale_overflow(scale, self.program));
         };
         // The X-drops at the scale (`gapped_x_drops`, NCBI's `BlastExtensionParametersNew`).
-        let (x_drop_gapped, x_drop_final) = self.gapped_x_drops(scale, gap_open, gap_extend)?;
+        let (x_drop_gapped, x_drop_final) = match self.gapped_x_drops(scale, gap_open, gap_extend) {
+            Ok(x_drops) => x_drops,
+            Err(refusal) => return self.refused_volume(refusal),
+        };
         // Every query's cutoffs, before the search (`BlastHitSavingParametersNew` and
         // `BlastInitialWordParametersNew` set them for the whole batch before its scan); a query
         // whose cutoffs are refused keeps that refusal apart (`RpsVolumeResults::batches` reads it
@@ -510,18 +533,17 @@ impl RpsRun<'_> {
         // NCBI divides Lambda by the scale for each HSP's e-value and multiplies it back; at a
         // scale where that does not give Lambda back, NCBI's Lambda changes from HSP to HSP. A
         // refusal of the volume after the queries' cutoffs (NCBI's e-values come after its set-up),
-        // so a batch's refusal of its cutoffs comes first; nothing is searched.
+        // so the refusals of the cutoffs of the first batch with a valid query come first; nothing
+        // is searched.
         let lambda = self.gapped.lambda;
         if lambda / scale * scale != lambda {
-            let searched = refused.iter().map(|_| None).collect();
-            return Ok(RpsVolumeResults {
-                refused,
+            return RpsVolumeResults {
                 late: Some(anyhow::anyhow!(
                     "a profile database of the scale {scale} (NCBI BLAST+ divides Lambda by the scale for each e-value and multiplies it back, which changes Lambda at this scale) is not supported by LOSAT's {}",
                     self.program
                 )),
-                searched,
-            });
+                ..self.unsearched(refused)
+            };
         }
         // Each searched query's result (`None` for a query refused at its cutoffs).
         let mut results: Vec<std::sync::Mutex<Option<Result<RpsTraced>>>> = self
@@ -637,7 +659,10 @@ impl RpsRun<'_> {
         for (q_idx, query) in self.queries.iter().enumerate() {
             first_unit.push(units.len());
             let searched = refused[q_idx].is_none();
-            if searched {
+            // A query that NCBI's engine would cut into chunks gets LOSAT's refusal as the error
+            // of its search, and no unit.
+            let chunked = searched && self.chunked_query == Some(q_idx);
+            if searched && !chunked {
                 for (context, frame) in query.frames.iter().enumerate() {
                     if frame.valid {
                         units.push((q_idx, context));
@@ -646,7 +671,13 @@ impl RpsRun<'_> {
                 }
             }
             let count = units.len() - first_unit[q_idx];
-            if searched && count == 0 {
+            if chunked {
+                *results[q_idx]
+                    .get_mut()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Err(
+                    chunked_query_refusal(query.translation_length(), self.program),
+                ));
+            } else if searched && count == 0 {
                 *results[q_idx]
                     .get_mut()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Ok(RpsTraced {
@@ -784,7 +815,7 @@ impl RpsRun<'_> {
                         });
                     });
                 });
-                return Ok(take_results(refused, results));
+                return take_results(refused, results, self.first_valid());
             }
         }
         let _ = pool;
@@ -797,7 +828,57 @@ impl RpsRun<'_> {
                 }
             });
         }
-        Ok(take_results(refused, results))
+        take_results(refused, results, self.first_valid())
+    }
+
+    /// The volume's results where LOSAT refuses its search before any query's cutoffs (the
+    /// unit's concatenated length and `-sum_stats true`, `rps_hooks::rps_search`; the scale, the
+    /// gap costs times the scale and the X-drops at it, `search_volume`): nothing is searched,
+    /// and the refusal goes to the first batch with a valid query (`RpsVolumeResults::batches`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:853-877
+    /// (NCBI checks a batch's score block before its search: a batch whose queries are all
+    /// invalid is not searched, so it never reaches these steps.)
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn refused_volume(&self, refusal: anyhow::Error) -> RpsVolumeResults {
+        RpsVolumeResults {
+            set_up: Some(refusal),
+            ..self.unsearched(self.queries.iter().map(|_| None).collect())
+        }
+    }
+
+    /// The volume's results where nothing is searched, with the queries' refusals of their
+    /// cutoffs `refused`: a query without a valid context gets no hits (its traced lists empty,
+    /// as the search gives it), every other query no result.
+    #[cold]
+    #[inline(never)]
+    fn unsearched(&self, refused: Vec<Option<anyhow::Error>>) -> RpsVolumeResults {
+        RpsVolumeResults {
+            refused,
+            set_up: None,
+            late: None,
+            searched: self
+                .queries
+                .iter()
+                .map(|query| {
+                    (!query.frames.iter().any(|frame| frame.valid)).then_some(Ok(RpsTraced {
+                        hit_list: None,
+                        k_mark: None,
+                    }))
+                })
+                .collect(),
+            first_valid: self.first_valid(),
+        }
+    }
+
+    /// The first query with a valid context: its batch is the first one NCBI searches, which
+    /// meets the volume's refusals (`RpsVolumeResults::batches`).
+    fn first_valid(&self) -> Option<usize> {
+        self.queries
+            .iter()
+            .position(|query| query.frames.iter().any(|frame| frame.valid))
     }
 }
 
@@ -811,38 +892,58 @@ fn units_of(first_unit: &[usize], units: &[(usize, usize)], q_idx: usize) -> usi
 pub(crate) struct RpsVolumeResults {
     /// Each query's refusal of its cutoffs (`None` where they exist).
     refused: Vec<Option<anyhow::Error>>,
+    /// The volume's refusal before the queries' cutoffs (`RpsRun::refused_volume`): no query was
+    /// searched.
+    set_up: Option<anyhow::Error>,
     /// The volume's refusal after the queries' cutoffs (the Lambda at the volume's scale): no
     /// query was searched.
     late: Option<anyhow::Error>,
     /// Each searched query's result: its traced lists, or the first error of its search (`None`
     /// for a query that was not searched).
     searched: Vec<Option<Result<RpsTraced>>>,
+    /// The first query with a valid context (`RpsRun::first_valid`), whose batch meets the
+    /// volume's refusals; `None` where no query has one.
+    first_valid: Option<usize>,
 }
 
 impl RpsVolumeResults {
     /// The results of the query batches whose numbers of queries are `spans`, in query order:
     /// each batch's traced lists, up to the first batch that fails, whose error ends the list.
     /// A batch's error is the first refusal of its queries' cutoffs (NCBI sets the cutoffs of the
-    /// whole batch before its scan, `search_volume`), else the volume's refusal after them, else
-    /// the first error of its queries' searches in query order (the queries search at the same
-    /// time).
+    /// whole batch before its scan, `search_volume`), else the first error of its queries'
+    /// searches in query order (the queries search at the same time). The batch of the first
+    /// valid query, the first one NCBI searches, meets the volume's refusals too: the one before
+    /// the cutoffs first, the one after them after its cutoffs' refusals. A run without a valid
+    /// query meets neither (NCBI searches no batch of invalid queries only).
     pub(crate) fn batches(self, spans: &[usize]) -> Vec<Result<Vec<RpsTraced>>> {
         let Self {
             refused,
+            mut set_up,
             mut late,
             searched,
+            first_valid,
         } = self;
         let mut refused = refused.into_iter();
         let mut searched = searched.into_iter();
         let mut batches = Vec::with_capacity(spans.len());
+        let mut start = 0;
         for &count in spans {
+            // The volume's refusals, before and after the cutoffs, where the batch holds the first
+            // valid query.
+            let (before_cutoffs, after_cutoffs) =
+                if first_valid.is_some_and(|query| (start..start + count).contains(&query)) {
+                    (set_up.take(), late.take())
+                } else {
+                    (None, None)
+                };
+            start += count;
             // The batch's refusals are all consumed: the next batch never reads them.
             let first_refusal = refused
                 .by_ref()
                 .take(count)
                 .fold(None, |first, refusal| first.or(refusal));
             let results: Vec<Option<Result<RpsTraced>>> = searched.by_ref().take(count).collect();
-            let batch = match first_refusal.or_else(|| late.take()) {
+            let batch = match before_cutoffs.or(first_refusal).or(after_cutoffs) {
                 Some(refusal) => Err(refusal),
                 None => results
                     .into_iter()
@@ -869,10 +970,12 @@ impl RpsVolumeResults {
     }
 }
 
-/// Every query's result of a volume's search, in query order (`RpsVolumeResults`).
+/// Every query's result of a volume's search, in query order, and the first query with a valid
+/// context `first_valid` (`RpsVolumeResults`).
 fn take_results(
     refused: Vec<Option<anyhow::Error>>,
     results: Vec<std::sync::Mutex<Option<Result<RpsTraced>>>>,
+    first_valid: Option<usize>,
 ) -> RpsVolumeResults {
     let searched = results
         .into_iter()
@@ -889,8 +992,10 @@ fn take_results(
         .collect();
     RpsVolumeResults {
         refused,
+        set_up: None,
         late: None,
         searched,
+        first_valid,
     }
 }
 

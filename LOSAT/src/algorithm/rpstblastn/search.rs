@@ -574,6 +574,8 @@ impl TranslatedRpsSearch {
                 x_drop_gapped_bits: x_drops.gapped,
                 x_drop_final_bits: x_drops.final_,
                 gap_trigger_bits: x_drops.gap_trigger,
+                // The engine searches each frame whole (no query is refused for its length).
+                chunked_query: None,
                 options: &self.search,
                 program: PROGRAM,
             };
@@ -585,19 +587,13 @@ impl TranslatedRpsSearch {
             );
             drop(run);
             drop(masks);
-            let traced = match traced {
-                Ok(traced) => traced,
-                // The volume's refusal: the first batch that searches it meets it. The batches
-                // before it (without a valid frame) still set up the later volumes, whose NCBI
-                // errors they meet first (review of PS12s, B1).
-                Err(refusal) => {
-                    fail(&mut states, &mut outcome, searching[0], refusal);
-                    continue;
-                }
-            };
-            // Each batch's lists, or its error in NCBI's order: the first refusal of its queries'
-            // cutoffs, the volume's refusal after them, then the first error of its queries'
-            // searches in query order (`RpsVolumeResults::batches`).
+            // Each batch's lists, or its error in NCBI's order (`RpsVolumeResults::batches`): the
+            // volume's refusal before the cutoffs, which the first batch that searches it meets
+            // (`searching` holds only batches with a valid frame), the first refusal of its
+            // queries' cutoffs, the volume's refusal after them, then the first error of its
+            // queries' searches in query order. The batches before a failing one (without a
+            // valid frame) still set up the later volumes, whose NCBI errors they meet first
+            // (review of PS12s, B1).
             for (&batch, lists) in searching.iter().zip(traced.batches(&spans)) {
                 let lists = match lists {
                     Ok(lists) => lists,

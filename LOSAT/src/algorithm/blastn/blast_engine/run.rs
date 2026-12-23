@@ -9632,6 +9632,7 @@ fn check_batch_subject_finds(
                         title: &[],
                         length: *lengths.get(query)?,
                         letters: &[],
+                        source: None,
                     });
                 }
                 None => {}
@@ -10668,15 +10669,13 @@ fn run_in_pool(
             _ => stream.acting(),
         };
         if written_before {
-            if input_start > 0 {
-                // A `-subject` XML2 or JSON document whose start no call wrote yet: a post
-                // makes tied standard output write it first, as `QueryWarnings` does where the
-                // batch's call writes the warnings.
-                stream.start_xml2_before_posts(outputs, &output_formats, &batch_title_warnings)?;
-            }
-            crate::report::ostream::before_wait(
+            // The batch's posts are written where the run waits; a later batch's may first
+            // write the start of a `-subject` XML2 or JSON document (`posts_before_wait`).
+            stream.posts_before_wait(
+                input_start == 0,
+                outputs,
+                &output_formats,
                 &batch_title_warnings,
-                &mut *outputs.diagnostics,
                 archive,
             )?;
         } else {
@@ -11291,6 +11290,7 @@ fn run_in_pool(
                             record.seq_loc_believed(),
                             &record.title,
                             false,
+                            None,
                         )
                     })
                 };

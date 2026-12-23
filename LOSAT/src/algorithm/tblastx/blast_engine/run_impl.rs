@@ -4431,6 +4431,7 @@ fn refuse_rows_past_found_query_len(
             || oid(ordinal),
             scopes.of_query(query).found(subject.reported_keys()),
             program,
+            None,
         ),
         None => Err(crate::report::query_bioseq::generated_refusal(
             subject,

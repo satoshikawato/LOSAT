@@ -7031,7 +7031,7 @@ fn batch_title_loads(
                 Err(error) => return Err(error),
             };
         } else {
-            db.note_unmodelled_prefetch();
+            prefetch_blobs(db, reads.clone());
         }
     }
     let loads_post = !posts.loads.as_ref().is_ok_and(|loads| loads.is_empty());
@@ -7047,6 +7047,21 @@ fn batch_title_loads(
         );
     }
     Ok((posts, unasked))
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2326-2369
+/// What a batch's prefetch of the subjects of its Seq-aligns `reads` (as [`seq_align_title_posts`]
+/// takes them) does to NCBI's cache of released blobs, where no reader met a title that posts yet
+/// (`SeqDb::replaced_titles`), so nothing of its loads posts: the model of that cache meets it as it
+/// meets the prefetch of a batch whose loads post (`SeqDb::batch_blobs`), so that a later batch,
+/// of this call or of a later one (BLASTP's query blocks), finds what the cache holds from it.
+pub(crate) fn prefetch_blobs(db: &SeqDb, reads: impl IntoIterator<Item = u32>) {
+    let mut seen = rustc_hash::FxHashSet::default();
+    let subjects: Vec<u32> = reads
+        .into_iter()
+        .filter(|&ordinal| seen.insert(ordinal))
+        .collect();
+    db.batch_blobs(&subjects);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:755-772
@@ -7100,7 +7115,7 @@ fn prefetch_title_posts(
     let held = db.batch_blobs(
         &subjects
             .iter()
-            .map(|(ordinal, _, texts)| (*ordinal, !texts.is_empty()))
+            .map(|&(ordinal, _, _)| ordinal)
             .collect::<Vec<_>>(),
     );
     let places = ordinal_prefetch_places(

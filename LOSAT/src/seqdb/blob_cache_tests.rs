@@ -6,10 +6,9 @@
 use super::{BlobCache, BlobHeld, RELEASED_BLOBS};
 use BlobHeld::{Held, Out, Unsure};
 
-/// The batch of subjects `ordinals` (every title posts).
+/// The batch of subjects `ordinals`.
 fn batch(cache: &mut BlobCache, ordinals: std::ops::Range<u32>) -> Vec<BlobHeld> {
-    let subjects: Vec<(u32, bool)> = ordinals.map(|ordinal| (ordinal, true)).collect();
-    cache.batch(&subjects, false)
+    cache.batch(&ordinals.collect::<Vec<_>>())
 }
 
 #[test]
@@ -69,23 +68,24 @@ fn a_release_pushed_out_whole_is_out() {
     assert_eq!(batch(&mut cache, 0..1), vec![Out]);
 }
 
+// The audit of PR #2201 (case A, 2026-12-23): the model meets the batches before any title that
+// posts as any other (`algorithm::common::database::prefetch_blobs`), so a release that fits is
+// held whole in the batch that meets the first such title, and one of more than the cache keeps
+// (row `db.tchar.blastp.slot.r6t`: OID 258 with ten others) is unsure.
 #[test]
-fn batches_before_the_model_leave_any_title_that_does_not_post_unsure() {
+fn a_release_before_the_first_title_that_posts_is_known() {
     let mut cache = BlobCache::default();
-    assert_eq!(
-        cache.batch(&[(0, true), (1, false)], true),
-        vec![Out, Unsure]
-    );
-    // Ten blobs released after them push out what the batches before held.
-    let subjects: Vec<(u32, bool)> = (10..18).map(|ordinal| (ordinal, false)).collect();
-    cache.batch(&subjects, true);
-    assert_eq!(cache.batch(&[(2, false)], true), vec![Out]);
+    assert_eq!(cache.batch(&[258]), vec![Out]);
+    assert_eq!(cache.batch(&[2, 258]), vec![Out, Held]);
+    let mut cache = BlobCache::default();
+    let eleven: Vec<u32> = [258].into_iter().chain(4..14).collect();
+    assert_eq!(cache.batch(&eleven), vec![Out; 11]);
+    assert_eq!(cache.batch(&[2, 258]), vec![Out, Unsure]);
 }
 
-/// The batch of subjects `ordinals` of a run whose formatter keeps its scope (every title posts).
+/// The batch of subjects `ordinals` of a run whose formatter keeps its scope.
 fn kept_batch(cache: &mut BlobCache, ordinals: std::ops::Range<u32>) -> Vec<BlobHeld> {
-    let subjects: Vec<(u32, bool)> = ordinals.map(|ordinal| (ordinal, true)).collect();
-    cache.batch_kept(&subjects, false)
+    cache.batch_kept(&ordinals.collect::<Vec<_>>())
 }
 
 #[test]
@@ -96,17 +96,4 @@ fn a_kept_scope_holds_every_subject_loaded_before() {
     assert_eq!(kept_batch(&mut cache, 6..20), vec![Out; 14]);
     assert_eq!(kept_batch(&mut cache, 0..1), vec![Held]);
     assert_eq!(kept_batch(&mut cache, 18..22), vec![Held, Held, Out, Out]);
-}
-
-#[test]
-fn a_kept_scope_after_batches_before_the_model_leaves_a_new_title_that_does_not_post_unsure() {
-    let mut cache = BlobCache::default();
-    assert_eq!(
-        cache.batch_kept(&[(0, true), (1, false)], true),
-        vec![Out, Unsure]
-    );
-    assert_eq!(
-        cache.batch_kept(&[(0, true), (1, false), (2, false)], true),
-        vec![Held, Held, Unsure]
-    );
 }

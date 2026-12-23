@@ -91,19 +91,14 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
         )?;
         let strategy_db_length = requests.then(|| units.strategy_db_length()).flatten();
         // LOSAT's refusals of the volumes' files come before the first byte, as rpsblast's do;
-        // NCBI's own errors of the files stay where NCBI's search of a batch raises them
-        // (`search_window`), and the options' refusals below wait for the files to open.
+        // NCBI's own errors of the files stay where NCBI's search of a batch raises them, as
+        // LOSAT's refusals of the options do (`search_window`, `check_options`).
         let volumes = RpsVolumeSet::with_order(database.x_seqdb(), units.order().to_vec());
         let mut setup =
             RpsVolumeSetup::new(PROGRAM).with_database(database.name(), volumes.volumes.len());
-        let mut faulty_files = false;
         for &index in &volumes.order {
-            if setup.check(&volumes.volumes[index], false)?.is_err() {
-                faulty_files = true;
-            }
-        }
-        if !faulty_files {
-            self.check_options()?;
+            // (NCBI's own error of the files: met again where a batch's search opens them.)
+            let _ = setup.check(&volumes.volumes[index], false)?;
         }
         // The volumes' costs are read for the requests of the archive and of the search strategy only (`handle_sets`;
         // after volume files that failed NCBI's checks, `costs` opens the first volume's again).
@@ -296,9 +291,10 @@ impl TranslatedRpsSearch {
     /// every value a batch holds (its queries' frames, statistics, masks, `-qcov_hsp_perc`'s
     /// first query, merged lists) is the batch's own. Returns each batch's results or the error
     /// NCBI's loop meets first in it (its set-up, then volume by volume: the files, the search
-    /// spaces, the volume's refusals, then the first query in order that fails; after the
-    /// volumes, LOSAT's refusal of a profile that the reports would not find,
-    /// `report_ordinal_ids`); the batches after the first that fails are not searched (`None`).
+    /// spaces, the volume's refusals (LOSAT's refusals of the options, `check_options`, among
+    /// them), then the first query in order that fails; after the volumes, LOSAT's refusal of a
+    /// profile that the reports would not find, `report_ordinal_ids`); the batches after the
+    /// first that fails are not searched (`None`).
     /// Each volume is a search unit of `units` (`RpsUnits`), whose statistics its search reads:
     /// the frames' search spaces, the Gumbel block and the shortest length of the hit cutoff.
     ///
@@ -579,12 +575,18 @@ impl TranslatedRpsSearch {
                 options: &self.search,
                 program: PROGRAM,
             };
-            let traced = run.search_volume(
-                &files,
-                &ProfileLetters::new(setup, volume, volumes.starts[index]),
-                pool,
-                workers,
-            );
+            // The volume's search, or LOSAT's refusal of the options before any query is searched
+            // (`check_options`), which the first batch with a valid frame meets
+            // (`RpsRun::refused_volume`).
+            let traced = match self.check_options() {
+                Ok(()) => run.search_volume(
+                    &files,
+                    &ProfileLetters::new(setup, volume, volumes.starts[index]),
+                    pool,
+                    workers,
+                ),
+                Err(refusal) => run.refused_volume(refusal),
+            };
             drop(run);
             drop(masks);
             // Each batch's lists, or its error in NCBI's order (`RpsVolumeResults::batches`): the
@@ -691,8 +693,14 @@ impl TranslatedRpsSearch {
         outcome
     }
 
-    /// LOSAT's refusals of the options before the first byte of the reports: what NCBI BLAST+
-    /// 2.17.0's rpstblastn does in its search with them has no result that can be checked.
+    /// LOSAT's refusals of the options: what NCBI BLAST+ 2.17.0's rpstblastn does in its search
+    /// with them has no result that can be checked. They come where the first volume's search of
+    /// the first batch with a valid frame would start (`search_window`,
+    /// `RpsRun::refused_volume`), after the reports of the batches before, as NCBI searches no
+    /// batch without a valid frame (`CheckInternalData`) and fails at that batch's search: a run
+    /// without a valid frame is not refused.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177
     pub(crate) fn check_options(&self) -> Result<()> {
         if self.search.sum_stats {
             bail!(

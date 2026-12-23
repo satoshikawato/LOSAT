@@ -14,7 +14,7 @@ fn parse(extra: &[&str]) -> Result<RpstblastnArgs, String> {
     }
 }
 
-/// The refusal of `check_options`, once per run.
+/// The refusal of `check_options` (met by the first batch with a valid frame).
 fn late_refusal(extra: &[&str]) -> String {
     search(extra).check_options().unwrap_err().to_string()
 }
@@ -155,7 +155,7 @@ fn options_of_later_items_are_refused() {
             .use_sw_tback
     );
     assert!(!search(&[]).search.use_sw_tback);
-    // LOSAT's refusals of options, once per run (`check_options`).
+    // LOSAT's refusals of options (`check_options`).
     assert!(late_refusal(&["-sum_stats", "true"]).contains("-sum_stats true"));
     // -searchsp and -dbsize reach BLASTX's options.
     let args = parse(&[

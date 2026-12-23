@@ -27,10 +27,10 @@ use rustc_hash::FxHashSet;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
-    read_bioseq_map, row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
-    ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectSource, Subjects, TitlesRead,
+    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq_map,
+    row_keys, BioseqKey, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, QueryEntry,
+    QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
+    TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -43,6 +43,7 @@ use crate::common::{GapEditOp, Hit};
 use crate::config::ScoringMatrix;
 use crate::core::subject_pos::{AlignRow, WidePositions};
 use crate::report::archive::read::options::EProgram;
+use crate::report::archive::read::queries::seq_vector::SeqMap;
 use crate::report::archive::read::request::Request;
 use crate::report::archive::read::results::{MaskRange, Results};
 use crate::report::archive::read::Stop;
@@ -1518,7 +1519,11 @@ pub(super) fn print_object(
                 &codes,
                 view,
                 formatting.formatting.report_sort(),
-                [num_descriptions, formatting.counts.num_alignments],
+                [
+                    num_descriptions,
+                    formatting.counts.num_alignments,
+                    formatting.formatting.line_length(),
+                ],
                 nucleotide,
                 rows_nucleotide,
                 rows,
@@ -3134,16 +3139,17 @@ impl CheckedExtents {
 /// queries and subjects are of one molecule.
 type OtherRows = Vec<(usize, Vec<(SeqKey, bool)>)>;
 
-/// What the display of each query skips as a read of its rows' letters throws
+/// Where the display of each query ends as a read of its rows' letters throws
 /// (`LetterCache::display_end`), by the query's index, in the queries' order: outfmt 0's
-/// Seq-aligns (their indices in `PlannedQuery::aligns`, ascending), which the writer skips
-/// (`build_query_hits`), or a query-anchored section's merged groups (their indices in
-/// `K_FRAME_CONVERSION`, ascending), which write their heading alone
-/// (`QueryArchiveSequences::unread_groups`). Asked once, before the object's first byte
-/// (`validate_object_hits`). Empty where every Bioseq reads whole.
-type UnreadRows = Vec<(usize, Vec<usize>)>;
+/// Seq-aligns (their indices in `PlannedQuery::aligns`, ascending; each `GroupEnd::Prepare`),
+/// which the writer skips (`build_query_hits`), or a query-anchored section's merged groups
+/// (their indices in `K_FRAME_CONVERSION`, ascending), which write their heading alone or their
+/// lines before the one whose insertion's read throws (`QueryArchiveSequences::group_ends`).
+/// Asked once, before the object's first byte (`validate_object_hits`). Empty where every Bioseq
+/// reads whole.
+type DisplayEnds = Vec<(usize, Vec<(usize, GroupEnd)>)>;
 
-/// The entries of the query `q` in `by_query` (`OtherRows`, `UnreadRows`; none where it has none).
+/// The entries of the query `q` in `by_query` (`OtherRows`, `DisplayEnds`; none where it has none).
 fn of_query<T>(by_query: &[(usize, Vec<T>)], q: usize) -> &[T] {
     by_query
         .binary_search_by_key(&q, |&(at, _)| at)
@@ -3155,7 +3161,8 @@ fn of_query<T>(by_query: &[(usize, Vec<T>)], q: usize) -> &[T] {
 /// does not scale with the whole object's alignment rows. Gives the query rows of the other
 /// molecule of a query-anchored view's queries (`OtherRows`; none for the pairwise view) and the
 /// HSPs that outfmt 0 skips, or the groups of a query-anchored section that write their heading
-/// alone, as a read of their rows' letters throws (`UnreadRows`, `LetterCache::display_end`).
+/// alone or their lines before one, as a read of their rows' letters throws (`DisplayEnds`,
+/// `LetterCache::display_end`).
 /// No query from `queries_end` on is checked: the plan's stop (`stopped`) ends the report at its
 /// start, as NCBI's exception there ends the run before any read of its letters. In a
 /// query-anchored view neither are the letters and the merge of the query whose alignment
@@ -3176,14 +3183,14 @@ fn validate_object_hits<'r>(
     codes: &GeneticCodes,
     view: PairwiseView,
     report_sort: crate::report::hit_sort::ReportSort,
-    [num_descriptions, num_alignments]: [usize; 2],
+    [num_descriptions, num_alignments, line_length]: [usize; 3],
     nucleotide: bool,
     rows_nucleotide: bool,
     translated: Option<Translated>,
     ungapped: bool,
     matrix: ScoringMatrix,
     queries_end: usize,
-) -> Result<(OtherRows, UnreadRows)> {
+) -> Result<(OtherRows, DisplayEnds)> {
     // The sequences that the rows read, each checked whole once before its first row
     // (`read_bioseq_map`; a query location's database sequence, `QueryEntry::letters`), by
     // `(kind, index)`: 0 a query (an index of `QueryLookups::entry`), 1 a `-subject` Bioseq;
@@ -3221,8 +3228,8 @@ fn validate_object_hits<'r>(
         Ok(whole)
     };
     // The HSPs that outfmt 0 skips and the merged groups of the query-anchored sections whose
-    // display writes their heading alone (`UnreadRows`).
-    let mut unread_by_query: UnreadRows = Vec::new();
+    // display ends at a read that throws (`DisplayEnds`).
+    let mut unread_by_query: DisplayEnds = Vec::new();
     // The queries of a query-anchored view a Bioseq of whose section does not read whole, whose
     // groups are read as their display reads them (`LetterCache::display_end`,
     // `section_group_ends`).
@@ -3333,11 +3340,12 @@ fn validate_object_hits<'r>(
             }
             let range = row_extent(&ds, 1);
             // The query's Bioseq is read whole, then the subject's (`check_read`); where one
-            // throws, outfmt 0 skips the HSP if its own reads throw (`LetterCache::display_end`,
-            // `UnreadRows`), else it is refused, and a query-anchored view reads its section's
-            // groups as their display does (`unread_sections`). The reads below read no letter of
-            // such an HSP, nor of the query whose display throws first (`ended`); the rest of a
-            // skipped HSP is read as the writer reads it (`hsp_core`, `pairwise_hit`).
+            // throws, outfmt 0 reads the HSP's rows as its display does (`LetterCache::
+            // display_end`): it skips the HSP where they throw (`DisplayEnds`), else writes it
+            // with the letters they read (`RowSource::Map`), and a query-anchored view reads its
+            // section's groups as their display does (`unread_sections`). The reads below read no
+            // letter of a skipped HSP, nor of the query whose display throws first (`ended`); the
+            // rest of a skipped HSP is read as the writer reads it (`hsp_core`, `pairwise_hit`).
             let whole = !reads_letters
                 || (check_read((0, row))?
                     && match *source {
@@ -3345,6 +3353,7 @@ fn validate_object_hits<'r>(
                         SubjectSource::Query(at) => check_read((0, at))?,
                         _ => true,
                     });
+            let mut skipped = false;
             if !whole && view != PairwiseView::Pairwise {
                 unread_sections[q] = true;
             } else if !whole {
@@ -3352,19 +3361,19 @@ fn validate_object_hits<'r>(
                 let mut buffers = MapBuffers::default();
                 let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(refused)?;
                 let keys = row_keys((row, lookups.entry(queries, row)), source);
-                let end = letters.display_end(
+                if let Some(end) = letters.display_end(
                     &aln,
                     scope,
                     |at| keys.get(at).copied().flatten(),
                     None,
                     codes,
-                )?;
-                if end.is_none() {
-                    return Err(letters_refusal());
+                )? {
+                    unread.push((i, end));
+                    skipped = true;
                 }
-                unread.push(i);
             }
-            let reads_rows = reads_letters && whole;
+            // The HSP's subject is read where its rows are (a database's below).
+            let reads_rows = reads_letters && !skipped;
             match *source {
                 _ if !reads_rows => {}
                 // Read whole above.
@@ -3420,8 +3429,11 @@ fn validate_object_hits<'r>(
                 scratch,
             )
             .map_err(table_err)?;
-            // A row that the display cannot translate is not read (`untranslatable`).
+            // A row that the display cannot translate is not read (`untranslatable`); nor are
+            // the rows of a query-anchored view's HSP with a Bioseq that does not read whole,
+            // whose letters its groups' displays read (`unread_sections`), as far as they read.
             if reads_rows
+                && (whole || view == PairwiseView::Pairwise)
                 && (core.aln.width(0) == 3 || core.aln.width(1) == 3)
                 && !untranslatable(ds.widths, codes)
             {
@@ -3561,7 +3573,7 @@ fn validate_object_hits<'r>(
                 matrix,
                 (usize::MAX, 0),
                 None,
-                // A query-anchored view skips none (`UnreadRows`).
+                // A query-anchored view skips none (`DisplayEnds`).
                 &[],
                 (&mut q_hits, &mut q_seq),
             )?;
@@ -3604,6 +3616,11 @@ fn validate_object_hits<'r>(
                 &q_found,
             )?;
             if unread_sections[q] {
+                // The anchored views' display reads the insertions line by line
+                // (`query_anchored::display_reads`); the others' read none.
+                let anchored_lines =
+                    matches!(view, PairwiseView::QueryAnchored { anchored: true, .. })
+                        .then_some(line_length);
                 // Each row's Bioseq of the request (`BioseqKey`, as `row_keys`): the block's
                 // query, a query row of another sequence (`SeqKey::Row`), a subject's.
                 let bioseq_of = |seq: SeqKey| match seq {
@@ -3641,7 +3658,9 @@ fn validate_object_hits<'r>(
                     },
                     |aln| -> Result<Option<GroupEnd>> {
                         // A group whose every Bioseq reads whole reads; else its display ends
-                        // at a read that throws, or is refused (`LetterCache::display_end`).
+                        // where a read throws, or reads every letter it shows, which the writer
+                        // reads of the Bioseqs' maps (`HeldLetters`), or is refused
+                        // (`LetterCache::display_end`).
                         let mut whole = true;
                         for row in 0..aln.num_rows() {
                             whole &= match bioseq_of(aln.seq_key(row)) {
@@ -3653,22 +3672,17 @@ fn validate_object_hits<'r>(
                         if whole {
                             return Ok(None);
                         }
-                        match letters.display_end(
+                        letters.display_end(
                             aln,
                             scope,
                             |row| bioseq_of(aln.seq_key(row)),
-                            None,
+                            anchored_lines,
                             codes,
-                        )? {
-                            None => Err(letters_refusal()),
-                            end => Ok(end),
-                        }
+                        )
                     },
                 )?;
                 if !groups.is_empty() {
-                    // With no line length (`None` above) every end is `GroupEnd::Prepare`: the
-                    // group writes its heading alone.
-                    unread_by_query.push((q, groups.into_iter().map(|(group, _)| group).collect()));
+                    unread_by_query.push((q, groups));
                 }
             }
             q_hits.clear();
@@ -3714,7 +3728,7 @@ fn pairwise_reads(
 /// give the table its row (`TableSink`, `report::pairwise::GivenRows`).
 /// `seq_out`: under `-sorthits 3`, the `seq_` scores of the HSPs kept (`PlannedQuery::seq_scores`),
 /// which the writer's sort compares. `letters_unread`: the HSPs (by index in `pq.aligns`, ascending)
-/// that outfmt 0 skips as a read of their rows' letters throws (`UnreadRows`).
+/// that outfmt 0 skips as a read of their rows' letters throws (`DisplayEnds`).
 #[allow(clippy::too_many_arguments)]
 fn build_query_hits<'r>(
     pq: &PlannedQuery<'_>,
@@ -3732,7 +3746,7 @@ fn build_query_hits<'r>(
     matrix: ScoringMatrix,
     (keep_s_idx_end, align_s_idx_end): (usize, usize),
     given: Option<&RefCell<Vec<(u32, TableValues)>>>,
-    letters_unread: &[usize],
+    letters_unread: &[(usize, GroupEnd)],
     (out, seq_out): (&mut Vec<PairwiseHit>, &mut Vec<(u32, [f64; 2])>),
 ) -> Result<()> {
     out.clear();
@@ -3818,7 +3832,11 @@ fn build_query_hits<'r>(
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
         // A row that the display cannot translate, or whose letters' read throws: outfmt 0 skips
         // the HSP (`untranslatable`, `LetterCache::display_end`).
-        if untranslatable(ds.widths, codes) || letters_unread.binary_search(&i).is_ok() {
+        if untranslatable(ds.widths, codes)
+            || letters_unread
+                .binary_search_by_key(&i, |&(at, _)| at)
+                .is_ok()
+        {
             let mut hit = pairwise_hit(align, &ds, q_idx, s_idx, &context, None, scratch)
                 .map_err(read_stop)?;
             hit.edge = PairwiseEdge::NullbSkipTranslate;
@@ -4324,12 +4342,13 @@ fn disc_sorted_end(
 }
 
 /// One-entry cache of the last subject sequence read by [`QueryArchiveSequences`] so repeated
-/// segment reads of one subject avoid re-reading while peak memory stays O(1).
+/// segment reads of one subject avoid re-reading while peak memory stays O(1); of a Bioseq of the
+/// request, its sequence map (`HeldLetters::Map`).
 #[derive(Default)]
-struct AnchoredSubjectCache {
+struct AnchoredSubjectCache<'r> {
     protein: Option<(u32, Vec<u8>)>,
     ambiguity: Option<(u32, crate::seqdb::NucleotideAmbiguity)>,
-    bioseq: Option<((u8, usize), Vec<u8>)>,
+    bioseq: Option<((u8, usize), SeqMap<'r>)>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4545-4572
@@ -4342,7 +4361,7 @@ struct QueryArchiveSequences<'a, 'r> {
     /// The block's query, whose letters and label (`anchored_query_sequence`) are read at the
     /// first read of a group's display (`query`): none where no group reads them.
     query: &'a QueryEntry<'r>,
-    query_sequence: OnceLock<(Vec<u8>, Vec<u8>)>,
+    query_sequence: OnceLock<(HeldLetters<'r>, Vec<u8>)>,
     /// Whether the section reads letters: none in that of the query whose display throws first
     /// (`PlannedQuery::reads_no_letters`), which ends before any.
     reads_letters: bool,
@@ -4353,10 +4372,11 @@ struct QueryArchiveSequences<'a, 'r> {
     hsp_queries: &'a [SeqKey],
     /// The letters and label of each query row of another sequence (`SeqKey::Row`, by its
     /// index of `QueryLookups::entry`), read at the first read of a group's display (`row`).
-    rows: HashMap<u32, (&'a QueryEntry<'r>, OnceLock<(Vec<u8>, Vec<u8>)>)>,
-    /// The merged groups of the section whose display throws at a read of their rows' letters
-    /// (`UnreadRows`, `ReportSequences::group_unread`), which read none.
-    unread_groups: &'a [usize],
+    rows: HashMap<u32, (&'a QueryEntry<'r>, OnceLock<(HeldLetters<'r>, Vec<u8>)>)>,
+    /// The merged groups of the section whose display ends at a read of their rows' letters that
+    /// throws, with where (`DisplayEnds`, `ReportSequences::group_end`), which read no letter
+    /// past it.
+    group_ends: &'a [(usize, GroupEnd)],
     /// The query rows whose Bioseqs are of the other molecule than the subjects' or the
     /// section's rows' (`other_query_rows`), each with whether it is a protein (`ReportSequences::other_query_row`, `OtherRows`).
     other_rows: &'a [(SeqKey, bool)],
@@ -4370,7 +4390,7 @@ struct QueryArchiveSequences<'a, 'r> {
     row_ids: &'a HashMap<usize, &'a ParsedSeqId>,
     shown: &'a [SourceShown],
     db: Option<&'a crate::seqdb::SeqDb>,
-    cache: std::sync::Mutex<AnchoredSubjectCache>,
+    cache: std::sync::Mutex<AnchoredSubjectCache<'r>>,
     /// The masks of each query with their frames (`query_masks`); only a translated query's
     /// keep them in the sections (`ReportSequences::query_masks`).
     query_masks: &'a [Vec<(i32, i32, i8)>],
@@ -4476,7 +4496,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         (view, translated): (PairwiseView, Option<Translated>),
         codes: &'a GeneticCodes,
         show_gis: bool,
-        unread_groups: &'a [usize],
+        group_ends: &'a [(usize, GroupEnd)],
     ) -> Self {
         let query_framed = matches!(translated, Some(Translated::Blastx | Translated::Tblastx));
         // The section of the query whose display throws first reads no letter
@@ -4494,7 +4514,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
             query,
             query_sequence: OnceLock::new(),
             reads_letters,
-            unread_groups,
+            group_ends,
             self_runs,
             hsp_queries,
             rows,
@@ -4520,25 +4540,26 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
 
     /// The letters and label of the block's query (`anchored_query_sequence`), read at the first
     /// read of a group's display: a group whose display reads a Bioseq that does not read whole
-    /// is one that writes its heading alone, or refused, before the object's first byte
-    /// (`validate_object_hits`, which also takes the database's errors of each query).
-    fn query(&self) -> &(Vec<u8>, Vec<u8>) {
+    /// reads the letters its display's reads hold, as far as they do not throw (`DisplayEnds`,
+    /// before the object's first byte: `validate_object_hits`, which also takes the database's
+    /// errors of each query).
+    fn query(&self) -> &(HeldLetters<'r>, Vec<u8>) {
         self.query_sequence
             .get_or_init(|| self.read_sequence(self.query, "query"))
     }
 
     /// `query` of the query row of another sequence `row` (`SeqKey::Row`); none for a row that no
     /// HSP has.
-    fn row(&self, row: u32) -> Option<&(Vec<u8>, Vec<u8>)> {
+    fn row(&self, row: u32) -> Option<&(HeldLetters<'r>, Vec<u8>)> {
         let (entry, sequence) = self.rows.get(&row)?;
         Some(sequence.get_or_init(|| self.read_sequence(entry, "query row")))
     }
 
     /// `anchored_query_sequence` of `entry` (`what` in the panic of a read that the pre-pass
     /// should have refused); none in a section that reads no letters (`reads_letters`).
-    fn read_sequence(&self, entry: &QueryEntry<'_>, what: &str) -> (Vec<u8>, Vec<u8>) {
+    fn read_sequence(&self, entry: &QueryEntry<'r>, what: &str) -> (HeldLetters<'r>, Vec<u8>) {
         if !self.reads_letters {
-            return Default::default();
+            return (HeldLetters::Whole(Vec::new()), Vec::new());
         }
         anchored_query_sequence(entry, self.db, self.show_gis)
             .unwrap_or_else(|error| panic!("{what} letters validated in pre-pass: {error}"))
@@ -4568,20 +4589,21 @@ fn section_found_proteins(
 }
 
 /// The letters and label of a query row's sequence in a query-anchored report: a query Bioseq of
-/// the request (or the `-subject` Bioseq of a query location), or a query location's database
-/// sequence (its letters whole and the ids of its definition line, the Bioseq that the database's
-/// loader gives).
-fn anchored_query_sequence(
-    query: &QueryEntry<'_>,
+/// the request (or the `-subject` Bioseq of a query location), its sequence map, or a query
+/// location's database sequence (its letters whole and the ids of its definition line, the Bioseq
+/// that the database's loader gives).
+fn anchored_query_sequence<'r>(
+    query: &QueryEntry<'r>,
     db: Option<&crate::seqdb::SeqDb>,
     show_gis: bool,
-) -> Result<(Vec<u8>, Vec<u8>)> {
-    let (letters, ids): (Vec<u8>, Vec<ParsedSeqId>) = match query.letters(db) {
-        Some(Ok(QueryLetters::Bioseq(bioseq))) => (
-            read_bioseq(bioseq, "a query Bioseq").map_err(unread_letters)?,
-            bioseq.ids().cloned().collect(),
-        ),
-        Some(Ok(QueryLetters::Database(letters))) => (letters, query.located_ids().to_vec()),
+) -> Result<(HeldLetters<'r>, Vec<u8>)> {
+    let (letters, ids): (HeldLetters<'r>, Vec<ParsedSeqId>) = match query.letters(db) {
+        Some(Ok(QueryLetters::Bioseq(bioseq))) => {
+            (HeldLetters::of(bioseq)?, bioseq.ids().cloned().collect())
+        }
+        Some(Ok(QueryLetters::Database(letters))) => {
+            (HeldLetters::Whole(letters), query.located_ids().to_vec())
+        }
         Some(Err(error)) => {
             return Err(crate::algorithm::common::database::database_error(
                 error, PROGRAM,
@@ -4592,6 +4614,48 @@ fn anchored_query_sequence(
     let mut label = Vec::new();
     fill_seqid(&ids, show_gis, &mut label);
     Ok((letters, label))
+}
+
+/// The letters of a sequence that a query-anchored report reads (`QueryArchiveSequences`): of a
+/// Bioseq of the request, its sequence map, whose letters each read takes of the range it reads
+/// (`SeqMap::letters`): those that the display's reads of a Bioseq that does not read whole hold
+/// (`LetterCache::display_end`, before the object's first byte; the writer reads no letter past
+/// a read that throws, `DisplayEnds`); of a database sequence, its letters whole.
+enum HeldLetters<'r> {
+    Map(SeqMap<'r>),
+    Whole(Vec<u8>),
+}
+
+impl<'r> HeldLetters<'r> {
+    /// The sequence map of `bioseq`, whose constructor's throw the display's reads met before
+    /// the object's first byte (no group that reads it reads past it, `DisplayEnds`): the
+    /// letters refusal here.
+    fn of(bioseq: crate::report::archive::read::request::Bioseq<'r>) -> Result<Self> {
+        SeqMap::of(bioseq)
+            .map(HeldLetters::Map)
+            .map_err(|_| letters_refusal())
+    }
+
+    /// Appends the letters `from..=to` as far as the sequence goes (`push_letters`).
+    fn push(&self, from: u64, to: u64, out: &mut Vec<u8>) {
+        match self {
+            HeldLetters::Whole(letters) => push_letters(letters, 0, from, to, out),
+            HeldLetters::Map(map) => map_letters(map, from, to, out),
+        }
+    }
+}
+
+/// Appends the letters `from..=to` of the sequence map `map` as far as the sequence goes
+/// (`push_letters` of its letters whole).
+fn map_letters(map: &SeqMap<'_>, from: u64, to: u64, out: &mut Vec<u8>) {
+    let Ok(length) = map.length() else {
+        return;
+    };
+    let end = to.saturating_add(1).min(u64::from(length));
+    if from < end {
+        // Both below 2^32 (`length`).
+        map.letters(from as u32, end as u32, out);
+    }
 }
 
 /// Appends the letters `from..=to` of `letters`, which start at position `start`, as far as they
@@ -4611,10 +4675,12 @@ fn push_letters(letters: &[u8], start: u64, from: u64, to: u64, out: &mut Vec<u8
     }
 }
 
-/// The letters of a subject that [`QueryArchiveSequences`] reads: a protein's or a Bioseq's whole,
-/// or a database nucleotide's ambiguity data, whose ranges are read on demand.
+/// The letters of a subject that [`QueryArchiveSequences`] reads: a database protein's whole, a
+/// Bioseq's map (`HeldLetters::Map`), or a database nucleotide's ambiguity data, whose ranges are
+/// read on demand.
 enum SubjectRead<'c> {
     Letters(&'c [u8]),
+    Map(&'c SeqMap<'c>),
     Nucleotide(
         &'c crate::seqdb::SeqDb,
         u32,
@@ -4666,28 +4732,23 @@ impl QueryArchiveSequences<'_, '_> {
                     f(SubjectRead::Nucleotide(db, ordinal, ambiguity))
                 }
             }
-            SubjectSource::Bioseq(idx) => {
-                let key = (1u8, idx);
+            SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
+                let (key, bioseq) = match self.sources[at] {
+                    SubjectSource::Bioseq(idx) => ((1u8, idx), self.subject_bioseqs[idx]),
+                    SubjectSource::Query(idx) => (
+                        (0u8, idx),
+                        self.queries[idx].bioseq().expect("a query Bioseq"),
+                    ),
+                    _ => unreachable!("a Bioseq of the request"),
+                };
                 if cache.bioseq.as_ref().is_none_or(|(k, _)| *k != key) {
-                    let letters = read_bioseq(self.subject_bioseqs[idx], "a -subject Bioseq")
-                        .ok()
-                        .expect("subject Bioseq validated in pre-pass");
-                    cache.bioseq = Some((key, letters));
+                    let Ok(map) = SeqMap::of(bioseq) else {
+                        unreachable!("a Bioseq validated in pre-pass")
+                    };
+                    cache.bioseq = Some((key, map));
                 }
-                let (_, letters) = cache.bioseq.as_ref().expect("cached above");
-                f(SubjectRead::Letters(letters))
-            }
-            SubjectSource::Query(idx) => {
-                let key = (0u8, idx);
-                if cache.bioseq.as_ref().is_none_or(|(k, _)| *k != key) {
-                    let bioseq = self.queries[idx].bioseq().expect("a query Bioseq");
-                    let letters = read_bioseq(bioseq, "a query Bioseq")
-                        .ok()
-                        .expect("query Bioseq validated in pre-pass");
-                    cache.bioseq = Some((key, letters));
-                }
-                let (_, letters) = cache.bioseq.as_ref().expect("cached above");
-                f(SubjectRead::Letters(letters))
+                let (_, map) = cache.bioseq.as_ref().expect("cached above");
+                f(SubjectRead::Map(map))
             }
             // Left out of the sections (`report::pairwise::section_hsps`): no letters.
             SubjectSource::NoBioseq(_) => f(SubjectRead::Letters(&[])),
@@ -4716,7 +4777,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
     fn row_letters(&self, row: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         if let Some((letters, _)) = self.row(row) {
-            push_letters(letters, 0, from, to, out);
+            letters.push(from, to, out);
         }
     }
 
@@ -4728,17 +4789,21 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
     fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         self.check_query(q_idx);
-        push_letters(&self.query().0, 0, from, to, out);
+        self.query().0.push(from, to, out);
     }
 
-    fn group_unread(&self, q_idx: usize, group: usize) -> bool {
+    fn group_end(&self, q_idx: usize, group: usize) -> Option<GroupEnd> {
         self.check_query(q_idx);
-        self.unread_groups.contains(&group)
+        self.group_ends
+            .iter()
+            .find(|&&(at, _)| at == group)
+            .map(|&(_, end)| end)
     }
 
     fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         self.subject_read(s_idx, |read| match read {
             SubjectRead::Letters(letters) => push_letters(letters, 0, from, to, out),
+            SubjectRead::Map(map) => map_letters(map, from, to, out),
             SubjectRead::Nucleotide(db, ordinal, ambiguity) => {
                 let length = ambiguity.length();
                 let lo = usize::try_from(from).unwrap_or(usize::MAX).min(length);

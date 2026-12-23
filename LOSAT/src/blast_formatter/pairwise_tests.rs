@@ -651,7 +651,7 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
 }
 
 // The writer reads the other rows that the pre-pass kept (`OtherRows`, by query index, in the
-// queries' order; `of_query`, which also reads `UnreadRows`): a query that has some reads its
+// queries' order; `of_query`, which also reads `DisplayEnds`): a query that has some reads its
 // own, every other query none.
 #[test]
 fn the_writer_reads_the_other_rows_kept_for_its_query() {

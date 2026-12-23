@@ -6119,11 +6119,13 @@ impl<'r> LetterCache<'r> {
     /// row 0, the database's after), whose throw ends the display there too. One owner of the
     /// reads of a display that NCBI's `catch` skips: outfmt 0's per-HSP `try` writes `Sequence
     /// with id <id> no longer exists in database...alignment skipped` in place of the HSP
-    /// (`PairwiseEdge::NullbSkipTranslate`, `UnreadRows`), a query-anchored section's per-group
-    /// `try` writes the group's heading alone (`query_anchored::group_ends`). Asked where a
-    /// Bioseq of the display does not read whole (`pairwise::validate_object_hits`); `None` the
-    /// caller refuses, as LOSAT's writer reads its Bioseqs' letters whole
-    /// (`pairwise::letters_refusal`), and a read that LOSAT refuses is the error.
+    /// (`PairwiseEdge::NullbSkipTranslate`, `DisplayEnds`), a query-anchored section's per-group
+    /// `try` writes the group's heading alone, or its lines before the one whose insertion's read
+    /// throws (`query_anchored::group_ends`). Asked where a Bioseq of the display does not read
+    /// whole (`pairwise::validate_object_hits`); where no read throws, the writer reads the
+    /// letters these reads hold (`SeqMap::letters`: outfmt 0's `RowSource::Map`, the
+    /// query-anchored views' `HeldLetters`), and up to the read that throws where one does. A read
+    /// that LOSAT refuses is the error.
     pub(super) fn display_end(
         &self,
         aln: &AlnMap<'_>,

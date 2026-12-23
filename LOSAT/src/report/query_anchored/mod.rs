@@ -859,14 +859,15 @@ pub(crate) trait Sequences {
     fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool;
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2093-2110
-    /// Whether the display of the merged group `group` (its index in `K_FRAME_CONVERSION`)
-    /// throws at a read of its rows' letters in `x_PrepareRowData` (`GetWholeAlnSeqString` of
-    /// each row on the group's map, `group_map`: no insertion's letters where it is anchored),
-    /// which the group's `try` catches after its heading: NCBI writes nothing more of the group
-    /// (`write_decorated_section`). blast_formatter's archives can have one
-    /// (`ReportSequences::group_unread`); a search's rows always read.
-    fn group_unread(&self, _group: usize) -> bool {
-        false
+    /// Where the display of the merged group `group` (its index in `K_FRAME_CONVERSION`) ends
+    /// at a read of its rows' letters that throws (`GroupEnd`; `None`: none throws), which the
+    /// group's `try` catches after its heading: in `x_PrepareRowData` (`GetWholeAlnSeqString` of
+    /// each row on the group's map, `group_map`: no insertion's letters where it is anchored)
+    /// NCBI writes nothing more of the group; at an insertion's read of a line, the lines before
+    /// it (`write_decorated_section`). blast_formatter's archives can have one
+    /// (`ReportSequences::group_end`); a search's rows always read.
+    fn group_end(&self, _group: usize) -> Option<GroupEnd> {
+        None
     }
 }
 
@@ -946,11 +947,11 @@ pub(crate) trait ReportSequences: Sync {
     /// its rows have (`Sequences::rows_match`).
     fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_>;
 
-    /// `Sequences::group_unread` of query `q_idx`'s section: blast_formatter's groups whose
-    /// display throws at a read of their rows' letters (its `LetterCache::display_end`, asked
-    /// before the object's first byte); none in the searches.
-    fn group_unread(&self, _q_idx: usize, _group: usize) -> bool {
-        false
+    /// `Sequences::group_end` of query `q_idx`'s section: where the display of blast_formatter's
+    /// groups ends at a read of their rows' letters that throws (its `LetterCache::display_end`,
+    /// asked before the object's first byte); none in the searches.
+    fn group_end(&self, _q_idx: usize, _group: usize) -> Option<GroupEnd> {
+        None
     }
 
     /// The Seq-id of subject `s_idx` in the Seq-aligns: a `-subject` record's
@@ -1058,8 +1059,8 @@ impl Sequences for OfQuery<'_> {
         a == b || crate::seqid::relation::row_matches(id(a), id(b))
     }
 
-    fn group_unread(&self, group: usize) -> bool {
-        self.sequences.group_unread(self.q_idx, group)
+    fn group_end(&self, group: usize) -> Option<GroupEnd> {
+        self.sequences.group_end(self.q_idx, group)
     }
 }
 
@@ -1551,10 +1552,12 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
             writer.write_all(K_FRAME_CONVERSION[*group].as_bytes())?;
             writer.write_all(b" of query sequence:\n\n")?;
         }
-        // A group whose display throws at a read of its rows' letters (`x_PrepareRowData`'s
-        // first step) writes its heading alone (`Sequences::group_unread`): the line above where
-        // the section has more than one group, else nothing.
-        if sequences.group_unread(*group) {
+        // A group whose display throws at a read of its rows' letters (`Sequences::group_end`)
+        // in `x_PrepareRowData`'s first step writes its heading alone (the line above where the
+        // section has more than one group, else nothing); at an insertion's read of a line, its
+        // lines before that one (`display_rows`).
+        let end = sequences.group_end(*group);
+        if end == Some(GroupEnd::Prepare) {
             continue;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2092-2109
@@ -1572,7 +1575,15 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
             }
             rows => rows?,
         };
-        display_rows(writer, &map, view, line_length, rows, sequences, decoration)?;
+        display_rows(
+            writer,
+            &map,
+            (view, line_length),
+            rows,
+            sequences,
+            decoration,
+            end,
+        )?;
     }
     Ok(())
 }
@@ -2411,7 +2422,10 @@ pub(crate) fn write_output_seq<W: io::Write + ?Sized>(
     writer.write_all(buffer)
 }
 
-/// `x_DisplayRowData`: the lines of `line_length` columns.
+/// `x_DisplayRowData`: the lines of `line_length` columns; where an insertion's read of the
+/// line of index `k` throws (`end`, `GroupEnd::Block(k)`, `Sequences::group_end`), the lines
+/// before that one: NCBI builds each line in a string of its own before it writes it
+/// (showalign.cpp:1459-1468), and the group's `catch` takes the throw.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1428-1468
 /// (`j` stays below 2^31: an alignment of more than 2^30 columns would make NCBI's `int` wrap.
@@ -2420,13 +2434,17 @@ pub(crate) fn write_output_seq<W: io::Write + ?Sized>(
 fn display_rows<W: Write + ?Sized, D: super::pairwise::RowDecoration>(
     writer: &mut W,
     map: &AlnMap<'_>,
-    view: View,
-    line_length: usize,
+    (view, line_length): (View, usize),
     mut rows: RowData,
     sequences: &dyn Sequences,
     decoration: &D,
+    end: Option<GroupEnd>,
 ) -> io::Result<()> {
-    let aln_stop = i64::from(map.aln_stop() as i32);
+    let mut aln_stop = i64::from(map.aln_stop() as i32);
+    if let Some(GroupEnd::Block(block)) = end {
+        // The last column of the lines before line `block` (`j` below it).
+        aln_stop = aln_stop.min((block as i64).saturating_mul(line_length as i64) - 1);
+    }
     let mut prev_stop = vec![0i64; map.num_rows()];
     let mut out = Vec::new();
     let mut j = 0i64;

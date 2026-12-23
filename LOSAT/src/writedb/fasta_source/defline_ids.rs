@@ -152,21 +152,18 @@ pub(crate) fn process_ids(
         to_parse = &replaced;
     }
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:381-388
-    // The parsed ids without the blank ones, or none where the parse throws. They are given with
-    // room for the parsed ids only: a record of `-parse_deflines` keeps them as long as the search
-    // keeps the record (`believed::BelievedIds::ids`), and a `collect` of the filtered ids would
-    // make room for four (a `Vec`'s first allocation for an iterator of no exact length), 512
-    // bytes for one id.
+    // The parsed ids without the unset and blank ones, or none where the parse throws. They are
+    // given in the room they take: a record of `-parse_deflines` keeps them as long as the search
+    // keeps the record (`believed::BelievedIds::ids`). A `collect` of the kept ids would make room
+    // for four (a `Vec`'s first allocation for an iterator of no exact length), 512 bytes for one
+    // id, and room for the parsed entries would also count the dropped ones (`xyz|gi|5` parses as
+    // an unset entry and gi|5), so they are dropped before the room is taken.
     let ids: Vec<ParsedSeqId> =
         match parse_ids(to_parse, flags, &mut |w| warn(ReaderWarning::SeqId(w))) {
-            Ok(parsed) => {
+            Ok(mut parsed) => {
+                parsed.retain(|id| id.as_ref().is_some_and(|id| !is_blank(&seq_id_string(id))));
                 let mut ids = Vec::with_capacity(parsed.len());
-                ids.extend(
-                    parsed
-                        .into_iter()
-                        .flatten()
-                        .filter(|id| !is_blank(&seq_id_string(id))),
-                );
+                ids.extend(parsed.into_iter().flatten());
                 ids
             }
             Err(_) => Vec::new(),

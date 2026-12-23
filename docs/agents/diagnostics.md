@@ -546,6 +546,7 @@ export LOSAT_X_TBXSCANBYTE=1
 export LOSAT_X_TBXSTORE=1
 export LOSAT_X_TBXUNGAPSENT=1
 export LOSAT_X_TBXUNITMASK=256
+export LOSAT_X_WIDEPOOL=1
 ```
 
 Value switches: `LOSAT_X_TBXPREFETCH` (2 to
@@ -7559,8 +7560,9 @@ Scheduling (each value computed by one thread with the original function; order 
   cache: 100-300 kb queries x1.03-1.05 in one or three groups). With fewer groups several threads take the
   one-thread line of the cost rule (`units_gain`, `LOSAT_X_PAIRPARN1`: 5,000 letters), so a search of many
   subjects runs the units there too. A group boundary only decides where the concatenated query is cut, so reports do
-  not change. A group build's blocks of 64 KiB or more take the capacity glibc maps
-  (`x_group_capacity`): batches are built on the pool's threads, and those blocks held the arenas' high water.
+  not change. A group build's blocks of 64 KiB or more took the capacity glibc maps (`x_group_capacity`, until pull
+  request #2039; since then a batch's group tables are carved from its regions, `utils/x_regions.rs`): batches are
+  built on the pool's threads, and those blocks held the arenas' high water.
   Measured 2026-10-31 on the workstation against dev 305acb26 (a node 0 core with its HT sibling idle at 1 thread,
   node 1 CPUs 32-39 at 8, warmed 3 s before every run, arm order rotated, one warm-up round + 8 rounds, medians of the
   per-round ratios, time / max RSS; every report identical between the arms; with this switch come the unit path for
@@ -8189,6 +8191,59 @@ Scheduling (each value computed by one thread with the original function; order 
   time before it: cDNAs x scer_pep 0.35 s and 34 MiB at 8 threads instead of 0.35 s and 59 MiB (NCBI 97 MiB), cDNAs
   x 8 yeast proteins (`-subject`) 0.11 s instead of 0.22 s at 32 threads, 800 cDNAs x the same proteins 0.91 s
   instead of 1.01 s at 8 threads.
+- `LOSAT_X_WIDEPOOL=1` (BLASTX, BLASTP, TBLASTN and TBLASTX `-word_size 4`, memory; in the strict set from the
+  pull request that added it, 2026-12-06: on unless `=0` or `LOSAT_X_DEFAULT=0`; its pools keep buffers on 64-bit
+  Linux with glibc only):
+  the joint builder of 4-letter lookup tables (`tblastx/lookup/x_pair_lut_wide.rs`) takes a range's lists as made
+  (`targets`) from a pool shared by all threads (`X_WIDE_LISTS`; idle bound `LOSAT_X_POOLIDLE`, built-in 64 MiB),
+  gives each back at its range's end for the next range of the build's step 2 (4 ranges a thread), and frees the
+  pool's idle buffers when step 2 is done, so that none stays resident through the build's steps 3 and 4 or
+  between builds. Every free of the build, those and the cells' and counts' below, runs on the threads that run the build (no thread of its own).
+  A new `targets` buffer has a room above glibc's largest mmap threshold (`x_unthresholded_capacity`, 32 MiB),
+  since a range does not know the length of its lists before it makes them.
+  The lists' cells by stripe and the counts of step 3 are the build's own, at their own size (as with `=0`), and
+  freed as soon as they are used, before the tables are finished. A lent `targets` buffer that may grow past its
+  room is first forgotten by its pool (`XPool::x_disown`) and then grows as a `Vec` does. With the switch, the full table of
+  BLASTX, BLASTP, TBLASTN and TBLASTX's reference frame loop has its backbone (14 MiB) and overflow (from 1 MiB) as
+  vectors (heap `XStore`s, `utils/x_regions.rs`) at the capacity glibc maps (`x_mapped_capacity`, 32 MiB or more; an
+  overflow under 1 MiB its own size, as without the switch), so that their free leaves glibc's mmap threshold as it
+  is (TBLASTX's group tables carve theirs from their batch's regions, `XRegions`, with the switch or without it):
+  mapped at its own size, the first backbone's free raised the threshold to 14 MiB, the later ones came from the
+  arenas of the threads that built them, and with the lists, cells and counts no longer freed there, glibc did not
+  trim the arenas and the freed backbones stayed resident (BLASTX `-word_size 4`, a MAKER H. sapiens contig x TE
+  proteins at 16 threads, +75 MB; ws node 0, 2026-12-06). A dropped BLASTX or BLASTP full table gives that backbone
+  and overflow to the next build (`X_WIDE_BLOCKS`: one backbone and up to 128 MiB of overflows idle, counted by
+  their touched pages, only once a build of the process has asked for them), which takes them instead of mapping and
+  faulting new ones and grows or shrinks the overflow in place: mapped anew, they cost 3,568 faults a build and a
+  `munmap` at each drop. Against dev (ws node 1, 15 rounds, arm order rotated, medians of the per-round ratios,
+  reports equal; 2026-12-23): BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds, wall 0.906 of dev's
+  at 16 threads and 0.986 at 64, faults 0.33 and 0.36, max RSS 0.83 and 0.71; BLASTP `-word_size 4`, 300 yeast
+  proteins at 8 threads, wall 0.985, max RSS 0.91; TBLASTX `-word_size 4`, 50 cDNAs, wall 1.001 at 8 threads and
+  1.0005 at one (the middle half of the rounds of two equal binaries spans -0.7 to +0.7 % at 8 threads), max RSS
+  0.90 and 0.94; max RSS at or below dev's on ten of the eleven rows, and 64 KiB above it (26.1 MiB, inside the
+  rounds' spread) on a BLASTX search of one cDNA. Address space: a build on T threads holds at most T `targets`
+  buffers at a time, about T x 32 MiB (~0.5 GiB at 16 threads, ~4 GiB at 128), its 4T ranges' cells and
+  one buffer of counts (each at its own size) and the full table's backbone and overflow (32 MiB or more each, the
+  overflow from 1 MiB), all but the table freed by the build's end; only the touched pages are resident.
+  glibc's arenas, which `=0` uses, reserve 64 MiB of address space each, up to 8 per core. Under a limit on address
+  space (`ulimit -v`, a grid engine's `h_vmem`, strict overcommit) that this reservation passes, run with
+  `LOSAT_X_WIDEPOOL=0`: the builds then take `Vec`s of their own and the full table its own size, as before the
+  switch.
+  The ranges and the stripes run on whichever threads of the pool claim them, and the next build's on others; with
+  `=0` each range's buffers are `Vec`s of their own, freed into the glibc arena of the thread that made them, where
+  they stayed resident for that thread only: BLASTX `-word_size 4`, the MAKER example's dpp contig x its TE
+  proteins, 267 MiB at 16 threads against 132 at one (n = 2), 196 at 16 with `MALLOC_MMAP_THRESHOLD_=131072` and
+  205 with `MALLOC_ARENA_MAX=1` (dev c98eaa8789, ws node 0, n = 3 except where said, reports equal; NCBI 231 MiB).
+  With the switch the same search takes 196 MiB at 16 threads against dev's 269 and NCBI's 231, and the MAKER
+  example's H. sapiens contig 242 MiB against 295 and 282 (ws node 1, n = 5, 2026-12-23).
+  Other allocators and wasm keep no idle buffer and get `Vec`'s capacity. `LOSAT_X_STATS=1` prints
+  `[X_STATS] WIDEPOOL pooled= own= lent= kept= reused=` at exit: the joint builds that took the pool's buffers, those
+  that made their own (`=0`), the lists' buffers the pool lent, the backbones and overflows of dropped tables kept for
+  the next build, and those a build took. The tables equal those of `=0` in every field (unit tests
+  `pooled_buffers_give_the_tables_of_vectors_of_their_own` and the others of
+  `tblastx/lookup/x_pair_lut_wide_tests.rs`, `a_dropped_table_s_blocks_go_to_the_next_build` among them); reports:
+  `tests/blastx_unit_cap.rs` (`four_letter_tables_give_the_report_without_their_cap`), `tests/blastp_redo_memory.rs`
+  (`word_size_4_tables_give_their_blocks_to_the_next_block_s_build`).
 - `LOSAT_X_BXCLUTPOOL=1` (BLASTX `-task blastx-fast` and `-word_size 5`, memory; in the strict set from the pull
   request that added it, 2026-11-01: on unless `=0` or `LOSAT_X_DEFAULT=0`): the flat compressed lookup tables are
   built on vectors kept between builds: a table's starts, hits and pv when the table is dropped

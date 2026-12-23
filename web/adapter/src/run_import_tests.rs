@@ -400,17 +400,48 @@ fn a_strategy_that_is_not_registered_is_a_file_that_is_not_accessible() {
         error,
         "Command line argument error: Argument \"import_search_strategy\". File is not accessible:  `missing.ss'\n"
     );
-    // The standard input is no registered file either.
+    // The standard input of a run is the null device: `-` reads no bytes, NCBI's error for a file
+    // that is not a strategy, as the command line's with `</dev/null` (rows `E.*.stdin.*`).
     let error = crate::run::parse_imported(&["blastp", "-import_search_strategy", "-"])
         .err()
         .unwrap();
-    assert!(error.contains("File is not accessible"), "{error}");
+    assert_eq!(
+        error,
+        String::from_utf8(frozen("4b99724f194e543c")).unwrap(),
+        "{error}"
+    );
+}
+
+/// `register_inputs` without `validate` gives the argv's first error, as `parse` gives it (the
+/// command line's): an unknown program's is the parser's message, before the program of the
+/// handles is read.
+#[test]
+fn register_inputs_gives_the_argvs_error_first() {
+    for words in [
+        &["nosuch"][..],
+        &[
+            "nosuch",
+            "-import_search_strategy",
+            "missing.ss",
+            "-outfmt",
+            "11",
+        ],
+        &["tblastx", "-query"],
+    ] {
+        let error = crate::run::parse(words).map(|_| ()).unwrap_err();
+        assert!(!error.contains("unknown program"), "{words:?}: {error}");
+        assert_eq!(
+            crate::store::register_inputs(words, b"", b"").err(),
+            Some(error),
+            "{words:?}"
+        );
+    }
 }
 
 /// The rows `E.<program>.<case>.f11` and `.f11spec` of `import_cases.tsv` whose import fails (an exit
 /// status other than 0), without `-out`: the row's name, the program, the words after it (the
-/// strategy files of `ss/` registered under `failed/`), and the files of NCBI's standard output and
-/// standard error.
+/// strategy files of `ss/` registered under `failed/`; `-`, the standard input, is empty in a run),
+/// and the files of NCBI's standard output and standard error.
 fn failed_import_rows() -> Vec<(String, String, Vec<String>, String, String)> {
     let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
     table
@@ -451,10 +482,11 @@ fn an_import_that_fails_writes_the_command_lines_error_archive() {
     let rows = failed_import_rows();
     assert_eq!(
         rows.len(),
-        28,
-        "a cut strategy, an unknown service, a missing file and a cut strategy with \
-         `-outfmt \"11 qseqid\"` for each program, both taxid lists, and BLASTN's cut strategy \
-         with `-use_index true` and either `-outfmt`"
+        34,
+        "a cut strategy, an unknown service, a missing file, a cut strategy with \
+         `-outfmt \"11 qseqid\"` and the empty standard input for each program, both taxid lists, \
+         BLASTN's cut strategy with `-use_index true` and either `-outfmt`, and BLASTN's standard \
+         input with `-outfmt \"11 qseqid\"`"
     );
     let mut registered = BTreeMap::new();
     for (name, program, words, out, err) in rows {

@@ -408,16 +408,16 @@ pub fn register_inputs(
     query: &[u8],
     subject: &[u8],
 ) -> Result<(u32, u32, String), String> {
+    // An import that fails with an output (the error archive) reads no input; without one it is
+    // the argv's error (`parse_imported`), as in `validate`.
+    if crate::run::import_failure(words).is_some_and(|failure| failure.has_output()) {
+        return register_unread(words);
+    }
+    let (program, command, supplied) = crate::run::parse_imported(words)?;
     // The handles belong to the argv's program, whose run takes them (`losat_web2_run`); the
     // records are read as the program of the arguments reads them (with a search strategy of
     // another program that the argv's runs, the strategy's).
     let owner = Program::parse(words.first().copied().unwrap_or(""))?;
-    // An import that fails without an output is the argv's error (`parse_imported`), as in
-    // `validate`.
-    if crate::run::import_failure(words).is_some_and(|failure| failure.has_output()) {
-        return register_unread(words, owner);
-    }
-    let (program, command, supplied) = crate::run::parse_imported(words)?;
     let database = crate::run::searches_database(words);
     let file_query = crate::run::has_file_query(words);
     if database && !subject.is_empty() {
@@ -594,8 +594,9 @@ pub fn register_inputs(
 
 /// `register_inputs` of an argv whose run reads no input, as its search strategy file fails to
 /// import (`run::import_failure`): the host's bytes are not read, and the two handles of the argv's
-/// program `owner` hold no records for that run.
-fn register_unread(words: &[&str], owner: Program) -> Result<(u32, u32, String), String> {
+/// program hold no records for that run.
+fn register_unread(words: &[&str]) -> Result<(u32, u32, String), String> {
+    let owner = Program::parse(words.first().copied().unwrap_or(""))?;
     let data_loaders = crate::run::data_loaders(words)?;
     let run: Vec<String> = words.iter().map(|word| word.to_string()).collect();
     let mut store = store().lock().expect("input store");

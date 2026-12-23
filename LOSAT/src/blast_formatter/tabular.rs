@@ -5563,9 +5563,10 @@ pub(super) enum RowIds<'s> {
     /// The tabular rows' ([`RowLookups`], which the rows' reads follow too, `PrePass::row`).
     Fields(RowLookups<'s>),
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181, 210
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:48, 90-93
-    /// The reference's, then the target's (SAM): the query is the reference, or with `SR`
-    /// (`subject_reference`) the subject.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:48, 54-65, 90-93
+    /// The reference's, then the target's (SAM), of each record in the report's order
+    /// (`sam_archive::record_order`: the default mode's sort): the query is the reference, or
+    /// with `SR` (`subject_reference`) the subject.
     RefTarget { subject_reference: bool },
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-900
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
@@ -5581,14 +5582,17 @@ pub(super) enum RowIds<'s> {
     /// the Bioseq's title: where its `GenerateDefline` throws ([`tax_title_throws`]), the HSP is
     /// not the previous id either, and the next one is looked up (cell `Ox1_t` of WKFL3-16i2).
     TaxSubjects { taken: bool },
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1560
-    /// The pairwise and query-anchored reports (`PrintOneResultSet`; design check C7): the
-    /// description table's (`descriptions`, `-num_descriptions`; 0 under matrix-only scoring,
-    /// `m_DisableKAStats`), then the alignment display's query and subject of each Seq-align of
-    /// the first `alignments` subjects (`-num_alignments`; [`SubjectScope::pairwise_rows`]).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1517-1560
+    /// The pairwise and query-anchored reports (`PrintOneResultSet`; design check C7), of the
+    /// Seq-aligns in the order that the report reads them (`order`: the sort of `-sorthits` and
+    /// `-sorthsps`): the description table's (`descriptions`, `-num_descriptions`; 0 under
+    /// matrix-only scoring, `m_DisableKAStats`), then the alignment display's query and subject
+    /// of each Seq-align of the first `alignments` subjects (`-num_alignments`;
+    /// [`SubjectScope::pairwise_rows`]).
     Pairwise {
         descriptions: usize,
         alignments: usize,
+        order: super::pairwise::ReportOrder,
     },
 }
 
@@ -5748,6 +5752,48 @@ impl<'s> RowLookups<'s> {
 pub(super) fn tax_title_throws(bioseq: Bioseq<'_>) -> bool {
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
     bioseq_titles(bioseq, &ids).is_ok_and(|titles| titles.title(false).is_err())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-997, 1030-1035
+/// The organism report's previous id (`previousId` of `x_InitTaxInfoMap`) with what its HSP
+/// holds (`T`: the report's subject index, nothing for the scope's replay): the one rule of the
+/// report's lookups (`organism::print_object`) and of the scope's replay of them
+/// ([`SubjectScope::tax_rows`]). An HSP whose subject id `CSeq_id::Match`es it is skipped before
+/// its lookup ([`Self::skipped`]); NCBI sets it only where an HSP's whole step ends
+/// ([`Self::step_ended`]): its lookup found a Bioseq (a `-subject` or query Bioseq, whose taxid
+/// is 0), the taxonomy database names taxid 0 (`taken`, `SubjectTaxdb::names_taxid_zero`;
+/// `GetTaxInfo` throws otherwise, at every HSP) and the report makes the Bioseq's title
+/// ([`tax_title_throws`]). Cells `Qx_18`, `Q4_18`, `Oc1_t`, `Oc1_n`, `Oc3_n`, `Ob2_t`, `Ob5_t`,
+/// `Ox1_t`, `Ox1_n`, `Oy1_t` of line RG-F3 item WKF-L3.
+pub(super) struct PreviousTaxId<'a, T> {
+    taken: bool,
+    previous: Option<(&'a ParsedSeqId, T)>,
+}
+
+impl<'a, T: Copy> PreviousTaxId<'a, T> {
+    /// No previous id yet, in a report whose taxonomy database names taxid 0 (`taken`) or not.
+    pub(super) fn new(taken: bool) -> Self {
+        PreviousTaxId {
+            taken,
+            previous: None,
+        }
+    }
+
+    /// What the previous id's HSP holds where the subject id `id` matches it: the HSP is then
+    /// skipped before its lookup, and is that one's subject.
+    pub(super) fn skipped(&self, id: &ParsedSeqId) -> Option<T> {
+        let (before, held) = self.previous?;
+        (compare(id, before) == Sic::Yes).then_some(held)
+    }
+
+    /// The step of the HSP of the subject id `id` (not skipped, holding `held`) ended, its lookup
+    /// having found `found` (`None`: no Bioseq; `Some(None)`: several, which the report refuses):
+    /// `id` becomes the previous id where the rule says.
+    pub(super) fn step_ended(&mut self, id: &'a ParsedSeqId, held: T, found: Option<Option<Bioseq<'_>>>) {
+        if self.taken && found.is_some_and(|bioseq| !bioseq.is_some_and(tax_title_throws)) {
+            self.previous = Some((id, held));
+        }
+    }
 }
 
 impl SubjectScope {
@@ -6085,8 +6131,14 @@ impl SubjectScope {
                 RowIds::Pairwise {
                     descriptions,
                     alignments,
-                } => self.pairwise_rows(held, set, descriptions, alignments),
+                    order,
+                } => self.pairwise_rows(held, set, order, (descriptions, alignments)),
                 RowIds::TaxSubjects { taken } => self.tax_rows(held, set, taken),
+                RowIds::RefTarget { subject_reference } => {
+                    super::sam_archive::record_order(set, subject_reference).is_some_and(|aligns| {
+                        self.walk_rows(held, aligns.iter().copied(), plan.rows)
+                    })
+                }
                 rows => self.rows_of(held, set, rows, plan.cut),
             };
             stopped = !read;
@@ -6113,8 +6165,19 @@ impl SubjectScope {
         let Ok(kept) = super::archive::prune_seqalign_len(set, cut, |_, _| {}) else {
             return false;
         };
-        iter_set(&set[..kept], rows.split())
-            .all(|align| rows.walk(&align, |_, id| self.found_by(held, id)))
+        self.walk_rows(held, iter_set(&set[..kept], rows.split()), rows)
+    }
+
+    /// The lookups of the Seq-ids that the rows `rows` make of each Seq-align of `aligns`, in
+    /// that order ([`RowIds::walk`], [`Self::found_by`]); `false` where a read throws (the lookups
+    /// end there).
+    fn walk_rows<'a>(
+        &mut self,
+        held: ScopeHeld<'_, '_>,
+        mut aligns: impl Iterator<Item = ReadAlign<'a>>,
+        rows: RowIds<'_>,
+    ) -> bool {
+        aligns.all(|align| rows.walk(&align, |_, id| self.found_by(held, id)))
     }
 
     /// The lookup of `id` ([`Self::find_after_queries`]) and whether it found a Bioseq: a query
@@ -6130,17 +6193,15 @@ impl SubjectScope {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
     /// The organism report's lookups of the result set `set` ([`RowIds::TaxSubjects`]): the
-    /// subject id of each Seq-align, but one that matches the previous id (`previousId`): the
-    /// last id whose lookup found a Bioseq (a query Bioseq's too) whose title the report makes
-    /// ([`tax_title_throws`]) where the taxonomy database names taxid 0 (`taken`), none
-    /// otherwise; `false` where a read throws.
+    /// subject id of each Seq-align, but one that matches the previous id ([`PreviousTaxId`],
+    /// where the taxonomy database names taxid 0, `taken`); `false` where a read throws.
     fn tax_rows(&mut self, held: ScopeHeld<'_, '_>, set: &[V<'_>], taken: bool) -> bool {
-        let mut previous: Option<&ParsedSeqId> = None;
+        let mut previous = PreviousTaxId::new(taken);
         for align in iter_set(set, false) {
             let Ok(id) = align.seq_id(1) else {
                 return false;
             };
-            if previous.is_some_and(|previous| compare(id, previous) == Sic::Yes) {
+            if previous.skipped(id).is_some() {
                 continue;
             }
             // The Bioseq found, `Some(None)` for several (which the report refuses).
@@ -6153,37 +6214,39 @@ impl SubjectScope {
                 },
                 Err(Finds::Several) => Some(None),
             };
-            if taken && found.is_some_and(|bioseq| !bioseq.is_some_and(tax_title_throws)) {
-                previous = Some(id);
-            }
+            previous.step_ended(id, (), found);
         }
         true
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1560
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1517-1560
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:659-726, 1577-1590
     /// The pairwise and query-anchored reports' lookups of the result set `set`
-    /// ([`RowIds::Pairwise`]): the description table's where it runs (`descriptions` > 0 and
-    /// the first Seq-align not `type global`, `s_IsGlobalSeqAlign`): `x_InitDefline` looks up
-    /// the query id of the first Seq-align and reads the subject id of each Seq-align up to the
-    /// end of the `descriptions`-th run of matching ids (`previous_id`, set at every
-    /// Seq-align), then `x_DisplayDefline` the subject id of each run's first Seq-align; then
-    /// the alignment display's, the query and subject ids of each Seq-align of the first
-    /// `alignments` subjects (`PruneSeqalign`). `false` where a read throws.
+    /// ([`RowIds::Pairwise`]), of its Seq-aligns in the order that the report reads them
+    /// (`order`, [`ReportOrder::of_set`](super::pairwise::ReportOrder::of_set): the sort of
+    /// `-sorthits` and `-sorthsps`; none where the report ends at the sort): the description
+    /// table's where it runs (`descriptions` > 0 and the first Seq-align not `type global`,
+    /// `s_IsGlobalSeqAlign`): `x_InitDefline` looks up the query id of the first Seq-align and
+    /// reads the subject id of each Seq-align up to the end of the `descriptions`-th run of
+    /// matching ids (`previous_id`, set at every Seq-align), then `x_DisplayDefline` the subject
+    /// id of each run's first Seq-align; then the alignment display's, the query and subject ids
+    /// of each Seq-align of the first `alignments` subjects (`PruneSeqalign` of the ordered
+    /// Seq-aligns). `false` where a read throws.
     fn pairwise_rows(
         &mut self,
         held: ScopeHeld<'_, '_>,
         set: &[V<'_>],
-        descriptions: usize,
-        alignments: usize,
+        order: super::pairwise::ReportOrder,
+        (descriptions, alignments): (usize, usize),
     ) -> bool {
-        let global = iter_set(set, false)
-            .next()
-            .is_some_and(|align| align.is_global());
+        let Some(aligns) = order.of_set(set) else {
+            return false;
+        };
+        let global = aligns.first().is_some_and(|align| align.is_global());
         if descriptions > 0 && !global {
             let mut described: Vec<&ParsedSeqId> = Vec::new();
             let mut previous: Option<&ParsedSeqId> = None;
-            for (at, align) in iter_set(set, false).enumerate() {
+            for (at, align) in aligns.iter().enumerate() {
                 if described.len() >= descriptions {
                     break;
                 }
@@ -6206,7 +6269,10 @@ impl SubjectScope {
             }
         }
         let cut = u32::try_from(alignments).unwrap_or(u32::MAX);
-        self.rows_of(held, set, RowIds::QuerySubject, cut)
+        let Ok(kept) = super::archive::prune_seqalign_len(&aligns, cut, |_, _| {}) else {
+            return false;
+        };
+        self.walk_rows(held, aligns[..kept].iter().copied(), RowIds::QuerySubject)
     }
 }
 

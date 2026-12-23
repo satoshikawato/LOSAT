@@ -403,7 +403,9 @@ fn the_archive_of_a_strategys_subjects_under_parse_deflines_holds_their_own_line
             .strip_prefix("-import_search_strategy {ss}/")
             .and_then(|rest| rest.strip_suffix(" -parse_deflines -outfmt 11"))
             .unwrap_or_else(|| panic!("{}: {}", cells[0], cells[2]));
-        let name = format!("ss/{file}");
+        // A name of its own: the named files are the process's, which the tests share, and
+        // `a_registered_strategy_is_the_command_lines_import` registers `ss/<program>.sub.ss`.
+        let name = format!("pd/{file}");
         let bytes = std::fs::read(format!("{}/ss/{file}", fixtures())).unwrap();
         let handle = register_strategy(&name, &bytes);
         let words = [

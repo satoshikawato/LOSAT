@@ -437,6 +437,7 @@ fn the_setup_reads_a_subject_whole_and_a_row_its_letters() {
 /// writes it, and keeps the line read.
 #[test]
 fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
     let user = |line: &str| {
         format!(
             "user {{ type str \"CFastaReader\", data {{ {{ label str \"DefLine\", data str \"{line}\" }} }} }}, "
@@ -532,20 +533,29 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
     }));
     let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(()))
         .expect("the records");
-    let read: Vec<(String, &[u8], &[u8])> = records
+    let read: Vec<(Option<&[ParsedSeqId]>, &[u8], &[u8])> = records
         .iter()
         .map(|record| {
             (
-                format!("{:?}", record.believed().map(|ids| &ids.ids)),
+                record.believed().map(|ids| &ids.ids[..]),
                 &record.title[..],
                 record.archive_defline().unwrap_or_default(),
             )
         })
         .collect();
+    assert_eq!(read.len(), 6);
     assert_eq!(read[0].1, b"sn1 a->b, back\\slash and \"q\"");
     assert_eq!(read[0].2, own[0]);
     assert_eq!(read[1].1, b"sn2 tab");
     assert_eq!(read[1].2, own[1]);
     assert_eq!(read[2].2, b">lcl|Subject_3 sn3 a_c");
-    assert!(read[3].0.contains("Subject_4"), "{:?}", read[3].0);
+    // Every record's ids are those of its `lcl|Subject_N` line, also where it keeps its own line.
+    for (at, (ids, _, _)) in read.iter().enumerate() {
+        let subject = format!("Subject_{}", at + 1).into_bytes();
+        assert_eq!(
+            *ids,
+            Some(&[ParsedSeqId::Local(ObjectId::Str(subject))][..]),
+            "record {at}"
+        );
+    }
 }

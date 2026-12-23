@@ -34,8 +34,8 @@ use super::defline_set::{
     scope_keys_with, upper_part, Sic, KEY_PART,
 };
 use super::mask_handle::{
-    handle_tree, mask_handle_key, textseq_pack_prefix, with_handle_key, with_object_handle_key,
-    with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
+    compact_handle_key_into, handle_tree, mask_handle_key, textseq_pack_prefix, with_handle_key,
+    with_object_handle_key, with_textseq_handle_key, ObjectTagRef, UnpackedAccessions, TEXT_TREES,
 };
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 use crate::report::seqid::SeqId;
@@ -1104,7 +1104,7 @@ impl ScopeIndex {
 /// alternative), a local or general tag of a number (`id 123` and `str "123"`; `str "0123"` is a
 /// string of its own key, `object_id_number`) and a patent (its `number` and its `app-number`).
 /// The one owner of that rule: the finds of
-/// [`ScopeIndex::finds_first_added_own`] and the reader's handles ([`QueryHandles`]) ask it.
+/// [`ScopeIndex::finds_first_added_own`] and the reader's handles ([`query_handle_into`]) ask it.
 pub(crate) fn own_key_merges(id: &ParsedSeqId) -> bool {
     match id {
         ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
@@ -1123,16 +1123,68 @@ fn exact_handle_key(id: &ParsedSeqId) -> Option<u64> {
 }
 
 /// The handle of the id `id` by which a query scope's reader tells the records of one own key
-/// apart ([`QueryHandles`]): [`exact_handle_key`] where the own key of `id` also holds other
-/// handles ([`own_key_merges`]; every such id has one), else `None`, the own key being its
-/// handle. The one maker of the handles that `QueryHandles` keeps and is asked with; a record's
-/// are made once, by its one reader (`query_batch::BatchCount`, which counts it and adds it to
-/// its scope for the scopes of the queries too: `query_batch::CountedBatch`).
-pub(crate) fn query_handle(id: &ParsedSeqId) -> Option<u64> {
+/// apart ([`QueryHandles`]), written to the end of `form`: its compact form
+/// (`mask_handle::compact_handle_key_into`: two ids' forms are equal exactly where their
+/// `CSeq_id_Handle`s are) where the own key of `id` also holds other handles ([`own_key_merges`];
+/// every such id has one); else nothing, and `false`, the own key being its handle. The one maker
+/// of the handles that `QueryHandles` keeps and is asked with; a record's are made once, by its
+/// one reader (`query_batch::BatchCount`, which counts it and adds it to its scope for the scopes
+/// of the queries too: `query_batch::CountedBatch`), into [`RecordHandles`].
+pub(crate) fn query_handle_into(id: &ParsedSeqId, form: &mut Vec<u8>) -> bool {
     if !own_key_merges(id) {
-        return None;
+        return false;
     }
-    exact_handle_key(id)
+    let start = form.len();
+    let made = matches!(compact_handle_key_into(id, form), Ok(true));
+    if !made {
+        form.truncate(start);
+    }
+    made
+}
+
+/// The handles of the ids of one record ([`query_handle_into`] of each, in the order of the ids)
+/// in one buffer: its reader's, made once a record and kept for the next record's.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RecordHandles {
+    forms: Vec<u8>,
+    /// By id, where its handle lies in `forms`; `None` for an id whose own key is its handle.
+    spans: Vec<Option<(usize, usize)>>,
+}
+
+impl RecordHandles {
+    /// The handles of the ids `ids`.
+    #[cfg(test)]
+    pub(crate) fn of(ids: &[ParsedSeqId]) -> Self {
+        let mut handles = Self::default();
+        handles.make(ids);
+        handles
+    }
+
+    /// Makes the handles of the ids `ids` in place of those before.
+    pub(crate) fn make(&mut self, ids: &[ParsedSeqId]) {
+        self.forms.clear();
+        self.spans.clear();
+        for id in ids {
+            let start = self.forms.len();
+            let made = query_handle_into(id, &mut self.forms);
+            self.spans.push(made.then_some((start, self.forms.len())));
+        }
+    }
+
+    /// The handle of the id at `at` of the ids (`None`: its own key is its handle).
+    pub(crate) fn get(&self, at: usize) -> Option<&[u8]> {
+        self.spans[at].map(|(start, end)| &self.forms[start..end])
+    }
+
+    /// The number of the ids.
+    pub(crate) fn id_count(&self) -> usize {
+        self.spans.len()
+    }
+
+    /// The handle of each id, in the order of the ids.
+    pub(crate) fn each(&self) -> impl Iterator<Item = Option<&[u8]>> + '_ {
+        (0..self.spans.len()).map(|at| self.get(at))
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1845-1890, 1893-1909, 2038-2058
@@ -1217,8 +1269,9 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 ///
 /// `QueryHandles` is the query reader's store of the same rule of `x_GetSeqMatch`, that the first
 /// added Bioseq that holds the handle is taken. It is a separate store because the reader asks
-/// while it adds each record, which holds its own handle: it needs no weak walk and keeps no
-/// record ids, which this store reads to confirm a key.
+/// while it adds each record, which holds its own handle: it needs no weak walk, and it keeps the
+/// handles it compares (their forms), where this store confirms a key by the records' ids, as
+/// a reader that no longer holds an earlier batch's records cannot.
 #[derive(Debug, Default)]
 pub(crate) struct AddedHandles {
     /// The first Bioseq with each handle key (`hash_handle_bytes` of its `mask_handle_key`).
@@ -2230,9 +2283,9 @@ impl QueryIndex {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 463
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1447
-/// The handles ([`query_handle`]) of the ids of a query scope's records whose own key also holds
-/// the ids of other handles ([`own_key_merges`]), by which the first record that holds each is
-/// found (line RG-XT item pp-names-distinct-bioseq). NCBI's reader adds each record to its scope
+/// The handles ([`query_handle_into`]) of the ids of a query scope's records whose own key also
+/// holds the ids of other handles ([`own_key_merges`]), by which the first record that holds each
+/// is found (line RG-XT item pp-names-distinct-bioseq). NCBI's reader adds each record to its scope
 /// (`AddTopLevelSeqEntry`) before it reads the length of the record's Seq-loc id, the best of its
 /// ids (`FindBestChoice` with `BestRank`), in the scope (`GetLength`); the scope finds the Bioseq
 /// of an id by its handle first (`x_FindBestTSE` of the exact handle, the first added of the
@@ -2249,11 +2302,17 @@ impl QueryIndex {
 /// version, the tag or the patent's number without case, as the handle reads them without case or
 /// exactly), so the first record of an own key ([`QueryIndex::first_holder`]) is the first of each
 /// handle that it holds, and a handle of the key that it does not hold is first held by a later
-/// record. The store keeps the handles of the first records of their own keys in a list in the
-/// records' order (`first_records` beside `first_handles`: 12 bytes an entry, added with no lookup,
-/// as every record of distinct ids adds its handles), and in a table only the first record of each
-/// other handle (`others`: a record adds to it only where an earlier record holds its own key by
-/// another handle). The handles come made, once a record, by the records' one reader
+/// record. The store keeps every handle that it lists, whole (its form, [`query_handle_into`]),
+/// and tells two handles apart by their forms alone (review of the item's store: a 64-bit hash of
+/// a handle, which two handles can share, tells no handle: the two names of `gb|AB600001.1|` of
+/// `query_batch_tests`' `two_handles_whose_hashes_are_equal_are_two_bioseqs` share their `FxHash`,
+/// as do those of the rows `db.ppn.*.fxhash.*`). It keeps the handles of the first records of their
+/// own keys in a list in the records' order (`first_records` beside `first_forms`, each form after
+/// its length, one after another: added with no lookup, as every record of distinct ids adds its
+/// handles, and compared byte for byte), and only the first record of each other handle in a
+/// table (`others`: a record adds to it only where an earlier record holds its own key by another
+/// handle), found by a key of the form and confirmed by the form, as `AddedHandles` keeps its
+/// handles. The handles come made, once a record, by the records' one reader
 /// (`query_batch::BatchCount`), whose questions alone ask this store: of a scope of one batch,
 /// or of the run's scope of the queries while the run reads its records, where the reader adds a
 /// batch's records to a part of its own ([`HandlesBefore`]: the run's store of the records before
@@ -2265,16 +2324,46 @@ impl QueryIndex {
 /// Bioseq that holds the handle is taken. It is a separate store because the lookups ask after the
 /// records are added: they confirm a key by the records' ids and walk the weak handles, neither of
 /// which the reader needs, and folding the two would keep every record's ids for the scope's life.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct QueryHandles {
     /// The records that were first with an own key of one of their ids, in the records' order
-    /// (one entry per such id, beside its handle in `first_handles`).
+    /// (one entry per such id, beside its handle in `first_forms`).
     first_records: Vec<u32>,
-    /// The handle of each id of `first_records`.
-    first_handles: Vec<u64>,
-    /// The first record of each handle not in `first_handles`: one of an own key that an earlier
-    /// record holds by another handle (or of a record whose number does not fit `first_records`).
+    /// The handle of each entry of `first_records`, in order: its form after its length (LEB128).
+    first_forms: Vec<u8>,
+    /// Where in `first_forms` the entries `0`, `FORM_MARK`, `2 * FORM_MARK`, ... begin.
+    marks: Vec<usize>,
+    /// The first record of each handle not in `first_records` (one of an own key that an earlier
+    /// record holds by another handle, or of a record whose number does not fit `first_records`):
+    /// by the key of its form (`key_of`), its entry in `other_records`, the first of that key.
     others: FxHashMap<u64, usize>,
+    /// The entries of `others`, in the order added: the record and where its handle's form lies in
+    /// `other_forms`.
+    other_records: Vec<OtherHandle>,
+    other_forms: Vec<u8>,
+    /// The entries whose key an earlier entry has in `others` (two forms of one key), with the
+    /// key, in the order added; empty but for such a pair.
+    collided: Vec<(u64, usize)>,
+    /// The key of a form in `others` (`hash_handle_bytes`; a test's own, to give forms one key).
+    key_of: fn(&[u8]) -> u64,
+}
+
+/// An entry of [`QueryHandles`]' table of other handles: the record and where its handle's form
+/// lies in the table's forms.
+#[derive(Clone, Copy, Debug)]
+struct OtherHandle {
+    record: usize,
+    start: usize,
+    end: usize,
+}
+
+/// Every how many entries [`QueryHandles`] marks where an entry's form begins.
+const FORM_MARK: usize = 32;
+
+impl Default for QueryHandles {
+    fn default() -> Self {
+        Self::keyed(hash_handle_bytes)
+    }
 }
 
 /// The handles of the records of a query scope before the records of a store ([`QueryHandles`])
@@ -2309,19 +2398,66 @@ impl<'s> HandlesBefore<'s> {
         }
     }
 
-    /// The first record before `below` added with the handle `handle` in `others`.
-    fn other(&self, handle: u64) -> Option<usize> {
+    /// The first record before `below` added with the handle whose form is `form` in `others`.
+    fn other(&self, form: &[u8]) -> Option<usize> {
         self.store?
-            .others
-            .get(&handle)
-            .copied()
+            .other(form)
             .filter(|&record| record < self.below)
     }
 }
 
+/// Writes `form` after its length (LEB128) at the end of `forms` ([`read_form`]).
+fn push_form(forms: &mut Vec<u8>, form: &[u8]) {
+    reserve_eighth(forms, form.len() + 10);
+    let mut len = form.len();
+    while len >= 0x80 {
+        forms.push((len & 0x7f) as u8 | 0x80);
+        len >>= 7;
+    }
+    forms.push(len as u8);
+    forms.extend_from_slice(form);
+}
+
+/// The form that [`push_form`] wrote at `place` of `forms`, and the place after it.
+fn read_form(forms: &[u8], place: usize) -> (&[u8], usize) {
+    let (mut len, mut shift, mut at) = (0usize, 0, place);
+    loop {
+        let byte = forms[at];
+        at += 1;
+        len |= usize::from(byte & 0x7f) << shift;
+        if byte < 0x80 {
+            break;
+        }
+        shift += 7;
+    }
+    (&forms[at..at + len], at + len)
+}
+
+/// Room for `need` more bytes at the end of `forms`, which grows by at least an eighth of its
+/// length (no more: a store that a run keeps through its searches holds little room unused).
+fn reserve_eighth(forms: &mut Vec<u8>, need: usize) {
+    if forms.capacity() - forms.len() < need {
+        forms.reserve_exact(need.max(forms.len() / 8));
+    }
+}
+
 impl QueryHandles {
+    /// An empty store whose table finds a form by the key `key_of` of it (`hash_handle_bytes`).
+    pub(crate) fn keyed(key_of: fn(&[u8]) -> u64) -> Self {
+        Self {
+            first_records: Vec::new(),
+            first_forms: Vec::new(),
+            marks: Vec::new(),
+            others: FxHashMap::default(),
+            other_records: Vec::new(),
+            other_forms: Vec::new(),
+            collided: Vec::new(),
+            key_of,
+        }
+    }
+
     /// Adds `handle`, the handle of an id of the record `item` (not below a record added before;
-    /// [`query_handle`] of the id): nothing for `None`, an id whose own key is its handle.
+    /// [`query_handle_into`] of the id): nothing for `None`, an id whose own key is its handle.
     /// `earlier`: the first record before `item` that holds the own key of the id
     /// ([`QueryIndex::add_keys`] as it adds the id, or the scope's records before this store's,
     /// `before`), `None` where none does. Whether such a record does not hold the handle, nor any
@@ -2331,21 +2467,20 @@ impl QueryHandles {
         &mut self,
         before: HandlesBefore<'_>,
         item: usize,
-        handle: Option<u64>,
+        handle: Option<&[u8]>,
         earlier: Option<usize>,
     ) -> bool {
-        let Some(handle) = handle else {
+        let Some(form) = handle else {
             return false;
         };
         match earlier {
             None => {
                 match u32::try_from(item) {
-                    Ok(record) => {
-                        self.first_records.push(record);
-                        self.first_handles.push(handle);
-                    }
+                    Ok(record) => self.push_first(record, form),
                     Err(_) => {
-                        self.others.entry(handle).or_insert(item);
+                        if self.other(form).is_none() {
+                            self.push_other(item, form);
+                        }
                     }
                 }
                 false
@@ -2353,57 +2488,120 @@ impl QueryHandles {
             Some(first)
                 if before
                     .of(self, first)
-                    .is_some_and(|store| store.first_holds(first, handle)) =>
+                    .is_some_and(|store| store.first_holds(first, form)) =>
             {
                 false
             }
-            Some(_) if before.other(handle).is_some() => false,
-            Some(_) => match self.others.entry(handle) {
-                std::collections::hash_map::Entry::Occupied(_) => false,
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(item);
-                    true
-                }
-            },
+            Some(_) if before.other(form).is_some() || self.other(form).is_some() => false,
+            Some(_) => {
+                self.push_other(item, form);
+                true
+            }
         }
     }
 
-    /// Whether the record `first`, the first of an own key, holds the handle `handle` of it.
-    fn first_holds(&self, first: usize, handle: u64) -> bool {
+    /// Lists the handle whose form is `form` of the record `record`, first with its own key.
+    fn push_first(&mut self, record: u32, form: &[u8]) {
+        if self.first_records.len() % FORM_MARK == 0 {
+            self.marks.push(self.first_forms.len());
+        }
+        self.first_records.push(record);
+        push_form(&mut self.first_forms, form);
+    }
+
+    /// Adds the handle whose form is `form` of the record `record` to the table of other handles
+    /// (which does not hold it).
+    fn push_other(&mut self, record: usize, form: &[u8]) {
+        let key = (self.key_of)(form);
+        let at = self.other_records.len();
+        let start = self.other_forms.len();
+        self.other_forms.extend_from_slice(form);
+        self.other_records.push(OtherHandle {
+            record,
+            start,
+            end: self.other_forms.len(),
+        });
+        match self.others.entry(key) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(at);
+            }
+            std::collections::hash_map::Entry::Occupied(_) => self.collided.push((key, at)),
+        }
+    }
+
+    /// The record of the table of other handles that holds the handle whose form is `form`: of
+    /// the entries under the form's key (`others`, then `collided`, in the order added) the one
+    /// whose form it is, as a key is only a hash of the form.
+    fn other(&self, form: &[u8]) -> Option<usize> {
+        let key = (self.key_of)(form);
+        let &first = self.others.get(&key)?;
+        std::iter::once(first)
+            .chain(
+                self.collided
+                    .iter()
+                    .filter(|&&(other, _)| other == key)
+                    .map(|&(_, at)| at),
+            )
+            .map(|at| self.other_records[at])
+            .find(|other| &self.other_forms[other.start..other.end] == form)
+            .map(|other| other.record)
+    }
+
+    /// Whether the record `first`, the first of an own key, holds the handle whose form is
+    /// `form`: one of its entries in `first_records` is that form.
+    fn first_holds(&self, first: usize, form: &[u8]) -> bool {
         let Ok(first) = u32::try_from(first) else {
             return false;
         };
         let at = self.first_records.partition_point(|&record| record < first);
-        self.first_records[at..]
-            .iter()
-            .zip(&self.first_handles[at..])
-            .take_while(|&(&record, _)| record == first)
-            .any(|(_, &held)| held == handle)
+        if self.first_records.get(at) != Some(&first) {
+            return false;
+        }
+        let mut place = self.place_of(at);
+        for &record in &self.first_records[at..] {
+            if record != first {
+                break;
+            }
+            let (held, next) = read_form(&self.first_forms, place);
+            if held == form {
+                return true;
+            }
+            place = next;
+        }
+        false
     }
 
-    /// The first record that holds an id itself whose handle is `handle` ([`query_handle`] of
-    /// the id) and whose own key the record `first` holds first ([`QueryIndex::first_holder`]):
+    /// Where the form of the entry `at` of `first_records` begins in `first_forms`: at the mark
+    /// before it, then past the forms between.
+    fn place_of(&self, at: usize) -> usize {
+        let mut place = self.marks[at / FORM_MARK];
+        for _ in 0..at % FORM_MARK {
+            place = read_form(&self.first_forms, place).1;
+        }
+        place
+    }
+
+    /// The first record that holds an id itself whose handle is `handle` ([`query_handle_into`]
+    /// of the id) and whose own key the record `first` holds first ([`QueryIndex::first_holder`]):
     /// `first` where the own key is the id's handle (`None`) or `first` holds the handle, else
     /// the first record added with the handle, if any; of these records and the scope's before
     /// them (`before`).
     pub(crate) fn first_holder(
         &self,
         before: HandlesBefore<'_>,
-        handle: Option<u64>,
+        handle: Option<&[u8]>,
         first: usize,
     ) -> Option<usize> {
-        let Some(handle) = handle else {
+        let Some(form) = handle else {
             return Some(first);
         };
         if before
             .of(self, first)
-            .is_some_and(|store| store.first_holds(first, handle))
+            .is_some_and(|store| store.first_holds(first, form))
         {
             return Some(first);
         }
-        before
-            .other(handle)
-            .or_else(|| self.others.get(&handle).copied())
+        before.other(form).or_else(|| self.other(form))
     }
 
     /// Adds the handles of `part`, a store of the records after these
@@ -2414,10 +2612,26 @@ impl QueryHandles {
                 || part.first_records.is_empty(),
             "the part's records come after these"
         );
+        debug_assert!(
+            std::ptr::fn_addr_eq(self.key_of, part.key_of),
+            "one key of a form"
+        );
+        let entries = self.first_records.len();
         self.first_records.extend_from_slice(&part.first_records);
-        self.first_handles.extend_from_slice(&part.first_handles);
-        for (handle, record) in part.others {
-            self.others.entry(handle).or_insert(record);
+        let mut place = self.first_forms.len();
+        reserve_eighth(&mut self.first_forms, part.first_forms.len());
+        self.first_forms.extend_from_slice(&part.first_forms);
+        for at in entries..self.first_records.len() {
+            if at % FORM_MARK == 0 {
+                self.marks.push(place);
+            }
+            place = read_form(&self.first_forms, place).1;
+        }
+        for other in &part.other_records {
+            let form = &part.other_forms[other.start..other.end];
+            if self.other(form).is_none() {
+                self.push_other(other.record, form);
+            }
         }
     }
 }

@@ -218,11 +218,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     let gb_unversioned = ParsedSeqId::Genbank(text(Some(b"AAA00007"), None, None));
     let one = std::slice::from_ref::<ParsedSeqId>;
     // The handles of the ids `ids`, as the count makes them (`BatchCount::count`).
-    let made = |ids: &[ParsedSeqId]| -> Vec<Option<u64>> {
-        ids.iter()
-            .map(crate::seqid::relation::query_handle)
-            .collect()
-    };
+    let made = crate::seqid::relation::RecordHandles::of;
     // The ids of a record with the one id `id`.
     let believed = |id: &ParsedSeqId| {
         crate::blastinput::fasta_reader::believed::BelievedIds::new(
@@ -443,10 +439,12 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
 // id's handle compares its name)
 /// Review of line RG-XT item pp-names-distinct-bioseq's store (finding (6) of lead ad-RG-XT-115):
 /// the reader tells two handles apart by the handles themselves, not by a hash of them. The two
-/// names below (`remaining-gaps-20261112/X/xt/x7/x7hc/lead116/PPNF12/collide.py`) make two handles
-/// of one accession whose `mask_handle_key` bytes share their `FxHash` (`rustc-hash` 2 on a 64-bit
-/// target, `seqid::relation::exact_handle_key`): to NCBI's scope they are two Bioseqs, so the
-/// second record counts its own letters, and the third, of the second's handle, the second's.
+/// names below make two handles of one accession whose `mask_handle_key` bytes share their
+/// `FxHash` (`rustc-hash` 2 `hash_bytes` on a 64-bit target: the names differ in the key's third
+/// 16-byte block, and in the fifth by the difference that the third left in the hash's state; the
+/// rows `db.ppn.*.fxhash.*` hold such a pair, `tests/db_search/ppn/README.md`): to NCBI's scope
+/// they are two Bioseqs, so the second record counts its own letters, and the third, of the
+/// second's handle, the second's.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn two_handles_whose_hashes_are_equal_are_two_bioseqs() {
@@ -2138,12 +2136,7 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     let fasta: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000002.1| b\nMKV\n>ref|np_000001| c\nMKV\n>pdb|1ABC|A d\nMKV\n>pdb|1ABC|B e\nMKV\n>pdb|1ABC| f\nMKV\n>ref|NP_000002.2| g\nMKV\n>h x\nMKV\n";
     let records = parsed_records(fasta);
     let ids = |n: usize| &records[n].believed().unwrap().ids;
-    let made = |n: usize| -> Vec<Option<u64>> {
-        ids(n)
-            .iter()
-            .map(crate::seqid::relation::query_handle)
-            .collect()
-    };
+    let made = |n: usize| crate::seqid::relation::RecordHandles::of(ids(n));
     let mut scope = super::QueryScope::default();
     let others: Vec<bool> = (0..records.len())
         .map(|n| {

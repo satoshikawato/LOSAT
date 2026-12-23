@@ -14,6 +14,22 @@ fn id(text: &str) -> ParsedSeqId {
     seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
 }
 
+/// The keys by which a [`QueryHandles`] store's table finds a form: the store's own, and one that
+/// gives every form one key, under which two handles are two handles still.
+const FORM_KEYS: [fn(&[u8]) -> u64; 2] = [hash_handle_bytes, one_key];
+
+/// Every form's key in a test of [`QueryHandles`] (`FORM_KEYS`).
+fn one_key(_: &[u8]) -> u64 {
+    0
+}
+
+/// The handle of `id` as the query reader makes it (`query_handle_into`); `None` where its own
+/// key is its handle.
+fn form(id: &ParsedSeqId) -> Option<Vec<u8>> {
+    let mut form = Vec::new();
+    query_handle_into(id, &mut form).then_some(form)
+}
+
 /// The keys of a reported sequence whose Seq-align id is the FASTA id `alignment` and whose
 /// display id is `display`.
 fn reported(alignment: &str, display: Option<&str>) -> ReportedKeys {
@@ -320,51 +336,53 @@ fn finds_first_added_takes_the_ids_own_handle_first() {
 // string of its own key (`sx_ParseLocalStrId` takes no leading zero), which holds nothing else.
 #[test]
 fn query_handles_find_an_earlier_record_by_its_handle_alone() {
-    let mut index = QueryIndex::default();
-    let mut handles = QueryHandles::default();
-    let mut add = |item: usize, added: &ParsedSeqId| {
-        let own = OwnKeys::of(added);
-        let earlier = index.add_keys(item, own.keys(), added);
-        handles.add(HandlesBefore::NONE, item, query_handle(added), earlier)
-    };
-    let str5 = ParsedSeqId::Local(ObjectId::Str(b"5".to_vec()));
-    assert!(!add(0, &id("gb|KCW99999.1|KCNA")));
-    assert!(add(1, &id("gb|KCW99999.1|KCNB")));
-    assert!(
-        !add(2, &id("gb|KCW99999.1|kcna")),
-        "the first record's handle"
-    );
-    assert!(!add(3, &str5), "no earlier own key");
-    assert!(add(4, &id("lcl|5")), "the other form of a tag");
-    assert!(
-        !add(5, &id("gb|KCW99999.1|KCNB")),
-        "a later record's handle"
-    );
-    // As the reader asks: the first record of the id's own key, then the handle.
-    let first_holder = |held: &ParsedSeqId| {
-        let first = index.first_holder(OwnKeys::of(held).keys()[0])?;
-        handles.first_holder(HandlesBefore::NONE, query_handle(held), first)
-    };
-    for (held, first) in [
-        (id("gb|KCW99999.1|KCNA"), Some(0)),
-        (id("gb|kcw99999.1|kcna"), Some(0)),
-        (id("gb|KCW99999.1|KCNB"), Some(1)),
-        (id("emb|KCW99999.1|KCNB"), None),
-        (id("gb|KCW99999.1|"), None),
-        (str5.clone(), Some(3)),
-        (id("lcl|5"), Some(4)),
-    ] {
-        assert_eq!(first_holder(&held), first, "{held:?}");
-    }
-    // An id whose own key is its handle: the own key's first record.
-    for alone in ["gb||KCNA", "lcl|abc", "lcl|05"] {
-        assert!(!own_key_merges(&id(alone)), "{alone}");
-        assert_eq!(query_handle(&id(alone)), None, "{alone}");
-        assert_eq!(
-            handles.first_holder(HandlesBefore::NONE, None, 7),
-            Some(7),
-            "{alone}"
+    for key_of in FORM_KEYS {
+        let mut index = QueryIndex::default();
+        let mut handles = QueryHandles::keyed(key_of);
+        let mut add = |item: usize, added: &ParsedSeqId| {
+            let own = OwnKeys::of(added);
+            let earlier = index.add_keys(item, own.keys(), added);
+            handles.add(HandlesBefore::NONE, item, form(added).as_deref(), earlier)
+        };
+        let str5 = ParsedSeqId::Local(ObjectId::Str(b"5".to_vec()));
+        assert!(!add(0, &id("gb|KCW99999.1|KCNA")));
+        assert!(add(1, &id("gb|KCW99999.1|KCNB")));
+        assert!(
+            !add(2, &id("gb|KCW99999.1|kcna")),
+            "the first record's handle"
         );
+        assert!(!add(3, &str5), "no earlier own key");
+        assert!(add(4, &id("lcl|5")), "the other form of a tag");
+        assert!(
+            !add(5, &id("gb|KCW99999.1|KCNB")),
+            "a later record's handle"
+        );
+        // As the reader asks: the first record of the id's own key, then the handle.
+        let first_holder = |held: &ParsedSeqId| {
+            let first = index.first_holder(OwnKeys::of(held).keys()[0])?;
+            handles.first_holder(HandlesBefore::NONE, form(held).as_deref(), first)
+        };
+        for (held, first) in [
+            (id("gb|KCW99999.1|KCNA"), Some(0)),
+            (id("gb|kcw99999.1|kcna"), Some(0)),
+            (id("gb|KCW99999.1|KCNB"), Some(1)),
+            (id("emb|KCW99999.1|KCNB"), None),
+            (id("gb|KCW99999.1|"), None),
+            (str5.clone(), Some(3)),
+            (id("lcl|5"), Some(4)),
+        ] {
+            assert_eq!(first_holder(&held), first, "{held:?}");
+        }
+        // An id whose own key is its handle: the own key's first record.
+        for alone in ["gb||KCNA", "lcl|abc", "lcl|05"] {
+            assert!(!own_key_merges(&id(alone)), "{alone}");
+            assert_eq!(form(&id(alone)), None, "{alone}");
+            assert_eq!(
+                handles.first_holder(HandlesBefore::NONE, None, 7),
+                Some(7),
+                "{alone}"
+            );
+        }
     }
 }
 
@@ -373,30 +391,32 @@ fn query_handles_find_an_earlier_record_by_its_handle_alone() {
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn query_handles_of_records_past_32_bits() {
-    let mut index = QueryIndex::default();
-    let mut handles = QueryHandles::default();
-    let mut add = |item: usize, added: &ParsedSeqId| {
-        let own = OwnKeys::of(added);
-        let earlier = index.add_keys(item, own.keys(), added);
-        handles.add(HandlesBefore::NONE, item, query_handle(added), earlier)
-    };
-    let far = 1 << 32;
-    assert!(!add(far, &id("gb|KCW99998.1|KCNA")), "no earlier own key");
-    assert!(add(far + 1, &id("gb|KCW99998.1|KCNB")));
-    assert!(!add(far + 2, &id("gb|KCW99998.1|kcna")));
-    assert!(!add(far + 3, &id("gb|KCW99998.1|KCNB")));
-    for (held, first) in [
-        (id("gb|KCW99998.1|KCNA"), Some(far)),
-        (id("gb|KCW99998.1|KCNB"), Some(far + 1)),
-        (id("gb|KCW99998.1|"), None),
-    ] {
-        let own = index.first_holder(OwnKeys::of(&held).keys()[0]);
-        assert_eq!(own, Some(far), "{held:?}");
-        assert_eq!(
-            handles.first_holder(HandlesBefore::NONE, query_handle(&held), far),
-            first,
-            "{held:?}"
-        );
+    for key_of in FORM_KEYS {
+        let mut index = QueryIndex::default();
+        let mut handles = QueryHandles::keyed(key_of);
+        let mut add = |item: usize, added: &ParsedSeqId| {
+            let own = OwnKeys::of(added);
+            let earlier = index.add_keys(item, own.keys(), added);
+            handles.add(HandlesBefore::NONE, item, form(added).as_deref(), earlier)
+        };
+        let far = 1 << 32;
+        assert!(!add(far, &id("gb|KCW99998.1|KCNA")), "no earlier own key");
+        assert!(add(far + 1, &id("gb|KCW99998.1|KCNB")));
+        assert!(!add(far + 2, &id("gb|KCW99998.1|kcna")));
+        assert!(!add(far + 3, &id("gb|KCW99998.1|KCNB")));
+        for (held, first) in [
+            (id("gb|KCW99998.1|KCNA"), Some(far)),
+            (id("gb|KCW99998.1|KCNB"), Some(far + 1)),
+            (id("gb|KCW99998.1|"), None),
+        ] {
+            let own = index.first_holder(OwnKeys::of(&held).keys()[0]);
+            assert_eq!(own, Some(far), "{held:?}");
+            assert_eq!(
+                handles.first_holder(HandlesBefore::NONE, form(&held).as_deref(), far),
+                first,
+                "{held:?}"
+            );
+        }
     }
 }
 
@@ -407,116 +427,163 @@ fn query_handles_of_records_past_32_bits() {
 // records too (a scope read before the search) answers alike below the part's first record.
 #[test]
 fn query_handles_of_a_part_after_the_run_s_store_answer_as_one_store() {
-    let records = [
-        "gb|KCW99999.1|KCNA",
-        "gb|KCW99999.1|KCNB",
-        "lcl|5",
-        "gb|KCW99999.1|kcna",
-        "gb|KCW99999.1|KCNC",
-        "gb|KCW99999.1|KCNB",
-        "gnl|db|5",
-        "gb|KCW99999.1|KCNC",
-    ]
-    .map(id);
-    // Every record into one index and one store, and what `add` says of each.
-    let one = |records: &[ParsedSeqId]| {
-        let (mut index, mut handles) = (QueryIndex::default(), QueryHandles::default());
-        let said: Vec<bool> = records
-            .iter()
-            .enumerate()
-            .map(|(item, added)| {
-                let own = OwnKeys::of(added);
-                let earlier = index.add_keys(item, own.keys(), added);
-                handles.add(HandlesBefore::NONE, item, query_handle(added), earlier)
-            })
-            .collect();
-        (index, handles, said)
-    };
-    let (whole_index, whole, whole_said) = one(&records);
-    let asked = [
-        "gb|KCW99999.1|KCNA",
-        "gb|KCW99999.1|KCNB",
-        "gb|KCW99999.1|KCNC",
-        "gb|KCW99999.1|KCND",
-        "lcl|5",
-        "gnl|db|5",
-    ]
-    .map(id);
-    for below in 0..=records.len() {
-        // The run's store of the records before `below` (`run`), or of every record (`ahead`).
-        let (run_index, run, _) = one(&records[..below]);
-        for (earlier_index, earlier) in [(&run_index, &run), (&whole_index, &whole)] {
+    for key_of in FORM_KEYS {
+        let records = [
+            "gb|KCW99999.1|KCNA",
+            "gb|KCW99999.1|KCNB",
+            "lcl|5",
+            "gb|KCW99999.1|kcna",
+            "gb|KCW99999.1|KCNC",
+            "gb|KCW99999.1|KCNB",
+            "gnl|db|5",
+            "gb|KCW99999.1|KCNC",
+        ]
+        .map(id);
+        // Every record into one index and one store, and what `add` says of each.
+        let one = |records: &[ParsedSeqId]| {
+            let (mut index, mut handles) = (QueryIndex::default(), QueryHandles::keyed(key_of));
+            let said: Vec<bool> = records
+                .iter()
+                .enumerate()
+                .map(|(item, added)| {
+                    let own = OwnKeys::of(added);
+                    let earlier = index.add_keys(item, own.keys(), added);
+                    handles.add(HandlesBefore::NONE, item, form(added).as_deref(), earlier)
+                })
+                .collect();
+            (index, handles, said)
+        };
+        let (whole_index, whole, whole_said) = one(&records);
+        let asked = [
+            "gb|KCW99999.1|KCNA",
+            "gb|KCW99999.1|KCNB",
+            "gb|KCW99999.1|KCNC",
+            "gb|KCW99999.1|KCND",
+            "lcl|5",
+            "gnl|db|5",
+        ]
+        .map(id);
+        for below in 0..=records.len() {
+            // The run's store of the records before `below` (`run`), or of every record (`ahead`).
+            let (run_index, run, _) = one(&records[..below]);
+            for (earlier_index, earlier) in [(&run_index, &run), (&whole_index, &whole)] {
+                let before = HandlesBefore {
+                    store: Some(earlier),
+                    below,
+                };
+                let (mut index, mut part) = (QueryIndex::default(), QueryHandles::keyed(key_of));
+                for (item, added) in records.iter().enumerate().skip(below) {
+                    let own = OwnKeys::of(added);
+                    let within = index.add_keys(item, own.keys(), added);
+                    let earlier = own
+                        .keys()
+                        .iter()
+                        .filter_map(|&key| earlier_index.first_holder(key))
+                        .filter(|&first| first < below)
+                        .min()
+                        .or(within);
+                    let said = part.add(before, item, form(added).as_deref(), earlier);
+                    assert_eq!(said, whole_said[item], "{below} {item}");
+                }
+                for held in &asked {
+                    let key = OwnKeys::of(held).keys()[0];
+                    let first = earlier_index
+                        .first_holder(key)
+                        .filter(|&first| first < below)
+                        .or_else(|| index.first_holder(key));
+                    let expected = whole_index.first_holder(key).and_then(|first| {
+                        whole.first_holder(HandlesBefore::NONE, form(held).as_deref(), first)
+                    });
+                    assert_eq!(
+                        first.and_then(|first| part.first_holder(
+                            before,
+                            form(held).as_deref(),
+                            first
+                        )),
+                        expected,
+                        "{below} {held:?}"
+                    );
+                }
+            }
+            // The run's store takes the part: one store.
+            let (mut run_index, mut run, _) = one(&records[..below]);
+            let (mut index, mut part) = (QueryIndex::default(), QueryHandles::keyed(key_of));
             let before = HandlesBefore {
-                store: Some(earlier),
+                store: Some(&run),
                 below,
             };
-            let (mut index, mut part) = (QueryIndex::default(), QueryHandles::default());
             for (item, added) in records.iter().enumerate().skip(below) {
                 let own = OwnKeys::of(added);
                 let within = index.add_keys(item, own.keys(), added);
                 let earlier = own
                     .keys()
                     .iter()
-                    .filter_map(|&key| earlier_index.first_holder(key))
-                    .filter(|&first| first < below)
+                    .filter_map(|&key| run_index.first_holder(key))
                     .min()
                     .or(within);
-                let said = part.add(before, item, query_handle(added), earlier);
-                assert_eq!(said, whole_said[item], "{below} {item}");
+                part.add(before, item, form(added).as_deref(), earlier);
             }
+            run_index.absorb(&index);
+            run.absorb(part);
             for held in &asked {
                 let key = OwnKeys::of(held).keys()[0];
-                let first = earlier_index
-                    .first_holder(key)
-                    .filter(|&first| first < below)
-                    .or_else(|| index.first_holder(key));
-                let expected = whole_index.first_holder(key).and_then(|first| {
-                    whole.first_holder(HandlesBefore::NONE, query_handle(held), first)
-                });
+                let found = |index: &QueryIndex, handles: &QueryHandles| {
+                    index.first_holder(key).and_then(|first| {
+                        handles.first_holder(HandlesBefore::NONE, form(held).as_deref(), first)
+                    })
+                };
                 assert_eq!(
-                    first.and_then(|first| part.first_holder(before, query_handle(held), first)),
-                    expected,
+                    found(&run_index, &run),
+                    found(&whole_index, &whole),
+                    "{below} {held:?}"
+                );
+                assert_eq!(
+                    run_index.found(&ReportedKeys::of(held, None)),
+                    whole_index.found(&ReportedKeys::of(held, None)),
                     "{below} {held:?}"
                 );
             }
         }
-        // The run's store takes the part: one store.
-        let (mut run_index, mut run, _) = one(&records[..below]);
-        let (mut index, mut part) = (QueryIndex::default(), QueryHandles::default());
-        let before = HandlesBefore {
-            store: Some(&run),
-            below,
-        };
-        for (item, added) in records.iter().enumerate().skip(below) {
-            let own = OwnKeys::of(added);
-            let within = index.add_keys(item, own.keys(), added);
-            let earlier = own
-                .keys()
-                .iter()
-                .filter_map(|&key| run_index.first_holder(key))
-                .min()
-                .or(within);
-            part.add(before, item, query_handle(added), earlier);
-        }
-        run_index.absorb(&index);
-        run.absorb(part);
-        for held in &asked {
-            let key = OwnKeys::of(held).keys()[0];
-            let found = |index: &QueryIndex, handles: &QueryHandles| {
-                index.first_holder(key).and_then(|first| {
-                    handles.first_holder(HandlesBefore::NONE, query_handle(held), first)
-                })
-            };
-            assert_eq!(
-                found(&run_index, &run),
-                found(&whole_index, &whole),
-                "{below} {held:?}"
-            );
-            assert_eq!(
-                run_index.found(&ReportedKeys::of(held, None)),
-                whole_index.found(&ReportedKeys::of(held, None)),
-                "{below} {held:?}"
-            );
+    }
+}
+
+// Review of line RG-XT item pp-names-distinct-bioseq's store (finding (6) of lead ad-RG-XT-115):
+// the list of first records keeps each handle's form after its length and marks where every
+// 32nd entry begins (`FORM_MARK`); every entry is found by its record past the marks and across
+// them, in one store and in a run's store that took a part cut anywhere (`absorb`), and another
+// name of a record's accession is no handle of it, whatever key the table finds a form by.
+#[test]
+fn query_handles_find_every_form_past_their_marks() {
+    let records: Vec<Vec<ParsedSeqId>> = (0..100)
+        .map(|n: usize| {
+            let mut ids = vec![id(&format!("gb|KC{n:06}.1|N{}", "x".repeat(n % 7)))];
+            if n % 3 == 0 {
+                ids.push(id(&format!("ref|NP_{n:06}.1|")));
+            }
+            ids
+        })
+        .collect();
+    for key_of in FORM_KEYS {
+        for cut in [0, 1, 31, 32, 33, 64, 99, 100] {
+            let mut run = QueryHandles::keyed(key_of);
+            let mut part = QueryHandles::keyed(key_of);
+            for (item, ids) in records.iter().enumerate() {
+                let store = if item < cut { &mut run } else { &mut part };
+                for held in ids {
+                    let said = store.add(HandlesBefore::NONE, item, form(held).as_deref(), None);
+                    assert!(!said, "{cut} {held:?}");
+                }
+            }
+            run.absorb(part);
+            for (item, ids) in records.iter().enumerate() {
+                for held in ids {
+                    let found = run.first_holder(HandlesBefore::NONE, form(held).as_deref(), item);
+                    assert_eq!(found, Some(item), "{cut} {held:?}");
+                }
+                let other = id(&format!("gb|KC{item:06}.1|OTHER"));
+                let found = run.first_holder(HandlesBefore::NONE, form(&other).as_deref(), item);
+                assert_eq!(found, None, "{cut} {other:?}");
+            }
         }
     }
 }

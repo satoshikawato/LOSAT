@@ -248,9 +248,9 @@ pub(crate) struct BatchCount {
     alone: bool,
     /// Scratch buffer for `scope_keys` reused across `count` calls to avoid per-record allocation.
     keys: Vec<u64>,
-    /// Scratch buffer of the handles of a record's ids (`seqid::relation::query_handle`), reused
-    /// across `count` calls.
-    handles: Vec<Option<u64>>,
+    /// Scratch buffer of the handles of a record's ids (`seqid::relation::query_handle_into`),
+    /// reused across `count` calls.
+    handles: crate::seqid::relation::RecordHandles,
     /// Whether a record counted so far met the ids of an earlier record of its scope
     /// (`met_earlier`; read by TBLASTX's batch pipe only, which the native parallel build has).
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
@@ -353,7 +353,7 @@ impl BatchCount {
             scope: QueryScope::default(),
             alone: false,
             keys: Vec::new(),
-            handles: Vec::new(),
+            handles: crate::seqid::relation::RecordHandles::default(),
             #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
             met: false,
             batch_first: None,
@@ -398,13 +398,7 @@ impl BatchCount {
         let Some(believed) = believed else {
             return own;
         };
-        self.handles.clear();
-        self.handles.extend(
-            believed
-                .ids
-                .iter()
-                .map(crate::seqid::relation::query_handle),
-        );
+        self.handles.make(&believed.ids);
         let meets = self.scope.meets_with_keys(
             earlier,
             believed,
@@ -451,7 +445,7 @@ impl BatchCount {
             self.scope.add_single_with_keys(
                 earlier,
                 &believed.ids[0],
-                self.handles[0],
+                self.handles.get(0),
                 &self.keys,
                 record,
             )
@@ -799,8 +793,8 @@ fn handles_before(earlier: Earlier<'_>, below: usize) -> crate::seqid::relation:
 }
 
 /// A query scope's key store as `believed::duplicate_id` adds the ids `ids` of the record `record`
-/// (its number in the scope), whose handles are `id_handles` (`seqid::relation::query_handle`, by
-/// id), to it: the part of a count from `first` on, after the scope's records `earlier`.
+/// (its number in the scope), whose handles are `id_handles` (`seqid::relation::query_handle_into`,
+/// by id), to it: the part of a count from `first` on, after the scope's records `earlier`.
 struct ScopeAdder<'s> {
     earlier: Earlier<'s>,
     first: usize,
@@ -809,7 +803,7 @@ struct ScopeAdder<'s> {
     name_kinds: &'s mut u8,
     record: usize,
     ids: &'s [crate::seqid::ParsedSeqId],
-    id_handles: &'s [Option<u64>],
+    id_handles: &'s crate::seqid::relation::RecordHandles,
     /// The own keys of the record's ids added so far (`QueryScope::record_keys`, emptied).
     here: &'s mut Vec<u64>,
     /// Whether an earlier record holds an own key of an id added but not its handle
@@ -817,15 +811,16 @@ struct ScopeAdder<'s> {
     other_handle: bool,
 }
 
-impl ScopeAdder<'_> {
+impl<'s> ScopeAdder<'s> {
     /// The handle of `id`, one of the record's `ids` (`duplicate_id` asks of those alone).
-    fn handle(&self, id: &crate::seqid::ParsedSeqId) -> Option<u64> {
+    fn handle(&self, id: &crate::seqid::ParsedSeqId) -> Option<&'s [u8]> {
         let at = self
             .ids
             .iter()
             .position(|held| std::ptr::eq(held, id))
             .expect("duplicate_id asks of the record's own ids");
-        self.id_handles[at]
+        let handles: &'s crate::seqid::relation::RecordHandles = self.id_handles;
+        handles.get(at)
     }
 
     /// The first record of the scope, before the part or in it, that holds the key `key`.
@@ -944,7 +939,7 @@ impl QueryScope {
         handles: &mut crate::seqid::relation::QueryHandles,
         earlier: Earlier<'_>,
         first: usize,
-        (record, handle): (usize, Option<u64>),
+        (record, handle): (usize, Option<&[u8]>),
         own: &[u64],
         within: Option<usize>,
     ) -> bool {
@@ -964,7 +959,7 @@ impl QueryScope {
     }
 
     /// Adds the ids `ids` of a query record (`record`: its number in the scope and its letters),
-    /// whose handles are `handles` (`seqid::relation::query_handle`, by id), to `index`
+    /// whose handles are `handles` (`seqid::relation::query_handle_into`, by id), to `index`
     /// (`believed::duplicate_id`), or LOSAT's refusal of a record whose id another record of the
     /// scope (`earlier` and its own) has. Whether an earlier id of the scope may be one of `ids` in
     /// another form (`add_version_form`). `program` and `name` as `duplicate_id` reads them.
@@ -972,7 +967,7 @@ impl QueryScope {
         &mut self,
         earlier: Earlier<'_>,
         ids: &[crate::seqid::ParsedSeqId],
-        handles: &[Option<u64>],
+        handles: &crate::seqid::relation::RecordHandles,
         record: (usize, usize),
         program: &str,
         name: &str,
@@ -1006,12 +1001,12 @@ impl QueryScope {
 
     /// Adds a single id whose `scope_keys` were just computed by `meets_with_keys`, avoiding a
     /// duplicate `scope_keys` pass for single-id records (`BatchCount::count`); `handle`: its
-    /// handle (`seqid::relation::query_handle`); `earlier` as `add`'s.
+    /// handle (`seqid::relation::query_handle_into`); `earlier` as `add`'s.
     fn add_single_with_keys(
         &mut self,
         earlier: Earlier<'_>,
         id: &crate::seqid::ParsedSeqId,
-        handle: Option<u64>,
+        handle: Option<&[u8]>,
         keys: &[u64],
         record: (usize, usize),
     ) -> bool {
@@ -1082,7 +1077,7 @@ impl QueryScope {
     }
 
     /// How the ids `believed` of a record, whose handles are `handles`
-    /// (`seqid::relation::query_handle`, by id), meet those of the scope (`Meets`: the records
+    /// (`seqid::relation::query_handle_into`, by id), meet those of the scope (`Meets`: the records
     /// before its part, `earlier`, and its own), by the kinds of `believed::duplicate_id`, reusing
     /// `keys` as the scratch buffer for `scope_keys` (leaving the last id's keys in `keys` so a
     /// single-id caller can pass `&keys` to `add_single_with_keys`). An id meets an earlier record
@@ -1093,7 +1088,7 @@ impl QueryScope {
         &self,
         earlier: Earlier<'_>,
         believed: &BelievedIds,
-        handles: &[Option<u64>],
+        handles: &crate::seqid::relation::RecordHandles,
         program: &str,
         keys: &mut Vec<u64>,
     ) -> Meets {
@@ -1103,8 +1098,8 @@ impl QueryScope {
         // The earlier record of the scope that the ids find, while they find one only.
         let mut first: Option<Option<usize>> = None;
         let before = handles_before(earlier, self.first);
-        debug_assert_eq!(believed.ids.len(), handles.len());
-        for (id, &handle) in believed.ids.iter().zip(handles) {
+        debug_assert_eq!(believed.ids.len(), handles.id_count());
+        for (id, handle) in believed.ids.iter().zip(handles.each()) {
             keys.clear();
             crate::seqid::defline_set::scope_keys(id, keys);
             for &key in keys.iter() {
@@ -1149,13 +1144,13 @@ impl QueryScope {
         &self,
         earlier: Earlier<'_>,
         ids: &[crate::seqid::ParsedSeqId],
-        handles: &[Option<u64>],
+        handles: &crate::seqid::relation::RecordHandles,
     ) -> Option<usize> {
         let mut keys = Vec::new();
         let mut shortest: Option<usize> = None;
         let before = handles_before(earlier, self.first);
-        debug_assert_eq!(ids.len(), handles.len());
-        for (id, &handle) in ids.iter().zip(handles) {
+        debug_assert_eq!(ids.len(), handles.id_count());
+        for (id, handle) in ids.iter().zip(handles.each()) {
             keys.clear();
             crate::seqid::defline_set::scope_keys(id, &mut keys);
             for &key in &keys {
@@ -1178,19 +1173,19 @@ impl QueryScope {
     }
 
     /// Adds the ids `ids` of a record (its number in the scope and its letters), whose handles are
-    /// `handles` (`seqid::relation::query_handle`, by id), whatever the scope holds (a record after
-    /// LOSAT's refusal in its batch, `BatchCount::count`); `earlier` as `add`'s. Whether an
+    /// `handles` (`seqid::relation::query_handle_into`, by id), whatever the scope holds (a record
+    /// after LOSAT's refusal in its batch, `BatchCount::count`); `earlier` as `add`'s. Whether an
     /// earlier id of the scope may be one of `ids` in another form (`add_version_form`).
     fn add_after_refusal(
         &mut self,
         earlier: Earlier<'_>,
         ids: &[crate::seqid::ParsedSeqId],
-        handles: &[Option<u64>],
+        handles: &crate::seqid::relation::RecordHandles,
         record: (usize, usize),
     ) -> bool {
         let mut other_form = false;
-        debug_assert_eq!(ids.len(), handles.len());
-        for (id, &handle) in ids.iter().zip(handles) {
+        debug_assert_eq!(ids.len(), handles.id_count());
+        for (id, handle) in ids.iter().zip(handles.each()) {
             self.name_kinds |= crate::seqid::id_scope::name_kind_bit(id);
             let own = crate::seqid::relation::OwnKeys::of(id);
             let within = self.index.add_keys(record.0, own.keys(), id);

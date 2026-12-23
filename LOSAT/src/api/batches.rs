@@ -263,15 +263,18 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
     // searched without a `CBlastInput`, cited at `blastp::blast_engine::search_pssm_query`)
     // A PSSM or alignment query (`Inputs::pssm`, `Inputs::msa`) is one batch of its own: NCBI
     // reads no query batches then.
-    let lengths: Vec<usize> = match inputs.query_file {
-        Some(_) => vec![0],
-        None => inputs
-            .query
-            .iter()
-            .map(|record| record.seq().len())
-            .collect(),
+    let lengths_of = |inputs: Inputs<'_>| -> Vec<usize> {
+        match inputs.query_file {
+            Some(_) => vec![0],
+            None => inputs
+                .query
+                .iter()
+                .map(|record| record.seq().len())
+                .collect(),
+        }
     };
     if start.dry_run() {
+        let lengths = lengths_of(inputs);
         let log = start.take_log();
         return Ok(Batches {
             search,
@@ -300,6 +303,8 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
     // (`Batches::ranked`).
     let (_rank, ranked) = start.rank(search, &inputs)?;
     let call_inputs = ranked.inputs(inputs);
+    // The queries as the call's reading goes on after a failed rank of a `gi` (`RankedInputs::of`).
+    let lengths = lengths_of(call_inputs);
     // The batches' search writes the tabular format (`Batches::search_batch`), not the archive.
     check_inputs(
         search,
@@ -335,7 +340,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
         count,
         next_query: 0,
         searched_before: 0,
-        end_pending: inputs.query_file.is_none() && !inputs.end().is_input(),
+        end_pending: inputs.query_file.is_none() && !call_inputs.end().is_input(),
         hsps_before: 0,
         searched_one: false,
         finished: false,

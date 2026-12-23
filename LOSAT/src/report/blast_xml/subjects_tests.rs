@@ -291,6 +291,19 @@ fn an_outfmt_5_hits_failed_rank_read_gives_the_catch_names_and_the_failure() {
     };
     let gi = ParsedSeqId::Gi(777);
     let ranked = loaded(vec![line(vec![gi.clone(), gb("A00001")], "a")]);
+    // A run whose reads cannot fail (NCBI's default here) makes no `catch`'s names (review 2 S4).
+    assert!(SubjectNames::of_parsed(&ranked, &[]).hit_read().is_none());
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let _run = enter(RunRank::new(prefer));
     let made = SubjectNames::of_parsed(&ranked, &[]);
     assert_eq!(made.id, b"gi|777|gb|A00001.1|");
     assert!(made.hit_read().is_some());
@@ -315,17 +328,6 @@ fn an_outfmt_5_hits_failed_rank_read_gives_the_catch_names_and_the_failure() {
     let (hit, printed) = thrown_first.xml_hit();
     assert!(hit.is_none());
     assert_eq!(printed, crate::seqid::rank::PrintedRank::none());
-    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
-    let prefer = GiRank::unreadable(
-        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
-        "PreferAccessionOverGi",
-        junk,
-        GiRank::Default,
-    );
-    let GiRank::Unreadable(param) = prefer else {
-        panic!("an unreadable rank");
-    };
-    let _run = enter(RunRank::new(prefer));
     let (caught, failed) = made.read_at_hit();
     assert_eq!(failed, Some(RankError(param)));
     assert_eq!(caught.id, ranked.alignment_fasta());
@@ -380,6 +382,18 @@ fn an_xml2_hits_failed_rank_read_keeps_the_earlier_descriptions_and_the_catchs()
         line(vec![gb("A00001")], "a"),
         line(vec![ParsedSeqId::Gi(777), gb("A00002")], "b"),
     ]);
+    assert!(SubjectNames::of_parsed(&subject, &[]).hit_read().is_none());
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let _run = enter(RunRank::new(prefer));
     let made = SubjectNames::of_parsed(&subject, &[]);
     assert_eq!(made.descriptions.len(), 2);
     assert_eq!(
@@ -393,17 +407,6 @@ fn an_xml2_hits_failed_rank_read_keeps_the_earlier_descriptions_and_the_catchs()
     ]);
     let thrown = SubjectNames::of_parsed(&thrown_first, &[]);
     assert!(thrown.hit_read().and_then(|read| read.xml2).is_none());
-    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
-    let prefer = GiRank::unreadable(
-        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
-        "PreferAccessionOverGi",
-        junk,
-        GiRank::Default,
-    );
-    let GiRank::Unreadable(param) = prefer else {
-        panic!("an unreadable rank");
-    };
-    let _run = enter(RunRank::new(prefer));
     let (unread, failed) = thrown.xml2_read_at_hit();
     assert!(failed.is_none() && std::ptr::eq(&*unread, &thrown));
     let (caught, failed) = made.xml2_read_at_hit();
@@ -540,6 +543,13 @@ fn a_bioseq_record_s_hit_reads_the_run_s_rank_where_a_document_writes_it() {
     let (gi, local) = (
         believed("gi|123|lcl|Subject_1"),
         believed("ref|NP_000001.1|lcl|Subject_3"),
+    );
+    // No `catch`'s names where no read of the run can fail (review 2 S4).
+    assert!(
+        SubjectNames::of_believed(&gi, b"myword rest of title", true)
+            .unwrap()
+            .hit_read()
+            .is_none()
     );
     let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
     let unreadable = GiRank::unreadable(

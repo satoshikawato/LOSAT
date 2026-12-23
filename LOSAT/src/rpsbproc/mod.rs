@@ -993,15 +993,17 @@ fn run_sessions<R: Read>(
         };
         if let RequestBody::QueueSearch(search) = &archive.body {
             if let Queries::BioseqSet(entries) = &search.queries {
-                // `SEQ_ID_PREFER_ACCESSION_OVER_GI` and `SEQ_ID_AVOID_GI` change the rank of a gi
-                // (`ApplicationSettings::seq_id_rank_variable`, Seq_id.cpp:3064-3174), so the
-                // label of a query with a gi among its ids (`query_accession`).
+                // `SEQ_ID_PREFER_ACCESSION_OVER_GI` and `SEQ_ID_AVOID_GI` decide the rank of a gi
+                // (`ApplicationSettings::seq_id_rank_variable`, Seq_id.cpp:3064-3174), on which
+                // the label of a query with a gi among its ids depends (`query_accession`): a
+                // true value changes it, and a value that NCBI cannot read as a boolean fails
+                // NCBI's first rank of a gi (`seqid::rank::GiRank::Unreadable`).
                 if let Some(name) = seq_id_rank_variable {
                     if entries.iter().any(|entry| {
                         matches!(entry, SeqEntry::Seq(query) if query.ids.iter().any(|id| matches!(id, crate::seqid::model::ParsedSeqId::Gi(_))))
                     }) {
                         return Outcome::refused(format!(
-                            "the environment variable {name}, which changes the Seq-id that NCBI's rpsbproc prints for a query with a gi, is not supported by LOSAT's rpsbproc"
+                            "the environment variable {name}, whose value decides the Seq-id that NCBI's rpsbproc prints for a query with a gi, is not supported by LOSAT's rpsbproc"
                         ));
                     }
                 }

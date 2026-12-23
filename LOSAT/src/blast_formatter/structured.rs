@@ -650,10 +650,7 @@ fn located_identity<'q>(
     if let Some(bioseq) = query.bioseq() {
         let (id, title) = xml_query_identity(bioseq)?;
         let best = bioseq.best_id();
-        let read = QueryIdRead {
-            rank: PrintedRank::of(bioseq.ids()),
-            caught_id: fasta_of(best),
-        };
+        let read = QueryIdRead::new(PrintedRank::of(bioseq.ids()), || fasta_of(best));
         return Ok(((id, title, fasta_of(best), best), read));
     }
     let rank = crate::seqid::rank::settled();
@@ -666,12 +663,11 @@ fn located_identity<'q>(
         let read = QueryIdRead::default();
         return Ok(((fasta_id.clone(), Vec::new(), fasta_id, seq_id), read));
     };
-    let read = QueryIdRead {
-        rank: PrintedRank::of(query.scope_ids()),
-        caught_id: query
+    let read = QueryIdRead::new(PrintedRank::of(query.scope_ids()), || {
+        query
             .location()
-            .map_or_else(|| fasta_id.clone(), |at| fasta_of(Some(at))),
-    };
+            .map_or_else(|| fasta_id.clone(), |at| fasta_of(Some(at)))
+    });
     let identity = match subject.bioseq_title(protein, false) {
         Ok(defline) if defline.reads_past_end => {
             return Err(crate::report::blast_xml::names::Refusal::ReadsPastEnd

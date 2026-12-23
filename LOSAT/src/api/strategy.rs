@@ -267,6 +267,9 @@ pub struct Strategy {
     /// The ids of the reading of the records under `-parse_deflines` (`InputRecords::id_scope`),
     /// which the search of them keeps (`Inputs::strategy`).
     id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// The reader's notes of where the reading of the queries would have gone on after a failed
+    /// rank of a `gi` (`InputRecords::read_on`), which the search of them replays.
+    read_on: Vec<crate::blastinput::fasta_reader::QueryReadOn>,
 }
 
 impl Strategy {
@@ -293,6 +296,11 @@ impl Strategy {
     /// The ids of the reading of the strategy's records (`InputRecords::id_scope`).
     pub(crate) fn id_scope(&self) -> Option<&std::sync::Arc<crate::seqid::id_scope::IdScope>> {
         self.id_scope.as_ref()
+    }
+
+    /// The reader's notes of the reading of the strategy's queries (`InputRecords::read_on`).
+    pub(crate) fn read_on(&self) -> &[crate::blastinput::fasta_reader::QueryReadOn] {
+        &self.read_on
     }
 
     /// What the strategy makes a search read (its import's `ImportRun::reads`): the input set of
@@ -379,6 +387,7 @@ impl Search {
             subjects: records.subject,
             database: applied.database,
             id_scope: records.id_scope,
+            read_on: records.read_on,
         })
     }
 }

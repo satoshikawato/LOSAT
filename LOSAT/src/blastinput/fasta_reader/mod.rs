@@ -843,6 +843,22 @@ impl std::fmt::Display for ReadError {
 impl std::error::Error for ReadError {}
 
 impl ReadError {
+    /// The reader's `eNoDefline` at line `line` (`-parse_deflines`): the first line that is
+    /// neither blank nor a comment, where a record starts, is not a defline. The one producer of
+    /// its text: the reader's (`FastaReader::read_fasta_seq`) and the library's replay of a
+    /// reading that goes on after a failed rank of a `gi` (`api::input::RankedInputs`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:386-397
+    pub(crate) fn no_defline(line: u64) -> Self {
+        ReadError::Parse {
+            code: ParseErrorCode::NoDefline,
+            message: format!(
+                "CFastaReader: Input doesn't start with a defline or comment around line {line}"
+            ),
+            line,
+        }
+    }
+
     /// The error as the programs end with it: a reader exception is NCBI's `BLAST query
     /// error: <message>` with exit 1 (`blastinput::app::query_error`, the one producer of that
     /// line), a rejection is LOSAT's, a failed write of the messages is the write error, and a
@@ -1039,6 +1055,13 @@ impl<R: Read> FastaInputSource<R> {
         self.reader.x_take_packed()
     }
 
+    /// Where the reading would have gone on from the query record read last, had the run's first
+    /// read of its rank of a `gi` failed at its defline (`ReadOn`); `None` for a record without a
+    /// `gi`, and past the records that a run's failures can reach. Taken once.
+    pub(crate) fn take_read_on(&mut self) -> Option<ReadOn> {
+        self.reader.take_read_on()
+    }
+
     pub fn next_sequence(
         &mut self,
         warn: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
@@ -1218,6 +1241,67 @@ pub enum QueryEnd {
     /// Another reader error, thrown while reading the record after `records`, with the
     /// messages written before it.
     Error { error: ReadError, warnings: Vec<u8> },
+}
+
+/// Where NCBI's batch reader of the queries goes on from a query record whose `-parse_deflines`
+/// ids hold a `gi`, had the run's read of its rank failed at the record's defline
+/// (`FastaReader::read_one_seq_inner`): the reader posts the failure after the defline's
+/// messages and reads on from the line after the defline as the start of a record. The reader
+/// notes it for the queries' first records with a `gi` (`FastaReader::read_on_noted`; a run fails
+/// at most twice, `seqid::rank::failures_left`), where a library call that reads the records with
+/// its own rank later replays it (`api::input::RankedInputs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReadOn {
+    /// The bytes of the record's messages (`FastaRecord::warnings`) that its defline wrote before
+    /// the read of the rank: the ones written before the post.
+    pub(crate) defline_warnings: usize,
+    /// The line of the record's first data or gap line, where the reading on stops with the
+    /// reader's `eNoDefline` (`ReadError::no_defline`); `None`: the record has none, and the
+    /// reading on skips it (the next record's defline or the end of the input follows).
+    pub(crate) data_line: Option<u64>,
+}
+
+/// A note of `read_queries_noting`: where the reading would have gone on from a query record
+/// (`ReadOn`).
+#[derive(Clone, Debug)]
+pub(crate) struct QueryReadOn {
+    /// The record's ids, the handle that its `RecordSource::believed` holds (one per record read),
+    /// by which a reader of the records finds it; `None`: the record whose reader error ended the
+    /// reading (`QueryEnd::Error`), which has no record.
+    pub(crate) ids: Option<std::sync::Arc<believed::BelievedIds>>,
+    pub(crate) read_on: ReadOn,
+}
+
+/// `read_queries`, with the reader's notes of where the reading would have gone on after a failed
+/// rank of a `gi` (`QueryReadOn`): the library's reading of the queries, before any call, outside
+/// any run, whose call later reads its own rank (`api::input::RankedInputs`).
+pub(crate) fn read_queries_noting<R: Read>(
+    source: &mut FastaInputSource<R>,
+) -> (QueryRecords, Vec<QueryReadOn>) {
+    let mut noted = Vec::new();
+    let records = read_queries_with(source, |source, index| {
+        if let Some(read_on) = source.take_read_on() {
+            noted.push((index, read_on));
+        }
+    });
+    // The records' handles of their ids are cloned once the reading is over: the reader changes
+    // the ids of the record it reads through its one handle (`FastaReader::add_to_id_scope`).
+    let mut notes: Vec<QueryReadOn> = noted
+        .into_iter()
+        .filter_map(|(index, read_on)| {
+            let ids = records.records[index].source.as_deref()?.believed.clone()?;
+            Some(QueryReadOn {
+                ids: Some(ids),
+                read_on,
+            })
+        })
+        .collect();
+    if matches!(records.end, QueryEnd::Error { .. }) {
+        if let Some(read_on) = source.take_read_on() {
+            notes.push(QueryReadOn { ids: None, read_on });
+        }
+    }
+    (records, notes)
 }
 
 /// Reads all queries (`GetNextSeqBatch` until `End()`): the messages are kept with the

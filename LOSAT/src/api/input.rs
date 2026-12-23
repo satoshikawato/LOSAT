@@ -13,8 +13,8 @@ use super::error::Error;
 use super::program::Program;
 use super::search::Search;
 use crate::blastinput::fasta_reader::{
-    read_all, read_queries, FastaInputSource, FastaRecord, ParseErrorCode, QueryRecords, ReadError,
-    ReaderConfig,
+    read_all, read_queries_noting, FastaInputSource, FastaRecord, ParseErrorCode, QueryReadOn,
+    QueryRecords, ReadError, ReaderConfig,
 };
 use crate::blastinput::input_files::{open_file_input, read_to_failure};
 use crate::blastinput::query_batch::QueryReading;
@@ -315,7 +315,10 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
 /// subject bytes. Returns `(query, subject)`: every query record, or the reader's error
 /// (`Error::Input`) where a query record does not read, before any search. [`read_input_records`]
 /// keeps the query records read before that error, and the error, which a search of them meets
-/// where the command line meets it: after the reports of the query batches before.
+/// where the command line meets it: after the reports of the query batches before. The records
+/// returned here leave their reading, its ids and its notes: where the first read of a call's
+/// rank of a `gi` fails at one of their queries, the call ends at its start, while a call of
+/// [`read_input_records`]'s goes on as the command line's reader does (`RankedInputs::of`).
 pub fn read_inputs(
     search: &Search,
     query: &[u8],
@@ -381,23 +384,30 @@ pub struct InputRecords {
     /// a query that the scope found as a subject record with other contents, as the command line
     /// does (line RG-XT item X7-6).
     pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// With `-parse_deflines`, where the reading of the queries would have gone on from its first
+    /// records with a `gi` had the rank of a `gi` failed there (`fasta_reader::QueryReadOn`): the
+    /// reading here reads no rank of a call, and the search of these records, whose call reads its
+    /// own, goes on from there as the command line's reader does (`RankedInputs`).
+    pub(crate) read_on: Vec<QueryReadOn>,
 }
 
 impl InputRecords {
     /// The query records against the subject records ([`Inputs::new`]), with the query's end
-    /// and the ids of their reading.
+    /// and the ids and notes of their reading.
     pub fn inputs(&self) -> Inputs<'_> {
         Inputs {
             id_scope: self.id_scope.as_ref(),
+            read_on: &self.read_on,
             ..Inputs::new(&self.query, &self.subject).query_end(&self.query_end)
         }
     }
 
     /// The query records against the BLAST database `name` ([`Inputs::database`]), with the
-    /// query's end and the ids of their reading.
+    /// query's end and the ids and notes of their reading.
     pub fn database<'a>(&'a self, name: &'a str) -> Inputs<'a> {
         Inputs {
             id_scope: self.id_scope.as_ref(),
+            read_on: &self.read_on,
             ..Inputs::database(&self.query, name).query_end(&self.query_end)
         }
     }
@@ -585,20 +595,24 @@ impl QueryEnd {
 /// how the reading ended: NCBI's `IsIStreamEmpty` first (white space only: no record, the end of
 /// the input), then the batches' reading (`fasta_reader::read_queries`), which stops at the
 /// reader's first error. LOSAT Web's `register` reads a query so (`web_adapter`).
+/// LOSAT Web reads no `SEQ_ID_*` variable, so its rank of a `gi` never fails: the reader's notes of
+/// where the reading goes on after a failed one (`fasta_reader::QueryReadOn`) are dropped.
 pub fn read_query_records(bytes: &[u8], config: ReaderConfig) -> (Vec<FastaRecord>, QueryEnd) {
-    read_query_source(FastaInputSource::from_bytes(bytes, config), bytes)
+    let (records, end, _) = read_query_source(FastaInputSource::from_bytes(bytes, config), bytes);
+    (records, end)
 }
 
-/// `read_query_records` of a source made of `bytes`.
+/// `read_query_records` of a source made of `bytes`, with the reader's notes of where the reading
+/// would have gone on after a failed rank of a `gi` (`InputRecords::read_on`).
 fn read_query_source<R: std::io::Read>(
     mut source: FastaInputSource<R>,
     bytes: &[u8],
-) -> (Vec<FastaRecord>, QueryEnd) {
+) -> (Vec<FastaRecord>, QueryEnd, Vec<QueryReadOn>) {
     if crate::blastinput::input_files::is_blank(bytes) {
-        return (Vec::new(), QueryEnd::Input);
+        return (Vec::new(), QueryEnd::Input, Vec::new());
     }
-    let QueryRecords { records, end } = read_queries(&mut source);
-    (records, QueryEnd::of(end))
+    let (QueryRecords { records, end }, read_on) = read_queries_noting(&mut source);
+    (records, QueryEnd::of(end), read_on)
 }
 
 /// Whether the arguments `command` have `-parse_deflines`: a search that reads the ids of the
@@ -672,12 +686,13 @@ pub fn read_search_inputs(
         source
     };
     let subject = read_source(source(Role::Subject, subject), Role::Subject)?;
-    let (query, query_end) = read_query_source(source(Role::Query, query), query);
+    let (query, query_end, read_on) = read_query_source(source(Role::Query, query), query);
     Ok(InputRecords {
         query,
         query_end,
         subject,
         id_scope: scope,
+        read_on,
     })
 }
 
@@ -779,6 +794,10 @@ pub struct Inputs<'a> {
     /// which the search keeps (`set_id_scope`); none for records that left their reading
     /// (`Inputs::new`, `check_inputs`).
     pub(crate) id_scope: Option<&'a std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// Where the reading of the query records would have gone on after a failed rank of a `gi`
+    /// (`InputRecords::read_on`), which the call replays with its own rank (`RankedInputs`); none
+    /// for records that left their reading, whose failed rank ends the call at its start.
+    pub(crate) read_on: &'a [QueryReadOn],
 }
 
 /// The records of a call's inputs ranked with the call's rank of a `gi` (`CallStart::gi_rank`).
@@ -787,37 +806,159 @@ pub struct Inputs<'a> {
 /// call's run ranks with its own start's, read from the environment at the call's start: the run
 /// reads these in place of the inputs' records (`inputs`). Each role's records are copied only
 /// where one of them ranks otherwise (`fasta_reader::ranked_records`: `-parse_deflines` ids with a
-/// `gi`, read with the other rank).
+/// `gi`, read with the other rank) or where the reading of the queries goes on otherwise after a
+/// failed read of the rank (`of`), which also gives the queries their own end (`end`).
 #[derive(Default)]
 pub(super) struct RankedInputs {
     query: Option<Vec<FastaRecord>>,
     subject: Option<Vec<FastaRecord>>,
+    /// The end of the reading of the queries after a failed read of the rank, in place of the
+    /// inputs' (`Inputs::query_end`).
+    end: Option<QueryEnd>,
 }
 
 impl RankedInputs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-155
     /// The records of `inputs` ranked with the rank of a `gi` of the call's run, which the
-    /// calling thread runs (`CallStart::rank`): where one of them holds a `gi`, one read of the
-    /// run's rank (`seqid::rank::read`), as the run's input reads it at its first such record
-    /// (`believed::BelievedIds::read`; its first read of an unreadable `SEQ_ID_*` value fails, the
-    /// call's end); none where no record holds one.
-    pub(super) fn of(inputs: &Inputs<'_>) -> Result<Self, crate::seqid::rank::RankError> {
+    /// calling thread runs (`CallStart::rank`), read where the command line's reading of
+    /// `program`'s inputs reads it (`believed::BelievedIds::read`): the subjects first, read
+    /// before the queries, at one read where one of them holds a `gi` (its failure, the first
+    /// read of an unreadable `SEQ_ID_*` value, ends the call); then each query record with a `gi`
+    /// in turn until a read succeeds, whose rank the rest take. A failed read at a query record
+    /// is posted after the record's defline messages, and the reading goes on from the line after
+    /// its defline as the command line's batch reader of the queries does
+    /// (`FastaReader::read_one_seq_inner`), as the reading noted it (`Inputs::read_on`): the
+    /// record's first data line ends the queries there with the reader's `eNoDefline`; a record
+    /// without one is skipped, its messages before the next record's (or the end's). A query
+    /// record without a note (records that left their reading, `Inputs::new`) ends the call at
+    /// the failed read. The command line reads all queries before its first batch (but blastx,
+    /// which reads them batch by batch), so the reads here come in its order; NCBI reads the
+    /// queries batch by batch, and a database's subjects at each batch's load
+    /// (`SubjectRank::at_load`), whose read fails before a later batch's query reads it (line
+    /// DBID item seqrank-batch-order). A skipped record stays in the reading's ids
+    /// (`InputRecords::id_scope`), which the command line's reader never adds it to.
+    pub(super) fn of(
+        inputs: &Inputs<'_>,
+        program: Program,
+    ) -> Result<Self, crate::seqid::rank::RankError> {
         let gi = |records: &[FastaRecord]| records.iter().any(FastaRecord::has_gi);
-        if !gi(inputs.query) && !gi(inputs.subject) {
+        // The record that ended the reading with an error read the rank at its defline.
+        let end_read_on = match inputs.end() {
+            QueryEnd::Error(_) => inputs.read_on.iter().find(|note| note.ids.is_none()),
+            QueryEnd::Input | QueryEnd::BlankLines { .. } => None,
+        };
+        if !gi(inputs.query) && !gi(inputs.subject) && end_read_on.is_none() {
             return Ok(Self::default());
         }
-        let rank = crate::seqid::rank::read()?;
+        let mut rank = if gi(inputs.subject) {
+            Some(crate::seqid::rank::read()?)
+        } else {
+            None
+        };
+        let subject = rank
+            .and_then(|rank| crate::blastinput::fasta_reader::ranked_records(inputs.subject, rank));
+        let records = inputs.query;
+        let mut query: Option<Vec<FastaRecord>> = None;
+        // The messages of the records skipped so far, which the next record (or the end) carries.
+        let mut posted = Vec::new();
+        let post = |error: crate::seqid::rank::RankError,
+                    note: &QueryReadOn,
+                    warnings: &[u8],
+                    posted: &mut Vec<u8>| {
+            let written = note.read_on.defline_warnings.min(warnings.len());
+            posted.extend_from_slice(&warnings[..written]);
+            posted.extend_from_slice(&error.post_line(program.reader_name()));
+        };
+        for (index, record) in records.iter().enumerate() {
+            if rank.is_none() && record.has_gi() {
+                match crate::seqid::rank::read() {
+                    Ok(read) => rank = Some(read),
+                    Err(error) => {
+                        let own = record
+                            .source
+                            .as_deref()
+                            .and_then(|source| source.believed.as_ref());
+                        let note = inputs
+                            .read_on
+                            .iter()
+                            .find(|note| match (&note.ids, own) {
+                                (Some(ids), Some(own)) => std::sync::Arc::ptr_eq(ids, own),
+                                _ => false,
+                            })
+                            .ok_or(error)?;
+                        if query.is_none() {
+                            query = Some(records[..index].to_vec());
+                        }
+                        post(error, note, &record.warnings, &mut posted);
+                        if let Some(line) = note.read_on.data_line {
+                            let error = QueryError::new(ReadError::no_defline(line), posted);
+                            return Ok(Self {
+                                query,
+                                subject,
+                                end: Some(QueryEnd::Error(error)),
+                            });
+                        }
+                        continue;
+                    }
+                }
+            }
+            let ranked = rank.and_then(|rank| record.ranked(rank));
+            if query.is_none() && (ranked.is_some() || !posted.is_empty()) {
+                query = Some(records[..index].to_vec());
+            }
+            if let Some(query) = query.as_mut() {
+                let mut record = ranked.unwrap_or_else(|| record.clone());
+                if !posted.is_empty() {
+                    posted.extend_from_slice(&record.warnings);
+                    record.warnings = std::mem::take(&mut posted);
+                }
+                query.push(record);
+            }
+        }
+        let mut end = None;
+        if let (QueryEnd::Error(error), Some(note), None) = (inputs.end(), end_read_on, rank) {
+            if let Err(failed) = crate::seqid::rank::read() {
+                // The reader's errors after a defline come at the record's data and gap lines
+                // (`ReadOn::data_line`); a note without one is no error's, and the call ends at the
+                // failed read, as for a record without a note.
+                let line = note.read_on.data_line.ok_or(failed)?;
+                post(failed, note, &error.warnings, &mut posted);
+                let error =
+                    QueryError::new(ReadError::no_defline(line), std::mem::take(&mut posted));
+                end = Some(QueryEnd::Error(error));
+            }
+        }
+        if !posted.is_empty() {
+            end = Some(match inputs.end().clone() {
+                QueryEnd::Input => QueryEnd::BlankLines { warnings: posted },
+                QueryEnd::BlankLines { warnings } => {
+                    posted.extend_from_slice(&warnings);
+                    QueryEnd::BlankLines { warnings: posted }
+                }
+                QueryEnd::Error(error) => {
+                    posted.extend_from_slice(&error.warnings);
+                    QueryEnd::Error(QueryError {
+                        warnings: posted,
+                        ..error
+                    })
+                }
+            });
+        }
         Ok(Self {
-            query: crate::blastinput::fasta_reader::ranked_records(inputs.query, rank),
-            subject: crate::blastinput::fasta_reader::ranked_records(inputs.subject, rank),
+            query,
+            subject,
+            end,
         })
     }
 
-    /// `inputs` with the records ranked here in place of theirs.
+    /// `inputs` with the records ranked here in place of theirs, and the queries' end here in
+    /// place of theirs.
     pub(super) fn inputs<'r>(&'r self, inputs: Inputs<'r>) -> Inputs<'r> {
         Inputs {
             query: self.query.as_deref().unwrap_or(inputs.query),
             subject: self.subject.as_deref().unwrap_or(inputs.subject),
+            query_end: self.end.as_ref().or(inputs.query_end),
             ..inputs
         }
     }
@@ -853,6 +994,7 @@ impl<'a> Inputs<'a> {
             query_end: None,
             phi_pattern: None,
             id_scope: None,
+            read_on: &[],
         }
     }
 
@@ -872,6 +1014,7 @@ impl<'a> Inputs<'a> {
             query_end: None,
             phi_pattern: None,
             id_scope: None,
+            read_on: &[],
         }
     }
 
@@ -941,6 +1084,7 @@ impl<'a> Inputs<'a> {
             query_end: Some(strategy.query_end()),
             phi_pattern: None,
             id_scope: strategy.id_scope(),
+            read_on: strategy.read_on(),
         }
     }
 

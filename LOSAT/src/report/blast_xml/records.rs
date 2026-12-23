@@ -200,6 +200,21 @@ pub struct QueryIdRead {
 }
 
 impl QueryIdRead {
+    /// The read `rank` with the `catch`'s id that `caught_id` makes, where the read can still fail
+    /// (`seqid::rank::may_fail`); else no read (`Default`): a read that cannot fail gives the made
+    /// id and title, and the failures left only fall, so no query keeps a `catch`'s id that it
+    /// never writes (review 2 S4).
+    pub fn new(rank: crate::seqid::rank::PrintedRank, caught_id: impl FnOnce() -> Vec<u8>) -> Self {
+        if rank.reads() && crate::seqid::rank::may_fail() {
+            QueryIdRead {
+                rank,
+                caught_id: caught_id(),
+            }
+        } else {
+            QueryIdRead::default()
+        }
+    }
+
     /// The id and title that the report writes for a query whose made id and title are `id` and
     /// `title`: those where the read succeeds, else the `catch`'s id and no title, with the
     /// failure whose post NCBI's read made (`RankError::post`).

@@ -198,9 +198,57 @@ impl std::error::Error for RankError {}
 pub struct RunRank {
     /// The start's value.
     setting: GiRank,
-    /// The rank that the run's next read gives, shared by its clones: `Some` for an unreadable
-    /// `setting` only, whose reads move it.
-    now: Option<Arc<Mutex<GiRank>>>,
+    /// The rank that the run's next read gives, and the reads of its reading of the queries that
+    /// wait for their batch (`Progress`), shared by its clones: `Some` for an unreadable `setting`
+    /// only, whose reads move it.
+    now: Option<Arc<Mutex<Progress>>>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
+/// The progress of a run's reads of its rank of a `gi` (`RunRank::now`): the rank that its next
+/// read gives, and the reads that its reading of the queries makes in NCBI's order but that LOSAT
+/// made ahead. NCBI reads the queries batch by batch (`GetNextSeqBatch`), each batch before its
+/// search and its loads of the database's subjects (`SubjectRank::at_load`); LOSAT reads them all
+/// before the search with a copy of the run's rank (`read_ahead`, `read_queries_ahead`), which
+/// notes where each of its failed reads came (`defer_query_reads`). The run makes those reads
+/// where its batch loop reaches their batch (`read_queries_before`), so that a load of an earlier
+/// batch makes the run's first read where NCBI's does (line DBID item seqrank-batch-order, review
+/// 3 B2). A read of another kind (`read`) and the counts of `failures_left` take every noted read
+/// as made: a run that declares no batch reads in LOSAT's order (the queries' reads first).
+#[derive(Debug)]
+struct Progress {
+    /// The rank that the run's next read gives.
+    rank: GiRank,
+    /// The reads of the reading of the queries not made yet, each the number of query records read
+    /// before it, ascending (at most two: `failures_left`).
+    deferred: Vec<usize>,
+    /// Whether the run's batch loop has reached a batch (`read_queries_before`): its loads then make
+    /// the reads of the batches after it in NCBI's order (`RunRank::read_at_load`).
+    batched: bool,
+}
+
+impl Progress {
+    /// One read of the rank: the first of an unreadable value fails and moves on to
+    /// `UnreadableParam::then`.
+    fn read(&mut self) -> Result<Ranked, RankError> {
+        match self.rank {
+            GiRank::Unreadable(param) => {
+                self.rank = param.then;
+                Err(RankError(param))
+            }
+            read => Ok(Ranked::of(read)),
+        }
+    }
+
+    /// Makes the noted reads of the reading of the queries made before `bound` query records
+    /// (`deferred`); their failures were posted by the reading that made them ahead.
+    fn read_deferred_before(&mut self, bound: usize) {
+        let made = self.deferred.partition_point(|&count| count < bound);
+        self.deferred.drain(..made);
+        for _ in 0..made {
+            let _ = self.read();
+        }
+    }
 }
 
 impl RunRank {
@@ -208,7 +256,13 @@ impl RunRank {
     pub fn new(setting: GiRank) -> Self {
         Self {
             setting,
-            now: matches!(setting, GiRank::Unreadable(_)).then(|| Arc::new(Mutex::new(setting))),
+            now: matches!(setting, GiRank::Unreadable(_)).then(|| {
+                Arc::new(Mutex::new(Progress {
+                    rank: setting,
+                    deferred: Vec::new(),
+                    batched: false,
+                }))
+            }),
         }
     }
 
@@ -226,22 +280,56 @@ impl RunRank {
         }
     }
 
+    /// The run's progress (`Progress`), locked; `None` for a readable setting.
+    fn progress(&self) -> Option<std::sync::MutexGuard<'_, Progress>> {
+        self.now.as_ref().map(|now| {
+            now.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        })
+    }
+
     /// One read of the run's rank of a `gi`: the first of an unreadable value fails and moves the
     /// run on to `UnreadableParam::then`; a read that succeeds gives the same for the rest of the
-    /// run.
+    /// run. The noted reads of its reading of the queries come first (`Progress`).
     fn read(&self) -> Result<Ranked, RankError> {
-        let Some(now) = &self.now else {
+        let Some(mut now) = self.progress() else {
             return Ok(Ranked::of(self.setting));
         };
-        let mut now = now
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match *now {
-            GiRank::Unreadable(param) => {
-                *now = param.then;
-                Err(RankError(param))
-            }
-            read => Ok(Ranked::of(read)),
+        now.read_deferred_before(usize::MAX);
+        now.read()
+    }
+
+    /// `read` at a load of a database's subjects (`SubjectRank::at_load`): once the run's batch
+    /// loop has reached a batch (`read_queries_before`), the noted reads of the later batches of
+    /// its reading of the queries stay for their batches.
+    fn read_at_load(&self) -> Result<Ranked, RankError> {
+        let Some(mut now) = self.progress() else {
+            return Ok(Ranked::of(self.setting));
+        };
+        if !now.batched {
+            now.read_deferred_before(usize::MAX);
+        }
+        now.read()
+    }
+
+    /// Notes the reads that the reading of the queries made ahead (`Progress::deferred`): each
+    /// the number of query records read before it.
+    fn defer_query_reads(&self, counts: &[usize]) {
+        if let Some(mut now) = self.progress() {
+            now.deferred.extend_from_slice(counts);
+            now.deferred.sort_unstable();
+        }
+    }
+
+    /// The run's batch loop reads the batch that ends before query record `bound`
+    /// (`usize::MAX`: the batch that reads the input's end): the noted reads of the reading of
+    /// the queries before it are made.
+    // WIP (line DBID part 36c): the batch loops' calls come in part 36d.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn read_queries_before(&self, bound: usize) {
+        if let Some(mut now) = self.progress() {
+            now.batched = true;
+            now.read_deferred_before(bound);
         }
     }
 
@@ -249,19 +337,18 @@ impl RunRank {
     /// unreadable one, each read that fails moves the run on to `UnreadableParam::then`, which is
     /// the unreadable value of `SEQ_ID_AVOID_GI` where both variables are unreadable, so a run
     /// fails at most twice (once per variable). Moves nothing.
+    /// The noted reads of the reading of the queries count as made (`Progress`).
     fn failures_left(&self) -> u8 {
-        let Some(now) = &self.now else {
+        let Some(now) = self.progress() else {
             return 0;
         };
-        let mut rank = *now
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut left = 0;
+        let mut rank = now.rank;
+        let mut left = 0u8;
         while let GiRank::Unreadable(param) = rank {
             left += 1;
             rank = param.then;
         }
-        left
+        left.saturating_sub(u8::try_from(now.deferred.len()).unwrap_or(u8::MAX))
     }
 
     /// Whether a read of the run's rank can still fail (`read`, `failures_left`). Moves nothing.
@@ -368,7 +455,7 @@ impl SubjectRank {
     /// none is a `gi` nothing is read, and the run's rank stays for any rank that meets one.
     pub fn at_load<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>) -> Result<Self, RankError> {
         Ok(if ids.into_iter().any(|id| id.gi().is_some()) {
-            SubjectRank::Ranked(read()?)
+            SubjectRank::Ranked(read_at_load()?)
         } else {
             SubjectRank::Run
         })
@@ -518,6 +605,53 @@ pub fn read() -> Result<Ranked, RankError> {
         Some(rank) => rank.read(),
         None => PROCESS.get().map_or(Ok(Ranked::Default), RunRank::read),
     })
+}
+
+/// `read` at a load of a database's subjects (`SubjectRank::at_load`, `RunRank::read_at_load`).
+fn read_at_load() -> Result<Ranked, RankError> {
+    CURRENT.with(|current| match current.borrow().as_ref() {
+        Some(rank) => rank.read_at_load(),
+        None => PROCESS
+            .get()
+            .map_or(Ok(Ranked::Default), RunRank::read_at_load),
+    })
+}
+
+/// The run whose code this thread runs (`read`), for a change of its progress; `None`: NCBI's
+/// default, whose reads never fail.
+fn with_run(change: impl FnOnce(&RunRank)) {
+    CURRENT.with(|current| match current.borrow().as_ref() {
+        Some(rank) => change(rank),
+        None => {
+            if let Some(rank) = PROCESS.get() {
+                change(rank);
+            }
+        }
+    });
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
+/// The reads of the rank of a `gi` that LOSAT's reading of the queries of the run whose code this
+/// thread runs made ahead with a copy of its rank (`read_ahead`), and that failed there: each the
+/// number of query records read before it (`fasta_reader::read_queries_ahead`, the library's
+/// `api::input::RankedInputs::of`). The run makes them in NCBI's order: where its batch loop
+/// reaches their batch (`read_queries_before`), else before its next read of another kind
+/// (`Progress`).
+pub(crate) fn defer_query_reads(counts: &[usize]) {
+    if !counts.is_empty() {
+        with_run(|rank| rank.defer_query_reads(counts));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
+/// The batch loop of the run whose code this thread runs reaches the query batch that ends before
+/// query record `bound` (`usize::MAX`: the batch that reads the input's end), before that batch's
+/// loads of the database's subjects: NCBI's reading of the batch's queries makes its reads of the
+/// rank of a `gi` there (`defer_query_reads`), and the loads of later batches stay after them.
+// WIP (line DBID part 36c): the batch loops' calls come in part 36d.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn read_queries_before(bound: usize) {
+    with_run(|rank| rank.read_queries_before(bound));
 }
 
 /// The rank of a `gi` of the run whose code this thread runs once its reads have moved on

@@ -329,6 +329,75 @@ fn a_read_ahead_reads_a_copy_of_the_run_rank_at_its_start() {
     assert_eq!(read(), Ok(Ranked::Last));
 }
 
+/// The reads that the reading of the queries made ahead and that failed there wait for their batch
+/// (`defer_query_reads`): a load of an earlier batch makes the run's first read and fails, as
+/// NCBI's batch 1 load does where the first query with a `gi` is in batch 2 (review 3 B2, probe
+/// p1); the batch that reads the query makes its read before its loads (`read_queries_before`); a
+/// run that declares no batch makes them before any other read, and `failures_left` counts them
+/// as made (line DBID item seqrank-batch-order).
+#[test]
+fn the_query_reads_made_ahead_wait_for_their_batch() {
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Last,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let gi = [ParsedSeqId::Gi(111)];
+    // The first query with a `gi` is the second record, read by batch 2 (records 1..).
+    {
+        let _run = enter(RunRank::new(prefer));
+        super::defer_query_reads(&[1]);
+        assert_eq!(super::failures_left(), 0);
+        super::read_queries_before(1);
+        assert_eq!(SubjectRank::at_load(&gi), Err(RankError(param)));
+        super::read_queries_before(usize::MAX);
+        assert_eq!(read(), Ok(Ranked::Last));
+    }
+    // It is the first record: batch 1 reads it before its loads.
+    {
+        let _run = enter(RunRank::new(prefer));
+        super::defer_query_reads(&[0]);
+        super::read_queries_before(1);
+        assert_eq!(
+            SubjectRank::at_load(&gi),
+            Ok(SubjectRank::Ranked(Ranked::Last))
+        );
+    }
+    // No batch declared: the reads made ahead come first, as the reading's own did.
+    {
+        let _run = enter(RunRank::new(prefer));
+        super::defer_query_reads(&[5]);
+        assert_eq!(
+            SubjectRank::at_load(&gi),
+            Ok(SubjectRank::Ranked(Ranked::Last))
+        );
+    }
+    {
+        let _run = enter(RunRank::new(prefer));
+        super::defer_query_reads(&[5]);
+        assert_eq!(read(), Ok(Ranked::Last));
+    }
+    // The reading of the queries notes where its copy's reads failed.
+    {
+        let _run = enter(RunRank::new(prefer));
+        let input = b">lcl|q1\nACDE\n>gi|999|ref|NP_1.1|\n\n".to_vec();
+        let config = crate::blastinput::fasta_reader::ReaderConfig::query("BLASTP", true, false)
+            .with_parse_deflines(true);
+        let mut source =
+            crate::blastinput::fasta_reader::FastaInputSource::from_bytes(&input, config);
+        let read = crate::blastinput::fasta_reader::read_queries_ahead(&mut source);
+        assert_eq!(read.records.len(), 1);
+        assert_eq!(super::failures_left(), 0);
+        super::read_queries_before(1);
+        assert_eq!(SubjectRank::at_load(&gi), Err(RankError(param)));
+    }
+}
+
 /// NCBI's default where no rank was installed (LOSAT Web, the unit tests).
 #[test]
 fn the_default_rank_is_ncbis_default() {

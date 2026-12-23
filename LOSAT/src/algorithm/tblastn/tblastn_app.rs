@@ -958,7 +958,7 @@ fn search_cli(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
 ) -> Result<()> {
     use crate::blastinput::fasta_reader::{
-        read_queries, FastaInputSource, QueryEnd, QueryRecords, ReaderConfig,
+        read_queries_ahead, FastaInputSource, QueryEnd, QueryRecords, ReaderConfig,
     };
     let resolved = args.check_options(outputs.diagnostics)?;
     // The options' handlers have read a value that the early reading left to them (`Deferred`).
@@ -1057,8 +1057,8 @@ fn search_cli(
     // counterpart.
     let t_read_fasta = crate::utils::xtiming::clock();
     let QueryRecords { records, end } = match &mut query_source {
-        QuerySource::File(source) => read_queries(source),
-        QuerySource::Bytes(source) => read_queries(source),
+        QuerySource::File(source) => read_queries_ahead(source),
+        QuerySource::Bytes(source) => read_queries_ahead(source),
     };
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);
     drop(query_source);

@@ -86,7 +86,7 @@ use super::super::x_subject_store::{
 };
 use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::blastinput::fasta_reader::{
-    read_queries, read_subjects, FastaInputSource, FastaRecord, QueryEnd, QueryRecords,
+    read_queries_ahead, read_subjects, FastaInputSource, FastaRecord, QueryEnd, QueryRecords,
     ReaderConfig,
 };
 use crate::blastinput::input_files::{open_input, write_empty_subject_warnings_by_length};
@@ -7269,7 +7269,7 @@ fn search_cli(
         x_packed = packed;
         (records, end, x_query_stream::Store::off(x_opening))
     } else {
-        let QueryRecords { records, end } = read_queries(&mut query_source);
+        let QueryRecords { records, end } = read_queries_ahead(&mut query_source);
         drop(query_source);
         (records, end, x_query_stream::Store::off(x_opening))
     };

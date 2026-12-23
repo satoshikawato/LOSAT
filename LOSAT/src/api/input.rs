@@ -870,11 +870,11 @@ impl RankedInputs {
     /// record's first data line ends the queries there with the reader's `eNoDefline`; a record
     /// without one is skipped, its messages before the next record's (or the end's). A query
     /// record without a note (records that left their reading, `Inputs::new`) ends the call at
-    /// the failed read. The command line reads all queries before its first batch (but blastx,
-    /// which reads them batch by batch), so the reads here come in its order; NCBI reads the
-    /// queries batch by batch, and a database's subjects at each batch's load
+    /// the failed read. The queries' reads are made with a copy of the call's rank, and those that
+    /// fail are left for the call's batch loop (`replay_queries`, `seqid::rank::defer_query_reads`):
+    /// NCBI reads the queries batch by batch, and a database's subjects at each batch's load
     /// (`SubjectRank::at_load`), whose read fails before a later batch's query reads it (line
-    /// DBID item seqrank-batch-order). A skipped record stays in the reading's ids
+    /// DBID item seqrank-batch-order, review 3 B2). A skipped record stays in the reading's ids
     /// (`InputRecords::id_scope`), which the command line's reader never adds it to.
     pub(super) fn of(
         inputs: &Inputs<'_>,
@@ -889,13 +889,41 @@ impl RankedInputs {
         if !gi(inputs.query) && !gi(inputs.subject) && end_read_on.is_none() {
             return Ok(Self::default());
         }
-        let mut rank = if gi(inputs.subject) {
+        let rank = if gi(inputs.subject) {
             Some(crate::seqid::rank::read()?)
         } else {
             None
         };
         let subject = rank
             .and_then(|rank| crate::blastinput::fasta_reader::ranked_records(inputs.subject, rank));
+        // The queries are read with a copy of the call's rank as at its start (the subjects' read
+        // above failed, ending the call, or left nothing that a query's read meets): the reads
+        // that fail there are left for the call's batch loop, which makes them where NCBI's
+        // reading of each batch does (`seqid::rank::defer_query_reads`), as the command line's
+        // reading does (`fasta_reader::read_queries_ahead`).
+        let mut deferred = Vec::new();
+        let replayed = {
+            let _copy = crate::seqid::rank::enter(crate::seqid::rank::read_ahead());
+            Self::replay_queries(inputs, program, (rank, subject, end_read_on), &mut deferred)
+        };
+        crate::seqid::rank::defer_query_reads(&deferred);
+        replayed
+    }
+
+    /// The queries' part of `of`, read with a copy of the call's rank: `rank`, the rank read for
+    /// the subjects; `subject`, the subjects ranked with it; `end_read_on`, the note of the record
+    /// that ended the reading with an error. Each failed read is noted in `deferred` with the
+    /// number of query records kept before it.
+    fn replay_queries(
+        inputs: &Inputs<'_>,
+        program: Program,
+        (mut rank, subject, end_read_on): (
+            Option<crate::seqid::rank::Ranked>,
+            Option<Vec<FastaRecord>>,
+            Option<&QueryReadOn>,
+        ),
+        deferred: &mut Vec<usize>,
+    ) -> Result<Self, crate::seqid::rank::RankError> {
         let records = inputs.query;
         let mut query: Option<Vec<FastaRecord>> = None;
         // The messages of the records skipped so far, which the next record (or the end) carries.
@@ -925,9 +953,8 @@ impl RankedInputs {
                                 _ => false,
                             })
                             .ok_or(error)?;
-                        if query.is_none() {
-                            query = Some(records[..index].to_vec());
-                        }
+                        let kept = query.get_or_insert_with(|| records[..index].to_vec());
+                        deferred.push(kept.len());
                         post(error, note, &record.warnings, &mut posted);
                         if let Some(line) = note.read_on.data_line {
                             let error = QueryError::new(ReadError::no_defline(line), posted);
@@ -959,6 +986,7 @@ impl RankedInputs {
         let mut end_warnings = Vec::new();
         if let (ReadingEnd::Error(error), Some(note), None) = (inputs.end(), end_read_on, rank) {
             if let Err(failed) = crate::seqid::rank::read() {
+                deferred.push(query.as_ref().map_or(records.len(), Vec::len));
                 // The reader's errors after a defline come at the record's data and gap lines
                 // (`ReadOn::data_line`); a note without one is no error's, and the call ends at the
                 // failed read, as for a record without a note.

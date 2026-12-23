@@ -5665,7 +5665,7 @@ fn search_cli(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
 ) -> Result<()> {
     use crate::blastinput::fasta_reader::{
-        read_queries, FastaInputSource, QueryEnd, QueryRecords, ReaderConfig,
+        read_queries_ahead, FastaInputSource, QueryEnd, QueryRecords, ReaderConfig,
     };
     // An ungapped search's `-matrix` that NCBI's tables do not have is looked for as a file with
     // the settings' search when the options are resolved (`BlastpArgs::matrix_search`); the first
@@ -5779,7 +5779,7 @@ fn search_cli(
     // Diagnostic (LOSAT_TIMING): the query FASTA for the common line (utils/xtiming.rs). No NCBI
     // counterpart.
     let t_read_fasta = crate::utils::xtiming::clock();
-    let QueryRecords { records, end } = read_queries(&mut query_source);
+    let QueryRecords { records, end } = read_queries_ahead(&mut query_source);
     crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);
     drop(query_source);
     // The XInclude formats fail only on standard output; to a file they take its name as the

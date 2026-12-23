@@ -1314,6 +1314,30 @@ pub fn read_queries<R: Read>(source: &mut FastaInputSource<R>) -> QueryRecords {
     read_queries_with(source, |_, _| {})
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
+/// `read_queries` of a run that reads its queries before its search, where NCBI reads them batch
+/// by batch, each batch before its search and its loads of the database's subjects: the records
+/// are read with a copy of the run's rank of a `gi` as at its start (`seqid::rank::read_ahead`),
+/// whose reads give the records and posts that the run's would, and the reads that failed there
+/// are left for the run to make where its batch loop reaches them
+/// (`seqid::rank::defer_query_reads`, `seqid::rank::read_queries_before`; line DBID item
+/// seqrank-batch-order, review 3 B2).
+pub(crate) fn read_queries_ahead<R: Read>(source: &mut FastaInputSource<R>) -> QueryRecords {
+    let copy = crate::seqid::rank::enter(crate::seqid::rank::read_ahead());
+    let mut deferred = Vec::new();
+    let mut left = crate::seqid::rank::failures_left();
+    let mut note = |read: usize, deferred: &mut Vec<usize>| {
+        let now = crate::seqid::rank::failures_left();
+        deferred.resize(deferred.len() + usize::from(left.saturating_sub(now)), read);
+        left = now;
+    };
+    let records = read_queries_with(source, |_, index| note(index, &mut deferred));
+    note(records.records.len(), &mut deferred);
+    drop(copy);
+    crate::seqid::rank::defer_query_reads(&deferred);
+    records
+}
+
 /// EXPERIMENT (LOSAT_X_BNQPACK): `read_queries` with the letters of each record packed as it is
 /// read (`FastaInputSource::x_pack_letters`), so the letters of the whole input are never held:
 /// the records (a packed one without letters) and the packed letters of the packed ones, with

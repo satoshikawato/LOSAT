@@ -417,7 +417,13 @@ function clearFilters(): void {
             <p v-if="state.phase === 'ready' && loaded && downloadsOpen && downloadsLost" class="results-message" data-testid="results-download-archive-lost">
               <PlaceWords :parts="downloadsLost" />
             </p>
-            <FormatProgress v-for="job in state.phase === 'ready' && loaded ? downloadJobs : []" :key="`${job.runId}:${job.value}`" :coordinator="coordinator" :job="job" />
+            <FormatProgress
+              v-for="job in state.phase === 'ready' && loaded ? downloadJobs : []"
+              :key="`${job.runId}:${job.value}`"
+              :coordinator="coordinator"
+              :job="job"
+              @focus-lost="downloadsButton?.focus()"
+            />
             <p v-if="state.phase === 'ready' && loaded && downloadProblem" class="results-message error" role="alert" data-testid="results-download-problem">
               {{ downloadProblem }}
             </p>

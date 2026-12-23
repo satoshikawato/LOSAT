@@ -1537,7 +1537,7 @@ Rebuilding less:
   more than one thread) the largest block of `LOSAT_X_BNDBCUT`'s cut is 256 KiB of the sequence file
   (`X_BNDBSMALL_BLOCK_BYTES` in `blastn/blast_engine/x_db_cut.rs`) instead of 1 MiB (`BLOCK_BYTES`), and the blocks are
   listed in runs of the index (below). When a search starts, each thread holds the block it reads and the results of the
-  blocks that wait for the owner, before the owner has handed any over, and that memory stays on the thread's arena.
+  blocks that wait to be handed over, before any is handed over, and that memory stays on the thread's arena.
   Where most sequences hit most queries it is large: 1,000 amplicons against SILVA at 16 threads gave about 1 MiB of
   preliminary HSPs per 1 MiB block, two or three blocks of them per thread, plus the 1 MiB read buffers, 5.9 MiB per
   thread in all (heaptrack raw records read by arena, `v4-D12/STATE.md` s29). `LOSAT_X_BNDBWIDE`'s window keeps its bytes
@@ -1610,7 +1610,7 @@ Rebuilding less:
   (perf/bn-db-wide2, evidence at the end of this entry): on unless it is `0`; acts only where `LOSAT_X_BNDBSTREAM`'s
   window runs: `-db`, more than one thread, and a list of more blocks than 2 per thread) the window of
   `LOSAT_X_BNDBSTREAM` is 16 blocks per thread (`X_BNDBWIDE_BLOCKS_PER_THREAD`), and it narrows to the old 2 per thread
-  while more than 1 MiB per thread of results wait for the owner (`x_bnstream::WaitingBound`, the same 2 per thread
+  while more than 1 MiB per thread of results wait to be handed over (`x_bnstream::WaitingBound`, the same 2 per thread
   keep the head moving; `blastn/blast_engine/x_db_stream.rs`). The old window was shorter than the blocks: on core_nt
   at 16 threads its 32 blocks were about 24 ms of the wall clock, and a block took 54 ms at p99, so the threads ran out
   of room behind every slow block. They waited 3,344 s of 10,860 s of thread time, evenly over the run (11.8 of the 16
@@ -1787,10 +1787,11 @@ Rebuilding less:
   of one sequence, and `LOSAT_X_BNFEWSUBJ`'s serial subjects). Evidence of the gain: the pull
   request's A/B against dev (pending). Evidence that the reports do not change: unit tests that run
   both paths in one process (`x_bnstream_tests.rs`: every test of the driver with and without the
-  switch, and the `hand_any_*` tests against the owner's loop: order and values under random delays,
-  the first error, the window and its bytes, panics, nested parallel calls, a thread with no item
-  left helping the slow item's chunks) and the reports of the default and `=0` at 1, 2 and 4
-  threads (`tests/blastn_db_stream.rs`, `tests/blastn_subject_stream.rs`).
+  switch; the `hand_any_*` tests of order and values under random delays and of the first error
+  against the owner's loop, and those of the window and its bytes, panics, nested parallel calls
+  and a thread with no item left helping the slow item's chunks on the switch's path alone) and
+  the reports of the default and `=0` at 1, 2 and 4 threads (`tests/blastn_db_stream.rs`,
+  `tests/blastn_subject_stream.rs`).
 - `LOSAT_X_BNMAPPED=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
   (perf/bn-mapped-pool, evidence at the end of this entry): on unless it is `0`;
   acts only with 64-bit glibc (Linux) and on buffers of 1 MiB or more, except the block buffer of the preliminary

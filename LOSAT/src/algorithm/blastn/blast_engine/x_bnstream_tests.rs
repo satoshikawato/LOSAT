@@ -192,8 +192,8 @@ fn no_item_is_searched_before_every_thread_has_started_its_loop() {
 // never take a chunk: the wait gives up after a minute, and the assertion fails instead of the
 // test hanging. The `=0` loop without `assist` (the `-subject` path's) runs no pending job: there
 // the first chunk holds until the other threads have searched the items that the window lets
-// them claim before item 0 is handed over (1 to 7, `Signal`), so that each of them has been
-// refused a claim and waits, and then 200 ms more, in which a waiting loop that ran a pending job
+// them claim before item 0 is handed over (1 to 7, `Signal`), and then 200 ms more, so that each
+// of them is refused its next claim and waits; in that time a waiting loop that ran a pending job
 // would take a chunk. That time decides nothing for a right loop (no other thread can take a chunk
 // before item 0 ends, nor leave the pass); it only bounds how long a wrong one has to show itself.
 #[test]

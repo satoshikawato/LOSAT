@@ -113,6 +113,9 @@ fn the_report_does_not_depend_on_when_subjects_reach_the_hit_lists() {
 // subjects go to the pool; one thread hands each subject over itself (its reference side), and so
 // does a search that `LOSAT_X_BNFEWSUBJ` gives the one-subject shape (the subjects one at a time:
 // the two subjects of dc-megablast at 4 threads), which the run's own reach of that switch shows.
+// The 300 subjects at 2 and 4 threads must go to the pool (that switch's other side), so that a
+// fault of `LOSAT_X_BNFEWSUBJ` that searched them one at a time fails here instead of leaving the
+// switch's own side untested.
 #[test]
 fn the_report_does_not_depend_on_which_thread_hands_subjects_over() {
     let (query, subjects) = inputs("which");
@@ -126,8 +129,7 @@ fn the_report_does_not_depend_on_which_thread_hands_subjects_over() {
         }
     }
     std::fs::write(&two, kept).expect("write two subjects");
-    let mut handed_by_any = 0usize;
-    for subjects in [&subjects, &two] {
+    for (subjects, many) in [(&subjects, true), (&two, false)] {
         for task in ["megablast", "dc-megablast"] {
             let what = format!("{} {task}", subjects.display());
             let (expected, _log) = blastn(&query, subjects, task, 1, &[], &[]);
@@ -140,10 +142,15 @@ fn the_report_does_not_depend_on_which_thread_hands_subjects_over() {
                 let (report, _log) = blastn(&query, subjects, task, threads, &[], &[reach.var()]);
                 assert_eq!(report, expected, "{what} threads {threads}");
                 let one_at_a_time = reach.sides("LOSAT_X_BNFEWSUBJ").0;
+                if many && threads > 1 {
+                    assert!(
+                        !one_at_a_time,
+                        "{what} threads {threads}: the 300 subjects searched one at a time"
+                    );
+                }
                 let sides = if threads == 1 || one_at_a_time {
                     (false, true)
                 } else {
-                    handed_by_any += 1;
                     (true, false)
                 };
                 assert_eq!(
@@ -154,7 +161,5 @@ fn the_report_does_not_depend_on_which_thread_hands_subjects_over() {
             }
         }
     }
-    // The switch's own side ran (the 300 subjects at 2 and 4 threads go to the pool).
-    assert!(handed_by_any >= 4, "own side ran {handed_by_any} times");
     let _ = std::fs::remove_dir_all(query.parent().expect("a directory"));
 }

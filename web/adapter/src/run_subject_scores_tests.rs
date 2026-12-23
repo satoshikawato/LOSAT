@@ -410,7 +410,10 @@ fn the_copies_that_the_sort_puts_together_have_the_values_of_their_row() {
         }
         // The databases hold JHS00001 twice, apart in the search, next to each other in the
         // sort (tests/db_search/README.md, `db.sortjoin.*`).
-        assert_eq!(copies.keys().collect::<Vec<_>>(), ncbi.keys().collect::<Vec<_>>());
+        assert_eq!(
+            copies.keys().collect::<Vec<_>>(),
+            ncbi.keys().collect::<Vec<_>>()
+        );
         assert_eq!(copies["JHS00001.1"], 2, "{program}");
     }
 }

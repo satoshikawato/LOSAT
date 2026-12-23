@@ -3711,10 +3711,15 @@ impl ListedTitles<'_> {
         (domain, main): (&BlastpDatabase, &BlastpDatabase),
         loads: &mut Vec<u32>,
         (answers, batch_prefetch): (&std::sync::Mutex<LoaderAnswers>, &shared::BatchPrefetch),
-        last_report: bool,
+        (last_report, prefetch_scope): (bool, &dyn Fn() -> crate::seqid::relation::QueryIndex),
     ) -> Result<Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>> {
         let mut answers = answers.lock().expect("deltablast's loader answers");
         let batch_load = prefetch_runs(batch_prefetch, hit_lists.len());
+        // The report is made after NCBI drops the batch from its scope, by XML2 and JSON alone
+        // (`LastReport::NextBatch`), whose catch of a `Hit` is the same for an empty Bioseq
+        // handle and a load that throws (`throw_caught`, below).
+        let after_drop = last_report && answers.last_report == LastReport::NextBatch;
+        let held_at_prefetch = std::cell::OnceCell::new();
         let mut shown = Vec::new();
         let utf8_posted = domain.seqdb().utf8_posted() || main.seqdb().utf8_posted();
         let refuse = |rank: usize, reason: &str| {
@@ -3837,6 +3842,16 @@ impl ListedTitles<'_> {
                     self.joined_ask(&mut answers, (rank, (id, []), ask), (domain, main))?;
                     shown.push((rank, bioseq));
                 }
+                // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
+                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:359-415
+                // `-db`'s build throws, which ends the scope's walk there: where the subject's own
+                // record writes that catch (`throw_caught`), it stays the domain database's,
+                // nothing shown, as `domain_walk` keeps a `-db` subject whose own load throws
+                // alike.
+                Some(LoaderShown::Throws)
+                    if Self::throw_caught(subject, after_drop, batch_load, || {
+                        held_at_prefetch.get_or_init(prefetch_scope)
+                    }) => {}
                 Some(LoaderShown::Throws) => {
                     return Err(refuse(rank, &Self::loader_throws_reason("-db")))
                 }
@@ -3854,6 +3869,36 @@ impl ListedTitles<'_> {
             return Err(shared::batch_loads_error(query, error));
         }
         Ok(shown)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:359-415
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+    /// Whether the record of a domain section's subject `subject`, for whose Seq-align id the
+    /// domain loader serves no Bioseq, writes NCBI's catch of `-db`'s load of the id that throws
+    /// (`section_shown`, `LoaderShown::Throws`): the report is made after the batch's drop
+    /// (`after_drop`: XML2 and JSON, whose `Hit` gets its Bioseq handle in the `try` whose `catch`
+    /// writes the id alone and the length that `sequence::GetLength` reads, the same for the
+    /// record's empty handle, `blast_xml::SubjectNames::of_unloaded`), the domain database's
+    /// lookup gives the record itself (`ParsedSubject::found` is `None`), so that the length which
+    /// the scope's first loader reads is the record's own, which its `Hit` writes; and the
+    /// batch's prefetch does not load the id (`batch_load` false, or the query records of the
+    /// batch's scope at its prefetch, `scope`, surely find a query for it,
+    /// `QueryIndex::surely_finds`: the prefetch neither looks it up nor loads it,
+    /// `shared::PrefetchQueries::finds`), where the throw would stop the run. Probe
+    /// `domn.pdn.it1.15` of PS-FQBO3-L (NCBI BLAST+ 2.17.0, deltablast `-db pdbdual -rpsdb
+    /// pdbdualdomn -show_domain_hits -parse_deflines` of `pdb|1AB1|A` then `qdn`, `-outfmt 15`,
+    /// rc 0): `qdn`'s domain `Hit` of `pdb|1AB1|A` is `{"id": "pdb|1AB1|A"}`, `len` 200, the
+    /// domain record's.
+    fn throw_caught<'q>(
+        subject: &ParsedSubject,
+        after_drop: bool,
+        batch_load: bool,
+        scope: impl FnOnce() -> &'q crate::seqid::relation::QueryIndex,
+    ) -> bool {
+        after_drop
+            && subject.found().is_none()
+            && (!batch_load || scope().surely_finds(subject.reported_keys()))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1352-1354

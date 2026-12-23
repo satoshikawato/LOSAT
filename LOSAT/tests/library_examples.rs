@@ -16,8 +16,8 @@
 //! binaries of a nextest archive (ci.yml's `cargo test (rest k/n)` shards) come with the examples
 //! built beside them (.github/nextest.toml) and without cargo's records of that build, so a
 //! `cargo build` there is no check of freshness but a new build of every crate, downloaded from
-//! crates.io first. It took 8.5 to 9 minutes of each of the four shards and failed a shard of PR
-//! #2254 when crates.io could not be reached (2026-12-24).
+//! crates.io first. It took about 7.4 to 9.8 minutes of each of the four shards and failed a shard
+//! of PR #2254 when crates.io could not be reached (2026-12-24).
 //!
 //! No NCBI counterpart: test tooling.
 
@@ -212,8 +212,9 @@ fn every_feature_of_the_package_is_listed() {
 
 /// `compiled_in_this_tree` reads where cargo keeps its records. The dep-info that rustc writes for
 /// the test binary (`<binary>.d`, beside it in `deps/`) is a second sign of the same fact, which an
-/// extracted nextest archive does not carry either. A cargo that keeps its records elsewhere fails
-/// here, instead of running examples that no build keeps fresh.
+/// extracted nextest archive does not carry either. A cargo that moves its records but leaves the
+/// dep-info beside the binary, or the reverse, fails here. A cargo that moves both passes here, and
+/// the examples then run without a build.
 #[test]
 fn the_test_binary_has_cargos_records_exactly_when_it_has_its_dep_info() {
     let exe = std::env::current_exe().expect("the path of the test binary");

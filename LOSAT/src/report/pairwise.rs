@@ -236,9 +236,10 @@ impl UnreadableQuery {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
     /// The lines in place of the alignments of the HSPs `part` of a hit (`hits`, `hsp_indices`;
     /// `protein`: BLASTP's and PSIBLAST's, not TBLASTN's): each HSP's line names the Seq-id text of
-    /// its own Seq-align (the catch writes `GetSeqId(1)` of the alignment that threw), the id of
-    /// its own subject (`skipped_id` of `hit.s_idx`), so that in a hit of sequences whose ids
-    /// `Match` (`QuerySections::joins`, `rejoins`) the HSPs of each sequence name that sequence.
+    /// its own Seq-align (the catch writes the subject row's Seq-id of the alignment that threw),
+    /// the id of its own subject (`skipped_id` of `hit.s_idx`), so that in a hit of sequences
+    /// whose ids `Match` (`QuerySections::joins`, `rejoins`) the HSPs of each sequence name that
+    /// sequence.
     /// Written by `write_subject_alignments_part` with each subject's `DatabaseHeading::Skipped`
     /// (no heading started, `HeadingStarts::Never`), so the probe marks one empty heading for each
     /// subject tried, as for a load that throws.

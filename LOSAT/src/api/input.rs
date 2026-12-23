@@ -315,7 +315,10 @@ pub fn read_input_file(role: Role, path: &std::path::Path) -> Result<Vec<u8>, Er
 /// subject bytes. Returns `(query, subject)`: every query record, or the reader's error
 /// (`Error::Input`) where a query record does not read, before any search. [`read_input_records`]
 /// keeps the query records read before that error, and the error, which a search of them meets
-/// where the command line meets it: after the reports of the query batches before.
+/// where the command line meets it: after the reports of the query batches before. The records
+/// returned here leave their reading, its ids and its notes: where the first read of a call's
+/// rank of a `gi` fails at one of their queries, the call ends at its start, while a call of
+/// [`read_input_records`]'s goes on as the command line's reader does (`RankedInputs::of`).
 pub fn read_inputs(
     search: &Search,
     query: &[u8],
@@ -833,7 +836,8 @@ impl RankedInputs {
     /// which reads them batch by batch), so the reads here come in its order; NCBI reads the
     /// queries batch by batch, and a database's subjects at each batch's load
     /// (`SubjectRank::at_load`), whose read fails before a later batch's query reads it (line
-    /// DBID item seqrank-batch-order).
+    /// DBID item seqrank-batch-order). A skipped record stays in the reading's ids
+    /// (`InputRecords::id_scope`), which the command line's reader never adds it to.
     pub(super) fn of(
         inputs: &Inputs<'_>,
         program: Program,

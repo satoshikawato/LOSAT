@@ -4689,8 +4689,8 @@ fn refuse_anchored_aborts(
     let query_of = |hsp: usize| hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query);
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:157-181
     // A frame group of Dense-segs without segments alone (`section_without_matches`): NCBI's
-    // merge reads a match of its empty list (SIGSEGV before the section's first byte). The
-    // section's HSPs are those of the object's writer.
+    // merge reads a match of its empty list (SIGSEGV before the section's first byte): no
+    // defined result. The section's HSPs are those of the object's writer.
     if no_segments
         && section_without_matches(
             view,
@@ -4724,10 +4724,11 @@ fn refuse_anchored_aborts(
             },
         )
     {
-        return Err(refused(
+        return Err(Refusal::Undecided(
             "a query-anchored section whose frame group holds only Seq-aligns without \
-             segments, whose merge NCBI BLAST+ starts with no match and crashes on",
-        ));
+             segments, whose merge starts with no match and crashes",
+        )
+        .into());
     }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
     // NCBI merges TBLASTX's HSPs with `fForceTranslation`, every other program's with

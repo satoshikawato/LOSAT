@@ -295,7 +295,7 @@ impl HspScores {
 /// of the other follows without a call. With a strict weak order `less` this is a stable sort
 /// (elements that compare equal keep their order); with any other comparator the order is still
 /// the one that the same answers give in NCBI's sort.
-fn list_sort(list: &mut [usize], mut less: impl FnMut(&usize, &usize) -> bool) {
+pub(super) fn list_sort(list: &mut [usize], mut less: impl FnMut(&usize, &usize) -> bool) {
     let len = list.len();
     if len < 2 {
         return;

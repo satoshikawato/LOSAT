@@ -490,6 +490,55 @@ fn dense_seg_empty_row_stop() -> crate::ncbi_exception::NcbiException {
     crate::algorithm::blastn::left_of_query::dense_seg_empty_row_stop()
 }
 
+/// What `SortHspByMasterStartAscending` throws at in NCBI's sort of a query's records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SortThrow {
+    /// The start of a record whose query row is empty (`Rendered::start` none): "Row is empty".
+    Start,
+    /// The scores of a record that `GetAlnScores` does not read (`SamAlign::sort_evalue` none),
+    /// compared with one of the same start.
+    Scores,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+/// The first throw of NCBI's sort of the records `rows` of `aligns` (two or more), or `None`: the
+/// comparator takes the start of its first argument, then of its second (either throws where its
+/// query row is empty), and reads the scores (`GetAlnScores`, first argument first) of two records
+/// of the same start only; the calls come in the order of NCBI's list sort
+/// (`hit_sort::list_sort`), so a record without a start and an unread record of a shared start
+/// throw as their first comparison comes. A list without either never throws.
+fn sort_throw(rows: &[Rendered], aligns: &[SamAlign<'_>]) -> Option<SortThrow> {
+    if rows
+        .iter()
+        .zip(aligns)
+        .all(|(row, align)| row.start.is_some() && align.sort_evalue.is_some())
+    {
+        return None;
+    }
+    let mut thrown = None;
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    super::hit_sort::list_sort(&mut order, |&first, &second| {
+        if thrown.is_some() {
+            return false;
+        }
+        let (Some(start1), Some(start2)) = (rows[first].start, rows[second].start) else {
+            thrown = Some(SortThrow::Start);
+            return false;
+        };
+        if start1 != start2 {
+            return start1 < start2;
+        }
+        match (aligns[first].sort_evalue, aligns[second].sort_evalue) {
+            (Some(evalue1), Some(evalue2)) => evalue1 < evalue2,
+            _ => {
+                thrown = Some(SortThrow::Scores);
+                false
+            }
+        }
+    });
+    thrown
+}
+
 /// The position of a SAM record of an alignment without segments that NCBI's formatter writes:
 /// its empty range's start plus one, a signed overflow (`SamDocument::query_aligns`).
 const NO_SEGMENT_POSITION: &str =
@@ -599,9 +648,9 @@ impl SamDocument {
     /// the formatter reads it (a Dense-diag Seq-align's Dense-diags joined into one,
     /// `CreateDensegFromDendiag`), whose rows hold the record coordinates (no range offsets);
     /// `subjects` indexed by `SamAlign::subject`. The default mode sorts the records as the
-    /// search's (`query`): `Ok(false)`, and nothing added, where that sort compares a Seq-align
-    /// whose scores `GetAlnScores` does not read (`SamAlign::sort_evalue` `None`) with one of the
-    /// same start, on which NCBI's comparator throws.
+    /// search's (`query`): `Ok(false)`, and nothing added, where NCBI's comparator first throws
+    /// at the scores of a Seq-align that `GetAlnScores` does not read (`SamAlign::sort_evalue`
+    /// `None`), compared with one of the same start (`sort_throw`).
     pub fn query_aligns(
         &mut self,
         query: &SamSequence<'_>,
@@ -674,28 +723,13 @@ impl SamDocument {
                 }
                 scratch.rows.last_mut().expect("a row was rendered").subject = align.subject;
             }
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
-            // The comparator reads the scores (`GetAlnScores`) of two records of the same start
-            // only; a sorted list of two or more compares each record with a neighbour of its own
-            // start where it has one.
-            if !self.spec.subject_as_reference && scratch.rows.len() >= 2 {
-                let unread = |row: &Rendered, align: &SamAlign<'_>| {
-                    align.sort_evalue.is_none()
-                        && scratch
-                            .rows
-                            .iter()
-                            .filter(|other| other.start == row.start)
-                            .count()
-                            >= 2
-                };
-                if scratch
-                    .rows
-                    .iter()
-                    .zip(aligns)
-                    .any(|(row, align)| unread(row, align))
-                {
-                    return Ok(false);
-                }
+            // The sort's first throw at the scores ends the object with the archive's error; one
+            // at a start throws "Row is empty" in `add_rows`.
+            if !self.spec.subject_as_reference
+                && scratch.rows.len() >= 2
+                && sort_throw(&scratch.rows, aligns) == Some(SortThrow::Scores)
+            {
+                return Ok(false);
             }
             self.add_rows(query, subjects, &mut scratch, stops)?;
             Ok(true)

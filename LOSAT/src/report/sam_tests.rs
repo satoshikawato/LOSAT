@@ -1433,6 +1433,50 @@ fn the_archive_sort_reads_the_evalues_of_records_of_one_start_only() {
     assert_eq!(positions(&text), ["1", "1", "51"]);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1402-1430
+// The sort's first comparison that throws decides: a record without segments throws at its start
+// ("Row is empty"), before its scores are read; an unread e-value throws (the archive's error)
+// where its record meets one of its start first (NCBI BLAST+ 2.17.0, review r2 of D63-n0:
+// mx_two_n0_evint `-outfmt 17`, two records without segments, the second with an integer e-value:
+// "Row is empty").
+#[test]
+fn the_archive_sort_throws_at_its_first_comparison_that_throws() {
+    let none = PairDenseg::new(&[], [], [Strand::Plus, Strand::Plus], [1, 1]);
+    let at_0 = PairDenseg::new(&[0, 0], [10], [Strand::Plus, Strand::Plus], [1, 1]);
+    // (segments, e-value read): the records in the Seq-aligns' order.
+    let run = |records: &[(bool, bool)]| {
+        let aligns: Vec<SamAlign<'_>> = records
+            .iter()
+            .map(|&(segments, read)| SamAlign {
+                subject: 0,
+                dense_seg: if segments { &at_0 } else { &none },
+                scores: archive_scores(),
+                sort_evalue: read.then_some(1e-5),
+            })
+            .collect();
+        let mut document = SamDocument::new(SamSpec::default(), "2.17.0+", None);
+        document.query_aligns(
+            &query_seq(0, "Query_1"),
+            &[subject_seq(0, "Subject_1")],
+            &aligns,
+            &mut NoLetters,
+        )
+    };
+    let row_is_empty = |records: &[(bool, bool)]| {
+        let error = run(records).unwrap_err().to_string();
+        assert!(error.contains("Row is empty"), "{records:?}: {error}");
+    };
+    // Two records without segments, the second's e-value unread: the first call's start throws.
+    row_is_empty(&[(false, true), (false, false)]);
+    // The unread record first, then one without segments: the first call (the second record with
+    // the first) takes the second's start.
+    row_is_empty(&[(true, false), (false, true), (true, true)]);
+    // The unread record and one of its start first: their scores throw before the record without
+    // segments is compared.
+    assert!(!run(&[(true, false), (true, true), (false, true)]).unwrap());
+    assert!(!run(&[(true, true), (true, false), (false, true)]).unwrap());
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:183-186, :208-221
 // A length is a `TSeqPos`: `@SQ LN` and the clips are written unsigned past 2^31.
 #[test]

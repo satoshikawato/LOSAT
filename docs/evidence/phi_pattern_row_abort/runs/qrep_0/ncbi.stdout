@@ -1,0 +1,70 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 130 total letters
+
+Results from round 1
+
+
+Query= qrep x
+
+Length=130
+2 occurrence(s) of pattern: 
+N-G-L-S-T at position(s) 31, 96 of query sequence
+pattern probability=1.24154e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+qrep x                                                                289     2e-87
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+qrep x                                                                289     2e-87
+
+
+
+Significant alignments for pattern occurrence 1 at position 31
+
+>qrep x
+Length=130
+
+ Score = 289 bits (761),  Expect = 2e-87
+ Identities = 130/130 (100%), Positives = 130/130 (100%), Gaps = 0/130 (0%)
+
+pattern                                     *****                         
+Query    1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+              SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII
+Sbjct    1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+pattern                                     *****                         
+
+Query    61   SKYSGSANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFA  120
+              SKYSGSANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFA
+Sbjct    61   SKYSGSANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFA  120
+
+Query    121  DCRIISKYSG  130
+              DCRIISKYSG
+Sbjct    121  DCRIISKYSG  130
+
+
+ Score = 137 bits (368),  Expect = 1e-41
+ Identities = 65/65 (100%), Positives = 65/65 (100%), Gaps = 0/65 (0%)
+
+pattern                                     *****                         
+Query    1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60
+              SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII
+Sbjct    66   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  125
+
+Query    61   SKYSG  65
+              SKYSG
+Sbjct    126  SKYSG  130
+
+

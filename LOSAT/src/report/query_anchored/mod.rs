@@ -626,8 +626,9 @@ impl HspAlnVec {
     /// last is before the first. A first column of -1 (the positions start right of the row's
     /// range) is none too, as the query-anchored rows' (`query_feature_columns`): there NCBI
     /// writes one byte before its feature's string (`x_SetFeatureInfo`), undefined behaviour
-    /// (NCBI BLAST+ 2.17.0 aborted in our runs, on a row of 65 columns). A minus-strand row has
-    /// none: PHI-BLAST's sequences are proteins.
+    /// (NCBI BLAST+ 2.17.0 aborted in our runs, on a row of 65 columns): an approved exception,
+    /// PD-LOSAT-NCBI-DEFECTS exception #2276. A minus-strand row has none: PHI-BLAST's sequences
+    /// are proteins.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4352-4389
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2962-2964
@@ -2401,8 +2402,9 @@ fn display_row_data_set<D: super::pairwise::RowDecoration>(
 /// A first column of -1 (positions right of the row's range, or a first letter in an insertion)
 /// is none too: there NCBI writes one byte before its feature's string (`x_SetFeatureInfo`),
 /// undefined behaviour (NCBI BLAST+ 2.17.0 aborted in our runs, on rows of 130 columns), and
-/// none is its own result for the positions left of the row. A minus-strand row has none
-/// here: PHI-BLAST's sequences are proteins. The one test of the feature's rows
+/// none is its own result for the positions left of the row: an approved exception,
+/// PD-LOSAT-NCBI-DEFECTS exception #2276. A minus-strand row has none here: PHI-BLAST's
+/// sequences are proteins. The one test of the feature's rows
 /// (`write_feature_line`) and of its id's width (`prepare_rows`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4389

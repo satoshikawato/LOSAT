@@ -14651,41 +14651,16 @@ fn prefetch_call<'a>(
             }
         }
         if let Some(observer) = outputs.observer.as_deref_mut() {
-            if observer.wants_subject_scores() {
-                let placements = &ranges.query_input.placements;
-                let records: Vec<usize> = query_lengths
-                    .iter()
-                    .enumerate()
-                    .map(|(q_idx, &length)| placements.length(q_idx, length))
-                    .collect();
-                let lengths =
-                    crate::blastinput::query_batch::shown_lengths(reports.query_scopes, &records);
-                let report = crate::report::subject_scores::TableReport {
-                    sort: args.sort,
-                    tblastx: false,
-                    reads: crate::report::subject_scores::RowReads::All,
-                    parsed: listed_titles
-                        .as_ref()
-                        .map_or(records_parsed.as_slice(), |titles| titles.parsed.as_slice()),
-                };
-                let length = |q_idx: usize| lengths[q_idx];
-                // PHI-BLAST's round: a table per pattern occurrence (`report::phi_round`).
-                observer.subject_scores(match phi_occurrences.as_deref() {
-                    Some(occurrences) => {
-                        crate::report::subject_scores::SubjectScores::of_occurrences(
-                            pairwise_hits,
-                            occurrences,
-                            &report,
-                            length,
-                        )
-                    }
-                    None => crate::report::subject_scores::SubjectScores::of_hits(
-                        pairwise_hits,
-                        &report,
-                        length,
-                    ),
-                });
-            }
+            let parsed = listed_titles
+                .as_ref()
+                .map_or(records_parsed.as_slice(), |titles| titles.parsed.as_slice());
+            let hits = (&pairwise_hits[..], phi_occurrences.as_deref());
+            post_subject_scores(
+                observer,
+                hits,
+                (&query_lengths, ranges, reports),
+                (args.sort, parsed),
+            );
         }
     }
     // The subject IDs of the tabular formats, checked for the subjects with rows before any
@@ -14992,6 +14967,48 @@ fn prefetch_call<'a>(
         set_writes,
     };
     Ok(Some((searched, prefetched)))
+}
+
+/// The caller's values of each subject of the call's final hits (`FormatObserver::subject_scores`),
+/// when it wants them: a table per query of `hits.0`, as the reports print them, or in psiblast's
+/// PHI-BLAST round a table per pattern occurrence, `hits.1` holding the occurrence of each HSP
+/// (`report::phi_round`). `queries`: the queries' searched lengths, their placements and scopes,
+/// which give the length of each query's `Length=` line; `table`: the report's sort and the
+/// subjects with parsed Seq-ids.
+fn post_subject_scores(
+    observer: &mut (dyn FormatObserver + Send),
+    hits: (&[PairwiseHit], Option<&[u32]>),
+    queries: (&[usize], &BlastpRanges<'_>, &BlastpReports<'_>),
+    table: (
+        crate::report::hit_sort::ReportSort,
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    ),
+) {
+    use crate::report::subject_scores::{RowReads, SubjectScores, TableReport};
+    if !observer.wants_subject_scores() {
+        return;
+    }
+    let ((pairwise_hits, occurrences), (query_lengths, ranges, reports)) = (hits, queries);
+    let placements = &ranges.query_input.placements;
+    let records: Vec<usize> = query_lengths
+        .iter()
+        .enumerate()
+        .map(|(q_idx, &length)| placements.length(q_idx, length))
+        .collect();
+    let lengths = crate::blastinput::query_batch::shown_lengths(reports.query_scopes, &records);
+    let report = TableReport {
+        sort: table.0,
+        tblastx: false,
+        reads: RowReads::All,
+        parsed: table.1,
+    };
+    let length = |q_idx: usize| lengths[q_idx];
+    observer.subject_scores(match occurrences {
+        Some(occurrences) => {
+            SubjectScores::of_occurrences(pairwise_hits, occurrences, &report, length)
+        }
+        None => SubjectScores::of_hits(pairwise_hits, &report, length),
+    });
 }
 
 /// The pairs of the call's queries (`query_records`, by the hits' query index) and `-subject`'s

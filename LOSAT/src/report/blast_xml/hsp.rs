@@ -63,7 +63,7 @@ pub fn mask_query_row(
 ) {
     out.clear();
     out.extend_from_slice(row);
-    if step == 0 || !masks.iter().any(|mask| mask.frame == query_frame) {
+    if !masks.iter().any(|mask| mask.frame == query_frame) || step == 0 {
         return;
     }
     // The column of each query residue of the row, in row order.

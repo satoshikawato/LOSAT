@@ -1,0 +1,7 @@
+# Rows sre_* (line DBID item seqrank-junk, 2026-12-23): ../db_search/sre/sp_mix.fa (its first record's ids hold a gi) with SEQ_ID_PREFER_ACCESSION_OVER_GI set to a value NCBI cannot read: with -parse_seqids the reader's first rank of a gi reads the variable, which fails there: the post and the conversion's exception report, exit 1, no output (maskinfo_asn1_text, maskinfo_xml: a document of no mask between the post and the report; ncbi/<name>.merged is NCBI's 2>&1 stream); without -parse_seqids NCBI never reads it (sre_pj_noparse). NCBI BLAST+ 2.17.0 segmasker, the official release build on the local machine, under unshare -rn with BLAST_USAGE_REPORT=false.
+sre_pj_interval	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -in ../db_search/sre/sp_mix.fa -parse_seqids
+sre_pj_fasta	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -in ../db_search/sre/sp_mix.fa -parse_seqids -outfmt fasta
+sre_pj_seqloc_asn1_text	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -in ../db_search/sre/sp_mix.fa -parse_seqids -outfmt seqloc_asn1_text
+sre_pj_maskinfo_asn1_text	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -in ../db_search/sre/sp_mix.fa -parse_seqids -outfmt maskinfo_asn1_text
+sre_pj_maskinfo_xml	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -in ../db_search/sre/sp_mix.fa -parse_seqids -outfmt maskinfo_xml
+sre_pj_noparse	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -in ../db_search/sre/sp_mix.fa

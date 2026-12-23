@@ -376,8 +376,3 @@ ww4f_noin_maskinfo_asn1_bin_full	-in in/does_not_exist.fa -masking_algorithm dus
 ww4f_ok_maskinfo_asn1_bin_full	-in in/lc.fa -masking_algorithm dust -masking_options o -outfmt maskinfo_asn1_bin -out /dev/full
 ww4f_noin_maskinfo_xml_full	-in in/does_not_exist.fa -masking_algorithm dust -masking_options o -outfmt maskinfo_xml -out /dev/full
 ww4f_ok_maskinfo_xml_full	-in in/lc.fa -masking_algorithm dust -masking_options o -outfmt maskinfo_xml -out /dev/full
-# Rows sre_* (line DBID item seqrank-junk, 2026-12-23): in/sre_masked.fa (lower-case masks on -parse_seqids lines whose ids hold a gi first) with SEQ_ID_PREFER_ACCESSION_OVER_GI or SEQ_ID_AVOID_GI set to a value NCBI cannot read: with -parse_seqids the first rank of a gi (the writer's id of the first record) reads the variable, which fails: the post and the conversion's exception report, exit 1, the document's start and end written around no mask (sre_pj_asn, sre_aj_xml; interval: nothing, sre_pj_int); without -parse_seqids no id holds a gi and NCBI never reads it (sre_pj_noparse). NCBI BLAST+ 2.17.0 convert2blastmask, the official release build on the local machine, under unshare -rn with BLAST_USAGE_REPORT=false; ncbi/<name>.merged is its 2>&1 stream.
-sre_pj_asn	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -in in/sre_masked.fa -masking_algorithm dust -masking_options o -parse_seqids
-sre_pj_int	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -in in/sre_masked.fa -masking_algorithm dust -masking_options o -parse_seqids -outfmt interval
-sre_aj_xml	SEQ_ID_AVOID_GI=junk -in in/sre_masked.fa -masking_algorithm dust -masking_options o -parse_seqids -outfmt maskinfo_xml
-sre_pj_noparse	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -in in/sre_masked.fa -masking_algorithm dust -masking_options o

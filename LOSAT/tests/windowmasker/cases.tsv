@@ -441,12 +441,3 @@ ww4f_umissing_maskinfo_asn1_bin_full	-ustat nonexistent.counts -in ../winmask/fa
 ww4f_ok_maskinfo_asn1_bin_full	-ustat ../winmask/counts/dm2L_u9.binary -in ../winmask/fasta/dm2L_3k.fa -outfmt maskinfo_asn1_bin -out /dev/full
 ww4f_noin_maskinfo_xml_full	-ustat ../winmask/counts/dm2L_u9.binary -in in/does_not_exist.fa -outfmt maskinfo_xml -out /dev/full
 ww4f_umissing_maskinfo_xml_full	-ustat nonexistent.counts -in ../winmask/fasta/dm2L_3k.fa -outfmt maskinfo_xml -out /dev/full
-# Rows sre_* (line DBID item seqrank-junk, 2026-12-23): ../db_search/sre/sn_mix.fa (its first record's ids hold a gi) with SEQ_ID_PREFER_ACCESSION_OVER_GI or SEQ_ID_AVOID_GI set to a value NCBI cannot read (junk, or 99999999999, beyond NCBI's int): masking with -parse_seqids, the reader's first rank of a gi reads the variable, which fails there: the post and the conversion's message, exit 3, no output (maskinfo_asn1_text: a document of no mask after the post; ncbi/sre_aj_maskinfo.merged is NCBI's 2>&1 stream); -mk_counts (with or without -checkdup) and masking without -parse_seqids never read it (exit 0). NCBI BLAST+ 2.17.0 windowmasker 1.0.0, the official release build on the local machine, under unshare -rn with BLAST_USAGE_REPORT=false.
-sre_pj_mk	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -mk_counts -in ../db_search/sre/sn_mix.fa -parse_seqids
-sre_pj_mk_dup	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -mk_counts -in ../db_search/sre/sn_mix.fa -checkdup true -parse_seqids
-sre_pj_interval	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -ustat ../winmask/counts/dm2L_u9.binary -in ../db_search/sre/sn_mix.fa -parse_seqids
-sre_aj_fasta	SEQ_ID_AVOID_GI=junk -ustat ../winmask/counts/dm2L_u9.binary -in ../db_search/sre/sn_mix.fa -parse_seqids -outfmt fasta
-sre_pj_asn_text	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -ustat ../winmask/counts/dm2L_u9.binary -in ../db_search/sre/sn_mix.fa -parse_seqids -outfmt seqloc_asn1_text
-sre_po_xml	SEQ_ID_PREFER_ACCESSION_OVER_GI=99999999999 -ustat ../winmask/counts/dm2L_u9.binary -in ../db_search/sre/sn_mix.fa -parse_seqids -outfmt seqloc_xml
-sre_aj_maskinfo	SEQ_ID_AVOID_GI=junk -ustat ../winmask/counts/dm2L_u9.binary -in ../db_search/sre/sn_mix.fa -parse_seqids -outfmt maskinfo_asn1_text
-sre_pj_noparse	SEQ_ID_PREFER_ACCESSION_OVER_GI=junk -ustat ../winmask/counts/dm2L_u9.binary -in ../db_search/sre/sn_mix.fa

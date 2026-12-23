@@ -1850,7 +1850,7 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         };
         let before = state();
         assert_ne!(
-            before.0 & super::UF_COMPRESSED,
+            before.0 & crate::report::run_files::UF_COMPRESSED,
             0,
             "{}: the copy of /bin/sh is not compressed (flags {:#x})",
             compressed.display(),
@@ -1870,6 +1870,17 @@ fn run_creates_opens_an_existing_file_to_write_as_the_run_does() {
         let mode = rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR;
         rustix::fs::mkfifoat(rustix::fs::CWD, &fifo, mode).unwrap();
         assert!(super::run_creates(&fifo));
+    }
+    // RL4 item access-one-form (review 1, finding 5): the question is the `-logfile` check's one
+    // form of whether `File::create` opens (`report::run_files::disk_can_create`), whose opening
+    // without emptying tells what the right to write does not: a socket that the process may
+    // write by its mode does not open (Linux `ENXIO`, macOS `EOPNOTSUPP`), and its alias file is
+    // not written (NCBI 2.17.0 then ends in its error of the alias file, exit 2).
+    #[cfg(unix)]
+    {
+        let socket = dir.join("socket.nal");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert!(!super::run_creates(&socket));
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -160,6 +160,32 @@ fn the_cut_of_a_querys_lists_reads_shown_before_the_cut() {
     assert_eq!(oids(batch.cut_lists(0, 2)), [0, 1, 2, 3]);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// Line DBID item s7sort, review 2 note a: BLASTX's model joins two `-subject` records whose
+// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as the writer does
+// (`joins_in_hit`), not only copies of one record: two hits otherwise.
+#[test]
+fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
+    let parsed = crate::report::db_subject::records_joined_in_hit();
+    let reading = crate::report::pairwise::PairwiseReading {
+        sort: crate::report::hit_sort::ReportSort::default(),
+        shown: crate::report::db_subject::Shown {
+            descriptions: 500,
+            alignments: 250,
+        },
+    };
+    let batches = one_query(&[(0, 90), (1, 80)]);
+    let reads = pairwise_read_order(
+        &batches[0].queries[0],
+        30,
+        true,
+        |key| parsed[key as usize].as_deref(),
+        reading,
+    )
+    .unwrap();
+    assert_eq!(reads.hits, [vec![0, 1]]);
+}
+
 // DBID item T: a batch's prefetch looks up the sequences that its reports show (an HSP with a
 // Seq-align), once per volume and taxid over the batches of a run, and opens the taxonomy
 // database at the run's first lookup; nothing without `taxdb.bti`. `x16_taxid_99990` (two

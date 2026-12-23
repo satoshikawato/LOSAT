@@ -129,7 +129,14 @@ reference reader (`dump.py`) printed for them and the OID lists NCBI's `blastdbc
 database (`18S_oracle.txt`; the database itself is not in the repository, the `#[ignore]` tests read it from
 `LOSAT_TEST_18S_DB`, with the dump files in `LOSAT_TEST_18S_EXPECTED`). `taxsqlite/*.sqlite3` are small databases made
 with Python's `sqlite3` from the schema text of NCBI's `taxonomy4blast.sqlite3` (`p512`: 3005 rows in 512-byte pages,
-`utf16`, `noindex`, `notable`, and `cycle` with a two-node parent cycle); their `.ref` files list, for every node,
+`utf16`, `noindex`, `notable`, and `cycle` with a two-node parent cycle; `view`, `chain_loop`, `chain_cut`,
+`autovacuum_next`, `autovacuum_ptrmap` and `index_text` are files NCBI BLAST+ 2.17.0 was run on for the damaged-file
+tests, `view` being the taxfilter file with a view whose definition overflows, of which the tests change one byte,
+three (an index key's parent and rowid) or five (a payload size), or take the root page's byte out of a `sqlite_master`
+record (moving the 68 bytes after it);
+`index_text.blastdbcmd.err` is NCBI's standard error of `blastdbcmd -db tfe_n -taxids 7742 -outfmt %a` on `index_text`,
+which `tests/blastdbcmd_taxonomy_damaged.rs` compares);
+their `.ref` files list, for every node,
 the count and FNV-1a digest of the descendants that NCBI's recursive query gave when run by SQLite (`notdb.bin` and
 `empty.bin` are not databases). `LOSAT_TEST_TAX_SQLITE` names the real file for the `#[ignore]` comparison, `LOSAT_TEST_TAX_SQLITE_EXPECTED` the file that
 `tax_sqlite_ref.py` writes from it (Python's `sqlite3` running NCBI's query; the test itself starts no program).

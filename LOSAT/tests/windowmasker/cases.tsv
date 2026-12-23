@@ -154,6 +154,8 @@ p_nopct_all	-ustat in/nopct.ascii -in ../fasta/NZ_CP006932.fasta -t_high_pct 99 
 p_u2	-ustat ../winmask/counts/dm_u2.obinary -in ../winmask/fasta/dm2L_3k.fa -t_thres_pct 50
 p_pct_cut	-ustat counts/u4_pctcut.binary -in ../winmask/fasta/dm2L_3k.fa -t_low_pct 0.05 -t_thres_pct 50
 p_pct_words	-ustat counts/u4_pctwords.ascii -in ../winmask/fasta/dm2L_3k.fa -t_extend_pct 10 -t_thres_pct 50
+# Numbers that libc++ reads otherwise (inf, nan, 0x10, 5x, 1e999, 1e-320), read as NCBI's Linux build reads them.
+p_pct_lib	-ustat counts/u4_pctlib.ascii -in ../winmask/fasta/dm2L_3k.fa -t_extend_pct 3 -t_thres_pct 50 -t_high_pct 100
 # -dust T: CSDustMasker (window 64, linker 1, one random generator for the run) and MergeMaskInfo.
 d_60k	-ustat ../winmask/counts/dm2L_u9.binary -in ../winmask/fasta/dm2L_60k.fa -dust T
 d_edge	-ustat ../winmask/counts/dm2L_u9.binary -in ../winmask/fasta/dm_edge.fa -dust T
@@ -364,6 +366,10 @@ v_smem1	-convert -in counts/u4.ascii -sformat obinary -smem 1
 v_pct	-convert -in counts/u4.ascii -sformat ascii -t_thres_pct 50
 v_pct_cut	-convert -in counts/u4_pctcut.binary -sformat ascii
 v_pct_words	-convert -in counts/u4_pctwords.ascii -sformat binary
+v_pct_lib	-convert -in counts/u4_pctlib.ascii -sformat ascii
+v_pct_lib_a	-convert -in counts/u4_pctlib_a.binary -sformat ascii
+v_pct_lib_b	-convert -in counts/u4_pctlib_b.binary -sformat binary -out @OUT@/c.counts
+v_pct_lib_c	-convert -in counts/u4_pctlib_c.binary -sformat ascii
 v_u0_ascii	-convert -in counts/u0.ascii -sformat ascii
 v_u0_binary	-convert -in counts/u0.ascii -sformat binary
 v_u256_ascii	-convert -in counts/u256.ascii -sformat ascii

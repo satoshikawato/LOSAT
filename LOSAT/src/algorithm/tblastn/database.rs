@@ -449,13 +449,7 @@ impl TblastnDatabase {
             Some(reading) => pairwise_read_order(
                 lists,
                 |rank| Ok(reported.lengths[rank]),
-                |previous, rank| {
-                    crate::report::db_subject::rank_joins_as_copy(
-                        &reported.parsed,
-                        previous as usize,
-                        rank as usize,
-                    )
-                },
+                |rank| reported.parsed.get(rank).and_then(Option::as_deref),
                 reading,
             )?
             .subjects()
@@ -1664,11 +1658,14 @@ pub(super) fn after_throw(
 /// that `lists` names the subjects by, a rank or an ordinal id (`QueryGroup::read_order` of the
 /// rows' hits as the writer reads them, `reading`: each list's HSPs in the reports' order,
 /// `stage_d_results::evalue_order`, with the values of their rows, `stage_e_report::hsp_scores`,
-/// of the subject of `length(key)` nucleotides; `joins`: a copy joins the hit before).
-fn pairwise_read_order<'l>(
+/// of the subject of `length(key)` nucleotides; `parsed` gives the subject with parsed Seq-ids of
+/// a key, which joins the hit before as the writer joins it, `db_subject::joins_in_hit`): the one
+/// model of those reads, for the loads of a database's subjects and the reads of the `-subject`
+/// records (`tblastn_app::refuse_parsed_records`).
+pub(super) fn pairwise_read_order<'l, 'p>(
     lists: impl IntoIterator<Item = &'l KappaResultList>,
     length: impl Fn(usize) -> Result<usize>,
-    joins: impl Fn(u32, u32) -> bool,
+    parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
     reading: crate::report::pairwise::PairwiseReading,
 ) -> Result<crate::report::db_subject::PairwiseReads> {
     let mut hits = Vec::new();
@@ -1693,7 +1690,10 @@ fn pairwise_read_order<'l>(
     Ok(crate::report::x_pairwise_par::QueryGroup::read_order(
         hits,
         |scores| *scores,
-        joins,
+        |previous, key| match (parsed(previous as usize), parsed(key as usize)) {
+            (Some(earlier), Some(later)) => crate::report::db_subject::joins_in_hit(earlier, later),
+            _ => false,
+        },
         reading,
         false,
         None,
@@ -2272,12 +2272,7 @@ fn report_loads(
                 .iter()
                 .filter(|list| !list.hsps.hsps.is_empty()),
             |ordinal| shared::x_nucleotide_length(&database.db, ordinal as u32, PROGRAM),
-            |previous, ordinal| match (titled(previous as usize), titled(ordinal as usize)) {
-                (Some(earlier), Some(later)) => {
-                    crate::report::db_subject::joins_as_copy(earlier, later)
-                }
-                _ => false,
-            },
+            titled,
             reading,
         )?;
         Ok(Some(order))

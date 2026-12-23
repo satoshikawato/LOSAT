@@ -381,26 +381,48 @@ pub fn tabular_id_with<R: RankSource>(
 /// empty for an empty nucleotide one), and its Seq-ids can add a prefix (`TPA: ` for a `tpg`, `tpe`
 /// or `tpd` id) or a generated title (a `patent` or `pdb` id with an empty title).
 pub fn seq_id_list<'a>(ids: &'a [ParsedSeqId], title_word: &[u8]) -> Cow<'a, [ParsedSeqId]> {
-    let replaced = |id: &ParsedSeqId| {
-        let mut fasta_form = Vec::new();
-        fasta(id, &mut fasta_form);
-        (matches!(id, ParsedSeqId::General(_)) && contains(&fasta_form, b"gnl|BL_ORD_ID"))
-            || contains(&fasta_form, b"lcl|Subject_")
-    };
-    if title_word.is_empty() || !ids.iter().any(replaced) {
+    if title_word.is_empty() {
         return Cow::Borrowed(ids);
     }
-    Cow::Owned(
-        ids.iter()
-            .map(|id| {
-                if replaced(id) {
-                    ParsedSeqId::Local(ObjectId::Str(title_word.to_vec()))
-                } else {
-                    id.clone()
-                }
-            })
-            .collect(),
-    )
+    let mut fasta_form = Vec::new();
+    let Some(first) = ids
+        .iter()
+        .position(|id| title_word_replaces(id, &mut fasta_form))
+    else {
+        return Cow::Borrowed(ids);
+    };
+    let word = || ParsedSeqId::Local(ObjectId::Str(title_word.to_vec()));
+    let mut list = Vec::with_capacity(ids.len());
+    list.extend_from_slice(&ids[..first]);
+    list.push(word());
+    list.extend(ids[first + 1..].iter().map(|id| {
+        if title_word_replaces(id, &mut fasta_form) {
+            word()
+        } else {
+            id.clone()
+        }
+    }));
+    Cow::Owned(list)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:218-232
+/// Whether `GetSeqIdList` replaces one of `ids` with the first word of the generated title
+/// (`seq_id_list` with a word that is not empty: a `gnl|BL_ORD_ID` or `lcl|Subject_` id).
+pub fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
+    let mut fasta_form = Vec::new();
+    ids.iter()
+        .any(|id| title_word_replaces(id, &mut fasta_form))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:222-225
+/// Whether `GetSeqIdList` puts the title's first word in the place of `id`: a `general` id
+/// whose FASTA form holds `gnl|BL_ORD_ID`, or an id whose FASTA form holds `lcl|Subject_`.
+/// `fasta_form` holds the FASTA form afterwards (its earlier bytes are dropped).
+fn title_word_replaces(id: &ParsedSeqId, fasta_form: &mut Vec<u8>) -> bool {
+    fasta_form.clear();
+    fasta(id, fasta_form);
+    (matches!(id, ParsedSeqId::General(_)) && contains(fasta_form, b"gnl|BL_ORD_ID"))
+        || contains(fasta_form, b"lcl|Subject_")
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2417-2437

@@ -391,6 +391,30 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// Line DBID item s7sort, review 2 note a: BLASTN's model joins two `-subject` records whose
+// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as the writer does
+// (`joins_in_hit`), not only copies of one record: two hits otherwise.
+#[test]
+fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
+    let parsed = crate::report::db_subject::records_joined_in_hit();
+    let reading = crate::report::pairwise::PairwiseReading {
+        sort: crate::report::hit_sort::ReportSort::default(),
+        shown: crate::report::db_subject::Shown {
+            descriptions: 500,
+            alignments: 250,
+        },
+    };
+    let reads = pairwise_read_order(
+        &[hit_list(vec![(0, 1e-10), (1, 1e-9)], 2)],
+        |_| 0,
+        false,
+        reading,
+        |key| parsed[key as usize].as_deref(),
+    );
+    assert_eq!(reads.hits, [vec![0, 1]]);
+}
+
 // Review R2 finding 1: for an ungapped `-query_loc` search with one HSP lifted to >= 0 by the
 // `-query_loc` shift and one HSP still below 0 in record coordinates, `blastn_hsp_scores` equals
 // `HspScores::of` of the writer's shifted rows and `pairwise_read_order` matches `writer_reads`

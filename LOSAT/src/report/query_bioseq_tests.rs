@@ -4286,12 +4286,13 @@ fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
     assert!(!seen.scopes_take_other_letters(0, 9));
 }
 
-// Decision KB-84-2011-B1 keeps a find of several queries of outfmt 5's scope refused in a round
-// that makes a PSSM; the scopes' comparison of a split walk still refuses a find of one query
-// there whose walks take other letters: outfmt 5's scope finds a later batch's query by the
-// Seq-align id itself (`gb|AAQ00009|`, batch 3), which hides there the weak finds of the queries
-// that the call holds (`gb|AAQ00009.2|` of batch 1, first added, and `gb|AAQ00009.1|` of the
-// reporting batch 2), and the table's scope of the batch finds the reporting batch's query alone.
+// Decision KB-84-2011-B1 keeps a find of several queries refused in a round that makes a PSSM,
+// also the walk's of a split walk: outfmt 5's scope finds a later batch's query by the Seq-align
+// id itself (`gb|AAQ00009|`, batch 3), which hides there the weak finds of the queries that the
+// call holds (`gb|AAQ00009.2|` of batch 1, first added, and `gb|AAQ00009.1|` of the reporting
+// batch 2), and the walk of outfmt 5, which looks the id up among those, refuses its find of
+// several queries in the words of the batch's scope before the table's scope of the batch,
+// which finds the reporting batch's query alone, is compared with it.
 #[test]
 fn a_split_walk_refuses_a_pssm_where_a_later_batchs_own_record_hides_the_batchs_find() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -4353,19 +4354,19 @@ fn a_split_walk_refuses_a_pssm_where_a_later_batchs_own_record_hides_the_batchs_
             "BLASTP",
         )
     };
-    for (search_reads, effect) in [
-        (SearchReads::Psiblast, SEARCH_EFFECT),
-        (SearchReads::Deltablast, DELTA_SEARCH_EFFECT),
-    ] {
+    for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
         let refused = checked(search_reads).unwrap_err();
         assert!(!refused.is::<AfterRoundReport>(), "{refused}");
+        let refused = refused.to_string();
         assert!(
-            refused.to_string().contains(&format!(
-                "has the Seq-align id gb|AAQ00009|, which the run's scope (outfmt 5) and the \
-                 scope of its query batch (the other formats) find as queries of other letters, \
-                 or as a query in one of them only: NCBI BLAST+ {effect}, of each format's own \
-                 scope"
-            )),
+            refused.contains(
+                "has the Seq-align id gb|AAQ00009|, which NCBI BLAST+'s scope can match weakly \
+                 to the id of a query read with -parse_deflines"
+            ),
+            "{refused}"
+        );
+        assert!(
+            !refused.contains("which the run's scope (outfmt 5) and the scope of"),
             "{refused}"
         );
     }
@@ -4457,6 +4458,101 @@ fn check_keeps_several_queries_refused_in_a_round_that_makes_a_pssm() {
         assert!(passed.is_ok(), "{query}: {passed:?}");
         assert_eq!(noted, Some(b"gb|AAQ00002.2|".to_vec()), "{query}");
     }
+}
+
+// Decision KB-84-2011-B1 with outfmt 5 alone (no split walk): outfmt 5's scope finds a later
+// batch's query by the Seq-align id itself (`gb|AAQ00009|`, batch 3, the sequence's own record),
+// which hides there the weak finds of the queries that the call holds (`gb|AAQ00009.2|` of batch
+// 1, first added, and `gb|AAQ00009.1|` of the reporting batch 2); the walk looks the id up among
+// those. A round that makes a PSSM keeps that find of several queries refused in the words of
+// the batch's scope, not as the later query's own record (`own_record_of_another_batch`, which
+// would pass with nothing noted); a round that makes no PSSM notes the first added (item b5-2 of
+// line RG-KB).
+#[test]
+fn check_keeps_the_walks_find_of_several_queries_refused_behind_a_later_own_record() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let first = read(b">gb|AAQ00009.2| two\nMKV\n");
+    let second = read(b">gb|AAQ00009.1| one\nMKW\n");
+    let third = read(b">gb|AAQ00009| nine\nMKL\n");
+    let records: Vec<&crate::record::FastaRecord> =
+        first.iter().chain(&second).chain(&third).collect();
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+    scopes.add_batch(&first, &[false], 0).unwrap();
+    scopes.add_batch(&second, &[false], 1).unwrap();
+    scopes.add_batch(&third, &[false], 2).unwrap();
+    // The callers give the records of the reporting batch and the earlier ones (`query < end`),
+    // and those of the other batches apart (`OtherBatches`).
+    let held = |query: usize| {
+        records
+            .get(query)
+            .filter(|_| query < 2)
+            .map(|record| QueryRecordRef::of(record))
+    };
+    let other = |item: usize| records.get(item).map(|record| QueryRecordRef::of(record));
+    let letters = |_: u32| Some(b"MKL".to_vec());
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(5);
+    let checked = |search_reads| {
+        let writers = FoundWriters {
+            search_reads,
+            ..blastp_writers(vec![FoundWriter::Xml])
+        };
+        let mut seen = FoundShown::default();
+        let checked = check(
+            &mut seen,
+            &db_record(&[("gb|AAQ00009|", "nine", None)]),
+            Named::Database(&oid),
+            (1, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &SeenRun {
+                can_show: true,
+                known: 0..usize::MAX,
+                record: &held,
+                skipped: &no_skipped,
+                protein: true,
+                writers: Some(&writers),
+                shown: Default::default(),
+                taxdb: false,
+                loads_found: false,
+                load_texts: false,
+                found: NOT_COMPARED,
+                other_batches: Some(OtherBatches {
+                    record: &other,
+                    letters: &letters,
+                }),
+            },
+            "BLASTP",
+        );
+        let noted = seen.of(1, 1).map(|bioseq| bioseq.tabular_ids()[0].clone());
+        (checked, noted)
+    };
+    for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
+        let (refused, noted) = checked(search_reads);
+        let refused = refused.unwrap_err();
+        assert!(!refused.is::<AfterRoundReport>(), "{refused}");
+        assert!(
+            refused.to_string().contains(
+                "has the Seq-align id gb|AAQ00009|, which NCBI BLAST+'s scope can match weakly \
+                 to the id of a query read with -parse_deflines"
+            ),
+            "{refused}"
+        );
+        assert_eq!(noted, None);
+    }
+    let (passed, noted) = checked(SearchReads::None);
+    assert!(passed.is_ok(), "{passed:?}");
+    assert_eq!(noted, Some(b"gb|AAQ00009.2|".to_vec()));
 }
 
 // Line RG item X7-2h (lead decision ad-RG-XT-78, 2026-12-16): the refusal of a find of several

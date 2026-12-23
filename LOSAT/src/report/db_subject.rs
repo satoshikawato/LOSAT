@@ -462,6 +462,24 @@ pub(crate) fn pass_pieces(ids: &[&ParsedSeqId]) -> Option<Vec<u32>> {
     if ids.len() <= PASS_ONE_PIECE_IDS {
         return Some(pieces);
     }
+    // Each id's handle by its bytes (`mask_handle::compact_handle_key_into`: equal exactly where
+    // the handles are), in one buffer for the call: `spans[at]` is where id `at`'s lies.
+    let mut forms = Vec::new();
+    let mut spans = Vec::with_capacity(ids.len());
+    for &id in ids {
+        let start = forms.len();
+        if !matches!(
+            crate::seqid::mask_handle::compact_handle_key_into(id, &mut forms),
+            Ok(true)
+        ) {
+            return None;
+        }
+        spans.push((start, forms.len()));
+    }
+    let form = |at: usize| &forms[spans[at].0..spans[at].1];
+    // The order of distinct handles that the sort does not tell apart: their 128-bit keys
+    // (`handle_key`), as before, then their bytes, which keep the ids of one handle together
+    // where two keys are equal.
     let mut keyed = ids
         .iter()
         .enumerate()
@@ -471,17 +489,22 @@ pub(crate) fn pass_pieces(ids: &[&ParsedSeqId]) -> Option<Vec<u32>> {
         crate::seqid::defline_set::compare_sortable(ids[a], ids[b])
             .unwrap_or(std::cmp::Ordering::Equal)
     };
-    keyed.sort_unstable_by(|a, b| sortable(a.1, b.1).then(a.0.cmp(&b.0)));
+    keyed.sort_unstable_by(|a, b| {
+        sortable(a.1, b.1)
+            .then(a.0.cmp(&b.0))
+            .then_with(|| form(a.1).cmp(form(b.1)))
+    });
+    let other = |a: &(HandleKey, usize), b: &(HandleKey, usize)| form(a.1) != form(b.1);
     let distinct = 1 + keyed
         .windows(2)
-        .filter(|pair| pair[0].0 != pair[1].0)
+        .filter(|pair| other(&pair[0], &pair[1]))
         .count();
     if distinct <= PASS_ONE_PIECE_IDS {
         return Some(pieces);
     }
     let (mut piece, mut id, mut next_piece) = (0u32, 0usize, pass_piece_ids(distinct));
     for at in 0..keyed.len() {
-        if at > 0 && keyed[at].0 != keyed[at - 1].0 {
+        if at > 0 && other(&keyed[at], &keyed[at - 1]) {
             id += 1;
             if id == next_piece {
                 next_piece += pass_piece_ids(distinct - id);
@@ -618,11 +641,21 @@ fn display_other_id_of<'a>(
         };
         return has_key.then_some(display);
     }
-    let display_handle = handle_key(display)?;
-    if Some(display_handle) == handle_key(alignment_id) {
+    // The two handles, compared by their bytes (`mask_handle::compact_handle_key_into`: equal
+    // exactly where the handles are); `None` where the display id has none.
+    let mut forms = Vec::new();
+    if !matches!(
+        crate::seqid::mask_handle::compact_handle_key_into(display, &mut forms),
+        Ok(true)
+    ) {
         return None;
     }
-    Some(display)
+    let display_end = forms.len();
+    let same = matches!(
+        crate::seqid::mask_handle::compact_handle_key_into(alignment_id, &mut forms),
+        Ok(true)
+    ) && forms[..display_end] == forms[display_end..];
+    (!same).then_some(display)
 }
 
 fn display_keys_of(set: &crate::seqid::DeflineSet, alignment_id: &ParsedSeqId) -> Option<IdKeys> {
@@ -13782,12 +13815,6 @@ impl RunLoads {
             walk.as_mut().expect("set above")
         })
     }
-}
-
-/// The keys of the Seq-align id of `subject` as NCBI's scope finds it
-/// (`defline_set::scope_keys`).
-pub fn scope_keys(subject: &ParsedSubject, keys: &mut Vec<u64>) {
-    crate::seqid::defline_set::scope_keys(&subject.alignment_id, keys);
 }
 
 #[cfg(test)]

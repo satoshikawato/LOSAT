@@ -3848,7 +3848,7 @@ fn holds_handle(db: &SeqDb, ordinal: u32, handle: &[u8], lines: Lines) -> bool {
 }
 
 /// The keys by which the lines of a sequence hold Seq-ids that NCBI's places give for another
-/// sequence's Seq-align id: the same choices as [`HeaderReader::holds_key`] and
+/// sequence's Seq-align id: the keys of the choices of [`HeaderReader::holds_id`] and
 /// [`holds_handle`], kept as keys so that a run's reads can be compared without reading the
 /// headers again (`blastp::blast_engine::archive_reads`).
 #[derive(Debug, Default)]
@@ -3881,8 +3881,8 @@ pub(crate) fn held_keys(set: &crate::seqid::DeflineSet) -> HeldKeys {
 }
 
 /// What a Seq-align id asks for ([`held_keys`] holds it): its handle's key, and its scope keys and
-/// weak keys, as [`CaseHolders`] and [`WeakMatches`] ask. `None` for the handle where the id has
-/// none, and `Err` where it is not known.
+/// weak keys, the keys of what [`CaseHolders`] and [`WeakMatches`] ask. `None` for the handle
+/// where the id has none, and `Err` where it is not known.
 pub(crate) fn asked_keys(
     id: &crate::seqid::ParsedSeqId,
 ) -> (Result<Option<Vec<u8>>, ()>, Vec<u64>) {
@@ -3908,8 +3908,8 @@ struct CaseHolders<'r, 'd> {
     reader: &'r HeaderReader<'d>,
     folded: Vec<u32>,
     variants: Vec<u32>,
-    /// The scope keys of the Seq-align id (`defline_set::scope_keys`).
-    keys: Vec<u64>,
+    /// The Seq-align id.
+    id: &'r crate::seqid::ParsedSeqId,
     /// The key of the Seq-align id's own handle, where a key in another letter case found one.
     handle: Option<Vec<u8>>,
 }
@@ -3917,8 +3917,9 @@ struct CaseHolders<'r, 'd> {
 impl<'r, 'd> CaseHolders<'r, 'd> {
     /// The OIDs, of `oids` (every OID of the lookup of the Seq-align id) and those found in
     /// another letter case, of the sequences whose lines `lines` hold an id that NCBI's scope
-    /// takes for it: a scope key of it, or for one found under a key in another letter case, an
-    /// id of its own handle. In their order, each as often as found.
+    /// takes for it: an id of its own scope form (`relation::own_scope_equal`), or for one found
+    /// under a key in another letter case, an id of its own handle. In their order, each as often
+    /// as found.
     fn holders<'s>(
         &'s self,
         oids: &'s [u32],
@@ -3936,47 +3937,53 @@ impl<'r, 'd> CaseHolders<'r, 'd> {
                         .as_deref()
                         .is_some_and(|handle| holds_handle(reader.db, other, handle, lines))
                 } else {
-                    reader.holds_key(
-                        other,
-                        &self.keys,
-                        crate::seqid::defline_set::scope_keys,
-                        lines,
-                    )
+                    reader.holds_id(other, self.id, own_scope_held, lines)
                 }
             })
             .map(|(oid, _)| oid)
     }
 }
 
+/// Whether the id `held` of a sequence's lines is one that NCBI's scope takes for the Seq-align id
+/// `asked` itself (`relation::own_scope_equal`; [`CaseHolders`]).
+fn own_scope_held(held: &crate::seqid::ParsedSeqId, asked: &crate::seqid::ParsedSeqId) -> bool {
+    crate::seqid::relation::own_scope_equal(held, asked)
+}
+
+/// Whether the Seq-align id `asked` matches the id `held` of a sequence's lines weakly, as the
+/// keys meet (`relation::weak_meets`: a weak form of `asked` is a kind form of `held`;
+/// [`WeakMatches`]).
+fn weak_held(held: &crate::seqid::ParsedSeqId, asked: &crate::seqid::ParsedSeqId) -> bool {
+    crate::seqid::relation::weak_meets(asked, held)
+}
+
 /// What [`HeaderReader::weak_matches`] finds for a Seq-align id.
-enum WeakMatches {
-    /// It matches nothing weakly (no weak keys).
+enum WeakMatches<'s> {
+    /// It matches nothing weakly (`relation::matches_any_weakly`).
     None,
     /// A version 5 database cannot list what it matches weakly (a name, a `pir` or `prf` id).
     Unlisted,
-    /// Its weak keys (`id_scope::weak_keys`) and the OIDs of the sequences that may hold one.
-    Found { keys: Vec<u64>, oids: Vec<u32> },
+    /// The Seq-align id and the OIDs of the sequences that may hold an id that it matches weakly.
+    Found {
+        id: &'s crate::seqid::ParsedSeqId,
+        oids: Vec<u32>,
+    },
 }
 
-impl WeakMatches {
-    /// The OIDs found whose lines `lines` hold an id of a weak key (`id_scope::kind_keys`), in
-    /// their order, each as often as found.
+impl WeakMatches<'_> {
+    /// The OIDs found whose lines `lines` hold an id that the Seq-align id matches weakly
+    /// (`relation::weak_meets`), in their order, each as often as found.
     fn holders<'s, 'a>(
         &'s self,
         reader: &'s HeaderReader<'a>,
         lines: Lines,
     ) -> impl Iterator<Item = u32> + use<'s, 'a> {
-        let (keys, oids): (&[u64], &[u32]) = match self {
-            WeakMatches::Found { keys, oids } => (keys, oids),
-            WeakMatches::None | WeakMatches::Unlisted => (&[], &[]),
+        let (id, oids): (Option<&'s crate::seqid::ParsedSeqId>, &'s [u32]) = match self {
+            WeakMatches::Found { id, oids } => (Some(*id), oids),
+            WeakMatches::None | WeakMatches::Unlisted => (None, &[]),
         };
         oids.iter().copied().filter(move |&oid| {
-            reader.holds_key(
-                reader.db.ordinal_of(oid),
-                keys,
-                crate::seqid::id_scope::kind_keys,
-                lines,
-            )
+            id.is_some_and(|id| reader.holds_id(reader.db.ordinal_of(oid), id, weak_held, lines))
         })
     }
 }
@@ -4546,13 +4553,11 @@ impl<'a> HeaderReader<'a> {
     fn case_holders<'r>(
         &'r self,
         lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
-        subject: &crate::report::db_subject::ParsedSubject,
+        subject: &'r crate::report::db_subject::ParsedSubject,
     ) -> std::result::Result<CaseHolders<'r, 'a>, SeqDbError> {
         let id = subject.alignment_id();
         let folded = lookup.case_folded_oids(id)?;
         let variants = lookup.case_variant_oids(id)?;
-        let mut keys = Vec::new();
-        crate::report::db_subject::scope_keys(subject, &mut keys);
         // A sequence found under a key in another letter case holds such an id where it holds one
         // of the Seq-align id's own handle, which keeps the alternatives and releases of a name
         // apart (`gb||locusy` and `emb||LOCUSY`, `sp||NAMEY` and `tr||namey`: review 1 of line DBID
@@ -4568,7 +4573,7 @@ impl<'a> HeaderReader<'a> {
             reader: self,
             folded,
             variants,
-            keys,
+            id,
             handle,
         })
     }
@@ -4582,25 +4587,23 @@ impl<'a> HeaderReader<'a> {
     // `blastdb-ids-20261021/R/weak/REVIEW_weak_1.md` H1). A version 4 database's ISAM keys are in
     // lower case without the alternative.
     /// The sequences of the database that hold an id that the Seq-align id of `subject` matches
-    /// weakly (`seqid::id_scope::weak_keys`), as `lookup` finds them: among the sequences that its
+    /// weakly (`seqid::relation::weak_meets`), as `lookup` finds them: among the sequences that its
     /// lookup gives (`oids`: in both versions an accession without a version gives its versions,
     /// in version 4 a name its holders) and that the lookup of its name alone gives. In version 5
     /// a Seq-align id with a name, or a `pir` or `prf` one, with weak keys cannot be listed
     /// (`WeakMatches::Unlisted`). The one search of the weak matches of NCBI's scope that LOSAT
     /// makes in the database (`unrecorded_holders`).
-    fn weak_matches(
+    fn weak_matches<'s>(
         &self,
         lookup: &crate::seqdb::lookup::SeqidLookup<'_>,
-        subject: &crate::report::db_subject::ParsedSubject,
+        subject: &'s crate::report::db_subject::ParsedSubject,
         oids: &[u32],
-    ) -> Result<WeakMatches, SeqDbError> {
+    ) -> Result<WeakMatches<'s>, SeqDbError> {
         let id = subject.alignment_id();
         let Some(text) = id.textseq() else {
             return Ok(WeakMatches::None);
         };
-        let mut keys = Vec::new();
-        crate::seqid::id_scope::weak_keys(id, &mut keys);
-        if keys.is_empty() {
+        if !crate::seqid::relation::matches_any_weakly(id) {
             return Ok(WeakMatches::None);
         }
         let pir_or_prf = matches!(
@@ -4629,7 +4632,7 @@ impl<'a> HeaderReader<'a> {
             let _ = lookup.take_utf8();
             found.extend(alone?);
         }
-        Ok(WeakMatches::Found { keys, oids: found })
+        Ok(WeakMatches::Found { id, oids: found })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-406
@@ -4665,25 +4668,20 @@ impl<'a> HeaderReader<'a> {
         other
     }
 
-    /// Whether a Seq-id of the lines `lines` of the sequence `ordinal` has one of the keys `keys`
-    /// that `key_of` gives (`defline_set::scope_keys`: NCBI's scope can show it for a Seq-align id
-    /// of those keys; `id_scope::kind_keys`: for a Seq-align id whose `weak_keys` they are).
-    fn holds_key(
+    /// Whether a Seq-id of the lines `lines` of the sequence `ordinal` is one that `held_for`
+    /// takes for the Seq-align id `asked` ([`own_scope_held`]: NCBI's scope can show it for that
+    /// id; [`weak_held`]: for a Seq-align id that matches it weakly).
+    fn holds_id(
         &self,
         ordinal: u32,
-        keys: &[u64],
-        key_of: fn(&crate::seqid::model::ParsedSeqId, &mut Vec<u64>),
+        asked: &crate::seqid::ParsedSeqId,
+        held_for: fn(&crate::seqid::ParsedSeqId, &crate::seqid::ParsedSeqId) -> bool,
         lines: Lines,
     ) -> bool {
         let Ok(crate::seqdb::SequenceHeader::Parsed(set)) = self.db.read_header(ordinal) else {
             return false;
         };
-        let mut held = Vec::new();
-        let holds = lines.ids(&set).any(|id| {
-            held.clear();
-            key_of(id, &mut held);
-            held.iter().any(|key| keys.contains(key))
-        });
+        let holds = lines.ids(&set).any(|held| held_for(held, asked));
         holds
     }
 
@@ -7999,48 +7997,65 @@ struct BeforePrefetch {
 // that sequence's slot up again after its load by `gb|AAA00001.1|`: twice; with the handles'
 // order the other way round, once).
 /// NCBI's name of the blob that a load of a sequence reads for a Seq-align id
-/// ([`VolumeLookups::offset_slot`]): the id's Seq-id handle, and the keys by which NCBI's scope
-/// matches that id with the ids of a Bioseq that it holds ([`blob_name`]).
+/// ([`VolumeLookups::offset_slot`]): the id's Seq-id handle, and the id itself, by which NCBI's
+/// scope matches it with the ids of a Bioseq that it holds ([`blob_name`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct BlobName {
-    /// The key of the id's `CSeq_id_Handle` (`seqid::mask_handle::mask_handle_key`); `None`
-    /// where NCBI makes a new handle at each call (a Textseq-id with neither accession nor name)
-    /// or where no pure function knows it (a giim id).
+    /// The id's `CSeq_id_Handle` ([`handle_form`]); `None` where NCBI makes a new handle at each
+    /// call (a Textseq-id with neither accession nor name) or where no pure function knows it (a
+    /// giim id).
     handle: Option<Vec<u8>>,
-    /// The id's scope keys (`defline_set::scope_keys`) and its weak keys
-    /// (`id_scope::weak_keys`).
-    finds: (Vec<u64>, Vec<u64>),
-    /// The keys of the ids of the blob's Bioseq (the definition line that the load targets).
-    holds: BioseqKeys,
+    /// The id (`None`: a read by the OID, which no id names).
+    id: Option<crate::seqid::ParsedSeqId>,
+    /// The ids of the blob's Bioseq (the definition line that the load targets).
+    holds: BioseqIds,
 }
 
-/// The keys of the ids of a Bioseq by which NCBI's scope finds it for an id ([`BlobName`]): their
-/// handles, their scope keys, and the keys that weak matches find (`id_scope::kind_keys`).
+/// The ids of a Bioseq by which NCBI's scope finds it for an id ([`BlobName`]), and their
+/// handles ([`handle_form`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct BioseqKeys {
+struct BioseqIds {
     handles: Vec<Vec<u8>>,
-    scope: Vec<u64>,
-    kinds: Vec<u64>,
+    ids: Vec<crate::seqid::ParsedSeqId>,
 }
 
 impl BlobName {
-    /// Whether NCBI's scope can give the Bioseq whose ids have the keys `bioseq` for this id
-    /// without a load: one of its handle, an id that the scope takes for it, or a weak match.
-    fn found_in(&self, bioseq: &BioseqKeys) -> bool {
+    /// Whether NCBI's scope can give the Bioseq whose ids are `bioseq` for this id without a load:
+    /// one of its handle, an id that the scope takes for it (`relation::own_scope_equal`), or a
+    /// weak match (`relation::weak_meets`).
+    fn found_in(&self, bioseq: &BioseqIds) -> bool {
         self.handle
             .as_ref()
             .is_some_and(|handle| bioseq.handles.contains(handle))
-            || self.finds.0.iter().any(|key| bioseq.scope.contains(key))
-            || self.finds.1.iter().any(|key| bioseq.kinds.contains(key))
+            || self.id.as_ref().is_some_and(|id| {
+                bioseq.ids.iter().any(|held| {
+                    crate::seqid::relation::own_scope_equal(id, held)
+                        || crate::seqid::relation::weak_meets(id, held)
+                })
+            })
     }
 }
 
-/// A blob of [`VolumeLookups::slot_blobs`]: its handle, its Bioseq's keys ([`BlobName`]), and
+/// The `CSeq_id_Handle` of `id` in its compact form (`seqid::mask_handle::compact_handle_key_into`:
+/// two ids' forms are equal exactly where their handles are), by which a run's loads tell their
+/// handles apart ([`BlobName`], [`load_places`]); `None` where NCBI makes a new handle at each
+/// call (a Textseq-id with neither accession nor name) or where no pure function knows it (a giim
+/// id).
+fn handle_form(id: &crate::seqid::ParsedSeqId) -> Option<Vec<u8>> {
+    let mut form = Vec::new();
+    matches!(
+        crate::seqid::mask_handle::compact_handle_key_into(id, &mut form),
+        Ok(true)
+    )
+    .then_some(form)
+}
+
+/// A blob of [`VolumeLookups::slot_blobs`]: its handle, its Bioseq's ids ([`BlobName`]), and
 /// its scope lifetime state.
 #[derive(Clone, Debug)]
 struct SlotBlob {
     handle: Vec<u8>,
-    holds: BioseqKeys,
+    holds: BioseqIds,
     /// Whether NCBI loaded it for certain (else its scope may have given another blob's Bioseq
     /// for the id, so a later read by the handle may be its first load).
     sure: bool,
@@ -8069,8 +8084,8 @@ enum BlobRead {
 }
 
 /// NCBI's name of the blob of the sequence `blob` of `db` that a read by the Seq-align id of the
-/// subject `by` loads ([`BlobName`]): the id's handle and keys, and the keys of the ids of the
-/// definition line of `blob` that the load targets (`DeflineSet::bioseq_defline`; a sequence
+/// subject `by` loads ([`BlobName`]): the id and its handle, and the ids of the definition line of
+/// `blob` that the load targets and their handles (`DeflineSet::bioseq_defline`; a sequence
 /// without parsed Seq-ids is `gnl|BL_ORD_ID|<OID>`, its Bioseq's one id).
 fn blob_name(db: &SeqDb, blob: u32, by: u32, program: &str) -> Result<BlobName> {
     use crate::seqid::ParsedSeqId;
@@ -8096,24 +8111,13 @@ fn blob_name(db: &SeqDb, blob: u32, by: u32, program: &str) -> Result<BlobName> 
             .unwrap_or_default(),
         crate::seqdb::SequenceHeader::Ordinal(_) => vec![ordinal_id(blob)],
     };
-    let mut holds = BioseqKeys::default();
-    for held in &line {
-        holds.handles.extend(
-            crate::seqid::mask_handle::mask_handle_key(held)
-                .ok()
-                .flatten(),
-        );
-        crate::seqid::defline_set::scope_keys(held, &mut holds.scope);
-        crate::seqid::id_scope::kind_keys(held, &mut holds.kinds);
-    }
-    let mut finds = (Vec::new(), Vec::new());
-    crate::seqid::defline_set::scope_keys(&id, &mut finds.0);
-    crate::seqid::id_scope::weak_keys(&id, &mut finds.1);
+    let holds = BioseqIds {
+        handles: line.iter().filter_map(handle_form).collect(),
+        ids: line,
+    };
     Ok(BlobName {
-        handle: crate::seqid::mask_handle::mask_handle_key(&id)
-            .ok()
-            .flatten(),
-        finds,
+        handle: handle_form(&id),
+        id: Some(id),
         holds,
     })
 }
@@ -13359,10 +13363,10 @@ const PREFETCH_ONE_MAP_IDS: usize = crate::report::db_subject::PASS_ONE_PIECE_ID
 
 /// The key of the Seq-id handle of the Seq-align id of `subject` in NCBI's map of a batch's loads:
 /// its position among handles of different `m_Packed` (`seqid::mask_handle::mask_handle_order`)
-/// and its identity (`mask_handle_key`; `None` where no pure function knows it: a new handle for
+/// and its identity ([`handle_form`]; `None` where no pure function knows it: a new handle for
 /// each Seq-id, or a giim id). A sequence without parsed Seq-ids is `gnl|BL_ORD_ID|<OID>`.
 fn prefetch_load_key(db: &SeqDb, subject: &PrefetchSubject<'_>) -> (u64, Option<Vec<u8>>) {
-    use crate::seqid::mask_handle::{mask_handle_key, mask_handle_order, mask_handle_packed};
+    use crate::seqid::mask_handle::{mask_handle_order, mask_handle_packed};
     let ordinal_id;
     let id = match subject.parsed {
         Some(parsed) => parsed.alignment_id(),
@@ -13374,10 +13378,7 @@ fn prefetch_load_key(db: &SeqDb, subject: &PrefetchSubject<'_>) -> (u64, Option<
             &ordinal_id
         }
     };
-    (
-        mask_handle_order(mask_handle_packed(id)),
-        mask_handle_key(id).ok().flatten(),
-    )
+    (mask_handle_order(mask_handle_packed(id)), handle_form(id))
 }
 
 /// [`LoadBeforeStop`] of each of `subjects` (a stopping batch's reported sequences, in any order,
@@ -13433,9 +13434,10 @@ fn load_places(
         .map(|subject| prefetch_load_key(db, subject))
         .collect();
     let mut ordinals = std::collections::HashSet::new();
-    let mut handles: std::collections::HashMap<&[u8], u32> = Default::default();
+    // Each handle (its bytes) with the first subject, of a sequence not seen before, that has it.
+    let mut handles: std::collections::HashMap<&[u8], usize> = Default::default();
     let mut shared = std::collections::HashSet::new();
-    for (subject, (_, handle)) in subjects.iter().zip(&keys) {
+    for (index, (subject, (_, handle))) in subjects.iter().zip(&keys).enumerate() {
         if !ordinals.insert(subject.ordinal) {
             continue;
         }
@@ -13444,25 +13446,24 @@ fn load_places(
         };
         match handles.entry(handle) {
             std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(subject.ordinal);
+                entry.insert(index);
             }
             std::collections::hash_map::Entry::Occupied(entry) => {
-                shared.insert(*entry.get());
+                shared.insert(subjects[*entry.get()].ordinal);
                 shared.insert(subject.ordinal);
             }
         }
     }
-    subjects
-        .iter()
-        .zip(&keys)
-        .map(|(subject, (order, handle))| LoadPlace {
+    let mut places = Vec::with_capacity(subjects.len());
+    for (index, (subject, (order, handle))) in subjects.iter().zip(&keys).enumerate() {
+        // The handle's number: its first subject's index, from the one map of the bytes (a
+        // sequence seen again with another handle adds its own).
+        let handle = handle
+            .as_deref()
+            .map(|handle| *handles.entry(handle).or_insert(index));
+        places.push(LoadPlace {
             order: *order,
-            handle: handle.as_ref().map(|handle| {
-                use std::hash::{Hash, Hasher};
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                handle.hash(&mut hasher);
-                hasher.finish()
-            }),
+            handle,
             many,
             stops: subject.stops(),
             unknown: many.or_else(|| {
@@ -13470,8 +13471,9 @@ fn load_places(
                     .contains(&subject.ordinal)
                     .then_some("another subject of the batch has the same Seq-align id")
             }),
-        })
-        .collect()
+        });
+    }
+    places
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3346-3366
@@ -13543,9 +13545,12 @@ struct LoadPlace {
     stops: bool,
     /// Why LOSAT does not know its place, whatever the stops' keys.
     unknown: Option<&'static str>,
-    /// Its handle's identity (a hash of [`prefetch_load_key`]'s; `None` where no pure function
-    /// knows it): two subjects of one handle are one load of NCBI's map.
-    handle: Option<u64>,
+    /// Its handle's number within the places of one [`load_places`] call (the index of the first
+    /// subject with the handle of [`prefetch_load_key`], by its bytes; `None` where no pure
+    /// function knows it): two subjects of one handle are one load of NCBI's map. Every caller
+    /// of [`LoadPlace::order_unknown`] compares places of one call (`ordinal_prefetch_places`
+    /// keeps the numbers of its call).
+    handle: Option<usize>,
     /// Why LOSAT knows the order of none of the batch's loads ([`MANY_IDS`], [`UNNAMED_MAP`]).
     many: Option<&'static str>,
 }

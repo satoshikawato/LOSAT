@@ -72,21 +72,25 @@ pub(crate) fn mask_handle_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, TreeH
 }
 
 /// Key byte sink: writes into a stack buffer for typical Seq-ids (zero heap allocation) and spills
-/// to a `Vec<u8>` only when a key exceeds the inline capacity.
-enum StackKeyBuf {
+/// to a `Vec<u8>` only when a key exceeds the inline capacity. Also the sink of the forms of the
+/// scope's keys (`seqid::defline_set::scope_streams`, `seqid::relation`'s kind and weak forms):
+/// as a [`std::hash::Hasher`] it keeps the bytes that a key's `Hash` calls write, the form by
+/// which two ids are compared exactly where their 64-bit key only finds them.
+#[derive(Clone)]
+pub(crate) enum StackKeyBuf {
     Stack { buf: [u8; 128], len: usize },
     Heap(Vec<u8>),
 }
 
 impl StackKeyBuf {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::Stack {
             buf: [0; 128],
             len: 0,
         }
     }
 
-    fn as_slice(&self) -> &[u8] {
+    pub(crate) fn as_slice(&self) -> &[u8] {
         match self {
             Self::Stack { buf, len } => &buf[..*len],
             Self::Heap(vec) => vec.as_slice(),
@@ -94,9 +98,48 @@ impl StackKeyBuf {
     }
 }
 
+impl Default for StackKeyBuf {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// No NCBI counterpart: the form of a key is the byte stream that its `Hash` calls write. std's
+// `DefaultHasher` (SipHash-1-3 with keys 0 and 0) overrides only `write` and `write_str` (whose
+// default this sink keeps: the bytes, then 0xff), so it hashes integers as the native bytes that
+// the default methods give `write`, as here, and the key is the SipHash-1-3 of the form.
+impl std::hash::Hasher for StackKeyBuf {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        KeySink::extend_from_slice(self, bytes);
+    }
+
+    /// The key of the form: `DefaultHasher` of its bytes, the value that the key function
+    /// computes from the same `Hash` calls (never a constant: two forms keep their keys apart as
+    /// far as the key does).
+    fn finish(&self) -> u64 {
+        use std::hash::Hasher as _;
+        let mut hasher = std::hash::DefaultHasher::new();
+        hasher.write(self.as_slice());
+        hasher.finish()
+    }
+}
+
 trait KeySink {
     fn push(&mut self, byte: u8);
     fn extend_from_slice(&mut self, bytes: &[u8]);
+    /// The length `len` of the bytes that follow: 4 bytes, little-endian (as a `u32`), in a key;
+    /// LEB128 in the compact form ([`compact_handle_key_into`]).
+    #[inline]
+    fn length(&mut self, len: usize) {
+        self.extend_from_slice(&(len as u32).to_le_bytes());
+    }
+    /// The number `value`: 4 bytes, little-endian, in a key; zigzag-coded LEB128 in the compact
+    /// form.
+    #[inline]
+    fn int32(&mut self, value: i32) {
+        self.extend_from_slice(&value.to_le_bytes());
+    }
 }
 
 impl KeySink for Vec<u8> {
@@ -144,6 +187,44 @@ impl KeySink for StackKeyBuf {
             }
             Self::Heap(vec) => vec.extend_from_slice(bytes),
         }
+    }
+}
+
+/// The sink of the compact form of a handle key ([`compact_handle_key_into`]): the bytes of the
+/// key but each length ([`KeySink::length`]) and number ([`KeySink::int32`]) in LEB128, a number
+/// zigzag-coded first.
+struct CompactKey<'k>(&'k mut Vec<u8>);
+
+impl CompactKey<'_> {
+    fn leb128(&mut self, mut value: u64) {
+        while value >= 0x80 {
+            self.0.push((value & 0x7f) as u8 | 0x80);
+            value >>= 7;
+        }
+        self.0.push(value as u8);
+    }
+}
+
+impl KeySink for CompactKey<'_> {
+    #[inline]
+    fn push(&mut self, byte: u8) {
+        self.0.push(byte);
+    }
+
+    #[inline]
+    fn extend_from_slice(&mut self, bytes: &[u8]) {
+        self.0.extend_from_slice(bytes);
+    }
+
+    #[inline]
+    fn length(&mut self, len: usize) {
+        // The key's `u32` of the length, so that the two forms read one length alike.
+        self.leb128(u64::from(len as u32));
+    }
+
+    #[inline]
+    fn int32(&mut self, value: i32) {
+        self.leb128(u64::from(((value << 1) ^ (value >> 31)) as u32));
     }
 }
 
@@ -217,6 +298,20 @@ pub(crate) fn mask_handle_key_into(
     key: &mut Vec<u8>,
 ) -> Result<bool, TreeHandle> {
     mask_handle_key_into_sink(id, key)
+}
+
+/// [`mask_handle_key_into`] in a compact form: the same writer, each length and number of the key
+/// in LEB128 (a number zigzag-coded first) instead of 4 bytes, so that `gb|AB123456.1|` takes 13
+/// bytes instead of 19. The writer gives a Seq-id one sequence of bytes, lengths and numbers, of
+/// which a key and a compact form are each a code that reads back alone (a length or number of a
+/// key is 4 bytes, of a compact form a LEB128 run), so two Seq-ids' compact forms are equal
+/// exactly where their keys are: one handle. For a store that keeps the handles it compares
+/// (`seqid::relation::QueryHandles`). Where it gives `Ok(false)` it may have written a part.
+pub(crate) fn compact_handle_key_into(
+    id: &ParsedSeqId,
+    key: &mut Vec<u8>,
+) -> Result<bool, TreeHandle> {
+    mask_handle_key_into_sink(id, &mut CompactKey(key))
 }
 
 fn mask_handle_key_into_sink(id: &ParsedSeqId, key: &mut impl KeySink) -> Result<bool, TreeHandle> {
@@ -972,7 +1067,7 @@ fn push_object_handle_body(key: &mut impl KeySink, db: Option<&[u8]>, tag: Objec
     match tag {
         ObjectTagRef::Id(id) => {
             key.push(b'i');
-            key.extend_from_slice(&id.to_le_bytes());
+            key.int32(id);
         }
         ObjectTagRef::Str(text) => {
             key.push(b's');
@@ -1001,13 +1096,13 @@ fn push_date(key: &mut impl KeySink, date: &Date) {
 }
 
 fn push_bytes(key: &mut impl KeySink, bytes: &[u8]) {
-    key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    key.length(bytes.len());
     key.extend_from_slice(bytes);
 }
 
 /// `push_bytes` of the bytes in lower case (ASCII).
 fn push_lower(key: &mut impl KeySink, bytes: &[u8]) {
-    key.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+    key.length(bytes.len());
     for &byte in bytes {
         key.push(byte.to_ascii_lowercase());
     }
@@ -1039,7 +1134,7 @@ fn push_opt_i32(key: &mut impl KeySink, value: Option<i32>) {
         None => key.push(0),
         Some(value) => {
             key.push(1);
-            key.extend_from_slice(&value.to_le_bytes());
+            key.int32(value);
         }
     }
 }

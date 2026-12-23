@@ -1082,6 +1082,434 @@ fn two_ids_whose_scope_keys_collide_are_two_bioseqs() {
     assert_eq!(loaded(&[b, a], &[], a), Found);
 }
 
+// Line RG-XT item X7-2n stage A: the one producer of the scope, kind and weak keys and of their
+// forms. For ids of every alternative, each key is `DefaultHasher` (SipHash-1-3, keys 0 and 0) of
+// its form (the bytes that its `Hash` calls write, which `StackKeyBuf` records), and keeps the
+// value that LOSAT computed before stage A (dev 6f624dea52; listed from the byte streams by the
+// item's `pins.py`, whose SipHash-1-3 gives the measured pair's key, and printed by dev's own
+// functions on ws).
+#[test]
+fn every_key_is_the_siphash_of_its_form_and_keeps_its_value() {
+    use crate::seqid::defline_set::{match_keys, match_streams};
+    use crate::seqid::model::{Dbtag, PdbSeqId, TextseqId};
+    use ParsedSeqId as P;
+    fn text(
+        accession: Option<&str>,
+        version: Option<i32>,
+        name: Option<&str>,
+        release: Option<&str>,
+    ) -> TextseqId {
+        let bytes = |text: Option<&str>| text.map(|text| text.as_bytes().to_vec());
+        TextseqId {
+            accession: bytes(accession),
+            version,
+            name: bytes(name),
+            release: bytes(release),
+        }
+    }
+    fn general(db: &[u8], tag: ObjectId) -> ParsedSeqId {
+        P::General(Dbtag {
+            db: db.to_vec(),
+            tag,
+        })
+    }
+    fn patent(seqid: i32, country: &[u8], number: &[u8]) -> ParsedSeqId {
+        P::Patent(PatentSeqId {
+            seqid,
+            cit: IdPat {
+                country: country.to_vec(),
+                id: PatentNumber::Number(number.to_vec()),
+                doc_type: None,
+            },
+        })
+    }
+    fn pdb(mol: &[u8], chain: Option<(i32, &[u8])>) -> ParsedSeqId {
+        P::Pdb(PdbSeqId {
+            mol: mol.to_vec(),
+            chain: chain.map(|(chain, _)| chain),
+            rel: None,
+            chain_id: chain.map(|(_, id)| id.to_vec()),
+        })
+    }
+    type Pins = (
+        &'static str,
+        ParsedSeqId,
+        &'static [u64],
+        &'static [u64],
+        &'static [u64],
+        Option<[u64; 4]>,
+    );
+    // (FASTA form, the id, scope keys, kind keys, weak keys, name_other_kind_keys)
+    let pins: [Pins; 21] = [
+        (
+            "lcl|abc",
+            P::Local(ObjectId::Str(b"abc".to_vec())),
+            &[0x11c7ff9a32580eb8],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "lcl|123",
+            P::Local(ObjectId::Id(123)),
+            &[0x7fe441acfba7f3c3],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "gnl|db|tag",
+            general(b"db", ObjectId::Str(b"tag".to_vec())),
+            &[0x5c06e968e087b37b],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "gnl|DB|123",
+            general(b"DB", ObjectId::Id(123)),
+            &[0x0fcc90f02eba4726],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "gi|12345",
+            P::Gi(12345),
+            &[0x7cdc6b51656822ab],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "bbs|123",
+            P::Gibbsq(123),
+            &[0x4c67c9223724f53e],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "bbm|77",
+            P::Gibbmt(77),
+            &[0x5664bc0f288b4d2b],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "pat|US|RE33188|1",
+            patent(1, b"US", b"RE33188"),
+            &[0xe1deeeacce49e508],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "pdb|1ABC|A",
+            pdb(b"1ABC", Some((65, b"A"))),
+            &[0x5b36e5d2cfab7489],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "pdb|1ABC|",
+            pdb(b"1ABC", None),
+            &[0xed63dc9505060eef],
+            &[],
+            &[],
+            None,
+        ),
+        (
+            "gb|AB123456.1|",
+            P::Genbank(text(Some("AB123456"), Some(1), None, None)),
+            &[0xaa368c7638d7ec0e],
+            &[0x122b93947f59525a],
+            &[],
+            None,
+        ),
+        (
+            "gb|AB123456|",
+            P::Genbank(text(Some("AB123456"), None, None, None)),
+            &[0x38f63123de1953ff],
+            &[0x08436435fba2211c],
+            &[0x122b93947f59525a],
+            None,
+        ),
+        (
+            "gb|AB123456.2|LOCUSX",
+            P::Genbank(text(Some("AB123456"), Some(2), Some("LOCUSX"), None)),
+            &[0xa5186888f1f97b24],
+            &[0x122b93947f59525a, 0xf48dfd85408d14d7],
+            &[
+                0x462de8d861fc386f,
+                0x7217f85af0314edb,
+                0xf63f4e86aec40b07,
+                0x7e8fa6bfecd6b051,
+            ],
+            Some([
+                0x462de8d861fc386f,
+                0x7217f85af0314edb,
+                0xf63f4e86aec40b07,
+                0x7e8fa6bfecd6b051,
+            ]),
+        ),
+        (
+            "ref|NP_000001.1|",
+            P::Other(text(Some("NP_000001"), Some(1), None, None)),
+            &[0x8bf7989c3ebd3eb5],
+            &[0xe8565a7a615152ca],
+            &[],
+            None,
+        ),
+        (
+            "gb||NAMEA",
+            P::Genbank(text(None, None, Some("NAMEA"), None)),
+            &[0x1edc4f35ebdf5d14],
+            &[0x98b7b133c8e69842, 0x8e9ecd0e5190582e],
+            &[
+                0x98b7b133c8e69842,
+                0x963a057628546b03,
+                0xffdb3e736d8677d9,
+                0x7788b1556f6d2191,
+                0x9f3ca11111d167d5,
+                0x09aad65fe829fc1a,
+                0x4bbfdedd2beb9150,
+                0x890c072294ba7bea,
+            ],
+            Some([
+                0x9f3ca11111d167d5,
+                0x09aad65fe829fc1a,
+                0x4bbfdedd2beb9150,
+                0x890c072294ba7bea,
+            ]),
+        ),
+        (
+            "sp||NAMEA_HUMAN",
+            P::Swissprot(text(None, None, Some("NAMEA_HUMAN"), Some("reviewed"))),
+            &[0xe04a75a930ad45b7],
+            &[0x1c592b1a4469f399],
+            &[
+                0x1c592b1a4469f399,
+                0x9221785b3c9cee3b,
+                0x1d71eec326149757,
+                0x56494684e24c91de,
+            ],
+            Some([
+                0x8e83953a1d7471c7,
+                0x1d71eec326149757,
+                0xf6d63ffb2a67e9a0,
+                0x56494684e24c91de,
+            ]),
+        ),
+        (
+            "tr||NAMEB_HUMAN",
+            P::Swissprot(text(None, None, Some("NAMEB_HUMAN"), Some("unreviewed"))),
+            &[0xff837f1129c67783],
+            &[0xd0577be0d6b6254d],
+            &[
+                0xd0577be0d6b6254d,
+                0x23c8ebe96494177b,
+                0xf7ea15fb1f7f1e26,
+                0x7bf9877f3a2d05d4,
+            ],
+            Some([
+                0x8cbebdf79e937ed1,
+                0xa3d6ed158758dd3d,
+                0xf7ea15fb1f7f1e26,
+                0x7bf9877f3a2d05d4,
+            ]),
+        ),
+        (
+            "sp|P01001|NAMEA (no release)",
+            P::Swissprot(text(Some("P01001"), None, Some("NAMEA"), None)),
+            &[0xd05dee48764091e6],
+            &[0x46eba4cdb6314ed7, 0x890c072294ba7bea],
+            &[
+                0x5c59d5d8869bf08c,
+                0x98b7b133c8e69842,
+                0x963a057628546b03,
+                0xffdb3e736d8677d9,
+                0x7788b1556f6d2191,
+            ],
+            Some([
+                0x98b7b133c8e69842,
+                0x963a057628546b03,
+                0xffdb3e736d8677d9,
+                0x7788b1556f6d2191,
+            ]),
+        ),
+        (
+            "gb||NAMEC release r1",
+            P::Genbank(text(None, None, Some("NAMEC"), Some("r1"))),
+            &[0x902d3278346eae4c],
+            &[0xbc26ecc1166b28c4, 0xd014c216c4dbce25],
+            &[0xd014c216c4dbce25, 0xbdc47b360d4b1da6],
+            Some([
+                0x2029082e009d997b,
+                0x079d442810094a75,
+                0xcacedc14a2da7442,
+                0x04d28dbb1bc6c65c,
+            ]),
+        ),
+        (
+            "gb|AC000001|NAMED release r2",
+            P::Genbank(text(Some("AC000001"), None, Some("NAMED"), Some("r2"))),
+            &[0x6d4e7670876b4fa7],
+            &[0xba2aaee3be4974e0, 0x2e633b2cb0ae25cd, 0x0b0baa5cb2ffe4bf],
+            &[0x9210828d2cf1806d, 0xca36b140a1c6dda2],
+            Some([
+                0x0cb6cd573cfc30b2,
+                0xa43fc6c898ae2b15,
+                0x0bff4c428e4e10fb,
+                0x654abe05ef074cce,
+            ]),
+        ),
+        (
+            "pir|AB12|",
+            P::Pir(text(Some("AB12"), None, None, None)),
+            &[0x5a3340a4fd313167],
+            &[0x13b3f4f6f54f8c65],
+            &[
+                0x590e326b43c5f3e1,
+                0x26809d547e58e574,
+                0xb4d7191667b88bed,
+                0x05b1e2712760fa21,
+                0x7fae5ee55fdc5013,
+                0x6cdd1d87902ab57d,
+                0x4eb1e480c1562523,
+                0x147df5e669f8b1dc,
+                0x806afe691ca7337f,
+                0xb9f88b27701a74fe,
+                0xf4eb2f4e6fceb041,
+            ],
+            None,
+        ),
+    ];
+    let siphash = |form: &StackKeyBuf| {
+        let mut hasher = DefaultHasher::new();
+        hasher.write(form.as_slice());
+        hasher.finish()
+    };
+    let mut changed = Vec::new();
+    for (label, id, scope, kind, weak, other_kind) in &pins {
+        // Each key is the SipHash-1-3 of its form, in the key function's order.
+        let forms_of = |each: &mut dyn FnMut(&mut dyn FnMut(StackKeyBuf))| {
+            let mut keys = Vec::new();
+            each(&mut |form: StackKeyBuf| {
+                assert_eq!(Hasher::finish(&form), siphash(&form), "{label}");
+                keys.push(siphash(&form));
+            });
+            keys
+        };
+        let (mut scope_now, mut kind_now, mut weak_now, mut matched): (
+            Vec<u64>,
+            Vec<u64>,
+            Vec<u64>,
+            Vec<u64>,
+        ) = Default::default();
+        scope_keys(id, &mut scope_now);
+        kind_keys(id, &mut kind_now);
+        weak_keys(id, &mut weak_now);
+        match_keys(id, &mut matched);
+        assert_eq!(
+            forms_of(&mut |emit| scope_streams::<StackKeyBuf>(id, emit)),
+            scope_now,
+            "{label}"
+        );
+        assert_eq!(
+            forms_of(&mut |emit| for_each_kind_stream::<StackKeyBuf>(id, emit)),
+            kind_now,
+            "{label}"
+        );
+        assert_eq!(
+            forms_of(&mut |emit| {
+                weak_streams_in::<StackKeyBuf>(id, NameBlockers::Unknown, u32::MAX, emit)
+            }),
+            weak_now,
+            "{label}"
+        );
+        assert_eq!(
+            forms_of(&mut |emit| match_streams::<StackKeyBuf>(id, emit)),
+            matched,
+            "{label}"
+        );
+        assert_eq!(
+            version_streams::<StackKeyBuf>(id).map(|(own, other)| (siphash(&own), siphash(&other))),
+            version_keys(id),
+            "{label}"
+        );
+        // Each key keeps its value.
+        let now = (scope_now, kind_now, weak_now, name_other_kind_keys(id));
+        if (&now.0[..], &now.1[..], &now.2[..], now.3) != (*scope, *kind, *weak, *other_kind) {
+            changed.push(format!("{label}: {now:016x?}"));
+        }
+    }
+    assert!(changed.is_empty(), "keys changed:\n{}", changed.join("\n"));
+}
+
+// Line RG-XT item X7-2n stage A: the forms decide where the keys only find. `own_scope_equal`
+// takes two ids for one exactly where their scope keys' parts are equal (any letter case of an
+// accession, a name, a local string or a general id; not another version, alternative of a name or
+// PDB chain), and `weak_meets` where a weak key of one id is a kind key of the other, as the keys
+// meet; neither takes the measured pair's ids for one.
+#[test]
+fn the_forms_meet_where_the_keys_meet_and_not_where_only_their_hashes_do() {
+    let (a, b) = (id("lcl|xa771b5cb1c74ca23"), id("lcl|x8ff1777548d9a7e4"));
+    assert!(!own_scope_equal(&a, &b));
+    assert!(own_scope_equal(&a, &id("lcl|XA771B5CB1C74CA23")));
+    for (one, other, equal) in [
+        ("gb|AB123456.1|", "emb|ab123456.1|", true),
+        ("gb|AB123456.1|", "gb|AB123456.2|", false),
+        ("gb|AB123456.1|", "gb|AB123456|", false),
+        ("gnl|db|tag", "gnl|DB|TAG", true),
+        ("lcl|abc", "lcl|ABC", true),
+        ("lcl|abc", "lcl|abd", false),
+        ("gb||NAMEA", "gb||namea", true),
+        ("gb||NAMEA", "emb||NAMEA", false),
+        ("pdb|1ABC|A", "pdb|1ABC|B", false),
+    ] {
+        let mut keys = (Vec::new(), Vec::new());
+        scope_keys(&id(one), &mut keys.0);
+        scope_keys(&id(other), &mut keys.1);
+        assert_eq!(keys.0 == keys.1, equal, "{one} {other} keys");
+        assert_eq!(
+            own_scope_equal(&id(one), &id(other)),
+            equal,
+            "{one} {other}"
+        );
+        assert_eq!(
+            own_scope_equal(&id(other), &id(one)),
+            equal,
+            "{other} {one}"
+        );
+    }
+    for (asked, held, meets) in [
+        ("gb|AB123456|", "gb|AB123456.1|", true),
+        ("gb|AB123456|", "emb|ab123456.3|", true),
+        ("gb|AB123456.1|", "gb|AB123456|", false),
+        ("gb|AB123456|", "gb|AB123457.1|", false),
+        ("gb||NAMEA", "gb|AAA00001.1|NAMEA", true),
+        ("sp|P01001.1|NAMEA", "tr||NAMEA", false),
+        ("pir|AB12|", "gb||AB12", true),
+        ("lcl|abc", "lcl|abc", false),
+    ] {
+        let (asked, held) = (id(asked), id(held));
+        let mut weak = Vec::new();
+        weak_keys(&asked, &mut weak);
+        let mut kinds = Vec::new();
+        kind_keys(&held, &mut kinds);
+        assert_eq!(
+            kinds.iter().any(|key| weak.contains(key)),
+            meets,
+            "{asked:?} {held:?} keys"
+        );
+        assert_eq!(weak_meets(&asked, &held), meets, "{asked:?} {held:?}");
+        assert_eq!(matches_any_weakly(&asked), !weak.is_empty(), "{asked:?}");
+    }
+}
+
 // NCBI 2.17.0's scope finds a name alone (`gb||AB12`) for a `pir` or `prf` accession alone
 // (`eOnlyName`), but where that accession packs (`pir|AB12|`) the tree of the name skips that
 // match when it holds an unpacked accession of the same prefix (`gb|AB34|NAMEX`), any letter

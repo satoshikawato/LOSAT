@@ -555,11 +555,22 @@ pub(crate) fn match_keys_hashed<H: std::hash::Hasher + Default>(
     id: &ParsedSeqId,
     mut emit: impl FnMut(u64),
 ) {
+    match_streams::<H>(id, |hasher| emit(hasher.finish()));
+}
+
+// No NCBI counterpart: the one producer of the keys of `match_keys` and of their forms.
+/// Calls `emit` with the hasher `H` of each key of [`match_keys`] after the key's values: the
+/// key's `Hash` calls, which [`match_keys_hashed`] finishes into a key and a recording sink
+/// (`mask_handle::StackKeyBuf`) keeps as the key's form, the bytes that the key hashes.
+pub(crate) fn match_streams<H: std::hash::Hasher + Default>(
+    id: &ParsedSeqId,
+    mut emit: impl FnMut(H),
+) {
     use std::hash::Hash;
     match_key_values(id, |parts, _| {
         let mut hasher = H::default();
         parts.hash(&mut hasher);
-        emit(hasher.finish());
+        emit(hasher);
     });
 }
 
@@ -1218,11 +1229,27 @@ pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1502
 /// Calls `emit` for each key of [`scope_keys`] without allocating a `Vec` (at most one key).
 pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
-    use std::hash::{Hash, Hasher};
+    use std::hash::Hasher;
+    scope_streams::<std::hash::DefaultHasher>(id, |hasher| emit(hasher.finish()));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1502
+// No NCBI counterpart: the one producer of the keys of `scope_keys` and of their forms.
+/// Calls `emit` with the hasher `H` of each key of [`scope_keys`] after the key's parts (at most
+/// one key): the key's `Hash` calls, which [`scope_keys_with`] finishes into a key
+/// (`DefaultHasher`) and a recording sink (`mask_handle::StackKeyBuf`) keeps as the key's form,
+/// the bytes that the key hashes. Two ids have the same form exactly where the parts of their keys
+/// are the same (a slice writes its length, then each part its length and bytes), so the forms
+/// compare what the 64-bit keys only find (`relation::own_scope_equal`).
+pub(crate) fn scope_streams<H: std::hash::Hasher + Default>(
+    id: &ParsedSeqId,
+    mut emit: impl FnMut(H),
+) {
+    use std::hash::Hash;
     let mut key = |parts: &[&[u8]]| {
-        let mut hasher = std::hash::DefaultHasher::new();
+        let mut hasher = H::default();
         parts.hash(&mut hasher);
-        emit(hasher.finish());
+        emit(hasher);
     };
     if let ParsedSeqId::Pdb(_) = id {
         crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"pdb", handle]));
@@ -1241,7 +1268,7 @@ pub(crate) fn scope_keys_with(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
             (None, None) => {}
         }
     } else {
-        match_keys_with(id, emit);
+        match_streams::<H>(id, emit);
     }
 }
 

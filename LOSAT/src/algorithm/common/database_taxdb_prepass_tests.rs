@@ -3053,24 +3053,39 @@ fn a_read_again_loads_nothing_where_ncbi_keeps_every_sequence() {
     );
 }
 
-/// The blob name of a read by the Seq-align id `id` ([`BlobName`]): its handle, and a scope key
-/// that its Bioseq holds and by which it finds such a Bioseq.
+/// The Seq-id `gb|B<id>.1|` of the reads of the slot tests ([`by`]); `gb|B<id>|` where not
+/// `versioned`.
+fn slot_id(id: u32, versioned: bool) -> crate::seqid::ParsedSeqId {
+    crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+        accession: Some(format!("B{id:05}").into_bytes()),
+        version: versioned.then_some(1),
+        ..Default::default()
+    })
+}
+
+/// The blob name of a read by the Seq-align id `gb|B<id>.1|` ([`BlobName`]): its handle, and its
+/// Bioseq, which holds that id (by which a read finds such a Bioseq).
 fn by(id: u32) -> BlobName {
+    let asked = slot_id(id, true);
     BlobName {
-        handle: Some(id.to_le_bytes().to_vec()),
-        finds: (vec![u64::from(id)], Vec::new()),
-        holds: BioseqKeys {
-            scope: vec![u64::from(id)],
-            ..BioseqKeys::default()
+        handle: handle_form(&asked),
+        holds: BioseqIds {
+            ids: vec![asked.clone()],
+            ..BioseqIds::default()
         },
+        id: Some(asked),
     }
 }
 
-/// [`by`] of `id`, which also finds the Bioseq of a read by `other`.
+/// [`by`] of `id`, read by `gb|B<other>|` instead, which finds the Bioseq of a read by `other`
+/// (an accession without a version finds its versions) and has a handle of its own.
 fn found_in(id: u32, other: u32) -> BlobName {
-    let mut name = by(id);
-    name.finds.0.push(u64::from(other));
-    name
+    let asked = slot_id(other, false);
+    BlobName {
+        handle: handle_form(&asked),
+        id: Some(asked),
+        ..by(id)
+    }
 }
 
 /// `VolumeLookups::unordered_slot`: loads of one key whose order LOSAT does not know, a load that
@@ -3148,7 +3163,7 @@ fn holding(id: u32, others: &[u32]) -> BlobName {
     let mut name = by(id);
     name.holds.handles = std::iter::once(id)
         .chain(others.iter().copied())
-        .map(|id| id.to_le_bytes().to_vec())
+        .filter_map(|id| handle_form(&slot_id(id, true)))
         .collect();
     name
 }

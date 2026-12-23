@@ -6685,6 +6685,35 @@ fn kcd8_display_subject() -> (
 // line keeps the sequence's id and writes that Bioseq's title (`set_described_as`); the heading's
 // title, which is the sequence's own, stays, and a display id of the Seq-align id's handle has
 // no other lookup (`display_other_id`).
+// Line RG-XT item X7-2n stage A: the display id has a lookup of its own where its handle is not
+// the Seq-align id's, compared by their bytes (`mask_handle::compact_handle_key_into`), not by a
+// hash: `emb|AB000005.1|` is the handle of `gb|AB000005.1|` and `gb|ab000005.1|` (an accession
+// that packs is one handle in GenBank, EMBL and DDBJ), not of `gb|AB000006.1|` or
+// `gb|AB000005.2|`. A 128-bit key's pair cannot be made (2^64 work), so this pins the comparison
+// that replaced it.
+#[test]
+fn a_display_id_of_another_handle_is_looked_up_again() {
+    let display = ParsedSeqId::Embl(crate::seqid::model::TextseqId {
+        accession: Some(b"AB000005".to_vec()),
+        version: Some(1),
+        ..Default::default()
+    });
+    let set = one_defline(vec![display.clone()]);
+    assert_eq!(display_other_id_of(&set, &gb("AB000005", 1)), None);
+    assert_eq!(display_other_id_of(&set, &gb("ab000005", 1)), None);
+    assert_eq!(
+        display_other_id_of(&set, &gb("AB000006", 1)),
+        Some(&display)
+    );
+    assert_eq!(
+        display_other_id_of(&set, &gb("AB000005", 2)),
+        Some(&display)
+    );
+    // An alignment id without a handle: another lookup.
+    let nameless = ParsedSeqId::Genbank(crate::seqid::model::TextseqId::default());
+    assert_eq!(display_other_id_of(&set, &nameless), Some(&display));
+}
+
 #[test]
 fn a_record_describes_the_title_of_the_bioseq_that_its_display_lookup_finds() {
     let (subject, ids) = kcd8_display_subject();
@@ -7513,7 +7542,7 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
 // it to a query `gb||NAMEA_HUMAN` without one, so NCBI's prefetch looks the subject up and its
 // load throws (NCBI 2.17.0 psiblast on the fixture `xt/x7/x72a/b1row`, db `x7r/pweak_tax`,
 // prints `Tax database file has wrong magic number.` from that load; decision XT-X7-2a1-11).
-// LOSAT's weak keys follow that release rule (`relation::name_find_keys`; the old keys left the
+// LOSAT's weak keys follow that release rule (`relation::name_find_streams`; the old keys left the
 // release out and found the query weakly), so the query is not found and the subject stays; the
 // weak finds that remain (below) are NCBI's own, and they do not hide a subject either.
 #[test]
@@ -10796,6 +10825,42 @@ fn the_prefetch_pieces_follow_the_sorted_ids_of_more_than_200() {
     assert_eq!(pieces[150], 1, "pir|AC1100|");
     assert_eq!(pieces[50], 2, "pir|AC1200|");
     assert_eq!(pieces[0], 2, "pir|AC1250|");
+}
+
+// Line RG-XT item X7-2n stage A: the pass counts the distinct handles by their bytes
+// (`mask_handle::compact_handle_key_into`), not by a hash: two spellings of one handle (an
+// accession in any letter case) are one id of the pass, as many as there are handles. A 128-bit
+// key's pair cannot be made (2^64 work), so this pins the grouping that replaced it.
+#[test]
+fn the_prefetch_pieces_count_one_handle_of_any_spelling_once() {
+    let text_id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    // 200 handles, each in two spellings: one piece.
+    let mut ids: Vec<ParsedSeqId> = (2000..2200)
+        .map(|n| text_id(&format!("pir|AA{n}|")))
+        .collect();
+    ids.extend((2000..2200).map(|n| text_id(&format!("pir|aa{n}|"))));
+    let refs: Vec<&ParsedSeqId> = ids.iter().collect();
+    assert!(pass_pieces(&refs)
+        .expect("known")
+        .iter()
+        .all(|&piece| piece == 0));
+    // A 201st handle: two pieces of 100 and 101, each spelling in its handle's piece.
+    ids.push(text_id("pir|AA2200|"));
+    let refs: Vec<&ParsedSeqId> = ids.iter().collect();
+    let pieces = pass_pieces(&refs).expect("known");
+    assert_eq!(pieces[99], 0, "pir|AA2099|");
+    assert_eq!(pieces[100], 1, "pir|AA2100|");
+    assert_eq!(pieces[400], 1, "pir|AA2200|");
+    for at in 0..200 {
+        assert_eq!(pieces[at], pieces[200 + at], "{:?}", ids[at]);
+    }
 }
 
 // Line DBID hlb step 2a (`RCA_O23` O2, O3): the record of a subject in each scope of a call's walk

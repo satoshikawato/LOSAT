@@ -1547,6 +1547,19 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
     }
   });
 
+  it("puts its list in the box that `listIn` gives, and after its buttons without one: none given, or the box's element gone (Vue sets a template ref to null when its element unmounts)", async () => {
+    const { results } = setup();
+    await results.open('r1');
+    const state = results.state.get();
+    const props = { results, state, files: pageFiles(), place: subjectPlace(state, 1), sIdxs: [1], testid: 'download' };
+    // The server renderer draws the list's place after the buttons when the Teleport is disabled, and in the box's
+    // buffer when it is not.
+    const after = await renderHtml(FastaDownload, props);
+    expect(await renderHtml(FastaDownload, { ...props, listIn: undefined })).toBe(after);
+    expect(await renderHtml(FastaDownload, { ...props, listIn: null })).toBe(after);
+    expect(await renderHtml(FastaDownload, { ...props, listIn: {} })).not.toBe(after);
+  });
+
   it("marks subjects in the Descriptions' order, counts those that the table lists, and selects all of them", async () => {
     const { results } = setup();
     await results.open('r1');

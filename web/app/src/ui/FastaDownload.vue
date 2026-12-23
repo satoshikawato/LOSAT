@@ -24,8 +24,9 @@ const props = defineProps<{
   /**
    * Where the open list goes, after what is there: AlignmentsView's box of its buttons, so that the list is under their
    * row and not part of it (that row's width is its buttons', and the list takes it); none: the list follows the buttons.
+   * Null is none too: Vue sets a template ref to null when its element unmounts, and a box mounted again gives it anew.
    */
-  listIn?: HTMLElement | undefined;
+  listIn?: HTMLElement | null | undefined;
 }>();
 const id = useId();
 const button = ref<HTMLButtonElement>();
@@ -74,7 +75,7 @@ function choose({ name, region }: FastaFileItem): void {
     </button>
     <slot />
   </span>
-  <Teleport :to="listIn" :disabled="listIn === undefined">
+  <Teleport :to="listIn" :disabled="listIn == null">
     <ul v-if="open" :id="id" ref="list" class="download-list" :data-testid="`${testid}-menu`">
       <li v-for="file in FASTA_FILES" :key="file.item">
         <button type="button" :data-testid="`${testid}-${file.item}`" @click="choose(file)">{{ file.label }}</button>

@@ -234,3 +234,182 @@ fn psiblast_refuses_a_stopping_batch_whose_traceback_reports_a_posting_title() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A path under `tests/db_search/tchar/`.
+fn tchar(name: &str) -> PathBuf {
+    fixtures().join("tchar").join(name)
+}
+
+/// The `-db` list of the `tchar/` databases `names`.
+fn tchar_list(names: &[&str]) -> String {
+    names
+        .iter()
+        .map(|name| tchar(name).display().to_string())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `program` (`extra` its own arguments) on the `tchar/` list `db` with the query `query`, a batch
+/// per query where `batch_size` is given, in `-outfmt "6 qseqid sseqid stitle"`: its output and the
+/// bytes of its `-out` file.
+fn tchar_run(
+    dir: &Path,
+    program: &str,
+    (query, extra): (&Path, &[&str]),
+    db: &[&str],
+    batch_size: Option<&str>,
+) -> (Output, Vec<u8>) {
+    let out = dir.join(format!("{program}_{}.out", db.join("_")));
+    let mut command = losat();
+    if let Some(batch_size) = batch_size {
+        command.env("BATCH_SIZE", batch_size);
+    }
+    let output = command
+        .arg(program)
+        .arg("-query")
+        .arg(query)
+        .args(["-db", &tchar_list(db), "-num_threads", "1"])
+        .args(extra)
+        .args(["-outfmt", "6 qseqid sseqid stitle", "-out"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    let written = std::fs::read(&out).unwrap_or_default();
+    (output, written)
+}
+
+/// Checks the output of the cell `cell`: its stderr `stderr`, `-out` bytes `written` and exit
+/// status `status`.
+fn check_cell(
+    cell: &str,
+    (output, got): (Output, Vec<u8>),
+    stderr: &[u8],
+    written: &[u8],
+    status: i32,
+) {
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(stderr),
+        "{cell}"
+    );
+    assert_eq!(output.stderr, stderr, "{cell}");
+    assert_eq!(got, written, "{cell}");
+    assert!(output.stdout.is_empty(), "{cell}");
+    assert_eq!(output.status.code(), Some(status), "{cell}");
+}
+
+/// Review RV-L2RF1 F1 (line RG-XT unit U10): `tblastn -db "tc_fam5_n tc_v5_n"` with `tc_qv5aba`
+/// (V5's w1, then FAM's A, B, A; a batch each with `BATCH_SIZE=50`). NCBI BLAST+ 2.17.0 posts w1's
+/// title as the first batch makes its Seq-aligns and stops at w1's lookup in `tc_fam5`, a version 5
+/// database without an accession table (exit status 2, nothing written; ws probe
+/// `rgxt76dev_u10/p4`, cell `a_b50_6t`); it never searches A, B, A. LOSAT refused the run at the
+/// fourth batch's title read, whose prefetch it does not model (NCBI's data source may still hold
+/// a sequence of A after B's release). (A batch before w1's that reports FAM's titles is refused
+/// in this list by design: LOSAT does not model the prefetch's posts in a list with parsed
+/// Seq-ids, `common::database::check_reported_title`.)
+#[test]
+fn tblastn_drops_the_refusals_of_the_batches_after_a_stopping_prefetch() {
+    let dir = temp_dir("tblastn-after-stop");
+    let query = tchar("tc_qv5aba.faa");
+    let db = ["tc_fam5_n", "tc_v5_n"];
+    let output = tchar_run(&dir, "tblastn", (&query, &[]), &db, Some("50"));
+    let mut stderr = post("tblastn");
+    stderr.extend_from_slice(STOP);
+    check_cell("tblastn tc_qv5aba", output, &stderr, b"", 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The refusals of a batch after a stopping prefetch that TBLASTN made as it read the batch's
+/// titles (line RG-XT unit U10): the queries are w1 (its batch stops, as above), then a batch that
+/// LOSAT refuses: U8's OID 1 query, whose reads post NCBI's warning of a UTF8String header among
+/// the titles' posts, an order LOSAT does not model (review RV-L2RF1 F1; ws probe
+/// `rgxt76dev_u10/p3`, cell `tn_u_b50_6t`); DU's `qdu`, whose read of `v2` fails after the posts
+/// of `v0`'s warning and `v1`'s title (NCBI's reader error, LOSAT's refusal of the posts before
+/// it); V5Z's z1, whose `lcl|` id holds the byte 0xE9 (LOSAT's refusal of the read). NCBI posts
+/// w1's title and stops, exit status 2, writing nothing: the same bytes in the three.
+#[test]
+fn tblastn_drops_the_title_refusals_of_a_batch_after_a_stopping_prefetch() {
+    let dir = temp_dir("tblastn-title-refusals");
+    let mut stderr = post("tblastn");
+    stderr.extend_from_slice(STOP);
+    for (query, db) in [
+        ("tc_qv5u2.faa", &["tc_u85_n", "tc_v5_n"][..]),
+        ("tc_qv5du.faa", &["tc_du5_n", "tc_v5_n"][..]),
+        ("tc_qv5z.faa", &["tc_fam5_n", "tc_v5_n", "tc_v5z_n"][..]),
+    ] {
+        let path = tchar(query);
+        let output = tchar_run(&dir, "tblastn", (&path, &[]), db, Some("50"));
+        check_cell(&format!("tblastn {query}"), output, &stderr, b"", 2);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Where no batch before stops, the run reaches the batch whose title reads, or whose posts before
+/// NCBI's reader error, LOSAT refuses: the refusal is the run's, before any byte (`tc_qv5z` in
+/// `tc_v5z_n`, where w1 hits nothing, and `tc_qv5du` in `tc_du5_n`; NCBI writes V5Z's row with
+/// the posts of its id, exit status 0, and fails at `v2`, exit status 255).
+#[test]
+fn tblastn_refuses_the_title_reads_of_a_batch_that_the_run_reaches() {
+    let dir = temp_dir("tblastn-title-refusal-reached");
+    for (query, db, refusal) in [
+        (
+            "tc_qv5z.faa",
+            "tc_v5z_n",
+            "database sequence 0 has a stored Seq-id with a byte outside ' ' to '~' (NCBI BLAST+ \
+             shows it as '#' and writes an error message each time it reads the definition line)",
+        ),
+        (
+            "tc_qv5du.faa",
+            "tc_du5_n",
+            "database sequence 1 has a stored title with a byte outside ' ' to '~', in a query \
+             batch whose reads also post NCBI BLAST+'s warning of a UTF8String header (803.10), \
+             whose order among their error messages LOSAT does not reproduce",
+        ),
+    ] {
+        let path = tchar(query);
+        let output = tchar_run(&dir, "tblastn", (&path, &[]), &[db], Some("50"));
+        let stderr = format!("Error: {refusal}; this is not supported by LOSAT's TBLASTN\n");
+        check_cell(
+            &format!("tblastn {query}"),
+            output,
+            stderr.as_bytes(),
+            b"",
+            1,
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// LOSAT's refusal of a prefetch stop after a load whose title posts (review RV-L2RF1 F3, F4;
+/// `common::database::stop_load_title_refusal`): one batch of FAM's A, B, then A with w1's letters,
+/// in `tc_fam5_n tc_v5_n`; the prefetch loads the subjects of A before the stop at w1's lookup,
+/// and LOSAT does not model what such a load posts in a database with parsed Seq-ids (NCBI posts
+/// them and stops, exit status 2; ws probe `rgxt76dev_u10/p3`, cell `tn_s1_6t`, and the
+/// local NCBI BLAST+ 2.17.0 for TBLASTX's).
+#[test]
+fn a_prefetch_stop_after_a_posting_load_is_refused() {
+    let dir = temp_dir("stop-after-posting-load");
+    for (program, suffix, extra) in [
+        ("tblastn", "faa", &[][..]),
+        ("tblastx", "fna", &["-max_hsps", "1"][..]),
+    ] {
+        let aba = std::fs::read_to_string(tchar(&format!("tc_qaba.{suffix}"))).unwrap();
+        let two: String = aba.split_inclusive('\n').take(4).collect();
+        let a = letters(&format!("tchar/tc_qaba.{suffix}"));
+        let w1 = letters(&format!("tchar/tc_qv5.{suffix}"));
+        let query = dir.join(format!("abs.{suffix}"));
+        std::fs::write(&query, format!("{two}>qas famA then w1\n{a}{w1}\n")).unwrap();
+        let db = ["tc_fam5_n", "tc_v5_n"];
+        let output = tchar_run(&dir, program, (&query, extra), &db, None);
+        let stderr = format!(
+            "Error: database sequence 0 has a stored title with a byte outside ' ' to '~' (NCBI \
+             BLAST+ shows it as '#' and writes an error message each time it reads the definition \
+             line), in a query batch whose prefetch LOSAT does not model: the prefetch loads it \
+             before its stop, and LOSAT does not model what such a load posts in a database with \
+             parsed Seq-ids; this is not supported by LOSAT's {}\n",
+            program.to_ascii_uppercase()
+        );
+        check_cell(program, output, stderr.as_bytes(), b"", 1);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

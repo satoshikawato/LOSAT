@@ -318,6 +318,64 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,489-491 (cited at
+// `round_one_error`).
+// Line PS (deltablast -show_domain_hits -num_iterations 2 of two queries, the second's `-db`
+// prefetch failing with `DB contains no accession info.`; NCBI BLAST+ 2.17.0 writes the second's
+// domain section, whose arrival makes the first query's held XML2 and JSON report, before it
+// fails): the walk of `-db` that the failed call made before it failed is the one that its query's
+// section makes that report with (`failed_db_walk`, `section_db_walk`); a section of another
+// query takes none, nor does a failure whose call made none or one of another kind.
+#[test]
+fn a_domain_section_takes_the_walk_of_its_query_s_failed_call() {
+    use crate::algorithm::blastp::held_report::{HeldCarries, MadeFirstWalk};
+    use crate::report::db_subject::HeldMade;
+    let carries = HeldCarries::default();
+    let record_hits = super::super::RunRecords::default();
+    let section = |query: usize| DomainCall {
+        query,
+        ordinal: query,
+        formatted: 0,
+        query_input: seq_range::QueryInput::default(),
+        subject_placements: seq_range::Placements::default(),
+        lists: &[],
+        gapped_k: None,
+        xml2_carries: &carries,
+        scope_next: None,
+        record_hits: &record_hits,
+        apart: &[],
+        followed: false,
+        before_prefetch: true,
+        prefetch: super::super::DomainPrefetch::Batch(0),
+        batch_others: super::super::BatchOthers::default(),
+    };
+    let made = HeldMade {
+        at: 0,
+        hits: Vec::new(),
+        answers: Vec::new(),
+        thrown: None,
+        exception: None,
+        made_first: true,
+    };
+    let failed = |walk: Option<MadeFirstWalk>| {
+        ErrorAfterBatchReports::with_made_first_walk(
+            ErrorAfterBatchReports::of_batch(1, anyhow::anyhow!("stop")).into(),
+            walk,
+        )
+    };
+    let error = failed(Some(MadeFirstWalk {
+        made: vec![made.clone()],
+        records: Vec::new(),
+    }));
+    let walk = failed_db_walk(&error, 1);
+    let (walk_made, walk_records) = section_db_walk(&section(1), walk).expect("its query's walk");
+    assert_eq!(walk_made, std::slice::from_ref(&made));
+    assert!(walk_records.is_empty());
+    assert!(section_db_walk(&section(0), walk).is_none());
+    assert!(failed_db_walk(&failed(None), 1).is_none());
+    assert!(failed_db_walk(&anyhow::anyhow!("stop"), 1).is_none());
+}
+
 // Line PS, PS15b-7 (deltablast -show_domain_hits -num_iterations 0 with batches of several
 // queries whose batch's last query has domain Hits, NCBI BLAST+ 2.17.0 rows
 // `db.dl15b6.hm.it0.b2sw.15` and `.16`): the first query's round 1 follows the last section of its

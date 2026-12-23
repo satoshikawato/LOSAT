@@ -1422,31 +1422,157 @@ type SectionDbWalk<'w> = (
     &'w [crate::algorithm::blastp::held_report::MadeRecord],
 );
 
+/// The walk of `-db` of a `-db` call (`SectionDbWalk`), with the call's query: of a prefetched
+/// call (`call_db_walk`), or of one that failed after it made it
+/// (`ErrorAfterBatchReports::made_first_walk`, `round_one_error`).
+type NextDbWalk<'w> = (usize, SectionDbWalk<'w>);
+
+/// The walk of `-db` of the prefetched `-db` call `call` (`HitLoads::made`,
+/// `ReportedPrefetch::made_records`), with its query.
+fn call_db_walk<'p>(
+    (call, _, done): &'p (
+        DeltaCall<'_>,
+        super::SearchedCall<'_>,
+        super::CallPrefetch<'_>,
+    ),
+) -> NextDbWalk<'p> {
+    (
+        call.query,
+        (
+            done.prefetched.hit_loads().made(),
+            done.prefetched.made_records.as_slice(),
+        ),
+    )
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-375,405-417
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
 /// The walk of `-db` that loads the `-db` `Hit`s of the report that the arrival of the domain
 /// section `section` makes (`DomainResults::db_walk`): that of the `-db` call that the run reports
-/// next (`next`, prefetched), where it is of the section's query. That call's result joins the
-/// section (`PsiRoundIo::follows_section`), so its writer makes no report at its arrival, and its
-/// walk's report there (at the arrival, after the batch's prefetch, with one round; before that
-/// prefetch with rounds, `HeldCarry::made_first`) is the one that the section's writer makes.
+/// next (`next`: prefetched, `call_db_walk`; or with rounds the batch's first, which failed after
+/// it made the walk, `round_one_error`), where it is of the section's query. That call's result
+/// joins the section (`PsiRoundIo::follows_section`), so its writer makes no report at its arrival,
+/// and its walk's report there (at the arrival, after the batch's prefetch, with one round; before
+/// that prefetch with rounds, `HeldCarry::made_first`) is the one that the section's writer makes.
 /// `None` where the next call is another query's (a section of a batch of several queries with
 /// rounds, whose report holds no `-db` `Hit`s) or none follows.
 fn section_db_walk<'p>(
     section: &DomainCall<'_>,
-    next: Option<&'p (
-        DeltaCall<'_>,
+    next: Option<NextDbWalk<'p>>,
+) -> Option<SectionDbWalk<'p>> {
+    next.filter(|(query, _)| *query == section.query)
+        .map(|(_, walk)| walk)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417
+/// The domain sections `sections` of a batch with rounds, which NCBI formats before the batch's
+/// round 1 is prefetched (`search_delta_batch`), each in turn, the batch's first with the walk of
+/// `-db` of the call of its query that the run reports next (`next`, `section_db_walk`); a
+/// section's error is its call's (`domain_call_error`), as NCBI fails there before the prefetch.
+/// `domain`: the sections' calls (`DomainReports`), which `sections` need. Returns the query of
+/// the section reported last.
+fn report_sections_first(
+    sections: Vec<(
+        DomainCall<'_>,
         super::SearchedCall<'_>,
         super::CallPrefetch<'_>,
     )>,
-) -> Option<SectionDbWalk<'p>> {
-    next.filter(|(call, _, _)| call.query == section.query)
-        .map(|(_, _, done)| {
-            (
-                done.prefetched.hit_loads().made(),
-                done.prefetched.made_records.as_slice(),
-            )
-        })
+    next: Option<NextDbWalk<'_>>,
+    (run, domain, scope_records): (
+        &RoundsRun<'_>,
+        Option<&super::delta_hooks::DomainReports>,
+        super::ScopeRecords<'_>,
+    ),
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<Option<usize>> {
+    let mut reported_query = None;
+    for (call, searched, done) in sections {
+        reported_query = Some(call.query);
+        let domain = domain.expect("the domain sections' calls");
+        let reported = report_call(
+            searched,
+            done,
+            std::slice::from_ref(&run.searched_queries[call.query]),
+            domain.subject_source(),
+            outputs,
+            run.pool,
+            &call.ranges(run.query_records),
+            &call.reports(
+                run.batches,
+                run.searched_queries,
+                scope_records,
+                (section_db_walk(&call, next), None),
+            ),
+        );
+        if let Err(error) = reported {
+            return Err(domain_call_error(error, domain, outputs)?);
+        }
+    }
+    Ok(reported_query)
+}
+
+/// The error of a domain section's call: as a round's (`round_call_error`, the posts of the
+/// reads of the domain database; the driver wrote the prologs, `run_queries`).
+fn domain_call_error(
+    error: anyhow::Error,
+    domain: &super::delta_hooks::DomainReports,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<anyhow::Error> {
+    if !error.is::<ErrorAfterBatchReports>() {
+        return Ok(error);
+    }
+    round_call_error(
+        error,
+        &domain.args,
+        1,
+        &[],
+        domain.subject_source(),
+        outputs,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,489-491
+/// The error `error` of a deltablast batch's round 1: of its prefetch's share (`batch_pass`) or of
+/// the call of the query `failed` (`prefetch_call`), with what NCBI writes before it. Where it
+/// fails after the batch's reports (`ErrorAfterBatchReports`) with rounds, NCBI has formatted the
+/// batch's domain sections (`sections`, not yet reported; none with one round, whose sections
+/// come after) before the prefetch that failed: they are reported first
+/// (`report_sections_first`), the batch's first with the walk of `-db` of its query's call
+/// (`next`, prefetched; else the one that `error` carries, which the failed call made before it
+/// failed, `ErrorAfterBatchReports::made_first_walk`), then the round's error
+/// (`round_call_error`). Any other error is given back as it is.
+fn round_one_error(
+    error: anyhow::Error,
+    sections: Vec<(
+        DomainCall<'_>,
+        super::SearchedCall<'_>,
+        super::CallPrefetch<'_>,
+    )>,
+    (next, failed): (Option<NextDbWalk<'_>>, usize),
+    (run, domain): (&RoundsRun<'_>, Option<&super::delta_hooks::DomainReports>),
+    scope_records: super::ScopeRecords<'_>,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<anyhow::Error> {
+    if !error.is::<ErrorAfterBatchReports>() {
+        return Ok(error);
+    }
+    report_sections_first(
+        sections,
+        next.or(failed_db_walk(&error, failed)),
+        (run, domain, scope_records),
+        outputs,
+    )?;
+    round_call_error(error, run.args, 1, &[], run.subject_source, outputs)
+}
+
+/// The walk of `-db` that the call of the query `failed` made before it failed with `error`
+/// (`ErrorAfterBatchReports::made_first_walk`), with that query; `None` where it made none.
+fn failed_db_walk(error: &anyhow::Error, failed: usize) -> Option<NextDbWalk<'_>> {
+    let walk = error
+        .downcast_ref::<ErrorAfterBatchReports>()?
+        .made_first_walk
+        .as_ref()?;
+    Some((failed, (walk.made.as_slice(), walk.records.as_slice())))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
@@ -1697,24 +1823,6 @@ fn search_delta_batch(
             }
         })
         .collect();
-    // The error of a domain section's call: as a round's (`round_call_error`, the posts of the
-    // reads of the domain database; the driver wrote the prologs, `run_queries`).
-    let domain_call_error = |error: anyhow::Error,
-                             domain: &super::delta_hooks::DomainReports,
-                             outputs: &mut ReportOutputs<'_>|
-     -> Result<anyhow::Error> {
-        if !error.is::<ErrorAfterBatchReports>() {
-            return Ok(error);
-        }
-        round_call_error(
-            error,
-            &domain.args,
-            1,
-            &[],
-            domain.subject_source(),
-            outputs,
-        )
-    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     // One domain search of every query of the batch (`x_FindDomainHits`) comes before the first
     // query's PSSM.
@@ -2129,8 +2237,24 @@ fn search_delta_batch(
             }
             continue;
         }
+        // The share of the batch's one prefetch: its failure is the round's (`round_one_error`),
+        // though `batch_pass` fails with no `ErrorAfterBatchReports` (its errors are the
+        // reader's, `common::database::database_error`, of `call_share`'s asks), which comes
+        // back as it is.
         let (pass_call, pass, others) =
-            batch_pass(run, scope_records, &mut held, (xml, &outputs.formats))?;
+            match batch_pass(run, scope_records, &mut held, (xml, &outputs.formats)) {
+                Ok(pass) => pass,
+                Err(error) => {
+                    return Err(round_one_error(
+                        error,
+                        std::mem::take(&mut domain_prefetched),
+                        (None, batch_queries.start),
+                        (run, domain_reports.as_ref()),
+                        scope_records,
+                        outputs,
+                    )?)
+                }
+            };
         let last = held.len().saturating_sub(1);
         for (at, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);
@@ -2199,17 +2323,14 @@ fn search_delta_batch(
                 Ok(Some((searched, done))) => prefetched.push((call, searched, done)),
                 Ok(None) => {}
                 Err(error) => {
-                    if error.is::<ErrorAfterBatchReports>() {
-                        return Err(round_call_error(
-                            error,
-                            args,
-                            1,
-                            &[],
-                            subject_source,
-                            outputs,
-                        )?);
-                    }
-                    return Err(error);
+                    return Err(round_one_error(
+                        error,
+                        std::mem::take(&mut domain_prefetched),
+                        (prefetched.first().map(call_db_walk), call.query),
+                        (run, domain_reports.as_ref()),
+                        scope_records,
+                        outputs,
+                    )?)
                 }
             }
         }
@@ -2229,31 +2350,20 @@ fn search_delta_batch(
     // every `-db` report of the batch (`PsiRoundIo::domain_loads`).
     let domain_loads = (one_round && domain_reports.is_some() && scope_next.is_some())
         .then(|| std::sync::Arc::new(section_db_loads(&domain_prefetched)));
-    let mut domain_sections = domain_prefetched.into_iter().peekable();
     // The query of the result reported last, and whether it was a domain section
     // (`PsiRoundIo::follows_query`, `PsiRoundIo::follows_section`).
     let mut reported_query = None;
     if !one_round {
-        for (call, searched, done) in domain_sections.by_ref() {
-            reported_query = Some((call.query, true));
-            let domain = domain_reports.as_ref().expect("the domain sections' calls");
-            // The batch's round 1 follows its sections, which NCBI formats before its prefetch.
-            let db_walk = section_db_walk(&call, prefetched.first());
-            let reported = report_call(
-                searched,
-                done,
-                std::slice::from_ref(&searched_queries[call.query]),
-                domain.subject_source(),
-                outputs,
-                pool,
-                &call.ranges(query_records),
-                &call.reports(batches, searched_queries, scope_records, (db_walk, None)),
-            );
-            if let Err(error) = reported {
-                return Err(domain_call_error(error, domain, outputs)?);
-            }
-        }
+        // The batch's round 1 follows its sections, which NCBI formats before its prefetch.
+        reported_query = report_sections_first(
+            std::mem::take(&mut domain_prefetched),
+            prefetched.first().map(call_db_walk),
+            (run, domain_reports.as_ref(), scope_records),
+            outputs,
+        )?
+        .map(|query| (query, true));
     }
+    let mut domain_sections = domain_prefetched.into_iter().peekable();
     write_delta_batch_archive(
         args,
         plan,
@@ -2282,7 +2392,7 @@ fn search_delta_batch(
             reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let next = rounds.peek();
-            let db_walk = section_db_walk(&call, next);
+            let db_walk = section_db_walk(&call, next.map(call_db_walk));
             let db_read = section_db_read(&call, next);
             let reported = report_call(
                 searched,

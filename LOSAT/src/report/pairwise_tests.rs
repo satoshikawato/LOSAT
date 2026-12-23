@@ -327,6 +327,7 @@ fn the_gap_extension_is_written_as_the_stream_writes_a_double() {
         sum_stats: false,
         num_descriptions: 500,
         num_alignments: 250,
+        subject_mapper: false,
     };
     let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
     for (gap_open, gap_extend, line) in [

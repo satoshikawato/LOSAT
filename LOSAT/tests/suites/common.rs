@@ -35,6 +35,8 @@ mod blastdbcmd_metadata_failures;
 mod blastdbcmd_retrieve;
 #[path = "../blastdbcmd_several_names.rs"]
 mod blastdbcmd_several_names;
+#[path = "../blastdbcmd_taxonomy_damaged.rs"]
+mod blastdbcmd_taxonomy_damaged;
 #[path = "../blastn_mb_index_fixtures.rs"]
 mod blastn_mb_index_fixtures;
 #[path = "../blastx_library_db_hold.rs"]

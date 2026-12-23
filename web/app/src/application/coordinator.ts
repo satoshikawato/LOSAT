@@ -393,7 +393,7 @@ export interface AppState {
 export interface CoordinatorDeps {
   readonly engine: EngineGateway & Partial<ToolEngine>;
   readonly data: DataGateway;
-  readonly downloader: Downloader;
+  readonly downloader: Pick<Downloader, 'save' | 'saveBlob'>;
   readonly now: () => number;
   readonly newRunId: () => string;
   /** The lower-case hex SHA-256 of bytes (the package's `sha256Hex`), for the registry file of a snapshot. */
@@ -1314,7 +1314,7 @@ export class Coordinator {
         revisionIds = Object.freeze([revision.revisionId]);
         runInput = this.deps.data.buildRunInput(revisionIds);
       }
-      const { bytes, sha256, records, assembled } = await runInput;
+      const { bytes, sha256, records, recordStarts, recordEnds, assembled } = await runInput;
       // Pasted text is a file that LOSAT made, named by the run (`inputName`): the page offers it with the run (line WQA's D22, DECISIONS 44).
       const from = 'dataset' in input ? input.dataset.from : 'text' in input ? [{ name: 'pasted text', records: records.length, leftOut: [], leftOutCount: 0 }] : undefined;
       return Object.freeze({
@@ -1323,6 +1323,9 @@ export class Coordinator {
         sha256,
         revisionIds,
         records,
+        recordStarts,
+        recordEnds,
+        reader,
         ...(assembled === true ? { assembled: true as const } : {}),
         ...(from === undefined ? {} : { from: Object.freeze(from) }),
       });

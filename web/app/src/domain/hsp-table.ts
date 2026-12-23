@@ -4,7 +4,9 @@
 // values that the outfmt 6 rows show, outfmt6.ts) and reads the text it shows
 // from the byte ranges (`out6`, `out0`, `out0_subject`) of the stored outputs. The Data
 // worker builds the table and transfers its buffers, so a run with many HSPs never becomes
-// an array of objects on the UI thread.
+// an array of objects on the UI thread. How an HSP's coordinates and frames read (`strandOf`,
+// `translates`) is told here once, for the results' views and the intervals of coordinates.ts.
+import type { ProgramId, SequenceKind } from 'losat/domain';
 
 /** The fields of an HSP record that the table keeps (the names of `HspRecord`). */
 export interface HspSummary {
@@ -128,8 +130,33 @@ export const out0Range = (table: HspTable, row: number) => range(table.out0Start
 export const out0SubjectRange = (table: HspTable, row: number) =>
   range(table.out0SubjectStart, table.out0SubjectEnd, row);
 
+/** "3.2": the query record + 1 and the HSP rank + 1 (the HSP's place in the results). */
+export const hspLabel = (qIdx: number, rank: number): string => `${qIdx + 1}.${rank + 1}`;
+
 /** A frame of the record, or undefined where it has none. */
 export const frame = (column: Int8Array, row: number): number | undefined => (column[row] === 0 ? undefined : column[row]);
+
+/** How an HSP runs along a sequence; unknown where the record does not say (a BLASTN HSP of one letter). */
+export type Strand = 'plus' | 'minus' | 'unknown';
+
+/**
+ * Whether the program translates the sequences of this kind, so that its HSP records' frames
+ * mean something: the nucleotide sequences of every program but BLASTN (docs/web/results_columns.md
+ * "Frames"). The engine's BLASTP records carry frame 1 for both sequences, which is not a frame.
+ */
+export const translates = (program: ProgramId, kind: SequenceKind): boolean => kind === 'nucleotide' && program !== 'blastn';
+
+/**
+ * The strand of an HSP on a sequence: the coordinates tell it (start > end is the minus strand);
+ * for one letter (start = end) the frame's sign tells it, and a protein runs forward. A BLASTN
+ * HSP of one letter has neither, so its strand is unknown from the record (only the `Strand=`
+ * line of its outfmt 0 section shows it). A frame of 0, null or undefined is no frame.
+ */
+export function strandOf(start: number, end: number, frame: number | null | undefined, kind: SequenceKind): Strand {
+  if (start !== end) return start < end ? 'plus' : 'minus';
+  if (frame !== undefined && frame !== null && frame !== 0) return frame > 0 ? 'plus' : 'minus';
+  return kind === 'protein' ? 'plus' : 'unknown';
+}
 
 /**
  * The smaller and the larger subject coordinate of an HSP record: NCBI's "Range n: a to b" of an

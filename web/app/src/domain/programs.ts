@@ -759,8 +759,11 @@ export function fastaParser(program: ProgramDescriptor, role: InputRole): FastaP
   return sequenceKind(program, role) === 'nucleotide' ? 1 : 2;
 }
 
+/** The unit of a record's letters and of every position on it. */
+export type ResidueUnit = 'nt' | 'aa';
+
 /** The unit of a position in an input of this kind. */
-export function residueUnit(kind: SequenceKind): string {
+export function residueUnit(kind: SequenceKind): ResidueUnit {
   return kind === 'nucleotide' ? 'nt' : 'aa';
 }
 

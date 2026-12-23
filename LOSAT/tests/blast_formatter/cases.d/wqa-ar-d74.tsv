@@ -116,7 +116,7 @@ d74_xgbo_f6	-archive in/d74_xgbo.asn -outfmt '6 qseqid sseqid sallseqid stitle s
 d74_xgbo_f6p	-archive in/d74_xgbo.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
 d74_xgbo_f7	-archive in/d74_xgbo.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
 d74_xgbo_f15	-archive in/d74_xgbo.asn -outfmt 15
-# Rows d74_xd1_f6 to d74_d1_f18 (2026-12-23): NCBI BLAST+ 2.17.0 blast_formatter on ws (vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false), review probe of the request definition lines: tabular field lists that read no definition line of lines NCBI's reader throws on (d74_xd1), a set of no line (in/d74_r_empty.asn = in/d74_d1.asn with the octets 30 80 00 00), the organism report of readable lines without a taxonomy database.
+# Rows d74_xd1_f6 to d74_d1_f18 (2026-12-23): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false), review probe of the request definition lines: tabular field lists that read no definition line of lines NCBI's reader throws on (d74_xd1), a set of no line (in/d74_r_empty.asn = in/d74_d1.asn with the octets 30 80 00 00), the organism report of readable lines without a taxonomy database.
 d74_xd1_f6	-archive in/d74_xd1.asn -outfmt 6
 d74_xd1_f6s	-archive in/d74_xd1.asn -outfmt '6 qseqid sseqid evalue'
 d74_xd1_f7s	-archive in/d74_xd1.asn -outfmt '7 qseqid sseqid evalue'
@@ -124,7 +124,7 @@ d74_empty_f5	-archive in/d74_r_empty.asn -outfmt 5
 d74_empty_f15	-archive in/d74_r_empty.asn -outfmt 15
 d74_empty_f6s	-archive in/d74_r_empty.asn -outfmt '6 qseqid sallseqid stitle'
 d74_d1_f18	-archive in/d74_d1.asn -outfmt 18
-# Rows d74_d1_tax_f15 to d74_d2_tax_f16 (2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter on ws (vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false), review probe of the request definition lines with a taxonomy database on BLASTDB (in/d74_taxdb: 9606 Homo sapiens, 10090 Mus musculus): the scientific name of each line in JSON and XML2, the tabular staxid and the singular and plural name fields.
+# Rows d74_d1_tax_f15 to d74_d2_tax_f16 (2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false), review probe of the request definition lines with a taxonomy database on BLASTDB (in/d74_taxdb: 9606 Homo sapiens, 10090 Mus musculus): the scientific name of each line in JSON and XML2, the tabular staxid and the singular and plural name fields.
 d74_d1_tax_f15	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt 15
 d74_d1_tax_f16	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt 16
 d74_d1_tax_f6n	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt '6 qseqid staxid ssciname sscinames scomnames'
@@ -132,3 +132,12 @@ d74_d1_tax_f6t	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt '6 qseqid sta
 d74_d2_tax_f6p	BLASTDB=in/d74_taxdb -archive in/d74_d2.asn -outfmt '6 qseqid staxids sscinames scomnames sblastnames sskingdoms sallacc sallgi'
 d74_d2_tax_f6s	BLASTDB=in/d74_taxdb -archive in/d74_d2.asn -outfmt '6 qseqid staxid ssciname scomname sblastname sskingdom'
 d74_d2_tax_f16	BLASTDB=in/d74_taxdb -archive in/d74_d2.asn -outfmt 16
+# Rows d74_r_bad_f5 to d74_d1_tax_f18 (2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false), review probe of the request definition lines: d74_r_bad (d74_d1 with a title byte 0xE9) and d74_r_utf (a UTF8String title), whose every read NCBI's reader posts a message about, and d74_r_hit2 (d74_xd1, whose lines NCBI's reader throws on, with an id gnl|XX|s9 on the Bioseq and a second Seq-align by that id: NCBI names each Hit's catch by its own id); LOSAT refuses them (REFUSED_ROWS). d74_d1_tax_f18: the organism report of d74_d1 with in/d74_taxdb on BLASTDB, which lists the line under the names of its taxid.
+d74_r_bad_f5	-archive in/d74_r_bad.asn -outfmt 5
+d74_r_bad_f6t	-archive in/d74_r_bad.asn -outfmt '6 qseqid stitle'
+d74_r_bad_f15	-archive in/d74_r_bad.asn -outfmt 15
+d74_r_utf_f5	-archive in/d74_r_utf.asn -outfmt 5
+d74_r_utf_f6t	-archive in/d74_r_utf.asn -outfmt '6 qseqid stitle'
+d74_r_hit2_f5	-archive in/d74_r_hit2.asn -outfmt 5
+d74_r_hit2_f15	-archive in/d74_r_hit2.asn -outfmt 15
+d74_d1_tax_f18	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt 18

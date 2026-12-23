@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 184] = [
+const REFUSED_ROWS: [RefusedRow; 191] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2572,6 +2572,66 @@ const REFUSED_ROWS: [RefusedRow; 184] = [
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    // A subject Bioseq whose own definition lines (an `ASN1_BlastDefLine` user object) NCBI's
+    // reader posts a message about at each read (a title byte outside ' ' to '~', a UTF8String
+    // title), and unreadable lines of a subject that two Seq-aligns find by different ids, whose
+    // Hits NCBI names each by its own id: NCBI's bytes, LOSAT's refusal.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_bad_f5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Bad char [0xE9] in string at byte 20",
+        losat_err: "whose definition lines NCBI BLAST+'s reader posts a message about",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_bad_f6t",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Bad char [0xE9] in string at byte 20",
+        losat_err: "whose definition lines NCBI BLAST+'s reader posts a message about",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_bad_f15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Bad char [0xE9] in string at byte 20",
+        losat_err: "whose definition lines NCBI BLAST+'s reader posts a message about",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_utf_f5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "UTF8String data for VisibleString member Blast-def-line-set.E.title",
+        losat_err: "whose definition lines NCBI BLAST+'s reader posts a message about",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_utf_f6t",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "UTF8String data for VisibleString member Blast-def-line-set.E.title",
+        losat_err: "whose definition lines NCBI BLAST+'s reader posts a message about",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_hit2_f5",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "found by more than one Seq-align id, whose definition lines NCBI BLAST+ names in each Hit by that Hit's id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d74_r_hit2_f15",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "found by more than one Seq-align id, whose definition lines NCBI BLAST+ names in each Hit by that Hit's id",
     },
 ];
 

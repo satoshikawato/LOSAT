@@ -276,9 +276,10 @@ unsafe fn x_candidates_w3c5<C: XCell>(
 ///
 /// Out of line, one call per block: inlined into a scan, the loop shared the registers of the
 /// scan's own loop, and how many it kept followed the scan's code around it (#2192's first form
-/// cost blastp's AVX2 deferred instance, the psiblast and deltablast default, two register moves
-/// per word and the BF scan two stack reloads per word, with the same loop source). Out of line
-/// its registers are its own in every caller.
+/// cost blastp's AVX2 deferred instance, taken for tables of few hits per used cell as
+/// psiblast's and deltablast's are in the p4ab rows ps3 and dl2, two register moves per word and
+/// the BF scan two stack reloads per word, with the same loop source). Out of line its
+/// registers are its own in every caller.
 ///
 /// # Safety
 /// `block.0 <= block.1 < block.0 + X_BLOCK` and `block.1 + cells.word_length() <=

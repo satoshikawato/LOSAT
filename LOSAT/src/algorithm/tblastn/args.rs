@@ -184,8 +184,8 @@ pub struct TblastnArgs {
     /// The settings by which a search of records of the library (`api::run`) or of LOSAT Web
     /// (`web/adapter`) looks up `matrix_file` at its entry (`run_local`), from its run's
     /// application start (`api::start::give_subject_matrix_search`). LOSAT Web also sets it on its
-    /// `-db` search, which does not use it; `None` elsewhere (the command line and a database search
-    /// of the library have their settings). Not a public option.
+    /// `-db` search, which does not use it; `None` elsewhere (the command line and a database
+    /// search of the library have their settings). Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call

@@ -12453,11 +12453,11 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
 /// so a round's scope holds no later batch's query: of several queries that an id finds, the
 /// report of the run's first batch shows the one that the batch's queries tell, not one of a later
 /// batch (review RV_R3W B1 of line RG-XT item X7-2g-R3; row `db.x72g.dl.wver_12b.b100.f5`), and a
-/// later batch's one query is no holder, as decision XT-X7-2c-6 refuses it. Only deltablast's
-/// calls that make no PSSM (its last round and its `-show_domain_hits` domain sections, rpsblast's
-/// calls, `DomainCall::reports`) write such a find: a round that makes a PSSM refuses every own or
-/// weak find (`FoundWriters::finds_gate`, row `db.x72g.ps.wver_12b.it2.f5.reject`), and psiblast's
-/// later rounds, searches of a PSSM, write the finds of generated ids only (`written_finds`).
+/// later batch's one query is no holder, as decision XT-X7-2c-6 refuses it. Every round's call may
+/// write such a find (`written_finds`), a round that makes a PSSM too, whose PSSM reads the found
+/// query's letters (`WrittenFinds::pssm_reads_found`, #2022): psiblast's two rounds of the first
+/// batch's query show that batch's version (row `db.x72g.ps.wver_12b.it2.f5`), deltablast's two
+/// rounds of one batch the batch's better one (row `db.x72g.dl.wver_12b.it2.f5`).
 fn each_holders_span(
     reports: &BlastpReports<'_>,
     (first, count): (usize, usize),

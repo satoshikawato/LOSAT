@@ -3806,8 +3806,8 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
 // resolve_seen_queries`, a round's call of psiblast and deltablast too), which NCBI's scope holds
 // then, its reader having read no later batch: the first batch's version is noted, as NCBI BLAST+
 // 2.17.0 shows `gb|KCW91004.1|` there (rows `db.x72g.ps.wver_12b.f5`,
-// `db.x72g.dl.wver_12b.b100.f5`; a psiblast round that makes a PSSM refuses the find, row
-// `db.x72g.ps.wver_12b.it2.f5.reject`), not the later batch's better version. From the second
+// `db.x72g.dl.wver_12b.b100.f5`, and in both rounds of psiblast's `-num_iterations 2`, row
+// `db.x72g.ps.wver_12b.it2.f5`), not the later batch's better version. From the second
 // batch's query the scope may keep the first batch's lookup (`QueryScopes::several_told`): outfmt
 // 5 alone keeps its refusal.
 #[test]

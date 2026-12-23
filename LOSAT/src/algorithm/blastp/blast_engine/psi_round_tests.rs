@@ -378,7 +378,7 @@ fn a_domain_section_takes_the_walk_of_its_query_s_failed_call() {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-417,490-504 (cited at
 // `fails_after_sections`).
-// Line PS (deltablast -show_domain_hits with rounds, PRE_FETCH_SEQS_LIMIT=abc; NCBI BLAST+ 2.17.0
+// Line PS (deltablast -show_domain_hits with rounds, `PRE_FETCH_SEQS_LIMIT=abc`; NCBI BLAST+ 2.17.0
 // writes the batch's domain sections, then stops at round 1's prefetch with exit status 255):
 // NCBI's own error of a batch's round 1, as a failure after the batch's reports, follows the
 // batch's domain sections; LOSAT's refusal ends the run before any byte.

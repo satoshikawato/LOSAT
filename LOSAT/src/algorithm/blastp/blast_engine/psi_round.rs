@@ -1571,8 +1571,8 @@ fn round_one_error(
 /// it formatted the batch's domain sections, as everything of the batch's round 1 comes after them
 /// (`DoPsiBlastIterations`): a failure after the batch's reports (`ErrorAfterBatchReports`), or
 /// NCBI's own error (`NativeError`: its read of `PRE_FETCH_SEQS_LIMIT` at round 1's prefetch,
-/// whose domain sections read none, `BlastpReports::prefetches`; the reader's errors of that
-/// prefetch, `batch_pass`). LOSAT's refusals end the run before any byte.
+/// whose domain sections read none, `BlastpReports::results_prefetched`; the reader's errors of
+/// that prefetch, `batch_pass`). LOSAT's refusals end the run before any byte.
 fn fails_after_sections(error: &anyhow::Error) -> bool {
     error.is::<ErrorAfterBatchReports>() || error.is::<crate::cli::NativeError>()
 }

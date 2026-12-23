@@ -5150,7 +5150,7 @@ pub(super) fn recounts_letters_only(
 /// holds (`report_values`) and every reader of its prefetch takes: `None` where the variable is not
 /// set, or where the archive alone is written and NCBI cannot convert its value (that archive is
 /// written without the prefetch), or for a domain section with rounds, which NCBI formats with no
-/// prefetch (`BlastpReports::prefetches`).
+/// prefetch (`BlastpReports::results_prefetched`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-734
 pub(super) fn refuse_prefetch_environment(
@@ -5184,8 +5184,8 @@ pub(super) fn refuse_prefetch_environment(
     // a domain section with rounds, which NCBI formats with no prefetch, takes the limit 0 at
     // every one of them alike (`BlastpReports::prefetch_limit`), and reads no variable: NCBI's
     // first read is round 1's prefetch, which fails after the batch's sections
-    // (`BlastpReports::prefetches`, `psi_round::round_one_error`).
-    if !reports.prefetches() {
+    // (`BlastpReports::results_prefetched`, `psi_round::round_one_error`).
+    if !reports.results_prefetched() {
         return Ok(None);
     }
     let archive_alone = outputs.only_archive() && !args.archive_after_prefetch();

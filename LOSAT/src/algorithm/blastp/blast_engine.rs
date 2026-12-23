@@ -11263,7 +11263,7 @@ impl<'a> BlastpReports<'a> {
     /// results NCBI formats with no prefetch (`DomainPrefetch::None`), as a prefetch at the limit 0
     /// loads nothing (`s_PreFetchSeqs`, the one reader of the limit), else `limit`.
     fn prefetch_limit(&self, limit: Option<i32>) -> Option<i32> {
-        if self.prefetches() {
+        if self.results_prefetched() {
             limit
         } else {
             Some(0)
@@ -11276,7 +11276,7 @@ impl<'a> BlastpReports<'a> {
     /// whose call reads no `PRE_FETCH_SEQS_LIMIT` then (`report_prep::refuse_prefetch_environment`):
     /// a value that NCBI cannot convert fails round 1's prefetch, after the sections
     /// (`psi_round::round_one_error`).
-    fn prefetches(&self) -> bool {
+    fn results_prefetched(&self) -> bool {
         !matches!(
             self.domain_results.map(|domain| domain.prefetch),
             Some(DomainPrefetch::None)

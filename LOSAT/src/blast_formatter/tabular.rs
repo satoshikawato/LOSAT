@@ -22,7 +22,7 @@
 use std::borrow::{Borrow, Cow};
 use std::cell::{OnceCell, RefCell};
 use std::num::NonZeroUsize;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -372,7 +372,7 @@ fn check_mixed_alternatives(
             for row in &plan.rows {
                 let q_idx = row.query as usize;
                 if !std::mem::replace(&mut seen_queries[q_idx], true) {
-                    for id in &lookups.entry(queries, q_idx).ids.ids {
+                    for id in &lookups.entry(queries, q_idx).shown_ids().ids {
                         record_shown(id);
                     }
                 }
@@ -680,8 +680,12 @@ pub(super) struct QueryEntry<'r> {
     /// The ids of a database query's Bioseq (its definition line's, `GetId()`), by which the rows'
     /// query ids find it; empty for a query Bioseq of the request (its own ids).
     located_ids: Vec<ParsedSeqId>,
-    /// `SetQueryId`: the ids after `s_ReplaceLocalId`, whose tabular ids and GI the rows print.
-    ids: BelievedIds,
+    /// `SetQueryId`: the ids after `s_ReplaceLocalId`, whose tabular ids and GI the rows print
+    /// (`shown_ids`): of a query Bioseq of the request made at their first read, so a scope that
+    /// only finds the request's Bioseqs makes none (`archived_request_subjects`).
+    ids: OnceLock<BelievedIds>,
+    /// The formatter's `-parse_deflines`, of which `shown_ids` makes a query Bioseq's ids.
+    believe: bool,
     pub(super) length: i64,
     /// Whether the query is a nucleotide sequence (`bioseq_protein` false).
     pub(super) nucleotide: bool,
@@ -738,11 +742,11 @@ impl<'r> QueryEntry<'r> {
     /// The query Bioseq `bioseq` (at least one id, `check_queries`) of a formatter whose
     /// `-parse_deflines` is `believe`, with its `# Query:` text (`acknowledged_title`).
     pub(super) fn new(bioseq: Bioseq<'r>, believe: bool) -> Self {
-        let shown = replaced_ids(bioseq.ids(), bioseq.title().unwrap_or_default(), believe);
         QueryEntry {
             sequence: QuerySequence::Bioseq(bioseq),
             located_ids: Vec::new(),
-            ids: BelievedIds::of_bioseq(shown, SeqLocStrand::Unknown),
+            ids: OnceLock::new(),
+            believe,
             length: bioseq.length().unwrap_or(0),
             nucleotide: !bioseq_protein(bioseq),
             title: acknowledged_title(bioseq, believe),
@@ -750,6 +754,24 @@ impl<'r> QueryEntry<'r> {
             location: None,
             request_bioseq: true,
         }
+    }
+
+    /// The query's ids after `s_ReplaceLocalId` (`SetQueryId`, `ids`): a query Bioseq's of its
+    /// ids and first title, made at the first read.
+    fn shown_ids(&self) -> &BelievedIds {
+        self.ids.get_or_init(|| match self.sequence {
+            QuerySequence::Bioseq(bioseq) => BelievedIds::of_bioseq(
+                replaced_ids(
+                    bioseq.ids(),
+                    bioseq.title().unwrap_or_default(),
+                    self.believe,
+                ),
+                SeqLocStrand::Unknown,
+            ),
+            QuerySequence::Database(_) | QuerySequence::Unresolved => {
+                unreachable!("a database or unresolved query's ids are made with it")
+            }
+        })
     }
 
     /// The query of the location of the Seq-id `id` whose sequence is this one.
@@ -824,7 +846,11 @@ impl<'r> QueryEntry<'r> {
         QueryEntry {
             sequence: QuerySequence::Unresolved,
             located_ids: ids.to_vec(),
-            ids: BelievedIds::of_bioseq(replaced_ids(ids, b"", believe), SeqLocStrand::Unknown),
+            ids: OnceLock::from(BelievedIds::of_bioseq(
+                replaced_ids(ids, b"", believe),
+                SeqLocStrand::Unknown,
+            )),
+            believe,
             length: i64::from(u32::MAX),
             nucleotide,
             title: acknowledged_text(ids, [], believe),
@@ -919,7 +945,7 @@ impl<'r> QueryEntry<'r> {
     /// The query's values that the rows print, of its ids (`ids`) or of `printed` where the run
     /// prints them under another alternative (`PrintedAlternatives`).
     fn query<'s>(&'s self, printed: Option<&'s BelievedIds>) -> TabularQuery<'s> {
-        let ids = printed.unwrap_or(&self.ids);
+        let ids = printed.unwrap_or_else(|| self.shown_ids());
         TabularQuery {
             id: &ids.tabular[0],
             accession: &ids.tabular[1],
@@ -937,7 +963,7 @@ impl<'r> QueryEntry<'r> {
             .iter()
             .chain(&self.located_ids)
             .chain(self.bioseq().into_iter().flat_map(Bioseq::ids))
-            .chain(&self.ids.ids)
+            .chain(&self.shown_ids().ids)
     }
 }
 
@@ -4405,7 +4431,7 @@ pub(super) fn print_object(
     } else {
         (0..checks.lookups.entries(&queries))
             .map(|at| {
-                let ids = &checks.lookups.entry(&queries, at).ids.ids;
+                let ids = &checks.lookups.entry(&queries, at).shown_ids().ids;
                 alternatives
                     .printed(ids)
                     .map(|ids| BelievedIds::of_bioseq(ids, SeqLocStrand::Unknown))
@@ -4959,7 +4985,8 @@ fn database_query<'r>(
     Ok(QueryEntry {
         sequence: QuerySequence::Database(ordinal),
         located_ids: defline.ids.clone(),
-        ids: BelievedIds::of_bioseq(shown, SeqLocStrand::Unknown),
+        ids: OnceLock::from(BelievedIds::of_bioseq(shown, SeqLocStrand::Unknown)),
+        believe,
         length,
         nucleotide: !protein,
         title: acknowledged_text(&defline.ids, [title], believe),

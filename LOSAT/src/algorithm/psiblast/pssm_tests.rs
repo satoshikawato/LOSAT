@@ -1704,10 +1704,10 @@ fn the_kept_seq_aligns_make_the_msa_of_all_of_them() {
     assert!(PssmSeqAligns::of(std::iter::empty(), 0.002).is_empty());
 }
 
-/// The PSSM file names that `PssmFile::open` does not remove while they are symbolic links
-/// (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23 Q-ROOT-STDOUT=A): the entries `stdout` and
-/// `stderr` of `/dev` by any spelling of the directory; not a user's own link to the stream, a file
-/// named `stdout` elsewhere or `/dev/null`.
+/// The PSSM file names that `PssmFile::open` does not remove while they are symbolic links that
+/// lead to the run's standard output or error (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23
+/// Q-ROOT-STDOUT=A): the entries `stdout` and `stderr` of `/dev` by any spelling of the directory;
+/// not a user's own link to the stream, a file named `stdout` elsewhere or `/dev/null`.
 #[cfg(unix)]
 #[test]
 fn only_the_entries_stdout_and_stderr_of_dev_name_a_standard_stream() {
@@ -1771,7 +1771,7 @@ fn a_regular_file_or_a_link_elsewhere_in_place_of_dev_stdout_is_made_again() {
             path: dev.join(name),
             replaced: true,
         };
-        file.open_with_dev(&dev)
+        file.open_keeping(|path| names_standard_stream(path, &dev))
             .unwrap()
             .write_all(b"pssm")
             .unwrap();
@@ -1784,6 +1784,36 @@ fn a_regular_file_or_a_link_elsewhere_in_place_of_dev_stdout_is_made_again() {
     assert_eq!(std::fs::read(dev.join("stderr")).unwrap(), b"pssm");
     assert_eq!(std::fs::read(&elsewhere).unwrap(), b"elsewhere");
     assert_eq!(inode(&elsewhere), elsewhere_inode);
+}
+
+/// A name that `PssmFile::open` keeps (`names_standard_stream`; PD-LOSAT-NCBI-DEFECTS #2262, Owner
+/// 2026-12-23 Q-ROOT-STDOUT=A) is not removed: the PSSM goes through the link into the file it
+/// leads to, which is emptied and keeps its inode, as through the system's `/dev/stdout` into the
+/// standard output's file. A predicate of the test stands for `names_standard_stream` and a file
+/// of the test for the stream (the run's own streams would take the test's output). It fails if
+/// the guard of `open` is dropped (the link would be removed and made a regular file).
+#[cfg(unix)]
+#[test]
+fn a_kept_name_is_written_through_into_the_file_it_leads_to() {
+    use std::io::Write;
+    use std::os::unix::fs::MetadataExt;
+    let dir = crate::utils::test_dir::TempDir::unique("std-stream-kept");
+    let (link, stream) = (dir.join("stdout"), dir.join("stream"));
+    std::fs::write(&stream, b"report").unwrap();
+    std::os::unix::fs::symlink(&stream, &link).unwrap();
+    let stream_inode = std::fs::metadata(&stream).unwrap().ino();
+    let file = PssmFile {
+        path: link.clone(),
+        replaced: true,
+    };
+    file.open_keeping(|path| path == link.as_path())
+        .unwrap()
+        .write_all(b"pssm")
+        .unwrap();
+    let kept = std::fs::symlink_metadata(&link).unwrap();
+    assert!(kept.file_type().is_symlink());
+    assert_eq!(std::fs::read(&stream).unwrap(), b"pssm");
+    assert_eq!(std::fs::metadata(&stream).unwrap().ino(), stream_inode);
 }
 
 /// A link of `/dev` that leads to the run's own standard output or error is kept

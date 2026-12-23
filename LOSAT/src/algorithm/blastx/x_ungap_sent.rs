@@ -67,9 +67,8 @@
 //! largest score is at most 31; the argument above then holds with 31 for BLOSUM62's 11 (blastp's
 //! module comment), so such a batch is on the path with at most `i32::MAX / 32` letters, and a
 //! word of at most 4 letters is within blastp's bound of the word loop (`127 / M` letters, at
-//! least 4 for `M <= 31`). Its
-//! reference (a candidate whose X-drop is outside `1..=127`, and the shadow's comparison) is the
-//! matrix's (`extend_two_hit`).
+//! least 4 for `M <= 31`). Its reference (a candidate whose X-drop is outside `1..=127`, and the
+//! shadow's comparison) is the matrix's (`extend_two_hit`).
 
 use super::BxScoring;
 use crate::algorithm::blastp::extension::{

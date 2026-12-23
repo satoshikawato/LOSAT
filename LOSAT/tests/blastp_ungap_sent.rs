@@ -12,8 +12,8 @@
 //! shows that the default run took the path (new side). blastp-fast (word size 5, the compressed
 //! tables) and the other word sizes (`-word_size` 2, 4, 6, 7) take the same path; so do queries
 //! and subjects with the letters of the highest codes (U, *, O, J: 24 to 27, below the path's
-//! bound of 32; a query's O is read as X, with a warning, so the query's highest code is J's 27,
-//! and the subjects keep O), and X-drops on either side of the path's bound of 127
+//! bound of 32; a query's O is read as X, with a warning, and so is the O of a `-subject` FASTA
+//! subject, so their highest code is J's 27; database subjects keep O's 26), and X-drops on either side of the path's bound of 127
 //! (`-xdrop_ungap`), where the default and `=0` runs must still agree.
 //!
 //! The queries are the first 30 proteins of AP027131 (a query block of 30 contexts), the subjects
@@ -216,8 +216,8 @@ fn reports_do_not_depend_on_the_sentinel_extension() {
 
 /// `text` with every `every`-th letter of its sequence lines replaced in turn by the letters of
 /// the highest codes (U 24, * 25, O 26, J 27; NCBIstdaa), the closest to the path's bound of 32.
-/// In a query, O is read as X (21, with a warning), so a query's highest code is J's; a subject
-/// keeps O.
+/// In a query and in a `-subject` FASTA subject, O is read as X (21; a query's with a warning), so
+/// their highest code is J's; a database subject keeps O (26, as makeblastdb writes it).
 fn with_high_codes(text: &str, every: usize) -> String {
     let mut out = String::new();
     let mut at = 0usize;

@@ -398,13 +398,16 @@ pub(crate) unsafe fn two_hit_in<const TAIL: usize, Q: XQueryCode, const W: usize
 /// the caller's instance ([`two_hit_in`]) or the block's word size read at run time
 /// ([`two_hit`]); the statements are the same.
 ///
+/// The result is the reference's when, besides the conditions below, `word_size * M <= 127` for
+/// the table's largest score `M` (the word loop's bound, module comment); the callers' checks
+/// make sure of it.
+///
 /// SAFETY: `1 <= dropoff <= 127`; both buffers have a sentinel (code 0) at index 0 and at their
 /// last index; `table` scores the sentinel -128 against every code, both ways, and with its
 /// largest score `M`, `M * (len + word_size) < i32::MAX` for the `len` letters of `query`
 /// (BLOSUM62's 11 and at most `i32::MAX / 16` letters, or `M <= 31` and at most
 /// `i32::MAX / 32`, with `word_size` at most `MAX_WORD_SIZE`: module comment); fewer than
-/// `i32::MAX` bytes in `subject`; `TAIL` is 1 or 2; and `word_size` is 1 to `MAX_WORD_SIZE` with
-/// `word_size * M <= 127` (the word loop's bound, module comment).
+/// `i32::MAX` bytes in `subject`; `TAIL` is 1 or 2; and `word_size` is 1 to `MAX_WORD_SIZE`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1155 `s_BlastAaExtendTwoHit`.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]

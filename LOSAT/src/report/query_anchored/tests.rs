@@ -1675,8 +1675,10 @@ fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
         title: b"q",
         length: 8,
         letters: b"ACGTACGT",
+        source: None,
     };
-    let bioseq = crate::report::shown_bioseq::FoundBioseq::of_generated(record, false);
+    let bioseq =
+        crate::report::shown_bioseq::FoundBioseq::of_generated(record, false).expect("titles made");
     assert!(subject_is_query_record(
         apart,
         subject,
@@ -1708,6 +1710,7 @@ fn a_subject_record_is_the_querys_own_by_the_find_else_by_the_shared_record() {
             title: b"t",
             length: 8,
             letters: b"ACGTACGT",
+            source: None,
         })
     };
     let mut own_ids = FoundShown::default();

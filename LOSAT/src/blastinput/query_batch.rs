@@ -720,10 +720,10 @@ impl BatchCount {
 
 /// The ids of the query records of one scope (`QueryScopes`) as NCBI's reader meets them, in one
 /// key store, `index` (`seqid::relation::QueryIndex`, the one owner of the keys of a scope's ids;
-/// review 2 of line XT item X7-2a-1, S1): whether an earlier record has a key that the reader's
-/// questions read (`QueryIndex::first_holder`), the record first with each id
-/// (`QueryIndex::first_holder`), whose letters are `letters`, and what the scope finds for a
-/// reported sequence, by an id itself or weakly. The forms of the ids are `forms`.
+/// review 2 of line XT item X7-2a-1, S1): the record first with each key, which the reader's
+/// questions read (`QueryIndex::first_holder`: whether an earlier record has the key, and which),
+/// whose letters are `letters`, and what the scope finds for a reported sequence, by an id itself
+/// or weakly. The forms of the ids are `forms`.
 ///
 /// A scope of the run (`QueryScopeSpan::Run`) is one store of every batch's records for both of
 /// its readers (line RG-XT item pp-names-distinct-bioseq, review 3 F7): the batches' count

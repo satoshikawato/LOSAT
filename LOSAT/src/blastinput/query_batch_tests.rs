@@ -452,6 +452,7 @@ fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
 #[test]
 fn a_batch_s_scope_takes_what_its_count_read() {
     use super::{BatchCount, Meets, QueryScopeSpan, QueryScopes};
+    use crate::seqid::relation::Found;
     let mut records = parsed_records(
         concat!(
             ">gb|KCW99999.1|KCNA x\nMKV\n>gb|KCW99999.1|KCNB y\nMK\n",
@@ -485,6 +486,17 @@ fn a_batch_s_scope_takes_what_its_count_read() {
         // The count's part of the batch goes with what it read, the batch's records alone.
         let part = counted.scope.as_ref().expect("the count's part");
         assert_eq!((part.first, part.records), (0, 5), "{span:?}");
+        // Every record has its number in the part, the one without ids (number 2) too: the record
+        // after it is number 4 in either span. A count that left the record without ids
+        // unnumbered (dev's) would hold 4 records here and name that record 3.
+        assert_eq!(
+            part.index.found(&local_keys("q4")),
+            Some(Found::Query {
+                item: 4,
+                weak: false
+            }),
+            "{span:?}"
+        );
         // The count's next part: of the run's scope after the batch's records, of the batch's span
         // a new scope.
         let next = if span == QueryScopeSpan::Run { 5 } else { 0 };
@@ -545,14 +557,18 @@ fn a_batch_s_scope_takes_what_its_count_read() {
             Some(repeat_of(3, None, 0, 3).1),
             "{span:?}"
         );
-        // The record after the one without ids is number 4 in either span: a count that left
-        // the record without ids unnumbered (dev's) would name it 3 here, and both scopes with it.
+        // The scopes keep the count's numbers: the run's scope finds that record as number 4; a
+        // scope of one batch, once its batch is added, keeps its keys alone (`QueryIndex::finish`).
+        let q4 = match span {
+            QueryScopeSpan::Run => Found::Query {
+                item: 4,
+                weak: false,
+            },
+            QueryScopeSpan::Batch => Found::Unnumbered { weak: false },
+        };
         assert_eq!(
             taking.of_query(0).found(&local_keys("q4")),
-            Some(crate::seqid::relation::Found::Query {
-                item: 4,
-                weak: false
-            }),
+            Some(q4),
             "{span:?}"
         );
     }

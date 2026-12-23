@@ -3,7 +3,8 @@
 // band of the shown subject in the Alignments (AlignmentsView). Its button opens the list of NCBI's files (FASTA_FILES),
 // and the file chosen is asked of fasta-files.ts in NCBI's form, for every HSP of those subjects in the shown query and
 // round. The buttons that the place has beside it ("Add to candidates") are its slot, before the list, which opens under
-// them. The parent shows the file's state (FastaFileStatus, at the same `place`).
+// them (in the Alignments under the band's whole row of buttons: `listIn`). The parent shows the file's state
+// (FastaFileStatus, at the same `place`).
 import { computed, ref, useId, watch } from 'vue';
 import type { ResultsBrowser, ResultsState } from '../application/results';
 import { exportPrefix } from '../domain/output-format';
@@ -20,6 +21,11 @@ const props = defineProps<{
   sIdxs: readonly number[];
   /** The button's test ID; the list's and its items' follow it. */
   testid: string;
+  /**
+   * Where the open list goes, after what is there: AlignmentsView's box of its buttons, so that the list is under their
+   * row and not part of it (that row's width is its buttons', and the list takes it); none: the list follows the buttons.
+   */
+  listIn?: HTMLElement | undefined;
 }>();
 const id = useId();
 const button = ref<HTMLButtonElement>();
@@ -68,9 +74,11 @@ function choose({ name, region }: FastaFileItem): void {
     </button>
     <slot />
   </span>
-  <ul v-if="open" :id="id" ref="list" class="download-list" :data-testid="`${testid}-menu`">
-    <li v-for="file in FASTA_FILES" :key="file.item">
-      <button type="button" :data-testid="`${testid}-${file.item}`" @click="choose(file)">{{ file.label }}</button>
-    </li>
-  </ul>
+  <Teleport :to="listIn" :disabled="listIn === undefined">
+    <ul v-if="open" :id="id" ref="list" class="download-list" :data-testid="`${testid}-menu`">
+      <li v-for="file in FASTA_FILES" :key="file.item">
+        <button type="button" :data-testid="`${testid}-${file.item}`" @click="choose(file)">{{ file.label }}</button>
+      </li>
+    </ul>
+  </Teleport>
 </template>

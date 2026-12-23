@@ -51,6 +51,8 @@ const shownSubject = computed<readonly number[]>(() => (subject.value === undefi
 const place = computed(() => (subject.value === undefined ? '' : subjectPlace(props.state, subject.value.sIdx)));
 /** Its button gets the focus back from the file's Cancel. */
 const download = ref<{ focus(): void }>();
+/** The box of the band's buttons: their row, and under it the open list of "Download" (FastaDownload `listIn`). */
+const buttons = ref<HTMLElement>();
 const ranges = computed(() => props.state.ranges);
 const selectedAt = computed(() => ranges.value.findIndex((range) => sameHsp(range.id, props.state.hsp)));
 const detail = computed(() => props.state.detail);
@@ -340,27 +342,38 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
     <div v-if="subject" class="alignments-subject" data-testid="alignments-subject" :data-subject="subject.sIdx">
       <div class="tool-band alignments-nav">
         <span class="alignments-position muted small">Subject {{ formatCount(position + 1) }} of {{ formatCount(state.subjects.length) }}</span>
-        <div class="alignments-buttons">
-          <button type="button" :aria-disabled="position <= 0 || undefined" data-testid="alignments-prev-subject" @click="selectSubject(-1)">Previous</button>
-          <button
-            type="button"
-            :aria-disabled="position >= state.subjects.length - 1 || undefined"
-            data-testid="alignments-next-subject"
-            @click="selectSubject(1)"
-          >
-            Next
-          </button>
-          <FastaDownload ref="download" :results="results" :state="state" :files="files" :place="place" :s-idxs="shownSubject" testid="alignments-download">
+        <div ref="buttons" class="alignments-buttons">
+          <div class="alignments-button-row">
+            <button type="button" :aria-disabled="position <= 0 || undefined" data-testid="alignments-prev-subject" @click="selectSubject(-1)">Previous</button>
             <button
               type="button"
-              :aria-label="`${subjectAdded ? 'All matches in candidates' : 'Add all matches to candidates'}: ${subject.first.sseqid}`"
-              :aria-disabled="subjectAdded || undefined"
-              data-testid="alignments-add-subject"
-              @click="add(subjectHsps)"
+              :aria-disabled="position >= state.subjects.length - 1 || undefined"
+              data-testid="alignments-next-subject"
+              @click="selectSubject(1)"
             >
-              {{ subjectAdded ? 'All matches in candidates' : 'Add all matches to candidates' }}
+              Next
             </button>
-          </FastaDownload>
+            <FastaDownload
+              ref="download"
+              :results="results"
+              :state="state"
+              :files="files"
+              :place="place"
+              :s-idxs="shownSubject"
+              :list-in="buttons"
+              testid="alignments-download"
+            >
+              <button
+                type="button"
+                :aria-label="`${subjectAdded ? 'All matches in candidates' : 'Add all matches to candidates'}: ${subject.first.sseqid}`"
+                :aria-disabled="subjectAdded || undefined"
+                data-testid="alignments-add-subject"
+                @click="add(subjectHsps)"
+              >
+                {{ subjectAdded ? 'All matches in candidates' : 'Add all matches to candidates' }}
+              </button>
+            </FastaDownload>
+          </div>
         </div>
       </div>
       <p v-if="refusedAt()" class="error" data-testid="alignments-add-problem">{{ refusedAt() }}</p>

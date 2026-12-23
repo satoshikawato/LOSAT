@@ -787,7 +787,8 @@ impl SamDocument {
             // `list::sort` compares every element when len >= 2; a record with an empty query
             // row throws `CDense_seg::GetSeqStop(): Row is empty` before any record of this
             // query is added to the document (earlier queries stay in `self.body` and are
-            // flushed by `~CSAM_Formatter`).
+            // flushed by `~CSAM_Formatter`), where no comparison before it has thrown at the
+            // scores (`sort_throw`, which ends the object in `query_aligns` first).
             if scratch.rows.iter().any(|row| row.start.is_none()) {
                 return Err(crate::cli::NativeError::exception(&dense_seg_empty_row_stop()).into());
             }

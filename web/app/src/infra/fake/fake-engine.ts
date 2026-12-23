@@ -171,14 +171,22 @@ export function toolPrintsKind(argv: readonly string[]): PrintedKind | null {
 export interface FakeEngineOptions {
   /** Milliseconds spent in each phase, so tests can cancel a running job. */
   readonly phaseDelayMs?: number;
+  /**
+   * The standard output of blast_formatter for its argv, in place of the marker text, where a test gives one (the outfmt 0
+   * text of a run's archive from which the results screen reads its alignments, `Coordinator.alignments`); undefined
+   * leaves the marker text.
+   */
+  readonly formatterText?: (argv: readonly string[]) => string | undefined;
 }
 
 export class FakeEngine implements EngineGateway, ToolEngine {
   private readonly cancelled = new Set<string>();
   private readonly phaseDelayMs: number;
+  private readonly formatterText: FakeEngineOptions['formatterText'];
 
   constructor(options: FakeEngineOptions = {}) {
     this.phaseDelayMs = options.phaseDelayMs ?? 0;
+    this.formatterText = options.formatterText;
   }
 
   /**
@@ -300,7 +308,7 @@ export class FakeEngine implements EngineGateway, ToolEngine {
 
     const outName = toolOptionValue(argv, '-out');
     const logName = toolOptionValue(argv, '-logfile');
-    const bodyText = `# ${FAKE_MARKER}\n# losat ${argv.join(' ')}\n`;
+    const bodyText = (toolName === 'blast_formatter' ? this.formatterText?.(argv) : undefined) ?? `# ${FAKE_MARKER}\n# losat ${argv.join(' ')}\n`;
     const logText = `Warning: ${FAKE_MARKER}\n`;
     // The run's files are named as the engine names them (`runFileName`), in the run's directory (`options.directory`;
     // none given is an empty directory, as the engine's): `-out sub/../m.asnb` makes `m.asnb` where the run has a folder

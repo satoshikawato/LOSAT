@@ -3,8 +3,9 @@
 // subject: the selected subject's outfmt 0 heading as written, "Sequence ID", "Length" and
 // "Number of Matches", the subject's HSP table, then one block per HSP in the engine's order,
 // "Range n: a to b" with "Next Match", "Previous Match" and "First Match", and the HSP's outfmt 0
-// section as written. The selected HSP's block holds W4's detail (its outfmt 6 row, and why outfmt
-// 0 does not show it). Nothing of the alignment is drawn again here. The band of the subject has NCBI's "Download" of
+// section as written: the run's stored outfmt 0's, else that of the text that blast_formatter makes
+// from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22). The selected HSP's block holds W4's detail (its
+// outfmt 6 row). Nothing of the alignment is drawn again here. The band of the subject has NCBI's "Download" of
 // that subject's sequence as FASTA (FastaDownload.vue, as the Descriptions' for the marked subjects), and the state of
 // its file; a search of a database (-db) has none, as its Descriptions (`offersSequenceFiles`).
 //
@@ -14,22 +15,30 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
 import { offersSequenceFiles } from '../application/sequence-files';
-import { flagGiven, windowAround } from '../domain/result-index';
+import { windowAround } from '../domain/result-index';
 import FastaDownload from './FastaDownload.vue';
 import FastaFileStatus from './FastaFileStatus.vue';
 import type { FastaFiles } from './fasta-files';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
 import { keepInPlace, NOWHERE, topOf, type Place } from './keep-in-place';
-import { placeParts } from './message-place-text';
-import PlaceWords from './PlaceWords.vue';
 import LosatLoader from './LosatLoader.vue';
-import OptionName from './OptionName.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
 import { subjectPlace } from './subject-marks';
 
-const props = defineProps<{ results: ResultsBrowser; state: ResultsState; files: FastaFiles }>();
+/**
+ * `waiting`: what the job that makes the text from the run's archive waits for while it is in the queue (`alignmentsWaiting`);
+ * `cancellable`: that job is queued or making, and its Cancel (`cancel`) ends it (review MAIN N2).
+ */
+const props = defineProps<{
+  results: ResultsBrowser;
+  state: ResultsState;
+  files: FastaFiles;
+  waiting?: string | undefined;
+  cancellable?: boolean | undefined;
+}>();
+const emit = defineEmits<{ cancel: [] }>();
 
 /** Ranges shown on each side of the selected one, and added by "Show earlier/later matches". */
 const REACH = 25;
@@ -53,24 +62,10 @@ const ranges = computed(() => props.state.ranges);
 const selectedAt = computed(() => ranges.value.findIndex((range) => sameHsp(range.id, props.state.hsp)));
 const detail = computed(() => props.state.detail);
 const entry = computed(() => props.state.hsps.find((hsp) => sameHsp(hsp.id, detail.value?.id)));
-const limitGiven = computed(() => flagGiven(props.state.loaded?.run.snapshot.argv ?? [], '-max_target_seqs'));
-/** What outfmt 0 does with -num_descriptions / -num_alignments; undefined where neither is given. */
-const outfmt0 = computed(() => props.state.loaded?.limits.outfmt0);
-/** -sorthits orders outfmt 0's hit list: its first subjects are not the first ones in the engine's order. */
-const sorted = computed(() => props.state.loaded?.limits.sorted === true);
-/** Where the error of outfmt 0 is, in words, when the run could not write it, as the engine said; undefined where it was written. */
-const outfmt0Error = computed(() => {
-  const loaded = props.state.loaded;
-  return loaded?.outfmt0Error === undefined ? undefined : placeParts(loaded.outfmt0Error, loaded.run);
-});
-const plural = (count: number, one: string, many = `${one}s`) => `${formatCount(count)} ${count === 1 ? one : many}`;
-/** The subjects whose alignments outfmt 0 shows, "3 subjects" or "subjects" where -num_alignments cannot be read. */
-const alignedSubjects = computed(() => (outfmt0.value?.alignments === undefined ? 'subjects' : plural(outfmt0.value.alignments, 'subject')));
-
-/** The subject's heading in outfmt 0, as written: read with the selected HSP, or for the Descriptions. */
+/** The subject's heading in outfmt 0, as written: read with the selected HSP, or for the Descriptions; none where it is not shown (`noHeading`). */
 const heading = computed(() => {
   const sIdx = props.state.sIdx;
-  if (sIdx === undefined || subject.value?.inOutfmt0 !== true) return undefined;
+  if (sIdx === undefined || subject.value === undefined || subject.value.noHeading !== undefined) return undefined;
   const ofSubject = detail.value !== undefined && ranges.value.some((range) => sameHsp(range.id, detail.value?.id));
   return props.state.headings.get(sIdx) ?? (ofSubject ? detail.value?.heading : undefined);
 });
@@ -308,14 +303,34 @@ onUnmounted(() => {
 });
 watch([shown, () => props.state.hsp, () => sections.size], () => void nextTick(observe), { flush: 'post' });
 
-// The subject's heading, once per subject.
+// The subject's heading, once per subject, and again once its text is made.
 watch(
-  () => [props.state.sIdx, subject.value?.inOutfmt0] as const,
-  ([sIdx, inOutfmt0]) => {
-    if (sIdx !== undefined && inOutfmt0 === true) props.results.requestHeadings([sIdx]);
+  () => [props.state.sIdx, subject.value?.text] as const,
+  ([sIdx, text]) => {
+    if (sIdx !== undefined && text !== undefined && text !== 'missing') props.results.requestHeadings([sIdx]);
   },
   { immediate: true },
 );
+
+// The sections that could not be read without the made text are read again once it is made (the notice's Try again after
+// a cancel or a failure of the page's side; review MAIN N2): they are read as they are in view.
+watch(
+  () => props.state.made?.phase,
+  (phase) => {
+    if (phase === 'ready') for (const [k, text] of [...sections]) if (text === null) sections.delete(k);
+  },
+);
+
+/** The made text could not be made, for a reason that a later request may not give (a failure of the page's side, a cancel). */
+const retryable = computed(() => subject.value?.text === 'missing' && props.state.made?.phase === 'failed' && !props.state.made.final);
+/** Makes the text again: the first Range's section asks for it; the sections that could not be read are read again. */
+function retryMade(): void {
+  for (const [k, text] of [...sections]) if (text === null) sections.delete(k);
+  const first = ranges.value[0];
+  if (first !== undefined) retry(first);
+}
+/** The name of a Range's section for a screen reader: of the run's outfmt 0, or of the text made from its archive. */
+const sectionLabel = (range: RangeEntry) => (range.text === 'stored' ? `Range ${range.n} in outfmt 0` : `Range ${range.n} from the run's archive`);
 
 const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
   const text = sections.get(sectionKey(range.id));
@@ -355,6 +370,18 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
       </div>
       <FastaFileStatus v-if="offers" :files="files" :place="place" @focus-lost="download?.focus()" />
       <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
+      <p v-if="subject.noHeading !== undefined" class="notice" data-testid="alignments-not-shown">
+        {{ subject.noHeading
+        }}<template v-if="retryable">
+          <button type="button" class="link" data-testid="alignments-retry" @click="retryMade">Try again</button></template
+        >
+      </p>
+      <p v-else-if="subject.text === 'making' && state.made?.phase === 'making'" class="muted" aria-busy="true" data-testid="alignments-making">
+        <LosatLoader /><template v-if="waiting !== undefined">{{ waiting }} before making</template><template v-else>Making</template> the
+        description and alignments of this subject from the run's archive (blast_formatter)…<template v-if="cancellable">
+          <button type="button" class="link" data-testid="alignments-cancel" @click="emit('cancel')">Cancel</button></template
+        >
+      </p>
       <!-- The fields on one line of the template: the spaces between them are part of the text. -->
       <p class="alignments-summary" data-testid="alignments-summary">
         <span><strong>Sequence ID:</strong> {{ subject.first.sseqid }}</span>  <span><strong>Length:</strong> {{ formatCount(subject.length) }}</span>  <span><strong>Number of Matches:</strong> {{ formatCount(subject.hspCount) }}<template v-if="ranges.length < subject.hspCount"> ({{ formatCount(ranges.length) }} shown)</template><template v-if="subject.atHspLimit"> <span class="badge" title="The subject has as many HSPs as -max_hsps keeps" data-testid="hsp-limit">max</span></template></span>
@@ -412,55 +439,30 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
         >
           <p v-if="entry?.orientation === 'unknown'" class="notice" data-testid="detail-strand-note">
             This HSP covers one letter of each sequence, so its coordinates do not show its strand, and the HSP record does not hold
-            it. The <code>Strand=</code> line of its outfmt 0 section below shows it.
+            it.<template v-if="range.text !== 'missing'"> The <code>Strand=</code> line of its outfmt 0 section below shows it.</template>
           </p>
-          <p v-if="detail.state === 'failed'" class="error" data-testid="detail-error">The HSP could not be read: {{ detail.error }}</p>
-          <template v-if="range.inOutfmt0">
+          <!-- A subject without text: its notice above says why. -->
+          <template v-if="range.text !== 'missing'">
+            <p v-if="detail.state === 'failed'" class="error" data-testid="detail-error">The HSP could not be read: {{ detail.error }}</p>
             <p v-if="detail.state === 'loading'" class="muted"><LosatLoader />Reading the alignment…</p>
             <OutputText
               v-if="detail.section !== undefined"
               :text="detail.section"
-              :label="`Range ${range.n} in outfmt 0`"
+              :label="sectionLabel(range)"
               class="range-text"
               data-testid="detail-section"
             />
           </template>
-          <p v-else-if="outfmt0Error !== undefined" class="notice" data-testid="detail-not-in-outfmt0">
-            No outfmt 0 alignment is linked to this HSP: outfmt 0 could not be written, and its error is <PlaceWords :parts="outfmt0Error" />. The outfmt 6 row
-            below and outfmt 7 hold the HSP.
-          </p>
-          <p v-else-if="outfmt0?.separate" class="notice" data-testid="detail-not-in-outfmt0">
-            No outfmt 0 alignment is linked to this HSP. Its search has a hit list of its own<template v-if="outfmt0.hitList !== undefined">
-              ({{ plural(outfmt0.hitList, 'subject') }} per query)</template
-            >, because <OptionName name="-num_descriptions" /> and <OptionName name="-num_alignments" /> give it another size
-            than outfmt 6 and 7, and it shows the alignments of its first {{ alignedSubjects }}<template v-if="sorted">
-              in its order of <OptionName name="-sorthits" /></template
-            >
-            (<OptionName name="-num_alignments" />). Those can be other subjects, or another set of HSPs of a subject (which may
-            include this one), than outfmt 6 and 7 keep. The outfmt 6 row below and outfmt 7 hold the HSP.
-          </p>
-          <p v-else class="notice" data-testid="detail-not-in-outfmt0">
-            outfmt 0 does not show this HSP. It shows the alignments of the first {{ state.outfmt0Subjects }} subjects of this query<template
-              v-if="sorted"
-            >
-              in its order of <OptionName name="-sorthits" /></template
-            >
-            (<OptionName name="-num_alignments" />: <template v-if="outfmt0?.alignments !== undefined">{{ outfmt0.alignments }}</template
-            ><template v-else>250</template
-            ><template v-if="limitGiven">, here <OptionName name="-max_target_seqs" /></template
-            >), and this subject <template v-if="sorted">is not one of them</template><template v-else>comes after them</template>. The outfmt 6
-            row below and outfmt 7 hold the HSP.
-          </p>
           <h5 class="row-label">outfmt 6 row</h5>
           <pre v-scroll-focus="'outfmt 6 row'" class="output row-text" data-testid="detail-row">{{ detail.row }}</pre>
         </div>
 
         <!-- Another HSP of the subject: its section, read when the block comes into view. -->
-        <template v-else-if="range.inOutfmt0">
+        <template v-else-if="range.text !== 'missing'">
           <OutputText
             v-if="sectionState(range) === 'ready'"
             :text="sections.get(sectionKey(range.id)) ?? ''"
-            :label="`Range ${range.n} in outfmt 0`"
+            :label="sectionLabel(range)"
             class="range-text"
             data-testid="range-section"
             data-state="ready"
@@ -480,7 +482,6 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
             Reading the alignment…
           </p>
         </template>
-        <p v-else class="muted small" data-testid="range-not-in-outfmt0">outfmt 0 does not show this HSP.</p>
       </section>
       <p v-if="win.end < ranges.length" class="range-more">
         <button type="button" data-testid="alignments-show-later" @click="showLater">

@@ -696,6 +696,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     });
     const results = new ResultsBrowser({
       data,
+      alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
       describe: (program) => engine.describe(program),
       runs: coordinator.state,
       verification: async () => ({ ncbi: '2.17.0', sources: [], programs: {} }),

@@ -1,0 +1,118 @@
+# Rows d74_d1_f6t to d74_xgbo_f15 (2026-12-14): a blastn -subject archive (as in/bn.asn) whose Subject_1 Bioseq carries an `ASN1_BlastDefLine` user object of its own, the binary definition lines that NCBI makeblastdb 2.17.0 wrote for one FASTA line `gb|AB000001.1| deftitle one` of taxid 9606 (d74_d1), two lines (d74_d2), or gnl|BL_ORD_ID|0 (d74_dbo), d74_d1nt and d74_d2nt without the Bioseq's title. NCBI's formatters read those lines in place of the Bioseq's ids and titles (s_ExtractBlastDefline of seqdbvol.cpp: the first user object of type string `ASN1_BlastDefLine` whose first field is an oss, the field's label not checked, its octet strings joined). The d74_x* inputs vary that object: the field's label (xa1, xa2), two objects (xb1 to xb3), two octet strings or two oss fields (xc4, xc5), a whole set and 2 bytes more (xd3), two lines, one of them lcl|Subject_1 (xe1, xe2), no title or taxid (xf1 to xf5), and as d74_d1, d74_d2 and d74_dbo (xctl, xg2, xgbo); octets that NCBI's reader throws on (xb4, xd1, xd2, xd4, xd5) and a line without Seq-ids (xf6) have the names of each report's catch (XML Hit_id the Seq-align id lcl|Subject_1, Hit_def and Hit_accession Unknown, Hit_len 0; JSON a description of that id alone). NCBI BLAST+ 2.17.0 blast_formatter (the conda build on the local machine), each row run twice with identical bytes under env -i, unshare -cn and ulimit -v with BLAST_USAGE_REPORT=false. Not frozen: the tables of xb4 to xf6 (NCBI writes a staxid it never set, which differs run to run; LOSAT refuses them), -outfmt 0 to 4 and 18 (LOSAT refuses them), and objects that NCBI does not read (another type, a first field that is not an oss: the rows of a Bioseq without one; writedb::deflines unit tests).
+d74_d1_f6t	-archive in/d74_d1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid'
+d74_d1_f6tp	-archive in/d74_d1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid' -parse_deflines
+d74_d1_f5	-archive in/d74_d1.asn -outfmt 5
+d74_d1nt_f6t	-archive in/d74_d1nt.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid'
+d74_d1nt_f6tp	-archive in/d74_d1nt.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid' -parse_deflines
+d74_d1nt_f5	-archive in/d74_d1nt.asn -outfmt 5
+d74_d2_f6t	-archive in/d74_d2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid'
+d74_d2_f6tp	-archive in/d74_d2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid' -parse_deflines
+d74_d2_f5	-archive in/d74_d2.asn -outfmt 5
+d74_d2nt_f6t	-archive in/d74_d2nt.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid'
+d74_d2nt_f6tp	-archive in/d74_d2nt.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid' -parse_deflines
+d74_d2nt_f5	-archive in/d74_d2nt.asn -outfmt 5
+d74_dbo_f6t	-archive in/d74_dbo.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid'
+d74_dbo_f6tp	-archive in/d74_dbo.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid' -parse_deflines
+d74_dbo_f5	-archive in/d74_dbo.asn -outfmt 5
+d74_xctl_f5	-archive in/d74_xctl.asn -outfmt 5
+d74_xctl_f6	-archive in/d74_xctl.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xctl_f6p	-archive in/d74_xctl.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xctl_f7	-archive in/d74_xctl.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xctl_f15	-archive in/d74_xctl.asn -outfmt 15
+d74_xa1_f5	-archive in/d74_xa1.asn -outfmt 5
+d74_xa1_f6	-archive in/d74_xa1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xa1_f6p	-archive in/d74_xa1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xa1_f7	-archive in/d74_xa1.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xa1_f15	-archive in/d74_xa1.asn -outfmt 15
+d74_xa2_f5	-archive in/d74_xa2.asn -outfmt 5
+d74_xa2_f6	-archive in/d74_xa2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xa2_f6p	-archive in/d74_xa2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xa2_f7	-archive in/d74_xa2.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xa2_f15	-archive in/d74_xa2.asn -outfmt 15
+d74_xb1_f5	-archive in/d74_xb1.asn -outfmt 5
+d74_xb1_f6	-archive in/d74_xb1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xb1_f6p	-archive in/d74_xb1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xb1_f7	-archive in/d74_xb1.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xb1_f15	-archive in/d74_xb1.asn -outfmt 15
+d74_xb2_f5	-archive in/d74_xb2.asn -outfmt 5
+d74_xb2_f6	-archive in/d74_xb2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xb2_f6p	-archive in/d74_xb2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xb2_f7	-archive in/d74_xb2.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xb2_f15	-archive in/d74_xb2.asn -outfmt 15
+d74_xb3_f5	-archive in/d74_xb3.asn -outfmt 5
+d74_xb3_f6	-archive in/d74_xb3.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xb3_f6p	-archive in/d74_xb3.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xb3_f7	-archive in/d74_xb3.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xb3_f15	-archive in/d74_xb3.asn -outfmt 15
+d74_xb4_f5	-archive in/d74_xb4.asn -outfmt 5
+d74_xb4_f15	-archive in/d74_xb4.asn -outfmt 15
+d74_xc4_f5	-archive in/d74_xc4.asn -outfmt 5
+d74_xc4_f6	-archive in/d74_xc4.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xc4_f6p	-archive in/d74_xc4.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xc4_f7	-archive in/d74_xc4.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xc4_f15	-archive in/d74_xc4.asn -outfmt 15
+d74_xc5_f5	-archive in/d74_xc5.asn -outfmt 5
+d74_xc5_f6	-archive in/d74_xc5.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xc5_f6p	-archive in/d74_xc5.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xc5_f7	-archive in/d74_xc5.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xc5_f15	-archive in/d74_xc5.asn -outfmt 15
+d74_xd1_f5	-archive in/d74_xd1.asn -outfmt 5
+d74_xd1_f15	-archive in/d74_xd1.asn -outfmt 15
+d74_xd2_f5	-archive in/d74_xd2.asn -outfmt 5
+d74_xd2_f15	-archive in/d74_xd2.asn -outfmt 15
+d74_xd3_f5	-archive in/d74_xd3.asn -outfmt 5
+d74_xd3_f6	-archive in/d74_xd3.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xd3_f6p	-archive in/d74_xd3.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xd3_f7	-archive in/d74_xd3.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xd3_f15	-archive in/d74_xd3.asn -outfmt 15
+d74_xd4_f5	-archive in/d74_xd4.asn -outfmt 5
+d74_xd4_f15	-archive in/d74_xd4.asn -outfmt 15
+d74_xd5_f5	-archive in/d74_xd5.asn -outfmt 5
+d74_xd5_f15	-archive in/d74_xd5.asn -outfmt 15
+d74_xe1_f5	-archive in/d74_xe1.asn -outfmt 5
+d74_xe1_f6	-archive in/d74_xe1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xe1_f6p	-archive in/d74_xe1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xe1_f7	-archive in/d74_xe1.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xe1_f15	-archive in/d74_xe1.asn -outfmt 15
+d74_xe2_f5	-archive in/d74_xe2.asn -outfmt 5
+d74_xe2_f6	-archive in/d74_xe2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xe2_f6p	-archive in/d74_xe2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xe2_f7	-archive in/d74_xe2.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xe2_f15	-archive in/d74_xe2.asn -outfmt 15
+d74_xf1_f5	-archive in/d74_xf1.asn -outfmt 5
+d74_xf1_f6	-archive in/d74_xf1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf1_f6p	-archive in/d74_xf1.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xf1_f7	-archive in/d74_xf1.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf1_f15	-archive in/d74_xf1.asn -outfmt 15
+d74_xf2_f5	-archive in/d74_xf2.asn -outfmt 5
+d74_xf2_f6	-archive in/d74_xf2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf2_f6p	-archive in/d74_xf2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xf2_f7	-archive in/d74_xf2.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf2_f15	-archive in/d74_xf2.asn -outfmt 15
+d74_xf3_f5	-archive in/d74_xf3.asn -outfmt 5
+d74_xf3_f6	-archive in/d74_xf3.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf3_f6p	-archive in/d74_xf3.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xf3_f7	-archive in/d74_xf3.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf3_f15	-archive in/d74_xf3.asn -outfmt 15
+d74_xf4_f5	-archive in/d74_xf4.asn -outfmt 5
+d74_xf4_f6	-archive in/d74_xf4.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf4_f6p	-archive in/d74_xf4.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xf4_f7	-archive in/d74_xf4.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf4_f15	-archive in/d74_xf4.asn -outfmt 15
+d74_xf5_f5	-archive in/d74_xf5.asn -outfmt 5
+d74_xf5_f6	-archive in/d74_xf5.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf5_f6p	-archive in/d74_xf5.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xf5_f7	-archive in/d74_xf5.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xf5_f15	-archive in/d74_xf5.asn -outfmt 15
+d74_xf6_f5	-archive in/d74_xf6.asn -outfmt 5
+d74_xf6_f15	-archive in/d74_xf6.asn -outfmt 15
+d74_xg2_f5	-archive in/d74_xg2.asn -outfmt 5
+d74_xg2_f6	-archive in/d74_xg2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xg2_f6p	-archive in/d74_xg2.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xg2_f7	-archive in/d74_xg2.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xg2_f15	-archive in/d74_xg2.asn -outfmt 15
+d74_xgbo_f5	-archive in/d74_xgbo.asn -outfmt 5
+d74_xgbo_f6	-archive in/d74_xgbo.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xgbo_f6p	-archive in/d74_xgbo.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
+d74_xgbo_f7	-archive in/d74_xgbo.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
+d74_xgbo_f15	-archive in/d74_xgbo.asn -outfmt 15

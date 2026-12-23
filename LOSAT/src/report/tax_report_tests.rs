@@ -731,8 +731,9 @@ fn a_subjects_definition_lines_are_read_twice_at_each_seq_align_before_its_looku
     )]];
     let mut cursor = ReadCursor::new(&reads).unwrap();
     let mut titles = crate::report::query_warnings::TitleDecodes::default();
-    titles.insert(0, b"title A\n".to_vec());
-    titles.insert(2, b"title C\n".to_vec());
+    let ((pa, ta), (pc, tc)) = (title_posts(&["title A"]), title_posts(&["title C"]));
+    titles.insert(0, pa);
+    titles.insert(2, pc);
     let merged = Merged::default();
     report
         .write_query(
@@ -753,7 +754,7 @@ fn a_subjects_definition_lines_are_read_twice_at_each_seq_align_before_its_looku
         .unwrap();
     assert_eq!(
         &merged[start..end],
-        "read A\ntitle A\ntitle A\ntitle A\ntitle A\ntitle C\ntitle C\nError: [blastp] Error: Offset error at end of taxdb file.\n"
+        format!("read A\n{ta}{ta}{ta}{ta}{tc}{tc}Error: [blastp] Error: Offset error at end of taxdb file.\n")
     );
 }
 
@@ -1207,4 +1208,25 @@ fn loads_that_throw_at_a_positive_taxid_leave_its_subjects_out() {
             Step::LookUp(0)
         ]
     );
+}
+
+/// The posts of one read of a title (`TitleDecodes` holds posts, whose texts are made where they
+/// are written), one for each of `names`, which each text names, and those texts.
+fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts, String) {
+    use crate::report::serial::encoder::{ReplacedChar, ReplacedPosts, StreamPosition};
+    let posts = ReplacedPosts::new(
+        "blastp",
+        names
+            .iter()
+            .map(|name| ReplacedChar {
+                trace: name.to_string(),
+                byte: 1,
+                position: StreamPosition::Byte(0),
+                string: std::sync::Arc::from(&[][..]),
+                fixed: 0,
+            })
+            .collect(),
+    );
+    let text = String::from_utf8(posts.text()).unwrap();
+    (posts, text)
 }

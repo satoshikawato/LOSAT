@@ -35,6 +35,9 @@ pub struct FormattingArgs {
     /// `int`): an imported search strategy's `HitlistSize` as the file gives it, a value below 1
     /// included, `None` for the default 500.
     pub hitlist_start: Option<i32>,
+    /// Whether the command line gives `-num_descriptions` or `-num_alignments`, which the
+    /// handler's early return asks ([`FormattingArgs::returns_early`]).
+    pub counts_given: bool,
 }
 
 impl FormattingArgs {
@@ -52,6 +55,7 @@ impl FormattingArgs {
             sort_hits: args.given_option("sorthits")?,
             sort_hsps: args.given_option("sorthsps")?,
             hitlist_start: Default::default(),
+            counts_given: args.given("num_descriptions") || args.given("num_alignments"),
         })
     }
 }
@@ -77,10 +81,42 @@ impl FormattingArgs {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2908
+    /// Whether the formatting handler returns early for the output format `outfmt`, the hit list
+    /// size that it starts from kept ([`kept_hitlist_counts`]): it reads none of `-line_length`,
+    /// `-sorthits` and `-sorthsps` then and posts no warning. A rule of each format, which a run of
+    /// several formats asks for each of them.
+    pub fn returns_early(&self, outfmt: i32) -> bool {
+        kept_hitlist_counts(self.hitlist_start_count(), outfmt, self.counts_given).is_some()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2908
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2938-2946
+    /// The options as the handler leaves them for the output format `outfmt`
+    /// (`ExtractAlgorithmOptions`): none where it returns early
+    /// ([`FormattingArgs::returns_early`]); else the line length and the sort of the hits for the
+    /// formats up to 4 and the sort of the HSPs for format 0. The one place where a format's
+    /// options are taken from the command line's.
+    pub fn of_format(&self, outfmt: i32) -> FormattingArgs {
+        let read = !self.returns_early(outfmt);
+        let pairwise_family = read && outfmt <= output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES;
+        FormattingArgs {
+            line_length: self.line_length.filter(|_| pairwise_family),
+            sort_hits: self.sort_hits.filter(|_| pairwise_family),
+            sort_hsps: self
+                .sort_hsps
+                .filter(|_| read && outfmt == output_format::PAIRWISE),
+            ..*self
+        }
+    }
+
     /// The width of the pairwise alignment rows (`m_LineLength`): `-line_length`, or NCBI's
-    /// `kDfltLineLength` (`report::pairwise::DEFAULT_LINE_LENGTH`).
+    /// `kDfltLineLength` (`report::pairwise::DEFAULT_LINE_LENGTH`). Only the formats up to 4
+    /// have it, and the early return is the same for all of them: format 0's
+    /// ([`FormattingArgs::of_format`]).
     pub fn line_length(&self) -> usize {
-        self.line_length
+        self.of_format(output_format::PAIRWISE)
+            .line_length
             .unwrap_or(crate::report::pairwise::DEFAULT_LINE_LENGTH)
     }
 
@@ -91,11 +127,13 @@ impl FormattingArgs {
     /// tblastx_app.cpp:166-168 hand them over as blastn_app.cpp does). `m_HitsSortOption` is read
     /// for the output formats up to 4 and `m_HspsSortOption` for format 0 only: formats 0 to 4 sort
     /// the hits, format 0 alone the HSPs (`PairwiseView::report_sort`; `ReportCounts::warnings_with`
-    /// warns about the others).
+    /// warns about the others). The sorts are format 0's ([`FormattingArgs::of_format`]), as the
+    /// early return is the same for all of 0 to 4.
     pub fn report_sort(&self) -> crate::report::hit_sort::ReportSort {
+        let read = self.of_format(output_format::PAIRWISE);
         crate::report::hit_sort::ReportSort {
-            hits: self.sort_hits,
-            hsps: self.sort_hsps,
+            hits: read.sort_hits,
+            hsps: read.sort_hsps,
         }
     }
 }
@@ -161,20 +199,19 @@ pub fn report_counts(
 /// The counts of options whose hit list size `hitlist_size` is above `BLAST_HITLIST_SIZE` before
 /// the formatting handler reads the command line (an imported search strategy's `HitlistSize`, or
 /// an archive's in blast_formatter), when NCBI keeps it: output format `outfmt` up to 4 and neither
-/// `-num_descriptions` nor `-num_alignments` given: the numbers of descriptions and alignments
-/// become the size and half of it. The handler then returns at once: `-max_target_seqs`,
-/// `-line_length`, `-sorthits` and `-sorthsps` are not read and no warning is written (probes
-/// `Y.*.imp.*`). `None` otherwise ([`report_counts_from`] goes on). The one rule of that return:
-/// the counts here, the formatting options in the import (`import::formatting_early_return`).
+/// `-num_descriptions` nor `-num_alignments` given (`counts_given`): the numbers of descriptions
+/// and alignments become the size and half of it. The handler then returns at once:
+/// `-max_target_seqs`, `-line_length`, `-sorthits` and `-sorthsps` are not read and no warning is
+/// written (probes `Y.*.imp.*`). `None` otherwise ([`report_counts_from`] goes on). The one rule
+/// of that return, for each format: the counts here, the formatting options and the warnings by
+/// [`FormattingArgs::returns_early`].
 pub fn kept_hitlist_counts(
     hitlist_size: usize,
     outfmt: i32,
-    num_descriptions_given: bool,
-    num_alignments_given: bool,
+    counts_given: bool,
 ) -> Option<ReportCounts> {
     (hitlist_size > BLAST_HITLIST_SIZE
-        && !num_descriptions_given
-        && !num_alignments_given
+        && !counts_given
         && outfmt <= output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
         .then_some(ReportCounts {
             hitlist_size,
@@ -195,8 +232,7 @@ pub fn report_counts_from(
     if let Some(kept) = kept_hitlist_counts(
         start,
         outfmt,
-        num_descriptions.is_some(),
-        num_alignments.is_some(),
+        num_descriptions.is_some() || num_alignments.is_some(),
     ) {
         return kept;
     }
@@ -250,7 +286,8 @@ impl ReportCounts {
 
     /// `warnings` with the formatting options `formatting`, in NCBI's order: for an
     /// output format above 4 the ignored `-num_descriptions`, `-line_length` and `-sorthits`,
-    /// then the few matches, then the ignored `-sorthsps` of a format other than 0.
+    /// then the few matches, then the ignored `-sorthsps` of a format other than 0; none for a
+    /// format whose handler returned early ([`FormattingArgs::returns_early`]).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2947-2989
     pub fn warnings_with(
@@ -274,6 +311,9 @@ impl ReportCounts {
     ) -> Vec<u8> {
         use crate::report::query_warnings::{few_matches_warning, formatting_warning};
         let mut text = Vec::new();
+        if formatting.returns_early(outfmt) {
+            return text;
+        }
         if outfmt > output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES {
             if num_descriptions_given {
                 text.extend(formatting_warning(prefix, "The parameter -num_descriptions is ignored for output formats > 4 . Use -max_target_seqs to control output"));
@@ -317,8 +357,48 @@ impl ReportCounts {
     }
 }
 
+/// The formatting handler's warnings of a run (`ExtractAlgorithmOptions`' posts): `shown`, those
+/// of the run's first format, which the command line's single `-outfmt` writes to the
+/// diagnostics, and `saved`, those of `-outfmt 11` alone, which the archive of a run of several
+/// formats saves in their place. No NCBI counterpart for `saved`: NCBI writes one format a run.
+/// It is none where the archive is the first format or not in the run: the archive saves what
+/// the diagnostics stream writes (`report::archive::DiagTee`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2947-2989
+#[derive(Debug, Clone, Default)]
+pub struct HandlerLines {
+    /// The lines of the run's first format, written to the diagnostics.
+    pub shown: Vec<u8>,
+    /// The lines of `-outfmt 11` alone, saved by the run's archive in place of `shown`.
+    pub saved: Option<Vec<u8>>,
+}
+
+impl HandlerLines {
+    /// Writes `shown` to `diagnostics`: with `saved` and the run's archive `archive`, without
+    /// saving it (`ArchiveHandle::write_unsaved`), and `saved` is saved where the diagnostics
+    /// stream would save it now (`ArchiveHandle::feed`).
+    pub fn write(
+        &self,
+        diagnostics: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+    ) -> std::io::Result<()> {
+        match (archive, &self.saved) {
+            (Some(handle), Some(saved)) => {
+                handle.write_unsaved(diagnostics, &self.shown)?;
+                handle.feed(saved);
+                Ok(())
+            }
+            _ => diagnostics.write_all(&self.shown),
+        }
+    }
+}
+
 /// The numbers of a run that writes the output formats `outfmts` (one for the command
-/// line), and the warnings of the formatting handler, which belong to the first format.
+/// line) with the formatting options `formatting` (`-line_length`, `-sorthits`, `-sorthsps`, and
+/// the hit list size that the handler starts from), with the formatting handler's lines of the
+/// run (`HandlerLines`), whose warnings come with the counts' in NCBI's order
+/// (`ReportCounts::warnings_with`): only the programs' option checks write those
+/// (`HandlerLines::write`).
 ///
 /// The search keeps one hit list per run, so output formats whose hit list sizes differ
 /// (possible only with `-num_descriptions` / `-num_alignments`, for example the formats 0
@@ -327,26 +407,6 @@ impl ReportCounts {
 /// `num_descriptions` and `num_alignments` (format 0: 500 and 250; the tabular formats: the
 /// hit list size), which only the pairwise format reads: the result carries those of the
 /// first pairwise format (the first format when there is none).
-pub fn run_report_counts(
-    program: &str,
-    outfmts: &[i32],
-    max_target_seqs: Option<usize>,
-    num_descriptions: Option<usize>,
-    num_alignments: Option<usize>,
-) -> anyhow::Result<(ReportCounts, Vec<u8>)> {
-    run_report_counts_with(
-        program,
-        outfmts,
-        max_target_seqs,
-        num_descriptions,
-        num_alignments,
-        &FormattingArgs::default(),
-    )
-}
-
-/// `run_report_counts` of a run with the formatting options `formatting` (`-line_length`,
-/// `-sorthits`, `-sorthsps`), whose warnings come with the counts' in NCBI's order
-/// (`ReportCounts::warnings_with`).
 pub fn run_report_counts_with(
     program: &str,
     outfmts: &[i32],
@@ -354,27 +414,59 @@ pub fn run_report_counts_with(
     num_descriptions: Option<usize>,
     num_alignments: Option<usize>,
     formatting: &FormattingArgs,
-) -> anyhow::Result<(ReportCounts, Vec<u8>)> {
-    let formats: Vec<ReportCounts> = outfmts
-        .iter()
-        .map(|&outfmt| {
-            report_counts_from(
-                formatting.hitlist_start_count(),
-                outfmt,
-                max_target_seqs,
-                num_descriptions,
-                num_alignments,
-            )
-        })
-        .collect();
+) -> anyhow::Result<(ReportCounts, HandlerLines)> {
+    report_counts_in_run(
+        program,
+        outfmts,
+        outfmts,
+        max_target_seqs,
+        num_descriptions,
+        num_alignments,
+        formatting,
+    )
+}
+
+/// `run_report_counts_with` of the formats `outfmts` of a run that writes the formats `run`
+/// (blastp resolves each format alone, `BlastpArgs::check_options_for_formats`): the counts of
+/// `outfmts`, the lines of `outfmts[0]`, and the lines of `-outfmt 11` alone where `run` has the
+/// archive after another first format (`HandlerLines::saved`).
+pub fn report_counts_in_run(
+    program: &str,
+    outfmts: &[i32],
+    run: &[i32],
+    max_target_seqs: Option<usize>,
+    num_descriptions: Option<usize>,
+    num_alignments: Option<usize>,
+    formatting: &FormattingArgs,
+) -> anyhow::Result<(ReportCounts, HandlerLines)> {
+    let counts_of = |outfmt: i32| {
+        report_counts_from(
+            formatting.hitlist_start_count(),
+            outfmt,
+            max_target_seqs,
+            num_descriptions,
+            num_alignments,
+        )
+    };
+    let lines_of = |counts: &ReportCounts, outfmt: i32| {
+        counts.warnings_with(program, outfmt, num_descriptions.is_some(), formatting)
+    };
+    let formats: Vec<ReportCounts> = outfmts.iter().map(|&outfmt| counts_of(outfmt)).collect();
     let counts = common_report_counts(outfmts, &formats)?;
-    let warnings =
-        formats[0].warnings_with(program, outfmts[0], num_descriptions.is_some(), formatting);
-    Ok((counts, warnings))
+    let archive = output_format::ARCHIVE_FORMAT;
+    let saved = (outfmts[0] != archive && run.contains(&archive))
+        .then(|| lines_of(&counts_of(archive), archive));
+    Ok((
+        counts,
+        HandlerLines {
+            shown: lines_of(&formats[0], outfmts[0]),
+            saved,
+        },
+    ))
 }
 
 /// The counts that the formats `outfmts` (with the counts `formats`, one each) share: see
-/// `run_report_counts`.
+/// `run_report_counts_with`.
 pub fn common_report_counts(
     outfmts: &[i32],
     formats: &[ReportCounts],

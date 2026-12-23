@@ -15,6 +15,8 @@
 //! audit of the setters of F2's fix 3). The SAM documents (`-outfmt 17`) of a TBLASTX strategy that
 //! blastn runs are compared without the CL tag of their `@PG` line, which holds the program's
 //! own command line (NCBI's is removed from the frozen bytes, `F/f2/tools/freeze_b3.py`).
+//! A row with `{out}` (`O.*.out*`) writes its report to a file of `-out` and compares that file:
+//! whether an error leaves it, and what it holds.
 //!
 //! A strategy's subjects are searched once whatever `-num_threads` says (Owner 2026-11-20 F2-Q1
 //! "Q1=C"; NCBI prints every alignment once per thread or aborts): the runs at 2, 4 and 8 threads
@@ -66,9 +68,10 @@ fn cases() -> Vec<Case> {
         .collect()
 }
 
-/// NCBI's bytes of the file `name` of `bytes/` (`-`: none) in LOSAT's words.
+/// NCBI's bytes of the file `name` of `bytes/` (`-`: none; `absent`: a row with `{out}` whose run
+/// makes no file) in LOSAT's words.
 fn frozen(name: &str) -> Vec<u8> {
-    if name == "-" {
+    if matches!(name, "-" | "absent") {
         return Vec::new();
     }
     crate::outfmt11_blastx::expected_losat_bytes(
@@ -82,6 +85,14 @@ fn run(case: &Case, threads: Option<&str>) -> Output {
     command(case, threads).output().expect("run losat")
 }
 
+/// The file of `-out` of a row that names it (`{out}`), one per row and test process.
+fn out_file(case: &Case) -> Option<PathBuf> {
+    case.args.iter().any(|arg| arg == "{out}").then(|| {
+        let name = format!("losat_import_{}_{}", std::process::id(), case.name);
+        std::env::temp_dir().join(name)
+    })
+}
+
 /// The command of [`run`].
 fn command(case: &Case, threads: Option<&str>) -> Command {
     let ss = fixtures().join("ss");
@@ -90,7 +101,10 @@ fn command(case: &Case, threads: Option<&str>) -> Command {
     command
         .current_dir(engine())
         .arg(&case.program)
-        .args(case.args.iter().map(|arg| arg.replace("{ss}", ss)))
+        .args(case.args.iter().map(|arg| match arg.as_str() {
+            "{out}" => out_file(case).expect("the file of {out}").into(),
+            _ => std::ffi::OsString::from(arg.replace("{ss}", ss)),
+        }))
         .stdin(Stdio::null());
     if let Some(threads) = threads {
         command.args(["-num_threads", threads]);
@@ -134,6 +148,18 @@ fn without_sam_cl(document: &[u8]) -> Vec<u8> {
 
 fn check(case: &Case, threads: Option<&str>) {
     let mut output = run(case, threads);
+    if let Some(path) = out_file(case) {
+        assert!(output.stdout.is_empty(), "{}: standard output", case.name);
+        let written = std::fs::read(&path).ok();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            written.is_some(),
+            case.out != "absent",
+            "{}: whether the file of -out exists",
+            case.name
+        );
+        output.stdout = written.unwrap_or_default();
+    }
     let sam = case
         .args
         .iter()

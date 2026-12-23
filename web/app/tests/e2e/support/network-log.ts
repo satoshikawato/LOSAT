@@ -1,0 +1,395 @@
+// The requests of a browser context, and the two checks that V-PRIV makes on each of them (privacy.spec.ts).
+//
+// Where the requests are read. Playwright's events do not report every kind of request in every browser (the head of
+// privacy.spec.ts says which), so there are three sources:
+// - `proxy`: the context goes through an HTTP proxy that the test starts (`NetworkLog.start`), localhost included. It
+//   passes a request for the site on to `vite preview` and keeps its method, URL, headers and whole body as they were on
+//   the wire; it refuses anything else, a tunnel (CONNECT: what https and WebSocket ask of a proxy) included.
+// - `events`: Playwright's request and websocket events. A request to another site that a test expects is answered by a
+//   stand-in in the browser (`standIn`), so only the events see it, and none may reach the proxy.
+// - `policy`: the reports of the site's Content-Security-Policy, for the requests that it stops in the browser. They
+//   never leave it, but a page or a worker that tried them is wrong all the same. The proxy asks for the reports: it adds
+//   `report-uri` to the policy of the site's answers, which changes nothing in what the policy stops.
+//
+// What no HTTP proxy sees: WebRTC and WebTransport (UDP), and a name looked up without a request (dns-prefetch,
+// preconnect). The served build's code must not name them (`unseenApis`).
+import { lookup } from 'node:dns';
+import { readdirSync, readFileSync } from 'node:fs';
+import { createServer, request as httpRequest, type IncomingMessage, type Server } from 'node:http';
+import type { AddressInfo, LookupFunction } from 'node:net';
+import { join, relative, sep } from 'node:path';
+import type { BrowserContext, Request } from '@playwright/test';
+import { siteHeaders } from '../../../build/headers';
+import { SERVICE_WORKER_PATH } from '../../../src/domain/release';
+import { REPOSITORY } from './harness-server';
+import { E2E_ORIGIN } from './origin';
+
+/** Where the browser sends the reports of the site's policy, as the proxy asks it to. */
+const REPORTS = '/csp-report';
+
+/**
+ * Every address of `localhost`, as a browser tries them. Where a machine has no IPv6 address but `::1`, Node's own
+ * lookup for a connection leaves that one out (AI_ADDRCONFIG), but its lookup for a server does not: in CI's container
+ * `vite preview` listens on `::1` alone.
+ */
+const everyAddress: LookupFunction = (host, options, callback) => lookup(host, { ...options, hints: 0 }, callback);
+
+/** The build that `vite preview` serves (playwright.config.ts builds it before the tests). */
+const DIST = join(REPOSITORY, 'web/app/dist');
+
+/** The paths that the served build has as files. `_headers` is the host's configuration, not a file of the site. */
+export function sitePaths(): ReadonlySet<string> {
+  const files = readdirSync(DIST, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
+  const paths = files.map((file) => `/${relative(DIST, join(file.parentPath, file.name)).split(sep).join('/')}`);
+  return new Set(paths.filter((path) => path !== '/_headers'));
+}
+
+/** What a page or a worker could send that neither the events nor the proxy sees, where the build's code names it. */
+export function unseenApis(): string[] {
+  const code = [...sitePaths()].filter((path) => /\.(?:html|js|css|svg)$/.test(path));
+  return code.flatMap((path) =>
+    [...readFileSync(join(DIST, path), 'utf8').matchAll(/RTCPeerConnection|WebTransport|dns-prefetch|preconnect/g)].map((match) => `${path}: ${match[0]}`),
+  );
+}
+
+/**
+ * The names of the headers that the three browsers (Playwright 1.65) put on the requests of the site by themselves: those
+ * that the tests of V-PRIV saw, no others. Any other name fails, Cookie and Referer (public/_headers: no-referrer) among
+ * them. A test's context has no HTTP cache (`watch` routes its requests), so none asks whether a file has changed, but for
+ * the service worker's script.
+ */
+const BROWSER_HEADERS = new Set([
+  'accept',
+  'accept-encoding',
+  'accept-language',
+  'cache-control',
+  'connection',
+  'host',
+  'origin',
+  'pragma',
+  'priority',
+  'proxy-connection',
+  'sec-ch-ua',
+  'sec-ch-ua-mobile',
+  'sec-ch-ua-platform',
+  'sec-fetch-dest',
+  'sec-fetch-mode',
+  'sec-fetch-site',
+  'sec-fetch-user',
+  'upgrade-insecure-requests',
+  'user-agent',
+]);
+
+/**
+ * Those that they put on the request of the service worker's script only, with the values that they may have. After a visit
+ * the browser asks by itself whether the script has changed: from the site or from the script, never from a page's address,
+ * and with what the site said of the script that it has (`scriptConditions`).
+ */
+const SERVICE_WORKER_HEADERS: Readonly<Record<string, readonly string[]>> = {
+  'service-worker': ['script'],
+  referer: [`${E2E_ORIGIN}/`, `${E2E_ORIGIN}${SERVICE_WORKER_PATH}`],
+};
+
+/** Where a request was read (the head of this file). */
+export type Source = 'proxy' | 'events' | 'policy';
+
+interface SentRequest {
+  readonly seenBy: Source;
+  readonly method: string;
+  readonly url: string;
+  readonly headers: ReadonlyArray<readonly [string, string]>;
+  readonly body: Buffer;
+}
+
+/** What is wrong with a request, or with a text that a page put in its title, address or history (`seenBy: 'page'`). */
+export interface Problem {
+  readonly check: 'allow-list' | 'marker';
+  readonly seenBy: Source | 'page';
+  readonly what: string;
+}
+
+export interface Answer {
+  /** The headers that the app itself puts on the request, by their lower-case names: each has exactly this value. */
+  readonly asks?: Readonly<Record<string, string>>;
+  readonly status?: number;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly body: string | Buffer;
+}
+
+const COMPLEMENT: Readonly<Record<string, string>> = { A: 'T', C: 'G', G: 'C', T: 'A' };
+const reverseComplement = (residues: string): string => [...residues].reverse().map((letter) => COMPLEMENT[letter]!).join('');
+
+/** The characters that `text` has in the base64 of any longer text that holds it: one string per position modulo 3. */
+function base64Cores(text: string): string[] {
+  return [0, 1, 2].map((before) => {
+    const encoded = Buffer.concat([Buffer.alloc(before), Buffer.from(text)]).toString('base64');
+    return encoded.slice(Math.ceil((before * 8) / 6), Math.floor(((before + text.length) * 8) / 6));
+  });
+}
+
+/** `text` percent-decoded byte by byte (a malformed `%` stays), with a form's `+` as a space. */
+const percentDecoded = (text: string): string =>
+  text.replace(/\+/g, ' ').replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+
+/** The marker strings of a test, looked for in any text in the forms that a leak could take. */
+export class Markers {
+  private readonly plain: ReadonlyArray<readonly [string, string]>;
+  private readonly encoded: ReadonlyArray<readonly [string, string]>;
+
+  /** `texts` as they are planted; those that are nucleotide sequences are looked for as their reverse complement too. */
+  constructor(texts: readonly string[]) {
+    const all = texts.flatMap((text) => (/^[ACGT]+$/.test(text) ? [text, reverseComplement(text)] : [text]));
+    this.plain = all.map((text) => [text, text.toLowerCase()]);
+    this.encoded = all.flatMap((text) =>
+      [...new Set([text, text.toLowerCase(), text.toUpperCase()])].flatMap(base64Cores).map((core) => [text, core] as const),
+    );
+  }
+
+  /** The markers that `text` holds: as they are (in any case), percent-encoded (once or twice), or in base64 or base64url. */
+  in(text: string): string[] {
+    const decoded = percentDecoded(text);
+    const forms = [text, decoded, percentDecoded(decoded)];
+    const found = forms.flatMap((form) => {
+      const lower = form.toLowerCase();
+      const base64 = form.replace(/-/g, '+').replace(/_/g, '/');
+      return [
+        ...this.plain.filter(([, plain]) => lower.includes(plain)).map(([marker]) => marker),
+        // `percentDecoded` turns the `+` of base64 into a space: the forms before it keep it.
+        ...this.encoded.filter(([, core]) => base64.includes(core)).map(([marker]) => `${marker} (base64)`),
+      ];
+    });
+    return [...new Set(found)];
+  }
+}
+
+const isSite = (url: string): boolean => URL.canParse(url) && new URL(url).origin === E2E_ORIGIN;
+const describe = (sent: SentRequest): string =>
+  `${sent.method} ${sent.url.slice(0, 300)}${sent.body.length > 0 ? ` (body: ${sent.body.toString('latin1').slice(0, 100)})` : ''}`;
+
+/** A message's headers (Node's flat list of names and values) without those that concern one connection only. */
+const endToEnd = (raw: readonly string[]): string[] =>
+  raw.filter((_, i) => !/^(?:proxy-connection|connection|keep-alive|transfer-encoding)$/i.test(raw[i - (i % 2)]!));
+
+/** The headers of an answer of the site, as `endToEnd`, whose policy asks for reports. */
+const reporting = (raw: readonly string[]): string[] =>
+  endToEnd(raw).map((text, i, all) => (i % 2 === 1 && /^content-security-policy$/i.test(all[i - 1]!) ? `${text}; report-uri ${REPORTS}` : text));
+
+/** The request that a policy's report is about, or undefined where `body` is no such report. */
+function stopped(body: Buffer): SentRequest | undefined {
+  try {
+    const report = (JSON.parse(body.toString()) as { 'csp-report': Record<string, string> })['csp-report'];
+    return { seenBy: 'policy', method: `(${report['effective-directive']})`, url: report['blocked-uri']!, headers: [], body: Buffer.alloc(0) };
+  } catch {
+    return undefined;
+  }
+}
+
+export class NetworkLog {
+  private readonly sent: SentRequest[] = [];
+  /** The requests to another site that a stand-in answered, or that nothing expected, in the order they were made. */
+  readonly away: string[] = [];
+  /** document.title, the address and history's entries, each text that they had, with where it was. */
+  private readonly places: string[] = [];
+  private readonly standIns = new Map<string, Answer>();
+  /** Files that the proxy serves at the site's address (the control test's workers). */
+  private readonly extra = new Map<string, string>();
+  /** The site's ETag and date of the service worker's script: a browser that has it asks with them whether it has changed. */
+  private readonly scriptConditions = { 'if-none-match': [] as string[], 'if-modified-since': [] as string[] };
+  private readonly paths = sitePaths();
+  private readonly server: Server;
+  private checked = 0;
+  private placesChecked = 0;
+
+  private constructor(private readonly markers: Markers) {
+    this.server = createServer((request, response) => {
+      const url = request.url ?? '';
+      const body: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => body.push(chunk));
+      request.on('end', () => this.keep(request, url, Buffer.concat(body)));
+      request.on('error', () => this.keep(request, url, Buffer.concat(body)));
+      if (url === `${E2E_ORIGIN}${REPORTS}`) {
+        response.writeHead(204).end();
+        return;
+      }
+      const extra = isSite(url) ? this.extra.get(new URL(url).pathname) : undefined;
+      if (extra !== undefined) {
+        response.writeHead(200, reporting(Object.entries({ ...siteHeaders(), 'Content-Type': 'text/javascript' }).flat())).end(extra);
+        return;
+      }
+      if (!isSite(url)) {
+        response.writeHead(403).end();
+        return;
+      }
+      const { pathname, search } = new URL(url);
+      const onward = httpRequest(
+        `${E2E_ORIGIN}${pathname}${search}`,
+        { method: request.method, headers: endToEnd(request.rawHeaders), agent: false, lookup: everyAddress },
+        (answer) => {
+          if (pathname === SERVICE_WORKER_PATH) {
+            const { etag, 'last-modified': modified } = answer.headers;
+            if (etag !== undefined) this.scriptConditions['if-none-match'].push(etag);
+            if (modified !== undefined) this.scriptConditions['if-modified-since'].push(modified);
+          }
+          response.writeHead(answer.statusCode ?? 502, reporting(answer.rawHeaders));
+          answer.pipe(response);
+        },
+      );
+      onward.on('error', (error) => {
+        // The browser says no more than that the answer is empty; a browser that has gone away is no error.
+        if (!response.destroyed) console.warn(`the site did not answer the proxy of the test: ${url}`, error);
+        response.destroy();
+      });
+      response.on('close', () => onward.destroy());
+      request.pipe(onward);
+    });
+    for (const event of ['connect', 'upgrade'] as const) {
+      this.server.on(event, (request, socket) => {
+        this.keep(request, request.url ?? '', Buffer.alloc(0));
+        socket.on('error', () => undefined);
+        socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+      });
+    }
+  }
+
+  /** Starts the proxy. Give its address to the context (`proxy`), then `watch` the context before it opens a page. */
+  static async start(markers: Markers): Promise<NetworkLog> {
+    const log = new NetworkLog(markers);
+    await new Promise<void>((resolve, reject) => {
+      log.server.once('error', reject);
+      log.server.listen(0, '127.0.0.1', resolve);
+    });
+    return log;
+  }
+
+  get proxy(): { readonly server: string } {
+    return { server: `http://127.0.0.1:${(this.server.address() as AddressInfo).port}` };
+  }
+
+  /** Reads the events of `context`: its requests, its WebSockets, and what its pages put in their title, address and history. */
+  async watch(context: BrowserContext): Promise<void> {
+    context.on('request', (request) => this.event(request));
+    context.on('page', (page) => {
+      page.on('websocket', (socket) => this.sent.push({ seenBy: 'events', method: 'WebSocket', url: socket.url(), headers: [], body: Buffer.alloc(0) }));
+      page.on('framenavigated', (frame) => this.places.push(`address: ${frame.url()}`));
+    });
+    await context.exposeBinding('__privacyPlace', (_, text: string) => void this.places.push(text));
+    await context.addInitScript(watchPlaces);
+    await context.route(
+      (url) => /^https?:$/.test(url.protocol) && url.origin !== E2E_ORIGIN,
+      async (route) => {
+        const answer = this.standIns.get(route.request().url());
+        if (answer === undefined) await route.abort();
+        else await route.fulfill({ status: answer.status ?? 200, headers: { 'Access-Control-Allow-Origin': '*', ...answer.headers }, body: answer.body });
+      },
+    );
+  }
+
+  /** From now on a request to exactly `url` is expected, and gets `answer`. */
+  standIn(url: string, answer: Answer): void {
+    this.standIns.set(url, answer);
+  }
+
+  /** Serves `code` as a script at `path` of the site. */
+  serveScript(path: string, code: string): void {
+    this.extra.set(path, code);
+  }
+
+  /** What is wrong with the requests and places since the last call; nothing is what V-PRIV asks for. */
+  take(): Problem[] {
+    const sent = this.sent.slice(this.checked);
+    const places = this.places.slice(this.placesChecked);
+    this.checked = this.sent.length;
+    this.placesChecked = this.places.length;
+    return [
+      ...sent.flatMap((request) => [...this.refused(request), ...this.marked(request)]),
+      ...places.flatMap((place) =>
+        this.markers.in(place).map((marker) => ({ check: 'marker', seenBy: 'page', what: `${marker} in the ${place.slice(0, 300)}` }) as const),
+      ),
+    ];
+  }
+
+  async stop(): Promise<void> {
+    this.server.closeAllConnections();
+    await new Promise((resolve) => this.server.close(resolve));
+  }
+
+  /** Check 1: why a request is none of those that the site makes. */
+  private refused(request: SentRequest): Problem[] {
+    if (request.seenBy === 'policy') return [{ check: 'allow-list', seenBy: 'policy', what: `${describe(request)}: the site's policy stopped it` }];
+    const reasons: string[] = [];
+    const site = isSite(request.url);
+    if (site) {
+      const { pathname, search } = new URL(request.url);
+      if (search !== '' || request.url.includes('?')) reasons.push('it has a query');
+      if (pathname !== '/' && !this.paths.has(pathname)) reasons.push('the build has no such file');
+    } else if (!this.standIns.has(request.url)) reasons.push('it goes to another site and nothing asked for it');
+    else if (request.seenBy === 'proxy') reasons.push('it left the browser past its stand-in');
+    if (request.method !== 'GET' && request.method !== 'HEAD') reasons.push(`its method is ${request.method}`);
+    if (request.body.length > 0) reasons.push('it has a body');
+    const asks = site ? undefined : this.standIns.get(request.url)?.asks;
+    const script: Readonly<Record<string, readonly string[]>> | undefined =
+      site && new URL(request.url).pathname === SERVICE_WORKER_PATH ? { ...SERVICE_WORKER_HEADERS, ...this.scriptConditions } : undefined;
+    const allowed = (name: string, value: string): boolean =>
+      BROWSER_HEADERS.has(name) || asks?.[name] === value || script?.[name]?.includes(value) === true;
+    const names = request.headers.filter(([name, value]) => !allowed(name.toLowerCase(), value)).map(([name]) => name.toLowerCase());
+    if (names.length > 0) reasons.push(`it has the header ${[...new Set(names)].join(', ')}`);
+    return reasons.length === 0 ? [] : [{ check: 'allow-list', seenBy: request.seenBy, what: `${describe(request)}: ${reasons.join(', ')}` }];
+  }
+
+  /** Check 2: the markers in a request's URL, headers and body. */
+  private marked(request: SentRequest): Problem[] {
+    const parts: ReadonlyArray<readonly [string, string]> = [
+      ['URL', request.url],
+      ...request.headers.map(([name, value]) => [`header ${name}`, `${name}: ${value}`] as const),
+      ['body', request.body.toString('latin1')],
+    ];
+    return parts.flatMap(([part, text]) =>
+      this.markers.in(text).map((marker) => ({ check: 'marker', seenBy: request.seenBy, what: `${describe(request)}: ${marker} in the ${part}` }) as const),
+    );
+  }
+
+  private keep(request: IncomingMessage, url: string, body: Buffer): void {
+    const report = url === `${E2E_ORIGIN}${REPORTS}` ? stopped(body) : undefined;
+    if (report !== undefined) {
+      this.sent.push(report);
+      return;
+    }
+    const { rawHeaders } = request;
+    const headers = rawHeaders.flatMap((name, i) => (i % 2 === 0 ? [[name, rawHeaders[i + 1]!] as const] : []));
+    this.sent.push({ seenBy: 'proxy', method: request.method ?? '', url, headers, body });
+  }
+
+  private event(request: Request): void {
+    const url = request.url();
+    // Read from the browser's own memory: nothing is sent.
+    if (/^(?:blob|data|about):/.test(url)) return;
+    // The browser's report of what the site's policy stopped: the proxy reads it (`stopped`).
+    if (url === `${E2E_ORIGIN}${REPORTS}`) return;
+    if (!isSite(url)) this.away.push(url);
+    this.sent.push({
+      seenBy: 'events',
+      method: request.method(),
+      url,
+      headers: Object.entries(request.headers()),
+      body: request.postDataBuffer() ?? Buffer.alloc(0),
+    });
+  }
+}
+
+/** In each page: every state and address given to history, and every title, go to the test as they are set. */
+function watchPlaces(): void {
+  const tell = (globalThis as unknown as { __privacyPlace(text: string): Promise<void> }).__privacyPlace;
+  for (const method of ['pushState', 'replaceState'] as const) {
+    const original = history[method];
+    history[method] = function (this: History, ...args: Parameters<History['pushState']>): void {
+      void tell(`history.${method}: ${JSON.stringify(args)}`);
+      original.apply(this, args);
+    };
+  }
+  let title: string | undefined;
+  new MutationObserver(() => {
+    if (document.title === title) return;
+    title = document.title;
+    void tell(`document.title: ${title}`);
+  }).observe(document, { subtree: true, childList: true, characterData: true });
+}

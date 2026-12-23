@@ -2736,10 +2736,11 @@ impl<H> XFlatTableVectors<H> {
 }
 
 // No NCBI counterpart: memory placement only (line NP, SC9d); NCBI frees the vectors.
-/// `vector`'s buffer taken for the pool (`vector` left empty), unless LOSAT's allocator maps a
-/// block of its capacity itself (`utils::x_alloc::x_alloc_maps`): then nothing is taken (an empty
-/// vector), and the buffer, dropped with its table, goes to the allocator's idle list, whose bounds
-/// hold it; a pooled vector stays live to the end of the process. The pool is for the vectors that
+/// `vector`'s buffer taken for the pool (`vector` left empty), unless a block of its capacity is a
+/// mapping of its own (`utils::x_alloc::x_alloc_maps`): then nothing is taken (an empty vector), and
+/// the buffer, dropped with its table, goes to LOSAT's allocator's idle list, whose bounds hold it
+/// (or back to the kernel, where glibc mapped it); a pooled vector stays live to the end of the
+/// process. The pool is for the vectors that
 /// a pool thread's arena would keep after they are freed; kept, the larger ones stayed resident
 /// between builds (word size 7's 40 MB of starts per table: 800 cDNAs x scer_pep at 8 threads,
 /// 1.41-1.46 GB of maximum RSS with them in the pool, 1.06-1.15 GB without the pool, measured with
@@ -2842,11 +2843,11 @@ fn x_zeroed_on<T: XZeroed + Default>(mut vector: Vec<T>, n: usize) -> Result<Vec
 // that a large one is mapped and its pages are touched only when the fill writes them) of `n`
 // entries, or with `slack` (the hits, whose number changes from table to table) of `n + n / 4`
 // entries cut to `n`. Zero-filling them again cost the small searches 1-5 % of their user cycles.
-// That holds at every size: glibc clears no block it maps (from its dynamic mmap threshold on,
-// 128 KiB until a larger mapped block is freed, where no free chunk or the heap's top holds it), and
-// clears one from a heap as `resize` would, but for top memory past the arena's high-water mark,
-// which it skips, and with `slack` the last `n / 4` entries, whose pages the fill never writes (as
-// on dev). Filling a block of room instead wrote word size 5's starts (15^5 + 2 entries, 2.9 MiB)
+// That holds at every size: a block of 128 KiB or more is not cleared page by page as `resize`
+// would (LOSAT's allocator maps it fresh, or takes an idle block and writes zero only over the pages
+// its last user left resident, `utils::x_alloc`; glibc, where it is the global allocator, maps it
+// from its dynamic mmap threshold on), so that with `slack` the pages of the last `n / 4` entries,
+// which the fill never writes, are touched only where an idle block had them resident. Filling a block of room instead wrote word size 5's starts (15^5 + 2 entries, 2.9 MiB)
 // twice: 0.2 ms on each blastp-fast run (line RG-X 3a). The vector it replaces is freed first, so
 // that the two are not held at once.
 // `S` is the bucket fill's matrix type (`x_buckets_with`), so that BLOSUM62's builders keep the
@@ -2875,10 +2876,10 @@ fn x_sized_on<S, T: XZeroed + Default>(
 // and then sets the length (the one-wave block's partition, `x_finish_block_one_wave`): nothing is
 // written here, so the pages are faulted where the parallel fill writes them, not one by one on
 // this thread. One short of room is replaced by one of `n` entries, or with `slack` of `n + n / 4`
-// (`x_try_with_capacity`: glibc maps a large one as calloc would, `X_MAPPED_BYTES`), or `XRefused`
-// where the allocator refuses that one (item X-wasmcell of line RG-X). In the tests the room holds
-// -1 (no hit of a test is at that query offset), so that a slot the fill skips fails the table
-// equality.
+// (`x_try_with_capacity`: a large one is a fresh mapping or an idle block, untouched here), or
+// `XRefused` where the allocator refuses that one (item X-wasmcell of line RG-X). In the tests the
+// room holds -1 (no hit of a test is at that query offset), so that a slot the fill skips fails the
+// table equality.
 fn x_room_on(mut vector: Vec<i32>, n: usize, slack: bool) -> Result<Vec<i32>, XRefused> {
     vector.clear();
     if !x_room_keeps(&vector, n) {

@@ -9,21 +9,27 @@
 //! never frees a mapped block: its dynamic mmap threshold never rises (glibc raises it to the size
 //! of each mapped block freed, up to 32 MiB, after which large blocks come from the per-thread
 //! arenas and the space they leave stays resident there), and its arenas hold only small blocks.
-//! A freed large block goes to one idle list shared by every thread, from which the next large
-//! request of any thread takes the closest block, so that its resident pages are not faulted again
-//! (a longer block gives back its tail, a shorter one grows by `mremap`; a request for zeroed bytes
-//! hands the taken block's pages back to the kernel (`madvise`, `MADV_DONTNEED`), after which they
-//! read zero and are resident only where the new user touches them, as in a fresh mapping).
+//! A freed large block goes to one idle list shared by every thread, joined with the idle blocks
+//! next to it, so that its resident pages serve the next large requests of any thread instead of
+//! fresh pages that fault:
+//! - a request takes the closest idle block: the shortest at least as long (its first bytes; the
+//!   rest stays idle), else the longest, grown by `mremap`;
+//! - a growing `realloc` takes the idle bytes that follow the block when there are enough (no
+//!   system call), else the closest idle block long enough (the live bytes copied there, the old
+//!   block freed), else grows by `mremap`; a shrinking one frees the tail;
+//! - a request for zeroed bytes writes zero over the taken pages that are resident and hands back
+//!   those in swap (`/proc/self/pagemap`; `madvise`, `MADV_DONTNEED`): the pages the last user left
+//!   resident are not faulted again, and the pages it never touched stay absent until touched.
 //!
 //! The idle list's bounds come from the run itself, no number of LOSAT's:
 //! - capacity: the bytes of live and idle large blocks together never exceed the most bytes of live
 //!   large blocks the run has held (`hw`);
-//! - resident: at each large-block event the process's resident bytes (`/proc/self/statm`), plus
-//!   the bytes the event is about to add (a fresh map, a taken block's grown tail, a grown
-//!   `realloc`), must not exceed the most resident bytes the run has held outside the idle list
-//!   (`h`); while they do, the oldest idle blocks are unmapped (a taken block before it is
-//!   handed back). Idle blocks so never hold pages the run's own peak did not need. Without
-//!   `/proc/self/statm` only the capacity bound holds.
+//! - resident: idle pages never raise the process's resident bytes. At each large-block event that
+//!   adds pages (a fresh map, a taken block's grown tail or pages it does not hold, a `realloc`
+//!   grown by `mremap`), the oldest idle blocks are unmapped, as many bytes as it adds, while the
+//!   resident bytes (`/proc/self/statm`) plus those added exceed both the resident bytes before it
+//!   and the most the run has held outside the idle list (`h`). A free adds no page and unmaps
+//!   none. Without `/proc/self/statm` only the capacity bound holds.
 //! - the idle list goes back to the kernel when a search's workers finish
 //!   (`utils::threading::with_search_pool`), so that one search's blocks do not stay for the next
 //!   program part.
@@ -60,6 +66,9 @@ mod large {
     /// `/proc/self/statm` as this process opened it (`statm_slot`): 0 = not yet.
     static STATM: AtomicU64 = AtomicU64::new(0);
 
+    /// `/proc/self/pagemap` as this process opened it (`statm_slot`): 0 = not yet.
+    static PAGEMAP: AtomicU64 = AtomicU64::new(0);
+
     /// The value of `STATM` for descriptor `fd` (-2 = unavailable) opened by process `pid`: the
     /// process in the high half, so that a forked child (a Python module's process can fork)
     /// opens its own; the descriptor it inherits names its parent's `/proc/<pid>/statm`.
@@ -73,24 +82,24 @@ mod large {
         (slot != 0 && (slot >> 32) as u32 == pid as u32).then_some(slot as u32 as i32)
     }
 
-    /// The descriptor of `/proc/self/statm` for process `pid`, opened once per process (`None`
-    /// when it cannot be opened). A descriptor inherited from a parent stays open, unused: a
-    /// thread may still be reading it.
-    fn statm_fd(pid: i32) -> Option<i32> {
+    /// The descriptor of `path` (a file of `/proc/self`) that `cell` keeps for process `pid`,
+    /// opened once per process (`None` when it cannot be opened). A descriptor inherited from a
+    /// parent stays open, unused: a thread may still be reading it.
+    fn proc_fd(cell: &AtomicU64, path: &std::ffi::CStr, pid: i32) -> Option<i32> {
         use std::os::fd::{FromRawFd, IntoRawFd};
-        let slot = STATM.load(Relaxed);
+        let slot = cell.load(Relaxed);
         let fd = match statm_of(slot, pid) {
             Some(fd) => fd,
             None => {
                 let raw = match rustix::fs::open(
-                    c"/proc/self/statm",
+                    path,
                     rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::CLOEXEC,
                     rustix::fs::Mode::empty(),
                 ) {
                     Ok(owned) => owned.into_raw_fd(),
                     Err(_) => -2,
                 };
-                match STATM.compare_exchange(slot, statm_slot(pid, raw), Relaxed, Relaxed) {
+                match cell.compare_exchange(slot, statm_slot(pid, raw), Relaxed, Relaxed) {
                     Ok(_) => raw,
                     Err(other) => {
                         if raw >= 0 {
@@ -110,7 +119,7 @@ mod large {
     /// The resident bytes of process `pid` (this one) now (statm's second field), `None` when
     /// unreadable.
     fn rss_bytes(pid: u32) -> Option<usize> {
-        let fd = statm_fd(pid as i32)?;
+        let fd = proc_fd(&STATM, c"/proc/self/statm", pid as i32)?;
         // SAFETY: `fd` is the statm descriptor, open for the rest of the process.
         let file = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
         let mut buf = [0u8; 160];
@@ -134,7 +143,8 @@ mod large {
         Some(pages)
     }
 
-    /// An idle block: a whole mapping of this allocator, and when it went idle.
+    /// An idle block: whole pages of this allocator's mappings, one range (a freed block joined
+    /// with the idle ones next to it, or what a request left of one), and when it went idle.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(super) struct Idle {
         pub(super) base: usize,
@@ -151,8 +161,8 @@ mod large {
         pub(super) hw: usize,
         /// Bytes of idle blocks.
         pub(super) idle_bytes: usize,
-        /// The most resident bytes the run has held outside the idle list (statm, idle blocks
-        /// counted whole).
+        /// The most resident bytes the run has held outside the idle list (statm at the events
+        /// that add pages, idle blocks counted whole).
         pub(super) h: usize,
         seq: u64,
         /// Idle blocks.
@@ -343,8 +353,8 @@ mod large {
     }
 
     fn unmap(base: usize, len: usize) {
-        // SAFETY: [base, base + len) is a whole mapping (or a page-aligned tail of one) that this
-        // allocator made and that nothing uses any more.
+        // SAFETY: [base, base + len) are whole pages of mappings this allocator made, which
+        // nothing uses any more.
         let _ = unsafe { rustix::mm::munmap(base as *mut std::ffi::c_void, len) };
     }
 
@@ -364,10 +374,11 @@ mod large {
         }
     }
 
-    /// The mapping `[base, base + old)` of this allocator grown to `new` bytes (it may move;
-    /// null when the kernel refuses, the old mapping then unchanged).
+    /// The pages `[base, base + old)` of this allocator grown to `new` bytes (they may move; null
+    /// when the kernel refuses, among others when they lie in two mappings, the old pages then
+    /// unchanged).
     fn grow(base: usize, old: usize, new: usize) -> *mut u8 {
-        // SAFETY: [base, base + old) is a whole mapping of this allocator that the caller owns.
+        // SAFETY: [base, base + old) are whole pages of this allocator that the caller owns.
         match unsafe {
             rustix::mm::mremap(
                 base as *mut std::ffi::c_void,
@@ -435,22 +446,64 @@ mod large {
             block
         }
 
-        /// Puts a freed block on the idle list; `false` when the list could not grow (the
-        /// caller unmaps the block then).
-        pub(super) fn push(&mut self, base: usize, len: usize) -> bool {
+        /// Puts a block on the idle list as it is; `false` when the list could not grow.
+        fn insert(&mut self, block: Idle) -> bool {
             if self.n == self.cap && !self.grow_list() {
                 return false;
             }
+            self.set(self.n, block);
+            self.n += 1;
+            self.idle_bytes += block.len;
+            true
+        }
+
+        /// Puts the freed bytes `[base, base + len)` on the idle list, joined with the idle blocks
+        /// that end where they begin and begin where they end (one block, idle from now); `false`
+        /// when the list could not grow (the caller unmaps the bytes then).
+        pub(super) fn push(&mut self, base: usize, len: usize) -> bool {
+            let (mut before, mut after) = (None, None);
+            for i in 0..self.n {
+                let b = self.slot(i);
+                if b.base + b.len == base {
+                    before = Some(i);
+                } else if base + len == b.base {
+                    after = Some(i);
+                }
+            }
+            let (mut base, mut len) = (base, len);
+            // the higher index first: `remove` moves the last block into the place it frees
+            let mut joined = [before, after];
+            joined.sort_unstable_by(|a, b| b.cmp(a));
+            for i in joined.into_iter().flatten() {
+                let b = self.remove(i);
+                base = base.min(b.base);
+                len += b.len;
+            }
             self.seq += 1;
-            let block = Idle {
+            self.insert(Idle {
                 base,
                 len,
                 seq: self.seq,
+            })
+        }
+
+        /// Takes block `i` off the list for a request of `len` bytes: a longer block gives the
+        /// request its first `len` bytes and stays idle with the rest (as old as it was), so that
+        /// its pages are not handed back.
+        fn split_take(&mut self, i: usize, len: usize) -> Idle {
+            let block = self.remove(i);
+            if block.len <= len {
+                return block;
+            }
+            let rest = Idle {
+                base: block.base + len,
+                len: block.len - len,
+                seq: block.seq,
             };
-            self.set(self.n, block);
-            self.n += 1;
-            self.idle_bytes += len;
-            true
+            // a slot was freed by `remove`: the list has room
+            let kept = self.insert(rest);
+            debug_assert!(kept);
+            Idle { len, ..block }
         }
 
         /// Doubles the list's mapping (one page at first).
@@ -502,9 +555,29 @@ mod large {
             fit.or(short)
         }
 
-        /// The closest idle block to a request of `len` bytes, taken off the list, if there is one.
+        /// The closest idle block to a request of `len` bytes, taken off the list (at most `len`
+        /// bytes of it), if there is one.
         pub(super) fn take(&mut self, len: usize) -> Option<Idle> {
-            self.pick(len).map(|i| self.remove(i))
+            self.pick(len).map(|i| self.split_take(i, len))
+        }
+
+        /// `len` bytes of the closest idle block at least `len` long, taken off the list, if
+        /// there is one.
+        pub(super) fn take_fit(&mut self, len: usize) -> Option<Idle> {
+            let i = self.pick(len).filter(|&i| self.slot(i).len >= len)?;
+            Some(self.split_take(i, len))
+        }
+
+        /// Takes the `len` bytes at `at` off the idle list when an idle block begins there and is
+        /// at least `len` long (a live block that ends at `at` grows into them).
+        pub(super) fn take_at(&mut self, at: usize, len: usize) -> bool {
+            match (0..self.n).find(|&i| self.slot(i).base == at) {
+                Some(i) if self.slot(i).len >= len => {
+                    self.split_take(i, len);
+                    true
+                }
+                _ => false,
+            }
         }
 
         /// A large block of `len` bytes went live (after it was mapped).
@@ -528,22 +601,28 @@ mod large {
         }
 
         /// The resident bound, given the process's resident bytes `rss` and the bytes `add` the
-        /// event is about to make resident: raises `h`, then moves idle blocks to `ev` (the oldest
-        /// first) while `rss + add` exceeds it; `false` when nothing had to go.
-        pub(super) fn rss_bound(&mut self, rss: usize, add: usize, ev: &mut Evict) -> bool {
+        /// event is about to make resident: raises `h`, and returns the idle bytes to hand back so
+        /// that the event leaves the resident bytes at most at `rss` or `h`, whichever is higher
+        /// (idle pages never raise them; at most `add`).
+        pub(super) fn rss_excess(&mut self, rss: usize, add: usize) -> usize {
             self.h = self.h.max(rss.saturating_sub(self.idle_bytes));
-            let want = rss.saturating_add(add);
-            if self.n == 0 || want <= self.h {
-                return false;
-            }
-            let mut excess = want - self.h;
-            while excess > 0 && self.n > 0 && !ev.full() {
+            add.min(rss.saturating_add(add).saturating_sub(self.h))
+        }
+
+        /// Moves idle blocks to `ev` (the oldest first) until `bytes` bytes went or the list is
+        /// empty; returns the bytes still to go (0 when done, else `ev` is full).
+        pub(super) fn evict(&mut self, mut bytes: usize, ev: &mut Evict) -> usize {
+            while bytes > 0 && self.n > 0 && !ev.full() {
                 let k = self.oldest();
                 let block = self.remove(k);
-                excess = excess.saturating_sub(block.len);
+                bytes = bytes.saturating_sub(block.len);
                 ev.push((block.base, block.len));
             }
-            true
+            if self.n == 0 {
+                0
+            } else {
+                bytes
+            }
         }
     }
 
@@ -559,26 +638,25 @@ mod large {
         }
     }
 
-    /// The resident bound on the process's list, `add` bytes about to be made resident; read
-    /// again after each batch unmapped.
+    /// The resident bound on the process's list, `add` bytes (> 0) about to be made resident:
+    /// the excess is reckoned once, from one reading of the resident bytes (other threads keep
+    /// touching pages meanwhile), and handed back in batches.
     fn rss_trim(pid: u32, add: usize) {
-        loop {
-            let Some(rss) = rss_bytes(pid) else { return };
+        let Some(rss) = rss_bytes(pid) else { return };
+        let mut excess = STATE.lock(pid).rss_excess(rss, add);
+        while excess > 0 {
             let mut ev = Evict::new();
-            if !STATE.lock(pid).rss_bound(rss, add, &mut ev) {
-                return;
-            }
+            excess = STATE.lock(pid).evict(excess, &mut ev);
             ev.run();
         }
     }
 
-    /// Hands the pages of `[base, base + len)`, a private anonymous mapping of this allocator that
-    /// the caller owns, back to the kernel: they read zero after it, and are resident only once
-    /// touched again. Where the kernel refuses (locked pages), the first `used` bytes are written
-    /// zero instead.
-    fn clear(base: usize, len: usize, used: usize) {
-        // SAFETY: a mapping of this allocator that no one else uses; MADV_DONTNEED on private
-        // anonymous memory leaves zero-fill pages.
+    /// Hands the pages of `[base, base + len)` (this allocator's, owned by the caller) back to
+    /// the kernel: they read zero after it, and are resident only once touched again. Where the
+    /// kernel refuses (locked pages), they are written zero instead.
+    fn drop_pages(base: usize, len: usize) {
+        // SAFETY: private anonymous pages of this allocator that no one else uses; MADV_DONTNEED
+        // on them leaves zero-fill pages.
         let dropped = unsafe {
             rustix::mm::madvise(
                 base as *mut std::ffi::c_void,
@@ -587,9 +665,90 @@ mod large {
             )
         };
         if dropped.is_err() {
-            // SAFETY: `used <= len` bytes of the same mapping.
-            unsafe { std::ptr::write_bytes(base as *mut u8, 0, used) };
+            // SAFETY: the same pages, writable.
+            unsafe { std::ptr::write_bytes(base as *mut u8, 0, len) };
         }
+    }
+
+    /// How a page of `/proc/self/pagemap` stands: in memory, in swap, or neither (never touched
+    /// since it was mapped or handed back, so it reads zero).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub(super) enum PageIs {
+        Resident,
+        Swapped,
+        Zero,
+    }
+
+    /// The state of a page from its `/proc/self/pagemap` entry (bit 63: present, bit 62: swapped;
+    /// Documentation/admin-guide/mm/pagemap.rst).
+    pub(super) fn page_is(entry: u64) -> PageIs {
+        if entry & (1 << 63) != 0 {
+            PageIs::Resident
+        } else if entry & (1 << 62) != 0 {
+            PageIs::Swapped
+        } else {
+            PageIs::Zero
+        }
+    }
+
+    /// Makes the whole pages `[base, base + len)` (this allocator's, owned by the caller, holding
+    /// what the last user wrote) read zero and keeps which of them are resident: a resident page
+    /// is written zero, a page in swap is handed back (`drop_pages`), a page neither reads zero
+    /// already. So a zeroed reuse neither faults the pages the last user left resident again nor
+    /// makes resident the pages it never touched. Returns the bytes not resident. Without
+    /// `/proc/self/pagemap` the pages not yet read are handed back (and counted not resident).
+    pub(super) fn clear(pid: u32, base: usize, len: usize) -> usize {
+        let pg = page();
+        let pages = len / pg;
+        let mut done = 0;
+        let mut absent = 0;
+        if let Some(fd) = proc_fd(&PAGEMAP, c"/proc/self/pagemap", pid as i32) {
+            // SAFETY: `fd` is the pagemap descriptor, open for the rest of the process.
+            let file = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
+            let mut entries = [0u64; 512];
+            while done < pages {
+                let want = (pages - done).min(entries.len());
+                // SAFETY: the bytes of `entries`' first `want` elements, any value valid.
+                let bytes = unsafe {
+                    std::slice::from_raw_parts_mut(entries.as_mut_ptr().cast::<u8>(), want * 8)
+                };
+                let at = ((base / pg + done) * 8) as u64;
+                let got = match rustix::io::pread(file, bytes, at) {
+                    Ok(n) => n / 8,
+                    Err(_) => 0,
+                };
+                if got == 0 {
+                    break;
+                }
+                let mut i = 0;
+                while i < got {
+                    let is = page_is(entries[i]);
+                    let mut j = i + 1;
+                    while j < got && page_is(entries[j]) == is {
+                        j += 1;
+                    }
+                    let (start, run) = (base + (done + i) * pg, (j - i) * pg);
+                    match is {
+                        // SAFETY: whole pages of the caller's block.
+                        PageIs::Resident => unsafe {
+                            std::ptr::write_bytes(start as *mut u8, 0, run)
+                        },
+                        PageIs::Swapped => {
+                            drop_pages(start, run);
+                            absent += run;
+                        }
+                        PageIs::Zero => absent += run,
+                    }
+                    i = j;
+                }
+                done += got;
+            }
+        }
+        if done < pages {
+            drop_pages(base + done * pg, (pages - done) * pg);
+            absent += (pages - done) * pg;
+        }
+        absent
     }
 
     /// A large block of `size` bytes (zero when `zero`), null when the kernel refuses.
@@ -601,36 +760,33 @@ mod large {
         };
         let pid = pid();
         let taken = STATE.lock(pid).take(len);
-        // `add`: the bytes the block can make resident that are not resident now
+        // `add`: the bytes the block can make resident that are not resident now (a taken
+        // block's pages counted resident unless `clear` found them not)
         let (p, add) = match taken {
             None => (fresh(len), len),
             Some(block) => {
-                if block.len > len {
-                    unmap(block.base + len, block.len - len);
-                }
-                let kept = block.len.min(len);
-                if zero {
-                    // the kept bytes hold what the last user wrote; the bytes past them are new
-                    // pages (zero)
-                    clear(block.base, kept, kept.min(size));
-                }
-                let reused = if zero { 0 } else { kept };
+                // the block holds what its last user wrote; past it come new pages (zero)
+                let absent = if zero {
+                    clear(pid, block.base, block.len)
+                } else {
+                    0
+                };
                 if block.len < len {
                     let q = grow(block.base, block.len, len);
                     if q.is_null() {
+                        // `mremap` refuses a range of two mappings (blocks joined when freed)
                         unmap(block.base, block.len);
                         // a fresh mapping reads zero already
                         (fresh(len), len)
                     } else {
-                        (q, len - reused)
+                        (q, len - block.len + absent)
                     }
                 } else {
-                    (block.base as *mut u8, len - reused)
+                    (block.base as *mut u8, absent)
                 }
             }
         };
         if p.is_null() {
-            rss_trim(pid, 0);
             return p;
         }
         if !MAPPED.load(Relaxed) {
@@ -638,8 +794,25 @@ mod large {
         }
         STATE.lock(pid).went_live(len);
         trim_all(pid);
-        rss_trim(pid, add);
+        if add > 0 {
+            rss_trim(pid, add);
+        }
         p
+    }
+
+    /// The bytes `[p, p + len)` of a live large block go to the idle list (a free adds no
+    /// resident page, so no idle block goes).
+    fn to_idle(pid: u32, p: usize, len: usize) {
+        let kept = {
+            let mut st = STATE.lock(pid);
+            // saturating: a block a forked child inherited from its parent is not in the child's
+            // count when its lock started an empty list
+            st.live = st.live.saturating_sub(len);
+            st.push(p, len)
+        };
+        if !kept {
+            unmap(p, len);
+        }
     }
 
     /// Frees a large block of `size` bytes: it goes to the idle list.
@@ -647,22 +820,13 @@ mod large {
     #[inline(never)]
     pub(super) unsafe fn free(p: *mut u8, size: usize) {
         let len = round(size).expect("a live block's length");
-        let pid = pid();
-        let kept = {
-            let mut st = STATE.lock(pid);
-            // saturating: a block a forked child inherited from its parent is not in the child's
-            // count when its lock started an empty list
-            st.live = st.live.saturating_sub(len);
-            st.push(p as usize, len)
-        };
-        if !kept {
-            unmap(p as usize, len);
-        }
-        rss_trim(pid, 0);
+        to_idle(pid(), p as usize, len);
     }
 
     /// A large block of `old` bytes resized to `new` bytes (both large), null when the kernel
-    /// refuses (the old block then unchanged).
+    /// refuses (the old block then unchanged). It grows into the idle bytes that follow it when
+    /// there are enough; else into the closest idle block long enough (its bytes copied there,
+    /// itself freed); else by `mremap`. It shrinks by freeing its tail.
     #[cold]
     #[inline(never)]
     pub(super) unsafe fn realloc(p: *mut u8, old: usize, new: usize) -> *mut u8 {
@@ -674,18 +838,41 @@ mod large {
             return p;
         }
         let pid = pid();
+        let at = p as usize;
         if nl < ol {
-            unmap(p as usize + nl, ol - nl);
-            {
-                let mut st = STATE.lock(pid);
-                st.live = st.live.saturating_sub(ol - nl);
-            }
-            rss_trim(pid, 0);
+            to_idle(pid, at + nl, ol - nl);
             return p;
         }
-        let q = grow(p as usize, ol, nl);
+        let moved = {
+            let mut st = STATE.lock(pid);
+            if st.take_at(at + ol, nl - ol) {
+                st.went_live(nl - ol);
+                return p;
+            }
+            let fit = st.take_fit(nl);
+            if fit.is_some() {
+                st.went_live(nl);
+            }
+            fit
+        };
+        if let Some(block) = moved {
+            // SAFETY: `block` is `nl >= old` bytes taken off the idle list, apart from `p`'s
+            // `old` live bytes.
+            unsafe { std::ptr::copy_nonoverlapping(p, block.base as *mut u8, old) };
+            to_idle(pid, at, ol);
+            return block.base as *mut u8;
+        }
+        let mut q = grow(at, ol, nl);
         if q.is_null() {
-            return q;
+            // `mremap` refuses a block that spans two mappings (grown into idle bytes that were
+            // mapped apart); out of memory, `fresh` fails too
+            q = fresh(nl);
+            if q.is_null() {
+                return q;
+            }
+            // SAFETY: a new mapping of `nl >= old` bytes, apart from `p`'s `old` live bytes.
+            unsafe { std::ptr::copy_nonoverlapping(p, q, old) };
+            unmap(at, ol);
         }
         STATE.lock(pid).went_live(nl - ol);
         trim_all(pid);
@@ -737,18 +924,19 @@ fn owned(size: usize, align: usize) -> bool {
     size >= large::LARGE && align <= 4096 && large::ready()
 }
 
-/// No NCBI counterpart: whether LOSAT's allocator maps a block of `size` bytes aligned to `align`
-/// itself, so that a freed one goes to its idle list, whose bounds hold it: `false` where `System`
-/// holds every block, and in a process whose global allocator is not `LosatAlloc` (the crate's
-/// unit tests, a program of the library that keeps its own).
+/// No NCBI counterpart: whether a block of `size` bytes aligned to `align` is a mapping of its own,
+/// so that once freed it does not stay in a C library's arena: in a process whose global allocator
+/// is `LosatAlloc`, a block that LOSAT's allocator maps (its idle list's bounds hold it once
+/// freed); in a process that keeps glibc's (a program of the library that keeps its own, the
+/// crate's unit tests) or before `LosatAlloc` mapped any block, a block above 32 MiB, which glibc
+/// maps whatever its dynamic mmap threshold (DEFAULT_MMAP_THRESHOLD_MAX); `false` elsewhere.
 pub(crate) fn x_alloc_maps(size: usize, align: usize) -> bool {
     #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-    return owned(size, align) && large::MAPPED.load(std::sync::atomic::Ordering::Relaxed);
-    #[cfg(not(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64")))]
-    {
-        let _ = (size, align);
-        false
+    if large::MAPPED.load(std::sync::atomic::Ordering::Relaxed) {
+        return owned(size, align);
     }
+    let _ = align;
+    cfg!(all(target_os = "linux", target_env = "gnu")) && size > 32 << 20
 }
 
 /// No NCBI counterpart: the kernel's page size on Linux, `Ok(None)` when no offset below 1 MiB of
@@ -843,12 +1031,13 @@ unsafe fn realloc_down(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8
     q
 }
 
-/// A request of `LARGE` bytes or more (`zero`: zeroed): `large`'s block when `owned` says so, else
+/// A request that is not `plain` (`zero`: zeroed): `large`'s block when `owned` says so, else
 /// `System`'s.
 // The GlobalAlloc methods are inlined at every allocation site (fat LTO); with the whole rule there
 // (`owned`, whose `large::ready` reads the page size and asks the kernel at first use) the release
 // binary's code was 3.7 MB (9 %) larger than with `System` alone: `large::ready` at each of 35,510
-// sites. So a method tests the size only and calls the rest of the rule here, out of line.
+// sites. So a method tests the common case only (`plain`) and calls the rest of the rule here,
+// out of line.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[cold]
 #[inline(never)]
@@ -880,7 +1069,7 @@ unsafe fn dealloc_big(ptr: *mut u8, layout: Layout) {
     unsafe { System.dealloc(ptr, layout) }
 }
 
-/// `realloc` where the old or the new size is `LARGE` bytes or more.
+/// `realloc` where the old size is `LARGE` bytes or more or the new one is not `plain`.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[cold]
 #[inline(never)]
@@ -898,16 +1087,28 @@ unsafe fn realloc_big(ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 
     }
 }
 
+/// Whether a request of `size` bytes aligned to `align` is `System`'s by the first test of the
+/// rule: below `LARGE` bytes, at an alignment that glibc's `malloc` gives by itself (16 bytes on
+/// 64-bit, std's `MIN_ALIGN`), so that `System`'s method there is one call of `malloc`, `calloc`
+/// or `realloc`, inlined at the call site with this test; every other request is decided out of
+/// line (`alloc_big`, `realloc_big`), by the same rule.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[inline(always)]
+fn plain(size: usize, align: usize) -> bool {
+    size < large::LARGE && align <= 16 && align <= size
+}
+
 // SAFETY: every block is either System's (and freed or resized by System, by the same rule of size
 // and alignment that chose it) or a mapping of `large`, whose length is the request's rounded up to
 // whole pages (pages are 4 KiB or more, so a mapping's base meets any alignment up to 4 KiB). A
-// block below `LARGE` bytes is never `large`'s (`owned`), so each method decides the rest out of
-// line (`alloc_big`, `dealloc_big`, `realloc_big`).
+// block below `LARGE` bytes is never `large`'s (`owned`), so each method tests the common case
+// (`plain`, or the size for `dealloc`) and decides the rest out of line (`alloc_big`,
+// `dealloc_big`, `realloc_big`).
 unsafe impl GlobalAlloc for LosatAlloc {
     #[inline]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-        if layout.size() >= large::LARGE {
+        if !plain(layout.size(), layout.align()) {
             // SAFETY: the caller's layout, of a nonzero size.
             return unsafe { alloc_big(layout, false) };
         }
@@ -918,7 +1119,7 @@ unsafe impl GlobalAlloc for LosatAlloc {
     #[inline]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-        if layout.size() >= large::LARGE {
+        if !plain(layout.size(), layout.align()) {
             // SAFETY: the caller's layout, of a nonzero size.
             return unsafe { alloc_big(layout, true) };
         }
@@ -940,7 +1141,7 @@ unsafe impl GlobalAlloc for LosatAlloc {
     #[inline]
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-        if layout.size().max(new_size) >= large::LARGE {
+        if layout.size() >= large::LARGE || !plain(new_size, layout.align()) {
             // SAFETY: `ptr` came from this allocator with `layout`; `new_size` is nonzero.
             return unsafe { realloc_big(ptr, layout, new_size) };
         }

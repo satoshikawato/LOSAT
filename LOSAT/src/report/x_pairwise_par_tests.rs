@@ -656,14 +656,20 @@ fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
     // compares (none of a single hit); in the second hit, only where two hits are shown;
     // unsorted, none.
     let rows = scored(&[(0, 50.0), (2, 60.0)]);
-    assert_eq!(rejoin(&rows, hsps_by_score, 1, zero_two), Some((0, 2, Leads)));
+    assert_eq!(
+        rejoin(&rows, hsps_by_score, 1, zero_two),
+        Some((0, 2, Leads))
+    );
     assert_eq!(rejoin(&rows, by_score, 1, zero_two), None);
     assert_eq!(rejoin(&rows, Default::default(), 500, zero_two), None);
     let rows = scored(&[(0, 50.0), (2, 60.0), (1, 40.0)]);
     assert_eq!(rejoin(&rows, by_score, 1, zero_two), Some((0, 2, Leads)));
     let rows = scored(&[(1, 70.0), (0, 50.0), (2, 60.0)]);
     assert_eq!(rejoin(&rows, hsps_by_score, 1, zero_two), None);
-    assert_eq!(rejoin(&rows, hsps_by_score, 2, zero_two), Some((0, 2, Leads)));
+    assert_eq!(
+        rejoin(&rows, hsps_by_score, 2, zero_two),
+        Some((0, 2, Leads))
+    );
     // The hit's own HSP first: no lead.
     let rows = scored(&[(0, 60.0), (2, 50.0)]);
     assert_eq!(rejoin(&rows, hsps_by_score, 500, zero_two), None);

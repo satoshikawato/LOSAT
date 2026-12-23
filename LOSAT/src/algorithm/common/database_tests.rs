@@ -2414,7 +2414,7 @@ fn a_check_by_oid_answers_as_each_read_of_the_header() {
 // shows by the format: alignment headings in outfmt 0 only (review 6 N1).
 #[test]
 fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
-    use crate::report::db_subject::{SortedRegroup, record_of};
+    use crate::report::db_subject::{record_of, SortedRegroup};
     use crate::report::pairwise::PairwiseView;
     let gb = |accession: &str, version| {
         record_of(
@@ -2504,9 +2504,8 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
         )),
         "{error}"
     );
-    let unsorted = |_: usize| -> Result<Option<(u32, u32, SortedRegroup)>> {
-        panic!("asked without a sort")
-    };
+    let unsorted =
+        |_: usize| -> Result<Option<(u32, u32, SortedRegroup)>> { panic!("asked without a sort") };
     refuse_sorted_record_joins(
         3,
         pairwise,

@@ -5874,7 +5874,8 @@ pub(crate) fn refuse_sorted_record_joins(
     mut reported: impl FnMut(usize) -> Vec<u32>,
     mut rejoined: impl FnMut(
         usize,
-    ) -> Result<Option<(u32, u32, crate::report::db_subject::SortedRegroup)>>,
+    )
+        -> Result<Option<(u32, u32, crate::report::db_subject::SortedRegroup)>>,
     records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     program: &str,
 ) -> Result<()> {

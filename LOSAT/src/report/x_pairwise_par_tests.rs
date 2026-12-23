@@ -585,14 +585,17 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     assert_eq!((group.subject_hits[&5].len(), group.own_hsps(5)), (8, 3));
 }
 
-// Review 5 B1 of line DBID item s7v: NCBI groups its sorted hits again (`previous_id`,
-// `previousId`: a Seq-align whose subject id `Match`es that of the one before it continues its
-// hit), the group only before the sort. `sorted_rejoin` names the first two HSPs of the sorted
-// group where the two differ, in its first `shown` hits: a hit's first HSP whose subject joins
-// that of the HSP before it (a join), or an HSP inside a hit whose subject joins neither that of
-// the HSP before it nor is it (a split); none where the sort makes no such neighbours.
+// Review 5 B1 and review 6 B1-lead of line DBID item s7v: NCBI groups its sorted hits again
+// (`previous_id`, `previousId`: a Seq-align whose subject id `Match`es that of the one before it
+// continues its hit) and makes each hit's line and heading from its first Seq-align, the group
+// only before the sort. `sorted_rejoin` names the first two HSPs of the sorted group where the
+// two differ, in its first `shown` hits: a hit's first HSP whose subject joins that of the HSP
+// before it (a join), an HSP inside a hit whose subject joins neither that of the HSP before it
+// nor is it (a split), or a hit's first HSP of another subject than the hit's (a lead, which NCBI
+// names the hit by); none where the sort makes no such neighbours.
 #[test]
 fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
+    use crate::report::db_subject::SortedRegroup::{Joins, Leads, Splits};
     // Query 0's subjects in the search's order, one HSP each with bit score `bits`.
     let scored = |subjects: &[(u32, f64)]| -> Vec<PairwiseHit> {
         subjects
@@ -618,8 +621,8 @@ fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
     let zero_two: fn(u32, u32) -> bool = |a, b| a.min(b) == 0 && a.max(b) == 2;
     // Join: 2, 0, 1 by score puts 0 after 2, one hit in NCBI's report (hit 0 changes).
     let rows = scored(&[(0, 50.0), (1, 40.0), (2, 60.0)]);
-    assert_eq!(rejoin(&rows, by_score, 1, zero_two), Some((2, 0)));
-    assert_eq!(rejoin(&rows, by_score, 500, zero_two), Some((2, 0)));
+    assert_eq!(rejoin(&rows, by_score, 1, zero_two), Some((2, 0, Joins)));
+    assert_eq!(rejoin(&rows, by_score, 500, zero_two), Some((2, 0, Joins)));
     // Past the shown hits, no line differs.
     assert_eq!(rejoin(&rows, by_score, 0, zero_two), None);
     // Unsorted, the search's order keeps 0 and 2 apart.
@@ -627,28 +630,49 @@ fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
     // A join of the second hit with the third: hit 1 changes.
     let rows = scored(&[(1, 60.0), (0, 50.0), (3, 30.0), (2, 40.0)]);
     assert_eq!(rejoin(&rows, by_score, 1, zero_two), None);
-    assert_eq!(rejoin(&rows, by_score, 2, zero_two), Some((0, 2)));
+    assert_eq!(rejoin(&rows, by_score, 2, zero_two), Some((0, 2, Joins)));
     // No neighbours: 0, 2, 3, 1 by score keeps 0 and 3 apart, the sort changed the order.
     let zero_three: fn(u32, u32) -> bool = |a, b| a.min(b) == 0 && a.max(b) == 3;
     let rows = scored(&[(0, 60.0), (1, 30.0), (2, 50.0), (3, 40.0)]);
     assert_eq!(rejoin(&rows, by_score, 500, zero_three), None);
     // Split: a chain X.1 (0), X (1), X.2 (2) is one hit (0 joins 1, 1 joins 2, 0 not 2);
-    // `-sorthsps 1` puts 2's HSP before 0's, where NCBI starts a hit (hit 0 changes).
+    // `-sorthsps 1` puts 2's HSP right after 0's, where NCBI starts a hit (hit 0 changes).
     let chain: fn(u32, u32) -> bool = |a, b| a.abs_diff(b) == 1;
-    let rows = scored(&[(0, 50.0), (1, 40.0), (2, 60.0)]);
     let hsps_by_score = crate::report::hit_sort::ReportSort {
         hits: None,
         hsps: Some(1),
     };
-    assert_eq!(rejoin(&rows, hsps_by_score, 1, chain), Some((2, 0)));
+    let rows = scored(&[(0, 60.0), (1, 40.0), (2, 50.0)]);
+    assert_eq!(rejoin(&rows, hsps_by_score, 1, chain), Some((0, 2, Splits)));
     assert_eq!(rejoin(&rows, hsps_by_score, 0, chain), None);
     assert_eq!(rejoin(&rows, Default::default(), 500, chain), None);
+    // Lead: the sort puts 2's HSP first in the hit of 0, which NCBI names by 2 (hit 0 changes),
+    // before the split after it.
+    let rows = scored(&[(0, 50.0), (1, 40.0), (2, 60.0)]);
+    assert_eq!(rejoin(&rows, hsps_by_score, 1, chain), Some((0, 2, Leads)));
+    assert_eq!(rejoin(&rows, hsps_by_score, 0, chain), None);
+    // Of one pair side by side in the search's order (one hit of 0 before the sort): `-sorthsps
+    // 1` starts it with 2's, and so does `-sorthits 1`, which sorts the HSPs of each hit that it
+    // compares (none of a single hit); in the second hit, only where two hits are shown;
+    // unsorted, none.
+    let rows = scored(&[(0, 50.0), (2, 60.0)]);
+    assert_eq!(rejoin(&rows, hsps_by_score, 1, zero_two), Some((0, 2, Leads)));
+    assert_eq!(rejoin(&rows, by_score, 1, zero_two), None);
+    assert_eq!(rejoin(&rows, Default::default(), 500, zero_two), None);
+    let rows = scored(&[(0, 50.0), (2, 60.0), (1, 40.0)]);
+    assert_eq!(rejoin(&rows, by_score, 1, zero_two), Some((0, 2, Leads)));
+    let rows = scored(&[(1, 70.0), (0, 50.0), (2, 60.0)]);
+    assert_eq!(rejoin(&rows, hsps_by_score, 1, zero_two), None);
+    assert_eq!(rejoin(&rows, hsps_by_score, 2, zero_two), Some((0, 2, Leads)));
+    // The hit's own HSP first: no lead.
+    let rows = scored(&[(0, 60.0), (2, 50.0)]);
+    assert_eq!(rejoin(&rows, hsps_by_score, 500, zero_two), None);
     // The report's own question: none without a sort, the query's rows alone.
     let sorted_rejoin = |sort, q_idx, rows: &[PairwiseHit]| {
         crate::report::pairwise::sorted_rejoin(sort, (500, false), q_idx, rows, zero_two)
     };
     let rows = scored(&[(0, 50.0), (1, 40.0), (2, 60.0)]);
-    assert_eq!(sorted_rejoin(by_score, 0, &rows), Some((2, 0)));
+    assert_eq!(sorted_rejoin(by_score, 0, &rows), Some((2, 0, Joins)));
     assert_eq!(sorted_rejoin(Default::default(), 0, &rows), None);
     assert_eq!(sorted_rejoin(by_score, 1, &rows), None);
 }

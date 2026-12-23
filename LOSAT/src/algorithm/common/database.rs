@@ -5848,11 +5848,15 @@ pub(crate) fn refuse_described_records(
 
 /// LOSAT's refusal of two `-subject` records whose ids `-parse_deflines` read (`records`, by
 /// subject index, as `refuse_described_records` takes them) that the outfmt 0 to 4 report of a
-/// query (`0..num_queries`) sorted by `sort` (`-sorthits`, `-sorthsps`) groups otherwise than
-/// NCBI: `rejoined` of the query, `pairwise::sorted_rejoin` of its report's group (review 5 B1 of
-/// line DBID item s7v, probe `blastdb-ids-20261021/R/ad126/s7v/rv5/work/probe/`, p_adj and
-/// p_adjn: NCBI BLAST+ 2.17.0 shows `gb|AAA00001|` and `gb|AAA00001.1|`, or `emb||LOCUSY` and
-/// `gb||LOCUSY`, apart in the hit list and side by side after `-sorthits 3`, as one hit). Asked
+/// query (`0..num_queries`; `view`, the report's format) sorted by `sort` (`-sorthits`,
+/// `-sorthsps`) groups or names otherwise than NCBI: `rejoined` of the query,
+/// `pairwise::sorted_rejoin` of its report's group (review 5 B1 of line DBID item s7v, probe
+/// `blastdb-ids-20261021/R/ad126/s7v/rv5/work/probe/`, p_adj and p_adjn: NCBI BLAST+ 2.17.0 shows
+/// `gb|AAA00001|` and `gb|AAA00001.1|`, or `emb||LOCUSY` and `gb||LOCUSY`, apart in the hit list
+/// and side by side after `-sorthits 3`, as one hit; review 6 B1-lead, probe
+/// `R/ad128/s7v/rv6/work/probe/`, v_xy and s_xy: the same records side by side in the hit list,
+/// one hit, which `-sorthsps 3` starts with the later record's HSP, and NCBI's description line
+/// and alignment heading name that record). Asked
 /// before any byte of the format, only under a sort and only for a query of whose reported
 /// subjects (`reported`, by subject index) two records join (`db_subject::rank_joins_in_hit`, the
 /// writer's `QuerySections::joins`), so a report that sorts nothing, or whose records join none,
@@ -5865,9 +5869,12 @@ pub(crate) fn refuse_described_records(
 /// (`db_subject::joins_as_copy`), are that item's, as on dev.
 pub(crate) fn refuse_sorted_record_joins(
     num_queries: usize,
+    view: crate::report::pairwise::PairwiseView,
     sort: crate::report::hit_sort::ReportSort,
     mut reported: impl FnMut(usize) -> Vec<u32>,
-    mut rejoined: impl FnMut(usize) -> Result<Option<(u32, u32)>>,
+    mut rejoined: impl FnMut(
+        usize,
+    ) -> Result<Option<(u32, u32, crate::report::db_subject::SortedRegroup)>>,
     records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     program: &str,
 ) -> Result<()> {
@@ -5907,11 +5914,16 @@ pub(crate) fn refuse_sorted_record_joins(
         }
         // The pair's subjects are records with parsed ids: two that join, or two of one hit,
         // which only joined records share.
-        if let Some((Some(earlier), Some(later))) =
-            rejoined(query)?.map(|(earlier, later)| (record(earlier), record(later)))
+        if let Some((Some(earlier), Some(later), regroup)) = rejoined(query)?
+            .map(|(earlier, later, regroup)| (record(earlier), record(later), regroup))
         {
             return Err(crate::report::db_subject::sorted_join_refusal(
-                earlier, later, query, program,
+                earlier,
+                later,
+                regroup,
+                view == crate::report::pairwise::PairwiseView::Pairwise,
+                query,
+                program,
             ));
         }
     }

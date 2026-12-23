@@ -2407,12 +2407,15 @@ fn a_check_by_oid_answers_as_each_read_of_the_header() {
 }
 
 // LOSAT's refusal of `-subject` records that a sort puts side by side where NCBI groups them
-// otherwise (review 5 B1 of line DBID item s7v): the rows of a query are asked for (`rejoined`)
-// only where two of its reported records join (`db_subject::join_keys` pairs the records of one
-// key: two versions of one accession share a key and do not join), and only under a sort.
+// otherwise, or whose HSP starts a hit that NCBI names by it (review 5 B1 and review 6 B1-lead
+// of line DBID item s7v): the rows of a query are asked for (`rejoined`) only where two of its
+// reported records join (`db_subject::join_keys` pairs the records of one key: two versions of
+// one accession share a key and do not join), and only under a sort. The text names what NCBI
+// shows by the format: alignment headings in outfmt 0 only (review 6 N1).
 #[test]
 fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
-    use crate::report::db_subject::record_of;
+    use crate::report::db_subject::{SortedRegroup, record_of};
+    use crate::report::pairwise::PairwiseView;
     let gb = |accession: &str, version| {
         record_of(
             crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
@@ -2439,28 +2442,74 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
         hits: Some(3),
         hsps: None,
     };
+    let pairwise = PairwiseView::Pairwise;
+    let anchored = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
     let mut asked = Vec::new();
-    let rejoined = |query: usize| -> Result<Option<(u32, u32)>> {
+    let rejoined = |query: usize| -> Result<Option<(u32, u32, SortedRegroup)>> {
         asked.push(query);
         Ok(None)
     };
-    refuse_sorted_record_joins(3, sorted, reported, rejoined, &records, "BLASTP").unwrap();
+    refuse_sorted_record_joins(3, pairwise, sorted, reported, rejoined, &records, "BLASTP")
+        .unwrap();
     assert_eq!(asked, [1]);
-    // The pair that the sorted report puts side by side is refused by name.
-    let refused = |_: usize| -> Result<Option<(u32, u32)>> { Ok(Some((3, 0))) };
-    let error = refuse_sorted_record_joins(3, sorted, reported, refused, &records, "BLASTP")
-        .unwrap_err()
-        .to_string();
+    // The pair that the sorted report groups or names otherwise is refused by name, in the
+    // words of the format.
+    let refusal = |view, regroup| {
+        let refused =
+            |_: usize| -> Result<Option<(u32, u32, SortedRegroup)>> { Ok(Some((3, 0, regroup))) };
+        refuse_sorted_record_joins(3, view, sorted, reported, refused, &records, "BLASTP")
+            .unwrap_err()
+            .to_string()
+    };
+    let joined = "the subject records gb|AAA00001| and gb|AAA00001.1| follow each other in the \
+                  report of query 2 after -sorthits or -sorthsps, where NCBI BLAST+ shows them as \
+                  one hit (their Seq-ids match: one description line";
+    let error = refusal(pairwise, SortedRegroup::Joins);
+    assert!(
+        error.contains(&format!("{joined} and one alignment heading); this")),
+        "{error}"
+    );
+    let error = refusal(anchored, SortedRegroup::Joins);
+    assert!(error.contains(&format!("{joined}); this")), "{error}");
+    let error = refusal(pairwise, SortedRegroup::Splits);
     assert!(
         error.contains(
-            "the subject records gb|AAA00001| and gb|AAA00001.1| follow each other in the report \
-             of query 2 after -sorthits or -sorthsps, where NCBI BLAST+ shows them as one hit"
+            "two hits (their Seq-ids do not match: a description line and an alignment heading \
+             each); this"
         ),
         "{error}"
     );
-    let unsorted = |_: usize| -> Result<Option<(u32, u32)>> { panic!("asked without a sort") };
+    let error = refusal(anchored, SortedRegroup::Splits);
+    assert!(
+        error.contains("two hits (their Seq-ids do not match: a description line each); this"),
+        "{error}"
+    );
+    let led = "the subject records gb|AAA00001| and gb|AAA00001.1| are one hit in the report of \
+               query 2, whose first alignment after -sorthits or -sorthsps is of gb|AAA00001.1|, \
+               where NCBI BLAST+ shows the hit's description line";
+    let error = refusal(pairwise, SortedRegroup::Leads);
+    assert!(
+        error.contains(&format!(
+            "{led} and alignment heading with the Seq-id and title of gb|AAA00001.1|; this"
+        )),
+        "{error}"
+    );
+    let error = refusal(anchored, SortedRegroup::Leads);
+    assert!(
+        error.contains(&format!(
+            "{led} with the Seq-id and title of gb|AAA00001.1|; this"
+        )),
+        "{error}"
+    );
+    let unsorted = |_: usize| -> Result<Option<(u32, u32, SortedRegroup)>> {
+        panic!("asked without a sort")
+    };
     refuse_sorted_record_joins(
         3,
+        pairwise,
         Default::default(),
         reported,
         unsorted,

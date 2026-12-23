@@ -344,29 +344,37 @@ impl<'h> QueryGroup<'h> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3103-3117
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:697-699
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
     // NCBI flattens its sorted hits back into one list of Seq-aligns; its description table
     // (`previous_id`), its alignments' headings (`previousId`, cited at `heading`) and its cut to
     // `-num_alignments` (`PruneSeqalign`) then take each Seq-align whose subject id `Match`es that
-    // of the Seq-align before it for that subject's, so they group the hits again after the sort.
+    // of the Seq-align before it for that subject's, so they group the hits again after the sort,
+    // and make each line and heading from the first Seq-align of its hit (`x_GetScoreInfo`,
+    // `x_PrintDefLine`), so they name a hit by the subject of its first HSP after the sort.
     /// Under a sort ([`Self::sort`] of `-sorthits` or `-sorthsps`), the first two HSPs of the
-    /// group, by their own subjects in the group's order, that NCBI's report groups otherwise than
-    /// the group's hits: a hit's first HSP that NCBI shows in the hit before it (its subject is
-    /// that of the HSP before it or `joins` it, as [`Self::new`] joins), or an HSP inside a hit
-    /// with which NCBI starts a line and a heading of its own (its subject neither), where the hit
-    /// whose line changes (the one before, or the one itself) is one of the first `shown`
-    /// (`max(-num_descriptions, -num_alignments)`: the hits after the first such pair are past it
-    /// too). `None` where every shown hit is NCBI's. The group is grouped before the sort only
-    /// (review 5 B1 of line DBID item s7v): LOSAT refuses such a pair
-    /// (`common::database::refuse_sorted_record_joins`) until the writer groups the hits again
-    /// after the sort (line WQA item D63-sh1, `db_subject::rejoins_in_hit`; whichever of the two
-    /// reaches dev second replaces the refusal with that grouping).
+    /// group, by their own subjects in the group's order, that NCBI's report groups or names
+    /// otherwise than the group's hits, and how (`SortedRegroup`): a hit's first HSP that NCBI
+    /// shows in the hit before it (its subject is that of the HSP before it or `joins` it, as
+    /// [`Self::new`] joins), the hit before and that HSP's (`Joins`); an HSP inside a hit with
+    /// which NCBI starts a line and a heading of its own (its subject neither), the HSP before it
+    /// and that one's (`Splits`); a hit's first HSP whose subject is another than the hit's (one
+    /// it shows), by which NCBI names the hit's line and heading, the hit's subject and that one
+    /// (`Leads`). Only where the hit whose line or heading changes (the one before for a join,
+    /// else the one itself) is one of the first `shown` (`max(-num_descriptions,
+    /// -num_alignments)`: the hits after the first such HSP are past it too). `None` where NCBI
+    /// groups every shown hit as the group does and names it by the group's subject. The group is
+    /// grouped and named before the sort only (review 5 B1 and review 6 B1-lead of line DBID item
+    /// s7v): LOSAT refuses such a pair (`common::database::refuse_sorted_record_joins`) until the
+    /// writer groups and names the hits again after the sort (line WQA item D63-sh1,
+    /// `db_subject::rejoins_in_hit`; whichever of the two reaches dev second replaces the refusal
+    /// with that grouping).
     pub(crate) fn sorted_rejoin(
         &self,
         shown: usize,
         joins: impl Fn(u32, u32) -> bool,
-    ) -> Option<(u32, u32)> {
+    ) -> Option<(u32, u32, super::db_subject::SortedRegroup)> {
+        use super::db_subject::SortedRegroup;
         let mut previous: Option<u32> = None;
         for (hit, s_idx) in self.subject_order.iter().enumerate() {
             for (k, row) in self.subject_hits[s_idx].iter().enumerate() {
@@ -376,9 +384,17 @@ impl<'h> QueryGroup<'h> {
                     // A hit's first HSP (`k == 0`) differs where NCBI continues the hit before;
                     // a later one where NCBI does not continue its own hit.
                     if continues == (k == 0) {
-                        let changed = if k == 0 { hit - 1 } else { hit };
-                        return (changed < shown).then_some((before, own));
+                        let (changed, regroup) = if k == 0 {
+                            (hit - 1, SortedRegroup::Joins)
+                        } else {
+                            (hit, SortedRegroup::Splits)
+                        };
+                        return (changed < shown).then_some((before, own, regroup));
                     }
+                }
+                // A hit that starts with another subject's HSP: NCBI's line and heading name it.
+                if k == 0 && own != *s_idx {
+                    return (hit < shown).then_some((*s_idx, own, SortedRegroup::Leads));
                 }
                 previous = Some(own);
             }

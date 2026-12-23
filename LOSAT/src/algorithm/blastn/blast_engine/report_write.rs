@@ -260,10 +260,12 @@ pub(super) fn refuse_pairwise_reports(
                 false,
                 report.app.name(),
             )?;
-            // The records that the sort puts side by side where NCBI groups them otherwise
-            // (review 5 B1 of line DBID item s7v).
+            // The records that the sort puts side by side where NCBI groups them otherwise, or
+            // whose HSP starts a hit that NCBI names by it (review 5 B1 and review 6 B1-lead of
+            // line DBID item s7v).
             crate::algorithm::common::database::refuse_sorted_record_joins(
                 hit_lists.len(),
+                view,
                 view.report_sort(sort),
                 reported_ranks,
                 |q_idx| {

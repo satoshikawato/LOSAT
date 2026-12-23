@@ -7684,14 +7684,34 @@ pub fn join_keys(subject: &ParsedSubject, mut emit: impl FnMut(JoinKey)) {
     );
 }
 
+/// How NCBI's report of a query, which groups and names its sorted HSPs again, shows two
+/// `-subject` records otherwise than LOSAT's report, which groups them before the sort only
+/// (`x_pairwise_par::QueryGroup::sorted_rejoin`, `sorted_join_refusal`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortedRegroup {
+    /// The later record's HSP starts a hit of LOSAT's right after an HSP of the earlier record,
+    /// whose Seq-align ids match: NCBI shows it in the earlier record's hit.
+    Joins,
+    /// The later record's HSP follows one of the earlier record inside a hit of LOSAT's, and
+    /// their Seq-align ids do not match: NCBI starts a hit of the later record there.
+    Splits,
+    /// The later record's HSP is the first of the earlier record's hit of LOSAT's: NCBI's
+    /// description line and alignment heading of the hit name the later record (each is made
+    /// from the hit's first Seq-align), where LOSAT's name the earlier.
+    Leads,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
 /// LOSAT's refusal of the `-subject` records `earlier` and `later` (with parsed ids), whose HSPs
-/// follow each other in the sorted report of query `query` (from 0) where NCBI groups them
-/// otherwise than LOSAT's report (`x_pairwise_par::QueryGroup::sorted_rejoin`): NCBI shows
-/// `later`'s in `earlier`'s hit where their Seq-align ids match (`joins_in_hit`), else it starts
-/// a hit of `later`'s inside the hit that LOSAT shows them in. Named by their Seq-align ids.
+/// follow each other in the sorted report of query `query` (from 0) where NCBI groups or names
+/// them otherwise than LOSAT's report (`regroup`, `x_pairwise_par::QueryGroup::sorted_rejoin`).
+/// `headings`: whether the report has alignment headings (outfmt 0); the query-anchored formats
+/// (1 to 4) show the hits in their description lines alone. Named by their Seq-align ids.
 pub fn sorted_join_refusal(
     earlier: &ParsedSubject,
     later: &ParsedSubject,
+    regroup: SortedRegroup,
+    headings: bool,
     query: usize,
     program: &str,
 ) -> anyhow::Error {
@@ -7700,16 +7720,31 @@ pub fn sorted_join_refusal(
         label::fasta(&subject.alignment_id, &mut fasta);
         String::from_utf8_lossy(&fasta).into_owned()
     };
-    let shown = if joins_in_hit(earlier, later) {
-        "one hit (their Seq-ids match: one description line and one alignment heading)"
-    } else {
-        "two hits (their Seq-ids do not match: a description line and an alignment heading each)"
+    let (earlier, later, query) = (name(earlier), name(later), query + 1);
+    let shown = match (regroup, headings) {
+        (SortedRegroup::Joins, true) => {
+            "one hit (their Seq-ids match: one description line and one alignment heading)"
+        }
+        (SortedRegroup::Joins, false) => "one hit (their Seq-ids match: one description line)",
+        (SortedRegroup::Splits, true) => {
+            "two hits (their Seq-ids do not match: a description line and an alignment heading each)"
+        }
+        (SortedRegroup::Splits, false) => {
+            "two hits (their Seq-ids do not match: a description line each)"
+        }
+        (SortedRegroup::Leads, _) => {
+            let lines = if headings {
+                "description line and alignment heading"
+            } else {
+                "description line"
+            };
+            return crate::algorithm::common::database::parsed_records_refusal(format!(
+                "the subject records {earlier} and {later} are one hit in the report of query {query}, whose first alignment after -sorthits or -sorthsps is of {later}, where NCBI BLAST+ shows the hit's {lines} with the Seq-id and title of {later}; this is not supported by LOSAT's {program}"
+            ));
+        }
     };
     crate::algorithm::common::database::parsed_records_refusal(format!(
-        "the subject records {} and {} follow each other in the report of query {} after -sorthits or -sorthsps, where NCBI BLAST+ shows them as {shown}; this is not supported by LOSAT's {program}",
-        name(earlier),
-        name(later),
-        query + 1
+        "the subject records {earlier} and {later} follow each other in the report of query {query} after -sorthits or -sorthsps, where NCBI BLAST+ shows them as {shown}; this is not supported by LOSAT's {program}"
     ))
 }
 

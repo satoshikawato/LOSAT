@@ -1166,10 +1166,12 @@ fn write_pairwise(
             PROTEIN_SUBJECTS,
             options.program().refusal,
         )?;
-        // The records that the sort puts side by side where NCBI groups them otherwise (review
-        // 5 B1 of line DBID item s7v).
+        // The records that the sort puts side by side where NCBI groups them otherwise, or
+        // whose HSP starts a hit that NCBI names by it (review 5 B1 and review 6 B1-lead of
+        // line DBID item s7v).
         crate::algorithm::common::database::refuse_sorted_record_joins(
             queries.len(),
+            view,
             view.report_sort(options.report_sort()),
             |q_idx| {
                 hits.iter()

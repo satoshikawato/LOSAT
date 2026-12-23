@@ -6575,11 +6575,13 @@ fn check_pairwise_shown_titles(
                 true,
                 view.args.app.name(),
             )?;
-            // The records that the sort puts side by side where NCBI groups them otherwise
-            // (review 5 B1 of line DBID item s7v).
+            // The records that the sort puts side by side where NCBI groups them otherwise, or
+            // whose HSP starts a hit that NCBI names by it (review 5 B1 and review 6 B1-lead of
+            // line DBID item s7v).
             let sort = pairwise.report_sort(view.args.sort);
             crate::algorithm::common::database::refuse_sorted_record_joins(
                 view.hit_lists.len(),
+                pairwise,
                 sort,
                 reported,
                 |q_idx| {

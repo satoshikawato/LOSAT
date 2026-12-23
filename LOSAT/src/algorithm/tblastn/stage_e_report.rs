@@ -787,10 +787,12 @@ pub(super) fn render(
                         program,
                     )?;
                     // The records that the sort puts side by side where NCBI groups them
-                    // otherwise (review 5 B1 of line DBID item s7v).
+                    // otherwise, or whose HSP starts a hit that NCBI names by it (review 5 B1
+                    // and review 6 B1-lead of line DBID item s7v).
                     let sort = view.report_sort(formatting.report_sort());
                     crate::algorithm::common::database::refuse_sorted_record_joins(
                         query_records.len(),
+                        view,
                         sort,
                         reported_ranks,
                         |q_idx| {

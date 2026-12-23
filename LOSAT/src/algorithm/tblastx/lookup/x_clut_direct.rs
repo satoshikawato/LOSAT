@@ -2660,7 +2660,7 @@ thread_local! {
 /// Asks the system (`x_mapped::x_advise_block_no_huge_pages`) to fault the pages of `buffer`, a
 /// record block or a bucket fill arena glibc maps (`x_is_mapped`), one by one and not as
 /// transparent huge pages of 2 MiB; elsewhere (another allocator, a smaller block) nothing is
-/// asked. The advice covers the block's whole mapping, so that a growth of the block
+/// asked. The advice covers the block's whole mapping, so that a growth of a block glibc maps alone
 /// (`XRecord::grow`, `XBucketChunks::open`) stays glibc's `mremap` and not a copy. A worker fills
 /// its last record block only in part and the partition returns a block's pages as it reads them
 /// (`x_release_pages`): with huge pages, each block would hold up to 2 MiB that no entry uses (at
@@ -5698,6 +5698,28 @@ struct XBucketChunks {
     refused: bool,
 }
 
+// No NCBI counterpart: memory only (line RG-X item M8-FIX-W6HSAP); it changes no value NCBI computes.
+/// A new arena of BLASTX's bucket fill (`XBucketChunks::new`), with room for `layout`'s first block
+/// (`XBxLayout::first`, at least its home blocks); `XRefused` where the allocator refuses it. Where
+/// the fill returns pages (`XBxLayout::returns_pages`), the arena is kept off transparent huge pages
+/// (`x_no_huge_pages`) and no page of it is resident but those that hold glibc's header and its last
+/// bytes: glibc serves a block of this size from a heap's free room where the arena of the calling
+/// thread has that much (its mmap threshold risen by earlier frees; seen in the unit tests, whose
+/// threads free many blocks), and that room keeps the pages earlier blocks wrote, which a build would
+/// then hold beside the pages it writes (`XBucketChunks::touched` counts only these). A mapping of
+/// its own has none: returning its pages walks the mapping and frees nothing. `one` writes each
+/// entry before any read of it.
+fn x_bx_arena(layout: XBxLayout) -> Result<Vec<std::mem::MaybeUninit<u32>>, XRefused> {
+    let arena: Vec<std::mem::MaybeUninit<u32>> =
+        x_try_with_capacity(layout.first.max(layout.home()))?;
+    let bytes = arena.capacity() * std::mem::size_of::<u32>();
+    if layout.returns_pages() && crate::utils::x_mapped::x_is_mapped(bytes) {
+        x_no_huge_pages(&arena);
+        crate::utils::x_mapped::x_return_pages(arena.as_ptr().cast(), bytes);
+    }
+    Ok(arena)
+}
+
 // No NCBI counterpart: the idle arenas of `XBucketChunks`, kept between builds.
 /// The idle arenas of BLASTX's bucket fill, shared by all threads (`utils/x_mapped.rs` module
 /// header, idle bound `x_pool_idle_bytes`): a run takes its arena from here and gives it back
@@ -5710,8 +5732,8 @@ static X_BX_ARENAS: XPool<std::mem::MaybeUninit<u32>> = XPool::new(x_pool_idle_b
 
 impl XBucketChunks {
     /// No buckets' chunks yet, cut as `layout` says from an idle arena of `X_BX_ARENAS`, else
-    /// from one mapped whichever thread fills it (`XBxLayout::first`, kept off transparent huge
-    /// pages where its pages can be returned, `x_no_huge_pages`: else the first entry of each
+    /// from one mapped whichever thread fills it (`x_bx_arena`: kept off transparent huge pages
+    /// where its pages can be returned, `x_no_huge_pages`: else the first entry of each
     /// group's block would fault 2 MiB; with another allocator, whose pool lends none, one of a
     /// chunk's room, which `void_entry` writes over); `refused` where the allocator refuses it
     /// (its part then makes no appends, `x_bx_buckets_with`).
@@ -5723,11 +5745,7 @@ impl XBucketChunks {
         };
         let arena = match idle {
             Some(arena) => Ok(arena),
-            None => x_try_with_capacity(layout.first.max(layout.home())).inspect(|arena| {
-                if layout.returns_pages() {
-                    x_no_huge_pages(arena);
-                }
-            }),
+            None => x_bx_arena(layout),
         };
         Self::on(arena, buckets, layout)
     }

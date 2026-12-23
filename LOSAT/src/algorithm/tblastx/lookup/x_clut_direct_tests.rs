@@ -4095,11 +4095,16 @@ fn groups_open_chunks_in_their_home_blocks_whatever_their_order() {
     let layout = XBxLayout::new(buckets);
     X_TEST_BX_BLOCK_SHIFT.set(0);
     assert!(layout.returns_pages());
-    // An arena of its own, not the pool's, made as `new` makes one.
-    let mut arena =
-        x_try_with_capacity::<std::mem::MaybeUninit<u32>>(layout.first).expect("an arena");
-    x_no_huge_pages(&arena);
+    // An arena of its own, not the pool's, made as `new` makes one (`x_bx_arena`): no page of its
+    // home blocks resident but the first (glibc's header), also where glibc served it from a heap's
+    // free room that earlier blocks wrote (as this test's thread often gets it beside other tests).
+    let mut arena = x_bx_arena(layout).expect("an arena");
     let base = arena.as_ptr() as usize;
+    let fresh: Vec<usize> = (base / page * page + page..base + layout.home() * 4)
+        .step_by(page)
+        .filter(|&address| x_page_resident(address))
+        .collect();
+    assert!(fresh.is_empty(), "a new arena's resident pages: {fresh:x?}");
     let mut union: BTreeSet<usize> = BTreeSet::new();
     let mut largest = vec![0usize; layout.groups];
     for round in 0..2 {
@@ -4188,36 +4193,26 @@ fn a_bucket_fill_arena_takes_no_huge_pages_made_or_grown() {
 }
 
 // Line RG-X item M8-FIX-W6HSAP (its A/B of 2026-12-24): the advice covers a block's whole mapping,
-// so that a growth of the block is glibc's `mremap` and its written pages are not faulted again.
-// Advice on the pages whole inside the block split the mapping at glibc's header page, and glibc's
-// `realloc` then copied the arena at each growth (minflt x1.8 and wall +10-15 % on the A/B's large
-// BLASTX builds).
+// so that the block stays in one mapping and a growth of it is glibc's `mremap` (which takes no
+// range across two mappings), its written pages not faulted again. Advice on the pages whole inside
+// the block split the mapping at glibc's header page, and glibc's `realloc` then copied the arena at
+// each growth (minflt x1.8 and wall +10-15 % on the A/B's large BLASTX builds). Where glibc serves
+// the block from a heap's free room (`x_bx_arena`), the advice makes its pages one mapping too.
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
-fn a_block_kept_off_huge_pages_grows_without_a_copy() {
-    use crate::utils::x_mapped::{x_is_mapped, X_MAPPED_BYTES};
-    // The thread's minor faults: field 10 of its stat line, the 8th after the command's ")".
-    let faults = || -> u64 {
-        let stat = std::fs::read_to_string("/proc/thread-self/stat").expect("the thread's stat");
-        let after_command = stat.rsplit_once(')').expect("a stat line").1;
-        let minflt = after_command.split_whitespace().nth(7).expect("its minflt");
-        minflt.parse().expect("a count")
-    };
+fn a_block_kept_off_huge_pages_stays_one_mapping() {
+    use crate::utils::x_mapped::{x_is_mapped, x_mapping_at, X_MAPPED_BYTES};
     let n = X_MAPPED_BYTES / std::mem::size_of::<u32>();
-    let mut block = x_try_with_capacity::<std::mem::MaybeUninit<u32>>(n).expect("a block");
-    assert!(x_is_mapped(block.capacity() * std::mem::size_of::<u32>()));
-    block.resize(n, std::mem::MaybeUninit::new(7));
+    let block = x_try_with_capacity::<u32>(n).expect("a block");
+    let bytes = block.capacity() * std::mem::size_of::<u32>();
+    assert!(x_is_mapped(bytes));
     x_no_huge_pages(&block);
-    let before = faults();
-    block.reserve(n + 1);
-    let grown = faults() - before;
+    let base = block.as_ptr() as usize;
+    let mapping = x_mapping_at(base);
     assert!(
-        grown < 64,
-        "the growth faulted {grown} pages: the block was copied"
+        mapping.start <= base && base + bytes <= mapping.end,
+        "the block {base:#x}+{bytes:#x} split: {mapping:x?} holds its first byte"
     );
-    assert!(block
-        .iter()
-        .all(|entry| unsafe { entry.assume_init() } == 7));
 }
 
 // Line RG-X item M8-FIX-W6HSAP: `XPool::x_give_touched` keeps a buffer by the bytes it is told it

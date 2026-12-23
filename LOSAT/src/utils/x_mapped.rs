@@ -121,10 +121,14 @@ pub(crate) fn x_advise_no_huge_pages(base: *const u8, bytes: usize) {
 /// that holds glibc's header just before `base` to the page that holds the block's last byte,
 /// which is the mapping's end where `bytes` is a whole number of pages (every block given it).
 /// Advice on a range inside the mapping would split it in two, and glibc's `realloc` grows a
-/// mapped block by `mremap` only where its mapping is one: on a split one it maps a new block,
-/// copies the old into it and unmaps the old, so each growth would fault and write the block's
-/// bytes again (BLASTX's bucket fill arenas, `x_clut_direct.rs` `x_no_huge_pages`). A mapping moved
-/// or grown by `mremap` keeps the advice.
+/// mapped block by `mremap` only where its mapping is one (Linux's `mremap` takes no range across
+/// two mappings): on a split one it maps a new block, copies the old into it and unmaps the old,
+/// so each growth would fault and write the block's bytes again (BLASTX's bucket fill arenas,
+/// `x_clut_direct.rs` `x_no_huge_pages`). A mapping moved or grown by `mremap` keeps the advice.
+/// glibc serves a block of this size from a heap's free room where the arena of the calling thread
+/// has that much (its mmap threshold risen by earlier frees, `x_bx_arena`): there the first and
+/// the last page may also hold bytes of the blocks beside it, and the advice reaches them too; it
+/// changes no byte of them either.
 pub(crate) fn x_advise_block_no_huge_pages(base: *const u8, bytes: usize) {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
@@ -132,10 +136,11 @@ pub(crate) fn x_advise_block_no_huge_pages(base: *const u8, bytes: usize) {
         let start = base.addr() / page * page;
         let end = (base.addr() + bytes).next_multiple_of(page);
         if bytes > 0 {
-            // SAFETY: the range lies inside the mapping of the caller's block, an allocation of
-            // this process that glibc maps alone (its header and the block, up to the mapping's
-            // page end); the advice only stops the system from backing its pages with huge pages,
-            // and changes no value.
+            // SAFETY: the range lies inside the memory that holds the caller's block, an
+            // allocation of this process: the mapping glibc makes for it alone (its header and the
+            // block, up to the mapping's page end), or a heap of glibc's, whose pages are whole;
+            // the advice only stops the system from backing its pages with huge pages, and
+            // changes no value.
             let _ = unsafe {
                 rustix::mm::madvise(
                     base.with_addr(start).cast_mut().cast(),
@@ -158,13 +163,22 @@ pub(crate) fn x_advise_block_no_huge_pages(base: *const u8, bytes: usize) {
 /// again. Elsewhere nothing is returned.
 pub(crate) fn x_return_unused(base: *const u8, bytes: usize) {
     x_advise_no_huge_pages(base, bytes);
+    x_return_pages(base, bytes);
+}
+
+/// No NCBI counterpart: returns to the system the pages that lie whole inside the `bytes` bytes at
+/// `base`, part of a block glibc maps (`x_is_mapped`; the caller checks) whose bytes there are not
+/// read before they are written again (they would read as zeros); elsewhere nothing is returned.
+pub(crate) fn x_return_pages(base: *const u8, bytes: usize) {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     if let Some((start, len)) = x_whole_pages(base, bytes) {
-        // SAFETY: the range lies inside the caller's block, an allocation of this process that
-        // nothing reads or writes there again; MADV_DONTNEED on private anonymous memory only
-        // drops its pages, which read as zeros if they are touched again.
+        // SAFETY: the range lies inside the caller's block, an allocation of this process whose
+        // bytes there nothing reads before it writes them again; MADV_DONTNEED on private
+        // anonymous memory only drops its pages, which read as zeros if they are touched again.
         let _ = unsafe { rustix::mm::madvise(start, len, rustix::mm::Advice::LinuxDontNeed) };
     }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = (base, bytes);
 }
 
 /// No NCBI counterpart: the flags (`VmFlags` of `/proc/self/smaps`; `nh` = no huge pages) of the
@@ -187,6 +201,27 @@ pub(crate) fn x_vm_flags_at(address: usize) -> Vec<String> {
         }
         if let Some(flags) = line.strip_prefix("VmFlags:").filter(|_| inside) {
             return flags.split_whitespace().map(str::to_owned).collect();
+        }
+    }
+    panic!("no mapping holds {address:#x}");
+}
+
+/// No NCBI counterpart: the addresses of the mapping that holds `address` (`/proc/self/maps`; the
+/// unit tests of the callers of `x_advise_block_no_huge_pages`).
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+pub(crate) fn x_mapping_at(address: usize) -> std::ops::Range<usize> {
+    let maps = std::fs::read_to_string("/proc/self/maps").expect("maps");
+    for line in maps.lines() {
+        let range = line
+            .split_once(' ')
+            .and_then(|(range, _)| range.split_once('-'));
+        if let Some((lo, hi)) = range {
+            if let (Ok(lo), Ok(hi)) = (usize::from_str_radix(lo, 16), usize::from_str_radix(hi, 16))
+            {
+                if lo <= address && address < hi {
+                    return lo..hi;
+                }
+            }
         }
     }
     panic!("no mapping holds {address:#x}");

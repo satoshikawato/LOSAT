@@ -1185,26 +1185,11 @@ fn a_database_sequence_found_by_a_name_alone_is_refused() {
     assert!(subject.found().is_none());
     assert!(subject.unfetchable());
     assert!(load_given_elsewhere(&subject, &pir, NameBlockers::Unknown));
-    let Err(err) = database_sequence_of(
-        &db,
-        &headers,
-        &pir,
-        (0, false),
-        format,
-        NameBlockers::Unknown,
-    ) else {
+    let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format, None) else {
         panic!("pir|AB12| of aA is refused");
     };
     assert!(err.to_string().contains(SCOPE_ELSEWHERE), "{err}");
-    assert!(database_sequence_of(
-        &db,
-        &headers,
-        &id("lcl|AB12"),
-        (0, false),
-        format,
-        NameBlockers::Unknown
-    )
-    .is_ok());
+    assert!(database_sequence_of(&db, &headers, &id("lcl|AB12"), (0, false), format, None).is_ok());
 }
 
 /// Line RG-KB item 12i-d2 (probe P: NCBI BLAST+ 2.17.0's blast_formatter with `-db
@@ -1240,11 +1225,23 @@ fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
     let open = UnpackedAccessions::of([]);
     let opened = NameBlockers::Known(&open, open.now());
     assert!(!load_given_elsewhere(&subject, &pir, opened));
-    assert!(database_sequence_of(&db, &headers, &pir, (0, false), format, opened).is_ok());
     let blocked = UnpackedAccessions::of_ids([&id("gb|AB34|NAMEX")]);
     let blocking = NameBlockers::Known(&blocked, blocked.now());
     assert!(load_given_elsewhere(&subject, &pir, blocking));
-    let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format, blocking) else {
+    // The load asks the handles of the scope at its lookup (`database_sequence_of`): those of a
+    // run whose query locations are `pir|AB12|` alone leave the name open; with `gb|AB34|NAMEX`
+    // they skip it.
+    let located = |ids: &[&ParsedSeqId]| {
+        ids.iter()
+            .map(|&id| QueryEntry::unresolved(id, false, false))
+            .collect::<Vec<_>>()
+    };
+    let (alone, with_namex) = (located(&[&pir]), located(&[&pir, &id("gb|AB34|NAMEX")]));
+    let scope = ScopeBioseqs::new(&alone, &[], &LoaderRun::default(), true);
+    assert!(database_sequence_of(&db, &headers, &pir, (0, false), format, Some(&scope)).is_ok());
+    let scope = ScopeBioseqs::new(&with_namex, &[], &LoaderRun::default(), true);
+    let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format, Some(&scope))
+    else {
         panic!("pir|AB12| of aA is skipped where gb|AB34|NAMEX is held");
     };
     assert!(err.to_string().contains(SCOPE_ELSEWHERE), "{err}");

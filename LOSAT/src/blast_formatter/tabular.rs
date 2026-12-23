@@ -2440,20 +2440,16 @@ impl<'r> QueryLookups<'r> {
                     )),
                 };
             };
-            scope.with_blockers(|blockers| {
-                database_sequence_of(db, headers, id, resolved, inputs.format, blockers)
-            })?
+            database_sequence_of(db, headers, id, resolved, inputs.format, Some(scope))?
         } else {
-            scope.with_blockers(|blockers| {
-                database_sequence(
-                    (name, db),
-                    lookup,
-                    headers,
-                    id,
-                    (inputs.loaders, blockers),
-                    inputs.format,
-                )
-            })?
+            database_sequence(
+                (name, db),
+                lookup,
+                headers,
+                id,
+                (inputs.loaders, Some(scope)),
+                inputs.format,
+            )?
         };
         inputs.loaders.note_source((name, db), &source);
         scope.note_load(&source);
@@ -3076,16 +3072,14 @@ impl<'db> Subjects<'db> {
                 }
                 Some((name, db)) => {
                     let (lookup, headers, _) = self.readers(db)?;
-                    scope.with_blockers(|blockers| {
-                        database_sequence(
-                            (name, db),
-                            lookup,
-                            headers,
-                            id,
-                            (inputs.loaders, blockers),
-                            inputs.formats(),
-                        )
-                    })?
+                    database_sequence(
+                        (name, db),
+                        lookup,
+                        headers,
+                        id,
+                        (inputs.loaders, Some(scope)),
+                        inputs.formats(),
+                    )?
                 }
             },
         })
@@ -3342,8 +3336,8 @@ fn lookup_database_oid(
 /// header with a UTF8String, a parsed header whose Bioseq NCBI's lookup or loader may not give as
 /// it is ([`load_given_elsewhere`]: `ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`,
 /// `scope_finds_none`, or a Bioseq whose ids NCBI's scope may not find for `id`,
-/// `seqid::relation::loaded_find`, with the lookup's handles: the pair `loaders` holds them) are
-/// refused; an id that an earlier load registered gives that load's OID (`LoaderRun::resolve`,
+/// `seqid::relation::loaded_find`, with the lookup's handles: those of the scope `scope` of the
+/// pair `loaders`, unknown where there is none yet) are refused; an id that an earlier load registered gives that load's OID (`LoaderRun::resolve`,
 /// refused where the map may have dropped it). The scope's
 /// places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
 /// for the objects after it (`LoaderRun::note_source`), by the caller.
@@ -3352,7 +3346,7 @@ fn database_sequence(
     lookup: &SeqidLookup<'_>,
     headers: &HeaderReader<'_>,
     id: &ParsedSeqId,
-    (loaders, blockers): (&LoaderRun, NameBlockers<'_>),
+    (loaders, scope): (&LoaderRun, Option<&ScopeBioseqs<'_, '_>>),
     format: FormatsName,
 ) -> Result<SubjectSource> {
     let Some(resolved) = lookup_database_oid((name, db), lookup, id, loaders, format)? else {
@@ -3367,7 +3361,7 @@ fn database_sequence(
         }
         .into());
     };
-    database_sequence_of(db, headers, id, resolved, format, blockers)
+    database_sequence_of(db, headers, id, resolved, format, scope)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/dispatcher.cpp:261-266
@@ -3388,15 +3382,17 @@ fn asks_no_server(id: &ParsedSeqId) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
 /// Builds [`SubjectSource::Database`] for `id` from a resolved `(oid, from_loader)` pair
-/// (`lookup_database_oid`), refused where [`load_given_elsewhere`] is, with the lookup's handles
-/// `blockers`.
+/// (`lookup_database_oid`), refused where [`load_given_elsewhere`] is, with the handles of the
+/// scope `scope` at this lookup (`ScopeBioseqs::with_blockers`; `None`, a query location read
+/// before the scope exists: not known, `NameBlockers::Unknown`): the one place where a database
+/// load asks the run's handles.
 fn database_sequence_of(
     db: &SeqDb,
     headers: &HeaderReader<'_>,
     id: &ParsedSeqId,
     (oid, from_loader): (u32, bool),
     format: FormatsName,
-    blockers: NameBlockers<'_>,
+    scope: Option<&ScopeBioseqs<'_, '_>>,
 ) -> Result<SubjectSource> {
     let ordinal = db.ordinal_of(oid);
     if db.utf8_string_path(ordinal).is_some() {
@@ -3407,7 +3403,11 @@ fn database_sequence_of(
     }
     let header = read_header_of_id(headers, ordinal, id, from_loader, PROGRAM)?;
     if let ReportedHeader::Parsed(subject) = &header {
-        if load_given_elsewhere(subject, id, blockers) {
+        let elsewhere = |blockers: NameBlockers<'_>| load_given_elsewhere(subject, id, blockers);
+        if scope.map_or_else(
+            || elsewhere(NameBlockers::Unknown),
+            |scope| scope.with_blockers(elsewhere),
+        ) {
             return Err(refused_in(format, SCOPE_ELSEWHERE));
         }
     }
@@ -4725,8 +4725,7 @@ pub(super) fn located_queries<'r>(
             continue;
         };
         // No scope here yet: the handles are not known (`NameBlockers::Unknown`).
-        let source =
-            database_sequence_of(db, &headers, id, resolved, format, NameBlockers::Unknown)?;
+        let source = database_sequence_of(db, &headers, id, resolved, format, None)?;
         out.push(database_query(db, &source, taxdb, believe, format)?.at_location(id));
     }
     Ok(Located::Found(out))

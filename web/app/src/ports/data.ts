@@ -7,9 +7,10 @@
 // to the Data worker itself (data-worker/gateway.ts).
 import { failureName } from 'losat/domain';
 import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput, StoredOutput } from 'losat/domain';
-import type { HspRecord, InputCheck, RunOutputSink } from 'losat/ports';
+import type { HspRecord, InputCheck, RunOutputSink, SubjectScores } from 'losat/ports';
 import { OVER_MAX_FASTA, type DatasetRevision } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
+import type { SubjectTable } from '../domain/subject-values';
 import { withUnit } from '../domain/units';
 
 export interface SourceRef {
@@ -50,9 +51,24 @@ export class InputTooLargeError extends Error {
   }
 }
 
+const INPUT_MEMORY = 'InputMemoryError';
+
+/** An input that the engine or the page has no memory for; very many records need it, below MAX_FASTA_BYTES too. */
+export class InputMemoryError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super('This input needs more memory than the browser can give.', options);
+    this.name = INPUT_MEMORY;
+  }
+}
+
 /** Whether `error` is an InputTooLargeError; by its name, which it keeps on its way from the Data worker. */
-export function isInputTooLarge(error: unknown): boolean {
+export function isInputOverLimit(error: unknown): boolean {
   return failureName(error) === INPUT_TOO_LARGE;
+}
+
+/** Whether `error` says that an input is too large to be searched as FASTA in the browser, by its text or by the memory it needs. */
+export function isInputTooLarge(error: unknown): boolean {
+  return isInputOverLimit(error) || failureName(error) === INPUT_MEMORY;
 }
 
 export interface DatasetStore {
@@ -76,7 +92,8 @@ export interface DatasetStore {
    * program, role and data loaders), with the kind that each record's residues suggest. `onRead` is
    * told, after each range of the source that the scan has taken, how many bytes it has taken and the
    * source's size; never after the call has settled. Rejects with the reader's error, or its refusal
-   * in the CLI's words. `signal` ends the reading at its next range.
+   * in the CLI's words, and with InputMemoryError when the records need more memory than there is. `signal` ends the reading
+   * at its next range.
    */
   indexSource(
     sourceId: string,
@@ -101,7 +118,7 @@ export interface DatasetStore {
   /**
    * The engine's reading of the run input of the revisions with the reader `reader` (its program,
    * role and data loaders; losat/ports: input-check.ts). Resolves with the engine's verdict;
-   * rejects only when the check itself cannot run.
+   * rejects only when the check itself cannot run: with InputMemoryError when the input needs more memory than there is.
    */
   checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck>;
   /** The first `maxBytes` bytes of a source, for its preview. */
@@ -219,6 +236,10 @@ export interface RunStore {
    * UI thread as objects (design §10.2).
    */
   readHitTable(runId: string): Promise<HspTable>;
+  /** The values of NCBI's description table of each query and subject (and round) of a committed run's HSP records. */
+  readSubjectScores(runId: string): Promise<readonly SubjectScores[]>;
+  /** The same values as the bytes of their lines, by query (domain/subject-values.ts), built in the Data worker as the HSP table is. */
+  readSubjectTable(runId: string): Promise<SubjectTable>;
   readDiagnostics(runId: string): Promise<string>;
   deleteRun(runId: string): Promise<void>;
   /**
@@ -334,9 +355,10 @@ export interface ToolRunStore {
   getToolOutputFile(runId: string, key: string, fileName: string): Promise<File>;
   /**
    * Inflates a compressed file (`.gz`, `.bz2`, `.zst`) directly into session OPFS (`tmp/`) and returns
-   * an OPFS-backed `File` under its plain name. A plain file is returned as-is without copying.
+   * an OPFS-backed `File` under its plain name. A plain file is returned as-is without copying. `signal` ends the reading at
+   * its next range, and nothing of the file is kept.
    */
-  inflateToSessionFile(file: File): Promise<SessionFileRef>;
+  inflateToSessionFile(file: File, signal?: AbortSignal): Promise<SessionFileRef>;
   /** Drops a session file created by `inflateToSessionFile`. Unknown tokens are ignored. */
   dropSessionFile(token: string): Promise<void>;
 }

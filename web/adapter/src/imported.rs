@@ -32,37 +32,19 @@ pub struct Texts {
     pub subjects: Vec<u8>,
 }
 
-/// An import that failed (`losat::web_adapter::ImportFailed`): the command line's error, after the
-/// warnings that it posts before it, the error archive that the command line's output holds for
-/// the argv's `-outfmt` (NCBI's `PrintErrorArchive`: none for a value other than 11), and NCBI's
-/// message of the error, which the command line posts where the run's messages go (the file of
-/// TBLASTX's `-logfile`; `None` for LOSAT's own refusals).
-#[derive(Clone, Debug)]
-pub struct Failure {
-    pub message: String,
-    pub archive: Vec<u8>,
-    pub native: Option<Vec<u8>>,
-}
+/// An import that failed: the engine's (`losat::web_adapter::ImportFailed`, one form for the
+/// library and LOSAT Web), which holds the warnings that the command line posts before the error
+/// and the error apart (`error`), the error archive that the command line's output holds for the
+/// argv's `-outfmt` (NCBI's `PrintErrorArchive`: none for a value other than 11; `has_output`), and
+/// NCBI's message of the error, which the command line posts where the run's messages go (the file
+/// of TBLASTX's `-logfile`; `None` for LOSAT's own refusals).
+pub use losat::web_adapter::ImportFailed as Failure;
 
-impl Failure {
-    /// Whether the command line's run of the argv writes an output for this failure, its error
-    /// archive (`-outfmt 11`): the run is then the argv's outcome, as a search that fails is
-    /// (`validate` passes the argv, `register_inputs` gives handles that hold no records, and `run`
-    /// emits the archive and ends with the error); without one the argv is refused with the error,
-    /// as the command line's run of it writes nothing but the error.
-    pub fn has_output(&self) -> bool {
-        !self.archive.is_empty()
-    }
-}
-
-impl From<losat::web_adapter::ImportFailed> for Failure {
-    fn from(failed: losat::web_adapter::ImportFailed) -> Self {
-        Self {
-            message: failed.error.to_string(),
-            archive: failed.archive,
-            native: failed.native,
-        }
-    }
+/// The command line's standard error of the failed import `failure`, the warnings and then the
+/// error (`ImportError::text`), for an entry that has no stream of messages: `validate`,
+/// `register_inputs` and the parse of an argv.
+pub fn failure_text(failure: &Failure) -> String {
+    String::from_utf8_lossy(&failure.error.text()).into_owned()
 }
 
 /// The import of one argv over one registered strategy file.
@@ -95,7 +77,7 @@ thread_local! {
 fn import_once(command: Commands, file: Option<&[u8]>) -> Result<(Commands, Texts), Failure> {
     #[cfg(test)]
     IMPORTS.with(|count| count.set(count.get() + 1));
-    let applied = losat::web_adapter::import_strategy(command, file).map_err(Failure::from)?;
+    let applied = losat::web_adapter::import_strategy(command, file)?;
     Ok((
         applied.command,
         Texts {
@@ -144,11 +126,7 @@ fn imported(
                 Ok(program) => (program, Ok(command), Some(texts)),
                 Err(message) => (
                     program,
-                    Err(Failure {
-                        message,
-                        archive: Vec::new(),
-                        native: None,
-                    }),
+                    Err(Failure::losat_error(message.into_bytes())),
                     None,
                 ),
             },
@@ -208,7 +186,7 @@ impl Supplied {
         match &self.imported.command {
             Ok(command) => command.clone(),
             // `of` gives an import that failed as its failure, never as a `Supplied`.
-            Err(failure) => unreachable!("a supplied import failed: {}", failure.message),
+            Err(failure) => unreachable!("a supplied import failed: {}", failure_text(failure)),
         }
     }
 
@@ -230,6 +208,6 @@ impl Supplied {
             })?;
         import_once(self.imported.unapplied.clone(), Some(&file))
             .map(|(_, texts)| texts)
-            .map_err(|failure| failure.message)
+            .map_err(|failure| failure_text(&failure))
     }
 }

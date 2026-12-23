@@ -744,6 +744,7 @@ impl import::StrategyArgs for BlastnArgs {
             num_descriptions: self.num_descriptions,
             num_alignments: self.num_alignments,
             formatting: &self.formatting,
+            num_threads: self.num_threads,
         }
     }
 

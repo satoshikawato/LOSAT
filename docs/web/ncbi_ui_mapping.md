@@ -5,7 +5,7 @@
 - 作成：2026-10-10（S13b）。推奨案で進め、保守者が 2026-10-10 に承認した（計画 DW-27 の (5)。Owner-delegated、[W4b のゲート記録](../evidence/losat_web_w4b/README.md)の判断）。
 - 寄せるのは配置・節の順・言葉（見出し、欄の名前、ボタン、タブ、列、凡例）。NCBI のロゴ、NIH / NLM のヘッダーとフッター、「BLAST®」の文字、配色は写さない。LOSAT Web が NCBI のサービスに見えないようにする。
 - 値はエンジンが書いたまま示す。TS で BLAST の値を計算・整形しない（`web/AGENTS.md` 規則 1、[`results_columns.md`](results_columns.md)）。表示の分類（Graphic Summary の得点の階級、ドットプロットの identity の階級）は、エンジンの原値を区切るだけで、値を作らない。
-- 採否の語：**採る**（NCBI と同じ場所・同じ言葉）、**寄せる**（同じ場所に LOSAT の要素を置き、言葉を近づける）、**採らない**（理由を書く）、**エンジン待ち**（S13+（E2j）が値を出すまで出さない）、**後の段階**（その段階の名）。
+- 採否の語：**採る**（NCBI と同じ場所・同じ言葉）、**寄せる**（同じ場所に LOSAT の要素を置き、言葉を近づける）、**採らない**（理由を書く）、**エンジン待ち**（S13+（E2j）が値を出すまで出さない）、**画面待ち**（エンジンは値を渡している（ABI v2 の版 21、stream 15）が、まだ画面に出していない）、**後の段階**（その段階の名）。
 
 ## 参照画面
 
@@ -40,7 +40,7 @@ NCBI の 2 配列の画面は、上から program のタブ、program の一文�
 | 枠「Choose Search Set」（Database、Organism、Exclude、Entrez Query） | なし | 採らない | データベースと Taxonomy は LOSAT に無い |
 | LOSAT のレコード一覧と除外、検査の結果、「First lines」 | 各枠の中、ファイルの選択の下（`*-source-*`）。「Records」と「First lines」は閉じて出す（NCBI はファイル名だけ。保守者 2026-11-02「レコードがずらっと出てくるのいらない」、DW-34） | LOSAT だけ | 以前は 2〜20 レコードのとき「Records」が開いていた |
 | LOSAT の Combined / Separate | 各枠の中、レコード一覧の下（`*-mode`） | LOSAT だけ | |
-| （無い）Subject FASTA から DB を作るボタン | Subject が FASTA で受け入れられたとき、1 入力なら card の中（`subject-source-*-make-db`）、Combined の複数入力なら card の並びの下（`subject-make-db`）に「Make database」と「?」（Separate の複数入力には出さない）。押すと Tools と同じ `makeblastdb`（`-in` は検索の `-subject` が読む入力、`-dbtype` は mode の subject 型、`-out subject_db` は名前に空白がある時だけ）で作り、同じ subject のまま終わったら「Use as Database (-db)」の道で Database 欄に入れる。FASTA は下書きに残る。1 入力が 2,145,000,000 バイトの上限を超えた時は、FASTA として始まるファイルなら断る文の下に出し、利用者のファイルをそのまま渡す（計画 DW-62） | LOSAT だけ | 受け入れられた入力では、大きさによる出し分けや自動切り替えはしない（P3）。検索の Run details に `made by run N` を添える |
+| （無い）Subject FASTA から DB を作るボタン | Subject が FASTA で受け入れられたとき、1 入力なら card の中（`subject-source-*-make-db`）、Combined の複数入力なら card の並びの下（`subject-make-db`）に「Make database」と「?」（Separate の複数入力には出さない）。押すと Tools と同じ `makeblastdb`（`-in` は検索の `-subject` が読む入力、`-dbtype` は mode の subject 型、`-out subject_db` は名前に空白がある時だけ）で作り、同じ subject のまま終わったら「Use as Database (-db)」の道で Database 欄に入れる。FASTA は下書きに残る。1 入力が 2,145,000,000 バイトの上限を超えた時と、レコードが多すぎてメモリに入らない時は、FASTA として始まるファイルなら断る文の下に出し、利用者のファイルをそのまま（レコードを外した時は残りを）渡す（計画 DW-62） | LOSAT だけ | 受け入れられた入力では、大きさによる出し分けや自動切り替えはしない（P3）。検索の Run details に `made by run N` を添える |
 | 枠「Program Selection」：BLASTN の「Optimize for」の radio | 枠「Task Selection」（DW-32）の「Optimize for」の radio（`param-task`、各 radio は `param-task-<task>`）：Highly similar sequences (megablast)、More dissimilar sequences (discontiguous megablast)、Somewhat similar sequences (blastn)、Short sequences (blastn-short) | 寄せる | blastn-short は LOSAT が足す 4 つ目（NCBI は「Short queries」の自動調整で代える）。既定は LOSAT の CLI と同じ megablast（NCBI の 2 配列の画面の既定は blastn）。出力を CLI と比べるため |
 | BLASTP の「Algorithm」の radio（Quick BLASTP / blastp / PSI-BLAST / PHI-BLAST / DELTA-BLAST） | 「Algorithm」の radio：エンジンの blastp の task（blastp (protein-protein BLAST)、Quick BLASTP (blastp-fast)、Short sequences (blastp-short)）と「PSI-BLAST (Position-Specific Iterated BLAST)」（線 PS、PSW1）。PSI-BLAST を選ぶと program が `psiblast` になり、Query source の radio（FASTA / MSA `-in_msa` / PSSM `-in_pssm`）、Algorithm の radio の下の「Iterations」（`-num_iterations`、`param-num_iterations`）と、Algorithm parameters の中の「PSI-BLAST Parameters」の節が出る | 寄せる | task の一覧は `describe` の choices。名前の補いは表示だけ。PHI-BLAST・DELTA-BLAST は未実装 |
 | tblastn・tblastx（選ぶものが無く、枠を出さない）。blastx の画面は未取得 | BLASTX は「Algorithm」（blastx、blastx-fast）、TBLASTN は「Algorithm」（tblastn、tblastn-fast）。TBLASTX は枠を出さない | 寄せる | LOSAT の BLASTX と TBLASTN には task が 2 つある |
@@ -120,7 +120,7 @@ NCBI の今の結果は、上から操作の行（Edit Search、Save Search、Se
 | 「Results for」（複数 query の select） | 「Results for」：Query の一覧（`query-list`、仮想化、ID の絞り込み `query-filter`、「With hits only」`filter-hits-only`）。複数 query の Run だけ | 寄せる | 10 万 query を 1 つの select には入れられない。仮想化した一覧を同じ場所と名前で置く |
 | PSI-BLAST の iteration の切り替え（1 iteration ずつ表示） | 「Round」：Round の select（`results-round`、Round 1〜N、複数 round の PSI-BLAST Run だけ）。既定は最後の round（NCBI の report の最後の「Results from round N」）。Descriptions・Graphic Summary・Alignments・HSP 一覧・Dot Plot・query の合計は選んだ 1 round だけを示す。outfmt 0 / 6 / 7 の保存・表示は全 round を含む CLI とバイト一致 | 寄せる | HSP の ID は `(qIdx, round, rank)`（`rank` は `(query, round)` ごとに 0 から数え、ライブラリ API と揃える） |
 | 当たりの無い query：黄色の帯「No significant similarity found.」、タブが消える | 「No significant similarity found for this query.」（`results-notice` の `no-hits`）。タブは残す（Run details と Outputs は query に依らない） | 寄せる | outfmt 0 の「No hits found」と同じ事実。値は作らない |
-| 「Filter Results」：Percent Identity、E value、Query Coverage の from / to、「Filter」「Reset」 | 「Filter Results」：E value ≤、Bit score ≥、Subject ID contains、「Filter」（`filter-apply`）「Reset」（`filter-clear`） | 寄せる | Percent Identity は採らない（レコードに原値が無い、`results_columns.md`）。Query Coverage はエンジン待ち（E2j）。表示だけを変え、検索をやり直さない（ViewState の規則は変えない）。欄は「Filter」・Enter・「Reset」でだけ効き、欄から離れても効かない。効かせていない欄の文字は、ほかの絞り込み（With hits only、Find by ID）を変えても残る |
+| 「Filter Results」：Percent Identity、E value、Query Coverage の from / to、「Filter」「Reset」 | 「Filter Results」：E value ≤、Bit score ≥、Subject ID contains、「Filter」（`filter-apply`）「Reset」（`filter-clear`） | 寄せる | Percent Identity は採らない（レコードに原値が無い、`results_columns.md`）。Query Coverage は画面待ち。表示だけを変え、検索をやり直さない（ViewState の規則は変えない）。欄は「Filter」・Enter・「Reset」でだけ効き、欄から離れても効かない。効かせていない欄の文字は、ほかの絞り込み（With hits only、Find by ID）を変えても残る |
 
 ### タブと 1 ページの並び
 
@@ -137,15 +137,12 @@ NCBI の今の結果は、上から操作の行（Edit Search、Save Search、Se
 | 「Download」「Select columns」「Show」、「select all」と行の印、「GenBank」「Graphics」「MSA Viewer」 | なし | 採らない（Download は Outputs、行の選択は S14 で検討） | 抽出（S14）が行の選択を求めれば、その段階で足す |
 | 列 Description（リンク） | 「Description」：outfmt 0 の見出しの題（`results_columns.md`）。行を選ぶとその subject が選ばれ、Alignments・Graphic Summary・Dot Plot が従う | 寄せる | 行は 1 つのボタン（中にリンクを入れない）。選んだ subject の Alignments は同じページの下に出る |
 | 列 Scientific Name、Common Name、Taxid | なし | 採らない | ローカルの FASTA に無い |
-| 列 Max Score | E2j の前：「Score (bits)」（その subject の最初の HSP の outfmt 6 の bitscore）をこの位置に | エンジン待ち | 列名は今の意味のまま（Max Score と名乗らない） |
-| 列 Total Score、Query Cover、Per. Ident | なし | エンジン待ち（E2j） | |
-| 列 E value | 「E value」（最初の HSP） | 寄せる | E2j の後は表形式の E value |
-| （無い） | 「HSPs」：HSP の数（E value の後、Length の前） | LOSAT だけ | アプリの数え上げ。E2j で Score と E value の間に Total Score・Query Cover が入っても、この列は動かない |
+| 列 Max Score、Total Score、Query Cover、E value、Per. Ident | 同じ 5 列、同じ並び。値はエンジンが NCBI の説明表の関数で書いた文字（stream 15、`results_columns.md`） | 採る | 2026-12-22（保守者「4列を先に入れて」）。HSP の数の列「HSPs」はやめた（保守者 同日「これはいらない。」）。数は Alignments の「Number of Matches」、`-max_hsps` の数に達した印「max」もそこに |
 | 列 Acc. Len | 「Length (nt / aa)」：Run のレコードの長さ | 寄せる | |
 | 列 Accession | 「Subject ID」：outfmt 6 の `sseqid`（最後の列）。列の幅は値に合わせ（10ch から 24ch、長い ID は「…」で切り title に全文）、Description に残りの幅 | 寄せる | データベースの accession ではないので「Subject ID」と呼ぶ。幅は W4b の画面レビュー L8 |
 | （無い） | 「#」：エンジンの順（最初の列、NCBI の印の位置） | LOSAT だけ | |
-| 並べ替え（Accession 以外、既定は E value） | 「#」・Score・E value・HSPs・Length で並べ替え。既定はエンジンの順（`#`） | 寄せる | エンジンの順は outfmt 0 の説明表の順で、NCBI の既定の E value の順と同じ考え（同値の扱いがエンジンのまま）。`-sorthits` を与えた run では outfmt 0 の説明表とアラインメントがその鍵の順になり、エンジンの順（outfmt 6 / 7 の順）とは違う（結果の画面の注意文がそう言う）。Description の並べ替えは採らない（見出しは見えている行の分だけ読む） |
-| 電話の幅 | 大事な列（Subject ID、Score、E value、HSPs）を先に、横に流れるときだけ知らせる（W4 の判断 17） | LOSAT の基準 | |
+| 並べ替え（Accession 以外、既定は E value） | 「#」・Max Score・Total Score・Query Cover・E value・Per. Ident・Length で並べ替え。既定はエンジンの順（`#`） | 寄せる | エンジンの順は outfmt 0 の説明表の順で、NCBI の既定の E value の順と同じ考え（同値の扱いがエンジンのまま）。`-sorthits` を与えた run では outfmt 0 の説明表とアラインメントがその鍵の順になり、エンジンの順（outfmt 6 / 7 の順）とは違う（結果の画面の注意文がそう言う）。Description の並べ替えは採らない（見出しは見えている行の分だけ読む） |
+| 電話の幅 | 大事な列（Subject ID、Max Score、E value、Per. Ident、Query Cover、Total Score）を先に、横に流れるときだけ知らせる（W4 の判断 17） | LOSAT の基準 | |
 
 ### Graphic Summary
 
@@ -212,6 +209,8 @@ LOSAT が足すもの（W4 の判断 18 を保つ）：ズーム（ボタン、+
 | Outputs（run の形式の原文、診断、書き出し。Additional options の `-outfmt` の列指定の出力、DW-47。run が書かなかった形式は archive から blast_formatter で作る、WUX-3 2026-12-09） | タブ「Outputs」の select「Output format」（`output-format`、名前は「6 qseqid sseqid pident — Tabular」、`formatLabel`）、「Columns」「Delimiter」「Tags」、「Download」と見出しの「Download All」 |
 | Tools（WindowMasker・Masking・makeblastdb・Format Archive、DW-55〜DW-57） | 上の主タブの末尾「Tools」の中のサブタブ（「WindowMasker」「Masking」「makeblastdb」「Format Archive」）。WindowMasker は段階の切り替え（Make counts `-mk_counts`、Mask `-ustat`、Convert counts `-convert`）、Input・Counts（セッション内作成・taxonomy ID で保存済みの `windowmasker/<taxid>/wmasker.obinary`・ファイル選択）・Output の枠、開閉する「WindowMasker options」（`-xmlhelp` の全 option、Files of the run、Additional options）。実行は検索と同じ 1 つのキュー（`Coordinator`）に入り、Results は見出しの下に「Outputs」（先頭 512 KiB のプレビューまたは `Binary, <大きさ>`、`Download output` / `Download warnings` / ファイル名、`-out` に書いた counts への「Use in BLASTN」「Mask with these counts」「Save for taxonomy ID [____] Save」と差し替え確認ダイアログ）と「Run details」を示す。BLASTN の「Species-specific repeats filter for:」で「Counts file」を選んだ横に「Make counts…」のリンク |
 | FakeEngine の帯 | 画面の上（W0） |
+| 最短の手順（REQ-19） | 見出しの帯の右端のボタン「Getting started」（`getting-started`）。押すと帯の下、タブの上に手順（5 つまで）を開き（`getting-started-panel`）、もう一度押すか「Close」で閉じる。訪問のたびに閉じていて、自分では開かず、読んだかどうかも保存しない。文は `application/tutorial-words.ts`。太字の名前は画面のボタンや見出しと同じ字で、`tests/e2e/self-test.spec.ts` がその順に押して確かめる |
+| self-test（REQ-19） | フッターのボタン「Test this browser」（`self-test`）。押すとフッターの上に開く（`self-test-panel`）：何をするかの文、Start・Cancel、検索ごとの 1 行（Mode・Threads・Outputs）、まとめの 1 文。違いや失敗があるときだけ、することと、報告に写す文（LOSAT の版と release の ID、browser、該当する検索）を出す（送らない）。することの文と、Start が読み込めなかったときの文は、page の再読み込みで結果が失われることも、結果があれば言う。閉じると取り消す。中身は `fetch_design.md` の「self-test」 |
 
 ## 4. 文言の方針（stop-describing-ui、2026-11-02）
 
@@ -262,7 +261,7 @@ LOSAT が足すもの（W4 の判断 18 を保つ）：ズーム（ボタン、+
 - **2026-12-14（PR #2062、見た目と押しやすさ）**：(1) アクセントの青を `#0072b2` から `#006fae` にした。ページの地の上の青い文字（リンク、選んだ項目）が 4.5:1 に届かなかった（4.44:1）のを 4.63:1 にする。focus の輪、subrange の帯の選んだ範囲（それまでは別の青 `#2563eb`）、Run LOSAT の影は、アクセントから混ぜて作るので、アクセントと同じ青になる。(2) 「?」はどの幅でも 24 px の円。Clear・Cancel などの文字のボタン、入力の「First lines」「Records」、Several inputs の選択、Query・Subject の source の選択、Format Archive の source の選択は、どの幅でも 24 px 以上の高さ（WCAG 2.2 の 2.5.8）。(3) 「Make database」と PSI-BLAST の query file（MSA・PSSM）の「?」の説明が、パネルの左上ではなく、その行のすぐ下に開く。(4) Format Archive の貼り付けた ASN.1 は等幅の字（使っていた `--mono` が定義されておらず、ページの Inter になっていた）。数が並ぶ所と変わる所（Example の行、読み込み中の入力、record の番号、結果の Queries の行の長さと数、WindowMasker の counts の行、Graphic Summary の吹き出しの数）は桁の幅のそろった数字。(5) Query・Subject の subrange の帯に `--control-line` の枠（白の上で 3.53:1）。枠の内側で、その幅を px の端数まで使って位置を測るので、ドラッグで選んだ範囲はポインタの位置で始まり、ポインタの位置で終わる。(6) 動きを減らす設定では、ボタン・欄・drop zone・結果の行の変化の動きと押した時の縮みが無い。Windows のハイコントラストでは「?」と subrange の帯に文字の色の枠が付き、Graphic Summary の凡例の色は棒と、Dot Plot の凡例の色は線と同じまま。ページは明るい色で描くと宣言する（`color-scheme: light`。どのブラウザーでも見た目は変わらない）。(7) WindowMasker の Convert と Mask の「Counts file」：選べる counts が無い時は select が無いので、名前は「Choose file…」の名前の一部になる（それまでは無い select を指す label だった）。counts を置き換える確認の dialog は、消さない方の「Cancel」に focus を置いて開く（Enter で置き換えない）。狭い画面のタブは、それまでのとおり行の幅いっぱいに並ぶ（最初の版の、タブを中身の幅にする変更は、Search・Results・Tools の行の右を空けるので取らなかった）。
 - **2026-12-21（DW-59、線 WPUB。対応状況の印を外す）**：結果の見出し、Run details、道具の結果から「Not yet supported」の印と「Support status」の節を外した。理由と経緯は DW-59。残すのは 2 つ：Run details の先頭の、手元の subject の遺伝暗号による差の 1 文（「Approved exception: LOSAT translates the local subjects with -db_gencode 4. …」、出る検索は以前と同じ）と、engine の無い build の「Development build」。試験の記録（`docs/web/verification_cells.tsv`）はリポジトリに残し、画面では言わない。
 
-- **2026-12-21（線 WPUB、オフラインと更新、計画 DW-60）**：更新の知らせは起きたことと押すものだけ：「A new version of LOSAT is available.」「Update」と、取得の大きさ「Downloads 1.1 MB」（Example と同じ形）。押した後は最も重い帰結だけを言う（規則 3）：「The new version is ready. Reloading clears the inputs, options and results of this tab.」、検索中は「Reloading ends the running search and clears the inputs, options and results of this tab.」。失うものがなければ文も「Reload」も出さず読み込み直す。失敗は「LOSAT was not updated: <理由>.」。オフラインの状態は「Works offline」だけで、cache や Service Worker の語は出さない（規則 4）。読み上げは段階ごとに 1 回で、進み具合の数字は読まない。
+- **2026-12-21（線 WPUB、オフラインと更新、計画 DW-60）**：更新の知らせは起きたことと押すものだけ：「A new version of LOSAT is available.」「Update」と、取得の大きさ「Downloads 1.1 MB」（Example と同じ形）。押した後は最も重い帰結だけを言う（規則 3）：「The new version is ready. Reloading clears the inputs, options and results of this tab.」、検索中は「Reloading ends the running search and clears the inputs, options and results of this tab.」、self-test の間は「Reloading ends the self-test and clears …」、それを待つ検索があれば「Reloading ends the self-test and the waiting search, and clears …」。失うものがなければ文も「Reload」も出さず読み込み直す。失敗は「LOSAT was not updated: <理由>.」。オフラインの状態は「Works offline」だけで、cache や Service Worker の語は出さない（規則 4）。読み上げは段階ごとに 1 回で、進み具合の数字は読まない。
 
 ## 5. 見た目
 

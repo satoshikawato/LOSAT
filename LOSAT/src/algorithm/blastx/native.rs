@@ -1473,6 +1473,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
             title: &record.title,
             length: record.sequence.len(),
             letters: &record.sequence,
+            source: None,
         })
     };
     let ranged = options.query_range.is_some();
@@ -1792,6 +1793,7 @@ fn xml_report_cut(
             record.seq_loc_believed(),
             &record.title,
             false,
+            None,
         )
     })
 }
@@ -1880,6 +1882,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 title: &record.title,
                 length: record.sequence.len(),
                 letters: &record.sequence,
+                source: None,
             })
         };
         let writers = super::report::found_writers(formats);
@@ -2462,6 +2465,7 @@ impl<'a> SubjectRecords<'a> {
                         title: &[],
                         length,
                         letters: &[],
+                        source: None,
                     }
                 }
             })
@@ -2582,6 +2586,7 @@ fn query_record_ref(
         title: &record.title,
         length: record.sequence.len(),
         letters: &record.sequence,
+        source: None,
     })
 }
 

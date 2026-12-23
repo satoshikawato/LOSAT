@@ -22,7 +22,7 @@ use crate::report::outfmt6::{
 };
 use crate::report::pairwise::{
     write_tblastn_pairwise_report, BlastpPairwiseQuery, BlastpPairwiseReport, PairwiseConfig,
-    PairwiseDatabase, PairwiseHit,
+    PairwiseDatabase, PairwiseHit, SumN,
 };
 use crate::report::row_letters::QueryLetters;
 use crate::sequence::packed_subject::SubjectNt;
@@ -663,6 +663,8 @@ pub(super) fn render(
     } else {
         None
     };
+    // The scopes of the run's queries, by the run's numbers.
+    let shown_scopes = ranges.query_scopes.map(|scopes| scopes.numbered_from(0));
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));
@@ -680,6 +682,29 @@ pub(super) fn render(
                 if !subjects.is_empty() {
                     observer.found_subjects(subjects);
                 }
+            }
+        }
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            if observer.wants_subject_scores() {
+                // The `Length=` of each query, as the outfmt 0 report shows it.
+                let records: Vec<usize> = query_records
+                    .iter()
+                    .enumerate()
+                    .map(|(q_idx, query)| ranges.queries.length(q_idx, query.seq().len()))
+                    .collect();
+                let lengths = crate::blastinput::query_batch::shown_lengths(shown_scopes, &records);
+                observer.subject_scores(crate::report::subject_scores::SubjectScores::of_hits(
+                    pairwise_hits,
+                    &crate::report::subject_scores::TableReport {
+                        sort: formatting.report_sort(),
+                        tblastx: false,
+                        reads: crate::report::subject_scores::RowReads::StdSegs {
+                            remaps: matches!(shown, ShownSubjects::Fasta { .. }),
+                        },
+                        parsed: shown.parsed_subjects(),
+                    },
+                    |q_idx| lengths[q_idx],
+                ));
             }
         }
     }
@@ -787,10 +812,7 @@ pub(super) fn render(
                         |q_idx| Ok(described(view, q_idx)),
                         parsed,
                         oid_of,
-                        (
-                            ranges.query_scopes.map(|scopes| scopes.numbered_from(0)),
-                            &*batches,
-                        ),
+                        (shown_scopes, &*batches),
                         program,
                     )
                 }
@@ -1821,7 +1843,7 @@ fn pairwise_hits(
                     }),
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1810 sets the HSP
                     // linked count; showalign.cpp:3595-3598 prints sum_n.
-                    sum_n: Some(linked.num),
+                    sum_n: Some(SumN::Linked(linked.num)),
                     // No reader of these rows needs their gap residues (a PSSM query's): their
                     // end gaps come from the edit script (`pairwise::row_spans`).
                     subject_stored_gaps: Vec::new(),

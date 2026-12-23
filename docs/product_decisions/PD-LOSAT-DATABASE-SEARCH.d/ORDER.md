@@ -54,9 +54,9 @@ Left for the next item, D35-E1-PROLOG of line WQA-LOG: what NCBI makes at its pr
 (`PrintProlog`: the flush of the outfmt 0 prolog to a device that fails, outfmt 20's warning of
 its header line) still follows the whole query read, in blastn too. Its bytes and exit status are
 NCBI's, but a query on standard input is read before the end, and in psiblast and deltablast
-that warning still follows LOSAT's refusal of a PSSM file. The obstacle: LOSAT's refusals that
-must come before the first byte follow the read (`check_psiblast_pssm_files`, which needs the
-query count under `-save_each_pssm`; `check_losat_limits`' `zero_words`;
+LOSAT's refusal of a PSSM file still ends the run before that warning. The obstacle: LOSAT's
+refusals that must come before the first byte follow the read (`check_psiblast_pssm_files`,
+which needs the query count under `-save_each_pssm`; `check_losat_limits`' `zero_words`;
 `check_blastp_environment`).
 
 Tests: `tests/seq_id_variable_at_formatter.rs` (one test of a query input on a pipe that ends at

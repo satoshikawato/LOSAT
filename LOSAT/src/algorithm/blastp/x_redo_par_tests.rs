@@ -2756,10 +2756,6 @@ fn smith_waterman_windows_give_the_one_thread_heaps_and_error_on_random_searches
         }
     }
     let redos = REDOS_AT_REPLAY.with(std::cell::Cell::get) - redos_before;
-    eprintln!(
-        "PSI3-TEMP turned {turned} continued {continued} {continued_by:?} ended {ended} failed \
-         {batch_failures} endless {endless} clean {clean} changed {changed_by_excluded} redos {redos}"
-    );
     assert!(
         turned > 100
             && continued > 100
@@ -2771,7 +2767,7 @@ fn smith_waterman_windows_give_the_one_thread_heaps_and_error_on_random_searches
             && endless > 20
             && clean > 300
             && changed_by_excluded > 15
-            && redos > 0,
+            && redos > 20,
         "turned {turned} continued {continued} {continued_by:?} ended {ended} failed batches \
              {batch_failures} endless {endless} clean {clean} changed by excluded lists \
              {changed_by_excluded} redos at a replay {redos}"

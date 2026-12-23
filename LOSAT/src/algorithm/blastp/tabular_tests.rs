@@ -75,6 +75,19 @@ fn report_with(
     hit_lists: &[Option<BlastpHitList>],
     engine_counts: &crate::algorithm::blastp::seqalign::EngineCounts,
 ) -> (String, String) {
+    report_as(number, fields, (app, app), hit_lists, engine_counts)
+}
+
+/// `report_with` of the call of `app` whose report the formatter of `formatter_app` writes
+/// (`BlastpTabular::formatter_app`; a domain section of deltablast's `-show_domain_hits`:
+/// rpsblast's call, deltablast's formatter), whose refusals name `formatter_app`'s program.
+fn report_as(
+    number: i32,
+    fields: &str,
+    (app, formatter_app): (BlastpApp, BlastpApp),
+    hit_lists: &[Option<BlastpHitList>],
+    engine_counts: &crate::algorithm::blastp::seqalign::EngineCounts,
+) -> (String, String) {
     let format = ReportFormat::from_number(number).unwrap();
     let spec = TabularSpec::of_app(
         format,
@@ -92,8 +105,8 @@ fn report_with(
     let tab = BlastpTabular {
         spec: &spec,
         app,
-        program: app.name(),
-        formatter_app: app,
+        program: formatter_app.name(),
+        formatter_app,
         program_version: "PSIBLAST 2.17.0+",
         iteration: (app == BlastpApp::Psiblast).then_some(1),
         matrix: ScoringMatrix::Blosum62,
@@ -173,6 +186,40 @@ fn rows_and_comment_lines_are_ncbis() {
     // (`report::tabular::write_field_names`): the report writes the rows.
     let (out, _) = report(20, "qseqid evalue", BlastpApp::Blastp, &lists);
     assert_eq!(out, "q1,1.00e-10\nq1,1.00e-10\n");
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+// A domain section of deltablast's `-show_domain_hits` is rpsblast's call that deltablast's
+// formatter writes, in deltablast's run: NCBI's messages of the section name deltablast (NCBI
+// BLAST+ 2.17.0, row `db.fqb.o3.dl.dsec.rc_rep.it1.18`: the organism report's posts of a
+// `./.ncbirc` that repeats an entry, `[deltablast] Found multiple ...` in the domain section and
+// in the `-db` report). The taxonomy database's warning here and those posts
+// (`write_blastp_tax_report`) take the name from one place (`BlastpTabular::post_name`);
+// rpsblast's own report names rpsblast.
+#[test]
+fn a_domain_sections_messages_name_deltablast() {
+    let counts = crate::algorithm::blastp::seqalign::EngineCounts::of_call(false);
+    for (formatter_app, name) in [
+        (BlastpApp::Deltablast, "deltablast"),
+        (BlastpApp::Rpsblast, "rpsblast"),
+    ] {
+        let (out, err) = report_as(
+            6,
+            "qseqid sscinames",
+            (BlastpApp::Rpsblast, formatter_app),
+            &[None, None],
+            &counts,
+        );
+        assert_eq!(out, "");
+        let warning = taxdb_warning_line(name);
+        let posts = err
+            .strip_prefix("Warning: q1\n")
+            .unwrap_or_else(|| panic!("{err}"));
+        assert!(
+            !posts.is_empty() && posts.replace(&warning, "").is_empty(),
+            "{formatter_app:?}: {err}"
+        );
+    }
 }
 
 // NCBI 2.17.0 (line RG F/d36 probes bp.f20at, bp.f6at, ps.f20at, ps.f6at, ps.f7comma,

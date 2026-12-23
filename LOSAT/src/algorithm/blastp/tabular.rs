@@ -44,8 +44,9 @@ use crate::report::tabular::{
 pub(super) struct BlastpTabular<'a> {
     pub spec: &'a TabularSpec,
     /// The call's application: rpsblast for a domain section of deltablast's `-show_domain_hits`
-    /// (its domain search's call), whose rows its gate reads (`needs_rows`); NCBI's messages name
-    /// it (`ncbi_name`).
+    /// (its domain search's call), whose table writer writes the rows (`write_blastp_tabular`) and
+    /// whose rows its gate reads (`needs_rows`); NCBI's messages name `formatter_app`
+    /// (`post_name`).
     pub app: BlastpApp,
     /// The program that LOSAT's refusals name (`ResolvedBlastpArgs::program_name`): `app`'s, or
     /// DELTABLAST for a domain section of `-show_domain_hits`, as every refusal of a deltablast
@@ -53,8 +54,8 @@ pub(super) struct BlastpTabular<'a> {
     pub program: &'static str,
     /// The application whose formatter writes the report (`ResolvedBlastpArgs::formatter_app`):
     /// `app`, or deltablast for a domain section of `-show_domain_hits` (an rpsblast report
-    /// that deltablast's formatter writes: its matrix counts the positives, its warnings name
-    /// deltablast).
+    /// that deltablast's formatter writes: its matrix counts the positives, NCBI's messages of
+    /// the report name deltablast, `post_name`).
     pub formatter_app: BlastpApp,
     /// outfmt 7's `# BLASTP 2.17.0+` line (`# PSIBLAST 2.17.0+`).
     pub program_version: &'a str,
@@ -100,6 +101,17 @@ pub(super) struct BlastpTabular<'a> {
     /// The query's molecule is `other` (`PsiSearch::query_other_coding`): the first row that reads
     /// the query's letters ends the run (`report::tabular::query_sequence_end`).
     pub query_other_coding: Option<i32>,
+}
+
+impl BlastpTabular<'_> {
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+    /// The application that NCBI's messages of the report name (`BlastpApp::ncbi_name`, the
+    /// prefix of the posts of the program the user ran): `formatter_app`'s, deltablast for a
+    /// domain section of `-show_domain_hits`, whose call (`app`) is rpsblast's. The one source of
+    /// the taxonomy database's warning and of the organism report's posts (`./.ncbirc`'s).
+    fn post_name(&self) -> &'static str {
+        self.formatter_app.ncbi_name()
+    }
 }
 
 /// The subjects as the report shows them, by subject index (a subject set) or rank (the
@@ -846,7 +858,7 @@ pub(super) fn write_blastp_tax_report(
         loads,
         tab.names,
         tab.program,
-        Some(tab.app.ncbi_name()),
+        Some(tab.post_name()),
         html,
         Some(&seen),
         &[],
@@ -971,7 +983,7 @@ pub(super) fn write_phi_tax_report(
         loads,
         tab.names,
         tab.program,
-        Some(tab.app.ncbi_name()),
+        Some(tab.post_name()),
         html,
         Some(&seen),
         &[],
@@ -1106,7 +1118,7 @@ fn write_tabular_rows<const RPS: bool>(
     // NCBI makes a formatter for each query's report and for outfmt 7's epilog, and each warns
     // when the field list asks for a name of the taxonomy database that it cannot find.
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:139-158
-    let taxdb_warning = spec.formatter_warning(tab.taxdb_found, tab.formatter_app.ncbi_name());
+    let taxdb_warning = spec.formatter_warning(tab.taxdb_found, tab.post_name());
     let warn = |writer: &mut dyn Write, warnings: Option<&mut QueryWarnings<'_>>| -> Result<()> {
         if let (Some(line), Some(warnings)) = (taxdb_warning.as_deref(), warnings) {
             writer.flush()?;

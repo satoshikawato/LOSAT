@@ -3616,7 +3616,9 @@ pub(super) enum TitlesRead<'a> {
 /// local id replaced by `s_ReplaceLocalId` (`replace_local_ids`): the subject id's form
 /// (`SetSubjectId`, whose flag is set where `m_ParseSubjectDefline` is not) and, where its flag
 /// `m_ParseLocalIds` makes other ids, the `sall` ids' (`x_SetSubjectIds` of a Bioseq without a
-/// Blast-def-line set).
+/// Blast-def-line set). The subject id's form has the Bioseq's generated titles where the report
+/// made them (a copy of those of its parsed subject, `BioseqRecords::titles_of`), whose first word
+/// `GetSeqIdList` puts in the place of a `lcl|Subject_` or `gnl|BL_ORD_ID` id.
 struct ReplacedLocals {
     subject: Arc<ParsedSubject>,
     all: Option<Arc<ParsedSubject>>,
@@ -3645,9 +3647,9 @@ fn replace_local_ids(ids: &[ParsedSeqId], title: &[u8], keep: bool) -> Vec<Parse
 /// Whether `SetSubjectId` makes the title of a Bioseq of the ids `ids` titled `title`: of its ids,
 /// each local id replaced by `s_ReplaceLocalId` with the flag `parse_local` (`replace_local_ids`),
 /// `GetSeqIdList` replaces a `gnl|BL_ORD_ID` or `lcl|Subject_` id by the title's first word
-/// (`report::db_subject::replaces_an_id`).
+/// (`seqid::defline_set::replaces_an_id`).
 fn subject_id_reads_title(ids: &[ParsedSeqId], title: &[u8], parse_local: bool) -> bool {
-    crate::report::db_subject::replaces_an_id(&replace_local_ids(ids, title, parse_local))
+    crate::seqid::defline_set::replaces_an_id(&replace_local_ids(ids, title, parse_local))
 }
 
 /// Whether `bioseq` is no nucleotide sequence (`CSeq_inst::IsNa` of its `inst.mol` false): NCBI's
@@ -3852,21 +3854,6 @@ impl BioseqRecords {
                     records.replaced.push(None);
                 }
                 _ => {
-                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
-                    // A local id among other ids (or several local ids): each replaced, the
-                    // subject id's as the one local id's above, the `sall` ids' where
-                    // `m_ParseLocalIds`.
-                    let form = |keep| {
-                        let ids = replace_local_ids(&ids, title, keep);
-                        Arc::new(ParsedSubject::of_record(
-                            &BelievedIds::new(ids, SeqLocStrand::Unknown),
-                            title,
-                        ))
-                    };
-                    records.replaced.push((locals > 0).then(|| ReplacedLocals {
-                        subject: form(parse_local),
-                        all: (believe != parse_local).then(|| form(believe)),
-                    }));
                     if row && subject_id_reads_title(&ids, title, parse_local) {
                         titles = Some(bioseq_titles(bioseq, &ids));
                     }
@@ -3875,6 +3862,31 @@ impl BioseqRecords {
                             .title_refusals
                             .push(TitleRefusal { at: index, what });
                     }
+                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
+                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+                    // A local id among other ids (or several local ids): each replaced, the
+                    // subject id's as the one local id's above, the `sall` ids' where
+                    // `m_ParseLocalIds`. `GetSeqIdList` then replaces a `lcl|Subject_` or
+                    // `gnl|BL_ORD_ID` id of the subject id with the first word of the Bioseq's
+                    // generated title (its BioSource's name where it has no title), so the
+                    // subject id's form has the Bioseq's titles; the `sall` ids' form needs none
+                    // (`x_SetSubjectIds` of a Bioseq without a Blast-def-line set makes no title).
+                    let form = |keep, titles: Option<&BioseqTitles>| {
+                        let ids = replace_local_ids(&ids, title, keep);
+                        let subject = ParsedSubject::of_record(
+                            &BelievedIds::new(ids, SeqLocStrand::Unknown),
+                            title,
+                        );
+                        Arc::new(match titles {
+                            Some(titles) => subject.with_bioseq_titles(titles.clone()),
+                            None => subject,
+                        })
+                    };
+                    let made_titles = titles.as_ref().and_then(|titles| titles.as_ref().ok());
+                    records.replaced.push((locals > 0).then(|| ReplacedLocals {
+                        subject: form(parse_local, made_titles),
+                        all: (believe != parse_local).then(|| form(believe, None)),
+                    }));
                     let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
                     let subject = ParsedSubject::of_record(&believed, title);
                     // The parsed subject owns the titles (`titles_of`).

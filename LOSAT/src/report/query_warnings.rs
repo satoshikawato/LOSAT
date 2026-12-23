@@ -3,6 +3,7 @@
 use crate::blastinput::fasta_reader::InputRecord;
 use crate::report::archive::ArchiveHandle;
 use crate::report::diag_log::Posts;
+use crate::report::serial::encoder::ReplacedPosts;
 use anyhow::Result;
 use std::io::{self, Write};
 
@@ -62,18 +63,12 @@ pub struct QueryWarnings<'a> {
 /// posts: the reports of a database without such a title hold one pointer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[allow(clippy::box_collection)] // the box keeps the field one pointer in every moved report
-pub struct TitleDecodes(
-    Option<Box<std::collections::HashMap<u32, crate::report::serial::encoder::ReplacedPosts>>>,
-);
+pub struct TitleDecodes(Option<Box<std::collections::HashMap<u32, ReplacedPosts>>>);
 
 impl TitleDecodes {
     /// Sets the posts `posts` of one read of the subject `key` (their texts are made where they
     /// are written).
-    pub(crate) fn insert(
-        &mut self,
-        key: u32,
-        posts: crate::report::serial::encoder::ReplacedPosts,
-    ) {
+    pub(crate) fn insert(&mut self, key: u32, posts: ReplacedPosts) {
         self.0.get_or_insert_with(Box::default).insert(key, posts);
     }
 
@@ -83,7 +78,7 @@ impl TitleDecodes {
     }
 
     /// The posts of one read of the subject `key` (`None` where it posts nothing).
-    pub fn of(&self, key: u32) -> Option<&crate::report::serial::encoder::ReplacedPosts> {
+    pub fn of(&self, key: u32) -> Option<&ReplacedPosts> {
         self.0
             .as_ref()
             .and_then(|decodes| decodes.get(&key))
@@ -91,19 +86,14 @@ impl TitleDecodes {
     }
 
     /// Writes the posts of one read of the subject `key` to `sink`, after the report written so
-    /// far (`report`, flushed first); nothing where the read posts nothing.
+    /// far (`report`, flushed first); nothing where the read posts nothing (`write_read_posts`).
     pub fn write_read(
         &self,
         key: u32,
         report: &mut dyn Write,
         sink: &mut dyn Write,
     ) -> io::Result<()> {
-        let Some(posts) = self.of(key) else {
-            return Ok(());
-        };
-        report.flush()?;
-        posts.write_to(sink)?;
-        sink.flush()
+        write_read_posts(report, sink, self.of(key), &[])
     }
 }
 
@@ -793,7 +783,7 @@ pub fn write_marked(
             let posts = HitPosts {
                 every: true,
                 marks: reads.to_vec(),
-                ends: vec![0; reads.len()],
+                ends: vec![(None, 0); reads.len()],
                 cuts,
                 ..HitPosts::default()
             };
@@ -821,18 +811,23 @@ pub fn write_marked(
 /// definition line (`TitleDecodes`) and the texts that the report's writer makes there (the
 /// taxonomy database's messages of the XML2 and JSON documents' `Hit`s, `TaxdbPrinter`).
 /// NCBI posts them on `cerr`, which flushes the report written before them (`QueryWarnings`);
-/// `write` writes them so. Dropping it loses them and the exception that ends the run, so it is
+/// `write` writes them so. The posts of a read of a definition line are those that
+/// `TitleDecodes` holds (`'t`), whose texts are made where they are written, one at a time
+/// (`write_read_posts`): a query whose `Hit`s read long titles with many bytes that NCBI replaces
+/// holds no text of them. Dropping it loses them and the exception that ends the run, so it is
 /// `must_use`.
 #[derive(Debug, Default)]
 #[must_use = "a report's posts and the exception that ends the run go through write_hit_posts"]
-pub struct HitPosts {
+pub struct HitPosts<'t> {
     /// Whether every `Hit` is marked (the model's reads of the query write texts); else only one
-    /// whose writer makes a text.
+    /// whose read of its definition line posts or whose writer makes a text.
     every: bool,
     /// By marked `Hit`: its place in the query's output and its subject.
     marks: Vec<(usize, u32)>,
-    /// By marked `Hit`: the end of its texts in `texts`.
-    ends: Vec<usize>,
+    /// By marked `Hit`: the posts of its read of the definition line (`TitleDecodes::of`), and
+    /// the end of the writer's texts in `texts`.
+    ends: Vec<(Option<&'t ReplacedPosts>, usize)>,
+    /// The texts that the writer made at the marked `Hit`s, one after the other.
     texts: Vec<u8>,
     /// What the document's writer posted while it wrote the report
     /// (`StructuredXml::take_posts`), at offsets of the report, in order.
@@ -852,7 +847,7 @@ pub struct HitPosts {
     cuts: crate::report::ostream::Cuts,
 }
 
-impl HitPosts {
+impl<'t> HitPosts<'t> {
     /// The posts of a query's `Hit`s; `every` where the model's reads of the query write texts
     /// (`QueryWarnings::reads_with_texts`).
     pub fn new(every: bool) -> Self {
@@ -875,33 +870,30 @@ impl HitPosts {
         at: usize,
         hit: &crate::report::blast_xml::XmlHit<'_>,
         subject: u32,
-        titles: Option<&TitleDecodes>,
+        titles: Option<&'t TitleDecodes>,
         post: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
     ) -> io::Result<()> {
         if hit.lookup_throws.is_some() || hit.unloaded {
             return Ok(());
         }
-        self.mark(at, subject, |texts| {
-            if let Some(titles) = titles {
-                push_title_posts(texts, titles, subject);
-            }
-            post(texts)
-        })
+        let title = titles.and_then(|titles| title_posts_of(titles, subject));
+        self.mark(at, subject, title, post)
     }
 
-    /// `hit` of a `Hit` that loads its subject.
+    /// `hit` of a `Hit` that loads its subject, whose read of its definition line posts `title`.
     #[inline(always)]
     fn mark(
         &mut self,
         at: usize,
         subject: u32,
+        title: Option<&'t ReplacedPosts>,
         post: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
     ) -> io::Result<()> {
         let from = self.texts.len();
         post(&mut self.texts)?;
-        if self.every || self.texts.len() > from {
+        if self.every || title.is_some() || self.texts.len() > from {
             self.marks.push((at, subject));
-            self.ends.push(self.texts.len());
+            self.ends.push((title, self.texts.len()));
         }
         Ok(())
     }
@@ -945,15 +937,20 @@ impl HitPosts {
         self.caught = post;
     }
 
-    /// Whether nothing of these posts goes to the diagnostics (no text, no document post).
+    /// Whether nothing of these posts goes to the diagnostics (no text, no read of a definition
+    /// line that posts, no document post).
     fn posts_nothing(&self) -> bool {
-        self.texts.is_empty() && self.document.is_empty() && self.caught.is_empty()
+        self.texts.is_empty()
+            && self.ends.iter().all(|(title, _)| title.is_none())
+            && self.document.is_empty()
+            && self.caught.is_empty()
     }
 
     /// Writes `report`, the query's output, to `writer`, and at each marked `Hit`, after the
     /// bytes before it: `read` of its subject (the model's text, to `sink`; `writer` is the
-    /// report) and the texts the writer made there, to `sink` after `writer` is flushed; the
-    /// document's posts (`document`) likewise at their places.
+    /// report), then the posts of its read of the definition line and the texts the writer made
+    /// there, to `sink` after `writer` is flushed (`write_read_posts`); the document's posts
+    /// (`document`) likewise at their places.
     /// The report's bytes are written as NCBI inserts them (`ostream::Cuts`, `cuts`).
     /// A report written in parts (`write_posts_part`): `report` is the part after those whose
     /// cursor ended in `carry`, which this one's end replaces; a part that is not the `last`
@@ -967,11 +964,11 @@ impl HitPosts {
         carry: &mut crate::report::ostream::CursorCarry,
         last: bool,
     ) -> io::Result<()> {
-        let (mut index, mut from) = (0, 0);
+        let mut from = 0;
         let mut document = self.document.iter().peekable();
         let mut cuts = self.cuts.cursor_after(*carry);
         let mut written = 0;
-        for &(at, subject) in &self.marks {
+        for (&(at, subject), &(title, end)) in self.marks.iter().zip(&self.ends) {
             while let Some(post) = document.next_if(|post| post.at < at) {
                 cuts.write(writer, report, written, post.at)?;
                 written = post.at;
@@ -980,11 +977,9 @@ impl HitPosts {
             cuts.write(writer, report, written, at)?;
             written = at;
             read(subject, writer, &mut *sink)?;
-            let end = self.ends[index];
-            index += 1;
             let texts = &self.texts[from..end];
             from = end;
-            write_after(writer, &mut *sink, texts)?;
+            write_read_posts(writer, &mut *sink, title, texts)?;
         }
         for post in document {
             cuts.write(writer, report, written, post.at)?;
@@ -1003,13 +998,13 @@ impl HitPosts {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:375-385
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:360-388
 /// Cold out-of-line helper for `HitPosts::hit` so the default path (no non-ASCII titles) keeps
-/// the per-Hit loop compact without spilling title-decode work across the hit writer.
+/// the per-Hit loop compact without spilling title-decode work across the hit writer: the posts
+/// of the read of subject `subject`'s definition line (`TitleDecodes::of`), whose texts are made
+/// where they are written (`HitPosts::write`).
 #[cold]
 #[inline(never)]
-fn push_title_posts(texts: &mut Vec<u8>, titles: &TitleDecodes, subject: u32) {
-    if let Some(posts) = titles.of(subject) {
-        posts.extend_text(texts);
-    }
+fn title_posts_of(titles: &TitleDecodes, subject: u32) -> Option<&ReplacedPosts> {
+    titles.of(subject)
 }
 
 /// Writes `report`, a part of a structured document that holds no `Hit` of its own (the end of the
@@ -1059,7 +1054,7 @@ pub fn write_document_end<D: crate::report::blast_xml::writer::StructuredXml + ?
 /// which is LOSAT's internal error.
 pub fn write_hit_posts(
     report: &[u8],
-    hits: &HitPosts,
+    hits: &HitPosts<'_>,
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: Option<&mut QueryWarnings<'_>>,
@@ -1095,7 +1090,7 @@ pub fn write_hit_posts(
 /// run goes on.
 pub fn write_posts_to(
     report: &[u8],
-    hits: &HitPosts,
+    hits: &HitPosts<'_>,
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     sink: &mut dyn Write,
@@ -1132,7 +1127,7 @@ pub struct PartCarry {
 #[allow(clippy::too_many_arguments)]
 pub fn write_posts_part(
     report: &[u8],
-    hits: &HitPosts,
+    hits: &HitPosts<'_>,
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     sink: &mut dyn Write,
@@ -1194,7 +1189,7 @@ pub fn write_posts_part(
 #[allow(clippy::too_many_arguments)]
 fn write_reads(
     report: &[u8],
-    hits: &HitPosts,
+    hits: &HitPosts<'_>,
     query: usize,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     sink: &mut dyn Write,
@@ -1266,6 +1261,27 @@ fn write_after<R: Write + ?Sized>(
     }
     report.flush()?;
     sink.write_all(text)?;
+    sink.flush()
+}
+
+// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1864-1885
+/// `write_after` of the posts `title` of a read of a definition line (`TitleDecodes::of`), then of
+/// `texts`: the text of each post is made and written in turn (`ReplacedPosts::write_to`; NCBI
+/// posts each where its read meets the byte), so no more than one is held. The one writer of a
+/// read's posts after the report written so far: a formatter's read (`TitleDecodes::write_read`)
+/// and a `Hit`'s (`HitPosts::write`).
+fn write_read_posts<R: Write + ?Sized>(
+    report: &mut R,
+    sink: &mut dyn Write,
+    title: Option<&ReplacedPosts>,
+    texts: &[u8],
+) -> io::Result<()> {
+    let Some(title) = title.filter(|title| !title.is_empty()) else {
+        return write_after(report, sink, texts);
+    };
+    report.flush()?;
+    title.write_to(sink)?;
+    sink.write_all(texts)?;
     sink.flush()
 }
 

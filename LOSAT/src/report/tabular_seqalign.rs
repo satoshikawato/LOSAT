@@ -319,7 +319,7 @@ pub(crate) struct GapsOnlyRead {
 }
 
 impl GapsOnlyRead {
-    /// NCBI's exception of the read ("Invalid Dense-seg: Row <row> contains gaps only.").
+    /// NCBI's exception of the read (`Invalid Dense-seg: Row <row> contains gaps only.`).
     pub(crate) fn exception(self) -> NcbiException {
         aln_vec_row_gaps_only(self.row, self.left)
     }

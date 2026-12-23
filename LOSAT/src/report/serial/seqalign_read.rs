@@ -337,7 +337,7 @@ impl PairDenseg {
 
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-754
     /// Whether each row has letters in a segment (a start that is not NCBI's -1): the one owner
-    /// of a row without letters, whose `CAlnMap` reads throw ("Row <row> contains gaps only":
+    /// of a row without letters, whose `CAlnMap` reads throw (`Row <row> contains gaps only`:
     /// `x_GetSeqLeftSeg`, `x_GetSeqRightSeg`) where NCBI's report reads its range
     /// (`tabular_seqalign::RowPlan::gaps_only_read`; the XML and JSON reports read a Std-seg's
     /// own range first, which throws "Row is empty"), refused where NCBI reads it otherwise

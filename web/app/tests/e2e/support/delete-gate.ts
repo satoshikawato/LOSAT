@@ -1,25 +1,28 @@
 // Holds the Data worker's removal of a saved file while a step looks at the page (review r3 L2 of #2023): a Delete then
 // runs for as long as the step needs, as one does in a browser whose storage is slow to answer.
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page, type Worker } from '@playwright/test';
 
 /** The BroadcastChannel that holds and releases a removal (holdDeletes, deletes). */
 const DELETE_GATE = 'losat-e2e-delete-gate';
+/** The script of the Data worker, as the route below serves it. */
+const DATA_WORKER = /\/assets\/data-worker-[^/]*\.js(?:\?|$)/;
 
 /**
  * Serves the Data worker with a gate in front of `FileSystemDirectoryHandle.prototype.removeEntry`: while a name is held
  * (deletes(page, 'hold', name)), its removal waits until deletes(page, 'release', name). The saved counts of a taxonomy ID
  * are the folder named by the ID, an Example set's copy the entry named by the set's id. Call it before the page loads, as
- * holdStorage (window-masker-taxid.spec.ts) is.
+ * holdStorage (window-masker-taxid.spec.ts) is. The route serves every page of the context: each page's Data worker holds
+ * and releases, and answers with its own name (`losatDeleteGate`), so that deletes waits for the page's own one.
  */
 export async function holdDeletes(page: Page): Promise<void> {
   await page.context().route('**/assets/data-worker-*.js', async (route) => {
     const response = await route.fetch();
     const gate =
-      `{ const held = new Map(); const channel = new BroadcastChannel('${DELETE_GATE}'); ` +
+      `{ const held = new Map(); const gate = crypto.randomUUID(); globalThis.losatDeleteGate = gate; const channel = new BroadcastChannel('${DELETE_GATE}'); ` +
       'channel.onmessage = ({ data }) => { ' +
       "if (data.what === 'hold' && !held.has(data.name)) { let release; const until = new Promise((resolve) => { release = resolve; }); held.set(data.name, { until, release }); } " +
       "else if (data.what === 'release') { held.get(data.name)?.release(); held.delete(data.name); } " +
-      'channel.postMessage({ done: data.what, name: data.name }); }; ' +
+      'channel.postMessage({ done: data.what, name: data.name, gate }); }; ' +
       "if (typeof FileSystemDirectoryHandle === 'function') { const remove = FileSystemDirectoryHandle.prototype.removeEntry; " +
       'FileSystemDirectoryHandle.prototype.removeEntry = function (name, ...rest) { const hold = held.get(String(name)); ' +
       'return hold ? hold.until.then(() => remove.call(this, name, ...rest)) : remove.call(this, name, ...rest); }; } }\n';
@@ -27,20 +30,28 @@ export async function holdDeletes(page: Page): Promise<void> {
   });
 }
 
-/** Holds, or releases, the removal of the entry `name`; resolves once the Data worker has done so. */
+/**
+ * Holds, or releases, the removal of the entry `name` in every Data worker of the context; resolves once the page's own
+ * one, which runs the page's Deletes, has done so (review 1 N3 of #2197: with two pages, the first answer could be the
+ * other page's worker's).
+ */
 export async function deletes(page: Page, what: 'hold' | 'release', name: string): Promise<void> {
+  const worker: Worker | undefined = page.workers().find((each) => DATA_WORKER.test(each.url()));
+  if (worker === undefined) throw new Error('the page has no Data worker yet');
+  const gate = await worker.evaluate(() => (globalThis as { losatDeleteGate?: string }).losatDeleteGate);
+  if (gate === undefined) throw new Error('the Data worker has no delete gate: call holdDeletes before the page loads');
   await page.evaluate(
-    ([channelName, message]) =>
+    ([channelName, message, own]) =>
       new Promise<void>((resolve) => {
         const channel = new BroadcastChannel(channelName);
-        channel.onmessage = ({ data }: MessageEvent<{ done: string; name: string }>) => {
-          if (data.done !== message.what || data.name !== message.name) return;
+        channel.onmessage = ({ data }: MessageEvent<{ done: string; name: string; gate: string }>) => {
+          if (data.done !== message.what || data.name !== message.name || data.gate !== own) return;
           channel.close();
           resolve();
         };
         channel.postMessage(message);
       }),
-    [DELETE_GATE, { what, name }] as const,
+    [DELETE_GATE, { what, name }, gate] as const,
   );
 }
 

@@ -3,9 +3,10 @@
 // engine's values, the limits that a query may have reached, and the orientation of an
 // HSP. Nothing here computes or formats a BLAST value.
 import type { ResolvedDefault, SequenceKind } from 'losat/domain';
-import { optionValue, runTask } from './argv';
+import { optionValue } from './argv';
 import type { HspTable } from './hsp-table';
 import { taskDefault } from './parameters';
+import type { SubjectValues } from './subject-values';
 
 export interface SubjectGroup {
   /** 0-based record index of the subject in the run's subject input. */
@@ -104,7 +105,7 @@ export function buildResultIndex(table: HspTable): ResultIndex {
 
 // --- sorting with engine values ---------------------------------------------------------------
 
-export type SubjectSortKey = 'order' | 'bitScore' | 'eValue' | 'length' | 'hsps';
+export type SubjectSortKey = 'order' | 'max_score' | 'total_score' | 'query_cover' | 'e_value' | 'percent_identity' | 'length';
 export type HspSortKey = 'rank' | 'bitScore' | 'eValue' | 'qStart' | 'sStart';
 
 export interface SortSpec<K extends string> {
@@ -113,30 +114,23 @@ export interface SortSpec<K extends string> {
 }
 
 /**
- * Sorts subjects by a value of their first HSP (the HSP whose outfmt 6 values the subject
- * list shows), their record length, or their HSP count. Ties keep the engine's order.
+ * Sorts subjects by a value of NCBI's description table (`values`, the numbers of stream 15) or
+ * their record length. Subjects without the value come last in both directions; ties keep the
+ * engine's order.
  */
 export function sortSubjects(
   subjects: readonly SubjectGroup[],
   sort: SortSpec<SubjectSortKey>,
   table: HspTable,
   subjectLength: (sIdx: number) => number,
+  values: ReadonlyMap<number, SubjectValues>,
 ): readonly SubjectGroup[] {
-  if (sort.key === 'order' && !sort.descending) return subjects;
-  const value = (subject: SubjectGroup): number => {
-    const first = subject.rows[0]!;
-    switch (sort.key) {
-      case 'order':
-        return table.index[first]!;
-      case 'bitScore':
-        return table.bitScore[first]!;
-      case 'eValue':
-        return table.eValue[first]!;
-      case 'length':
-        return subjectLength(subject.sIdx);
-      case 'hsps':
-        return subject.rows.length;
-    }
+  const { key } = sort;
+  if (key === 'order' && !sort.descending) return subjects;
+  const value = (subject: SubjectGroup): number | null => {
+    if (key === 'order') return table.index[subject.rows[0]!]!;
+    if (key === 'length') return subjectLength(subject.sIdx);
+    return values.get(subject.sIdx)?.[key] ?? null;
   };
   return stableSort(subjects, value, sort.descending, (s) => table.index[s.rows[0]!]!);
 }
@@ -154,12 +148,16 @@ export function sortHsps(rows: readonly number[], sort: SortSpec<HspSortKey>, ta
   return stableSort(rows, (row) => column[row]!, sort.descending, (row) => table.index[row]!);
 }
 
-function stableSort<T>(items: readonly T[], value: (item: T) => number, descending: boolean, order: (item: T) => number): T[] {
+function stableSort<T>(items: readonly T[], value: (item: T) => number | null, descending: boolean, order: (item: T) => number): T[] {
   const sign = descending ? -1 : 1;
   return [...items].sort((a, b) => {
     const va = value(a);
     const vb = value(b);
-    if (va !== vb) return va < vb ? -sign : sign;
+    if (va !== vb) {
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      return va < vb ? -sign : sign;
+    }
     return order(a) - order(b);
   });
 }
@@ -282,7 +280,10 @@ export const flagGiven = (argv: readonly string[], flag: string): boolean =>
 /**
  * The hit limits of a run from its argv (read as the engine reads it, `optionValue`); where the argv
  * does not set -max_target_seqs, from the default that the engine describes for the run's task
- * (`runTask`, `taskDefault`). A limit that cannot be read is left out, so nothing is claimed about it.
+ * (`RunSnapshot.task`, resolved once when the run was queued, the one task of the run's names and
+ * label; `taskDefault`). A limit that cannot be read is left out, so nothing is claimed about it:
+ * also a default by task of a run whose task is not known (the engine could not describe the
+ * program when the run was queued).
  *
  * The sizes follow BLAST+ (`blast_args.cpp:2894-2973`; the adapter searches once for each
  * distinct hit list size, abi_v2.md §7): the tabular formats keep -max_target_seqs, else
@@ -291,20 +292,20 @@ export const flagGiven = (argv: readonly string[], flag: string): boolean =>
  * -num_descriptions (500) and -num_alignments (250) where either is given, and shows the
  * alignments of the first -num_alignments subjects.
  */
-export function hitLimits(argv: readonly string[], described: readonly DescribedOption[]): HitLimits {
-  // The run's task ('' for a program without -task, as `defaults` keys it).
-  const task = runTask(argv, described) ?? '';
+export function hitLimits(argv: readonly string[], described: readonly DescribedOption[], task: string | undefined): HitLimits {
+  // The run's task as `defaults` keys it ('' for a program without -task).
+  const taskKey = task ?? '';
   const alignmentsGiven = flagGiven(argv, '-num_alignments') || flagGiven(argv, '-num_descriptions');
   const maxTargetSeqs = countOf(optionValue(argv, '-max_target_seqs'));
   const numAlignments = countOf(optionValue(argv, '-num_alignments'));
   const numDescriptions = countOf(optionValue(argv, '-num_descriptions'));
   const byAlignments = maxTargetSeqs === undefined && numAlignments !== undefined;
-  const tabular = maxTargetSeqs ?? numAlignments ?? describedDefaultOf(described, '-max_target_seqs', task);
+  const tabular = maxTargetSeqs ?? numAlignments ?? describedDefaultOf(described, '-max_target_seqs', taskKey);
   const maxHsps = countOf(optionValue(argv, '-max_hsps'));
   let outfmt0: HitLimits['outfmt0'];
   if (alignmentsGiven && maxTargetSeqs === undefined) {
-    const descriptions = numDescriptions ?? describedDefaultOf(described, '-num_descriptions', task);
-    const alignments = numAlignments ?? describedDefaultOf(described, '-num_alignments', task);
+    const descriptions = numDescriptions ?? describedDefaultOf(described, '-num_descriptions', taskKey);
+    const alignments = numAlignments ?? describedDefaultOf(described, '-num_alignments', taskKey);
     const hitList = descriptions === undefined || alignments === undefined ? undefined : Math.max(descriptions, alignments);
     outfmt0 = {
       ...(alignments === undefined ? {} : { alignments }),

@@ -1409,10 +1409,7 @@ pub(super) fn csr(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
-    if (2..=255).contains(&parts)
-        && rayon::current_thread_index().is_some()
-        && rayon::current_num_threads() == parts
-    {
+    if super::x_dc_csr::on_pool_of(parts) {
         // EXPERIMENT (LOSAT_X_DCSEEDLEAN): every build on a pool takes the steps.
         let csr = if seed_lean_on() {
             crate::utils::xreach::x_reach!("LOSAT_X_DCSEEDLEAN", true);
@@ -1481,7 +1478,7 @@ fn csr_on_pool(
     x_offsets: Vec<u32>,
     x_qs: Option<Vec<u32>>,
 ) -> super::x_dc_csr::Csr {
-    use super::x_dc_csr::{assemble, prefetch, sum_cells, Poison, SpinBarrier};
+    use super::x_dc_csr::{assemble, barrier_broadcast, prefetch, sum_cells};
     let chunk = chunk.max(1);
     let (block_shift, mut owner) = plan(cells, pv_array_bts, parts);
     debug_assert!(
@@ -1571,11 +1568,8 @@ fn csr_on_pool(
             start + (end - start) * (a + 1) / parts,
         )
     };
-    let bar = SpinBarrier::new(parts);
-    let (fill, own, bar) = (&fill, &own, &bar);
-    rayon::broadcast(|ctx| {
-        let o = ctx.index();
-        let _poison = Poison(bar);
+    let (fill, own) = (&fill, &own);
+    barrier_broadcast(parts, |o, bar| {
         let (ob, qb, pv, helper, own_w) = (ob, qb, pv, helper, own_w);
         let (c0, c1) = own[o];
         // SAFETY (all of the job's accesses): reader `o` uses only the buckets `(o, *)` and owner
@@ -1585,7 +1579,7 @@ fn csr_on_pool(
         // a barrier) and `qs` at its places, which lie in `base .. base + its words` (disjoint
         // from the other owners'); every element read was written before by the same thread or
         // before a barrier.
-        // SAFETY: `o = ctx.index() < parts` (`csr` runs this only on a pool of `parts` threads),
+        // SAFETY: `o < parts` (`barrier_broadcast`'s thread index on the pool of `parts` threads),
         // so the buckets, cells and places the paragraph above gives job `o` are its alone.
         unsafe {
             std::ptr::write_bytes(ob.ptr.add(c0), 0, c1 - c0);
@@ -1867,7 +1861,7 @@ fn csr_on_pool_steps(
     x_qs: Option<Vec<u32>>,
     qs_ahead: bool,
 ) -> super::x_dc_csr::Csr {
-    use super::x_dc_csr::{assemble, prefetch, sum_cells, Poison, SpinBarrier, QS_AHEAD};
+    use super::x_dc_csr::{assemble, barrier_broadcast, prefetch, sum_cells, QS_AHEAD};
     let chunk = chunk.max(1);
     let (block_shift, mut owner) = plan(cells, pv_array_bts, parts);
     debug_assert!(
@@ -1929,12 +1923,9 @@ fn csr_on_pool_steps(
             start + (end - start) * (a + 1) / parts,
         )
     };
-    let bar = SpinBarrier::new(parts);
     let keep = bucket_keep(chunk, parts);
-    let (segments, own, owner, bar) = (&segments, &own, &owner, &bar);
-    rayon::broadcast(|ctx| {
-        let t = ctx.index();
-        let _poison = Poison(bar);
+    let (segments, own, owner) = (&segments, &own, &owner);
+    barrier_broadcast(parts, |t, bar| {
         let (ob, qb, pv, helper, own_w) = (ob, qb, pv, helper, own_w);
         let (c0, c1) = own[t];
         let c = StepCtx {

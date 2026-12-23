@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { checked, described, openFiles, openParameters, openSearch, openToolTab, paste, pickRun, program, runMessage, showDotPlot, submit, waitStatus } from './support/search';
+import { checked, described, openFiles, openParameters, openSearch, openToolFasta, openToolTab, paste, pickRun, program, runMessage, showDotPlot, submit, waitStatus } from './support/search';
 import { test } from './support/test';
 
 const WIDTHS = [320, 390, 768, 1280] as const;
@@ -303,7 +303,7 @@ test.describe('long words stay inside the page', () => {
     const names = [LONG_FA, second, conf, out];
     await openSearch(page);
     await openTool(page, 'masking');
-    await page.getByTestId('ms-fasta-files').setInputFiles([
+    await openToolFasta(page, 'ms', [
       { name: LONG_FA, mimeType: 'text/plain', buffer: Buffer.from(FASTA) },
       { name: second, mimeType: 'text/plain', buffer: Buffer.from(FASTA.replace('n1', 'n2')) },
     ]);
@@ -513,7 +513,7 @@ test.describe("the page's own words and its helps", () => {
   for (const font of ['Inter', 'the fallback font'] as const) {
     test(`the page's own words never break inside a word in any tab or stage, from 280 to 1280 px, in ${font}`, async ({ page }) => {
       test.setTimeout(900_000);
-      if (font === 'the fallback font') await page.route('**/fonts/inter/**', (route) => route.abort());
+      if (font === 'the fallback font') await page.route('**/assets/inter-*.woff2', (route) => route.abort());
       await openSearch(page);
       const inter = await page.evaluate(async () => {
         await document.fonts.ready;

@@ -93,6 +93,10 @@ pub(super) struct ReportView<'a> {
     pub(super) database: Option<&'a database::BlastpDatabase>,
     pub(super) listed_subjects: &'a Option<database::ListedSubjects>,
     pub(super) listed_titles: &'a Option<database::ListedTitles<'a>>,
+    /// The queries whose Bioseqs NCBI's scope finds for the `-subject` records, by the call's
+    /// query and the subject index as the ordinal (`blast_engine::check_subject_finds`, line
+    /// RG-XT item X7-6); the default (no find) otherwise.
+    pub(super) subject_seen: crate::report::query_bioseq::FoundFrom<'a>,
     pub(super) listed_parsed: &'a [Option<Arc<ParsedSubject>>],
     pub(super) listed_sources: &'a [SourceTaxname],
     pub(super) pairwise_database: &'a Option<PairwiseDatabase>,
@@ -223,6 +227,7 @@ pub(super) fn write_seqalign(
         // psiblast's own "Blast Type" in every round, deltablast's (including domain sections of
         // `-show_domain_hits`, `formatter_app`), and rpsblast's.
         args.formatter_app().program_type(),
+        args.formatter_app().post_name(),
         !args.ungapped,
         hit_lists,
         &crate::report::record::QueryNames {
@@ -231,7 +236,7 @@ pub(super) fn write_seqalign(
             placements: &ranges.query_input.placements,
         },
         subjects,
-        ranges.subject_placements,
+        (ranges.subject_placements, ranges.subject_kept),
         engine_counts,
         &mut writer,
         warnings
@@ -322,6 +327,7 @@ pub(super) fn write_archive(
         query_lengths,
         subjects: subject_names,
         subject_placements: ranges.subject_placements,
+        subject_kept: ranges.subject_kept,
         hit_lists,
         engine_counts,
     };
@@ -750,6 +756,10 @@ fn write_xml_of<const PHI: bool>(
             protein: true,
             records: subject_records,
             length: &record_length,
+            found: crate::report::blast_xml::FoundHits {
+                query_bioseqs: view.subject_seen,
+                protein: true,
+            },
         },
     };
     let query_names = crate::report::record::QueryNames {
@@ -858,6 +868,9 @@ fn write_xml_of<const PHI: bool>(
             .psi_search
             .as_deref()
             .and_then(|search| search.warning_title.as_deref()),
+        query_titles: args.psi_search.as_deref().and_then(|search| {
+            crate::report::query_bioseq::QuerySource::titles_of(search.query_source.as_deref())
+        }),
         query_scopes: reports.query_scopes,
         run_queries: reports.all_searched_queries,
         follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
@@ -867,7 +880,13 @@ fn write_xml_of<const PHI: bool>(
     };
     if PHI && xml2_kind.is_none() {
         if let Some(phi) = phi {
-            write_phi_xml(view, &xml, phi, &mut writer, warnings)?;
+            write_phi_xml(
+                view,
+                &xml,
+                (phi, reports.x_queries_before_of(format_index)),
+                &mut writer,
+                warnings,
+            )?;
             writer.flush()?;
             return Ok(());
         }
@@ -913,7 +932,9 @@ fn write_xml_of<const PHI: bool>(
     match xml2_kind {
         None => blast_xml::write_blastp_xml(
             &xml,
-            &mut crate::report::blast_xml::BlastXmlWriter::new(reports.x_queries_before),
+            &mut crate::report::blast_xml::BlastXmlWriter::new(
+                reports.x_queries_before_of(format_index),
+            ),
             hit_lists,
             &mut xml_rows,
             &mut writer,
@@ -969,8 +990,8 @@ fn write_xml_of<const PHI: bool>(
 /// psiblast `-phi_pattern`: outfmt 5 of PHI-BLAST's round (`x_PrintStructuredReport` of each
 /// occurrence's result, `PrintPhiResult`): each batch's results, one `Iteration` for each
 /// occurrence of its query with letters (one without a Seq-align set where nothing is searched),
-/// numbered on from the document's results before (`x_queries_before`), under the id, title and
-/// length of the batch's first query. The document's head is `xml`'s (`write_xml_of`: PHI-BLAST's
+/// numbered on from the document's results before (`queries_before`, the format's), under the id,
+/// title and length of the batch's first query. The document's head is `xml`'s (`write_xml_of`: PHI-BLAST's
 /// 1998 reference and `Parameters_pattern`). A searched result's statistics are
 /// the pattern's (`Statistics_hsp-len` its minimum length, the search space, the table's Lambda,
 /// K and H); its query masks are the query record's (`GetMaskedQueryRegions` of each
@@ -980,13 +1001,12 @@ fn write_xml_of<const PHI: bool>(
 fn write_phi_xml(
     view: &ReportView<'_>,
     xml: &blast_xml::BlastpXml<'_>,
-    phi: PhiPairwise<'_>,
+    (phi, queries_before): (PhiPairwise<'_>, usize),
     writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: &mut Option<QueryWarnings<'_>>,
 ) -> Result<()> {
     use crate::report::pairwise::psiblast_round::phi_round::PhiFooter;
     let ReportView {
-        reports,
         ranges,
         query_records,
         query_frames,
@@ -994,7 +1014,7 @@ fn write_phi_xml(
         ..
     } = *view;
     let record_masks = query_record_masks(query_frames, &ranges.query_input.placements);
-    let mut document = crate::report::blast_xml::BlastXmlWriter::new(reports.x_queries_before);
+    let mut document = crate::report::blast_xml::BlastXmlWriter::new(queries_before);
     for (batch_index, batch) in phi.call.batches.iter().enumerate() {
         // The batch's posts here; its results read the subjects of its query with letters.
         let mut batch_warnings = QueryWarnings::phi_batch(
@@ -1726,8 +1746,10 @@ pub(super) fn write_pairwise(
             .as_ref()
             .map(|_| crate::report::pairwise::SectionHeading::DomainSearch),
         unconverted: None,
+        global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        strandless_query_rows: Vec::new(),
         seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };
@@ -1893,13 +1915,14 @@ pub(super) fn write_pairwise(
                     held: report_view.held,
                     subject_placements: ranges.subject_placements,
                     names: report_view.subject_names(),
+                    subject_seen: report_view.subject_seen,
                     show_gis: args.show_gis,
                     query_masks: query_masks.as_deref(),
                     subject_masks: if args.lcase_masking {
                         x_soft_subject::x_subject_masks(
                             &rows,
                             subject_records,
-                            ranges.subject_placements,
+                            (ranges.subject_placements, ranges.subject_kept),
                         )
                     } else {
                         db_subject_masks.clone().unwrap_or_default()
@@ -1914,7 +1937,11 @@ pub(super) fn write_pairwise(
             // `-lcase_masking`: the subject rows show their records' lower case too; a masked
             // database search, its masks.
             let lcase_masks = if args.lcase_masking {
-                x_soft_subject::x_subject_masks(&rows, subject_records, ranges.subject_placements)
+                x_soft_subject::x_subject_masks(
+                    &rows,
+                    subject_records,
+                    (ranges.subject_placements, ranges.subject_kept),
+                )
             } else {
                 Default::default()
             };
@@ -2061,6 +2088,7 @@ fn write_phi_window(
             held: report_view.held,
             subject_placements: ranges.subject_placements,
             names: report_view.subject_names(),
+            subject_seen: report_view.subject_seen,
             show_gis: args.show_gis,
             query_masks: phi_query_masks.as_deref(),
             subject_masks: Default::default(),
@@ -2221,10 +2249,28 @@ pub(super) fn write_custom_tabular(
         }
         _ => Vec::new(),
     };
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:601-635
+    // The rows of a query Bioseq that the scope finds for a reported sequence look up the
+    // taxids of its descriptors (a PSSM query's BioSource or Org-ref,
+    // `FoundBioseq::taxonomy`) as those of a database sequence: asked with them.
+    let found_taxonomy: Vec<_> = match listed_titles.as_ref() {
+        Some(titles) if needs.taxonomy && database.is_some() => titles
+            .seen()
+            .taxonomies()
+            .filter(|found| found.taxid != 0 || !found.taxids.is_empty())
+            .cloned()
+            .collect(),
+        _ => Vec::new(),
+    };
+    let asked = if found_taxonomy.is_empty() {
+        std::borrow::Cow::Borrowed(taxonomy.as_slice())
+    } else {
+        std::borrow::Cow::Owned([taxonomy.as_slice(), &found_taxonomy].concat())
+    };
     // A `-subject` search's organism report (outfmt 18) looks names up in the run's
     // database.
     let names = match database {
-        Some(database) => database.tabular_names(spec, &taxonomy, args.formatter_app().name())?,
+        Some(database) => database.tabular_names(spec, &asked, args.formatter_app().name())?,
         None => args
             .subject_taxdb
             .as_ref()
@@ -2252,6 +2298,7 @@ pub(super) fn write_custom_tabular(
             accessions: subject_accessions,
             parsed: listed_parsed,
             length: &subject_length,
+            seen: view.subject_seen,
         },
     };
     let program_version = format!(
@@ -2634,7 +2681,7 @@ pub(super) fn write_phi_text(
                     &query_titles[q_idx..=q_idx],
                     subject_ids,
                     subject_accessions,
-                    view.listed_titles.as_ref(),
+                    (view.listed_titles.as_ref(), view.subject_seen),
                     view.hit_loads,
                     &[no_set],
                     None,
@@ -2701,7 +2748,7 @@ pub(super) fn write_text(
         query_titles,
         subject_ids,
         subject_accessions,
-        view.listed_titles.as_ref(),
+        (view.listed_titles.as_ref(), view.subject_seen),
         view.hit_loads,
         no_alignment_set,
         psiblast_hits_found.as_deref(),

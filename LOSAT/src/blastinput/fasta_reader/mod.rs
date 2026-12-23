@@ -61,6 +61,10 @@ pub struct ReaderConfig {
     /// without an accession (`report::db_subject::archive_listed`): the subject reader leaves them
     /// to it (`believed::duplicate_id`).
     pub writes_archive: bool,
+    /// Whether the deflines are kept for an archive that the argv does not ask for and for nothing
+    /// else (`RecordFiles::for_unasked_archive_only`), which fails alone where it cannot write a
+    /// record: the reader refuses nothing for it.
+    pub unasked_archive: bool,
 }
 
 impl ReaderConfig {
@@ -90,8 +94,12 @@ impl ReaderConfig {
     /// and the strategy (`RecordFiles::keeps_deflines`), and the archive's checks
     /// (`with_archive`).
     pub fn with_record_files(self, files: crate::api::input::RecordFiles) -> Self {
-        self.with_defline(files.keeps_deflines())
-            .with_archive(files.archive)
+        Self {
+            unasked_archive: files.for_unasked_archive_only(),
+            ..self
+                .with_defline(files.keeps_deflines())
+                .with_archive(files.archive)
+        }
     }
 
     /// The reader with `-parse_deflines` or without it (`believed`).
@@ -119,6 +127,7 @@ impl ReaderConfig {
             keep_defline: false,
             archive_known: true,
             writes_archive: false,
+            unasked_archive: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown
@@ -141,6 +150,7 @@ impl ReaderConfig {
             keep_defline: false,
             archive_known: true,
             writes_archive: false,
+            unasked_archive: false,
             parse_deflines: false,
             strand: if protein {
                 crate::report::archive::bioseq::SeqLocStrand::Unknown
@@ -178,6 +188,21 @@ pub fn gap_line_letters(line: &[u8]) -> Option<u32> {
     }
     // Only the warnings can fail, and these are dropped.
     reader::gap_line_size(line, 0, &mut |_| Ok(())).ok()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1386-1389
+/// The letter of the run that the reader puts in a record for a gap line (`AssembleSeq` without
+/// `fParseGaps`, which the BLAST input does not set): `X` in a protein record, `N` in a nucleotide
+/// one (the input's molecule, `FastaReader::assemble_seq`). The one producer of that letter: the
+/// record's mark takes the run so (`seqid::id_scope::RecordMark::new`), makeblastdb's reader puts
+/// it in a record (`writedb::fasta_source`), and LOSAT Web's index scan counts it
+/// (`web/adapter/src/scan/ncbi.rs`, through `web_adapter`).
+pub const fn gap_letter(protein: bool) -> u8 {
+    if protein {
+        b'X'
+    } else {
+        b'N'
+    }
 }
 
 /// The whole record's letters before a `-query_loc` cut (`letters`), and, for a query whose ids

@@ -1,0 +1,968 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "tblastx",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">ovr_n1 override nucleotide"
+                  }
+                }
+              },
+              title "ovr_n1 override nucleotide"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 200,
+              seq-data ncbi2na '049131660FBCB5C3BA3A0475B9C0240FF96E7DB02E3A18
+5600C6A3A953A7B0E0A9EA2073E7A5660CE27A02D7CE0B38BFD758'H
+            }
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "Subject_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sx1 plus strand gene"
+                }
+              }
+            },
+            title "sx1 plus strand gene"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 218,
+            seq-data ncbi2na 'DB2A39E2E5F72DA449BFC0A5BBD96D29B0AD3A385400D221
+A953A6BCE029EA00F3E7A5240CEDFA02DF0E0B38BFDB584D4D614720721440'H
+          }
+        },
+        {
+          id {
+            local str "Subject_2"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sx2 minus strand gene"
+                }
+              }
+            },
+            title "sx2 minus strand gene"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 208,
+            seq-data ncbi2na '7687CAC5E73F04AD4F8F13A3A3968F8074CFD3C21389E13B
+D9CC8BA2CE012C1DD511FD30494FA16DDF37CAB6D4C17F688DCC4C4E'H
+          }
+        },
+        {
+          id {
+            local str "Subject_3"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">sx3 no hits"
+                }
+              }
+            },
+            title "sx3 no hits"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 150,
+            seq-data ncbi2na '1DFA657DAE6FE51B93E11C7026237415CE1BD917E1ABE83A
+41A76D24B8EC9928D4C9E7097300'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 13
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "QueryGeneticCode",
+          value integer 1
+        },
+        {
+          name "DbGeneticCode",
+          value integer 1
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 7800
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type diags,
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_1"
+            },
+            loc {
+              int {
+                from 42,
+                to 197,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 30,
+                to 185,
+                strand plus,
+                id local str "Subject_1"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 273
+              },
+              {
+                id str "blast_score",
+                value int 273
+              },
+              {
+                id str "e_value",
+                value real { 461280070592947, 10, -49 }
+              },
+              {
+                id str "bit_score",
+                value real { 127991098766963, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 50
+              },
+              {
+                id str "num_positives",
+                value int 50
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 265, 10, -1 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_1"
+            },
+            loc {
+              int {
+                from 35,
+                to 199,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 23,
+                to 187,
+                strand minus,
+                id local str "Subject_1"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 210
+              },
+              {
+                id str "blast_score",
+                value int 210
+              },
+              {
+                id str "e_value",
+                value real { 225859896722435, 10, -40 }
+              },
+              {
+                id str "bit_score",
+                value real { 991239607445783, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 43
+              },
+              {
+                id str "num_positives",
+                value int 47
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 28, 10, 0 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_1"
+            },
+            loc {
+              int {
+                from 63,
+                to 197,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 51,
+                to 185,
+                strand minus,
+                id local str "Subject_1"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 131
+              },
+              {
+                id str "blast_score",
+                value int 131
+              },
+              {
+                id str "e_value",
+                value real { 178100769576106, 10, -29 }
+              },
+              {
+                id str "bit_score",
+                value real { 629254860815874, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 25
+              },
+              {
+                id str "num_positives",
+                value int 29
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 23, 10, 0 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_1"
+            },
+            loc {
+              int {
+                from 43,
+                to 198,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 31,
+                to 186,
+                strand plus,
+                id local str "Subject_1"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 103
+              },
+              {
+                id str "blast_score",
+                value int 103
+              },
+              {
+                id str "e_value",
+                value real { 129667820470947, 10, -25 }
+              },
+              {
+                id str "bit_score",
+                value real { 500956469605274, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 26
+              },
+              {
+                id str "num_positives",
+                value int 32
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 265, 10, -1 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_1"
+            },
+            loc {
+              int {
+                from 47,
+                to 199,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 35,
+                to 187,
+                strand plus,
+                id local str "Subject_1"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 103
+              },
+              {
+                id str "blast_score",
+                value int 103
+              },
+              {
+                id str "e_value",
+                value real { 129667820470947, 10, -25 }
+              },
+              {
+                id str "bit_score",
+                value real { 500956469605274, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 27
+              },
+              {
+                id str "num_positives",
+                value int 33
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 26, 10, 0 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_1"
+            },
+            loc {
+              int {
+                from 46,
+                to 117,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 34,
+                to 105,
+                strand minus,
+                id local str "Subject_1"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 36
+              },
+              {
+                id str "blast_score",
+                value int 36
+              },
+              {
+                id str "e_value",
+                value real { 226175054707217, 10, -16 }
+              },
+              {
+                id str "bit_score",
+                value real { 193956747779908, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 10
+              },
+              {
+                id str "num_positives",
+                value int 11
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 125, 10, -1 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_1"
+            },
+            loc {
+              int {
+                from 112,
+                to 117,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 100,
+                to 105,
+                strand minus,
+                id local str "Subject_1"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 18
+              },
+              {
+                id str "blast_score",
+                value int 18
+              },
+              {
+                id str "e_value",
+                value real { 687489343630565, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 111479210573094, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 2
+              },
+              {
+                id str "num_positives",
+                value int 2
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 15, 10, -1 }
+              }
+            }
+          }
+        }
+      },
+      {
+        type diags,
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_2"
+            },
+            loc {
+              int {
+                from 72,
+                to 149,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 115,
+                to 192,
+                strand minus,
+                id local str "Subject_2"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 129
+              },
+              {
+                id str "blast_score",
+                value int 129
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 925072957581905, 10, -33 }
+              },
+              {
+                id str "bit_score",
+                value real { 620090690015117, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 23
+              },
+              {
+                id str "num_positives",
+                value int 25
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 135, 10, -1 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_2"
+            },
+            loc {
+              int {
+                from 153,
+                to 197,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 55,
+                to 99,
+                strand minus,
+                id local str "Subject_2"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 55
+              },
+              {
+                id str "blast_score",
+                value int 55
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 925072957581905, 10, -33 }
+              },
+              {
+                id str "bit_score",
+                value real { 281016370387102, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 12
+              },
+              {
+                id str "num_positives",
+                value int 12
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 8, 10, 0 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_2"
+            },
+            loc {
+              int {
+                from 74,
+                to 169,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 95,
+                to 190,
+                strand plus,
+                id local str "Subject_2"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 80
+              },
+              {
+                id str "blast_score",
+                value int 80
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 119600611871843, 10, -23 }
+              },
+              {
+                id str "bit_score",
+                value real { 395568505396566, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 18
+              },
+              {
+                id str "num_positives",
+                value int 23
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 165, 10, -1 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_2"
+            },
+            loc {
+              int {
+                from 153,
+                to 197,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 55,
+                to 99,
+                strand plus,
+                id local str "Subject_2"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 36
+              },
+              {
+                id str "blast_score",
+                value int 36
+              },
+              {
+                id str "sum_n",
+                value int 2
+              },
+              {
+                id str "sum_e",
+                value real { 119600611871843, 10, -23 }
+              },
+              {
+                id str "bit_score",
+                value real { 193956747779908, 10, -13 }
+              },
+              {
+                id str "num_ident",
+                value int 8
+              },
+              {
+                id str "num_positives",
+                value int 9
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 8, 10, 0 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_2"
+            },
+            loc {
+              int {
+                from 86,
+                to 145,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 119,
+                to 178,
+                strand minus,
+                id local str "Subject_2"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 49
+              },
+              {
+                id str "blast_score",
+                value int 49
+              },
+              {
+                id str "e_value",
+                value real { 364163162021379, 10, -18 }
+              },
+              {
+                id str "bit_score",
+                value real { 25352385798483, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 10
+              },
+              {
+                id str "num_positives",
+                value int 14
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 105, 10, -1 }
+              }
+            }
+          },
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_2"
+            },
+            loc {
+              int {
+                from 85,
+                to 138,
+                strand plus,
+                id local str "Query_1"
+              },
+              int {
+                from 126,
+                to 179,
+                strand minus,
+                id local str "Subject_2"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 35
+              },
+              {
+                id str "blast_score",
+                value int 35
+              },
+              {
+                id str "e_value",
+                value real { 310727162279401, 10, -16 }
+              },
+              {
+                id str "bit_score",
+                value real { 18937466237953, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 8
+              },
+              {
+                id str "num_positives",
+                value int 10
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 95, 10, -1 }
+              }
+            }
+          }
+        }
+      },
+      {
+        type diags,
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "Query_1",
+              local str "Subject_3"
+            },
+            loc {
+              int {
+                from 71,
+                to 109,
+                strand minus,
+                id local str "Query_1"
+              },
+              int {
+                from 52,
+                to 90,
+                strand minus,
+                id local str "Subject_3"
+              }
+            },
+            scores {
+              {
+                id str "score",
+                value int 21
+              },
+              {
+                id str "blast_score",
+                value int 21
+              },
+              {
+                id str "e_value",
+                value real { 265132169992913, 10, -14 }
+              },
+              {
+                id str "bit_score",
+                value real { 12522546677423, 10, -12 }
+              },
+              {
+                id str "num_ident",
+                value int 6
+              },
+              {
+                id str "num_positives",
+                value int 8
+              },
+              {
+                id str "hsp_percent_coverage",
+                value real { 7, 10, 0 }
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+      {
+        locations {
+          packed-int {
+            {
+              from 127,
+              to 180,
+              id local str "Query_1"
+            }
+          }
+        },
+        frame minus2
+      }
+    },
+    ka-blocks {
+      {
+        lambda { 317605957635731, 10, -15 },
+        k { 133956144488482, 10, -15 },
+        h { 401214524497119, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { -1, 10, 0 },
+        k { -1, 10, 0 },
+        h { -1, 10, 0 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 7800",
+      "Effective search space used: 7800",
+      "Length adjustment: 14"
+    }
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [tblastx] Overriding database/subject in saved strategy"
+    },
+    {
+      code 1,
+      message "Warning: [tblastx] Overriding query in saved strategy"
+    },
+    {
+      code 1,
+      message "Warning: [tblastx] seg cannot be overridden when using a search
+ strategy"
+    },
+    {
+      code 1,
+      message "Warning: [tblastx] soft_masking cannot be overridden when using
+ a search strategy"
+    },
+    {
+      code 1,
+      message "Warning: [tblastx] soft_masking cannot be overridden when using
+ a search strategy"
+    }
+  }
+}

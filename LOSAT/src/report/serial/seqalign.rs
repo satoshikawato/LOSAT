@@ -102,16 +102,30 @@ pub(crate) fn seqalign_evalue(evalue: f64) -> f64 {
 /// The E-value and the bit score that a Seq-align of an HSP whose search made `evalue` and
 /// `bit_score` carries: the E-value after `seqalign_evalue` (every value below 1e-180, a negative
 /// one too, is 0), which leaves a NaN, the E-value the Seq-align lacks (`seqalign_evalue_absent`),
-/// and the bit score where it is 0 or above, else the readers' default -1
-/// (`CAlignFormatUtil::GetAlnScores`).
+/// and the bit score where the Seq-align carries it (`seqalign_bit_score_present`), else the
+/// readers' default -1 (`CAlignFormatUtil::GetAlnScores`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1197
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:820-826
 pub(crate) fn seqalign_scores(evalue: f64, bit_score: f64) -> (f64, f64) {
     (
         seqalign_evalue(evalue),
-        if bit_score >= 0.0 { bit_score } else { -1.0 },
+        if seqalign_bit_score_present(bit_score) {
+            bit_score
+        } else {
+            -1.0
+        },
     )
+}
+
+/// Whether the Seq-align of an HSP carries its bit score `bit_score`: NCBI writes one of 0 or
+/// above only, so a negative one and a NaN are absent (the readers' -1 of `seqalign_scores`). The
+/// one test of `seqalign_scores`, of the writers that omit it (the ASN.1 scores) and of the merge
+/// of RPS volumes, whose `GetNamedScore` leaves its variable where the score is absent.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1192-1197
+pub(crate) fn seqalign_bit_score_present(bit_score: f64) -> bool {
+    bit_score >= 0.0
 }
 
 /// Whether the Seq-align of an HSP lacks its E-value `evalue`, a NaN (NCBI writes a value of 0 or
@@ -1104,7 +1118,7 @@ fn write_score_list<E: Encoder>(enc: &mut E, hsp: &HspRecord<'_>, query_length: 
         let score_type = if hsp.num <= 1 { "e_value" } else { "sum_e" };
         write_score_real(enc, score_type, seqalign_evalue(hsp.evalue));
     }
-    if hsp.bit_score >= 0.0 {
+    if seqalign_bit_score_present(hsp.bit_score) {
         write_score_real(enc, "bit_score", hsp.bit_score);
     }
     if hsp.num_ident >= 0 {
@@ -1654,6 +1668,98 @@ where
         }
     }
     None
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637,1855-1860
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:459-463
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:1403-1437
+/// Whether `s_RemapToSubjectLoc` keeps the Seq-align of query `q` of `queries` (the call's) and
+/// record `s` of `subjects` (`-subject`'s) at the searched coordinates
+/// (`seqid::relation::subject_remap_kept` of their Seq-align ids, `record_alignment_id`; line WUX
+/// items D-59-3, D-59-11). NCBI remaps every `-subject` pair: a subject's location is an interval
+/// also without `-subject_loc` or with one from the first letter, so the mapper is built, and
+/// keeps such a pair, there too. Asked by the cold paths that a kept pair escapes at any interval
+/// start (`empty_alignments::subject_start_exception`, PHI's `remap_subject_past_end`), of the
+/// one pair whose HSP they flag. False without `-parse_deflines` (generated ids match nothing).
+pub(crate) fn subject_remap_keeps<Q, S>(queries: &[Q], subjects: &[S], q: usize, s: usize) -> bool
+where
+    Q: crate::blastinput::fasta_reader::NamedRecord,
+    S: crate::blastinput::fasta_reader::NamedRecord,
+{
+    match (
+        record_alignment_id(queries, q),
+        record_alignment_id(subjects, s),
+    ) {
+        (Some(query_id), Some(subject_id)) => {
+            crate::seqid::relation::subject_remap_kept(query_id, subject_id)
+        }
+        _ => false,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637,1855-1860
+/// The pairs of `queries` (the call's, by index) and `subjects` (`-subject`'s records, by index)
+/// whose Seq-align `-subject_loc`'s remap keeps at the searched coordinates
+/// (`seqid::relation::subject_remap_kept` of their Seq-align ids, `record_alignment_id`), asked
+/// only of the subjects whose interval starts past their first letter (`placements`): the set
+/// decides the pairs' shifts (`Placements::remap_offset`), which are 0 for the other subjects
+/// whether the remap keeps a pair or not. The remap keeps such a pair there too: the cold paths
+/// that depend on that ask [`subject_remap_keeps`] of the pair they flag (line WUX item
+/// D-59-11). Screened as `subject_remap_stop` screens, then confirmed exactly. Empty without
+/// `-parse_deflines` (generated ids match nothing). The screen's handle hashes are made for the
+/// queries once, and for a subject only where a query's id lies in the subject's id tree (no other
+/// pair passes the screen): a call without queries (the last call that only ends the reports) or
+/// without a moved subject makes none.
+pub(crate) fn subject_remap_kept_pairs<Q, S>(
+    queries: &[Q],
+    subjects: &[S],
+    placements: &crate::blastinput::seq_range::Placements,
+) -> crate::blastinput::seq_range::KeptSearched
+where
+    Q: crate::blastinput::fasta_reader::NamedRecord,
+    S: crate::blastinput::fasta_reader::NamedRecord,
+{
+    use crate::seqid::{mask_handle::handle_tree, relation};
+    let moved = || (0..subjects.len()).filter(|&s| placements.offset(s) > 0);
+    if !placements.ranged() || queries.is_empty() || moved().next().is_none() {
+        return crate::blastinput::seq_range::KeptSearched::default();
+    }
+    let query_ids: Vec<_> = (0..queries.len())
+        .filter_map(|q| {
+            let id = record_alignment_id(queries, q)?;
+            Some((
+                q as u32,
+                id,
+                handle_tree(id),
+                relation::mapper_handle_hashes(id)?,
+            ))
+        })
+        .collect();
+    let mut pairs = Vec::new();
+    for s in moved() {
+        let Some(subject_id) = record_alignment_id(subjects, s) else {
+            continue;
+        };
+        let subject_tree = handle_tree(subject_id);
+        if !query_ids
+            .iter()
+            .any(|(_, _, tree, _)| *tree == subject_tree)
+        {
+            continue;
+        }
+        let Some(subject_hashes) = relation::mapper_handle_hashes(subject_id) else {
+            continue;
+        };
+        for (q, query_id, tree, query_hashes) in &query_ids {
+            if *tree == subject_tree
+                && query_hashes.may_match(&subject_hashes)
+                && relation::subject_remap_kept(query_id, subject_id)
+            {
+                pairs.push((*q, s as u32));
+            }
+        }
+    }
+    crate::blastinput::seq_range::KeptSearched::of(pairs)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:895-900

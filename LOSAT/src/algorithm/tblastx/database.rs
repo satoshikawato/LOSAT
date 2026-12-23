@@ -707,10 +707,9 @@ pub(crate) fn read_ordinals(
 
 /// What one query's pairwise report (outfmt 0 to 4) of the hits `ordered` (in report order, by
 /// ordinal id, or by rank after `reported_subjects` renames them) reads (`QueryGroup::read_order`
-/// of the rows' hits as the writer reads them,
-/// `reading`; a subject with parsed Seq-ids, `parsed` of its key, joins the hit before as the
-/// writer joins it, `db_subject::joins_in_hit`;
-/// the rows' hits are `report::PairwiseRows::hit`: the HSP's hit, whose `num_ident` is the
+/// of the rows' hits as the writer reads them, `reading`; a subject with parsed Seq-ids, `parsed`
+/// of its key, joins the hit before as the writer joins it, `db_subject::joins_in_hit`; the
+/// rows' hits are `report::PairwiseRows::hit`: the HSP's hit, whose `num_ident` is the
 /// engine's that the rows' Seq-align identities copy, `report::seqalign_identities`; the rows'
 /// shift to the records of a ranged query moves every HSP of the query alike, which no sort reads,
 /// and the rows name the subjects by rank, in the order of the ordinal ids), for `read_ordinals`,

@@ -152,9 +152,13 @@ pub enum HitMaking {
 }
 
 impl HitMaking {
-    /// The reads `read` (`Reads`) where `reads`, else `Plain`; `read` is made only where `reads`.
+    /// The reads `read` (`Reads`) where `reads` and a read of the run's rank can still fail
+    /// (`seqid::rank::may_fail`), else `Plain`; `read`, with the `catch`'s names, is made only
+    /// then. A read that cannot fail gives the names made already, so a run whose value is
+    /// readable, or whose failed reads are past, keeps no `catch`'s names per subject (review 2
+    /// S4); the failures left only fall, so names made while none is left never need them.
     fn reads_if(reads: bool, read: impl FnOnce() -> HitRead) -> Self {
-        if reads {
+        if reads && crate::seqid::rank::may_fail() {
             HitMaking::Reads(Box::new(read()))
         } else {
             HitMaking::Plain

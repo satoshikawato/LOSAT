@@ -6397,8 +6397,11 @@ fn record_description_label(
             id,
             title: title.text,
             caught,
-            read: (printed != crate::seqid::rank::PrintedRank::none())
-                .then(|| (printed, Box::new(thrown_label()))),
+            // The `catch`'s label only where the read can still fail (review 2 S4): a read that
+            // cannot fail prints this label, and the failures left only fall.
+            read: (printed != crate::seqid::rank::PrintedRank::none()
+                && crate::seqid::rank::may_fail())
+            .then(|| (printed, Box::new(thrown_label()))),
         };
     }
     let facts = super::defline::BioseqFacts::of_source(source.name().ok().flatten());

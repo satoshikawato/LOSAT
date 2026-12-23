@@ -281,10 +281,8 @@ fn write_documents<W: StructuredXml>(
         let Some(found) = found_of(searched) else {
             return (text, QueryIdRead::default());
         };
-        let read = QueryIdRead {
-            rank: found.rank,
-            caught_id: text.id.replace(found.id.clone()).unwrap_or_default(),
-        };
+        let caught = text.id.replace(found.id.clone());
+        let read = QueryIdRead::new(found.rank, || caught.unwrap_or_default());
         text.title.clone_from(&found.title);
         (text, read)
     };

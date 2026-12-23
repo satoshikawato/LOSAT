@@ -417,7 +417,8 @@ impl LineSink for SerialLines<'_, '_, '_> {
 }
 
 /// The writer of the lines of the queries of one report (`write_query_lines`): its table
-/// (`TabularWriter`) and the buffers that its rows reuse.
+/// (`TabularWriter`) and the buffers that its rows reuse, from query to query (and from piece
+/// to piece of the pieces of one job of a pool, `x_tab_par::write_lines_on_pool`).
 pub(crate) struct TabularLines<'t, 'a> {
     tab: &'t BlastnTabular<'a>,
     table: TabularWriter<'t>,
@@ -539,8 +540,10 @@ impl<'t, 'a> TabularLines<'t, 'a> {
         let spec = tab.spec;
         let query = tab.query(q_idx);
         let query_length = query.length;
+        // A part after one that ended the run (with its row's bytes, `LineSink::row_stop_end`)
+        // starts empty: a pool's writer formats the pieces after it, which no one writes.
+        self.buf.clear();
         if part.header {
-            self.buf.clear();
             // A query of a batch that NCBI did not search has no count (`write_query_header`).
             self.table.query_header(
                 &mut self.buf,

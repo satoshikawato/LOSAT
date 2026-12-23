@@ -1008,8 +1008,7 @@ fn write_lines_on_pool(
                 .chain(spanning.into_iter().zip(made))
                 .collect();
         }
-        let format = |piece: &Piece| -> PieceLines {
-            let mut lines = TabularLines::new(tab, &version);
+        let format = |lines: &mut TabularLines<'_, '_>, piece: &Piece| -> PieceLines {
             // A row is one write (`LineSink::row`; two where the read of its title posts), the
             // header lines one, each end at most two bytes for a write of less than 16 KiB
             // (`CutBuffer::of_writes` grows past them).
@@ -1036,7 +1035,9 @@ fn write_lines_on_pool(
             }
             sink.out
         };
-        let outs = map(pool, &window, &format);
+        // The pieces of one job of the pool share a writer (`map_with`), whose buffers they reuse:
+        // cleared, not dropped, between pieces (`TabularLines`).
+        let outs = map_with(pool, &window, &|| TabularLines::new(tab, &version), &format);
         for (piece, out) in window.iter().zip(outs) {
             if piece.header {
                 SerialLines {
@@ -1098,30 +1099,44 @@ fn write_lines_on_pool(
 }
 
 /// `f` of every item of `items` (pieces, queries, subjects), in order, on `pool`.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
 fn map<T: Sync, R: Send>(
     pool: &SearchPool<'_>,
     items: &[T],
     f: &(impl Fn(&T) -> R + Sync),
 ) -> Vec<R> {
-    pool.install(|| items.par_iter().map(f).collect())
+    map_with(pool, items, &|| (), &|_: &mut (), item: &T| f(item))
 }
 
-/// `f` of every item of `items`, in order (builds without threads, where `pool` gives `None`
-/// and this is never called).
+/// `f` of every item of `items`, in order, on `pool`, with a state that `init` makes for each
+/// job of the pool (rayon's `map_init`: a few for each thread), which the job's items share in
+/// order: the buffers of the writer of a window's pieces (`write_lines_on_pool`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn map_with<T: Sync, S, R: Send>(
+    pool: &SearchPool<'_>,
+    items: &[T],
+    init: &(impl Fn() -> S + Sync),
+    f: &(impl Fn(&mut S, &T) -> R + Sync),
+) -> Vec<R> {
+    pool.install(|| items.par_iter().map_init(init, f).collect())
+}
+
+/// `f` of every item of `items`, in order, with one state of `init` (builds without threads,
+/// where `pool` gives `None` and this is never called).
 #[cfg(not(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 )))]
-fn map<T: Sync, R: Send>(
+fn map_with<T: Sync, S, R: Send>(
     _pool: &SearchPool<'_>,
     items: &[T],
-    f: &(impl Fn(&T) -> R + Sync),
+    init: &(impl Fn() -> S + Sync),
+    f: &(impl Fn(&mut S, &T) -> R + Sync),
 ) -> Vec<R> {
-    items.iter().map(f).collect()
+    let mut state = init();
+    items.iter().map(|item| f(&mut state, item)).collect()
 }
 
 #[cfg(all(

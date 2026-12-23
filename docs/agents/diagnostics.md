@@ -1903,8 +1903,9 @@ Rebuilding less:
   the whole sequence's letters (its ambiguity runs' offsets decrease, `na8_runs_descend`, or its ambiguity data are
   shorter than their count, `reach`; makeblastdb writes neither), takes the path of the switch `0`: where NCBI fetches
   in parts (a gapped search of a database with partial fetching) NCBI's lists in turn on the slices, with data shorter
-  than their count the error of NCBI's read past them where a list meets a fence and else the check of the reports'
-  reads (`BlastnDatabase::overruns`); elsewhere (`-ungapped`, or a database without partial fetching) the whole
+  than their count the error of the slices' decode where they end past the data (before any list), else the error of
+  NCBI's read past them where a list meets a fence and else the check of the reports' reads
+  (`BlastnDatabase::overruns`); elsewhere (`-ungapped`, or a database without partial fetching) the whole
   decode, or with data shorter than their count that error. Before #2294 a damaged sequence of 1 Mi bases or more
   took the ranges instead, its lists traced at once (with data shorter than their count without the check of the
   reports' reads): a fix toward NCBI on damaged databases. Test variables (not in the

@@ -1640,9 +1640,11 @@ where
 /// HSPs (`x_partial_ranges`) with fences, and its lists (`lists`: NCBI's batch of the sequence,
 /// one list per query, in the order NCBI traces them) are traced on them in turn until one meets
 /// a fence: that list and every later one are traced on the whole sequence, as NCBI's traceback
-/// does. With ambiguity data shorter than their count the search then ends with the error of
-/// NCBI's read past them (`overrun_error`), and where no list meets a fence the reports' reads of
-/// the subject are checked (`BlastnDatabase::overruns`). Each list gives its own result. Without
+/// does. With ambiguity data shorter than their count, slices that end past the data fail to
+/// decode before any list is traced (`x_nucleotide_blastna_ranges`, the search ends with that
+/// error); otherwise the search ends with the error of NCBI's read past them (`overrun_error`)
+/// where a list meets a fence, and where none does the reports' reads of the subject are checked
+/// (`BlastnDatabase::overruns`). Each list gives its own result. Without
 /// `partial` a damaged sequence is decoded whole, or with ambiguity data shorter than their count
 /// the search ends with that error.
 ///

@@ -2594,8 +2594,9 @@ pub(super) enum SubjectRead<'s, 'b, 'r> {
     /// It also extracts the Bioseq's binary definition lines (`CSeqDB::ExtractBlastDefline`), a
     /// request Bioseq's from the Bioseqs of the scope: the pairwise report's description table,
     /// the alignment display of outfmt 0, that of outfmt 1 to 4 only under `-html` for a hit whose
-    /// Seq-align id is local (`pairwise::note_shown_subjects_read`), a table's row with a field
-    /// that reads them, the XML and JSON reports, the organism report.
+    /// row in that view has a local id, the id through which the view first reached its Bioseq
+    /// (`pairwise::note_shown_subjects_read`), a table's row with a field that reads them, the XML
+    /// and JSON reports, the organism report.
     Extracts(&'s ScopeBioseqs<'b, 'r>),
 }
 

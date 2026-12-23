@@ -118,9 +118,10 @@ struct Rounds {
     /// search, and whether the archive's own search runs besides it (the check of `archive_reads`
     /// says "may differ").
     reach: (bool, bool),
-    /// With `LOSAT_X_PSIARCH=0` the archive shares the search of the organism report (outfmt 18)
-    /// before it at every round, which writes it of the report's reads (the path of dev): each
-    /// format is compared with a call of that format alone, not with `=0`.
+    /// Each format is compared with a call of that format alone, not with `LOSAT_X_PSIARCH=0`:
+    /// there the archive shares the search of the organism report (outfmt 18) before it at every
+    /// round, which writes it of the report's reads, and a format after the archive (outfmt 6 or 0)
+    /// has a search of its own whose call alone may search another PSSM than the archive's.
     own_shares: bool,
     /// The options of the PSSM files (`-out_pssm`, `-out_ascii_pssm`), each given a file in the
     /// case's own folder (`pssm_folder`): the files of each call are those of a call of its first
@@ -252,7 +253,7 @@ const HELD_PRF: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 48] = [
+const ROUNDS: [Rounds; 50] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -537,14 +538,37 @@ const ROUNDS: [Rounds; 48] = [
         formats: &["18", "11"],
         ..TAXIDS
     },
-    // Unchanged: the archive before the organism report (the search reads as its own run does),
-    // and one round (no PSSM after it).
+    // Each format after the archive as its call alone: the organism report rides the archive's
+    // search, and outfmt 6 has a search of its own; their runs prefetch (pf1000, plain) where the
+    // archive's does not (`WEAK`), so their round 2 may search another PSSM than the archive's
+    // (psiblast [11,18], line PSIR).
     Rounds {
         name: "organisms_after_archive",
         formats: &["11", "18"],
+        envs: &["pf0", "pf1000", "plain"],
         reach: (false, false),
+        own_shares: true,
         ..WEAK
     },
+    Rounds {
+        name: "table_after_archive",
+        formats: &["11", "6"],
+        envs: &["pf0", "pf1000", "plain"],
+        reach: (false, false),
+        own_shares: true,
+        ..WEAK
+    },
+    // The pairwise report after the archive, in a search of its own: its call alone reads the PSSM
+    // of round 1 without a refusal (`HELD_ID` at pf0), and so does it in the call.
+    Rounds {
+        name: "pairwise_after_archive",
+        formats: &["11", "0"],
+        envs: &["pf0"],
+        reach: (false, false),
+        own_shares: true,
+        ..HELD_ID
+    },
+    // Unchanged: the organism report before the archive at one round (no PSSM after it).
     Rounds {
         name: "organisms_one_round",
         formats: &["18", "11"],

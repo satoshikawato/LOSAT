@@ -185,3 +185,198 @@ fn test_ncbistdaa_encoding() {
     let frame_stop = &frames_stop[0];
     assert_eq!(frame_stop.aa_seq[1], ncbistdaa::STOP);
 }
+
+/// LOSAT_X_TBXFRAMEPAR: `x_frames_on_pool` (windows of `window` codon starts on the threads of
+/// `pool`) against `x_frames_in_windows` (the one pass of `=0`, windows of `window` letters):
+/// every field of every frame (bytes with both sentinels, lengths, frame numbers and order), and
+/// the windows' fills: window w reads the letters from w * window, its codon starts and the two
+/// letters after the last of them, each window once.
+fn assert_pool_frames(seq: &[u8], window: usize, id: u8, pool: &SearchPool<'_>) {
+    let what = format!("len {} window {window} code {id}", seq.len());
+    let code = &GeneticCode::from_id(id);
+    let expected = x_frames_in_windows(
+        seq.len(),
+        window,
+        &mut |from, out| out.copy_from_slice(&seq[from..from + out.len()]),
+        code,
+    );
+    let fills = std::sync::Mutex::new(Vec::new());
+    let got = x_frames_on_pool(
+        seq.len(),
+        window,
+        &|from, out: &mut [u8]| {
+            fills.lock().unwrap().push((from, out.len()));
+            out.copy_from_slice(&seq[from..from + out.len()]);
+        },
+        code,
+        pool,
+    );
+    assert_eq!(got.len(), expected.len(), "{what}");
+    for (g, e) in got.iter().zip(&expected) {
+        assert_eq!(g.frame, e.frame, "{what}");
+        assert_eq!(g.aa_seq, e.aa_seq, "frame {} {what}", e.frame);
+        assert!(g.aa_seq_nomask.is_none() && e.aa_seq_nomask.is_none());
+        assert_eq!(g.aa_len, e.aa_len, "{what}");
+        assert_eq!(g.orig_len, e.orig_len, "{what}");
+        assert!(g.seg_masks.is_empty() && e.seg_masks.is_empty());
+    }
+    let mut fills = fills.into_inner().unwrap();
+    fills.sort_unstable();
+    let starts = seq.len().saturating_sub(2);
+    let want: Vec<(usize, usize)> = (0..starts.div_ceil(window))
+        .map(|w| (w * window, window.min(starts - w * window) + 2))
+        .collect();
+    assert_eq!(fills, want, "{what}");
+}
+
+/// Letters of both cases, every IUPAC code, `U`, a gap, bytes that are not letters, and runs of
+/// `N` (1 to 40 letters) among mostly unambiguous bases.
+fn letters_with_runs(state: &mut u64, len: usize) -> Vec<u8> {
+    let alphabet = b"ACGTACGTACGTacgtNnRYKMSWBDHVrykmswbdhvUu-*X.";
+    let mut next = || {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    };
+    let mut seq = Vec::with_capacity(len);
+    while seq.len() < len {
+        let draw = next();
+        if draw % 50 == 0 {
+            let run = (draw / 50 % 40 + 1) as usize;
+            seq.extend(std::iter::repeat_n(b'N', run.min(len - seq.len())));
+        } else {
+            seq.push(alphabet[(draw / 50 % alphabet.len() as u64) as usize]);
+        }
+    }
+    seq
+}
+
+/// LOSAT_X_TBXFRAMEPAR: the frames of the pool form are those of the one pass, for lengths 0 to
+/// 10 and the lengths around one, two and three windows' borders (w * window - 3 to
+/// w * window + 3), small windows and `X_FRAME_WINDOW`, genetic codes 1, 4 and 11, on the pool of a
+/// one-thread search (the windows on this thread) and on a pool of three threads.
+#[test]
+fn frames_on_the_pool_are_the_frames_of_the_one_pass() {
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut lengths: Vec<(usize, usize)> = Vec::new();
+    for window in [1, 2, 3, 4, 5, 7, 32, 33] {
+        lengths.extend((0..=10).map(|len| (len, window)));
+        for w in 1..=3 {
+            lengths
+                .extend(((w * window).saturating_sub(3)..=w * window + 3).map(|len| (len, window)));
+        }
+    }
+    let seqs: Vec<(Vec<u8>, usize)> = lengths
+        .into_iter()
+        .map(|(len, window)| (letters_with_runs(&mut state, len), window))
+        .collect();
+    let long: Vec<Vec<u8>> = [-3isize, -1, 0, 2, 3]
+        .into_iter()
+        .map(|d| letters_with_runs(&mut state, (2 * X_FRAME_WINDOW).saturating_add_signed(d)))
+        .collect();
+    let run = |pool: &SearchPool<'_>| {
+        for id in [1, 4, 11] {
+            for (seq, window) in &seqs {
+                assert_pool_frames(seq, *window, id, pool);
+            }
+        }
+        for seq in &long {
+            assert_pool_frames(seq, X_FRAME_WINDOW, 1, pool);
+        }
+    };
+    run(&SearchPool::x_serial());
+    #[cfg(feature = "parallel")]
+    crate::utils::threading::with_search_pool(3, "tblastx", |pool| {
+        run(pool);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// LOSAT_X_TBXFRAMEPAR: with threads, the windows are translated by the threads of the search
+/// pool, and by more than one of them: the fill of each window (called once per window) sees a
+/// rayon worker of a pool of three threads, and the windows are spread over at least two workers.
+/// (Each fill waits until a second worker has filled (`Signal`; the first that waits a minute in
+/// vain ends all waiting), so that the spread does not depend on the scheduler; windows on one
+/// thread have no second worker, and fail after that minute.) On the pool of one thread, the
+/// fills run on this thread, which is no rayon worker.
+#[cfg(feature = "parallel")]
+#[test]
+fn windows_run_on_the_pool_threads() {
+    use crate::utils::thread_wait_tests::Signal;
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+    let seq = letters_with_runs(&mut state, 32 * 8 + 5);
+    let code = GeneticCode::from_id(1);
+    let expected = generate_frames(&seq, &code);
+    let windows = (seq.len() - 2).div_ceil(32);
+    let same = |got: &[QueryFrame]| {
+        assert_eq!(got.len(), expected.len());
+        for (g, e) in got.iter().zip(&expected) {
+            assert_eq!(
+                (g.frame, &g.aa_seq, g.aa_len),
+                (e.frame, &e.aa_seq, e.aa_len)
+            );
+        }
+    };
+    crate::utils::threading::with_search_pool(3, "tblastx", |pool| {
+        let calls = AtomicUsize::new(0);
+        let in_pool_of_three = AtomicUsize::new(0);
+        let workers = Signal::<BTreeSet<usize>>::default();
+        let fill = |from: usize, out: &mut [u8]| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(index) = rayon::current_thread_index() {
+                workers.update(|workers| {
+                    workers.insert(index);
+                });
+                if rayon::current_num_threads() == 3 {
+                    in_pool_of_three.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+            workers.wait_until(|workers| workers.len() >= 2);
+            out.copy_from_slice(&seq[from..from + out.len()]);
+        };
+        same(&x_frames_on_pool(seq.len(), 32, &fill, &code, pool));
+        assert_eq!(calls.load(Ordering::SeqCst), windows);
+        assert_eq!(
+            in_pool_of_three.load(Ordering::SeqCst),
+            windows,
+            "every window is filled by a worker of the 3-thread pool"
+        );
+        let spread = workers.read(BTreeSet::clone);
+        assert!(
+            !workers.gave_up() && spread.len() >= 2 && spread.iter().all(|&index| index < 3),
+            "workers {spread:?}"
+        );
+        Ok(())
+    })
+    .unwrap();
+    for threads in [1, 0] {
+        let on_workers = AtomicUsize::new(0);
+        let fill = |from: usize, out: &mut [u8]| {
+            if rayon::current_thread_index().is_some() {
+                on_workers.fetch_add(1, Ordering::SeqCst);
+            }
+            out.copy_from_slice(&seq[from..from + out.len()]);
+        };
+        if threads == 1 {
+            crate::utils::threading::with_search_pool(1, "tblastx", |pool| {
+                same(&x_frames_on_pool(seq.len(), 32, &fill, &code, pool));
+                Ok(())
+            })
+            .unwrap();
+        } else {
+            same(&x_frames_on_pool(
+                seq.len(),
+                32,
+                &fill,
+                &code,
+                &SearchPool::x_serial(),
+            ));
+        }
+        assert_eq!(on_workers.load(Ordering::SeqCst), 0, "threads {threads}");
+    }
+}

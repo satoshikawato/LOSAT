@@ -78,16 +78,15 @@ pub(super) fn subject_frames(
     // frames' one look-up (it holds no length per sequence).
     let s_len;
     let (s_frames, s_frames_preliminary_owned) = {
-        let (length, frames, of_letters, kept) =
-            match subjects.x_preliminary_frames(
-                s_idx,
-                db_code,
-                (wordsize * 3 + 2) as usize,
-                pool,
-            )? {
-                Some(made) => made,
-                None => return Ok(None),
-            };
+        let (length, frames, of_letters, kept) = match subjects.x_preliminary_frames(
+            s_idx,
+            db_code,
+            (wordsize * 3 + 2) as usize,
+            pool,
+        )? {
+            Some(made) => made,
+            None => return Ok(None),
+        };
         s_len = length;
         x_kept = kept;
         if of_letters {

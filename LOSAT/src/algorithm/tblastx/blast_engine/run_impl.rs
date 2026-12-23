@@ -6829,8 +6829,7 @@ fn search_query_batch<S: TbxScore>(
             s_frames,
             s_frames_preliminary_owned,
             x_db_mask,
-        } = match subject_prep::subject_frames(subjects, s_idx, &db_code, wordsize, parallel_pool)
-        {
+        } = match subject_prep::subject_frames(subjects, s_idx, &db_code, wordsize, parallel_pool) {
             Ok(Some(made)) => made,
             Ok(None) => {
                 subject_emit.emit(st, s_idx);

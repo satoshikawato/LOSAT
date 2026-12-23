@@ -417,7 +417,7 @@ const ONE_BASE: [u8; 256] = {
 /// record's length; `by_table` is LOSAT_X_TBXRESOLVE. EXPERIMENT (LOSAT_X_TBXFRAMEPAR, on unless it
 /// is `0`): the draws are taken first and the windows run on the threads of `pool`
 /// (`x_resolved_frames_on_pool`); with the switch at `0`, window by window in one pass on this
-/// thread, each ambiguous letter drawing when its window is filled.
+/// thread, each ambiguous letter drawing when its window is filled (`x_resolved_frames_one_pass`).
 fn x_resolved_record_frames(
     letters: &[u8],
     table: &GeneticCode,
@@ -434,6 +434,20 @@ fn x_resolved_record_frames(
             X_DRAW_BLOCK,
         );
     }
+    x_resolved_frames_one_pass(letters, table, by_table)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-474
+// NCBI resolves the ambiguous letters in letter order from one `CRandom` seeded with the record's
+// length; the windows here are filled in letter order, so each letter draws in NCBI's order.
+/// `x_resolved_record_frames` with LOSAT_X_TBXFRAMEPAR=0: window by window in one pass on this
+/// thread (`x_generate_frames_in_windows`), each ambiguous letter drawing from the record's
+/// `CRandom` when its window is filled.
+fn x_resolved_frames_one_pass(
+    letters: &[u8],
+    table: &GeneticCode,
+    by_table: bool,
+) -> Vec<QueryFrame> {
     let mut random = crate::utils::random_gen::NcbiRandom::new(letters.len() as u32);
     let mut resolve = |letter: u8| {
         let code = ncbi4na_of(letter);
@@ -464,6 +478,7 @@ fn x_resolved_record_frames(
 /// starts at a multiple of it (`X_FRAME_WINDOW` is 3 << 16), so a window's fill counts no letter
 /// of its block before it.
 const X_DRAW_BLOCK: usize = 1 << 16;
+const _: () = assert!(X_FRAME_WINDOW.is_multiple_of(X_DRAW_BLOCK));
 
 /// The number of `letters` that take a draw from the record's `CRandom` (`resolve_ncbi4na_base`
 /// of their ncbi4na value, `ncbi4na_of`, draws once for every value but 1, 2, 4 and 8): the bytes
@@ -520,10 +535,11 @@ fn x_resolved_frames_on_pool(
         // The draw of the first letter of `from` on that takes one.
         let mut k = firsts[b] + x_drawn(&letters[b * block..from]);
         let mut resolve = |letter: u8| {
-            let base = crate::core::blast_encoding::resolve_ncbi4na_with(ncbi4na_of(letter), || {
-                k += 1;
-                u32::from(draws[k - 1])
-            });
+            let base =
+                crate::core::blast_encoding::resolve_ncbi4na_with(ncbi4na_of(letter), || {
+                    k += 1;
+                    u32::from(draws[k - 1])
+                });
             b"ACGT"[usize::from(base)]
         };
         if by_table {

@@ -464,9 +464,11 @@ pub(crate) fn x_frames_on_pool(
                     let q0 = from + (f + 3 - from % 3) % 3;
                     let codons = letters[q0 - from..].chunks_exact(3);
                     debug_assert_eq!(codons.len(), fw.len());
-                    for ((codon, out_f), out_r) in codons.zip(fw.iter_mut()).zip(rv.iter_mut().rev())
+                    for ((codon, out_f), out_r) in
+                        codons.zip(fw.iter_mut()).zip(rv.iter_mut().rev())
                     {
-                        let (b0, b1, b2) = (codon[0] as usize, codon[1] as usize, codon[2] as usize);
+                        let (b0, b1, b2) =
+                            (codon[0] as usize, codon[1] as usize, codon[2] as usize);
                         *out_f = residues[usize::from(masks.forward[b0]) << 8
                             | usize::from(masks.forward[b1]) << 4
                             | usize::from(masks.forward[b2])];

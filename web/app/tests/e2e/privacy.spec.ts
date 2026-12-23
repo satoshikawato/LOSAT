@@ -335,6 +335,19 @@ const LEAKS: Readonly<Record<string, Leak>> = {
       });
     },
   },
+  // The address is taken away after the link is pressed: the element is still read as the link that it was.
+  'gone-address': {
+    reports: ['marker page'],
+    send: ({ address, marker }) => {
+      const link = Object.assign(document.body.appendChild(document.createElement('a')), { href: '/' });
+      link.addEventListener('click', (event) => event.preventDefault());
+      setTimeout(() => {
+        link.href = `${address}?${marker}`;
+        link.click();
+        link.removeAttribute('href');
+      });
+    },
+  },
   'changed-text': {
     reports: ['marker page'],
     send: ({ address, marker }) => {

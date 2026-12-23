@@ -411,11 +411,11 @@ export class NetworkLog {
  * In each page, the texts that Google's tag reads (docs/web/analytics.md) go to the test as they are set: every state and
  * address given to history, every title, each link's address, text, file name (`download`), id and classes, and each form's
  * name, id, address and the text (or value) of its buttons. The address of the page is in the events (`watch`). Each change
- * of the page is read where it was made: the value that it replaced (`oldValue`), the nodes that it adds or removes, and the
- * link, form, button or title that holds it (also one that a later change took it out of), each as it is when the changes
- * are read. So each value that such an attribute or piece of text has in the page is read, also one that the page sets for
- * one task only (a link added and removed, or changed and set back); a text that its pieces make only together for a moment
- * is not.
+ * of the page is read where it was made: the value that it replaced (`oldValue`), and, as they are when the changes are read,
+ * the nodes that it adds or removes and the link, form, button or title that holds it (also one that a later change took it
+ * out of); an element that had a link's address is read as a link. So each value that such an attribute or piece of text has
+ * in the page is read, also one that the page sets for one task only (a link added and removed, changed and set back, or
+ * whose address is taken away); a text that its pieces make only together for a moment is not.
  */
 function watchPlaces(): void {
   const tell = (globalThis as unknown as { __privacyPlace(text: string): Promise<void> }).__privacyPlace;

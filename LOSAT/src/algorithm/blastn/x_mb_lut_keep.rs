@@ -83,8 +83,8 @@
 //!
 //! Memory. Between two batches the loop holds the longest table built so far, and no build
 //! allocates a second table beside it (a longer build grows it; only a table below the mmap
-//! threshold may be copied, the old chunk held until the copy ends). A probe batch after a full batch
-//! keeps the full batch's table resident where the table was freed before; its peak (the kept
+//! threshold may be copied, the old chunk held until the copy ends). A probe batch after a full
+//! batch keeps the full batch's table resident where the table was freed before; its peak (the kept
 //! table, the probe batch's `next_pos` and the rest of a small batch) stays below the full
 //! batch's (the same table, a full batch's `next_pos` and the rest), so the search's peak is the
 //! full batch's as before. With LOSAT_X_BNLUTDROP a batch drops its tables before its traceback,
@@ -112,14 +112,14 @@
 //! A discontiguous CSR build that takes its `offsets` through the keep (`take_buffer`,
 //! `build_disc_mb_lookup_kept`) also takes the kept `qs` (`take_qs`, an empty vector when none is
 //! kept) and uses it where it allocated `qs` before (`qs_buffer`: `x_dc_csr::build`,
-//! `x_disc_lookup_par::csr_on_pool` and `csr_on_pool_steps`), emptied and grown to the elements
-//! the build allocates when it holds fewer (one form, with no rule of its own). The CSR gives its `qs` back when it is
-//! dropped (`x_dc_csr::Csr::x_kept_with_qs`, `give_back_qs`, after its `offsets`): kept when no
-//! `qs` is kept or the kept one has less room, else freed with the CSR. The query chunks of a split
-//! batch build their tables through the keep as batches do, so a chunk's CSR takes the `qs` of the
-//! chunk before (also in a search of one batch, when NCBI splits it: about 10 Mb of query or more
-//! at dc-megablast's chunks of 5,000,000 letters, or a smaller `CHUNK_SIZE`). No build follows the
-//! loop's last tables: once they are built (`search_query_batch`, where
+//! `x_disc_lookup_par::csr_on_pool` and `csr_on_pool_steps`), emptied and grown to the elements the
+//! build allocates when it holds fewer (one form, with no rule of its own). The CSR gives its `qs`
+//! back when it is dropped (`x_dc_csr::Csr::x_kept_with_qs`, `give_back_qs`, after its `offsets`):
+//! kept when no `qs` is kept or the kept one has less room, else freed with the CSR. The query
+//! chunks of a split batch build their tables through the keep as batches do, so a chunk's CSR
+//! takes the `qs` of the chunk before (also in a search of one batch, when NCBI splits it: about 10
+//! Mb of query or more at dc-megablast's chunks of 5,000,000 letters, or a smaller `CHUNK_SIZE`).
+//! No build follows the loop's last tables: once they are built (`search_query_batch`, where
 //! `BatchStage::x_last_tables`: the loop's last batch, or the last query chunk of a split last
 //! batch) the keep frees the `qs` it holds and takes none back from then on (`close_qs`), so a last
 //! CSR, which took the kept `qs`, frees its `qs` with its table where and when it did before the

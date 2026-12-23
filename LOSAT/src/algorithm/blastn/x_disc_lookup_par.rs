@@ -1543,9 +1543,9 @@ fn csr_on_pool(
     // EXPERIMENT (LOSAT_X_MBLUTKEEP): `x_offsets` is the batch loop's kept table or an empty vector.
     let mut offsets = super::x_dc_csr::x_offsets_buffer(x_offsets, cells + 1);
     // EXPERIMENT (LOSAT_X_CSRQSKEEP): `x_qs` is the batch loop's kept `qs` (grown to `total`
-    // elements when it has less room), or `None`. No NCBI counterpart (memory only). The owners' place phase
-    // writes each of the places `0 .. n_words` once (each owner its `base .. base + its words`)
-    // and nothing reads one before, so a kept `qs` needs no zeroing.
+    // elements when it has less room), or `None`. No NCBI counterpart (memory only). The owners'
+    // place phase writes each of the places `0 .. n_words` once (each owner its `base .. base +
+    // its words`) and nothing reads one before, so a kept `qs` needs no zeroing.
     let mut qs: Vec<u32> = super::x_mb_lut_keep::qs_buffer(x_qs, total);
     let ob = Shared {
         ptr: offsets.as_mut_ptr(),

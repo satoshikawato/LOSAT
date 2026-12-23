@@ -40,6 +40,7 @@ use super::{
     COMPRESSION_RATIO, X_HIT_AHEAD,
 };
 use crate::algorithm::blastn::lookup::TwoStageLookup;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// What the steps of the offset pairs of one subject chunk read that is the same for every pair,
 /// besides the batch's word finder (`prelim_subject::ScanBatch` or `special_subject`'s copy, passed
@@ -142,7 +143,8 @@ pub(super) struct PairExtendState<'s, N> {
 /// NCBI's `s_BlastNaExtend` runs (a megablast table whose lookup width is below the word size: a
 /// word to extend), diagnostics included (they print and count in this order); else NCBI's own
 /// other forms (`s_BlastNaExtendDirect` for a width equal to the word size, `s_BlastSmallNaExtend`
-/// for the small-query table), which keep the order before the switch.
+/// for the small-query table), which keep the order before the switch. With LOSAT_X_STATS the
+/// batches of each form are counted (`x_ext_first_print_summary`).
 pub(super) fn extend_offset_pairs<N: NegSteps>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
@@ -171,6 +173,9 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
     // (`s_BlastNaExtendDirect`) and :1486-1593 (`s_BlastSmallNaExtend`)
     let ext_first =
         x_bn_ext_first() && x.small_na_word.is_none() && scan.word_length > scan.lut_word_length;
+    if crate::utils::xstats::on() {
+        X_FORM_BATCHES[usize::from(ext_first)].fetch_add(1, Ordering::Relaxed);
+    }
     if ext_first {
         extend_pairs_in::<true, N>(
             scan,
@@ -190,6 +195,29 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
             offset_pairs_len,
             scan_pause_ns,
             track_scan_pause,
+        );
+    }
+}
+
+// No NCBI counterpart: the batches of offset pairs that `extend_offset_pairs` took in each form
+// (index 1: `EXT_FIRST`, 0: the order before LOSAT_X_BNEXTFIRST), counted only where
+// LOSAT_X_STATS is set (`xstats::on`) for `x_ext_first_print_summary`; they change no value NCBI
+// computes.
+static X_FORM_BATCHES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// EXPERIMENT (LOSAT_X_BNEXTFIRST, LOSAT_X_STATS): the summary line `main` prints at exit once a
+/// batch of offset pairs was extended: `[X_STATS] BNEXTFIRST ext_first=<batches> other=<batches>`,
+/// the batches that `extend_offset_pairs` took with the word extension first (NCBI's
+/// `s_BlastNaExtend`) and in the order before the switch. No NCBI counterpart: it prints counters
+/// and changes no value NCBI computes.
+pub(super) fn x_ext_first_print_summary() {
+    if !crate::utils::xstats::on() {
+        return;
+    }
+    let [other, ext_first] = X_FORM_BATCHES.each_ref().map(|c| c.load(Ordering::Relaxed));
+    if ext_first + other > 0 {
+        crate::report::ostream::diag_line!(
+            "[X_STATS] BNEXTFIRST ext_first={ext_first} other={other}"
         );
     }
 }

@@ -1705,7 +1705,10 @@ Rebuilding less:
   nothing to extend, NCBI's `s_BlastNaExtendDirect`) and the small-query table (NCBI's `s_BlastSmallNaExtend`, whose
   extension takes the context's bounds) are NCBI's own other functions, not a rule. Since #2294 the form also runs
   with LOSAT_DEBUG_BLASTN, the debug window and blastn traces, which then count and print the hits in its order (the
-  words that were found); it has no rule of its own and is not recorded (`LOSAT_X_REACH`).
+  words that were found); it has no rule of its own and is not recorded (`LOSAT_X_REACH`). With LOSAT_X_STATS a run
+  prints at exit `[X_STATS] BNEXTFIRST ext_first=<batches> other=<batches>`: the batches of offset pairs that
+  `extend_offset_pairs` extended in this form and in the order before (`=0`, or a table that NCBI extends with its other
+  functions); `LOSAT/tests/blastn_ext_first.rs` reads it.
   Evidence (workstation, Xeon 6338, one thread; the base = dev 9f630198e; every report identical): instructions
   (perf stat) MOB-suite's megablast 112.3 G -> 101.8 G (cycles x0.926), mlst's search (`example.fna` against the 225,777
   pubMLST alleles, word 32, lookup width 12) 3.33 G -> 3.02 G (x0.971), ABRicate (width 11 of 11, the form before)
@@ -1879,7 +1882,7 @@ Rebuilding less:
 - `LOSAT_X_BNTBRANGE=1` (BLASTN `-db`, every task, memory and time; in the strict set from the pull request that added
   it (perf/bn-tb-range, evidence at the end of this entry): on unless it is `0`)
   the traceback of a database search (`blastn/blast_engine/database.rs` `traceback_listed`) decodes every sequence
-  whose ambiguity runs are stored in order and end within it to BLASTNA only in the ranges of the HSPs the preliminary
+  that is not damaged (below) to BLASTNA only in the ranges of the HSPs the preliminary
   stage kept of it, as NCBI's partial fetch does: each HSP widened by 1024 bases on both sides within the sequence, sorted by start, and merged into the range
   before unless it starts more than 1024 bases after its end (`x_partial_ranges`; `BLAST_SetupPartialFetching`,
   blast_traceback.c:1320-1370, blast_seqsrc.c:467-519), with `FENCE_SENTRY` (201) before and after each range inside
@@ -1894,11 +1897,17 @@ Rebuilding less:
   blast_traceback.c:307-310, 516-520, 1651-1688). An alignment that met no fence read only decoded bytes, which are the
   whole decode's (the ambiguity runs applied in stored order, each to the ranges it overlaps), so values and order never
   change. NCBI turns partial fetching on per database (longest sequence at least 5000, mean length at least 2048,
-  seqsrc_seqdb.cpp:234-260). Since #2294 (SPD-S3, class `always`) every sequence takes the ranges, whatever its
-  length (the earlier minimum of 1 Mi bases and its test variable `LOSAT_X_BNTBRANGEMIN` are gone); a sequence whose
-  runs' offsets decrease or whose ambiguity data the whole rebuild reads past (`na8_runs_descend`, `reach`), where a
-  slice may not hold the whole sequence's letters, takes NCBI's lists in turn on the slices instead, as with the switch
-  `0` (the ambiguity runs are read before the choice, as the whole decode reads them). Test variables (not in the
+  seqsrc_seqdb.cpp:234-260). Since #2294 (SPD-S3, class `always`) every sequence that is not damaged takes the ranges,
+  whatever its length (the earlier minimum of 1 Mi bases and its test variable `LOSAT_X_BNTBRANGEMIN` are gone); its
+  ambiguity runs are decoded once, for the test below and the ranges. A damaged sequence, whose slices may not hold
+  the whole sequence's letters (its ambiguity runs' offsets decrease, `na8_runs_descend`, or its ambiguity data are
+  shorter than their count, `reach`; makeblastdb writes neither), takes the path of the switch `0`: where NCBI fetches
+  in parts (a gapped search of a database with partial fetching) NCBI's lists in turn on the slices, with data shorter
+  than their count the error of NCBI's read past them where a list meets a fence and else the check of the reports'
+  reads (`BlastnDatabase::overruns`); elsewhere (`-ungapped`, or a database without partial fetching) the whole
+  decode, or with data shorter than their count that error. Before #2294 a damaged sequence of 1 Mi bases or more
+  took the ranges instead, its lists traced at once (with data shorter than their count without the check of the
+  reports' reads): a fix toward NCBI on damaged databases. Test variables (not in the
   strict set, read once): `LOSAT_X_BNTBRANGEPAD=<bases>` NCBI's 1024 (16 to 1,048,576: the start of a
   gapped alignment reads up to 11 bases on each side of the seed outside the kernels' fence tests), so that the tests
   meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit (sequences in ranges, traced again whole, their bases,
@@ -4189,14 +4198,13 @@ Scheduling (each value computed by one thread with the original function; order 
   with the batch (`sfree`, `:1376`); a 4^12-cell table is 64 MiB, which glibc maps per batch and unmaps at the batch's
   end, so each batch faulted the table's pages in again (or in the prefault round of `LOSAT_X_MBLUTPREFAULT`) and each
   free unmapped them and flushed their TLB entries on every CPU of the search. With the switch the loop holds the
-  longest table built so far; the next build takes it when it is at least as long as the build's table, writes 0 to the
-  cells of its table that earlier builds wrote (on the search pool when the build runs on a pool of two threads or more;
-  the other cells are 0 already) and uses its first cells as its table. NCBI's `CBatchSizeMixer` alternates full batches
-  with small probe batches (megablast of 31,168 cDNAs: 18 tables of 4^12 cells, 19 of 4^8 or 4^11), so a probe batch's
-  table is the start of the kept one, and no build allocates a second table beside it (since #2294 a longer build
-  grows the kept one, its new cells written with 0 as the others, on the search pool when there is one; before, it
-  freed the kept one first and allocated a fresh one). The keep records the longest start of the table that builds wrote since it was last zeroed, so a
-  probe batch zeroes its own cells only and the rest of a full batch's cells wait for the next build that uses them
+  longest table built so far; every next build takes it, grows it when it is shorter than the build's table (since
+  #2294; before, a shorter one was freed for a fresh table), writes 0 to the cells of its table that earlier builds
+  wrote and to the cells it grew by (on the search pool when there is one; the other cells are 0 already) and uses its
+  first cells as its table. NCBI's `CBatchSizeMixer` alternates full batches with small probe batches (megablast of
+  31,168 cDNAs: 18 tables of 4^12 cells, 19 of 4^8 or 4^11), so a probe batch's table is the start of the kept one,
+  and no build allocates a second table beside it. The keep records the longest start of the table that builds wrote
+  since it was last zeroed, so a probe batch zeroes its own cells only and the rest of a full batch's cells wait for the next build that uses them
   (megablast of 1,775 cDNAs builds tables of 4^11, 4^8 and 4^12 cells; zeroing the whole 4^11 start for the 4^8 build
   cost 1.7 % of the run at one thread). The prefault round does not run on a kept table (its pages are mapped; the round
   writes zeros over zeros): the zeroing writes every cell of the build, also those past the start that builds wrote,
@@ -5445,7 +5453,9 @@ Scheduling (each value computed by one thread with the original function; order 
   print the values read) and in the strips folds of PAIRPAR and `LOSAT_X_PAIRPARDISC`; the off-diagonal
   retrieves (`scan_range`) stay walks. It has no rule of its own: the diagonal array (a query block of 8000
   letters or fewer) is NCBI's other structure, so it is not recorded (`LOSAT_X_REACH`; class `always` since
-  #2294). With the switch off the table has no bounds, an insert tests the
+  #2294). With LOSAT_X_STATS a run prints at exit `[X_STATS] DIAGLV hash_chunks=<n> bounds_chunks=<n>`: the
+  chunks whose reference fold read the diagonal hash and those of them whose table kept the bounds (none with `=0` or
+  with the diagnostics above); `LOSAT/tests/blastn_diag_lv.rs` reads it. With the switch off the table has no bounds, an insert tests the
   length of an empty vector, and the retrieves walk as before (callgrind, release: +0.005 to +0.10 %
   instructions against the base).
   The unit tests of `x_diag_lv.rs` check the bound invariant (`the_bounds_hold_under_inserts_advances_and_clears`:

@@ -184,8 +184,8 @@ mod besthit;
 // of a batch) and c++/src/algo/blast/core/blast_stat.c:2754-2784 (the ungapped Karlin block of
 // each context).
 // EXPERIMENT (LOSAT_X_QPREPPAR): both steps of `search_query_batch` as ordered maps on the
-// batch's search pool, or on the caller without one (a child module, so that it reads the private serial function and the
-// sentinel of this file).
+// batch's search pool, or on the caller without one (a child module, so that it reads the private
+// serial function and the sentinel of this file).
 #[path = "x_query_prep_par.rs"]
 mod x_query_prep_par;
 
@@ -357,6 +357,18 @@ pub fn x_query_prep_par_print_summary() {
 /// No NCBI counterpart: it prints counters and changes no value NCBI computes.
 pub fn x_qgroup_par_print_summary() {
     x_qgroup_par::print_summary();
+}
+
+/// EXPERIMENT (LOSAT_X_BNEXTFIRST, LOSAT_X_STATS): the summary line `main` prints at exit. No
+/// NCBI counterpart: it prints counters and changes no value NCBI computes.
+pub fn x_ext_first_print_summary() {
+    pair_extend::x_ext_first_print_summary();
+}
+
+/// EXPERIMENT (LOSAT_X_DIAGLV, LOSAT_X_STATS): the summary line `main` prints at exit. No NCBI
+/// counterpart: it prints counters and changes no value NCBI computes.
+pub fn x_diag_lv_print_summary() {
+    x_diag_lv::print_summary();
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGELOG): the summary line `main` prints at exit. No NCBI
@@ -3163,8 +3175,9 @@ pub(super) fn x_bn_ext_first() -> bool {
 }
 
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
-/// each sequence whose ambiguity runs are stored in order and end within it in the ranges of its
-/// HSPs only, as NCBI's partial fetch does (`database::traceback_listed`).
+/// each sequence that is not damaged (its ambiguity runs' offsets do not decrease and its
+/// ambiguity data are not shorter than their count) in the ranges of its HSPs only, as NCBI's
+/// partial fetch does (`database::traceback_listed`).
 pub(super) fn x_bn_tb_range() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNTBRANGE"))

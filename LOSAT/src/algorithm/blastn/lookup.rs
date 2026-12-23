@@ -1647,8 +1647,8 @@ fn build_mb_lookup(
     // EXPERIMENT (LOSAT_X_MBLUTKEEP): the batch loop's kept table (grown when it has fewer than
     // `table_size` cells), with every cell 0 (`x_resident`: its pages are mapped; the table is its
     // first `table_size` cells, `hashtable[..table_size]` below); a fresh zeroed table, as before,
-    // when nothing is kept (the loop's first build) or without a keep (`x_mb_lut_keep.rs`). With LOSAT_X_MB24 the cells are the first `x_table_words`
-    // words (`hashtable[..x_table_words]`).
+    // when nothing is kept (the loop's first build) or without a keep (`x_mb_lut_keep.rs`). With
+    // LOSAT_X_MB24 the cells are the first `x_table_words` words (`hashtable[..x_table_words]`).
     let (mut hashtable, x_resident, x_dirty) = match x_keep {
         Some(keep) => keep.take(x_table_words, x_mb_lookup_par::pool_threads().is_some()),
         None if x_csr_layout => (Vec::new(), false, 0),

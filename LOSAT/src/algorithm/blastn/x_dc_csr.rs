@@ -278,8 +278,8 @@ impl Csr {
 /// No NCBI counterpart (tests only, LOSAT_X_CSRQSKEEP): `build` (one CSR build, given the kept `qs`
 /// it passes to `x_mb_lut_keep::qs_buffer`) on a kept `qs` of stale values with exactly the room
 /// that `fresh` (the same build given `None`) allocated, which it takes, and on one an element
-/// shorter, which it frees for a fresh one: both give `fresh`'s arrays (a build that allocated
-/// nothing, with no words, gets the keep's empty vector only). Panics on a difference.
+/// shorter, which it grows to the build's length: both give `fresh`'s arrays (a build that
+/// allocated nothing, with no words, gets the keep's empty vector only). Panics on a difference.
 #[cfg(test)]
 pub(super) fn x_assert_same_on_a_kept_qs(
     fresh: &Csr,
@@ -302,7 +302,7 @@ pub(super) fn x_assert_same_on_a_kept_qs(
     assert_eq!(on_kept.qs.as_ptr(), ptr, "{what}: the kept qs taken");
     let short = build(Some(vec![STALE; room - 1]));
     assert!(short.x_same_arrays(fresh), "{what}: on a kept qs too small");
-    assert!(short.qs.capacity() >= room, "{what}: a fresh qs");
+    assert!(short.qs.capacity() >= room, "{what}: the kept qs grown");
 }
 
 /// No NCBI counterpart (layout only): EXPERIMENT (LOSAT_X_BNCSRPACK) the head of a CSR in one of
@@ -950,9 +950,9 @@ pub(super) fn build(
     // SAFETY: `cells < cells + 1`; `offsets[cells]` is no cell's end.
     unsafe { *ob.add(cells) = total };
     // EXPERIMENT (LOSAT_X_CSRQSKEEP): `x_qs` is the batch loop's kept `qs` (grown to the words when
-    // it has less room), or `None`. No NCBI counterpart (memory only). The place pass below writes each
-    // of the places `0 .. n_words` once (the runs partition them) before anything reads one, so
-    // a kept `qs` needs no zeroing.
+    // it has less room), or `None`. No NCBI counterpart (memory only). The place pass below writes
+    // each of the places `0 .. n_words` once (the runs partition them) before anything reads one,
+    // so a kept `qs` needs no zeroing.
     let mut qs: Vec<u32> = super::x_mb_lut_keep::qs_buffer(x_qs, n_words);
     let qb = qs.as_mut_ptr();
     each_word(words, |cell, index| {

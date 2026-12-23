@@ -604,8 +604,12 @@ pub(super) fn prelim_chunk_hits<const UNGAPPED: bool>(
         // a bucket whose cells all lie below the level bound, unless diagnostics print what
         // they read (the walk is what they print). It has no rule of its own, so it is not
         // recorded (`LOSAT_X_REACH`): the diagonal array (`use_array_indexing`, NCBI's other
-        // structure) has no chain to walk.
+        // structure) has no chain to walk. With LOSAT_X_STATS the chunks that read the diagonal
+        // hash are counted, with the bounds or without (`x_diag_lv::print_summary`).
         let x_lv_ref = diag_hash.x_lv_on() && !scan.diagnostics;
+        if crate::utils::xstats::on() && !use_array_indexing {
+            x_diag_lv::x_count_chunk(x_lv_ref);
+        }
         // EXPERIMENT (LOSAT_X_DIAGLV2): the reference folds called below
         // (`pair_extend::extend_offset_pairs`, `na_scan::scan_na_lookup`) never read the memo (the
         // strips stage of dc-megablast records its own side). Recorded only when LOSAT_X_REACH is

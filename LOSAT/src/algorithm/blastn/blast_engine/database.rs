@@ -1632,21 +1632,27 @@ where
 /// 'B' (`mask_hard_letters`; NCBI's fetch with `check_oid_exclusion` applies the masks,
 /// seqsrc_seqdb.cpp:324-353), the masks read with the sequence (`BlastnDatabase::sequence_masks`).
 ///
-/// Where NCBI fetches parts of a sequence (`gapped`: a search with a traceback, whose fetch alone
-/// NCBI makes in parts; `SeqDb::supports_partial_fetching`) and the slices'
-/// letters can differ from the whole sequence's (`seqdb::na8_runs_descend`: only a damaged
-/// database), the sequence is decoded in the ranges of its kept HSPs (`x_partial_ranges`) with
-/// fences, and its lists (`lists`: NCBI's batch of the sequence, one list per query, in the
-/// order NCBI traces them) are traced on them in turn until one meets a fence; that list and
-/// every later one are traced on the whole sequence, as NCBI's traceback does. Each list then
-/// gives its own result.
+/// A damaged sequence is one whose slices' letters can differ from the whole sequence's: its
+/// ambiguity runs' offsets decrease (`seqdb::na8_runs_descend`) or its ambiguity data are shorter
+/// than their count (`reach`); makeblastdb writes neither. Where NCBI fetches parts of a sequence
+/// (`partial`: `gapped`, a search with a traceback, whose fetch alone NCBI makes in parts, and
+/// `SeqDb::supports_partial_fetching`), a damaged sequence is decoded in the ranges of its kept
+/// HSPs (`x_partial_ranges`) with fences, and its lists (`lists`: NCBI's batch of the sequence,
+/// one list per query, in the order NCBI traces them) are traced on them in turn until one meets
+/// a fence: that list and every later one are traced on the whole sequence, as NCBI's traceback
+/// does. With ambiguity data shorter than their count the search then ends with the error of
+/// NCBI's read past them (`overrun_error`), and where no list meets a fence the reports' reads of
+/// the subject are checked (`BlastnDatabase::overruns`). Each list gives its own result. Without
+/// `partial` a damaged sequence is decoded whole, or with ambiguity data shorter than their count
+/// the search ends with that error.
 ///
-/// EXPERIMENT (LOSAT_X_BNTBRANGE): a sequence whose ambiguity runs are stored in order and end
-/// within it (every sequence that the lists in turn above do not take) is decoded in the ranges
-/// of its kept HSPs only (`spans`: `[from, to)` on the sequence; `x_partial_ranges`), with fences;
-/// when a traceback alignment meets one, the sequence is decoded whole and traced again from
-/// `kept`. Its slices have the whole sequence's letters, so the alignments that meet no fence are
-/// those of the whole sequence, and the lists traced at once give what they give in turn.
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): every sequence that is not damaged, of any length, `partial`
+/// or not, is decoded in the ranges of its kept HSPs only (`spans`: `[from, to)` on the sequence;
+/// `x_partial_ranges`), with fences (without `partial` the ranges hold the whole fetch's letters),
+/// its runs decoded once (`x_nucleotide_blastna_ranges_of`); when a traceback alignment meets a
+/// fence, the sequence is decoded whole and traced again from `kept`. Its slices have the whole
+/// sequence's letters, so the alignments that meet no fence are those of the whole sequence, and
+/// the lists traced at once give what they give in turn. With `=0` it is decoded whole.
 ///
 /// EXPERIMENT (LOSAT_X_BNQGANY): with `parallel` and `by_weight` (the batch's
 /// `x_qgroup_batch`, which with `parallel` holds only under LOSAT_X_BNQGANY and
@@ -1715,11 +1721,16 @@ where
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
         // The letters of NCBI's partial fetch of `ranges` (with fences). Where NCBI fetches whole
         // (`partial` false; EXPERIMENT LOSAT_X_BNTBRANGE) the ranges keep the whole sequence's
-        // letters.
-        let slices = |ranges: &[(usize, usize)]| -> Result<Vec<u8>> {
-            let mut blastna = stored
-                .x_nucleotide_blastna_ranges(0, ranges, partial)
-                .map_err(fetch_error)?;
+        // letters. `whole_runs`: the runs of the whole sequence where they do not descend and no
+        // read passes their data (EXPERIMENT LOSAT_X_BNTBRANGE: decoded once), else `None`.
+        let slices = |ranges: &[(usize, usize)],
+                      whole_runs: Option<&[crate::seqdb::AmbiguityRun]>|
+         -> Result<Vec<u8>> {
+            let mut blastna = match whole_runs {
+                Some(runs) => stored.x_nucleotide_blastna_ranges_of(0, ranges, partial, runs),
+                None => stored.x_nucleotide_blastna_ranges(0, ranges, partial),
+            }
+            .map_err(fetch_error)?;
             if let Some(masks) = &masks {
                 mask_hard_letters(&mut blastna, masks, ranges);
             }
@@ -1742,10 +1753,12 @@ where
         // EXPERIMENT (LOSAT_X_BNTBRANGE): every sequence whose slices are the whole sequence's.
         if x_ranged && !damaged {
             let ranges = shared::x_partial_ranges(spans(kept), length);
-            let blastna = slices(&ranges)?;
+            let blastna = slices(&ranges, Some(&runs))?;
             let traced = on_slices(scratch, &blastna, kept);
             drop(blastna);
-            x_tb_range_count(length, &ranges, traced.is_none());
+            if x_tb_range_log() {
+                x_tb_range_count(length, &ranges, traced.is_none());
+            }
             if let Some(result) = traced {
                 x_done_block(stored);
                 return Ok(result.map(Traced::One));
@@ -1762,7 +1775,7 @@ where
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
             // NCBI's batch of the sequence, its lists in turn: on the slices until a list meets a
             // fence; NCBI then fetches the whole sequence once, for that list and the later ones.
-            let blastna = slices(&shared::x_partial_ranges(spans(kept), length))?;
+            let blastna = slices(&shared::x_partial_ranges(spans(kept), length), None)?;
             let mut whole: Option<Vec<u8>> = None;
             let mut traced = Vec::new();
             for list in lists(kept) {
@@ -1945,9 +1958,17 @@ fn x_blastna_whole(
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): sequences decoded in ranges, those traced again whole, their
-/// bases and the bases of their ranges (`x_tb_range_print_summary`).
+/// bases and the bases of their ranges (`x_tb_range_print_summary`), counted only where
+/// LOSAT_X_BNTBRANGELOG is `1` (`x_tb_range_log`).
 static X_TB_RANGE_COUNTS: [std::sync::atomic::AtomicU64; 4] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+/// No NCBI counterpart: whether LOSAT_X_BNTBRANGELOG is `1` (read once): only then are the
+/// sequences of LOSAT_X_BNTBRANGE counted and their line printed.
+fn x_tb_range_log() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOSAT_X_BNTBRANGELOG").is_some_and(|v| v == "1"))
+}
 
 fn x_tb_range_count(length: usize, ranges: &[(usize, usize)], fenced: bool) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -1961,7 +1982,7 @@ fn x_tb_range_count(length: usize, ranges: &[(usize, usize)], fenced: bool) {
 /// EXPERIMENT (LOSAT_X_BNTBRANGELOG=1): one stderr line with the counts of LOSAT_X_BNTBRANGE.
 pub(super) fn x_tb_range_print_summary() {
     use std::sync::atomic::Ordering::Relaxed;
-    if std::env::var_os("LOSAT_X_BNTBRANGELOG").is_none_or(|v| v != "1") {
+    if !x_tb_range_log() {
         return;
     }
     let [ranged, fenced, bases, in_ranges] = X_TB_RANGE_COUNTS.each_ref().map(|c| c.load(Relaxed));

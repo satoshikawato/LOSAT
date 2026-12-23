@@ -3,10 +3,13 @@
 //! size): the report of each lookup width and stride, with `-subject` and `-db`, equals the
 //! report with `=0` at one thread, with the diagnostics on too (`LOSAT_DEBUG_BLASTN`: they take the
 //! same form), and the default's at four threads. The switch has no rule of its own (NCBI's widths
-//! choose the form), so it is not recorded (`LOSAT_X_REACH`). Which width a search gets is
-//! NCBI's choice from the word size and the query's words (`BlastChooseNaLookupTable`,
-//! blast_nalookup.c:46-180, and the stride `word_length - lut_word_length + 1`, :1334). That those
-//! bytes equal NCBI's is the business of the fixture suites.
+//! choose the form), so it is not recorded (`LOSAT_X_REACH`); the form each batch took is counted
+//! with `LOSAT_X_STATS` (`[X_STATS] BNEXTFIRST ext_first= other=`): at one thread every batch
+//! takes the word extension first where the width is below the word size, none elsewhere or with
+//! `=0`. Which width a search gets is NCBI's choice from the word size and the query's words
+//! (`BlastChooseNaLookupTable`, blast_nalookup.c:46-180, and the stride
+//! `word_length - lut_word_length + 1`, :1334). That those bytes equal NCBI's is the business of
+//! the fixture suites.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,6 +17,7 @@ use std::process::Command;
 mod reach_support;
 
 const SWITCH: &str = "LOSAT_X_BNEXTFIRST";
+const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
 
 fn fasta(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -80,7 +84,7 @@ fn search(
     options: &[&str],
     threads: u32,
     vars: &[(&str, &str)],
-) -> Vec<u8> {
+) -> (Vec<u8>, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("LOSAT_") && name != "LOSAT_BLASTX_WORKER_LOG" {
@@ -98,12 +102,31 @@ fn search(
         .envs(vars.iter().copied())
         .output()
         .expect("run LOSAT");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
         output.status.success(),
-        "{options:?} {vars:?} threads {threads}: {}",
-        String::from_utf8_lossy(&output.stderr)
+        "{options:?} {vars:?} threads {threads}: {stderr}"
     );
-    output.stdout
+    (output.stdout, stderr)
+}
+
+/// The batches of offset pairs extended with the word extension first and in the other order
+/// (`[X_STATS] BNEXTFIRST ext_first=<n> other=<n>`, with `LOSAT_X_STATS`); `(0, 0)` without the
+/// line (no batch).
+fn form_batches(stderr: &str) -> (u64, u64) {
+    let Some(line) = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("[X_STATS] BNEXTFIRST "))
+    else {
+        return (0, 0);
+    };
+    let field = |name: &str| -> u64 {
+        line.split_whitespace()
+            .find_map(|word| word.strip_prefix(name))
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| panic!("no {name} in {line:?}"))
+    };
+    (field("ext_first="), field("other="))
 }
 
 /// Each (query letters of Sakai from 1 Mb, options, the width and stride NCBI takes for it,
@@ -192,24 +215,35 @@ fn the_word_extension_first_gives_the_same_report() {
         .expect("write the query");
         for subjects in [("-subject", subject.as_path()), ("-db", db.as_path())] {
             let what = format!("{what} {}", subjects.0);
-            let expected = search(&query, subjects, options, 1, &[(SWITCH, "0")]);
+            let (expected, stderr) = search(&query, subjects, options, 1, &[(SWITCH, "0"), STATS]);
             assert!(!expected.is_empty(), "{what}: no hits");
+            let (ext_first, other) = form_batches(&stderr);
+            assert!(
+                ext_first == 0 && other > 0,
+                "{what} =0: the form:\n{stderr}"
+            );
             let reach = reach_support::Reach::new("extfirst");
-            let report = search(&query, subjects, options, 1, &[reach.var()]);
+            let (report, stderr) = search(&query, subjects, options, 1, &[reach.var(), STATS]);
             assert!(report == expected, "{what}: default differs");
             assert_eq!(reach.sides(SWITCH), (false, false), "{what}: recorded");
+            // Every batch in the form of the table's widths.
+            let (ext_first, other) = form_batches(&stderr);
+            assert!(
+                (ext_first > 0, other > 0) == (extends, !extends),
+                "{what}: the form:\n{stderr}"
+            );
             // The diagnostics count and print in the form's order; the report is the same.
             if extends && subjects.0 == "-subject" {
                 let debug = ("LOSAT_DEBUG_BLASTN", "1");
-                let expected = search(&query, subjects, options, 1, &[(SWITCH, "0"), debug]);
-                let report = search(&query, subjects, options, 1, &[debug]);
+                let (expected, _) = search(&query, subjects, options, 1, &[(SWITCH, "0"), debug]);
+                let (report, _) = search(&query, subjects, options, 1, &[debug]);
                 assert!(
                     report == expected,
                     "{what} LOSAT_DEBUG_BLASTN: default differs"
                 );
             }
             // The pool's stages at more threads.
-            let report = search(&query, subjects, options, 4, &[]);
+            let (report, _) = search(&query, subjects, options, 4, &[]);
             assert!(report == expected, "{what} threads 4: default differs");
         }
     }

@@ -159,6 +159,7 @@ pub(super) fn print_object(
         cut: u32::MAX,
         headers: None,
         kept: None,
+        query_bioseqs: None,
     };
     let queries = object_queries(
         inputs,

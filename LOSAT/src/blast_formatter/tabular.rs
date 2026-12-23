@@ -4734,6 +4734,7 @@ pub(super) fn print_object(
         cut: inputs.hitlist,
         headers: subject_headers.then(|| inputs.subject_index.get()),
         kept: None,
+        query_bioseqs: None,
     };
     let queries = object_queries(
         inputs,
@@ -5302,7 +5303,11 @@ const UNRESOLVED_FRAME: &str =
 /// flush this object makes (`held`, each the Seq-aligns that its pruning reads; empty
 /// elsewhere): NCBI makes that report's `Hit`s at the flush, after this object's prefetch and
 /// before the result sets of this object that join or follow it, so the rows of `held` are the
-/// first of the plan's result sets and the prefetch does not read them.
+/// first of the plan's result sets and the prefetch does not read them; and of an XML2/JSON
+/// object 2..N of query locations, the query data source of its scope (`query_bioseqs`: the
+/// held reports' query Bioseqs and the earlier objects' that its lookups find), which the
+/// lookups of its replay ask first, as those of query Bioseqs ask theirs
+/// (`ScopeBioseqs::query_bioseqs_holding`; `None` elsewhere).
 #[derive(Clone, Copy)]
 pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) sets: &'p [std::ops::Range<usize>],
@@ -5314,6 +5319,7 @@ pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) cut: u32,
     pub(super) headers: Option<u32>,
     pub(super) kept: Option<&'p KeptAnswers>,
+    pub(super) query_bioseqs: Option<&'p ScopeBioseqs<'p, 'a>>,
 }
 
 /// The queries `queries` of an object whose `-subject` Bioseqs are `subjects` as every output
@@ -5328,7 +5334,7 @@ pub(super) fn object_queries<'r>(
     queries: &'r Queries,
     subjects: &[Bioseq<'r>],
     format: FormatsName,
-    aligns: Option<PrefetchAligns<'_, '_>>,
+    aligns: Option<PrefetchAligns<'_, 'r>>,
 ) -> Result<Vec<QueryEntry<'r>>> {
     match queries {
         Queries::SeqLocList(_) => match located_queries(
@@ -5394,7 +5400,7 @@ pub(super) fn located_queries<'r>(
     inputs: &ScopeInputs<'_>,
     subjects: &[Bioseq<'r>],
     queries: &'r Queries,
-    aligns: Option<PrefetchAligns<'_, '_>>,
+    aligns: Option<PrefetchAligns<'_, 'r>>,
 ) -> Result<Located<'r>> {
     located_in(inputs, subjects, queries, false, aligns).map(|(located, _)| located)
 }
@@ -5428,7 +5434,7 @@ fn located_in<'r>(
     subjects: &[Bioseq<'r>],
     queries: &'r Queries,
     archive: bool,
-    aligns: Option<PrefetchAligns<'_, '_>>,
+    aligns: Option<PrefetchAligns<'_, 'r>>,
 ) -> Result<(Located<'r>, Option<Vec<usize>>)> {
     let ScopeInputs {
         database,
@@ -5464,11 +5470,19 @@ fn located_in<'r>(
             }
         }
         let mut scope = SubjectScope::new(inputs.loaders.object_ranks(), subjects, &locations);
-        // NCBI's query data source holds no Bioseq of query locations.
+        // NCBI's query data source holds no Bioseq of query locations: of an XML2/JSON object
+        // 2..N, the held reports' and the earlier objects' query Bioseqs (`query_bioseqs`).
+        let query_bioseqs = aligns.and_then(|aligns| aligns.query_bioseqs);
+        let queries_hold = |own: &OwnKeys, id: &ParsedSeqId, blockers: NameBlockers<'_>| {
+            query_bioseqs.and_then(|scope| scope.query_bioseqs_holding(own, id, blockers))
+        };
         let held = ScopeHeld {
             subjects,
-            queries: &[],
-            queries_hold: None,
+            queries: query_bioseqs.map_or(&[], |scope| scope.queries),
+            queries_hold: match query_bioseqs {
+                Some(_) => Some(&queries_hold),
+                None => None,
+            },
         };
         let plan = if archive { None } else { aligns.as_ref() };
         // An XML2/JSON object 2..N starts from the answers that the document's one scope keeps,

@@ -432,6 +432,15 @@ pub(crate) fn asks_name_blockers(id: &ParsedSeqId) -> bool {
     only_name_lookup(id).is_some_and(|(_, prefix)| prefix.is_some())
 }
 
+/// Calls `emit` with each key that [`ScopeIndex::add`] notes for `id`: its own keys
+/// ([`OwnKeys`]), then the keys that `weak_keys` gives for the ids that find it
+/// (`for_each_kind_key`), for a store that lists every Bioseq of a key beside its index
+/// (`blast_formatter`'s `EarlierStore`).
+pub(crate) fn index_keys(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
+    OwnKeys::of(id).keys().iter().for_each(|&key| emit(key));
+    for_each_kind_key(id, emit);
+}
+
 /// Calls `emit` with each key of `id` that `weak_keys` gives for the ids that find it.
 fn for_each_kind_key(id: &ParsedSeqId, mut emit: impl FnMut(u64)) {
     if let Some((own, _)) = version_keys(id) {

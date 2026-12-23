@@ -206,6 +206,7 @@ pub(super) fn print_object(
         cut: inputs.hitlist,
         headers: None,
         kept: None,
+        query_bioseqs: None,
     };
     let queries = object_queries(
         inputs,

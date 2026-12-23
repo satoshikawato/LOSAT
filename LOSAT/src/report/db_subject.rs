@@ -11404,12 +11404,18 @@ impl HitLoads {
             let subjects = match keys {
                 ReportKeys::Pairwise(reads) => {
                     debug_assert!(run.after.is_pairwise());
+                    // The scope of the report's batch gives a query for a hit's id: no load,
+                    // nothing thrown, as in a table (`CallReads::found`).
                     loads.pairwise_report(
                         run,
                         reads,
-                        (&parsed, (&holder_record, holders)),
+                        (
+                            &parsed,
+                            &|key| call.found(report, key),
+                            (&holder_record, holders),
+                        ),
                         (ended, &mut *walk),
-                        (&mut loaded, &mut passed, &mut counted),
+                        (&mut loaded, &mut passed, &mut counted, &mut found_keys),
                     );
                     continue;
                 }
@@ -12482,33 +12488,40 @@ impl HitLoads {
     /// (`HitLoad::Shown`: an alignment of it ends nothing); every subject that neither loads is
     /// passed. A hit's first subject that a read gives is `loaded` (its holder noted, or none where
     /// it loads itself: `note_shown`, `note_own`), the copies in its hit `counted`, as the other
-    /// reports' (`HitLoads::after`).
+    /// reports' (`HitLoads::after`). A hit with parsed Seq-ids whose first subject the scope of the
+    /// report's batch finds as a query (`found`, [`CallReads::found`]) is read from that query's
+    /// Bioseq: it loads nothing, throws nothing, looks no title up and notes no row, and its
+    /// subjects are `found_keys`, as in the walk's other reports (line DBID dlz-thr-f0: the hit of
+    /// a subject whose lookup throws on its id had thrown where NCBI writes the query's record).
     fn pairwise_report<'p>(
         &mut self,
         run: RunThrow,
         reads: &PairwiseReads,
-        (parsed, holder_record): (
+        (parsed, found, holder_record): (
             &impl Fn(usize) -> Option<&'p ParsedSubject>,
+            &impl Fn(usize) -> bool,
             (
                 &impl Fn(DbSequence) -> Option<&'p ParsedSubject>,
                 HolderLines<'_>,
             ),
         ),
         (ended, walk): (&std::cell::Cell<bool>, &mut ScopeWalk),
-        (loaded, passed, counted): (
+        (loaded, passed, counted, found_keys): (
+            &mut rustc_hash::FxHashSet<usize>,
             &mut rustc_hash::FxHashSet<usize>,
             &mut rustc_hash::FxHashSet<usize>,
             &mut rustc_hash::FxHashSet<usize>,
         ),
     ) {
         /// What the report's reads of a hit gave so far: its own record, with the load's answer
-        /// (`HitLoad::Loaded`, or `HitLoad::Placed` from a place before the lookup), a throw, or
-        /// another sequence.
+        /// (`HitLoad::Loaded`, or `HitLoad::Placed` from a place before the lookup), a throw,
+        /// another sequence, or the query Bioseq that the batch's scope finds for its id.
         #[derive(Clone, Copy)]
         enum Read {
             Loads(HitLoad),
             Throws,
             Shown(ShownInstead),
+            Found,
         }
         let first = |hit: usize| reads.hits[hit].first().copied().and_then(parsed);
         let state = std::cell::RefCell::new(vec![None::<Read>; reads.hits.len()]);
@@ -12525,10 +12538,12 @@ impl HitLoads {
         // threw at a read before is looked up again (a holder may have been loaded since).
         let read = |hit: usize| {
             let mut state = state.borrow_mut();
-            if let Some(done @ (Read::Loads(_) | Read::Shown(_))) = state[hit] {
+            if let Some(done @ (Read::Loads(_) | Read::Shown(_) | Read::Found)) = state[hit] {
                 return done;
             }
             let now = match first(hit) {
+                // The scope finds a query for the hit's id before the data loader is asked.
+                Some(_) if reads.hits[hit].first().is_some_and(|&key| found(key)) => Read::Found,
                 Some(subject) => {
                     let (load, place) = walk.borrow_mut().load_place(subject);
                     if let Some(slot) = places.borrow_mut().get_mut(hit) {
@@ -12626,7 +12641,7 @@ impl HitLoads {
                             line: places[hit].map_or(NO_LINE, |(_, line)| line),
                             target: subject.target,
                         },
-                        Read::Throws => return None,
+                        Read::Throws | Read::Found => return None,
                     };
                     Some((key, subject.id_handle(), row))
                 }),
@@ -12662,6 +12677,7 @@ impl HitLoads {
                     loaded.insert(first);
                     counted.extend(copies);
                 }
+                (Some(Read::Found), Some(_)) => found_keys.extend(keys.iter().copied()),
                 _ => passed.extend(keys),
             }
         }

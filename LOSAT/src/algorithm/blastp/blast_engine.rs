@@ -11052,11 +11052,12 @@ struct BlastpReports<'a> {
 /// `shared::BatchPrefetch::warns_among` of each later call, with its finds: `call_share`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct BatchOthers {
-    /// Whether a subject of theirs throws on its id at the prefetch
-    /// (`shared::BatchPrefetch::prefetch_fails_among`): the reports of every call of the batch then
-    /// load what it did not (`shared::BatchPrefetch::loads_one_by_one`). A load that throws on the
-    /// taxonomy database changes no call's loads (it writes no text; each call's own
-    /// `shared::BatchPrefetch` leaves it out too).
+    /// Whether a subject of theirs throws on its id at the prefetch, one that no query of the
+    /// batch's scope takes (`shared::BatchPrefetch::prefetch_fails_in`, `call_share`): the reports
+    /// of every call of the batch then load what it did not
+    /// (`shared::BatchPrefetch::loads_one_by_one`). A load that throws on the taxonomy database
+    /// changes no call's loads (it writes no text; each call's own `shared::BatchPrefetch` leaves
+    /// it out too).
     pub(super) prefetch_fails: bool,
 }
 
@@ -13831,7 +13832,14 @@ fn search_call<'a>(
 ///   subjects that the call's own prefetch reaches, not one that a query of the batch's scope
 ///   takes (NCBI's one scope finds it; line DBID item dlzpdb, fix round 9: rows btd.dl.fa,
 ///   btd.dl.fb, btd.dl.mfa, btd.dl.mfb, where the writer had written the warning of a subject
-///   that only another call reported, found as a query);
+///   that only another call reported, found as a query); asked only with `warning` (false for
+///   the batch's first call, whose own prefetch decides its warning, `psi_round`'s
+///   `shared_prefetch`);
+/// - whether a subject of the call whose lookup throws on its id fails the batch's prefetch, after
+///   which every call's reports load one by one (`ListedTitles::prefetch_fails`, by the same
+///   finds: not one that the batch's scope finds as a query; `BlastpReports::batch_others`; line
+///   DBID dlz-thr-f0, where such a subject found as a query had made the other calls' reports load
+///   one by one);
 /// - with `pass` (`skip`: the ordinal ids taken by a call before, which it takes), the subjects of
 ///   the call's results (`db_subject::CallReads::batch_pass`) that its own prefetch would load from
 ///   `-db` (`ListedTitles::pass_subjects`): not those that the scope finds as a query
@@ -13841,8 +13849,8 @@ fn search_call<'a>(
 ///   that call records once).
 ///
 /// Where the call's reported subjects cannot fail the prefetch (no lookup throws on an id and no
-/// load throws: `ListedTitles::prefetch_may_warn`), its warning is false without being asked, and a
-/// call without `pass` makes no finds.
+/// load throws: `ListedTitles::prefetch_may_warn`), its warning and failure are false without being
+/// asked, and a call without `pass` makes no finds.
 /// The finds read the run's formats (`formats`) as the call's own steps do: a format that fails
 /// alone is left out of the walks that note the finds (`query_bioseq::HeldRefusals`, whose held
 /// errors the call's own step makes again); where a format fails the call, the call's own step
@@ -13855,13 +13863,13 @@ fn call_share(
     (database, xml): (&database::BlastpDatabase, bool),
     (ranges, reports): (&BlastpRanges<'_>, &BlastpReports<'_>),
     formats: &[crate::api::local_blast::FormatOutput<'_>],
-    pass: Option<&mut std::collections::HashSet<u32>>,
-) -> Result<(bool, Vec<crate::report::db_subject::PassSubject>)> {
+    (pass, warning): (Option<&mut std::collections::HashSet<u32>>, bool),
+) -> Result<(bool, bool, Vec<crate::report::db_subject::PassSubject>)> {
     let Some(listed) = searched.listed_subjects.as_ref() else {
-        return Ok((false, Vec::new()));
+        return Ok((false, false, Vec::new()));
     };
     let Some(held) = searched.titles.take() else {
-        return Ok((false, Vec::new()));
+        return Ok((false, false, Vec::new()));
     };
     let mut titles = held.listed(listed, database);
     // Whether the call's reported subjects can fail the batch's prefetch at all
@@ -13871,7 +13879,7 @@ fn call_share(
     let may_warn = titles.prefetch_may_warn(database, &searched.hit_lists, &searched.query_batches);
     if pass.is_none() && !may_warn {
         searched.titles = Some(titles.held());
-        return Ok((false, Vec::new()));
+        return Ok((false, false, Vec::new()));
     }
     let seen = titles.seen_state();
     let hit_lists = &searched.hit_lists;
@@ -13927,14 +13935,21 @@ fn call_share(
         .unwrap_or_default(),
         None => Vec::new(),
     };
-    let warns = if may_warn {
+    let warns = if may_warn && warning {
         titles.prefetch_warns(database, hit_lists, batch_scopes)
     } else {
         Ok(false)
     };
+    // A lookup that throws on its id is one of `may_warn`'s causes: none where it is false.
+    let fails = may_warn
+        && searched.query_batches.iter().any(|batch| {
+            hit_lists
+                .get(batch.searched.clone())
+                .is_some_and(|lists| titles.prefetch_fails(lists, batch.searched.clone()))
+        });
     titles.restore_seen(seen);
     searched.titles = Some(titles.held());
-    Ok((warns?, subjects))
+    Ok((warns?, fails, subjects))
 }
 
 /// A call's prefetch (`run_call`): NCBI's `BlastFormatter_PreFetchSequenceData` before its

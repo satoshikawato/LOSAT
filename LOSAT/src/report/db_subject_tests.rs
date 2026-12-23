@@ -4106,6 +4106,72 @@ fn a_pairwise_report_loads_its_descriptions_then_its_alignments() {
     assert_eq!(later.load(5), HitLoad::Unread);
 }
 
+// Line DBID dlz-thr-f0 (NCBI BLAST+ 2.17.0, probes `ud.f0` to `ud.f4` and `py.f0`, with
+// `PRE_FETCH_SEQS_LIMIT=0` too): a hit of a pairwise report that loads one by one whose subject
+// the scope of the report's batch finds as a query (`CallReads::found`) loads nothing and throws
+// nothing, though the lookup of its id throws (NCBI's scope gives the query's Bioseq before its
+// data loader is asked), nor do the copies in it; a later hit that is not found still throws.
+#[test]
+fn a_pairwise_report_neither_loads_nor_throws_a_found_subject() {
+    let throws = || {
+        Some(FoundInstead::ThrowsOnId(
+            crate::ncbi_exception::NcbiException::new(
+                crate::seqdb::isam::OBJECT_ID_GET_ID,
+                "Invalid choice selection",
+            ),
+        ))
+    };
+    let plain = |accession: &str| ParsedSubject::new(one_defline(vec![gb(accession, 1)])).unwrap();
+    // 0 and 2 throw on their ids; 3 is a copy shown in 0's hit.
+    let parsed: Vec<ParsedSubject> = vec![
+        plain("AAA00001").found_instead(throws()),
+        plain("AAA00002"),
+        plain("AAA00003").found_instead(throws()),
+        plain("AAA00004"),
+    ];
+    let subject = |key: usize| parsed.get(key);
+    let report = |hits: Vec<Vec<usize>>| {
+        let shown = hits.len();
+        ReportKeys::Pairwise(PairwiseReads {
+            hits,
+            described: (0..shown).collect(),
+            aligned: shown,
+        })
+    };
+    for (after, ends) in [
+        (AfterThrow::SkipsAlignment { html: false }, false),
+        (AfterThrow::EndsAtAlignment { html: false }, true),
+    ] {
+        // The scope finds 0: its hit (with the copy 3) is passed over, 1 loads, 2 throws (and
+        // ends the run at its alignment with outfmt 1 to 4; outfmt 0 ends only at a first
+        // alignment that throws, which 0's no longer is).
+        let run = RunLoads::new(Some(RunThrow::every_row(after)));
+        let loads = run.loads(
+            (LoadsBefore::none(), [(0, 0)].into_iter().collect(), NO_HOLDER_LINES),
+            [(true, report(vec![vec![0, 3], vec![1], vec![2]]))],
+            subject,
+            |_, _| 0,
+        );
+        assert_ne!(loads.load(0), HitLoad::Throws, "{after:?}");
+        assert!(!loads.loaded(0), "{after:?}");
+        assert!(!loads.loaded(3), "{after:?}");
+        assert_eq!(loads.described_line(0), None, "{after:?}");
+        assert!(loads.loaded(1), "{after:?}");
+        assert_eq!(loads.load(2), HitLoad::Throws, "{after:?}");
+        assert_eq!(run.ended(), ends, "{after:?}");
+        // Unfound, 0 throws at its description line and its alignment (outfmt 0 ends there).
+        let run = RunLoads::new(Some(RunThrow::every_row(after)));
+        let loads = run.loads(
+            (LoadsBefore::none(), Default::default(), NO_HOLDER_LINES),
+            [(true, report(vec![vec![0, 3], vec![1], vec![2]]))],
+            subject,
+            |_, _| 0,
+        );
+        assert_eq!(loads.load(0), HitLoad::Throws, "{after:?}");
+        assert!(run.ended(), "{after:?}");
+    }
+}
+
 // Line RG T4b review b F2 (NCBI BLAST+ 2.17.0, probes `nb.pfo.bpe.na0.f{0,1,3}.rep.h` and
 // `nb2.pfo.bpe.na0.f0.rep.p`): with `-html` the description line of a subject whose load throws
 // ends the run (its `catch` makes the line's link, which loads the subject again outside any

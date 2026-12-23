@@ -5334,9 +5334,15 @@ fn run_batch_loop(
                     // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts,
                     // then the texts of the reads of the loads that it did not make (review 1 of line
                     // DBID pf7, H1).
+                    // The batch's queries are the run's from `start` (its finds, `finding`
+                    // below).
                     let batch_read = super::super::database::batches_prefetch(
                         prefetch_format,
-                        (ordered, &reports.titles.borrow()),
+                        (
+                            ordered,
+                            &reports.titles.borrow(),
+                            reports.seen.borrow().numbered_from(start),
+                        ),
                         end - start,
                         &[],
                     )

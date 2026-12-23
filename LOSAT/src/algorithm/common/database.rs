@@ -3615,9 +3615,39 @@ impl BatchPrefetch {
         BatchReads(each)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+    // `prefetched_subjects`)
+    /// Whether the prefetch of a batch whose reported subjects are `subjects` (each its ordinal id
+    /// and, with parsed Seq-ids, its parsed subject) fails at one whose lookup throws on the id
+    /// (`ParsedSubject::prefetch_fails`) that the batch's scope does not find as a query (`finds`,
+    /// [`PrefetchQueries::finds`]'s predicate, `FoundFrom::in_batch` of the batch's searched
+    /// queries): NCBI's scope gives the query's Bioseq for such an id before its data loader is
+    /// asked, so the lookup neither throws nor fails the prefetch. The one answer of the batch's
+    /// failure for its loads (the `fails` of [`BatchPrefetch::of`] of BLASTP, PSIBLAST,
+    /// DELTABLAST, BLASTN and TBLASTX: [`BatchPrefetch::loads_one_by_one`],
+    /// `ReportRead::prefetch_fails`) and for its warning ([`BatchPrefetch::warns_among`], whose
+    /// selection leaves the same subjects out, `hidden_by_query` never holding for a lookup that
+    /// throws on the id): line DBID dlz-thr-f0, where the failure without the finds had made the
+    /// reports load one by one and throw where NCBI writes the query's record. `finds` is asked
+    /// only of a subject whose lookup throws on the id: none on an ordinary run.
+    pub(crate) fn prefetch_fails_in<'s>(
+        subjects: impl IntoIterator<
+            Item = (u32, Option<&'s crate::report::db_subject::ParsedSubject>),
+        >,
+        finds: impl Fn(u32) -> bool,
+    ) -> bool {
+        subjects.into_iter().any(|(ordinal, parsed)| {
+            parsed.is_some_and(crate::report::db_subject::ParsedSubject::prefetch_fails)
+                && !finds(ordinal)
+        })
+    }
+
     /// Whether the prefetch of a batch whose reported subjects are `subjects` fails at one whose
-    /// lookup throws on the id ([`batch_prefetch`]'s warning; `ParsedSubject::prefetch_fails`):
-    /// the `fails` of [`BatchPrefetch::of`] of each program.
+    /// lookup throws on the id ([`batch_prefetch`]'s warning; `ParsedSubject::prefetch_fails`),
+    /// before the scope's finds ([`BatchPrefetch::prefetch_fails_in`] with none): the gate of
+    /// [`BatchPrefetch::may_warn_among`], and the `fails` of [`BatchPrefetch::of`] of the programs
+    /// that refuse a subject with the id of a query wherever a batch's prefetch would read it
+    /// (BLASTX, TBLASTN, RPSTBLASTN: [`refuse_id_of_a_query`]), so that no find changes it.
     pub(crate) fn prefetch_fails_among<'s>(
         subjects: impl IntoIterator<Item = Option<&'s crate::report::db_subject::ParsedSubject>>,
     ) -> bool {

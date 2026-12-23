@@ -4771,9 +4771,9 @@ fn map_letters(map: &SeqMap<'_>, from: u64, to: u64, out: &mut Vec<u8>) {
         return;
     };
     let end = to.saturating_add(1).min(u64::from(length));
-    if from < end {
-        // Both below 2^32 (`length`).
-        map.letters(from as u32, end as u32, out);
+    // Both below 2^32 where `from < end` (`length`).
+    if let (Ok(from), Ok(end)) = (u32::try_from(from), u32::try_from(end)) {
+        map.letters(from, end, out);
     }
 }
 

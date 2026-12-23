@@ -1,0 +1,23 @@
+Bioseq-set ::= {
+  seq-set {
+    seq {
+      id { other { accession "NM_000880", version 1 }, gi 900880, genbank { accession "AB000881", version 1 } },
+      descr { molinfo { biomol mRNA }, source { org { taxname "Homo sapiens" } } },
+      inst { repr raw, mol rna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" },
+      annot { { data ftable {
+        { data gene { locus-tag "LTORF" }, location int { from 0, to 29, id other { accession "NM_000880", version 1 } } },
+        { data cdregion { orf TRUE }, location mix { int { from 0, to 29, strand minus, id gi 900880 }, empty tpg { accession "AB000881" } } }
+      } } }
+    },
+    seq {
+      id { embl { name "ABNAME", accession "AB000881", version 1 } },
+      descr { title "ref one" },
+      inst { repr raw, mol dna, length 4, seq-data iupacna "ACGT" }
+    },
+    seq {
+      id { tpg { name "ABNAMF", accession "AB000881", version 1 } },
+      descr { title "ref two" },
+      inst { repr raw, mol dna, length 4, seq-data iupacna "ACGT" }
+    }
+  }
+}

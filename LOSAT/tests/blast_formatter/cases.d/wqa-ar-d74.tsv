@@ -124,3 +124,11 @@ d74_empty_f5	-archive in/d74_r_empty.asn -outfmt 5
 d74_empty_f15	-archive in/d74_r_empty.asn -outfmt 15
 d74_empty_f6s	-archive in/d74_r_empty.asn -outfmt '6 qseqid sallseqid stitle'
 d74_d1_f18	-archive in/d74_d1.asn -outfmt 18
+# Rows d74_d1_tax_f15 to d74_d2_tax_f16 (2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter on ws (vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false), review probe of the request definition lines with a taxonomy database on BLASTDB (in/d74_taxdb: 9606 Homo sapiens, 10090 Mus musculus): the scientific name of each line in JSON and XML2, the tabular staxid and the singular and plural name fields.
+d74_d1_tax_f15	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt 15
+d74_d1_tax_f16	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt 16
+d74_d1_tax_f6n	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt '6 qseqid staxid ssciname sscinames scomnames'
+d74_d1_tax_f6t	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt '6 qseqid staxid'
+d74_d2_tax_f6p	BLASTDB=in/d74_taxdb -archive in/d74_d2.asn -outfmt '6 qseqid staxids sscinames scomnames sblastnames sskingdoms sallacc sallgi'
+d74_d2_tax_f6s	BLASTDB=in/d74_taxdb -archive in/d74_d2.asn -outfmt '6 qseqid staxid ssciname scomname sblastname sskingdom'
+d74_d2_tax_f16	BLASTDB=in/d74_taxdb -archive in/d74_d2.asn -outfmt 16

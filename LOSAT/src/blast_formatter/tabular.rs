@@ -32,8 +32,8 @@ use super::refusals::{FormatsName, Refusal};
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     database_error, parsed_refusal, prefetch_messages, prefetch_warning_of, read_header_of_id,
-    subject_taxonomy, tabular_names, HeaderReader, ReportedHeader, StoredTitle, TaxdbRun,
-    TaxdbSetting,
+    request_tabular_names, subject_taxonomy, tabular_names, HeaderReader, ReportedHeader,
+    StoredTitle, TaxdbRun, TaxdbSetting,
 };
 use crate::algorithm::common::tabular::{SubjectId, SubjectValues, TabularSubjects};
 use crate::blastinput::app::FormatChoice;
@@ -151,11 +151,13 @@ impl ObjectInputs<'_> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:147-151
     /// Whether NCBI's lookups of the names of a definition line's taxid (`CSeqDB::GetTaxInfo`,
     /// whatever the database) find `taxdb.bti`: on the database's search path in a database
-    /// object, else on that of the run's settings (`TaxdbSetting::taxdb_resolves`).
+    /// object, else on that of the run's settings (`TaxdbSetting::taxdb_search_path`).
     pub(super) fn taxdb_found(&self) -> bool {
         match self.database {
             Some((_, db)) => self.taxdb.found(db),
-            None => TaxdbSetting::of(self.settings).taxdb_resolves(),
+            None => TaxdbSetting::of(self.settings)
+                .taxdb_search_path()
+                .is_some(),
         }
     }
 }
@@ -3452,12 +3454,6 @@ pub(super) struct BioseqRecords {
 /// LOSAT's reason where an outfmt 0 to 4 or organism report shows a subject Bioseq with
 /// definition lines of its own (an `ASN1_BlastDefLine` user object), which NCBI's formatters
 /// write in place of the Bioseq's ids and titles.
-/// The refusal of the definition lines of a request's Bioseq with a taxid whose names a report
-/// looks up in the taxonomy database that it finds.
-pub(super) const REQUEST_TAXIDS_LOOKED_UP: &str = "a subject Bioseq with definition lines of its \
-     own (an ASN1_BlastDefLine user object) that have a taxid, whose names NCBI BLAST+ looks up \
-     in the taxonomy database on the search path";
-
 pub(super) const UNREAD_DEFLINES: &str = "a subject Bioseq with definition lines of its own (an \
      ASN1_BlastDefLine user object), whose description and heading this report does not write \
      as NCBI BLAST+ does";
@@ -3497,9 +3493,6 @@ pub(super) enum TitlesRead<'a> {
         /// Whether the rows print a field that reads a subject's definition lines
         /// (`CSeqDB::ExtractBlastDefline`): the `sall` ids, the taxonomy fields or the titles.
         deflines: bool,
-        /// Whether the rows print a taxonomy name field and its lookups find the taxonomy
-        /// database (`ObjectInputs::taxdb_found`; asked only of definition lines with a taxid).
-        names_found: &'a dyn Fn() -> bool,
     },
 }
 
@@ -3714,18 +3707,6 @@ impl BioseqRecords {
                 // A set without a line takes the writers' branch of a Bioseq without definition
                 // lines: its own ids and title.
                 (Some(Ok(set)), TitlesRead::SubjectIds { .. }) if set.deflines.is_empty() => None,
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:578-695
-                // The names of a line's taxid are looked up in the taxonomy database where it is
-                // found, which LOSAT does not do for these lines.
-                (Some(Ok(set)), TitlesRead::SubjectIds { names_found, .. })
-                    if set
-                        .deflines
-                        .iter()
-                        .any(|defline| defline.taxid.unwrap_or(0) > 0)
-                        && names_found() =>
-                {
-                    return Err(refused(REQUEST_TAXIDS_LOOKED_UP));
-                }
                 (Some(Ok(set)), TitlesRead::SubjectIds { .. }) => Some(set),
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1035
                 // The organism report looks each line's taxid up, which throws without the
@@ -4344,7 +4325,6 @@ pub(super) fn print_object(
                 TabularField::SubjectTitle,
                 TabularField::SubjectAllTitles,
             ]),
-            names_found: &|| spec.needs().taxonomy_names && inputs.taxdb_found(),
         },
     )?;
     let db = inputs.database.map(|(_, db)| db);
@@ -4428,7 +4408,13 @@ pub(super) fn print_object(
     }
     let names: Option<TabularNames> = match inputs.database {
         Some((_, db)) => tabular_names(db, inputs.taxdb, &spec, &taxonomies, PROGRAM)?,
-        None => None,
+        None => request_tabular_names(
+            &TaxdbSetting::of(inputs.settings),
+            inputs.taxdb,
+            &spec,
+            &taxonomies,
+            PROGRAM,
+        )?,
     };
 
     // outfmt 7's `# Subject:` line of each query where the formatter has no database name.

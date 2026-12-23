@@ -418,14 +418,17 @@ impl SubjectNames {
     /// a database sequence of the same lines (`of_parsed`: `Hit_id`, `Hit_def` and the `HitDescr`
     /// of each line, the taxonomy database not asked), but `Hit_accession`, which is the Bioseq's
     /// own best id's (`xml_hit` reads the Bioseq's ids), and the Seq-align id where a `catch`
-    /// writes it. Where NCBI's reader throws on the lines, each document's `catch` names the
-    /// subject (`of_unknown`: outfmt 5's `Unknown` and `Hit_len` 0, XML2's and JSON's `HitDescr` of
-    /// the Seq-align id alone with the Bioseq's length). `Err` names what LOSAT does not write as
-    /// NCBI (`RequestDeflinesError::Refused`, `ParsedSubject::new`).
+    /// writes it. `taxonomy` is what the taxonomy database said about each line's taxid, as for a
+    /// database sequence's lines (`HitLookups::of_deflines`; empty where nothing was asked: outfmt
+    /// 5, no taxid, or no `taxdb.bti` on the search path). Where NCBI's reader throws on the
+    /// lines, each document's `catch` names the subject (`of_unknown`: outfmt 5's `Unknown` and
+    /// `Hit_len` 0, XML2's and JSON's `HitDescr` of the Seq-align id alone with the Bioseq's
+    /// length). `Err` names what LOSAT does not write as NCBI (`RequestDeflinesError::Refused`, `ParsedSubject::new`).
     pub(crate) fn of_bioseq_deflines(
         deflines: Result<crate::seqid::DeflineSet, crate::writedb::deflines::RequestDeflinesError>,
         ids: &[crate::seqid::ParsedSeqId],
         catch_fasta: Vec<u8>,
+        taxonomy: &[HitTaxonomy],
     ) -> Result<Self, String> {
         use crate::writedb::deflines::RequestDeflinesError;
         let set = match deflines {
@@ -437,7 +440,7 @@ impl SubjectNames {
         };
         let subject = ParsedSubject::of_request(set)
             .map_err(|problem| format!("a subject Bioseq whose definition lines {problem}"))?;
-        let mut names = Self::of_parsed_with(&subject, &[], || catch_fasta.clone());
+        let mut names = Self::of_parsed_with(&subject, taxonomy, || catch_fasta.clone());
         names.volume_taxids = Vec::new();
         if !names.defline_thrown && !names.unloaded {
             names.accession = ParsedSubject::accession_of(ids);

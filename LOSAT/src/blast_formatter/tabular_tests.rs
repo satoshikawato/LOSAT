@@ -1776,7 +1776,6 @@ fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
             printed,
             subject_ids,
             deflines: true,
-            names_found: &|| false,
         })
     };
     let none = vec![false; 6];
@@ -1866,7 +1865,6 @@ fn a_subject_local_id_among_other_ids_takes_the_generated_title_s_first_word() {
                 printed: &printed,
                 subject_ids: true,
                 deflines: true,
-                names_found: &|| false,
             },
         )
         .expect("records");

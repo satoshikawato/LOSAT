@@ -34,7 +34,8 @@ use super::tabular::{
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     database_error, pairwise_database, prefetch_messages, prefetch_warning_of,
-    read_reported_taxonomy, ReportedHeader, TaxdbNotes, TaxdbPrinter, TaxdbRun,
+    read_reported_taxonomy, HitLookups, ReportedHeader, TaxdbNotes, TaxdbPrinter, TaxdbRun,
+    TaxdbSetting,
 };
 use crate::blastinput::app::{prefetch_seqs_limit, FormatChoice, ReportFormat};
 use crate::blastinput::fasta_reader::believed::BelievedIds;
@@ -57,8 +58,8 @@ use crate::report::blast_xml::writer::{
     caught_post, BlastXmlWriter, DocumentPosts, HitSink, StructuredXml,
 };
 use crate::report::blast_xml::{
-    CaughtException, REFERENCE_COMP_BASED_STATS, REFERENCE_DELTA_BLAST, REFERENCE_GAPPED_BLAST,
-    REFERENCE_MEGABLAST, REFERENCE_PHI_BLAST,
+    CaughtException, HitTaxonomy, REFERENCE_COMP_BASED_STATS, REFERENCE_DELTA_BLAST,
+    REFERENCE_GAPPED_BLAST, REFERENCE_MEGABLAST, REFERENCE_PHI_BLAST,
 };
 use crate::report::blast_xml2::framing::{RunSideFiles, Xml2Kind};
 use crate::report::blast_xml2::{subject_name, Xml2Run, Xml2Target, Xml2Writer};
@@ -1187,7 +1188,7 @@ impl Document {
             inputs.taxdb,
             self.head.protein_subjects,
             is_xml2,
-            &|| inputs.taxdb_found(),
+            &TaxdbSetting::of(inputs.settings),
         )?;
         // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
@@ -1918,7 +1919,7 @@ fn build_subject_names(
     taxdb: &TaxdbRun,
     protein: bool,
     is_xml2: bool,
-    taxdb_found: &dyn Fn() -> bool,
+    setting: &TaxdbSetting,
 ) -> Result<(Vec<SubjectNames>, SubjectLengths, TaxdbNotes)> {
     let sources = &subjects.sources;
     // Collect database ordinals and parsed headers for batch taxonomy lookup in XML2/JSON.
@@ -1941,7 +1942,8 @@ fn build_subject_names(
             db_reported.insert(rank);
         }
     }
-    let (taxids, taxonomy, parsed_taxonomy, taxdb_notes) = if is_xml2 && !db_ordinals.is_empty() {
+    let (taxids, taxonomy, parsed_taxonomy, mut taxdb_notes) = if is_xml2 && !db_ordinals.is_empty()
+    {
         let db = db.expect("database subjects have a database");
         read_reported_taxonomy(
             db,
@@ -1955,6 +1957,21 @@ fn build_subject_names(
         (Vec::new(), Vec::new(), Vec::new(), TaxdbNotes::default())
     };
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:379-386
+    // XML2 and JSON look the taxid of each definition line that a request's Bioseq carries up as
+    // a database sequence's (`HitLookups`), made at the first line with a taxid.
+    let mut request_lookups = None;
+    let mut taxonomy_of = |deflines: &[crate::seqid::BlastDefline]| -> Result<Vec<HitTaxonomy>> {
+        if !is_xml2 || deflines.iter().all(|line| line.taxid.unwrap_or(0) == 0) {
+            return Ok(Vec::new());
+        }
+        match request_lookups
+            .get_or_insert_with(|| HitLookups::for_request_lines(taxdb, db, setting, PROGRAM))
+        {
+            Some(lookups) => lookups.of_deflines(deflines),
+            None => Ok(Vec::new()),
+        }
+    };
     let mut names_out = Vec::with_capacity(sources.len());
     let mut lengths_out = SubjectLengths::with_capacity(sources.len());
     for (idx, source) in sources.iter().enumerate() {
@@ -1996,7 +2013,7 @@ fn build_subject_names(
                     (protein, is_xml2),
                     written[idx],
                     alignment_id,
-                    taxdb_found,
+                    &mut taxonomy_of,
                 )?;
                 names_out.push(names);
                 lengths_out.push(len);
@@ -2009,7 +2026,7 @@ fn build_subject_names(
                     (protein, is_xml2),
                     written[idx],
                     alignment_id,
-                    taxdb_found,
+                    &mut taxonomy_of,
                 )?;
                 names_out.push(names);
                 lengths_out.push(len);
@@ -2023,6 +2040,9 @@ fn build_subject_names(
                 lengths_out.push(-1);
             }
         }
+    }
+    if let Some(Some(lookups)) = request_lookups {
+        lookups.into_notes(taxdb, &mut taxdb_notes);
     }
     Ok((names_out, lengths_out, taxdb_notes))
 }
@@ -2042,7 +2062,7 @@ fn bioseq_subject_names<'s>(
     (protein, is_xml2): (bool, bool),
     written: bool,
     alignment_id: impl FnOnce() -> Option<(&'s ParsedSeqId, bool)>,
-    taxdb_found: &dyn Fn() -> bool,
+    taxonomy_of: &mut dyn FnMut(&[crate::seqid::BlastDefline]) -> Result<Vec<HitTaxonomy>>,
 ) -> Result<(SubjectNames, SubjectPos)> {
     let len = bioseq.length().unwrap_or(0);
     if !written {
@@ -2062,7 +2082,11 @@ fn bioseq_subject_names<'s>(
         let (id, several) =
             alignment_id().expect("a subject with a Hit has the Seq-align id that found it");
         crate::seqid::label::fasta(id, &mut catch_fasta);
-        let names = SubjectNames::of_bioseq_deflines(deflines, &ids, catch_fasta)
+        let taxonomy = match &deflines {
+            Ok(set) => taxonomy_of(&set.deflines)?,
+            Err(_) => Vec::new(),
+        };
+        let names = SubjectNames::of_bioseq_deflines(deflines, &ids, catch_fasta, &taxonomy)
             .map_err(|what| refused(&what))?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:372,401
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:357,414
@@ -2071,12 +2095,6 @@ fn bioseq_subject_names<'s>(
                 "a subject Bioseq found by more than one Seq-align id, whose definition lines \
                  NCBI BLAST+ names in each Hit by that Hit's id",
             ));
-        }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:379-385
-        // XML2 and JSON look the name of each line's taxid up where the taxonomy database is
-        // found (`m_TaxDBFound`), which LOSAT does not do for these lines.
-        if is_xml2 && names.descriptions.iter().any(|line| line.taxid > 0) && taxdb_found() {
-            return Err(refused(super::tabular::REQUEST_TAXIDS_LOOKED_UP));
         }
         return Ok((names, len));
     }

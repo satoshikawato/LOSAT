@@ -3,7 +3,9 @@
   lines to the formatters) now writes them as NCBI BLAST+ 2.17.0 does in the XML, JSON and tabular formats: the
   subject ids `sallseqid`, the titles `stitle` and `salltitles` and the taxid `staxid` of the tabular formats, the
   `Hit_id` and `Hit_def` of the XML (`Hit_accession` stays the Bioseq's) and the `description` of the JSON are those
-  of the definition lines, where LOSAT wrote the Bioseq's own ids and title. Where NCBI's reader cannot read those
+  of the definition lines, where LOSAT wrote the Bioseq's own ids and title. With a taxonomy database on the search path, the names of their
+  taxids are looked up there as for a database sequence: the `sciname` of each line in the JSON and XML2 formats, and
+  the tabular name fields (`ssciname`, `scomname`, `sblastname`, `sskingdom` and their plural forms). Where NCBI's reader cannot read those
   definition lines, the XML writes the hit as NCBI does (`Hit_id` the alignment's subject id, `Hit_def` and
   `Hit_accession` `Unknown`, `Hit_len` 0) and the JSON describes it by that id alone. The tabular formats read them
   only where a field asks for them (the `sall` ids, the taxonomy fields, the titles), as NCBI does. A set of no
@@ -11,7 +13,5 @@
   `No definition line`. The organism report (`-outfmt 18`) of readable definition lines without a taxonomy database
   is NCBI's (it lists none). Refused, where LOSAT wrote the Bioseq's own ids and titles: `-outfmt 0` to `-outfmt 4`,
   the organism report with a taxonomy database on the search path or of definition lines NCBI's reader cannot read,
-  the XML2 and JSON formats and the tabular taxonomy
-  name fields of definition lines with a taxid when a taxonomy database is on the search path (NCBI looks the names
-  up), the tabular fields that read definition lines NCBI's reader cannot read, and definition lines that NCBI's
+  the tabular fields that read definition lines NCBI's reader cannot read, and definition lines that NCBI's
   reader posts a message about or none of which holds a Seq-id.

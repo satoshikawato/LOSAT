@@ -1124,6 +1124,7 @@ fn request_deflines_throw_has_the_catch_names_of_the_seq_align_id() {
         Err(RequestDeflinesError::Throws),
         &ids,
         b"lcl|Subject_1".to_vec(),
+        &[],
     )
     .expect("the catch's names");
     assert_eq!(names.id, b"lcl|Subject_1");
@@ -1139,6 +1140,7 @@ fn request_deflines_throw_has_the_catch_names_of_the_seq_align_id() {
         Err(RequestDeflinesError::Refused("whose lines are refused")),
         &ids,
         Vec::new(),
+        &[],
     );
     assert_eq!(
         refused.err().as_deref(),

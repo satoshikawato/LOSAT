@@ -2049,11 +2049,17 @@ impl FoundCheck<'_> {
         {
             return Ok(None);
         }
-        // The batch's searched queries (`range`), the scope's span.
+        // The batch's searched queries (`range`), the scope's span: the PSSM's query of `-in_pssm`
+        // (the run's one query) with what its Bioseq's descriptors give (`PsiSearch::
+        // query_source`: its taxids and titles), as psiblast's (`PsiSearch::query_ref`).
+        let source = self.pssm.and_then(|psi| psi.query_source.as_deref());
         let record = |query: usize| {
-            Some(crate::report::query_bioseq::QueryRecordRef::of(
-                queries.get(query).filter(|_| query < range.end)?,
-            ))
+            Some(
+                crate::report::query_bioseq::QueryRecordRef::of(
+                    queries.get(query).filter(|_| query < range.end)?,
+                )
+                .with_source(source),
+            )
         };
         let found_formats =
             super::stage_e_report::found_formats(formats.iter().map(|format| format.outfmt));
@@ -2304,23 +2310,28 @@ fn posts_from_failed<T>(
 }
 
 /// LOSAT's refusals of the `-subject` records whose ids `-parse_deflines` read
-/// (`records_parsed`, by subject index, of `subjects`) in outfmt 0 to 4, and those of the records
+/// (`records_parsed`, by subject index, of `subjects.0`, whose letters are `subjects.1`, those that
+/// the reports read, `stage_e_report`) in outfmt 0 to 4, and those of the records
 /// that NCBI's scope takes for one where it looks them up one by one
 /// (`db_subject::refuse_weak_batches`), each such format's (`FormatRefusal`): of each query batch
 /// (`batch_spans`, of the queries of `results`) whose prefetch is off (`shared::BatchPrefetch`, of
 /// the batch's Seq-aligns, `gapped` or not; a record's prefetch never fails,
 /// `ParsedSubject::of_record`), of the records with hits in that batch, against those of the
-/// run's earlier batches (the run's one call of `search` holds them all).
+/// run's earlier batches (the run's one call of `search` holds them all), read in the order of
+/// the reports' reads (`db_subject::SeqAlignReads::of_batch`): a pairwise report that sorts its
+/// hits (`pairwise_reading` of the format), in the sorted order of each query's lists as the
+/// report reads them (`KappaResultHitList::put_in_report_order` of a copy, by the model of the
+/// `-db` reports' loads, `database::pairwise_read_order`), the others in the Seq-aligns'.
 fn refuse_parsed_records(
     records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
-    subjects: &[FastaRecord],
+    (subjects, subject_letters): (&[FastaRecord], SubjectLetters<'_>),
     listing: &crate::report::db_subject::ArchiveListing,
     results: &[super::stage_d_results::KappaResultHitList],
     batch_spans: &[std::ops::Range<usize>],
-    gapped: bool,
-    sort: crate::report::hit_sort::ReportSort,
+    resolved: &ResolvedTblastnArgs,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    let gapped = resolved.gapped;
     let believed: Vec<_> = subjects.iter().map(|record| record.believed()).collect();
     let batches_of = |format| {
         crate::algorithm::common::database::BatchPrefetch::of(
@@ -2359,14 +2370,34 @@ fn refuse_parsed_records(
         if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
             format.report_format(),
             super::tabular::tabular_spec(format.outfmt).as_ref(),
-            sort,
             crate::blastinput::app::Program::Tblastn,
         ) {
-            let batch_reads = |batch: std::ops::Range<usize>| {
-                crate::report::db_subject::SeqAlignReads::of_report(
+            let reading = pairwise_reading(resolved, std::slice::from_ref(&*format));
+            // The subjects' lengths as the reports read them (`stage_e_report`; the records keep
+            // no letters where they are packed, LOSAT_X_TBNSTORE).
+            let length = |oid: usize| subject_letters.length(oid);
+            let batch_reads = |batch: std::ops::Range<usize>, one_by_one: bool| {
+                crate::report::db_subject::SeqAlignReads::of_batch(
+                    reading,
+                    one_by_one,
+                    batch.clone(),
                     results[batch]
                         .iter()
                         .flat_map(super::stage_d_results::KappaResultHitList::aligned_subjects),
+                    |query, reading| {
+                        // The query's lists as its report reads them (the copy is made only
+                        // where the batch reads one by one and the report sorts its hits).
+                        let mut shown = results[query].clone();
+                        shown.put_in_report_order(true, length);
+                        super::database::pairwise_read_order(
+                            shown.lists().iter().filter(|list| {
+                                super::database::reads_subject(list, SubjectFetch::Every)
+                            }),
+                            |oid| Ok(length(oid)),
+                            |oid| records_parsed.get(oid).and_then(Option::as_deref),
+                            reading,
+                        )
+                    },
                 )
             };
             format
@@ -2379,7 +2410,7 @@ fn refuse_parsed_records(
                     format_batches
                         .format(index, &prefetch)
                         .report_batches()
-                        .map(|(batch, one_by_one)| (one_by_one, batch_reads(batch))),
+                        .map(|(batch, one_by_one)| (one_by_one, batch_reads(batch, one_by_one))),
                     "TBLASTN",
                 ))?;
         }
@@ -3373,8 +3404,12 @@ fn search(
             .first()
             .and_then(crate::api::local_blast::FormatOutput::report_format)
             == Some(crate::blastinput::app::ReportFormat::Xml);
-        // The record that the report shows (`query_batch::xml_shown_of`).
+        // The record that the report shows (`query_batch::xml_shown_of`), and the titles of the
+        // whole PSSM's query Bioseq of `-in_pssm` (the run's one query), which are its title.
         let shown_scopes = batches.query_scopes.as_ref().map(|s| s.numbered_from(0));
+        let query_titles = pssm.as_deref().and_then(|psi| {
+            crate::report::query_bioseq::QuerySource::titles_of(psi.query_source.as_deref())
+        });
         let xml_cut = |query: usize| {
             let shown = crate::blastinput::query_batch::xml_shown_of(shown_scopes, query);
             queries.get(shown).is_some_and(|record| {
@@ -3385,6 +3420,7 @@ fn search(
                     record.seq_loc_believed(),
                     record.title(),
                     true,
+                    query_titles,
                 )
             })
         };
@@ -3803,12 +3839,11 @@ fn search(
         if !records_parsed.is_empty() {
             refuse_parsed_records(
                 &records_parsed,
-                subjects,
+                (subjects, subject_letters),
                 &listing,
                 &results,
                 &batch_spans,
-                resolved.gapped,
-                resolved.formatting.report_sort(),
+                &resolved,
                 outputs,
             )?;
         }

@@ -1641,9 +1641,16 @@ fn strategy_and_archive_databases_are_refused() {
             outfmt.into(),
         ]
     };
-    // LOSAT Web's blast_formatter run reads the same files.
+    // LOSAT Web's blast_formatter run reads the same files, which its check of a `-logfile` naming
+    // a file compares with that name (`blast_formatter::read_files`; the name of `web.log` is none
+    // of the database's files).
+    let with_web_log = |argv: &[OsString]| -> Vec<OsString> {
+        let mut words = argv.to_vec();
+        words.extend(["-logfile".into(), dir.join("web.log").into_os_string()]);
+        words
+    };
     let web_reads = |argv: &[OsString], name: &str| {
-        let (for_log, _) = crate::blast_formatter::read_files(argv);
+        let (for_log, _) = crate::blast_formatter::read_files(&with_web_log(argv));
         crate::utils::test_dir::lists_file(&for_log, &dir.join(name))
     };
     // The pairwise report shows the subjects and looks the ids of its alignments up in the id
@@ -1731,7 +1738,7 @@ fn strategy_and_archive_databases_are_refused() {
         ]
     };
     let web_index = |argv: &[OsString]| {
-        let (for_log, _) = crate::blast_formatter::read_files(argv);
+        let (for_log, _) = crate::blast_formatter::read_files(&with_web_log(argv));
         for_log.iter().any(|file| file.ends_with(b"taxdb.bti"))
     };
     for (outfmt, read, unread) in [
@@ -1772,6 +1779,63 @@ fn strategy_and_archive_databases_are_refused() {
         assert!(!web_reads(&refused_format, "bn.nin"), "Web {outfmt}");
         assert!(web_reads(&refused_format, "a.asn"), "Web {outfmt}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The bytes that the calling thread has read (`rchar` of `/proc/thread-self/io`).
+#[cfg(target_os = "linux")]
+fn thread_read_bytes() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/io")
+        .expect("/proc/thread-self/io")
+        .lines()
+        .find_map(|line| line.strip_prefix("rchar:"))
+        .and_then(|value| value.trim().parse().ok())
+        .expect("rchar of /proc/thread-self/io")
+}
+
+// Line WQA ARCH3: LOSAT Web's check of blast_formatter's `-logfile` (`blast_formatter::read_files`,
+// called by the check of the words and by the run) reads the archive only where `-logfile` names
+// a file, the one case where its list is compared with a name (`run_files::received_log_target`),
+// and then once, so that a run without such a `-logfile` reads its archive once, in the run, as
+// NCBI 2.17.0's does (dev read it in each call, and once for each `-archive` word).
+#[cfg(target_os = "linux")]
+#[test]
+fn blast_formatter_reads_the_archive_for_a_log_file_alone() {
+    let archive = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/archive_read/blastn_multi.asn");
+    let size = std::fs::metadata(&archive).unwrap().len();
+    let read_files = |words: &[OsString]| {
+        let before = thread_read_bytes();
+        let files = crate::blast_formatter::read_files(words);
+        (thread_read_bytes() - before, files)
+    };
+    let words = |extra: &[&OsStr]| -> Vec<OsString> {
+        let mut words: Vec<OsString> = vec!["-archive".into(), archive.clone().into_os_string()];
+        words.extend(extra.iter().map(|word| word.to_os_string()));
+        words
+    };
+    for log in [None, Some("-"), Some(""), Some("/dev/null")] {
+        let extra: Vec<&OsStr> = log.map_or_else(Vec::new, |name| {
+            vec![OsStr::new("-logfile"), OsStr::new(name)]
+        });
+        let (bytes, (for_log, for_out)) = read_files(&words(&extra));
+        assert!(bytes < size, "{log:?}: {bytes} bytes of {size}");
+        assert!(
+            for_log.is_empty() && for_out.is_empty(),
+            "{log:?}: {for_log:?}"
+        );
+    }
+    let dir = fresh_dir("arch3-one-read");
+    let log = dir.join("run.log");
+    let twice = words(&[
+        OsStr::new("-archive"),
+        archive.as_os_str(),
+        OsStr::new("-logfile"),
+        log.as_os_str(),
+    ]);
+    let (bytes, (for_log, _)) = read_files(&twice);
+    assert!((size..2 * size).contains(&bytes), "{bytes} bytes of {size}");
+    assert!(crate::utils::test_dir::lists_file(&for_log, &archive));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

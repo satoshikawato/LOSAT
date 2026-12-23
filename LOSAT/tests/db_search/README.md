@@ -3928,3 +3928,18 @@ Owner-delegated, docs/decisions/OWNER_DECISIONS.d/2105.md; the criterion of Owne
 `self_p_title.faa` against `self_p` gives NCBI's XML with the database's title for v3p3's report (9,763 bytes, the
 bytes of `self_p.faa`'s run; one batch, without `BATCH_SIZE`, shows the query's own title, 9,781 bytes): LOSAT
 refuses it (row `db.x72h.bp.title.f5.reject`).
+
+## `x7d/`: a `-subject` record found as the query, with other letters (line RG-XT item X7-2d)
+
+Inputs of the rows `db.x7d.ps.sb.mut.it3` and `db.x7d.dl.sb.mut.it2` of
+`../db_search_manifest/psiblast.x7d.tsv` and `deltablast.x7d.tsv`; NCBI BLAST+ 2.17.0, 2026-12-23. Letters made for this
+item (the KB 12c subject `lcl|kco1` of `x76/kcp.fa`, changed).
+
+- `qm1.faa`: the query `lcl|kcm1` (120 letters, `lcl|kco1`'s).
+- `kcm.fa`: `-subject` records `lcl|kcm1` (the query's id, its letters differing at 10 of 120 positions: 91.7 %
+  identity, under the 94 % at which a PSSM purges a near-identical row), `lcl|kcm2`, `lcl|kcs1`, `lcl|kcs2` (other
+  changes and shifts), `lcl|Query_1` (a generated id's spelling) and `lcl|kco1` (`lcl|kco1`'s own letters).
+
+With `-parse_deflines` NCBI's scope finds `lcl|kcm1` as the query, so its reports write the query in the record's
+place and the next or saved PSSM reads the query's letters by that Seq-align id, not the record's
+(`psi_pssm_input.cpp:440-447`): the ASCII PSSM of the last round is the one made of the query's letters.

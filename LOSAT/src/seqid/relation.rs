@@ -153,6 +153,23 @@ pub(crate) fn name_other_kind_keys(id: &ParsedSeqId) -> Option<[u64; 4]> {
     ])
 }
 
+/// Whether a store of ids whose name kinds are `kinds` ([`name_kind_bit`] of each id, or'ed) has
+/// the same name as `id` with the opposite accession presence, whatever its release: a key of
+/// [`name_other_kind_keys`] of `id` that `holds` finds there, asked only where the store has ids
+/// of that kind. The one form of that question of a store ([`ScopeIndex`]) and of a query scope's
+/// reader, which asks the run's scope before its part too (`query_batch::QueryScope`).
+pub(crate) fn holds_other_name_kind(
+    kinds: u8,
+    id: &ParsedSeqId,
+    mut holds: impl FnMut(u64) -> bool,
+) -> bool {
+    let bit = name_kind_bit(id);
+    if bit == 0 || kinds & (bit ^ 0b11) == 0 {
+        return false;
+    }
+    name_other_kind_keys(id).is_some_and(|keys| keys.iter().any(|&key| holds(key)))
+}
+
 /// The release of a held name that a finding id asks for ([`name_kind_key`]).
 #[derive(Clone, Copy, Hash)]
 enum NameRelease<'a> {
@@ -647,7 +664,7 @@ pub(crate) enum Finds {
 /// first Bioseq with it and whether another has it too ([`Held`]): a lookup tells only one Bioseq
 /// from several ([`Finds`]), and a query scope's reader asks the first (`first_holder`). One key
 /// store of a scope (review 2 of line XT item X7-2a-1, S1): a query scope's reader asks it whether
-/// an earlier record has a key ([`ScopeIndex::holds`]) instead of a set of its own.
+/// an earlier record has a key ([`ScopeIndex::first_holder`]) instead of a set of its own.
 ///
 /// The own and the weak keys share the store: their hash inputs differ from the first word on
 /// (`scope_keys` hashes a slice of 2 to 4 parts; `part_key` a label of 9 or 12 letters first), so
@@ -921,8 +938,10 @@ impl ScopeIndex {
     }
 
     /// Whether a Bioseq has the key `key`, own or weak (`defline_set::scope_keys`,
-    /// `id_scope::kind_keys`: apart by their tags), as a query scope's reader asks it of the
-    /// records before (`believed::duplicate_id`, `query_batch::QueryScope`).
+    /// `id_scope::kind_keys`: apart by their tags). A query scope's reader asks the first holder
+    /// (`first_holder`), of the records before a part of the run's scope alone
+    /// (`query_batch::QueryScope`).
+    #[cfg(test)]
     pub(crate) fn holds(&self, key: u64) -> bool {
         self.get(key).is_some()
     }
@@ -936,13 +955,10 @@ impl ScopeIndex {
     }
 
     /// Whether a Bioseq in the scope has the same name as `id` with the opposite accession
-    /// presence (`!accession`), whatever its release.
+    /// presence (`!accession`), whatever its release ([`holds_other_name_kind`]).
+    #[cfg(test)]
     pub(crate) fn holds_other_name_kind(&self, id: &ParsedSeqId) -> bool {
-        let bit = name_kind_bit(id);
-        if bit == 0 || self.name_kinds & (bit ^ 0b11) == 0 {
-            return false;
-        }
-        name_other_kind_keys(id).is_some_and(|keys| keys.iter().any(|&key| self.holds(key)))
+        holds_other_name_kind(self.name_kinds, id, |key| self.holds(key))
     }
 
     /// The first Bioseq with the own key `key` (`defline_set::scope_keys`), by which NCBI's reader
@@ -2078,14 +2094,9 @@ impl QueryIndex {
     }
 
     /// Whether a query has the key `key` ([`ScopeIndex::holds`]).
+    #[cfg(test)]
     pub(crate) fn holds(&self, key: u64) -> bool {
         self.shown.holds(key)
-    }
-
-    /// Whether a query has the same name as `id` with the opposite accession presence
-    /// ([`ScopeIndex::holds_other_name_kind`]).
-    pub(crate) fn holds_other_name_kind(&self, id: &ParsedSeqId) -> bool {
-        self.shown.holds_other_name_kind(id)
     }
 
     /// The first query with the own key `key` ([`ScopeIndex::first_holder`]).
@@ -2120,7 +2131,7 @@ impl QueryIndex {
     }
 
     /// The name-kind presence mask of the queries' ids ([`name_kind_bit`]), by which a reader
-    /// skips the lookups of a name of the other kind ([`ScopeIndex::holds_other_name_kind`]).
+    /// skips the lookups of a name of the other kind ([`holds_other_name_kind`]).
     pub(crate) fn name_kinds(&self) -> u8 {
         self.shown.name_kinds
     }

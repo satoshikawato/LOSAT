@@ -721,7 +721,7 @@ impl BatchCount {
 /// The ids of the query records of one scope (`QueryScopes`) as NCBI's reader meets them, in one
 /// key store, `index` (`seqid::relation::QueryIndex`, the one owner of the keys of a scope's ids;
 /// review 2 of line XT item X7-2a-1, S1): whether an earlier record has a key that the reader's
-/// questions read (`QueryIndex::holds`), the record first with each id
+/// questions read (`QueryIndex::first_holder`), the record first with each id
 /// (`QueryIndex::first_holder`), whose letters are `letters`, and what the scope finds for a
 /// reported sequence, by an id itself or weakly. The forms of the ids are `forms`.
 ///
@@ -852,13 +852,8 @@ impl crate::blastinput::fasta_reader::believed::SeenIds for ScopeAdder<'_> {
     }
 
     fn has_other_name_kind(&self, id: &crate::seqid::ParsedSeqId) -> bool {
-        let bit = crate::seqid::id_scope::name_kind_bit(id);
         let kinds = *self.name_kinds | self.earlier.map_or(0, |earlier| earlier.name_kinds);
-        if bit == 0 || kinds & (bit ^ 0b11) == 0 {
-            return false;
-        }
-        crate::seqid::id_scope::name_other_kind_keys(id)
-            .is_some_and(|keys| keys.iter().any(|key| self.holds(*key)))
+        crate::seqid::relation::holds_other_name_kind(kinds, id, |key| self.holds(key))
     }
 
     fn add_id(&mut self, id: &crate::seqid::ParsedSeqId, scope_keys: &[u64]) {
@@ -927,22 +922,17 @@ impl QueryScope {
     }
 
     /// Whether a record of the scope, before its part in `earlier` or of its own, has the key
-    /// `key` (`QueryIndex::holds`).
+    /// `key` (`QueryIndex::first_holder`).
     fn holds(&self, earlier: Earlier<'_>, key: u64) -> bool {
         self.first_holder(earlier, key).is_some()
     }
 
     /// Whether a record of the scope (`earlier` and its own) has the same name as `id` with the
-    /// opposite accession presence (`QueryIndex::holds_other_name_kind`).
+    /// opposite accession presence (`seqid::relation::holds_other_name_kind`).
     fn holds_other_name_kind(&self, earlier: Earlier<'_>, id: &crate::seqid::ParsedSeqId) -> bool {
-        let bit = crate::seqid::id_scope::name_kind_bit(id);
         let kinds =
             self.index.name_kinds() | earlier.map_or(0, |earlier| earlier.index.name_kinds());
-        if bit == 0 || kinds & (bit ^ 0b11) == 0 {
-            return false;
-        }
-        crate::seqid::id_scope::name_other_kind_keys(id)
-            .is_some_and(|keys| keys.iter().any(|&key| self.holds(earlier, key)))
+        crate::seqid::relation::holds_other_name_kind(kinds, id, |key| self.holds(earlier, key))
     }
 
     /// Adds `handle`, the handle of an id of the record `record` that the part from `first` on

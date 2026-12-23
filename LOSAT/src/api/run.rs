@@ -980,24 +980,16 @@ fn run_local_entry(
             }
         };
     }
+    // The file of a `-matrix` that NCBI's tables do not have, looked up with the call's settings
+    // where each program's search looks it up, as on the command line (`start::
+    // give_subject_matrix_search`, which LOSAT Web's run gives from its own start).
+    start.give_subject_matrix_search(&mut command);
     match command {
         Commands::Blastp(mut args) => {
             args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Blastp);
-            // The file of an ungapped search's `-matrix` that NCBI's tables do not have, looked up
-            // where the options are resolved, as on the command line (`BlastpArgs::matrix_search`).
-            if args.unknown_matrix_name() {
-                args.matrix_search = Some(start.settings().matrix_search);
-            }
             run_local_blastp(args, query, end, subject, "", "", outputs)
         }
         Commands::Tblastn(mut args) => {
-            // The file of an ungapped search's `-matrix` that NCBI's tables do not have, looked up
-            // at the entry, as on the command line (`TblastnArgs::matrix_search`).
-            if args.unknown_matrix_name()
-                == Some(crate::algorithm::tblastx::args::TblastxMatrix::Unknown)
-            {
-                args.matrix_search = Some(start.settings().matrix_search);
-            }
             args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Tblastn);
             run_local_tblastn(args, query, end, subject, outputs)
         }
@@ -1028,21 +1020,11 @@ fn run_local_entry(
             run_local_blastn(args, query, end, subject, outputs)
         }
         Commands::Tblastx(mut args) => {
-            // The file of a `-matrix` that NCBI's tables do not have, looked up at the entry, as
-            // on the command line (`TblastxArgs::matrix_search`).
-            if args.scoring_matrix() == crate::algorithm::tblastx::args::TblastxMatrix::Unknown {
-                args.matrix_search = Some(start.settings().matrix_search);
-            }
             args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Tblastx);
             run_local_tblastx(args, query, end, subject, outputs)
         }
         Commands::Blastx(mut args) => {
             args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Blastx);
-            // The file of a `-matrix` that NCBI's tables do not have, looked up after the options
-            // are resolved, as on the command line (`ResolvedOptions::find_matrix_file`).
-            if args.unknown_matrix_name() {
-                args.matrix_search = Some(start.settings().matrix_search);
-            }
             run_local_blastx(args, query, end, subject, outputs)
         }
         Commands::Psiblast(args) => {

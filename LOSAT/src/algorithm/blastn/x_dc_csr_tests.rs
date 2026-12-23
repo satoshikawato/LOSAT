@@ -486,15 +486,17 @@ fn arrive_and_sleep(bar: &SpinBarrier) -> usize {
 }
 
 /// Returns once the other thread of `bar` has arrived and sleeps (it counts itself under the
-/// lock, so a `wake` from now on finds it waiting).
+/// lock, so a `wake` from now on finds it waiting): `wait_for`, which fails the test after a
+/// minute.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 fn until_the_other_sleeps(bar: &SpinBarrier) {
-    while bar.count.load(Ordering::SeqCst) != 1 || bar.sleepers.load(Ordering::SeqCst) != 1 {
-        std::thread::yield_now();
-    }
+    crate::utils::thread_wait_tests::wait_for(
+        || bar.count.load(Ordering::SeqCst) == 1 && bar.sleepers.load(Ordering::SeqCst) == 1,
+        "the other thread to sleep at the barrier",
+    );
 }
 
 // The barrier's sleep: a waiter asleep wakes when the last thread arrives, pass after pass, and

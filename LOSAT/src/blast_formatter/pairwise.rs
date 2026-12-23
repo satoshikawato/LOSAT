@@ -1349,8 +1349,14 @@ pub(super) fn print_object(
             hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
                 sorted_hits_join(sort_inputs)
             });
-        let refusal =
-            refusal.and_then(|()| refuse_hit_of_another_line(&runs, &run_ids, &subjects.sources));
+        let refusal = refusal.and_then(|()| {
+            refuse_hit_of_another_line(
+                &runs,
+                &run_ids,
+                &subjects.sources,
+                formatting.html || formatting.show_gis,
+            )
+        });
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits || refusal.is_err() {
@@ -2723,14 +2729,16 @@ fn hits_of_one_subject(
 /// `runs`) is another id of its database sequence than the one of the subject kept for that
 /// sequence (`Subjects` keeps one per sequence, of the first id that found it, for every query of
 /// the object) and NCBI's description line of that id is another
-/// (`ParsedSubject::describes_hit_of`): `CShowBlastDefline` takes each hit's line by its own
-/// Seq-align id, the line that LOSAT's description of the subject does not show (NCBI BLAST+
-/// 2.17.0 on the hits `pir|AB12|` and `lcl|AB12` of one sequence, line RG-KB item 12i-d2). The
-/// `-subject` Bioseqs and the queries have no definition lines whose choice the id makes.
+/// (`ParsedSubject::describes_hit_of`; `gi_shown`: `-show_gis` or `-html`, which show the line's
+/// GI): `CShowBlastDefline` takes each hit's line by its own Seq-align id, the line that LOSAT's
+/// description of the subject does not show (NCBI BLAST+ 2.17.0 on the hits `pir|AB12|` and
+/// `lcl|AB12` of one sequence, line RG-KB item 12i-d2). The `-subject` Bioseqs and the queries
+/// have no definition lines whose choice the id makes.
 fn refuse_hit_of_another_line(
     runs: &[u32],
     run_ids: &[&ParsedSeqId],
     sources: &[SubjectSource],
+    gi_shown: bool,
 ) -> Result<()> {
     let other_line = runs.iter().zip(run_ids).any(|(&source, id)| {
         matches!(
@@ -2738,7 +2746,7 @@ fn refuse_hit_of_another_line(
             Some(SubjectSource::Database {
                 header: ReportedHeader::Parsed(subject),
                 ..
-            }) if !subject.describes_hit_of(id)
+            }) if !subject.describes_hit_of(id, gi_shown)
         )
     });
     if other_line {

@@ -7449,14 +7449,14 @@ fn a_hit_of_another_id_is_described_by_the_subject_where_the_line_is_the_same() 
         utf8: false,
     };
     let by_pir = ParsedSubject::of_seq_align_id(set.clone(), Some(&id("pir|AB12|"))).unwrap();
-    assert!(by_pir.describes_hit_of(&id("pir|AB12|")));
-    assert!(!by_pir.describes_hit_of(&id("lcl|AB12")));
+    assert!(by_pir.describes_hit_of(&id("pir|AB12|"), false));
+    assert!(!by_pir.describes_hit_of(&id("lcl|AB12"), false));
     let by_local = ParsedSubject::of_seq_align_id(set, Some(&id("lcl|AB12"))).unwrap();
-    assert!(!by_local.describes_hit_of(&id("pir|AB12|")));
-    assert!(by_local.describes_hit_of(&id("gb||AB12")));
+    assert!(!by_local.describes_hit_of(&id("pir|AB12|"), false));
+    assert!(by_local.describes_hit_of(&id("gb||AB12"), false));
     let one_line =
         ParsedSubject::new(one_defline(vec![id("gb||LOCN"), id("gb|AB000001.1|LOCN")])).unwrap();
-    assert!(one_line.describes_hit_of(&id("gb|AB000001.1|LOCN")));
+    assert!(one_line.describes_hit_of(&id("gb|AB000001.1|LOCN"), false));
 }
 
 // Review of line RG series D's D-SO-5, H1 and L6: the run's record notes each query batch alone

@@ -343,14 +343,23 @@ impl<R> Ahead<R> {
             reason = "used only where the helper pool runs (parallel, and wasm-threads on wasm32)"
         )
     )]
-    pub(crate) fn work<S>(&self, scratch: &mut S, compute: &impl Fn(usize, &mut S) -> R) {
-        let mut idle = 0u32;
+    /// `idle` is called when no index is left to claim, before the helper leaves or waits: it runs
+    /// one unit of other work of the loop on the helper's scratch and returns whether it ran one
+    /// (`x_with_helpers_idle`; `with_helpers` gives one that never does).
+    pub(crate) fn work<S>(
+        &self,
+        scratch: &mut S,
+        compute: &impl Fn(usize, &mut S) -> R,
+        idle: &impl Fn(&mut S) -> bool,
+    ) {
+        let mut wait = 0u32;
         while !self.finished.load(Ordering::Acquire) {
             match self.claim() {
                 Some(index) => {
-                    idle = 0;
+                    wait = 0;
                     self.evaluate(index, scratch, compute);
                 }
+                None if idle(scratch) => wait = 0,
                 None => {
                     // Every index below `total` is claimed: no later one will be offered.
                     if self.leave
@@ -359,7 +368,7 @@ impl<R> Ahead<R> {
                     {
                         return;
                     }
-                    self.x_idle(&mut idle);
+                    self.x_idle(&mut wait);
                 }
             }
         }
@@ -502,6 +511,25 @@ where
     R: Send,
     S: Send,
 {
+    x_with_helpers_idle(ahead, scratches, compute, &|_: &mut S| false, body)
+}
+
+// No NCBI counterpart (scheduling only): `with_helpers` whose helpers, when no index is left to
+// claim, first run `idle` on their scratch (`Ahead::work`): one unit of other work of the loop's
+// owner, which returns whether it ran one. The flow across BLASTX chunks
+// (`blastx/x_subject_flow.rs` `run_chunks`) passes the search of part of a task another thread is
+// searching (`XSplit`), so that its chunks' last tasks end together.
+pub(crate) fn x_with_helpers_idle<R, S, T>(
+    ahead: Option<&Ahead<R>>,
+    scratches: impl IntoIterator<Item = S>,
+    compute: &(impl Fn(usize, &mut S) -> R + Sync),
+    idle: &(impl Fn(&mut S) -> bool + Sync),
+    body: impl FnOnce() -> T,
+) -> T
+where
+    R: Send,
+    S: Send,
+{
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -523,7 +551,7 @@ where
                 for mut scratch in scratches {
                     scope.spawn(move |_| {
                         if rayon::current_thread_index() != owner {
-                            ahead.work(&mut scratch, compute);
+                            ahead.work(&mut scratch, compute, idle);
                         }
                     });
                     spawned = true;
@@ -535,7 +563,7 @@ where
             });
         }
     }
-    let _ = (ahead, scratches, compute);
+    let _ = (ahead, scratches, compute, idle);
     body()
 }
 

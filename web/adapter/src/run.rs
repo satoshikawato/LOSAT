@@ -1898,8 +1898,10 @@ pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>>
 /// the options of `command` (`ReportCounts::warnings_with`, which each program's option handler
 /// writes for the first format of a search), of the counts that the engine takes for the format
 /// (`hit_list_size`: a strategy's kept hit list size has no few-matches line): `search_all` adds
-/// those of the formats after the first where the run completes.
-fn handler_warnings(program: Program, command: &Commands, number: u32) -> Vec<u8> {
+/// those of the formats after the first where the run completes. Public for the gate of line
+/// RG-XT (`examples/web_calls`), which compares what a run adds for each format with that
+/// format's run alone.
+pub fn handler_warnings(program: Program, command: &Commands, number: u32) -> Vec<u8> {
     let [_, descriptions, _] = count_options(command);
     let counts = losat::web_adapter::report_counts_of(command, number as i32);
     let warn = |formatting| {

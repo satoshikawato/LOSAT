@@ -622,8 +622,9 @@ function cutValues(page: Page, table: 'subject-table' | 'hsp-table'): Promise<st
  * a header or a cell of the rows drawn that reaches past the table's box; of these and the columns of
  * numbers, a word of a header that breaks or reaches past its header, a sort mark that is not on the
  * line of its header's last word, and a value that its column cuts. The Descriptions' key columns are
- * the first five (#, Subject ID, Max Score, E value, Per. Ident); the Subject ID column holds 12ch (the
- * caller checks it), and a longer ID ends in an ellipsis.
+ * #, Subject ID, Max Score, E value and Per. Ident, after the check box where the run has one (a search
+ * of FASTA subjects); the Subject ID column holds 12ch without check boxes and at least 8ch with them
+ * (the callers check it), and a longer ID ends in an ellipsis.
  */
 const keyColumnsCut = (page: Page) => columnsCut(page, 'subject-table', ['order', 'sseqid', 'maxscore', 'evalue', 'pident']);
 async function columnsCut(page: Page, table: 'subject-table' | 'hsp-table', key: readonly string[]): Promise<string[]> {
@@ -3149,7 +3150,7 @@ test('phones: the Descriptions show the E value without a sideways scroll, whate
   for (const [width, letters] of [[390, [7, 8, 8.28, 9, 9.5]], [360, [7, 8, 8.28, 8.5]]] as const) {
     await page.setViewportSize({ width, height: 844 });
     for (const letter of letters) {
-      const subject = await scroll.evaluate((element, wanted) => {
+      const one = await scroll.evaluate((element, wanted) => {
         const probe = document.createElement('span');
         probe.style.cssText = 'position:absolute;visibility:hidden;width:100ch';
         // The browser may round the letter's width: the largest type size whose letter is no wider than the one wanted.
@@ -3164,8 +3165,16 @@ test('phones: the Descriptions show the E value without a sideways scroll, whate
           element.style.fontSize = `${size}px`;
           if (ch() <= wanted) break;
         }
-        return element.querySelector('.table-row [data-field="sseqid"]')!.getBoundingClientRect().width / ch();
+        return ch();
       }, letter);
+      // #, Max Score and E value are as wide as their values in the new type once the table has measured them again:
+      // useColumnWidths looks at its samples' new sizes in the animation callbacks of the frame after they changed, so
+      // the third frame from here has the new widths.
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+      const subject = await scroll.evaluate(
+        (element, one) => element.querySelector('.table-row [data-field="sseqid"]')!.getBoundingClientRect().width / one,
+        one,
+      );
       const at = `${width} px, 1ch = ${letter} px`;
       expect((await columnsInView(page, 'subject-table')).slice(0, 5), at).toEqual(['mark', 'order', 'sseqid', 'maxscore', 'evalue']);
       expect(subject, `${at}: Subject`).toBeGreaterThan(7.95);

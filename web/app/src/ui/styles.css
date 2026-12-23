@@ -2698,12 +2698,15 @@ pre.range-text > .output-chunk {
      the same order. Subjects: the mark (as above), #, Subject ID, Max Score, E value, Per. Ident, Query Cover, Total
      Score, Length, Description. The Subject ID column keeps 12ch, so that IDs with a common prefix
      stay apart (second screen review). The columns of numbers are as wide as their values and their
-     header's words, without the wide screen's widths in ch. At 390 px (a table box of 332 px) the first five are whole in Chromium, Firefox and
+     header's words, without the wide screen's widths in ch. At 390 px (a table box of 332 px), without
+     check boxes (a search of a database), the first five are whole in Chromium, Firefox and
      WebKit for row numbers of up to 4 digits, Max Scores of up to 5 digits, the E values that NCBI's
      table writes below 10 (6 letters at most, "2e-151") and "100.00%": 328 of the 332 px in Chromium
      for the widest of these. Wider values (5-digit row numbers with an E value longer than "3e-45",
      a Max Score of "1.234e+05") can make the table scroll sideways at rest; a value is never cut
-     (measured 2026-12-22). */
+     (measured 2026-12-22). With check boxes (the rule below) the mark, #, Subject ID, Max Score and the
+     E value are in view; Per. Ident only where the row numbers are short, else the table scrolls
+     sideways to it. */
   .subject-grid {
     grid-template-columns:
       var(--mark-column,) var(--w-order, 4ch) minmax(12ch, 1fr) var(--w-maxscore, 9.5ch) var(--w-evalue, 9.5ch) var(--w-pident, 8ch)

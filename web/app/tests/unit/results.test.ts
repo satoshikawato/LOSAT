@@ -2631,46 +2631,55 @@ describe("NCBI's Download of hit sequences as FASTA (the Descriptions and the Al
   });
 
   it("marks subjects in the Descriptions' order, counts those that the table lists, and selects all of them", async () => {
-    const { results } = setup();
-    await results.open('r1');
-    const shown = shallowRef(results.state.get());
-    const marks = shallowRef<SubjectMarks>(NO_MARKS);
-    const { state: table, stop } = runSetup<{
-      markedSIdxs: readonly number[];
-      markedText: string;
-      allMarked: boolean;
-      mark(sIdxs: readonly number[], on: boolean): void;
-      markAll(on: boolean): Promise<void>;
-    }>(SubjectTable, () => ({ results, state: shown.value, files: pageFiles(), marks: marks.value, 'onUpdate:marks': (next: SubjectMarks) => (marks.value = next) }));
-    expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[], '0 sequences selected', false]);
-    // One check box at a time, as a user does: the main view gives the marks back before the next.
-    table.mark([0], true);
-    await nextTick();
-    table.mark([1], true);
-    await nextTick();
-    // The table's order (subject 1 first), not the order of the marks.
-    expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[1, 0], '2 sequences selected', false]);
-    expect(marks.value.list).toBe(subjectList(shown.value));
-    await table.markAll(true);
-    expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[1, 0, 2], '3 sequences selected', true]);
-    expect(told.status.value.text).toBe('3 sequences selected');
-    // A filter that hides a marked subject takes it out of the count and of the file.
-    results.setFilters({ subjectText: 's0' });
-    shown.value = results.state.get();
-    await nextTick();
-    expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[0], '1 sequence selected', true]);
-    results.setFilters({});
-    shown.value = results.state.get();
-    table.mark([2], false);
-    await nextTick();
-    expect(table.markedSIdxs).toEqual([1, 0]);
-    // The marks of another list of subjects (another query or round) are none here.
-    marks.value = { list: 'r1/1/0', sIdxs: new Set([0, 1, 2]) };
-    await nextTick();
-    expect(table.markedSIdxs).toEqual([]);
-    await table.markAll(false);
-    expect([table.markedSIdxs, marks.value.list]).toEqual([[], subjectList(shown.value)]);
-    stop();
+    // The table measures its columns (useColumnWidths) once mounted: Node has no ResizeObserver, frames or fonts.
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.stubGlobal('document', { fonts: { addEventListener() {}, removeEventListener() {} } });
+    try {
+      const { results } = setup();
+      await results.open('r1');
+      const shown = shallowRef(results.state.get());
+      const marks = shallowRef<SubjectMarks>(NO_MARKS);
+      const { state: table, stop } = runSetup<{
+        markedSIdxs: readonly number[];
+        markedText: string;
+        allMarked: boolean;
+        mark(sIdxs: readonly number[], on: boolean): void;
+        markAll(on: boolean): Promise<void>;
+      }>(SubjectTable, () => ({ results, state: shown.value, files: pageFiles(), marks: marks.value, 'onUpdate:marks': (next: SubjectMarks) => (marks.value = next) }));
+      expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[], '0 sequences selected', false]);
+      // One check box at a time, as a user does: the main view gives the marks back before the next.
+      table.mark([0], true);
+      await nextTick();
+      table.mark([1], true);
+      await nextTick();
+      // The table's order (subject 1 first), not the order of the marks.
+      expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[1, 0], '2 sequences selected', false]);
+      expect(marks.value.list).toBe(subjectList(shown.value));
+      await table.markAll(true);
+      expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[1, 0, 2], '3 sequences selected', true]);
+      expect(told.status.value.text).toBe('3 sequences selected');
+      // A filter that hides a marked subject takes it out of the count and of the file.
+      results.setFilters({ subjectText: 's0' });
+      shown.value = results.state.get();
+      await nextTick();
+      expect([table.markedSIdxs, table.markedText, table.allMarked]).toEqual([[0], '1 sequence selected', true]);
+      results.setFilters({});
+      shown.value = results.state.get();
+      table.mark([2], false);
+      await nextTick();
+      expect(table.markedSIdxs).toEqual([1, 0]);
+      // The marks of another list of subjects (another query or round) are none here.
+      marks.value = { list: 'r1/1/0', sIdxs: new Set([0, 1, 2]) };
+      await nextTick();
+      expect(table.markedSIdxs).toEqual([]);
+      await table.markAll(false);
+      expect([table.markedSIdxs, marks.value.list]).toEqual([[], subjectList(shown.value)]);
+      stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

@@ -66,7 +66,12 @@ export function fakeDatabaseLetters(oid: number, protein: boolean): string {
 /** The definition line of a sequence of FAKE_DATABASE, which is its title in a database without IDs of its own (made without -parse_seqids). */
 export const fakeDatabaseTitle = (oid: number): string => `${FAKE_DATABASE[oid]!.id} sequence ${oid + 1} of the FAKE database`;
 
-/** The OIDs of FAKE_DATABASE that a name of blastdbcmd's -db gives: those of its alias file, or all of a database's files; undefined where there is neither. */
+/**
+ * The OIDs of FAKE_DATABASE that a name of blastdbcmd's -db gives: those of its alias file, or all of a database's files;
+ * undefined where there is neither. FAKE_DATABASE is one volume whatever the names, so the bits of an alias file's OID list
+ * (`OIDLIST`, as makeblastdb writes one: the big-endian index of the last OID, then a bit for each, the first of a byte in its
+ * most significant bit) count from its first OID.
+ */
 async function fakeDatabaseOids(name: string, protein: boolean, directory: readonly DirectoryFile[]): Promise<readonly number[] | undefined> {
   const alias = await directory.find((file) => file.name === `${name}.${protein ? 'pal' : 'nal'}`)?.file.text();
   const all = [...FAKE_DATABASE.keys()];
@@ -77,8 +82,14 @@ async function fakeDatabaseOids(name: string, protein: boolean, directory: reado
   for (const each of seqdbNames(words.get('DBLIST') ?? '')) {
     for (const oid of (await fakeDatabaseOids(folder + each, protein, directory)) ?? [NaN]) oids.add(oid);
   }
-  // The two count from 1, both ends included.
-  return oids.has(NaN) ? undefined : [...oids].filter((oid) => oid + 1 >= Number(words.get('FIRST_OID') ?? 1) && oid + 1 <= Number(words.get('LAST_OID') ?? Infinity));
+  const listed = words.get('OIDLIST');
+  const bits = listed === undefined ? undefined : new Uint8Array((await directory.find((file) => file.name === folder + listed)?.file.arrayBuffer()) ?? new ArrayBuffer(0));
+  const inList = (oid: number): boolean =>
+    bits === undefined || (bits.length >= 4 && oid <= new DataView(bits.buffer).getUint32(0) && ((bits[4 + (oid >> 3)] ?? 0) & (0x80 >> (oid & 7))) !== 0);
+  // FIRST_OID and LAST_OID count from 1, both ends included.
+  return oids.has(NaN)
+    ? undefined
+    : [...oids].filter((oid) => inList(oid) && oid + 1 >= Number(words.get('FIRST_OID') ?? 1) && oid + 1 <= Number(words.get('LAST_OID') ?? Infinity));
 }
 
 /**
@@ -86,9 +97,22 @@ async function fakeDatabaseOids(name: string, protein: boolean, directory: reado
  * is `BL_ORD_ID:` and the OID in a database without IDs of its own, and `%t`, the whole definition line there), or the FASTA
  * (`%f`), for each sequence of the names of -db, by ascending OID whatever their order, the letters cut to -range, or whole where
  * the range starts after their end; with `-entry_batch` nothing for `gnl|BL_ORD_ID|n`, which a version 5 database does not
- * find. It reads no other entry.
+ * find; with `-info` the lines of the database and its one volume, named as the first name of -db. It reads no other entry.
  */
 async function fakeBlastdbcmd(argv: readonly string[], directory: readonly DirectoryFile[] = []): Promise<{ readonly lines: string; readonly errors: string; readonly status: number }> {
+  if (argv.includes('-info')) {
+    const protein = toolOptionValue(argv, '-dbtype') === 'prot';
+    const names = seqdbNames(toolOptionValue(argv, '-db') ?? '');
+    for (const name of names) {
+      if ((await fakeDatabaseOids(name, protein, directory)) === undefined) {
+        return { lines: '', errors: `BLAST Database error: No alias or index file found for ${protein ? 'protein' : 'nucleotide'} database [${name}]\n`, status: 2 };
+      }
+    }
+    const letters = FAKE_DATABASE.reduce((sum, { length }) => sum + length, 0);
+    const unit = protein ? 'residues' : 'bases';
+    const lines = `Database: ${FAKE_MARKER}\n\t${FAKE_DATABASE.length} sequences; ${letters} total ${unit}\n\nBLASTDB Version: 5\n\nVolumes:\n\t${names[0] ?? ''}\n`;
+    return { lines, errors: '', status: 0 };
+  }
   const batch = toolOptionValue(argv, '-entry_batch');
   if (batch !== undefined) {
     const entries = ((await directory.find((file) => file.name === batch)?.file.text()) ?? '').split('\n').filter((line) => line !== '');

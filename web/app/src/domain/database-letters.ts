@@ -1,8 +1,11 @@
 // The letters and titles of a database's sequences as blastdbcmd gives them (WPUB-S14): the subjects of a `-db` run are not
 // in the run's input, so an extraction (domain/extraction.ts) reads them by OID from the run's database, with the command
 // line's own tool. No entry names a sequence by its OID in every database (`gnl|BL_ORD_ID|n` finds nothing in a version 5
-// one, NCBI BLAST+ 2.17.0), so each sequence gets a small alias file that has it alone (`databaseAliases`), and one -db names
-// several of them. Here are the runs of blastdbcmd that some intervals need, its words, and the reading of its standard
+// one, NCBI BLAST+ 2.17.0), so a run's sequences are kept by small alias files over the database (`databaseAliases`): one for
+// each volume that holds some of them, with an OID list (`OIDLIST`) of them, whose bits NCBI counts from the first OID of
+// each volume that it is applied to, and the range of their OIDs, which leaves the other volumes out. The first OID of each
+// volume is asked for first (`infoArgv`, `volumeStartFiles`). A run of any number of sequences has a few files, and
+// blastdbcmd reads each volume once, by ascending OID. Here are the runs of blastdbcmd that some intervals need, its words, and the reading of its standard
 // output (application/database-reading.ts asks for it). Each sequence must have the letters that were asked for.
 import { intervalLength, intervalText, type Interval } from './coordinates';
 import { seqdbNameList } from './list-flags';
@@ -38,14 +41,12 @@ export interface DatabaseRun {
  * taken, so a chromosome is read in parts.
  */
 export const DATABASE_RUN_LETTERS = 8 << 20;
-/** The sequences of one run at most: each has its alias file, and the time to open them grows faster than their number. */
-export const DATABASE_RUN_SEQUENCES = 200;
-
 /**
  * The runs of blastdbcmd that give the letters of `reads`, in the order of the reads and of their intervals. Sequences
- * that fit are read whole, one after another together; a longer one is read alone, in ranges that hold its intervals.
+ * that fit are read whole, one after another together, at most `maxSequences` a run (no number by default: the files of
+ * a run do not grow with its sequences); a longer one is read alone, in ranges that hold its intervals.
  */
-export function databaseRuns(reads: readonly DatabaseRead[], maxLetters = DATABASE_RUN_LETTERS, maxSequences = DATABASE_RUN_SEQUENCES): readonly DatabaseRun[] {
+export function databaseRuns(reads: readonly DatabaseRead[], maxLetters = DATABASE_RUN_LETTERS, maxSequences = Infinity): readonly DatabaseRun[] {
   const runs: DatabaseRun[] = [];
   let together: DatabaseRead[] = [];
   let letters = 0;
@@ -99,41 +100,151 @@ function ranges({ oid, length, id, intervals }: DatabaseRead, maxLetters: number
   }));
 }
 
-/** The start of the alias files' names, which no file of the run's directory has: an alias's name is this and its OID. */
+/** A file that a blastdbcmd of the letters reads besides the run's directory, made for it. */
+export interface MadeFile {
+  readonly name: string;
+  readonly bytes: Uint8Array<ArrayBuffer>;
+}
+
+/** The most bytes of what -info writes that are read (`infoArgv`): a few lines, and a line with the path of each volume. */
+export const DATABASE_INFO_BYTES = 16 << 20;
+
+/** The start of the made files' names, which no file of the run's directory has: an alias file's name is this and the place of its volume. */
 export function databaseAliasPrefix(files: ReadonlyArray<{ readonly name: string }>): string {
   let prefix = 'sequence_';
   for (let n = 2; files.some((file) => file.name.startsWith(prefix)); n++) prefix = `sequence${n}_`;
   return prefix;
 }
 
-/** The alias files of a run's sequences, for the directory of the run's database: each has one sequence of the database. */
-function databaseAliases(database: Pick<DatabaseSnapshot, 'name' | 'kind'>, run: DatabaseRun, prefix: string): ReadonlyArray<{ readonly name: string; readonly text: string }> {
-  const extension = database.kind === 'protein' ? 'pal' : 'nal';
+const aliasExtension = (database: Pick<DatabaseSnapshot, 'kind'>): string => (database.kind === 'protein' ? 'pal' : 'nal');
+const dbtype = (database: Pick<DatabaseSnapshot, 'kind'>): string => (database.kind === 'protein' ? 'prot' : 'nucl');
+
+/**
+ * The OID list file (`OIDLIST`) that keeps `oids` of a volume, counted from its first OID, as makeblastdb writes one: the
+ * big-endian index of the last OID, then a bit for each OID, the first of a byte in its most significant bit, in whole 32-bit
+ * words.
+ */
+export function oidList(oids: readonly number[]): Uint8Array<ArrayBuffer> {
+  const last = Math.max(...oids);
+  const bytes = new Uint8Array(4 + Math.ceil((last + 1) / 32) * 4);
+  new DataView(bytes.buffer).setUint32(0, last);
+  for (const oid of oids) bytes[4 + (oid >> 3)]! |= 0x80 >> (oid & 7);
+  return bytes;
+}
+
+/**
+ * blastdbcmd's argv for what it says of the databases of `names` (-info), which ends with the whole paths of their volumes, and
+ * of the alias files that their alias files name, whose volumes it does not name (NCBI BLAST+ 2.17.0; `-metadata` names the files
+ * without their folders).
+ */
+export const infoArgv = (database: Pick<DatabaseSnapshot, 'kind'>, names: readonly string[]): readonly string[] => [
+  ...['blastdbcmd', '-db', seqdbNameList('-db', names)],
+  ...['-dbtype', dbtype(database), '-info'],
+];
+
+/** The line of -info before its volumes, after the lines of the database's title, numbers, date and version. */
+const VOLUMES = '\nVolumes:\n';
+
+/**
+ * What -info names at its end, under `Volumes:`, a whole path a line after a tab: the volumes, and the alias files of a level
+ * below (`.nal`, `.pal`), given without their extension, whose volumes another -info names. A volume may be named again on
+ * another path of alias files; blastdbcmd numbers the volumes of a database by their names, not by the order of the files.
+ */
+export function infoVolumes(output: Uint8Array, database: Pick<DatabaseSnapshot, 'kind'>): { readonly volumes: readonly string[]; readonly aliases: readonly string[] } {
+  const text = decoder.decode(output);
+  const at = text.indexOf(VOLUMES);
+  const lines = at < 0 ? [] : text.slice(at + VOLUMES.length).split('\n').filter((line) => line !== '');
+  if (lines.length === 0 || lines.some((line) => !line.startsWith('\t') || line.length === 1)) {
+    throw new Error(`blastdbcmd did not name the volumes of the database: ${NOT_THE_DATABASE}`);
+  }
+  const alias = `.${aliasExtension(database)}`;
+  const paths = lines.map((line) => line.slice(1));
+  return {
+    volumes: paths.filter((path) => !path.endsWith(alias)),
+    aliases: paths.filter((path) => path.endsWith(alias)).map((path) => path.slice(0, -alias.length)),
+  };
+}
+
+const volumesName = (prefix: string): string => `${prefix}volumes`;
+
+/**
+ * The files that give the first OID of each volume of a database of several (`volumeStartArgv`): an alias file whose DBLIST
+ * names the database, whose OIDs it keeps, and then each of its volumes (`infoVolumes`), which no list of the database's alias
+ * files restricts, with the OID list of the first OID, which NCBI applies to each volume. It names no other volume: one would
+ * be numbered among the database's by its name.
+ */
+export function volumeStartFiles(database: Pick<DatabaseSnapshot, 'name' | 'kind'>, volumes: readonly string[], prefix: string): readonly MadeFile[] {
+  const name = volumesName(prefix);
+  return [
+    { name: `${name}.${aliasExtension(database)}`, bytes: encoder.encode(`TITLE ${name}\nDBLIST ${seqdbNameList('-db', [database.name, ...volumes])}\nOIDLIST ${name}.msk\n`) },
+    { name: `${name}.msk`, bytes: oidList([0]) },
+  ];
+}
+
+/** blastdbcmd's argv for the first OID of each volume, on the files of `volumeStartFiles`: one line each, by ascending OID. */
+export const volumeStartArgv = (database: Pick<DatabaseSnapshot, 'kind'>, prefix: string): readonly string[] => [
+  ...['blastdbcmd', '-db', volumesName(prefix), '-dbtype', dbtype(database)],
+  ...['-entry', 'all', '-outfmt', '%o'],
+];
+
+/** The first OID of each of the `volumes` volumes, from the output of `volumeStartArgv`: 0, then ascending, one for each. */
+export function volumeStarts(output: Uint8Array, volumes: number): readonly number[] {
+  const starts = decoder.decode(output).split('\n').filter((line) => line !== '').map((line) => (/^\d+$/.test(line) ? Number(line) : NaN));
+  if (starts.length !== volumes || starts[0] !== 0 || starts.some((start, k) => !Number.isSafeInteger(start) || (k > 0 && start <= starts[k - 1]!))) {
+    throw new Error(`blastdbcmd did not give the first OIDs of the volumes of the database: ${NOT_THE_DATABASE}`);
+  }
+  return starts;
+}
+
+/** The OIDs of a run's sequences by the volume that holds them: its place among `starts`, the first OID of each volume, ascending. */
+function volumeGroups(run: DatabaseRun, starts: readonly number[]): ReadonlyArray<{ readonly volume: number; readonly oids: number[] }> {
+  const groups: Array<{ readonly volume: number; readonly oids: number[] }> = [];
+  for (const { oid } of run.sequences) {
+    let volume = starts.length - 1;
+    while (volume > 0 && starts[volume]! > oid) volume--;
+    const last = groups.at(-1);
+    if (last?.volume === volume) last.oids.push(oid);
+    else groups.push({ volume, oids: [oid] });
+  }
+  return groups;
+}
+
+/**
+ * The alias files of a run's sequences, for the directory of the run's database, with their OID lists: one for each volume
+ * that holds some of them, whose OID list keeps them, counted from the volume's first OID, and whose FIRST_OID and LAST_OID,
+ * counted from 1, keep the same OIDs out of the other volumes.
+ */
+function databaseAliases(database: Pick<DatabaseSnapshot, 'name' | 'kind'>, run: DatabaseRun, prefix: string, starts: readonly number[]): readonly MadeFile[] {
   const list = seqdbNameList('-db', [database.name]);
-  // FIRST_OID and LAST_OID count from 1.
-  return run.sequences.map(({ oid }) => ({
-    name: `${prefix}${oid}.${extension}`,
-    text: `TITLE ${prefix}${oid}\nDBLIST ${list}\nFIRST_OID ${oid + 1}\nLAST_OID ${oid + 1}\n`,
-  }));
+  return volumeGroups(run, starts).flatMap(({ volume, oids }) => {
+    const name = `${prefix}${volume}`;
+    const text = `TITLE ${name}\nDBLIST ${list}\nOIDLIST ${name}.msk\nFIRST_OID ${oids[0]! + 1}\nLAST_OID ${oids.at(-1)! + 1}\n`;
+    return [
+      { name: `${name}.${aliasExtension(database)}`, bytes: encoder.encode(text) },
+      { name: `${name}.msk`, bytes: oidList(oids.map((oid) => oid - starts[volume]!)) },
+    ];
+  });
 }
 
 /** The name of the file of the IDs that the results show for a run's sequences (`shownTitle`), one a line, in the run's order. */
 const shownIdsFile = (prefix: string): string => `${prefix}shown.txt`;
 
 /**
- * The files that the blastdbcmd of `form` on a run's sequences reads besides the run's directory: the alias files of the
- * sequences, and for `shownTitle` the file of their IDs (-entry_batch, which takes an ID with a comma whole, where -entry
- * would split it); for `titlesByIds`, which names the database itself, that file alone.
+ * The files that the blastdbcmd of `form` on a run's sequences reads besides the run's directory, where `starts` are the
+ * first OIDs of the database's volumes: the alias files and OID lists of the sequences, and for `shownTitle` the file of their
+ * IDs (-entry_batch, which takes an ID with a comma whole, where -entry would split it); for `titlesByIds`, which names the
+ * database itself, that file alone.
  */
 export function databaseFiles(
   database: Pick<DatabaseSnapshot, 'name' | 'kind'>,
   run: DatabaseRun,
   prefix: string,
   form: DatabaseForm,
-): ReadonlyArray<{ readonly name: string; readonly text: string }> {
-  const ids = { name: shownIdsFile(prefix), text: run.sequences.map(({ id }) => `${id}\n`).join('') };
+  starts: readonly number[],
+): readonly MadeFile[] {
+  const ids = { name: shownIdsFile(prefix), bytes: encoder.encode(run.sequences.map(({ id }) => `${id}\n`).join('')) };
   if (form === 'titlesByIds') return [ids];
-  const aliases = databaseAliases(database, run, prefix);
+  const aliases = databaseAliases(database, run, prefix, starts);
   return form === 'shownTitle' ? [...aliases, ids] : aliases;
 }
 
@@ -168,17 +279,17 @@ const FIELDS = {
 } as const;
 
 /**
- * blastdbcmd's argv for a run on its alias files, or on the database (`titlesByIds`). -dbtype is said, since a folder can
+ * blastdbcmd's argv for a run on its alias files (`databaseFiles`), or on the database (`titlesByIds`). -dbtype is said, since a folder can
  * hold a protein and a nucleotide database of one name.
  */
-export function databaseArgv(database: Pick<DatabaseSnapshot, 'name' | 'kind'>, run: DatabaseRun, prefix: string, form: DatabaseForm): readonly string[] {
+export function databaseArgv(database: Pick<DatabaseSnapshot, 'name' | 'kind'>, run: DatabaseRun, prefix: string, form: DatabaseForm, starts: readonly number[]): readonly string[] {
   const fasta = form === 'fasta' || form === 'longIds';
   const longest = Math.max(...run.sequences.map(({ length }) => givenLetters(run, length)));
   const entry = { shownTitle: ['-entry_batch', shownIdsFile(prefix), '-target_only'], titlesByIds: ['-entry_batch', shownIdsFile(prefix)] } as const;
-  const names = form === 'titlesByIds' ? [database.name] : run.sequences.map(({ oid }) => `${prefix}${oid}`);
+  const names = form === 'titlesByIds' ? [database.name] : volumeGroups(run, starts).map(({ volume }) => `${prefix}${volume}`);
   return [
     ...['blastdbcmd', '-db', seqdbNameList('-db', names)],
-    ...['-dbtype', database.kind === 'protein' ? 'prot' : 'nucl'],
+    ...['-dbtype', dbtype(database)],
     ...(form === 'shownTitle' || form === 'titlesByIds' ? entry[form] : ['-entry', 'all']),
     ...(run.range !== undefined && (fasta || form === 'lines' || form === 'linesTitles') ? ['-range', intervalText(run.range)] : []),
     ...(fasta ? ['-outfmt', '%f', form === 'fasta' ? '-ctrl_a' : '-long_seqids', '-line_length', String(longest)] : ['-outfmt', FIELDS[form]]),

@@ -548,7 +548,8 @@ pub(crate) fn search_sets(
 /// list. A profile left out among them is LOSAT's refusal of the batch (the D1a-4 entry of
 /// PD-LOSAT-NCBI-DEFECTS, the classes of 1.10 and 1.37: reported sequences; DECISIONS D1a4-4 of
 /// line RG), one
-/// text for `rpsblast` and `rpstblastn` (`program`). A profile left out past the cut (several
+/// text for `rpsblast` and `rpstblastn` (`program`), but one whose Seq-align id's lookup throws
+/// on the id itself, which NCBI's reports write as an included one (`Found::ThrowsOnId`). A profile left out past the cut (several
 /// volumes, whose merged lists are longer than the hit list size) leaves its list: nothing reads
 /// it again but its header, which NCBI's Seq-aligns read by OID (a header file that fails there
 /// is the batch's error, as NCBI's), and its HSPs, which outfmt 7's count and the prefetch's
@@ -666,10 +667,11 @@ pub(crate) fn report_ordinal_ids(
                 }
             }
             // A reported profile out of the range is found where an included copy of its record
-            // holds its Seq-align id (`found_as_copy`).
+            // holds its Seq-align id, and kept under its own OID where the lookup of that id
+            // throws on the id (`found_as_copy`).
             let ordinal = match db.included_ordinal(hsp_list.oid) {
                 None if reported => match found_as_copy(db, hsp_list.oid) {
-                    Ok(Found::Copy(ordinal)) => Some(ordinal),
+                    Ok(Found::Copy(ordinal) | Found::ThrowsOnId(ordinal)) => Some(ordinal),
                     Ok(Found::Nothing) => {
                         failed = Some(anyhow::anyhow!(
                             "a hit of the profile of OID {} outside the RPS-BLAST database's alias files' FIRST_OID, LAST_OID and OIDLIST (NCBI BLAST+ 2.17.0's report does not find it: Unknown, or a null pointer exception) is not supported by LOSAT's {program}",
@@ -760,6 +762,13 @@ enum Found {
     /// An included profile of another record, or of other letters, holds its Seq-align id (this
     /// OID).
     Other(u32),
+    /// The lookup of its Seq-align id throws on the id itself (`SeqidLookup::throws_on_id`), as it
+    /// would for an included profile: NCBI's reports write it as they write such a profile
+    /// (probes of line DBID pig-rps-range: `FIRST_OID`, `LAST_OID` or `OIDLIST` over `dpig`, every
+    /// outfmt as over `dpig` itself). The reports read it by this ordinal id, past the included
+    /// ones (`SeqDb::outside_ordinal`), and give it `FoundInstead::ThrowsOnId` where they look the
+    /// id up (`common::database::HeaderReader::resolution`).
+    ThrowsOnId(u32),
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1381-1459 (quoted
@@ -775,7 +784,10 @@ enum Found {
 /// profile's HSPs, whose identities LOSAT counts on this profile's consensus
 /// (`traceback::formatter_identities`), so a profile of the same definition lines and other
 /// letters is refused as another record is (`report::db_subject`'s `fetched` refuses such a
-/// subject in blastp's reports; review C of D1a-4, N4).
+/// subject in blastp's reports; review C of D1a-4, N4). A lookup that throws on the id itself (a
+/// `gnl|PIG|abc` that makeblastdb stores with a text tag, `CObject_id::GetId`'s exception) throws
+/// before the ranges count, as for an included profile (`Found::ThrowsOnId`); one that fails on a
+/// file is the error.
 fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError> {
     use crate::seqdb::SequenceHeader;
     let SequenceHeader::Parsed(set) = db.read_header_of_oid(oid)? else {
@@ -784,7 +796,21 @@ fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError
     let Some(id) = set.alignment_id() else {
         return Ok(Found::Nothing);
     };
-    let Some(&found) = db.seqid_lookup()?.seqid_to_oids(id, false)?.first() else {
+    let lookup = db.seqid_lookup()?;
+    let found = match lookup.seqid_to_oids(id, false) {
+        Ok(found) => found,
+        // A lookup that throws on the id itself, whatever the ranges include: an ordinal id past
+        // the included ones names the profile (`None` only past `u32`, which leaves it unfound).
+        Err(error) => {
+            return match lookup.throws_on_id(id) {
+                Some(_) => Ok(db
+                    .outside_ordinal(oid)
+                    .map_or(Found::Nothing, Found::ThrowsOnId)),
+                None => Err(error),
+            }
+        }
+    };
+    let Some(&found) = found.first() else {
         return Ok(Found::Nothing);
     };
     let record = |set: &crate::seqid::DeflineSet| -> Vec<crate::seqid::BlastDefline> {

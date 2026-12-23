@@ -250,6 +250,28 @@ impl OidFilter {
         unreachable!("ordinal id {ordinal} of a filter of {} OIDs", self.count)
     }
 
+    // No NCBI counterpart: indexing only. NCBI's RPS-BLAST names every profile of its results by
+    // its OID (its Seq-aligns read the header by OID, `SeqDb::read_header_of_oid`), whatever the
+    // list includes; LOSAT's reports name their sequences by ordinal id, so a profile that the
+    // list leaves out gets one past the included ones (`SeqDb::outside_ordinal`).
+    /// The ordinal id of `oid` where the list leaves it out: `count + oid`, past the included
+    /// ones (`outside_oid` is its inverse); `None` for an included OID, one past the OIDs, or a
+    /// sum past `u32` (none where a volume of 2^31 sequences or more refuses the filter,
+    /// `NEGATIVE_OID_LIST_REFUSAL`).
+    pub(crate) fn outside_ordinal(&self, oid: u32) -> Option<u32> {
+        if oid >= self.num_oids || self.contains(oid) {
+            return None;
+        }
+        self.count.checked_add(oid)
+    }
+
+    /// The OID that the ordinal id `ordinal` names past the included ones (`outside_ordinal`):
+    /// `None` for an included ordinal id or one that names no OID the list leaves out.
+    pub(crate) fn outside_oid(&self, ordinal: u32) -> Option<u32> {
+        let oid = ordinal.checked_sub(self.count)?;
+        (oid < self.num_oids && !self.contains(oid)).then_some(oid)
+    }
+
     /// The first OID from `oid` on that is not included, `limit` when every OID of
     /// `oid..limit` is.
     pub(crate) fn run_end(&self, oid: u32, limit: u32) -> u32 {
@@ -1599,10 +1621,13 @@ impl OidMap<'_> {
         OidMap(None)
     }
 
-    /// The OID of ordinal id `ordinal`.
+    /// The OID of ordinal id `ordinal`: also of one past the included ones that names an OID the
+    /// list leaves out (`OidFilter::outside_oid`, `SeqDb::outside_ordinal`).
     pub(crate) fn oid(self, ordinal: u32) -> Oid {
         Oid(match self.0 {
-            Some(filter) => filter.select(ordinal),
+            Some(filter) => filter
+                .outside_oid(ordinal)
+                .unwrap_or_else(|| filter.select(ordinal)),
             None => ordinal,
         })
     }

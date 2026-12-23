@@ -3915,9 +3915,15 @@ impl SeqDb {
     }
 
     /// The place of the ordinal id `ordinal`: the place of its OID ([`SeqDb::locate_oid`]),
-    /// named by `ordinal`.
+    /// named by `ordinal`; also of an ordinal id past the included ones that names a profile the
+    /// filter leaves out ([`SeqDb::outside_ordinal`]).
     fn find_volume(&self, ordinal: u32) -> Result<SeqLocation, SeqDbError> {
-        if ordinal >= self.num_seqs {
+        if ordinal >= self.num_seqs
+            && !self
+                .filter
+                .as_deref()
+                .is_some_and(|filter| filter.outside_oid(ordinal).is_some())
+        {
             return Err(SeqDbError::Range(format!(
                 "ordinal id {ordinal} is outside the database ({} sequences)",
                 self.num_seqs
@@ -3937,6 +3943,17 @@ impl SeqDb {
             None => (oid < self.num_oids()).then_some(oid),
             Some(filter) => filter.contains(oid).then(|| filter.rank(oid)),
         }
+    }
+
+    /// The ordinal id by which the reports read the profile of the OID `oid` that the alias
+    /// files' ranges or a list leave out (`included_ordinal` gives none), where NCBI's lookup of
+    /// its Seq-align id throws on the id itself, so that NCBI's reports write it as they write an
+    /// included profile whose id throws (`rps_search::volumes::report_ordinal_ids`): an ordinal id
+    /// past the included ones (`OidFilter::outside_ordinal`), which [`SeqDb::oid`] maps back to
+    /// `oid` and every read by ordinal id takes. `None` for an included OID or one past the
+    /// volumes.
+    pub fn outside_ordinal(&self, oid: u32) -> Option<u32> {
+        self.filter.as_deref()?.outside_ordinal(oid)
     }
 
     /// The OID in the database of the sequence at `at`, which the readers' messages name (the id

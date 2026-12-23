@@ -3201,7 +3201,7 @@ fn a_domain_load_that_throws_is_the_catch_of_a_subject_whose_own_load_throws_ali
         hit_list.update(BlastpHspList {
             oid: 1,
             query_index: 0,
-            hsps: vec![test_hsp(0, 60)],
+            hsps: vec![test_hsp(1, 60)],
             best_evalue: 1e-5,
         });
         let mut hit_lists = vec![Some(hit_list)];
@@ -3209,7 +3209,7 @@ fn a_domain_load_that_throws_is_the_catch_of_a_subject_whose_own_load_throws_ali
         let titles = listed.read_titles(main, &hit_lists, &[0]).unwrap();
         let subject = titles
             .parsed
-            .get(0)
+            .first()
             .and_then(Option::as_ref)
             .expect("parsed");
         assert_eq!(subject.alignment_fasta(), b"pdb|1AB1|A");
@@ -3294,7 +3294,7 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
     hit_list.update(BlastpHspList {
         oid: 1,
         query_index: 0,
-        hsps: vec![test_hsp(0, 60)],
+        hsps: vec![test_hsp(1, 60)],
         best_evalue: 1e-5,
     });
     let mut hit_lists = vec![Some(hit_list)];
@@ -3302,7 +3302,7 @@ fn a_domain_section_hit_whose_db_load_throws_is_the_catch_where_every_format_cat
     let titles = listed.read_titles(&domain, &hit_lists, &[0]).unwrap();
     let subject = titles
         .parsed
-        .get(0)
+        .first()
         .and_then(Option::as_ref)
         .expect("parsed");
     assert_eq!(subject.alignment_fasta(), b"pdb|1AB1|A");

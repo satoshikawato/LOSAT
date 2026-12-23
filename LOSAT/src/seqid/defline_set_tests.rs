@@ -802,3 +802,60 @@ fn match_index_tests_only_entries_that_match() {
     // Every pair of the same id and more: the lists hold matches of each kind.
     assert!(tested > ids.len());
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:212-243
+// `GetSeqIdList` replaces each `general` id whose FASTA form holds `gnl|BL_ORD_ID` and each id
+// whose FASTA form holds `lcl|Subject_` (anywhere in it) with the title's first word, and keeps
+// the ids where the word is empty; `replaces_an_id` answers whether a word replaces one.
+#[test]
+fn seq_id_list_replaces_each_ordinal_or_subject_id_and_replaces_an_id_agrees() {
+    let parsed = |text: &str| -> Vec<ParsedSeqId> {
+        crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+            .unwrap()
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    let general = |db: &str, tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    let word = |text: &str| ParsedSeqId::Local(ObjectId::Str(text.as_bytes().to_vec()));
+    let cases: Vec<(Vec<ParsedSeqId>, Vec<bool>)> = vec![
+        (Vec::new(), Vec::new()),
+        (parsed("gi|5"), vec![false]),
+        (parsed("lcl|Subject_1"), vec![true]),
+        (parsed("lcl|Subject_1|gi|5"), vec![true, false]),
+        (parsed("gi|5|lcl|Subject_1"), vec![false, true]),
+        (parsed("gnl|BL_ORD_ID|7"), vec![true]),
+        (parsed("lcl|Subject_1|gnl|BL_ORD_ID|7"), vec![true, true]),
+        (parsed("lcl|BL_ORD_ID"), vec![false]),
+        (parsed("lcl|s1|gnl|TESTDB|x1"), vec![false, false]),
+        (
+            vec![
+                ParsedSeqId::Gi(5),
+                general("TESTDB", ObjectId::Str(b"lcl|Subject_x".to_vec())),
+                general("TESTDB", ObjectId::Str(b"gnl|BL_ORD_ID".to_vec())),
+                ParsedSeqId::Local(ObjectId::Str(b"xlcl|Subject_".to_vec())),
+                ParsedSeqId::Local(ObjectId::Id(5)),
+            ],
+            vec![false, true, true, true, false],
+        ),
+    ];
+    for (ids, flags) in &cases {
+        assert_eq!(ids.len(), flags.len(), "{ids:?}");
+        let replaced = flags.iter().any(|&flag| flag);
+        assert_eq!(replaces_an_id(ids), replaced, "{ids:?}");
+        assert!(matches!(seq_id_list(ids, b""), Cow::Borrowed(_)), "{ids:?}");
+        let listed = seq_id_list(ids, b"w");
+        assert_eq!(matches!(listed, Cow::Owned(_)), replaced, "{ids:?}");
+        let expected: Vec<_> = ids
+            .iter()
+            .zip(flags)
+            .map(|(id, &flag)| if flag { word("w") } else { id.clone() })
+            .collect();
+        assert_eq!(listed.as_ref(), expected.as_slice(), "{ids:?}");
+    }
+}

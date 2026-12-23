@@ -1,0 +1,1 @@
+- Tabular reports (`-outfmt 6`, 7, 10 and 20) that print sequence or alignment columns (`qseq`, `sseq`, `btop`, `positive` or `ppos`) are written faster on a megablast run of many queries: SISTR's line of 139,729 queries takes 2.67 s instead of 2.88 s at 16 threads (7.3 % less; the report stage 0.65 s instead of 0.82 s), with the same memory. The reports do not change.

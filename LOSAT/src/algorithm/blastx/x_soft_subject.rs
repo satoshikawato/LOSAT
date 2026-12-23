@@ -195,9 +195,7 @@ pub(super) fn x_set_subject_row_masks(
             0,
             LocRow::of_ends(
                 &letters,
-                |column: usize| {
-                    letters[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
-                },
+                |column: usize| letters[column] != b'-' || stored.contains(column as u32),
                 (hit.hit.s_start, hit.hit.s_end),
                 1,
             ),

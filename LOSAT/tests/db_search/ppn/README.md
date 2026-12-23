@@ -15,7 +15,12 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
   `gb|X.1|KCNA`, `dbj|X.1|KCNB`; `reft` `gb|X.1|`, `ref|X.1|`; `refnames` `ref|X.1|NA`, `ref|X.1|NB`;
   `spnames` `sp|X.1|NA_HUMAN`, `sp|X.1|NB_HUMAN`; `unver` `gb|X|KCNA`, `gb|X|KCNB`; `three` `gb|X.1|KCNA`,
   `gb|X.1|KCNB`, `gb|X.1|KCNB`; `nameback` `gb|X.1|KCNA`, `gb|X.1|KCNB`, `gb|X.1|KCNA`; `ncase`
-  `gb|X.1|KCNA`, `gb|X.1|kcna`; `emb` `gb|X.1|`, `emb|X.1|` (X = `KCW99999`).
+  `gb|X.1|KCNA`, `gb|X.1|kcna`; `emb` `gb|X.1|`, `emb|X.1|`; `fxhash` (2026-12-24, the reader's handle store)
+  `gb|X.1|ppn________________________________________0s3a1vys__________`,
+  `gb|X.1|ppn________gn3pyic8avzdu2x1________________y2z__7_l__________`: two names whose handle keys
+  (`seqid::mask_handle::mask_handle_key`) share their 64-bit `FxHash` (rustc-hash 2.1.4 `hash_bytes`: the
+  names differ in the key's third 16-byte block, and in the fifth by the difference that the third left in
+  the hash's state, which cancels it), the letters of `names` (X = `KCW99999`).
 - `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
 
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape but `ncase` and

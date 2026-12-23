@@ -2416,6 +2416,7 @@ impl<'r> QueryLookups<'r> {
                 inputs.format,
             )?
         };
+        let source = kept_or_refused(source, inputs.format)?;
         inputs.loaders.note_source((name, db), &source);
         scope.note_load(&source);
         let sequence = source.sequence(scope);
@@ -2817,15 +2818,16 @@ impl<'db> Subjects<'db> {
         Ok(index)
     }
 
-    /// `source_of` of `id` and its load where it is a database sequence (`ScopeWalk::load`):
-    /// refused where the scope's places give another sequence.
+    /// `source_of` of `id` and its load where it is a database sequence (`ScopeWalk::load`, or
+    /// `ScopeWalk::load_unkept` where `x_GetOid` does not keep it): refused where the scope's
+    /// places give another sequence, or none where the loader would be asked.
     fn loaded_source(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<SubjectSource> {
-        let source = self.source_of(inputs, scope, id)?;
+        let (source, kept) = self.source_of(inputs, scope, id)?;
         if let (
             SubjectSource::Database {
                 header: ReportedHeader::Parsed(subject),
@@ -2835,7 +2837,11 @@ impl<'db> Subjects<'db> {
         ) = (&source, inputs.database)
         {
             let (_, _, walk) = self.readers(db)?;
-            if !matches!(walk.load(subject), HitLoad::Loaded | HitLoad::Placed) {
+            let load = match kept {
+                true => Some(walk.load(subject)),
+                false => walk.load_unkept(subject),
+            };
+            if !matches!(load, Some(HitLoad::Loaded | HitLoad::Placed)) {
                 return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
             }
         }
@@ -2900,7 +2906,7 @@ impl<'db> Subjects<'db> {
                 if pieces_decide {
                     todo.push(id);
                 } else {
-                    pending.push((id, self.source_of(inputs, scope, id)?));
+                    pending.push((id, self.prefetched_source(inputs, scope, id)?));
                 }
             }
         }
@@ -2917,7 +2923,7 @@ impl<'db> Subjects<'db> {
         match pieces {
             None => {
                 for &id in &todo {
-                    pending.push((id, self.source_of(inputs, scope, id)?));
+                    pending.push((id, self.prefetched_source(inputs, scope, id)?));
                 }
             }
             Some(pieces) => {
@@ -2928,7 +2934,7 @@ impl<'db> Subjects<'db> {
                 let mut found: Vec<(usize, SubjectSource)> = Vec::with_capacity(todo.len());
                 for piece in by_piece.chunk_by(|&a, &b| piece_of[a] == piece_of[b]) {
                     for &at in piece {
-                        found.push((at, self.source_of(inputs, scope, todo[at])?));
+                        found.push((at, self.prefetched_source(inputs, scope, todo[at])?));
                     }
                     // The piece's loads, which the lookups of the pieces after it see; the last
                     // piece's here too, as no lookup comes before the admits below.
@@ -2998,17 +3004,28 @@ impl<'db> Subjects<'db> {
             .is_some_and(|&at| matches!(self.sources[self.keys[at].1], SubjectSource::NoBioseq(_)))
     }
 
-    /// The sequence of the Seq-align subject id `id`: a query Bioseq of the request, a
-    /// `-subject` Bioseq, or the database's loader's answer for the id (not yet loaded).
-    fn source_of(
+    /// `source_of` of a Seq-align subject id `id` that the prefetch loads ([`kept_or_refused`]).
+    fn prefetched_source(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
     ) -> Result<SubjectSource> {
+        kept_or_refused(self.source_of(inputs, scope, id)?, inputs.formats())
+    }
+
+    /// The sequence of the Seq-align subject id `id`: a query Bioseq of the request, a
+    /// `-subject` Bioseq, or the database's loader's answer for the id (not yet loaded), and
+    /// whether `x_GetOid` keeps that answer ([`database_sequence_of`]; true for the others).
+    fn source_of(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+    ) -> Result<(SubjectSource, bool)> {
         // The id's own keys, made once for both data sources.
         let own = OwnKeys::of(id);
-        Ok(match scope.queries_holding_own(&own, id) {
+        let source = match scope.queries_holding_own(&own, id) {
             Some(Finds::One(query)) => SubjectSource::Query(query),
             Some(Finds::Several) => {
                 return Err(refused_in(
@@ -3037,17 +3054,18 @@ impl<'db> Subjects<'db> {
                 }
                 Some((name, db)) => {
                     let (lookup, headers, _) = self.readers(db)?;
-                    database_sequence(
+                    return database_sequence(
                         (name, db),
                         lookup,
                         headers,
                         id,
                         (inputs.loaders, Some(scope)),
                         inputs.formats(),
-                    )?
+                    );
                 }
             },
-        })
+        };
+        Ok((source, true))
     }
 
     /// The subject index of the sequence `source` that the Seq-align subject id `id` found; a
@@ -3302,10 +3320,11 @@ fn lookup_database_oid(
 /// it is ([`load_given_elsewhere`]: `ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`,
 /// `scope_finds_none`, or a Bioseq whose ids NCBI's scope may not find for `id`,
 /// `seqid::relation::loaded_find`, with the lookup's handles: those of the scope `scope` of the
-/// pair `loaders`, unknown where there is none yet), or that `x_GetOid` does not keep for `id`
-/// ([`database_sequence_of`]) are refused; an id that an earlier load registered gives that
-/// load's OID (`LoaderRun::resolve`, refused where the map may have dropped it). The scope's
-/// places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept for the objects
+/// pair `loaders`, unknown where there is none yet) are refused; an id that an earlier load
+/// registered gives that load's OID (`LoaderRun::resolve`, refused where the map may have dropped
+/// it). With the sequence, whether `x_GetOid` keeps it for `id` ([`database_sequence_of`]; true
+/// for no sequence). The scope's places ([`ScopeWalk::load`], or [`ScopeWalk::load_unkept`] where
+/// `x_GetOid` does not keep it) are asked at the load, and the load's ids kept for the objects
 /// after it (`LoaderRun::note_source`), by the caller.
 fn database_sequence(
     (name, db): (&[u8], &SeqDb),
@@ -3314,10 +3333,10 @@ fn database_sequence(
     id: &ParsedSeqId,
     (loaders, scope): (&LoaderRun, Option<&ScopeBioseqs<'_, '_>>),
     format: FormatsName,
-) -> Result<SubjectSource> {
+) -> Result<(SubjectSource, bool)> {
     let Some(resolved) = lookup_database_oid((name, db), lookup, id, loaders, format)? else {
         if let Some(source) = SubjectSource::no_bioseq(id) {
-            return Ok(source);
+            return Ok((source, true));
         }
         let mut fasta = Vec::new();
         crate::seqid::label::fasta(id, &mut fasta);
@@ -3352,16 +3371,20 @@ fn asks_no_server(id: &ParsedSeqId) -> bool {
 /// (`lookup_database_oid`), refused where [`load_given_elsewhere`] is, with the handles of the
 /// scope `scope` at this lookup (`ScopeBioseqs::with_blockers`; `None`, a query location read
 /// before the scope exists: not known, `NameBlockers::Unknown`): the one place where a database
-/// load asks the run's handles. Refused too (`SCOPE_ELSEWHERE`) where `x_GetOid` does not keep
-/// the sequence that the database's lookup gives (`from_loader` false: the loader's map of ids,
-/// which it answers first, did not give it): none of its ids (`GetSeqIDs`, every definition
-/// line's) compares equal to the handle's Seq-id (`ParsedSubject::loader_id`;
+/// load asks the run's handles. With it, whether `x_GetOid` keeps the sequence that the
+/// database's lookup gives (false where `from_loader` is, the loader's map of ids, which it
+/// answers first, did not give it, and none of its ids, `GetSeqIDs`, every definition line's,
+/// compares equal to the handle's Seq-id: `ParsedSubject::loader_id`;
 /// `algorithm::common::database::loader_keeps`, the test of `loader_oid` too, of a header with
-/// parsed Seq-ids). The loader then serves nothing for `id`, and NCBI's scope asks its next
-/// loader, GenBank's, which asks NCBI's servers but for an id of [`asks_no_server`] (line RG-KB
-/// item 12i-d2: `pir|AB12|` of `tests/db_search/kb12ic/al8`, whose lookup gives `aAo` by the name
-/// `AB12` of its `lcl|AB12`; NCBI BLAST+ 2.17.0 writes the description line `pir|AB12| Unknown`
-/// and stops), not the other sequence that holds `id`.
+/// parsed Seq-ids). Where it does not, the loader serves nothing for `id`, and NCBI's scope asks
+/// its next loader, GenBank's, which asks NCBI's servers but for an id of [`asks_no_server`] (line
+/// RG-KB item 12i-d2: `pir|AB12|` of `tests/db_search/kb12ic/al8`, whose lookup gives `aAo` by
+/// the name `AB12` of its `lcl|AB12`; NCBI BLAST+ 2.17.0 writes the description line
+/// `pir|AB12| Unknown` and stops), not the other sequence that holds `id`; but only once the
+/// scope's places before the loader (its cache, its index of the Bioseqs that it holds, the
+/// loader's map) give no Bioseq for `id`, which a report's load asks
+/// ([`ScopeWalk::load_unkept`]), and which no other lookup of this module reaches before the
+/// loader ([`kept_or_refused`]).
 fn database_sequence_of(
     db: &SeqDb,
     headers: &HeaderReader<'_>,
@@ -3369,7 +3392,7 @@ fn database_sequence_of(
     (oid, from_loader): (u32, bool),
     format: FormatsName,
     scope: Option<&ScopeBioseqs<'_, '_>>,
-) -> Result<SubjectSource> {
+) -> Result<(SubjectSource, bool)> {
     let ordinal = db.ordinal_of(oid);
     if db.utf8_string_path(ordinal).is_some() {
         return Err(refused_in(
@@ -3378,23 +3401,39 @@ fn database_sequence_of(
         ));
     }
     let header = read_header_of_id(headers, ordinal, id, from_loader, PROGRAM)?;
+    let mut kept = true;
     if let ReportedHeader::Parsed(subject) = &header {
-        let kept = from_loader || loader_keeps(subject.defline_set(), &subject.loader_id());
+        kept = from_loader || loader_keeps(subject.defline_set(), &subject.loader_id());
         let elsewhere = |blockers: NameBlockers<'_>| load_given_elsewhere(subject, id, blockers);
-        if !kept
-            || scope.map_or_else(
-                || elsewhere(NameBlockers::Unknown),
-                |scope| scope.with_blockers(elsewhere),
-            )
-        {
+        if scope.map_or_else(
+            || elsewhere(NameBlockers::Unknown),
+            |scope| scope.with_blockers(elsewhere),
+        ) {
             return Err(refused_in(format, SCOPE_ELSEWHERE));
         }
     }
-    Ok(SubjectSource::Database {
+    let source = SubjectSource::Database {
         oid,
         ordinal,
         header,
-    })
+    };
+    Ok((source, kept))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-417
+/// The sequence `source` of a lookup ([`database_sequence_of`]) where `x_GetOid` keeps it
+/// (`kept`), else refused (`SCOPE_ELSEWHERE`): the lookups whose id no place before NCBI's loader
+/// answers here (a query location's, read before the scope exists; a row's query id, after the
+/// caller's own find in the scope's Bioseqs; the prefetch's, whose pass skips the scope's index
+/// and whose cache and `m_Ids` the lookup's `from_loader` already holds).
+fn kept_or_refused(
+    (source, kept): (SubjectSource, bool),
+    format: FormatsName,
+) -> Result<SubjectSource> {
+    if !kept {
+        return Err(refused_in(format, SCOPE_ELSEWHERE));
+    }
+    Ok(source)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
@@ -4710,7 +4749,10 @@ pub(super) fn located_queries<'r>(
             continue;
         };
         // No scope here yet: the handles are not known (`NameBlockers::Unknown`).
-        let source = database_sequence_of(db, &headers, id, resolved, format, None)?;
+        let source = kept_or_refused(
+            database_sequence_of(db, &headers, id, resolved, format, None)?,
+            format,
+        )?;
         out.push(database_query(db, &source, taxdb, believe, format)?.at_location(id));
     }
     Ok(Located::Found(out))

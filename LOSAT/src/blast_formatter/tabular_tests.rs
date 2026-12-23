@@ -1266,8 +1266,9 @@ fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
 /// tests/db_search/kb12ic/al8` asks its servers for `pir|AB12|` and stops): the lookup of
 /// `pir|AB12|` gives `aAo` (`lcl|AB12|gb||AB12`, no `pir` line) by the name `AB12`, which
 /// `x_GetOid` does not keep for it (`loader_keeps`: none of its ids compares equal), so LOSAT
-/// refuses the load even where the scope's handles leave the name open. `aA`, whose second line
-/// is `pir|AB12`, is kept, and `aAo` is for its own `lcl|AB12`.
+/// refuses the load where no place before the loader answers (`kept_or_refused`; a report's load
+/// asks them, `ScopeWalk::load_unkept`) even where the scope's handles leave the name open. `aA`,
+/// whose second line is `pir|AB12`, is kept, and `aAo` is for its own `lcl|AB12`.
 #[test]
 fn a_database_sequence_that_the_loader_does_not_keep_is_refused() {
     use crate::seqdb::{SearchPath, SeqDb, SeqType};
@@ -1301,15 +1302,29 @@ fn a_database_sequence_that_the_loader_does_not_keep_is_refused() {
     let located = [QueryEntry::unresolved(&pir, false, false)];
     let scope = ScopeBioseqs::new(&located, &[], &LoaderRun::default(), true);
     let headers = HeaderReader::new(&a_ao, false);
-    let Err(err) = database_sequence_of(&a_ao, &headers, &pir, (0, false), format, Some(&scope))
-    else {
+    let unkept =
+        database_sequence_of(&a_ao, &headers, &pir, (0, false), format, Some(&scope)).unwrap();
+    assert!(!unkept.1);
+    let Err(err) = kept_or_refused(unkept, format) else {
         panic!("pir|AB12| of aAo is refused");
     };
     assert!(err.to_string().contains(SCOPE_ELSEWHERE), "{err}");
+    // The loader's map of ids, which `x_GetOid` answers first, keeps what it gives.
+    let mapped =
+        database_sequence_of(&a_ao, &headers, &pir, (0, true), format, Some(&scope)).unwrap();
+    assert!(mapped.1);
     let lcl = id("lcl|AB12");
-    assert!(database_sequence_of(&a_ao, &headers, &lcl, (0, false), format, None).is_ok());
+    assert!(
+        database_sequence_of(&a_ao, &headers, &lcl, (0, false), format, None)
+            .unwrap()
+            .1
+    );
     let headers = HeaderReader::new(&a_a, false);
-    assert!(database_sequence_of(&a_a, &headers, &pir, (0, false), format, Some(&scope)).is_ok());
+    assert!(
+        database_sequence_of(&a_a, &headers, &pir, (0, false), format, Some(&scope))
+            .unwrap()
+            .1
+    );
 }
 
 /// Line RG-KB item 12i-d2: the scope keeps every text tree's handles from the start
@@ -1994,7 +2009,7 @@ fn a_subject_local_id_among_other_ids_takes_the_generated_title_s_first_word() {
         .iter()
         .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
         .collect();
-    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default(), false);
     let sources: Vec<SubjectSource> = (0..cases.len()).map(SubjectSource::Bioseq).collect();
     let printed = vec![true; cases.len()];
     for believe in [false, true] {

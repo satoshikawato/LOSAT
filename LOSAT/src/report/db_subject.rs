@@ -3520,8 +3520,15 @@ impl ScopeWalk {
     /// nothing (no blob: the lookup gives none). A blob of the subject's own record
     /// ([`ParsedSubject::own`]) enters the scope by the subject's line of the handle; another
     /// sequence's, also the holder that the lookup gives, by its first line that holds the handle
-    /// ([`ScopeWalk::held_blob`]).
-    fn loader(&mut self, subject: &ParsedSubject, handle: Option<HandleKey>) -> Option<Resolved> {
+    /// ([`ScopeWalk::held_blob`]). Where `x_GetOid` does not keep the sequence that the lookup
+    /// gives (`kept` false, [`ScopeWalk::load_unkept`]), the lookup serves nothing: no blob, no
+    /// handle added.
+    fn loader(
+        &mut self,
+        subject: &ParsedSubject,
+        handle: Option<HandleKey>,
+        kept: bool,
+    ) -> Option<Resolved> {
         if let Some(handle) = handle {
             let registrant = match self.ids.held(handle) {
                 Held::Present(registrant) => Some(registrant),
@@ -3586,6 +3593,11 @@ impl ScopeWalk {
             if let Some(holder) = subject.resolution.unrecorded.loader.first() {
                 return Some(Resolved::Unknown(holder, ShownBy::Calls, None));
             }
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-417
+        // `x_GetOid` gives -1 before any build and adds nothing to `m_Ids`.
+        if !kept {
+            return None;
         }
         if subject.load_throws_by_id() {
             // A lookup that gives the record whose Bioseq's build throws adds the handle first.
@@ -3684,14 +3696,35 @@ impl ScopeWalk {
     /// (or no blob, where the lookup's answer refuses it), `HitLoad::Throws` where the lookup
     /// throws, `HitLoad::Shown` where it is another sequence.
     pub fn load(&mut self, subject: &ParsedSubject) -> HitLoad {
-        self.load_place(subject).0
+        self.load_place(subject, true).0
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-842
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-417
+    /// [`ScopeWalk::load`] of a report's load of `subject` whose sequence `x_GetOid` does not keep
+    /// for its Seq-align id (none of its ids compares equal to the id's, and the loader's map of
+    /// ids does not give it: `tabular::database_sequence_of`): the places before the lookup (the
+    /// cache, the scope's index, the loader's `m_Ids`) answer as for a load, so that a Bioseq that
+    /// the scope already holds is found first (line RG-KB item 12i-d2, review 3, R3-1); where none
+    /// gives a blob, the loader serves nothing for the id and NCBI's scope asks its next loader,
+    /// GenBank's, which asks NCBI's servers (`None`, refused by the caller).
+    pub fn load_unkept(&mut self, subject: &ParsedSubject) -> Option<HitLoad> {
+        match self.load_place(subject, false) {
+            (HitLoad::Loaded | HitLoad::Placed, None) => None,
+            (answer, _) => Some(answer),
+        }
     }
 
     /// [`ScopeWalk::load`] and the Bioseq that it gives: its sequence (the subject's own, a copy's
     /// or another sequence's) and the line by which it was loaded ([`NO_LINE`] where LOSAT does
-    /// not know it); `None` where it gives none, or where two walks give two sequences.
-    fn load_place(&mut self, subject: &ParsedSubject) -> (HitLoad, Option<(DbSequence, u32)>) {
-        let resolved = self.resolve(subject, true);
+    /// not know it); `None` where it gives none, or where two walks give two sequences. `kept`:
+    /// whether `x_GetOid` keeps the sequence that the lookup gives ([`ScopeWalk::load_unkept`]).
+    fn load_place(
+        &mut self,
+        subject: &ParsedSubject,
+        kept: bool,
+    ) -> (HitLoad, Option<(DbSequence, u32)>) {
+        let resolved = self.resolve(subject, true, kept);
         let place = match resolved {
             Some(Resolved::Blob(sequence, _, line)) => Some((sequence, line)),
             _ => None,
@@ -3699,7 +3732,7 @@ impl ScopeWalk {
         let answer = Self::answer(subject, resolved);
         match &mut self.other {
             Some(other) => {
-                let (other, other_place) = other.load_place(subject);
+                let (other, other_place) = other.load_place(subject, kept);
                 let place = match (place, other_place) {
                     (Some(one), Some(other)) if one == other => Some(one),
                     (Some((one, _)), Some((other, _))) if one == other => Some((one, NO_LINE)),
@@ -3721,7 +3754,7 @@ impl ScopeWalk {
     /// answer for a read (`HitLoad::Loaded`): the read takes the letters that the lookup gives
     /// (`common::database::scope_bioseq`) and loads what the lookup loads.
     pub fn read(&mut self, subject: &ParsedSubject) -> HitLoad {
-        let resolved = self.resolve(subject, true);
+        let resolved = self.resolve(subject, true, true);
         let answer = match (Self::answer(subject, resolved), resolved) {
             (HitLoad::Placed, Some(Resolved::Blob(sequence, by, line))) => {
                 HitLoad::Shown(ShownInstead::new(Some(sequence), by, line))
@@ -3852,8 +3885,9 @@ impl ScopeWalk {
     }
 
     /// [`ScopeWalk::load`]'s resolution; `scope`: whether the scope's index answers (a report's
-    /// load, not the prefetch's).
-    fn resolve(&mut self, subject: &ParsedSubject, scope: bool) -> Option<Resolved> {
+    /// load, not the prefetch's); `kept`: whether `x_GetOid` keeps the sequence that the lookup
+    /// gives ([`ScopeWalk::loader`]).
+    fn resolve(&mut self, subject: &ParsedSubject, scope: bool, kept: bool) -> Option<Resolved> {
         let handle = subject.id_handle();
         if let Some(handle) = handle {
             if let Some(resolved) = self.cached(handle) {
@@ -3888,7 +3922,7 @@ impl ScopeWalk {
                     // where it was not, the read misses the scope and reaches the loader.
                     match resolved {
                         Resolved::Blob(sequence, ..) if subject.mine(sequence) => {
-                            match self.resolve_after_scope(subject, handle, true) {
+                            match self.resolve_after_scope(subject, handle, true, kept) {
                                 // The same answer (the subject's own record, or the holder that
                                 // its lookup gives by the same line).
                                 Some(after @ Resolved::Blob(other, ..))
@@ -3919,10 +3953,10 @@ impl ScopeWalk {
                         }
                     }
                 }
-                None => self.resolve_after_scope(subject, handle, true),
+                None => self.resolve_after_scope(subject, handle, true, kept),
             }
         } else {
-            self.resolve_after_scope(subject, handle, false)
+            self.resolve_after_scope(subject, handle, false, kept)
         };
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3300-3330
         // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2200-2218
@@ -3952,6 +3986,7 @@ impl ScopeWalk {
         subject: &ParsedSubject,
         handle: Option<HandleKey>,
         scope: bool,
+        kept: bool,
     ) -> Option<Resolved> {
         // A scope kept for the run (outfmt 5) after calls whose loads LOSAT has no record
         // of may hold a holder that LOSAT lists from the database (`ScopeHolders::scope`).
@@ -3960,7 +3995,7 @@ impl ScopeWalk {
                 return Some(Resolved::Unknown(holder, ShownBy::Calls, None));
             }
         }
-        self.loader(subject, handle)
+        self.loader(subject, handle, kept)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423
@@ -4101,7 +4136,7 @@ impl ScopeWalk {
             let first = group[0].1;
             if first.is_some() && group.iter().all(|&(_, h, _, _)| h == first) {
                 for &(_, _, key, subject) in group {
-                    let resolved = self.resolve(subject, false);
+                    let resolved = self.resolve(subject, false, true);
                     answers.insert(key, Self::answer(subject, resolved));
                 }
             } else if let Some(made) = first_scope
@@ -4110,7 +4145,7 @@ impl ScopeWalk {
             {
                 for at in made {
                     let (_, _, key, subject) = group[at];
-                    let resolved = self.resolve(subject, false);
+                    let resolved = self.resolve(subject, false, true);
                     answers.insert(key, Self::answer(subject, resolved));
                 }
             } else {
@@ -12589,7 +12624,7 @@ impl HitLoads {
             }
             let now = match first(hit) {
                 Some(subject) => {
-                    let (load, place) = walk.borrow_mut().load_place(subject);
+                    let (load, place) = walk.borrow_mut().load_place(subject, true);
                     if let Some(slot) = places.borrow_mut().get_mut(hit) {
                         *slot = place;
                     }

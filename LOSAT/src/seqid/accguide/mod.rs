@@ -4,25 +4,33 @@
 //!
 //! The rules are NCBI's built-in guide (`kBuiltInGuide`, `accguide2.inc` of 2.17.0, which
 //! makeblastdb uses: no `accguide2.txt` data file is looked for, so the result does not depend
-//! on the machine). They are kept in two files beside this module, made by
-//! `LOSAT/tests/accguide/make_accguide.py`: `rules.txt` (every line that `AddRule` reads,
-//! without its comment) and `ranges.bin` (the range lines of `special2` blocks, four bits per
-//! character). The prefix rules are read into the guide once, at the first lookup; the specials
-//! of a format (its `special` lines and `special2` blocks, almost all of the text) once, at the
-//! first lookup that reads them, which few accessions do (see `Part`).
+//! on the machine). NCBI reads its text into the guide's maps at the first lookup
+//! (`SAccGuide::SAccGuide()`); LOSAT has the maps that this reading makes, as tables of the
+//! program: `tables.rs` (the formats, prefixes, wildcards, specials and general databases, sorted
+//! as the maps are) and `specials.bin` (the bit ranges of the small specials), so a lookup reads
+//! them and no program reads the text when it starts. The test `the_tables_are_the_loaded_guide_s`
+//! writes the two files from the guide that the model of NCBI's reading (`builder.rs`, test-only)
+//! builds from the text, and checks the files of the repository against it: the text is kept
+//! beside this module, made by `LOSAT/tests/accguide/make_accguide.py`: `rules.txt` (every line
+//! that `AddRule` reads, without its comment) and `ranges.bin` (the range lines of `special2`
+//! blocks, four bits per character).
 //!
 //! What is not ported: the branches of `AddRule` for a type name that this build does not
 //! know (the fallbacks: every name of the built-in guide is known, which the tests check),
 //! the diagnostics of the loading (`ERR_POST_X` 2-21: the built-in guide raises none of
-//! Warning severity, also checked, by the build of every part that makes them; the Info ones
-//! are not shown by makeblastdb), and the fallback warning of `IdentifyAccession` (no value of
-//! the built-in guide is a fallback).
+//! Warning severity, also checked; the Info ones are not shown by makeblastdb), and the
+//! fallback warning of `IdentifyAccession` (no value of the built-in guide is a fallback).
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "NCBI's whole EAccessionInfo and its names (sc_AccInfoArray): the test-only builder reads the guide's type names with them; the program reads the values from the tables"
+    )
+)]
 mod acc_info;
-
-use std::collections::BTreeMap;
-use std::ops::Bound;
-use std::sync::OnceLock;
+#[cfg(test)]
+mod builder;
 
 pub use acc_info::*;
 
@@ -30,8 +38,6 @@ use super::model::ParsedSeqId;
 // The masks of the guide are letters, `_` and `?` (`NStr::MatchesMask`); the loading refuses a mask
 // with `*`, `[` or `\`, and a NUL character of an accession matches nothing.
 use crate::ncbi_str::matches_mask;
-use crate::utils::byte_search::find_byte;
-use crate::utils::byte_search::find_first;
 
 /// A `CSeq_id::EAccessionInfo` value.
 pub type AccInfo = u32;
@@ -148,13 +154,225 @@ fn split_special(acc: &[u8], fmt: u32) -> (usize, u32) {
     }
 }
 
-/// The guide, read at its first use (`s_Guide`, a `CSafeStatic` made at the first call), with the
-/// specials of each format read at the first lookup that reads them.
+/// The longest prefix, wildcard or accession of the guide's tables (a big special of a format
+/// `<6 letters>+9`).
+const KEY_SIZE: usize = 15;
+
+/// A prefix, wildcard, small special or accession of the tables, or a general database's name.
+/// It holds its bytes rather than pointing at them: a table of pointers would be relocated by
+/// every start of the program (thousands of entries), and these tables are not.
+#[derive(Clone, Copy)]
+struct Key {
+    bytes: [u8; KEY_SIZE],
+    len: u8,
+}
+
+/// The key of `text`; at most `KEY_SIZE` bytes, which the compiler checks for every key of the
+/// tables (they are constants).
+const fn key(text: &[u8]) -> Key {
+    assert!(
+        text.len() <= KEY_SIZE,
+        "a key of the guide is at most 15 bytes"
+    );
+    let mut bytes = [0; KEY_SIZE];
+    let mut i = 0;
+    while i < text.len() {
+        bytes[i] = text[i];
+        i += 1;
+    }
+    Key {
+        bytes,
+        len: text.len() as u8,
+    }
+}
+
+impl Key {
+    fn get(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.len)]
+    }
+}
+
+/// The items `start..end` of a table.
+type Span = (u32, u32);
+
+fn span<T>(table: &[T], (start, end): Span) -> &[T] {
+    &table[start as usize..end as usize]
+}
+
+/// `SAccGuide::SSubMap` of one format (`<letters>+<digits>`, keyed as `s_Key`): the spans of its
+/// entries in the tables. `prefixes`, `big_specials` (by their last accession) and
+/// `small_specials` are sorted as the maps (by their bytes); `wildcards` are in the order of
+/// the guide's lines (`TPairs`, a vector).
 ///
-/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:1627-1632
-pub fn guide() -> &'static AccGuide {
-    static GUIDE: OnceLock<AccGuide> = OnceLock::new();
-    GUIDE.get_or_init(|| AccGuide::built_in(Part::Rules))
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:889-911
+struct Format {
+    key: u32,
+    prefixes: Span,
+    wildcards: Span,
+    big_specials: Span,
+    small_specials: Span,
+}
+
+/// An option of a small special (an item of the multimap `small_specials`, in its order): its
+/// value and its bit vector, as the blocks of ranges of `specials.bin` that hold it.
+struct SpecialBits {
+    value: AccInfo,
+    blocks: Span,
+}
+
+// The tables: `FORMATS`, `PREFIXES` and `WILDCARDS` (key, value), `BIG_SPECIALS` (last, first,
+// value), `SMALL_SPECIALS` (key, its span of `OPTIONS`), `OPTIONS`, `GENERAL_DBS` (`x_InitGeneral`'s
+// map) and `SPECIAL_BLOCKS` (the number of blocks of `specials.bin`).
+include!("tables.rs");
+
+/// The bit vectors of the small specials: the ranges of their set bits, in blocks of at most 16
+/// ranges of one option. The file holds the first bit of each block's first
+/// range (`u32` LE, `SPECIAL_BLOCKS` of them), the place of each block's bytes in the data
+/// (`u32` LE, one more than the blocks: the last is the end), then the data. A range is one byte
+/// (the gap from the end of the range before, less 2, in the high four bits; its length less 1
+/// in the low four bits; the first range of a block has gap 0 and starts at the block's first
+/// bit), and a value of 15 or more is 15 there and follows as LEB128.
+const SPECIALS: &[u8] = include_bytes!("specials.bin");
+
+/// The `u32` word `index` of `specials.bin`.
+fn special_word(index: usize) -> u32 {
+    let at = 4 * index;
+    u32::from_le_bytes([
+        SPECIALS[at],
+        SPECIALS[at + 1],
+        SPECIALS[at + 2],
+        SPECIALS[at + 3],
+    ])
+}
+
+/// The first bit of the block `block`.
+fn block_start(block: usize) -> u32 {
+    special_word(block)
+}
+
+/// A value of a range's byte: `nibble`, or the LEB128 number after it in `data` for 15.
+fn range_value(nibble: u8, data: &mut &[u8]) -> u32 {
+    if nibble < 15 {
+        return u32::from(nibble);
+    }
+    let mut value = 0u32;
+    let mut shift = 0;
+    while let Some((&byte, rest)) = data.split_first() {
+        *data = rest;
+        value |= u32::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            break;
+        }
+        shift += 7;
+    }
+    value
+}
+
+/// The ranges (first and last bit) of the block `block` of `specials.bin`, in increasing order.
+fn block_ranges(block: usize) -> impl Iterator<Item = (u32, u32)> {
+    let place = |index: usize| special_word(SPECIAL_BLOCKS + index) as usize;
+    let data_start = 4 * (2 * SPECIAL_BLOCKS + 1);
+    let mut data = &SPECIALS[data_start + place(block)..data_start + place(block + 1)];
+    let mut next = block_start(block);
+    std::iter::from_fn(move || {
+        let (&byte, rest) = data.split_first()?;
+        data = rest;
+        let first = next + range_value(byte >> 4, &mut data);
+        let last = first + range_value(byte & 15, &mut data);
+        next = last + 2;
+        Some((first, last))
+    })
+}
+
+impl SpecialBits {
+    /// `bm::bvector<>::test` of `bit`: whether a range of the option holds it.
+    fn test(&self, bit: u32) -> bool {
+        let (first, end) = (self.blocks.0 as usize, self.blocks.1 as usize);
+        // The blocks that start at or before `bit`: the last of them is the one that can hold it.
+        let (mut low, mut high) = (first, end);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if block_start(middle) <= bit {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        low > first
+            && block_ranges(low - 1)
+                .take_while(|&(start, _)| start <= bit)
+                .any(|(_, last)| bit <= last)
+    }
+}
+
+/// Whether the prefix `pfx` of an accession matches the wildcard `mask` (`NStr::MatchesMask`,
+/// with a `?` of the mask matching a letter, a digit or a `?` only).
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:1386-1400
+fn wildcard_matches(pfx: &[u8], mask: &[u8]) -> bool {
+    matches_mask(pfx, mask)
+        && mask.iter().enumerate().all(|(pos, &m)| {
+            m != b'?' || {
+                let c = pfx.get(pos).copied().unwrap_or(0);
+                c.is_ascii_alphanumeric() || c == b'?'
+            }
+        })
+}
+
+/// `SAccGuide::Find` of the format `fmt` and `acc` (an accession whose letters are the
+/// format's, or a prefix), on the tables: its prefix rule (or the first wildcard that matches
+/// it), and for a rule with `fAcc_specials`, the first option of its small special that holds
+/// its bit, else the big special that holds it.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:1370-1441
+fn find(fmt: u32, acc: &[u8]) -> AccInfo {
+    let Ok(index) = FORMATS.binary_search_by_key(&fmt, |format| format.key) else {
+        return UNKNOWN;
+    };
+    let format = &FORMATS[index];
+    let pfx = &acc[..((fmt >> 16) as usize).min(acc.len())];
+    let prefixes = span(&PREFIXES, format.prefixes);
+    let result = match prefixes.binary_search_by(|(key, _)| key.get().cmp(pfx)) {
+        Ok(found) => prefixes[found].1,
+        Err(_) => span(&WILDCARDS, format.wildcards)
+            .iter()
+            .find(|(mask, _)| wildcard_matches(pfx, mask.get()))
+            .map_or(UNKNOWN, |&(_, value)| value),
+    };
+    if acc != pfx && result & F_SPECIALS != 0 {
+        let (prefix_len, bit) = split_special(acc, fmt);
+        let prefix = &acc[..prefix_len];
+        let small = span(&SMALL_SPECIALS, format.small_specials);
+        if let Ok(found) = small.binary_search_by(|(key, _)| key.get().cmp(prefix)) {
+            if let Some(option) = span(&OPTIONS, small[found].1)
+                .iter()
+                .find(|option| option.test(bit))
+            {
+                return option.value;
+            }
+        }
+        // The big special with the first last accession at or after `acc`, if it starts at or
+        // before `acc`.
+        let big = span(&BIG_SPECIALS, format.big_specials);
+        if let Some((_, first, value)) = big.get(big.partition_point(|(last, ..)| last.get() < acc))
+        {
+            if acc >= first.get() {
+                return *value;
+            }
+        }
+    }
+    result
+}
+
+/// `x_InitGeneral`'s value of the general database `db` (the map's keys are upper case, and
+/// NCBI looks `db` up in upper case), else `eAcc_general`.
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:1868-1873
+fn general_db(db: &[u8]) -> AccInfo {
+    GENERAL_DBS
+        .iter()
+        .find(|(name, _)| name.get().eq_ignore_ascii_case(db))
+        .map_or(GENERAL, |&(_, value)| value)
 }
 
 /// `CSeq_id::IdentifyAccession` of `acc` with `flags`: the type of a bare accession. `warn` gets the
@@ -303,7 +521,7 @@ pub fn x_identify_accession(
 
     let flag_len = usize::from(flag_char != 0);
     let digit_count = main_size - digit_pos - flag_len;
-    let mut ai = guide().find(format_key(digit_pos, digit_count), main, None);
+    let mut ai = find(format_key(digit_pos, digit_count), main);
     ai &= !F_SPECIALS;
     // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:1793-1829
     if flag_char == b'P' {
@@ -365,11 +583,7 @@ pub fn identify_seq_id(
     let seq_type = choice(id);
     match id {
         ParsedSeqId::Pir(_) | ParsedSeqId::Swissprot(_) | ParsedSeqId::Prf(_) => seq_type | F_PROT,
-        ParsedSeqId::General(dbtag) => guide()
-            .general
-            .get(&dbtag.db.to_ascii_uppercase())
-            .copied()
-            .unwrap_or(GENERAL),
+        ParsedSeqId::General(dbtag) => general_db(&dbtag.db),
         _ => match id.textseq() {
             Some(text) => match &text.accession {
                 Some(accession) => {

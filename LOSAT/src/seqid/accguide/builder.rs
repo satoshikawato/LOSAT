@@ -831,4 +831,3 @@ impl<'a> RangeLines<'a> {
         }
     }
 }
-

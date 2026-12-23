@@ -490,7 +490,8 @@ export class Coordinator {
   /**
    * The bytes of the registry file of each queued or running run whose argv has `-conffile` (read at
    * enqueue, shared by a group), by run: the run's input until it ends, and kept with a completed run that keeps its
-   * archive for the outputs made from it (`format`; WUX-3 design §5.2), as its directory is (`runDirectories`); its snapshot keeps the
+   * archive for the outputs made from it (`format`; WUX-3 design §5.2), and with every completed `-db` run for the letters
+   * of its subjects (`lettersTurn`, `archiveReads`), as its directory is (`runDirectories`); its snapshot keeps the
    * name, the size and the SHA-256.
    */
   private readonly conffiles = new Map<string, Blob>();

@@ -182,8 +182,10 @@ pub(crate) struct Hsps {
     /// query rows, each with whether it is a protein: a PSSM query of the molecule `other`
     /// (`pairwise::UnreadableQuery`, `set_query_not_protein`), a protein query Bioseq that a
     /// BLASTN archive's Seq-align id finds, a nucleotide one that a BLASTP archive's finds
-    /// (`set_other_query_row`). Each gives its rows' `Hsp::query_protein` (`Hsps::hsp`), by which
-    /// the merge sets the rows' widths (`aln_mix::merge`).
+    /// (`set_other_query_row`), and a BLASTX archive's query whose Bioseq NCBI's scope finds a
+    /// protein (a record of the archive's protein database that carries the nucleotide query's
+    /// Seq-id; `set_other_query_rows`). Each gives its rows' `Hsp::query_protein` (`Hsps::hsp`),
+    /// by which the merge sets the rows' widths (`aln_mix::merge`; width 1 for such a protein).
     other_queries: Vec<(SeqKey, bool)>,
 }
 
@@ -318,7 +320,9 @@ impl Hsps {
     /// Marks the Bioseq of the query rows `query` (`Hsp::query`) as of the other molecule than
     /// the section's rows (`other_queries`), a protein if `protein`: blast_formatter's
     /// untranslated Seq-aligns whose query id finds a query Bioseq of the molecule that the
-    /// subjects or the section's rows are not (`ReportSequences::other_query_row`).
+    /// subjects or the section's rows are not, and BLASTX's query whose Bioseq NCBI's scope finds
+    /// a protein, which the merge then reads at width 1 and whose minus rows are read reversed
+    /// without complement (`ReportSequences::other_query_row`, `OfQuery::is_protein`).
     pub(crate) fn set_other_query_row(&mut self, query: SeqKey, protein: bool) {
         if !self.other_queries.contains(&(query, protein)) {
             self.other_queries.push((query, protein));
@@ -923,7 +927,9 @@ pub(crate) trait ReportSequences: Sync {
     /// Whether the Bioseq of query `q_idx`'s HSPs' query row `query` (`hsp_query`) is of the
     /// other molecule than the subjects' or the section's rows' (`Hsps::set_other_query_row`),
     /// and then whether it is a protein: blast_formatter's BLASTN Seq-aligns whose query id finds a protein query Bioseq,
-    /// and BLASTP's that find a nucleotide one. `None` in the search programs.
+    /// BLASTP's that find a nucleotide one, and BLASTX's query whose Bioseq NCBI's scope finds a
+    /// protein (`Some(true)` for `SeqKey::Query`: the merge reads its rows at width 1 and its
+    /// minus rows are read reversed without complement). `None` in the search programs.
     fn other_query_row(&self, _q_idx: usize, _query: SeqKey) -> Option<bool> {
         None
     }

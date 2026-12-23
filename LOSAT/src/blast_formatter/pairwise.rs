@@ -4193,7 +4193,7 @@ fn other_query_rows<'r>(
     let mut other_rows = Vec::new();
     match translated {
         Some(Translated::Blastx) => {
-            if query.found() && !query.nucleotide {
+            if !query.nucleotide {
                 other_rows.push((SeqKey::Query, true));
             }
             return other_rows;

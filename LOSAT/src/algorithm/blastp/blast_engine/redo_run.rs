@@ -1364,6 +1364,7 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed(
         utf8,
         title_reads: Vec::new(),
         prefetch_posts: Default::default(),
+        made_first_walk: None,
     }
     .into()
 }
@@ -1393,6 +1394,7 @@ pub(in crate::algorithm::blastp) fn sw_list_without_hsps(
         utf8,
         title_reads: Vec::new(),
         prefetch_posts: Default::default(),
+        made_first_walk: None,
     }
     .into()
 }
@@ -1431,6 +1433,7 @@ pub(in crate::algorithm::blastp) fn sw_endless(
         ),
         title_reads: Vec::new(),
         prefetch_posts: Default::default(),
+        made_first_walk: None,
     }
     .into()
 }

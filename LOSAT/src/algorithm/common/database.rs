@@ -2065,6 +2065,7 @@ fn header_read_error(
             utf8: utf8.cloned(),
             title_reads: read.into_iter().collect(),
             prefetch_posts: Default::default(),
+            made_first_walk: None,
         })
     } else {
         database_error(error, program)
@@ -14156,6 +14157,7 @@ fn prefetch_stop(
         utf8: None,
         title_reads: Vec::new(),
         prefetch_posts: Default::default(),
+        made_first_walk: None,
     })
 }
 

@@ -1111,7 +1111,10 @@ impl DomainRecords {
 /// where the first format places them (`ReportFormat::places_subject_reads`), and the texts of
 /// the loads of a query's PSSM go to the PSSM files' read messages (`psiblast_pssms`) or to the
 /// round's outcome. Also returned: what the XML2 and JSON reports do at each subject's `Hit`
-/// (`ListedTitles::hit_loads`), for the writer.
+/// (`ListedTitles::hit_loads`), for the writer. Where the call's walk makes the report that a
+/// domain section's arrival made before its prefetch (`CallReads::held_made_first`), that walk
+/// goes to `made_first_walk` once made, for a failure of the call after it
+/// (`ErrorAfterBatchReports::with_made_first_walk`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-772
 pub(super) fn prefetch_reported_subjects(
@@ -1119,6 +1122,7 @@ pub(super) fn prefetch_reported_subjects(
     query_warning_lines: &mut [Vec<u8>],
     psiblast_pssms: &mut Option<PssmFiles>,
     refusals: &mut crate::report::query_bioseq::HeldRefusals<'_, '_>,
+    made_first_walk: &mut Option<crate::algorithm::blastp::held_report::MadeFirstWalk>,
 ) -> Result<ReportedPrefetch> {
     let ReportPrep {
         args,
@@ -1363,6 +1367,12 @@ pub(super) fn prefetch_reported_subjects(
     // one that the call of its report wrote is refused (`BlastpDatabase::check_held_in`), which
     // also gives the records that the loads give them, for the writer (`KeptRecords`).
     let made_records = held_made_records(prep, (&call_reads, hit_loads, &arrival), held_of)?;
+    if call_reads.held_made_first && held_of == crate::algorithm::blastp::held_report::HeldOf::Db {
+        *made_first_walk = Some(crate::algorithm::blastp::held_report::MadeFirstWalk {
+            made: hit_loads.made().to_vec(),
+            records: made_records.clone(),
+        });
+    }
     // The subject of a held report's `Hit`: one of the call's (its rank), or one that the calls
     // before handed on (its place in `held_in`).
     let held_hit = |key: &crate::report::db_subject::HeldKey| match *key {

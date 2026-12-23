@@ -14375,14 +14375,22 @@ fn prefetch_call<'a>(
     // throw answer's subjects (`report_prep::prefetch_reported_subjects`) and those below, which
     // fail alone once the prep leaves the call's outputs (below).
     let mut refusals = crate::report::query_bioseq::HeldRefusals::of(&outputs.formats);
+    // deltablast's walk of `-db` that makes the report a domain section's arrival made before this
+    // prefetch, which a failure of the call after it carries to that section
+    // (`ErrorAfterBatchReports::with_made_first_walk`).
+    let mut made_first_walk = None;
     let mut prefetched = report_prep::prefetch_reported_subjects(
         &prep,
         &mut query_warning_lines,
         &mut psiblast_pssms,
         &mut refusals,
+        &mut made_first_walk,
     )
     .map_err(|error| {
-        crate::blastinput::app::ErrorAfterBatchReports::after_reads(error, reads.utf8())
+        crate::blastinput::app::ErrorAfterBatchReports::with_made_first_walk(
+            crate::blastinput::app::ErrorAfterBatchReports::after_reads(error, reads.utf8()),
+            made_first_walk.take(),
+        )
     })?;
     // An ungapped HSP of length 0 at the first letter of a `-subject`'s searched part ends the call
     // with NCBI's exception in the search of its query's batch (`empty_alignments`).
@@ -14435,7 +14443,10 @@ fn prefetch_call<'a>(
         // The batch's title posts before its prefetch's, as written before its report.
         let mut posts = std::mem::take(&mut prefetched.title_posts);
         posts.append(&mut prefetched.posts);
-        crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts)
+        crate::blastinput::app::ErrorAfterBatchReports::with_made_first_walk(
+            crate::blastinput::app::ErrorAfterBatchReports::after_prefetch(error, &mut posts),
+            made_first_walk.take(),
+        )
     })?;
     let refused_alone = refusals.into_alone();
     crate::report::query_bioseq::apply_alone(&mut outputs.formats, refused_alone)?;

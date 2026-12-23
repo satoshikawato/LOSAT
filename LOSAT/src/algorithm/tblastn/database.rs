@@ -664,7 +664,8 @@ pub(super) struct CallReads<'a> {
     /// prefetch's loads, by the batch's first query (`shared::batch_title_posts_before_loads`,
     /// `take_title_posts`; a batch whose prefetch stops, `stop_titles`), or LOSAT's refusal of
     /// those posts, held as they are: the search reads the titles of every batch before the
-    /// prefetches, and NCBI never reaches a batch after one whose prefetch stops.
+    /// prefetches and reports, and NCBI never reaches a batch after one whose prefetch stops or
+    /// after a report whose load ends the run.
     titled: std::sync::Mutex<Vec<(usize, Result<shared::TitlePosts>)>>,
     /// Those of the failed batch, by its first query, which its Seq-aligns read before the
     /// failure (`ErrorAfterBatchReports::title_posts`, `write_failed`), or all of them where its
@@ -714,13 +715,14 @@ impl<'a> CallReads<'a> {
     /// batch's first query: they follow the batch's request posts and its warning of a UTF8String
     /// header, before its prefetch (`query_warnings::query_posts`, before the prefetches' posts).
     /// LOSAT's refusal of a batch's posts, or of its loads' (`shared::TitlePosts`), where the run
-    /// reaches the batch: the batches after the failed one (by its first query, `failed`), which
-    /// NCBI never reaches, post nothing and refuse nothing (line RG-XT unit U10, review RV-L2RF1
-    /// F1); then LOSAT's refusal of the failed batch's title reads or posts, where it is still the
-    /// failed batch (`titles`; an earlier batch that fails or stops drops it).
+    /// reaches the batch (by its first query, `reached`): the batches that NCBI never reaches,
+    /// after the failed one or after the report whose load ended the run, post nothing and refuse
+    /// nothing (line RG-XT unit U10, review RV-L2RF1 F1); then LOSAT's refusal of the failed
+    /// batch's title reads or posts (`titles`), where the run reaches it (an earlier batch that
+    /// fails or stops, or a load that ends the run before it, drops it).
     pub(super) fn take_title_posts(
         &self,
-        failed: Option<usize>,
+        reached: impl Fn(usize) -> bool,
     ) -> Result<Vec<(usize, crate::report::diag_log::Posts)>> {
         let posts = std::mem::take(
             &mut *self
@@ -729,7 +731,7 @@ impl<'a> CallReads<'a> {
                 .expect("the title posts are not poisoned"),
         )
         .into_iter()
-        .filter(|(first, _)| failed.is_none_or(|failed| *first <= failed))
+        .filter(|(first, _)| reached(*first))
         .map(|(first, posts)| Ok((first, posts?.joined()?)))
         .collect::<Result<Vec<_>>>()?;
         let mut failed_titled = self
@@ -737,7 +739,7 @@ impl<'a> CallReads<'a> {
             .lock()
             .expect("the title posts are not poisoned");
         match failed_titled.take() {
-            Some((first, Err(refusal))) if Some(first) == failed => Err(refusal),
+            Some((first, Err(refusal))) if reached(first) => Err(refusal),
             kept => {
                 *failed_titled = kept;
                 Ok(posts)
@@ -812,10 +814,11 @@ impl<'a> CallReads<'a> {
     /// `Some(error)`: NCBI's reader error (a header file that NCBI cannot read), which fails this
     /// batch after the reports of the batches before, or LOSAT's refusal of the batch's title
     /// reads, which fails it too: the search reads the titles of every batch before the
-    /// prefetches, and NCBI never reaches a batch after one whose prefetch stops, so LOSAT's
-    /// refusals of the batch's reads, or of the posts before NCBI's error, are held
-    /// (`failed_titled`) and raised where the run reaches the batch (`take_title_posts`; line
-    /// RG-XT unit U10, review RV-L2RF1 F1's form). `None` without a database.
+    /// prefetches and reports, and NCBI never reaches a batch after one whose prefetch stops or
+    /// after a report whose load ends the run, so LOSAT's refusals of the batch's reads, or of the
+    /// posts before NCBI's error, are held (`failed_titled`) and raised where the run reaches the
+    /// batch (`take_title_posts`; line RG-XT unit U10, review RV-L2RF1 F1's form). `None` without a
+    /// database.
     pub(super) fn titles(
         &self,
         hitlists: &mut [KappaResultHitList],

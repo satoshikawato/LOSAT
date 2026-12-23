@@ -3756,6 +3756,22 @@ ends with the profile files' error (exit status 3) before any lookup: `tests/del
 input's lookup, which would write it again, comes after the files. dev before the item exited 1 with the exception's text,
 before the profile files (probes in `blastdb-ids-20261021/R/ad124/inv/pig/`).
 
+Line DBID item dlz-alias-sl (2026-12-24): alias files whose `SEQIDLIST` throws on a subject's id. `dpigsl.txt` holds a
+line of two form feeds (NCBI's warning `  is not a valid seqid string.`) and `abc`; `dpigsl.pal` and `dpigsls.pal` are
+alias files over `dpig` with it, `dpigsl` with `NSEQ 1` and `LENGTH 22` (NCBI builds its OID list at the list's first
+use: one warning), `dpigsls` without them (NCBI scans it at its open: two). `npig` is `makeblastdb -dbtype nucl
+-parse_seqids -blastdb_version 4` of `npig.fna` (`gnl|PIG|abc` with `qn.fna`'s 72 nt, `gnl|PIG|xyz`, `gnl|PIG|loc`; `.nhr
+.nin .njs .nog .nsd .nsi .nsq`), and `npigsl.nal` (`NSEQ 1`, `LENGTH 72`) and `npigsls.nal` are the same alias files over
+it. The list's check of the ids of a subject whose header NCBI reads throws `CObject_id::GetId`'s exception on
+`gnl|PIG|abc` (exit status 255): `db.dlz.pigsl.*` and `db.dlz.pigsls.*` of `deltablast.dlz.tsv` (`-db pc -rpsdb dpigsl`,
+the domain search), and of `blastp`, `psiblast`, `rpsblast`, `rpstblastn` and `blastx.dlz.tsv` (`-db dpigsl`, query
+`qab.faa`, or `qn.fna` for the translated ones), and `db.dlz.npigsl.*` of `blastn`, `tblastn` and `tblastx.dlz.tsv`
+(`-db npigsl`): the warning of the list's build comes before the exception, also where the first-use alias builds the
+list at that read; rpsblast's scanned alias writes a third, the open of the database by the batch's RPS search. The
+guards `db.dlz.npigsl.tn.g11.f6`, `db.dlz.pigsl.bx.g11.f6` (`-gapopen 1 -gapextend 1`, exit status 1) and
+`db.dlz.npigsl.tx.mx.f6` (`-matrix FOO`, exit status 3) fail in the set-up, before the search asks for OIDs: no warning
+(probes in `blastdb-ids-20261021/R/ad129/dlzal/`).
+
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 
 Inputs of the rows `db.x7.s7.*` of `../db_search_manifest/<program>.x7.tsv` (NCBI BLAST+ 2.17.0, 2026-12-04; probes

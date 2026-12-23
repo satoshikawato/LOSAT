@@ -8602,7 +8602,11 @@ impl BlastxSections<'_> {
             writer,
             probe,
             group,
-            (key, part, self.num_alignments()),
+            (
+                key,
+                part,
+                super::x_pairwise_par::QuerySections::num_alignments(self),
+            ),
             true,
             config,
             (subjects, subjects),

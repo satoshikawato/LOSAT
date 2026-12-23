@@ -101,16 +101,17 @@ pub struct PairwiseConfig {
     /// The Seq-align ids of the query's HSPs, by index in the query's hits (`HspIndex`): each
     /// entry the id of the HSPs from its index to the next entry's, in increasing order
     /// (`seq_align_ids_match`). NCBI's alignment display asks whether each alignment's id
-    /// `Match`es that of the alignment it showed last (`x_pairwise_par::heading_state`), and after a sort whether two runs that it puts next to each other are one
-    /// hit (`x_pairwise_par::hit_continues`): `blast_formatter` gives them for a query where a
-    /// run of its Seq-aligns has an id that can `Match` one of an earlier run (a later,
+    /// `Match`es that of the alignment it showed last (`display_ids_match`,
+    /// `x_pairwise_par::heading_state`), and after a sort whether two runs that it puts next to
+    /// each other are one hit (`x_pairwise_par::hit_continues`): `blast_formatter` gives them for
+    /// a query where a run of its Seq-aligns has an id that can `Match` one of an earlier run (a later,
     /// non-adjacent run of a subject of an archive, each its own subject), for each query under
     /// `-sorthits` or `-sorthsps` above 0 (where none is given, the subjects' `joins` decide,
     /// which would join two runs of one sequence under ids that do not `Match`), and for a query
     /// where a Seq-align's id is another text than its subject's (`AlignIds`: NCBI's line in
     /// place of each alignment names its Seq-align's own id). Empty for its other queries and
-    /// for every search, where no subject continues another and each subject's id is its
-    /// Seq-aligns'.
+    /// for every search, where each subject's id is its Seq-aligns' and the subjects' ids
+    /// decide (`display_ids_match`).
     pub(crate) seq_align_ids: Vec<(u32, crate::seqid::ParsedSeqId)>,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
@@ -178,13 +179,6 @@ pub(crate) fn seq_align_ids_match(
 }
 
 impl PairwiseConfig {
-    /// Whether the Seq-align ids of the query's HSPs `a` and `b` (by index in its hits) `Match`
-    /// (`seq_align_ids`; `CSeq_id::Match`, which `compare` finds the same): false where either
-    /// has none.
-    pub(crate) fn seq_align_ids_match(&self, a: HspIndex, b: HspIndex) -> bool {
-        seq_align_ids_match(&self.seq_align_ids, a, b)
-    }
-
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1971-1972
     /// Whether the Seq-align ids of two HSPs of the query (their subjects and indices in its
     /// hits) `Match` as NCBI's display compares each with `previousId`
@@ -1558,11 +1552,13 @@ fn group_heading<'g>(
 /// `-subject` records' parsed Seq-ids), or of another subject the hit shows whose HSP tries its
 /// own heading where its Seq-align id does not `Match` that of the alignment shown last
 /// (`x_pairwise_par::heading_state`, with `PairwiseConfig::display_ids_match`), each HSP by
-/// `write_hsp`. With `-html` (`config.html`, the report's links) the heading's rank counts the
-/// headings started before it (`QueryGroup::heading` with `heading_of`), made only then. A hit
-/// whose first shown HSP's Seq-align id `Match`es that of the alignment the display showed last
-/// (`QueryGroup::heading`'s `shown`) has no heading there: its HSPs are written as those after a
-/// heading until one does not `Match`.
+/// `write_hsp`. The display's walk of the query's hits (`QueryGroup::heading` with `heading_of`,
+/// made once for each query of every report) gives the hit its `previousId` and, with `-html`
+/// (`config.html`, the report's links), its heading's rank, which counts the headings started
+/// before it. A hit whose first shown HSP's Seq-align id `Match`es that of the alignment the
+/// display showed last (`QueryGroup::heading`'s `shown`, in a hit before, also over hits that
+/// show none) has no heading there: its HSPs are written as those after a heading until one does
+/// not `Match`.
 #[allow(clippy::too_many_arguments)]
 fn write_subject_part<'h, W: Write>(
     writer: &mut W,
@@ -1579,33 +1575,27 @@ fn write_subject_part<'h, W: Write>(
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
     let same_ids = config.display_ids_match(records);
-    // Made only where asked (`-html`, or ids that the display compares).
-    let heading = |key| {
-        group.heading(key, &same_ids, |hit, s_idx| {
-            let html_throws = config
-                .html
-                .as_ref()
-                .is_some_and(|report| report.links.registry.throws());
-            heading_of(hit, s_idx).starts(protein, html_throws)
-        })
-    };
+    let html_throws = config
+        .html
+        .as_ref()
+        .is_some_and(|report| report.links.registry.throws());
+    // The display's walk of the query's hits, made once for every report: `previousId` and the
+    // rank at the hit. A hit of a search can follow an alignment whose id `Match`es its own over
+    // a hit that shows none (its headings or its loads throw, or each of its HSPs is skipped
+    // before the display), as a later run of an archive's subject can (line WQA item D63-mid).
+    let at_hit = group.heading(key, &same_ids, |hit, s_idx| {
+        heading_of(hit, s_idx).starts(protein, html_throws)
+    });
     let (hits, indices, s_idx) = (
         &group.subject_hits[&key],
         &group.subject_hit_indices[&key],
         group.heading_subject(key),
     );
-    // `previousId` at the hit, from the walk where it is made (`-html`, or Seq-align ids the
-    // display compares). A search's hit follows no alignment whose id `Match`es its own but over
-    // a hit that shows none (`QuerySections::joins` and `rejoins` join the others): without
-    // `-html` that walk is not made (line WQA D63-mid's New finding).
-    let entry = (!config.seq_align_ids.is_empty() || config.html.is_some())
-        .then(|| heading(key).shown)
-        .flatten();
     let posts = std::cell::RefCell::new(Vec::new());
     let html = config.html.as_ref().map(|report| HtmlHeading {
         report,
         s_idx,
-        rank: heading(key).rank,
+        rank: at_hit.rank,
         posts: &posts,
     });
     write_subject_alignments_part(
@@ -1617,7 +1607,7 @@ fn write_subject_part<'h, W: Write>(
         config.align_ids(),
         (hits, indices),
         part,
-        (entry, &same_ids),
+        (at_hit.shown, &same_ids),
         html,
         place,
         write_hsp,

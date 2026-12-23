@@ -2477,7 +2477,6 @@ fn a_skipped_hsp_of_a_joined_hit_names_its_own_subject() {
     let titles: [&[u8]; 2] = [b"one", b"two"];
     let heading_of =
         |s_idx: u32| SubjectHeading::Record(RecordTitle::of(titles[s_idx as usize], &[], s_idx));
-    let mut out = Vec::new();
     let mut at = |_: crate::report::query_warnings::ReportPlace,
                   _: &mut Vec<u8>|
      -> io::Result<()> { Ok(()) };

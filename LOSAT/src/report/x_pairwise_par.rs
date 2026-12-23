@@ -282,8 +282,8 @@ pub(crate) struct QueryGroup<'h> {
     /// order); empty without them.
     split_subjects: Vec<u32>,
     first_split: u32,
-    /// The rank of each hit's alignment heading and whether it has none (`heading`), made at
-    /// the first call of the query.
+    /// The rank of each hit's alignment heading and the alignment shown before its first HSP
+    /// (`heading`, `HeadingPlace`), made at the first call of the query.
     headings: std::sync::OnceLock<HashMap<HitKey, HeadingPlace>>,
 }
 
@@ -488,10 +488,12 @@ impl<'h> QueryGroup<'h> {
     /// skipped before the display (`PairwiseHit::skips_pairwise_hsp`, which throw in the same
     /// `try` before `x_PrintDefLine`). `shown`: `previousId` at the hit, set after each alignment
     /// shown and kept over those whose load, row or heading throws, so a later run of one subject
-    /// of an archive continues the alignments of an earlier one (`blast_formatter`). Where every
-    /// heading throws (also for each subject where the `-html` registry's read throws), no
-    /// alignment is shown, so `previousId` stays unset. Made once, at the first call (`-html`
-    /// headings, and the subjects of a query whose ids may `Match`).
+    /// of an archive continues the alignments of an earlier one (`blast_formatter`), and a hit of
+    /// a search whose id `Match`es an alignment shown before a hit that shows none (its headings
+    /// or loads throw, or each of its HSPs is skipped before the display) has no heading (line WQA
+    /// item D63-mid). Where every heading throws (also for each subject where the `-html`
+    /// registry's read throws), no alignment is shown, so `previousId` stays unset. Made once for
+    /// each query, at the first call (`pairwise::write_subject_part`, every report).
     pub(crate) fn heading(
         &self,
         key: HitKey,

@@ -615,7 +615,7 @@ fn matching_runs_tell_a_query_whose_ids_can_match_an_earlier_one() {
 }
 
 #[test]
-fn seq_align_ids_match_compares_each_hsp_s_own_id() {
+fn display_ids_match_compares_each_hsp_s_own_id() {
     // NCBI's display compares each alignment's id with that of the alignment it showed last:
     // stretches of HSPs by their first index (`PairwiseConfig::seq_align_ids`).
     let text = |version: Option<i32>| {
@@ -630,14 +630,20 @@ fn seq_align_ids_match_compares_each_hsp_s_own_id() {
         seq_align_ids: vec![(0, text(Some(1))), (2, text(None)), (3, text(Some(2)))],
         ..Default::default()
     };
-    // HSPs 0 and 1 are `X.1`, 2 `X`, 3 and on `X.2`.
-    assert!(config.seq_align_ids_match(0, 1));
-    assert!(config.seq_align_ids_match(1, 2));
-    assert!(config.seq_align_ids_match(2, 5));
-    assert!(!config.seq_align_ids_match(1, 3));
-    assert!(!config.seq_align_ids_match(5, 0));
-    // No ids (every search, and a query whose ids cannot match): no HSP continues another.
-    assert!(!crate::report::pairwise::PairwiseConfig::default().seq_align_ids_match(0, 0));
+    // HSPs 0 and 1 are `X.1`, 2 `X`, 3 and on `X.2`; the ids decide, not the subjects.
+    let same = config.display_ids_match(&[]);
+    assert!(same((0, 0), (1, 1)));
+    assert!(same((1, 1), (2, 2)));
+    assert!(same((2, 2), (5, 5)));
+    assert!(!same((1, 1), (3, 3)));
+    assert!(!same((5, 5), (0, 0)));
+    assert!(!same((0, 1), (0, 3)));
+    // No ids (every search, and a query whose ids cannot match): the HSPs of one subject
+    // `Match`, those of two subjects without parsed Seq-ids do not.
+    let search = crate::report::pairwise::PairwiseConfig::default();
+    let same = search.display_ids_match(&[]);
+    assert!(same((0, 0), (0, 1)));
+    assert!(!same((0, 0), (1, 1)));
 }
 
 #[test]

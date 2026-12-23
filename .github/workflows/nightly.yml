@@ -3,7 +3,7 @@ name: Nightly
 # Heavy checks kept off pull requests: every capture case (including the long
 # TBLASTX manifest cases) against the S02 baseline and the frozen hashes, the
 # WASI command/reactor matrix with the NCBI comparison oracle, the Web application's full random
-# walk (web-walk.yml; a pull request runs it, in web.yml, only where it changes the walk), the known advisories of the
+# walk (web-walk.yml; a ready pull request runs it, in web.yml, only where it changes the walk), the known advisories of the
 # dependencies (cargo deny, npm audit, pip-audit), CodeQL of dev (no open alert), and the coverage of the cargo test set (a report).
 # A scheduled run also checks dev on the platforms of platform-checks.yml (job `dev-platform`, below).
 #

@@ -11,11 +11,11 @@ name: Web random walk
 # which makes the walk's databases (walk/databases.ts).
 #
 # nightly.yml calls it (job `web-walk`); a dispatch runs it alone on a branch, with a seed or a
-# browser of its own; web.yml calls it (job `walk`) in a pull request that changes the walk or this
-# file, the full walk being the only test of the full-only steps, and its required `web result`
-# fails when that walk fails (line WQA's DECISIONS 237), so such a pull request does not merge on a
-# red walk. This file has no pull_request trigger of its own, which would walk each such push a
-# second time. Each nightly or dispatched run walks a new seed (line WQA's DECISIONS 233: the same
+# browser of its own; web.yml calls it (job `walk`) in a pull request that is ready for review and
+# changes the walk or this file, the full walk being the only test of the full-only steps, and its
+# required `web result` fails when that walk fails (line WQA's DECISIONS 237), so such a pull
+# request does not merge on a red walk. It has no pull_request trigger, which would walk every push
+# again, drafts too. Each nightly or dispatched run walks a new seed (line WQA's DECISIONS 233: the same
 # walks every night would find nothing new after the first), printed in the job log, the run's
 # summary and the failure artifact with the lines that replay it; a pull request's run walks the
 # pull-request seed (PR_SEED of walk/plan.ts), so its result is the change's. The jobs `reactors`

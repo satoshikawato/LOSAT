@@ -62,7 +62,7 @@ jobs:
   # time (2026-10-16, when every branch had push runs: 86 of 135 push runs on pull-request
   # branches in 72 hours, 2,447 runner-minutes). A workflow_dispatch run runs every job except
   # `platform-native` and `platforms`, which also need `platforms=true`, and `walk`, which runs only
-  # in a pull request that changes the walk (web-walk.yml has a dispatch of its own).
+  # in a ready pull request that changes the walk (web-walk.yml has a dispatch of its own).
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -680,13 +680,15 @@ jobs:
           path: web/app/test-results/
           retention-days: 7
 
-  # The full random walk (web-walk.yml, which has the reasons) in a pull request that changes the walk
-  # or web-walk.yml (`changes`): the full walk is the only test of the steps that only the full plan
-  # draws, and `web result` needs this job, so such a pull request does not merge on a red walk (line
-  # WQA's DECISIONS 237). It walks the pull-request seed and builds its own reactors and native CLI,
-  # beside this workflow's (web-walk.yml's jobs of those names): one file runs the walk for nightly.yml,
-  # a dispatch and this call. web-walk.yml has no pull_request trigger, so one push walks once; a newer
-  # push cancels the walk of the one before it (web-walk.yml's concurrency). Every other run skips it.
+  # The full random walk (web-walk.yml, which has the reasons) in a pull request that is ready for
+  # review and changes the walk or web-walk.yml (`changes`; a draft runs no job, see the header): the
+  # full walk is the only test of the steps that only the full plan draws, and `web result` needs this
+  # job, so such a pull request does not merge on a red walk (line WQA's DECISIONS 237). It walks the
+  # pull-request seed and builds its own reactors and native CLI, beside this workflow's (web-walk.yml's
+  # jobs of those names): one file runs the walk for nightly.yml, a dispatch and this call. web-walk.yml
+  # has no pull_request trigger, so a run of this workflow walks once; a newer run cancels the walk of
+  # the one before it (this workflow's concurrency; web-walk.yml's own group does the same). Every
+  # other run skips it.
   walk:
     needs: [changes]
     if: needs.changes.outputs.walk == 'true'
@@ -822,7 +824,7 @@ jobs:
 
   # The check to require in the ruleset: it always runs and fails only if a job failed or was
   # cancelled (jobs skipped because no relevant file changed count as passed, as do the platform
-  # jobs, which only a run started by hand with `platforms` has, and `walk`, which only a pull
+  # jobs, which only a run started by hand with `platforms` has, and `walk`, which only a ready pull
   # request that changes the walk has).
   # Only the run of a pull request that is ready for review carries that name; a push or
   # workflow_dispatch run reports `web result (push)` or `web result (workflow_dispatch)`, and a

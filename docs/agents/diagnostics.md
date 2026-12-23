@@ -6514,15 +6514,14 @@ Scheduling (each value computed by one thread with the original function; order 
   x0.9941; AP027131 `-subject`, which does not run this code, at 1 / 16 / 32 x0.9994 / x1.0007 / x1.0072 (`=0` x0.9983 /
   x0.9979 / x1.0115; cycles x0.9986 / x0.9983 / x1.0004).
 - `LOSAT_X_TBNLOOPFREE=1` tblastn (memory; in the strict set from the pull request that added it, 2026-11-02; `=0`
-  turns it off; `tblastn/stage_d_pipeline.rs` `x_loop_free`, called where `XOidFlow::work` returns, after the owner's
-  reduction and after the serial loop of `run_preliminary_subjects_into`): every loop over the subjects (since
-  #2083; before it only where the subject flow runs, 2+ threads and several subjects, the reference side of
-  `x_reach!` being one thread, one subject, a query batch beside others and builds without threads) ends with its
-  thread freeing its block of a `-db` stream's sequence file (`x_db_stream::x_plan_release`; the block that went with
-  each chunk of the flow under `LOSAT_X_TBNPLANCUT`, merged here by #2083, goes with it under this switch,
-  `x_plan_chunk`) and the buffers it kept from one subject to the next: the unit path's diagonal table, offset pairs, initial hits and gapped alignment scratch
+  turns it off; `tblastn/x_oid_flow.rs` `x_loop_free`, called where `XOidFlow::work` returns and after the owner's
+  reduction in `stage_d_pipeline.rs`): where the subject flow runs (2+ threads and several subjects: `-db`, or
+  `-subject` with several subjects), a thread whose loop over the chunks of subjects ends frees the buffers it kept from
+  one subject to the next: the unit path's diagonal table, offset pairs, initial hits and gapped alignment scratch
   (`search_gapped.rs` `XUnitBuffers`), the frames kept for the next plan (`x_subject_translate.rs`) and the letter
-  buffer (`x_subject_store.rs`). Kept, they stayed in the thread's heap through the
+  buffer (`x_subject_store.rs`). The thread's block of a `-db` stream's sequence file goes with each chunk of the
+  flow under this switch too (`XOidFlow::search_chunk`, `x_db_stream::x_plan_chunk`; the variable
+  `LOSAT_X_TBNPLANCUT`, merged here by #2083). Kept, they stayed in the thread's heap through the
   query batch's redo (or traceback), under its blocks, until the next batch's loop made use of them again (48 threads
   on `dmel_b4.faa` x zebrafish cDNAs: 17 MiB live at the redo's peak). NCBI's search thread frees its word-finder state
   when its loop over the subjects ends and its caller the gapped alignment memory (`blast_engine.c`
@@ -6532,12 +6531,18 @@ Scheduling (each value computed by one thread with the original function; order 
   (`x_scan_byte.rs`, 32 KiB a thread) stay: the chunks of a split query batch are searched in flows of their own with
   the same table, and building them again in each flow cost more than they hold (`dmel_b4.faa` x 81 KB at 32 threads:
   instructions x1.012 and 1,600 more voluntary context switches, wall about 10 ms of 90). One flow runs per query batch searched on a pool (per query chunk of a split batch), so a thread frees
-  and makes its buffers once per batch. Unit test `a_thread_frees_its_kept_frames_when_its_loop_ends`;
-  `a_serial_loop_frees_its_kept_frames_when_it_ends`; `a_search_frees_what_its_loop_kept_when_the_loop_ends` (whole
-  searches: the serial loop at one thread and the owner of the flow at two threads end with no kept frame);
-  `tests/tblastn_db_stream.rs` `buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports` (one thread; query batches
+  and makes its buffers once per batch. Unit tests `a_thread_frees_its_kept_frames_when_its_loop_ends`,
+  `the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it` (whole searches: the flow's owner at two threads
+  ends with no kept frame, the serial loop at one thread keeps its frames);
+  `tests/tblastn_db_stream.rs` `buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports` (query batches
   searched one after another on one pool, side by side, and on their own pools).
-  Reach: class always since #2083 (every loop over the subjects frees; no `x_reach!`).
+  Reach: where the subject flow runs (new) or not (ref), recorded where the flow is chosen. The serial loop (one
+  thread, one subject, a query batch searched beside others, builds without threads) keeps its buffers and its
+  block: #2083 measured freeing there too and kept this rule. At one thread freeing there took more instructions
+  than keeping (`=0` of the same build, `perf stat`, medians of 5 runs on the workstation): 543 AP027133 proteins
+  (about 10 query batches) x the `n4_sq` fixture database +92k (x1.00009, spread 0.8k) and x AP027131 `-subject`
+  +59k (spread 36k), as the next query batch makes the buffers and reads the block again, while the peak memory
+  moved within the noise (-1 to -2 MiB against a spread of 1 to 3 MiB): no measured memory gain to pay for.
   Measured 2026-11-02 on the workstation (2x Xeon Gold 6338; base dev d955d8df; every output of a case the same bytes
   in every arm). Peak memory (max of `/usr/bin/time` %M and a 2 ms VmHWM sample, node 0, untimed, at most 16 CPUs for
   every run, medians of the pairs in rotating order, NCBI BLAST+ 2.17.0 in the same rounds): `dmel_b4.faa` x zebrafish
@@ -6922,7 +6927,7 @@ Scheduling (each value computed by one thread with the original function; order 
   HSP against every earlier one, so a match with tens of thousands of HSPs costs the square of that: the B11h probe
   (35 human proteins x the human genome `-db` at 8 threads, session 10 of v4-B10) counted 21.11 G iterations, 3.48 ns
   each (73.6 thread-s, about 10 % of the user time once `TBNLINKSETS` had cut the linking). With the switch a list of
-  32 HSPs or more (`X_REAP_INDEX_FROM`; every list of two or more since #2083) keeps the HSPs it has kept so far in a `BTreeSet` of (context, frame, subject
+  32 HSPs or more (`X_REAP_INDEX_FROM`) keeps the HSPs it has kept so far in a `BTreeSet` of (context, frame, subject
   start, position), and each HSP tests only those whose subject start lies in [max(start, end) - dmax, min(start,
   end)] (dmax: the largest `s_end - s_start` kept so far), with NCBI's whole test, the score included: an HSP that
   contains both end points starts at or before both and ends at or after both, so it lies in that range. The answer
@@ -6930,16 +6935,22 @@ Scheduling (each value computed by one thread with the original function; order 
   survivors' order and the report stay the same (unit tests `x_reap_keep_keeps_what_ncbi_keeps` (1,152 random lists
   of 2 to 800 HSPs: dense and sparse coordinates, score order and none, tied scores, nested HSPs, ends one past the
   edges, other frames and contexts, ends before starts, against NCBI's loop `reap_keep`), `x_reap_keep_edges`,
-  `the_reap_is_the_same_with_and_without_the_index`, which also counts the reaps that took the index: every list of
-  two HSPs or more with the switch on, none with `=0`; six broken variants of the index fail them: dmax never grown,
+  `the_reap_is_the_same_with_and_without_the_index`, which also counts the reaps that took the index: a list of 32
+  or 200 HSPs once with the switch on, a list of 2 or 31 HSPs never, nor any list with `=0`; six broken variants of
+  the index fail them: dmax never grown,
   the range one short at either end, the score not compared, frames of one sign sharing an index, the range start
   wrapped instead of clamped at the ends of `i32`; a seventh, which also indexes the HSPs already reaped, gives the
   same answers: an HSP inside a reaped one is inside the HSP that reaped it; `tests/tblastn_reap_idx.rs`: four
   AP027131 proteins with long redo lists and one with a short list against the AP027133 genome, the switch on and
   off at 1 and 2 threads, both sides reached). The probe's shadow of this index (the same range and order, lowest
-  start first) visited 6,326 candidates in 0.30 thread-s with no answer differing. Every list runs the index since
-  #2083; before it a list shorter than 32 HSPs (`X_REAP_INDEX_FROM`) kept NCBI's loop (the reference side of
-  `x_reach!`), a threshold never measured around 32; `=0` keeps NCBI's loop for every list. Cost and floor: the reap was 73.6 thread-s (the probe) of the 706-730 s of user time of the
+  start first) visited 6,326 candidates in 0.30 thread-s with no answer differing. Shorter lists keep NCBI's loop.
+  Conditional: the new side is a match whose redo gives 32 HSPs or more (`x_reach!`, once per match), the reference
+  side one with 2 to 31. #2083 measured one form for every list and kept this rule: at one thread (`perf stat`,
+  medians of 5 runs on the workstation, against dev) the index on every list of two HSPs or more took x1.000075 of
+  the instructions on the `n4_sq` fixture database with its own queries and x1.00005 on 543 AP027133 proteins x
+  `n4_sq`, and NCBI's loop on every list (`=0`) x0.999992 on those proteins x AP027131 `-subject` but x1.00009 and
+  x1.000008 on the first two: on short lists the loop costs less than building a `BTreeSet`, on long ones it is
+  quadratic, so neither form wins on both. Cost and floor: the reap was 73.6 thread-s (the probe) of the 706-730 s of user time of the
   35 proteins at 8 threads after `TBNLINKSETS` (here user 730 -> 662 s); the floor is the index, about 0.3 thread-s.
   Measured 2026-10-26 on the workstation (2x Xeon Gold 6338, cores warmed 3 s
   before each run, pairs alternating in order, `perf stat` walls; base f5326a59; every output of a case the same

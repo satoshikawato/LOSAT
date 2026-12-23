@@ -122,14 +122,27 @@ pub fn resolve_ncbi4na_to_ncbi2na(ncbi4na: &[u8]) -> Vec<u8> {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-474 (above)
 #[inline]
 pub(crate) fn resolve_ncbi4na_base(mask: u8, random: &mut NcbiRandom) -> u8 {
+    resolve_ncbi4na_with(mask, || random.get_rand())
+}
+
+/// `resolve_ncbi4na_base` with its draw from `CRandom` given by `draw`, which is called once for
+/// an ambiguous code (any but 1, 2, 4 and 8) and not at all for the others. Of the draw only its
+/// value `& 0x3` (codes 0 and 15) and `% count_ones` (2 or 3 bits) are read, so a draw and its
+/// value `% 12` give the same base (12 is a multiple of 4, 3 and 2). TBLASTX resolves a record's
+/// ambiguous letters on several threads from its draws taken in letter order beforehand
+/// (`tblastx/subjects.rs`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-474 (above)
+#[inline]
+pub(crate) fn resolve_ncbi4na_with(mask: u8, draw: impl FnOnce() -> u32) -> u8 {
     match mask {
         1 => 0,
         2 => 1,
         4 => 2,
         8 => 3,
-        0 | 15 => (random.get_rand() & 0x3) as u8,
+        0 | 15 => (draw() & 0x3) as u8,
         _ => {
-            let mut pick = random.get_rand() % mask.count_ones();
+            let mut pick = draw() % mask.count_ones();
             (0..4u8)
                 .filter(|bit| mask & (1 << bit) != 0)
                 .find(|_| {

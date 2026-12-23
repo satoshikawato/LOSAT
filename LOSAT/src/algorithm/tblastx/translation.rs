@@ -7,9 +7,12 @@
 //! at the beginning and end to ensure proper extension termination.
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:438-453
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::constants::SENTINEL_BYTE;
 use crate::utils::genetic_code::{complement, revcomp, GeneticCode};
 use crate::utils::matrix::aa_char_to_ncbistdaa;
+use crate::utils::threading::SearchPool;
 
 /// A query frame containing translated sequence and metadata
 #[derive(Debug, Clone)]
@@ -210,19 +213,23 @@ pub(crate) fn x_codons_into(
 }
 
 /// The bases a window of `x_generate_frames_in_windows` holds: one window of a subject's letters
-/// and two letters of the window before it (3 x 2^16 bases, 192 KiB).
-const X_FRAME_WINDOW: usize = 3 << 16;
+/// and two letters of the window before it (3 x 2^16 bases, 192 KiB). A window of
+/// `x_frames_on_pool` translates the codon starts of as many letters (and reads the two letters
+/// after them).
+pub(crate) const X_FRAME_WINDOW: usize = 3 << 16;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1299-1308
-// `x_generate_frames_in_windows` is `generate_frames` of a subject whose letters are read in
-// windows, without the subject's letters or their reverse complement in memory at once: the
-// six frames are filled in one pass over the letters, each codon start q (0 <= q <= len - 3)
-// giving the residue of forward frame q % 3 at index q / 3 (the codon letters q..q+3) and of
-// reverse frame r % 3 at index r / 3 with r = len - 3 - q (the complements of letters q+2, q+1,
-// q, in that order: `revcomp` is `rev().map(complement)`). Every residue of the six frames
-// of `generate_frames` is the translation of the same three letters by the same
-// `codon_to_aa_ncbistdaa`, so the frames are the same: the frames that exist (`i + 3 <= len`),
-// in the same order, with the same lengths, sentinels and residues.
+// `x_generate_frames_in_windows` and `x_frames_on_pool` are `generate_frames` of a subject whose
+// letters are read in windows, without the subject's letters or their reverse complement in
+// memory at once. Each codon start q (0 <= q <= len - 3) gives the residue of forward frame q % 3
+// at index q / 3 (the codon letters q..q+3) and of reverse frame r % 3 at index r / 3 with
+// r = len - 3 - q (the complements of letters q+2, q+1, q, in that order: `revcomp` is
+// `rev().map(complement)`). Every residue of the six frames of `generate_frames` is the
+// translation of the same three letters by the same `codon_to_aa_ncbistdaa`, so the frames are
+// the same: the frames that exist (`i + 3 <= len`), in the same order, with the same lengths,
+// sentinels and residues. `x_generate_frames_in_windows` fills the residues in one pass over
+// the letters; `x_frames_on_pool` gives each window's codon starts their own indices of the six
+// frames, so its windows can be translated in any order and on any thread.
 /// The frames `generate_frames` makes of the `len` letters that `fill` writes: `fill(from, out)`
 /// writes the letters `[from, from + out.len())`; it is called for consecutive windows that cover
 /// `[0, len)` once, in order.
@@ -314,6 +321,194 @@ fn x_frames_in_windows(
     }
     forward.append(&mut reverse);
     forward
+}
+
+// No NCBI counterpart: reads the LOSAT_X_TBXFRAMEPAR variable once; it does not change any value
+// NCBI computes.
+/// EXPERIMENT (LOSAT_X_TBXFRAMEPAR): a switch of the strict set (`utils/xswitch.rs`): on unless it
+/// is `0`.
+pub(crate) fn x_frame_par() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBXFRAMEPAR"))
+}
+
+/// The frames `generate_frames` makes of the `len` letters that `fill` writes (`fill(from, out)`
+/// writes the letters `[from, from + out.len())`, for any range, on any thread, in any order):
+/// EXPERIMENT (LOSAT_X_TBXFRAMEPAR, on unless it is `0`) made window by window on the threads of
+/// `pool`, the run's search pool (`x_frames_on_pool`); with the switch at `0`, in the one pass of
+/// `x_generate_frames_in_windows` on this thread.
+pub(crate) fn x_subject_frames(
+    len: usize,
+    fill: &(dyn Fn(usize, &mut [u8]) + Sync),
+    table: &GeneticCode,
+    pool: &SearchPool<'_>,
+) -> Vec<QueryFrame> {
+    if x_frame_par() {
+        x_frames_on_pool(len, X_FRAME_WINDOW, fill, table, pool)
+    } else {
+        ONE_PASS_SETS.fetch_add(1, Ordering::Relaxed);
+        x_generate_frames_in_windows(len, &mut |from, out| fill(from, out), table)
+    }
+}
+
+/// `run(i)` for every `i < n`, on the threads of `pool` (`utils/xitems.rs` `x_each`: this thread
+/// takes the items in order and the pool's idle threads take the next ones, and this thread
+/// never runs another job of the pool meanwhile); without threads (a search of one thread, whose
+/// pool is its caller; a build without the `parallel` feature; WebAssembly without
+/// `wasm-threads`) one after another on this thread. Returns when every item has run; a panic of
+/// an item is raised here.
+pub(crate) fn x_each_on_pool(pool: &SearchPool<'_>, n: usize, run: &(dyn Fn(usize) + Sync)) {
+    if pool.enabled() {
+        pool.install(|| crate::utils::xitems::x_each(n, run));
+    } else {
+        (0..n).for_each(run);
+    }
+}
+
+thread_local! {
+    /// This thread's letters of a window of `x_frames_on_pool` (kept between windows).
+    static X_WINDOW_LETTERS: std::cell::Cell<Vec<u8>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// The six slices of the frames that one window of `x_frames_on_pool` fills: for each residue
+/// class f of its codon starts (q % 3 = f), the indices of forward frame f and of reverse frame
+/// (len - 3 - f) % 3, empty where the class has no codon start.
+type XWindowResidues<'a> = [(&'a mut [u8], &'a mut [u8]); 3];
+
+/// `x_generate_frames_in_windows` with windows that can run on any thread in any order: window
+/// w translates the codon starts q in `[w * window, min((w + 1) * window, len - 2))` (reading the
+/// letters up to two past them), whose residues have indices of their own in each frame: those of
+/// forward frame q % 3 follow the earlier windows' (index q / 3), those of the reverse frame
+/// (len - 3 - q) % 3 come before them (index (len - 3 - q) / 3). The windows run on the threads of
+/// `pool` (`x_each_on_pool`); each fills its letters (`fill(w * window, ..)`) in a buffer that its
+/// thread keeps for the next window. The frames are those of `x_generate_frames_in_windows`
+/// (the same residues at the same indices, the same lengths and sentinels), whichever thread
+/// translates which window and in which order: one form for every subject, at every thread count.
+pub(crate) fn x_frames_on_pool(
+    len: usize,
+    window: usize,
+    fill: &(dyn Fn(usize, &mut [u8]) + Sync),
+    table: &GeneticCode,
+    pool: &SearchPool<'_>,
+) -> Vec<QueryFrame> {
+    assert!(window > 0, "a window holds codon starts");
+    let frame_of = |frame: i8, i: usize| {
+        let aa_len = (len - i) / 3;
+        QueryFrame {
+            frame,
+            aa_seq: vec![SENTINEL_BYTE; aa_len + 2],
+            aa_seq_nomask: None,
+            aa_len,
+            orig_len: len,
+            seg_masks: Vec::new(),
+        }
+    };
+    let mut forward: Vec<QueryFrame> = (0..3)
+        .filter(|i| i + 3 <= len)
+        .map(|i| frame_of(i as i8 + 1, i))
+        .collect();
+    let mut reverse: Vec<QueryFrame> = (0..3)
+        .filter(|i| i + 3 <= len)
+        .map(|i| frame_of(-(i as i8 + 1), i))
+        .collect();
+    // The codon starts are 0..starts; the windows split them.
+    let starts = len.saturating_sub(2);
+    let windows = starts.div_ceil(window);
+    {
+        let mut slices: Vec<XWindowResidues<'_>> =
+            (0..windows).map(|_| Default::default()).collect();
+        // Reverse frame (len - 3 - f) % 3 holds the codon starts of class f: frame f exists
+        // (f + 3 <= len) exactly when that reverse frame does, with as many residues.
+        let mut reverse_slices: Vec<Option<&mut [u8]>> = reverse
+            .iter_mut()
+            .map(|frame| Some(&mut frame.aa_seq[1..1 + frame.aa_len]))
+            .collect();
+        for (f, frame) in forward.iter_mut().enumerate() {
+            let mut forward_rest = &mut frame.aa_seq[1..1 + frame.aa_len];
+            let mut reverse_rest = reverse_slices[(len - 3 - f) % 3]
+                .take()
+                .expect("one class of codon starts per reverse frame");
+            // The first codon start of class f at or after `x`; `first(x) / 3` is its index.
+            let first = |x: usize| x + (f + 3 - x % 3) % 3;
+            for (w, residues) in slices.iter_mut().enumerate() {
+                let from = w * window;
+                let to = (from + window).min(starts);
+                let count = first(to) / 3 - first(from) / 3;
+                let (head, rest) = std::mem::take(&mut forward_rest).split_at_mut(count);
+                forward_rest = rest;
+                let rest = std::mem::take(&mut reverse_rest);
+                let at = rest.len() - count;
+                let (rest, tail) = rest.split_at_mut(at);
+                reverse_rest = rest;
+                residues[f] = (head, tail);
+            }
+            debug_assert!(forward_rest.is_empty() && reverse_rest.is_empty());
+        }
+        let slices: Vec<std::sync::Mutex<XWindowResidues<'_>>> =
+            slices.into_iter().map(std::sync::Mutex::new).collect();
+        let residues_of_code = x_codon_residues(table);
+        let residues: &[u8; 4096] = &residues_of_code;
+        let masks = x_letter_masks();
+        let run = |w: usize| {
+            let mut out = slices[w].lock().unwrap_or_else(|e| e.into_inner());
+            let from = w * window;
+            let to = (from + window).min(starts);
+            X_WINDOW_LETTERS.with(|kept| {
+                let mut letters = kept.take();
+                letters.clear();
+                letters.resize(to + 2 - from, 0);
+                fill(from, &mut letters);
+                for (f, (fw, rv)) in out.iter_mut().enumerate() {
+                    // Codon starts q0, q0 + 3, ... of class f: forward frame f ascending, the
+                    // reverse frame descending (as in `x_frames_in_windows`).
+                    let q0 = from + (f + 3 - from % 3) % 3;
+                    let codons = letters[q0 - from..].chunks_exact(3);
+                    debug_assert_eq!(codons.len(), fw.len());
+                    for ((codon, out_f), out_r) in codons.zip(fw.iter_mut()).zip(rv.iter_mut().rev())
+                    {
+                        let (b0, b1, b2) = (codon[0] as usize, codon[1] as usize, codon[2] as usize);
+                        *out_f = residues[usize::from(masks.forward[b0]) << 8
+                            | usize::from(masks.forward[b1]) << 4
+                            | usize::from(masks.forward[b2])];
+                        *out_r = residues[usize::from(masks.reverse[b2]) << 8
+                            | usize::from(masks.reverse[b1]) << 4
+                            | usize::from(masks.reverse[b0])];
+                    }
+                }
+                kept.set(letters);
+            });
+        };
+        if pool.enabled() {
+            POOL_SETS.fetch_add(1, Ordering::Relaxed);
+        } else {
+            CALLER_SETS.fetch_add(1, Ordering::Relaxed);
+        }
+        x_each_on_pool(pool, windows, &run);
+    }
+    forward.append(&mut reverse);
+    forward
+}
+
+// No NCBI counterpart: counters for LOSAT_X_STATS that tell how a subject's frames were made
+// (`x_subject_frames`); they do not change any value NCBI computes.
+/// Frame sets (a subject's six frames) made in windows on a search pool with threads, in windows
+/// on the caller's thread (a pool without threads), and in the one pass (switch at `0`).
+static POOL_SETS: AtomicU64 = AtomicU64::new(0);
+static CALLER_SETS: AtomicU64 = AtomicU64::new(0);
+static ONE_PASS_SETS: AtomicU64 = AtomicU64::new(0);
+
+/// The summary line (printed by `main` at exit) with LOSAT_X_STATS: how the subjects' frames were
+/// made (`x_subject_frames`).
+// No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
+pub fn print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_some() {
+        crate::report::ostream::diag_line!(
+            "[X_STATS] TBXFRAMEPAR pool_sets={} caller_sets={} one_pass_sets={}",
+            POOL_SETS.load(Ordering::Relaxed),
+            CALLER_SETS.load(Ordering::Relaxed),
+            ONE_PASS_SETS.load(Ordering::Relaxed)
+        );
+    }
 }
 
 /// The ncbi4na mask (`base_mask`) of every byte as a codon letter, and of its complement

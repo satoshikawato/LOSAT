@@ -10,11 +10,15 @@ use anyhow::Result;
 
 use crate::algorithm::common::database::AmbiguityFetch;
 use crate::algorithm::common::x_db_stream::{XDbStream, XSequence};
-use crate::algorithm::tblastx::translation::{x_generate_frames_in_windows, QueryFrame};
+use crate::algorithm::tblastx::translation::{
+    x_each_on_pool, x_frame_par, x_frames_on_pool, x_generate_frames_in_windows, x_subject_frames,
+    QueryFrame, X_FRAME_WINDOW,
+};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::seqdb::SequenceBlock;
 use crate::sequence::packed_subject::{PackedNucleotide, PackedRef};
 use crate::utils::genetic_code::GeneticCode;
+use crate::utils::threading::SearchPool;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1403-1405
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2650-2653
@@ -141,8 +145,10 @@ impl<'a> Subjects<'a> {
     // (`x_generate_frames_in_windows`) without the subject's letters, its bases or their reverse
     // complement in a buffer of the subject's length: a record's ambiguous letters are resolved
     // window by window in letter order from one `CRandom` seeded with the record's length, which
-    // draws what `preliminary_subject_bases` draws; a stored sequence gives the bases of its
-    // 2-bit codes (`bases_into`).
+    // draws what `preliminary_subject_bases` draws (EXPERIMENT LOSAT_X_TBXFRAMEPAR: the draws are
+    // taken in letter order before the windows, `x_resolved_record_frames`); a stored sequence
+    // gives the bases of its 2-bit codes (`bases_into`). The windows run on the threads of `pool`,
+    // the run's search pool (`x_subject_frames`).
     /// The number of bases of subject `oid`, the frames its preliminary stage translates, whether
     /// they are the frames of its letters as well (true when it has no ambiguous base), and what
     /// the search keeps for the frames of its letters (`x_letter_frames`); none (no frame made)
@@ -154,6 +160,7 @@ impl<'a> Subjects<'a> {
         oid: usize,
         table: &GeneticCode,
         shortest: usize,
+        pool: &SearchPool<'_>,
     ) -> Result<Option<XPreliminary>> {
         match self {
             Self::Fasta(records) if records[oid].seq().len() < shortest => Ok(None),
@@ -167,26 +174,28 @@ impl<'a> Subjects<'a> {
                     crate::utils::xreach::x_reach!("LOSAT_X_TBXRESOLVE", !unambiguous);
                 }
                 if unambiguous {
-                    let frames = x_generate_frames_in_windows(
+                    let frames = x_subject_frames(
                         letters.len(),
-                        &mut |from, out| out.copy_from_slice(&letters[from..from + out.len()]),
+                        &|from, out| out.copy_from_slice(&letters[from..from + out.len()]),
                         table,
+                        pool,
                     );
                     return Ok(Some((letters.len(), frames, true, None)));
                 }
                 Ok(Some((
                     letters.len(),
-                    x_resolved_record_frames(letters, table, by_table),
+                    x_resolved_record_frames(letters, table, by_table, pool),
                     false,
                     None,
                 )))
             }
             Self::Stored(stores) => {
                 let store = &stores[oid];
-                let frames = x_generate_frames_in_windows(
+                let frames = x_subject_frames(
                     store.len(),
-                    &mut |from, out| store.bases_into(from, out),
+                    &|from, out| store.bases_into(from, out),
                     table,
+                    pool,
                 );
                 Ok(Some((
                     store.len(),
@@ -214,10 +223,11 @@ impl<'a> Subjects<'a> {
                 // fetched for the re-evaluation, which meets the error (`x_letter_frames`).
                 let unread = stream.ambiguity_unread(oid);
                 let (frames, of_letters) = sequence.with_view(|view| {
-                    let frames = x_generate_frames_in_windows(
+                    let frames = x_subject_frames(
                         view.len(),
-                        &mut |from, out| view.bases_into(from, out),
+                        &|from, out| view.bases_into(from, out),
                         table,
+                        pool,
                     );
                     (frames, !hard && !unread && view.ambiguity_runs().is_empty())
                 });
@@ -235,7 +245,8 @@ impl<'a> Subjects<'a> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2650-2653
     // The frames of the letters `with_search_bases` gives (`s_frames`), made in windows: a
     // record's letters, or a stored sequence's letters of its codes (`letters_to`, the
-    // upper-case letters of `ascii_into`; the translation reads both cases alike).
+    // upper-case letters of `ascii_into`; the translation reads both cases alike), on the threads
+    // of `pool` (`x_subject_frames`).
     /// The frames of the letters of subject `oid` (the ungapped re-evaluation's); `kept` is what
     /// `x_preliminary_frames` kept of it. A read of a `-db` stream that fails is an `XReadError`,
     /// also the re-evaluation's fetch of ambiguity data that cannot be read
@@ -245,21 +256,24 @@ impl<'a> Subjects<'a> {
         oid: usize,
         table: &GeneticCode,
         kept: XKept,
+        pool: &SearchPool<'_>,
     ) -> Result<Vec<QueryFrame>> {
         let of_view = |view: PackedRef<'_>| {
-            x_generate_frames_in_windows(
+            x_subject_frames(
                 view.len(),
-                &mut |from, out| view.letters_to(from, out),
+                &|from, out| view.letters_to(from, out),
                 table,
+                pool,
             )
         };
         Ok(match self {
             Self::Fasta(records) => {
                 let letters = records[oid].seq();
-                x_generate_frames_in_windows(
+                x_subject_frames(
                     letters.len(),
-                    &mut |from, out| out.copy_from_slice(&letters[from..from + out.len()]),
+                    &|from, out| out.copy_from_slice(&letters[from..from + out.len()]),
                     table,
+                    pool,
                 )
             }
             Self::Stored(stores) => of_view(stores[oid].view()),
@@ -399,13 +413,27 @@ const ONE_BASE: [u8; 256] = {
 };
 
 /// The frames of the bases the preliminary stage translates for a record with a letter other than
-/// A, C, G and T (`Subjects::x_preliminary_frames`), the letters resolved window by window from one
-/// `CRandom` of the record's length; `by_table` is LOSAT_X_TBXRESOLVE.
+/// A, C, G and T (`Subjects::x_preliminary_frames`), the letters resolved from one `CRandom` of the
+/// record's length; `by_table` is LOSAT_X_TBXRESOLVE. EXPERIMENT (LOSAT_X_TBXFRAMEPAR, on unless it
+/// is `0`): the draws are taken first and the windows run on the threads of `pool`
+/// (`x_resolved_frames_on_pool`); with the switch at `0`, window by window in one pass on this
+/// thread, each ambiguous letter drawing when its window is filled.
 fn x_resolved_record_frames(
     letters: &[u8],
     table: &GeneticCode,
     by_table: bool,
+    pool: &SearchPool<'_>,
 ) -> Vec<QueryFrame> {
+    if x_frame_par() {
+        return x_resolved_frames_on_pool(
+            letters,
+            table,
+            by_table,
+            pool,
+            X_FRAME_WINDOW,
+            X_DRAW_BLOCK,
+        );
+    }
     let mut random = crate::utils::random_gen::NcbiRandom::new(letters.len() as u32);
     let mut resolve = |letter: u8| {
         let code = ncbi4na_of(letter);
@@ -430,6 +458,86 @@ fn x_resolved_record_frames(
         },
         table,
     )
+}
+
+/// The letters of a block of `x_resolved_frames_on_pool`'s count of draws. Every window there
+/// starts at a multiple of it (`X_FRAME_WINDOW` is 3 << 16), so a window's fill counts no letter
+/// of its block before it.
+const X_DRAW_BLOCK: usize = 1 << 16;
+
+/// The number of `letters` that take a draw from the record's `CRandom` (`resolve_ncbi4na_base`
+/// of their ncbi4na value, `ncbi4na_of`, draws once for every value but 1, 2, 4 and 8): the bytes
+/// without a base of their own (`ONE_BASE`, which gives one exactly to the bytes of those four
+/// values), with either value of LOSAT_X_TBXRESOLVE.
+fn x_drawn(letters: &[u8]) -> usize {
+    letters
+        .iter()
+        .filter(|&&letter| ONE_BASE[usize::from(letter)] == 0)
+        .count()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-474
+// NCBI resolves the ambiguous letters of a subject in letter order, one draw of `CRandom` seeded
+// with its length per letter whose ncbi4na value is not 1, 2, 4 or 8 (`resolve_ncbi4na_base`),
+// so the k-th such letter takes the k-th draw, whatever its value. Here the draws are taken in
+// that order before the windows: the letters that draw are counted per block of `block` letters
+// on the threads of `pool`, the record's draws are taken one after another (one byte each, the
+// draw `% 12`, of which `resolve_ncbi4na_with` reads the same values), and the window that holds
+// the k-th such letter resolves it with the k-th draw. The bases, and so the frames, are those of
+// the one pass that draws as it fills its windows (`x_resolved_record_frames` with
+// LOSAT_X_TBXFRAMEPAR=0), and of `preliminary_subject_bases`.
+/// `x_resolved_record_frames` on the threads of `pool`: windows of `window` codon starts
+/// (`x_frames_on_pool`), draws counted per block of `block` letters.
+fn x_resolved_frames_on_pool(
+    letters: &[u8],
+    table: &GeneticCode,
+    by_table: bool,
+    pool: &SearchPool<'_>,
+    window: usize,
+    block: usize,
+) -> Vec<QueryFrame> {
+    let blocks = letters.len().div_ceil(block);
+    let counts: Vec<AtomicUsize> = (0..blocks).map(|_| AtomicUsize::new(0)).collect();
+    x_each_on_pool(pool, blocks, &|b| {
+        let to = ((b + 1) * block).min(letters.len());
+        counts[b].store(x_drawn(&letters[b * block..to]), Ordering::Release);
+    });
+    // The draws before each block.
+    let mut total = 0usize;
+    let firsts: Vec<usize> = counts
+        .iter()
+        .map(|count| {
+            let first = total;
+            total += count.load(Ordering::Acquire);
+            first
+        })
+        .collect();
+    drop(counts);
+    let mut random = crate::utils::random_gen::NcbiRandom::new(letters.len() as u32);
+    let draws: Vec<u8> = (0..total).map(|_| (random.get_rand() % 12) as u8).collect();
+    let fill = |from: usize, out: &mut [u8]| {
+        let b = from / block;
+        // The draw of the first letter of `from` on that takes one.
+        let mut k = firsts[b] + x_drawn(&letters[b * block..from]);
+        let mut resolve = |letter: u8| {
+            let base = crate::core::blast_encoding::resolve_ncbi4na_with(ncbi4na_of(letter), || {
+                k += 1;
+                u32::from(draws[k - 1])
+            });
+            b"ACGT"[usize::from(base)]
+        };
+        if by_table {
+            for (base, &letter) in out.iter_mut().zip(&letters[from..]) {
+                let known = ONE_BASE[usize::from(letter)];
+                *base = if known != 0 { known } else { resolve(letter) };
+            }
+        } else {
+            for (base, &letter) in out.iter_mut().zip(&letters[from..]) {
+                *base = resolve(letter);
+            }
+        }
+    };
+    x_frames_on_pool(letters.len(), window, &fill, table, pool)
 }
 
 /// Whether every letter is `A`, `C`, `G` or `T` in either case (`preliminary_subject_bases`

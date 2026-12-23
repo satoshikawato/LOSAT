@@ -48,6 +48,16 @@ jobs:
         with:
           workspaces: LOSAT -> target
           save-if: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main' }}
+      # No NCBI counterpart: no line of a tracked text file is a Git conflict marker. `git merge-tree
+      # --write-tree` exits 1 on a conflict and still writes a tree that holds the markers; #2168
+      # committed such a tree without reading that status, and its six unresolved hunks reached main
+      # and failed losat.app's deploy (2026-12-22, fixed by #2170). It needs no build, so it runs
+      # first. A marker also breaks other checks, but node, Python and TOML readers stop at it with
+      # an error that names no marker (rustfmt does name it).
+      - name: Conflict-marker check
+        run: python3 -I LOSAT/tests/check_conflict_markers.py --root .
+      - name: Conflict-marker check tests
+        run: python3 -m unittest discover -s LOSAT/tests -p 'test_check_conflict_markers.py'
       # NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1379-1381
       # calls qsort for HSP ordering. This fail-fast ratchet prevents LOSAT from
       # adding another project-owned native implementation boundary.

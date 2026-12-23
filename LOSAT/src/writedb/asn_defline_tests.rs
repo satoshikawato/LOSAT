@@ -137,6 +137,42 @@ fn picks_end_at_an_unpacked_handle_after_the_packed_ones() {
     );
 }
 
+/// The walk drops a packed handle that an unpacked one always comes after: a name alone that a
+/// name of the location finds (`gb||FOO883` after `tpg|AB000883.1|`, row `t_wdb_w7`) or that a
+/// `prf` accession alone finds as a name (`prf||PRF885` after `gb|PRF885.1|`, `t_wdb_w8`) ends
+/// it; after a packed handle of each of two trees, the named handle that one of them is better
+/// than is skipped (`t_wdb_w5`); two named handles of two trees both remain (`t_wdb_w6`). The
+/// rule before it gave every Bioseq in each case (item wm-wdb of line RG-KB).
+#[test]
+fn picks_drop_a_packed_handle_that_an_unpacked_one_follows() {
+    let ids = |texts: &[&str]| texts.iter().map(|text| seq_id(text)).collect::<Vec<_>>();
+    let found = |ids: &[ParsedSeqId]| {
+        let cands: Vec<Candidate<'_>> = (0u32..).zip(ids).map(|(bio, id)| cand(bio, id)).collect();
+        picks(pick_candidate(&cands))
+    };
+    assert_eq!(
+        found(&ids(&["tpg|AB000883.1|", "gb||FOO883"])),
+        vec![Some(1)]
+    );
+    assert_eq!(found(&ids(&["gb|PRF885.1|", "prf||PRF885"])), vec![Some(1)]);
+    assert_eq!(
+        found(&ids(&[
+            "tpg|AB000879.1|",
+            "gb|AB000879.2|",
+            "emb|AB000879.1|ABNAME"
+        ])),
+        vec![Some(1), Some(2)]
+    );
+    assert_eq!(
+        found(&ids(&[
+            "gb|AB000881.1|",
+            "emb|AB000881.1|ABNAME",
+            "tpg|AB000881.1|ABNAMF"
+        ])),
+        vec![Some(1), Some(2)]
+    );
+}
+
 /// Name matches that NCBI may or may not take (`accession_name_match`) add the picks of every
 /// subset of their trees: none (here no Bioseq) and each.
 #[test]

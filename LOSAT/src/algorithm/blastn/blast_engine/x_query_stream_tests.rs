@@ -688,3 +688,58 @@ fn the_rule_follows_the_batch() {
     assert_eq!(rule(u64::MAX).off(u64::MAX), None);
     assert_eq!(rule(0).off(0), None);
 }
+
+/// Line DBID seqrank-env review 3 B1: the read again of earlier records (`QueryFileAgain`) reads
+/// the ranks of a `gi` with a copy of the run's rank as at its start (`seqid::rank::read_ahead`),
+/// so where the run's first rank of a `gi` failed at a query that the first reading skipped
+/// (`FastaReader::read_one_seq_inner`), the read again skips it too and gives the first reading's
+/// records by input record number; read with the run's rank, spent by then, it would read that
+/// defline as a record and every later number would be off by one (probe rv3/p2: blastn
+/// `-subject`, BATCH_SIZE=50).
+#[test]
+#[cfg_attr(
+    target_os = "wasi",
+    ignore = "File::try_clone is unsupported on WASI, so a query file is never read again there"
+)]
+fn a_read_again_skips_the_query_whose_rank_failed() {
+    use crate::seqid::rank::{enter, read, GiRank, RunRank};
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let file = TempFile::new(
+        "again-rank",
+        b">gi|999|emb|CAA09998.1|\n>lcl|q1\nACGTACGT\n>lcl|q2\nTTTTGGGG\n",
+    );
+    let config = ReaderConfig::query("blastn", false, false).with_parse_deflines(true);
+    let _run = enter(RunRank::new(prefer));
+    // The first reading, on the run's rank: its first rank of a `gi` fails and the reader skips
+    // that record.
+    let mut source = FastaInputSource::from_file(File::open(&file.0).unwrap(), config);
+    let QueryRecords { records, .. } = read_queries(&mut source);
+    let ids = |records: &[FastaRecord]| {
+        records
+            .iter()
+            .map(|record| record.local_id.clone())
+            .collect::<Vec<_>>()
+    };
+    let first = ids(&records);
+    assert_eq!(first.len(), 2, "{first:?}");
+    // The run's rank is spent: its reads succeed from here on.
+    assert!(read().is_ok());
+    let again = QueryFileAgain {
+        file: File::open(&file.0).unwrap(),
+        start: 0,
+        config,
+        id_scope: None,
+    }
+    .records(&[0, 1])
+    .unwrap();
+    let again_records: Vec<FastaRecord> = again.into_iter().map(|(_, record)| record).collect();
+    assert_eq!(ids(&again_records), first);
+    // The read again moved nothing of the run's.
+    assert!(read().is_ok());
+}

@@ -485,7 +485,9 @@ pub fn entered() -> Option<RunRank> {
 /// The rank that a read of the query input of LOSAT's own reads, a read that NCBI does not make
 /// (blastx's read of the query file before the search, `blast_xml::prescan_queries`, and again
 /// for a repeated query, `batch_views::reread_query_records`; the stream of
-/// `QueryStreamSettings::stream_in_copy` enters it for its reads): a copy of the run's rank as at
+/// `QueryStreamSettings::stream_in_copy` enters it for its reads; blastn's read again of the
+/// earlier records of a repeated query, `x_query_stream::QueryFileAgain::records`, line DBID
+/// seqrank-env review 3 B1): a copy of the run's rank as at
 /// its start (`RunRank::at_start`), so the read sees the records that the run's read sees, and
 /// the run's own read fails where NCBI's first read fails (a read ahead that took the run's one
 /// failure left the search reading a query that NCBI's read skips: line DBID item seqrank-junk,

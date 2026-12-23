@@ -335,6 +335,11 @@ impl QueryFileAgain {
                 Ok(file)
             })
             .context("LOSAT's BLASTN cannot read the query file again")?;
+        // A read of LOSAT's own, which NCBI does not make: its ranks of a `gi` read a copy of the
+        // run's rank as at its start (`seqid::rank::read_ahead`), where the run's rank stood when
+        // the first reading read these records, so a record that the first reading skipped at a
+        // failed rank is skipped here too, and the run's own rank is left as it is.
+        let _rank = crate::seqid::rank::enter(crate::seqid::rank::read_ahead());
         let mut source = FastaInputSource::from_file(handle, self.config);
         source.set_id_scope(self.id_scope.as_ref().map(|scope| Arc::new(scope.copy())));
         let mut records = Vec::with_capacity(wanted.len());

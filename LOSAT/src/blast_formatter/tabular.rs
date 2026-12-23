@@ -1192,13 +1192,16 @@ pub(super) enum SubjectMiss {
     /// NCBI's lookup finds no Bioseq; the report's `Hit` is then the unloaded subject's, whose
     /// length is that of the `-subject` Bioseq at `source`, which the data source finds for the
     /// Seq-id (`ScopeBioseqs::subject_conflict`). Where the data source's walk of the handles
-    /// that the Seq-id matches weakly finds several alike (`subject_finds`' several), each copy
-    /// still finds one, so the lookup conflicts as well (cell `F3o` of WKFL3-14j); `source` is
-    /// then the first added of their Bioseqs (`walk_holders`), and `by_address` says that their
-    /// lengths differ: NCBI's length is then that of the one which its walk takes by the memory
-    /// addresses of its records, which a reader of the length refuses ([`PICKED_BY_ADDRESS`];
-    /// where no length is read, as of an interval location, or the lengths are equal, any of
-    /// them gives NCBI's bytes: cells `F3o`, `F3w` of WKFL3-16j2).
+    /// that the Seq-id matches weakly meets several alike, each copy still finds one, so the
+    /// lookup conflicts as well (cell `F3o` of WKFL3-14j); `source` is then the one that the
+    /// walk takes by the ranks of the records that the first object made, which the one scope
+    /// keeps (`LoaderRun::object_ranks`, decision D93-4: cells `F3x_15` and `F3y_15`, whose
+    /// lengths differ, and `F3o`, `F3w` of WKFL3-16j2). Where those ranks do not order them
+    /// (`subject_finds`' several), `source` is the first added of their Bioseqs
+    /// (`walk_holders`), and `by_address` says that their lengths differ: NCBI's length is then
+    /// that of the one which its walk takes by the memory addresses of its records, which a
+    /// reader of the length refuses ([`PICKED_BY_ADDRESS`]; where no length is read, as of an
+    /// interval location, or the lengths are equal, any of them gives NCBI's bytes).
     Conflict { source: usize, by_address: bool },
 }
 
@@ -1324,22 +1327,32 @@ pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166, 202-209, 235-240
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/sseqloc.hpp:155-160, 262-266
-/// The ranks of the records of the handles that NCBI's process makes for a request of the queries
-/// `queries` and the `-subject` Bioseqs `subjects` (`relation::HandleRanks`), as it makes them:
-/// the query Bioseqs' ids (`x_ExtractQueries`: each query Bioseq's, in order), then the
-/// `-subject` Bioseqs' ids, in order (`s_ConvertSubjects2TSeqLocVector`); none past the run's
-/// first object (`first` false). A query location's Seq-id makes no record there
-/// (`CBlastSearchQuery` keeps the location); its lookups make one later, which no Bioseq holds,
-/// unless a `-subject` Bioseq's add made it: so it ranks no handle that a lookup takes (line RG-F3
-/// item WKF-L3, review 1 M1: cells `LxU_gp`, `LxU_pg`). The one producer of the ranks
-/// (`ScopeBioseqs::handle_ranks`, [`located_queries`]).
-fn request_ranks(first: bool, queries: &[QueryEntry<'_>], subjects: &[Bioseq<'_>]) -> HandleRanks {
-    let queries = (queries.iter())
+/// The ranks of the records of the handles that NCBI's process makes for a request of the query
+/// Bioseqs `queries` and the `-subject` Bioseqs `subjects` (`relation::HandleRanks`), as it makes
+/// them: the query Bioseqs' ids (`x_ExtractQueries`: each query Bioseq's, in order), then the
+/// `-subject` Bioseqs' ids, in order (`s_ConvertSubjects2TSeqLocVector`). A query location's
+/// Seq-id makes no record there (`CBlastSearchQuery` keeps the location, [`request_bioseqs`]);
+/// its lookups make one later, which no Bioseq holds, unless a `-subject` Bioseq's add made it:
+/// so it ranks no handle that a lookup takes (line RG-F3 item WKF-L3, review 1 M1: cells
+/// `LxU_gp`, `LxU_pg`). The one producer of the ranks, of the run's first object's request alone:
+/// made by the first walk of that object that needs them (`ScopeBioseqs::handle_ranks`,
+/// `SubjectScope::finds_in`), and kept for XML2/JSON objects 2..N
+/// ([`LoaderRun::keep_first_ranks`], [`LoaderRun::object_ranks`]).
+fn request_ranks<'q>(
+    queries: impl IntoIterator<Item = Bioseq<'q>>,
+    subjects: &[Bioseq<'_>],
+) -> HandleRanks {
+    let queries = queries.into_iter().flat_map(Bioseq::ids);
+    let subjects = subjects.iter().flat_map(|bioseq| bioseq.ids());
+    HandleRanks::of(true, queries.chain(subjects))
+}
+
+/// The query Bioseqs of the queries `queries` whose ids [`request_ranks`] ranks: each query's
+/// Bioseq but a query location's.
+fn request_bioseqs<'q, 'r>(queries: &'q [QueryEntry<'r>]) -> impl Iterator<Item = Bioseq<'r>> + 'q {
+    (queries.iter())
         .filter(|query| query.location.is_none())
         .filter_map(QueryEntry::bioseq)
-        .flat_map(Bioseq::ids);
-    let subjects = subjects.iter().flat_map(|bioseq| bioseq.ids());
-    HandleRanks::of(first, queries.chain(subjects))
 }
 
 /// The request's Bioseqs as NCBI's scope finds them by id (`id_scope::ScopeIndex::finds`: a
@@ -1370,13 +1383,12 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// Whether the queries are locations (a `seq-loc-list`), whose Bioseqs NCBI's query data
     /// source does not hold: the `-subject` Bioseqs' answer the lookups (`queries_holding`).
     located: bool,
-    /// Whether the object is the run's first (`LoaderRun::first_object`), whose handles' records
-    /// have known ranks (`handle_ranks`).
-    first_object: bool,
     /// The ranks of the records of the queries' and the `-subject` Bioseqs' handles, which order
-    /// the handles that an id matches alike (`relation::weak_pick`): made by the first lookup that
-    /// finds several handles (`handle_ranks`).
-    ranks: OnceCell<HandleRanks>,
+    /// the handles that an id matches alike (`relation::weak_pick`): of the run's first object,
+    /// made by the first lookup that finds several handles (`handle_ranks`); of a later object,
+    /// those of the first object that XML2/JSON's one scope keeps, else none, from the start
+    /// (`LoaderRun::object_ranks`).
+    ranks: OnceCell<Arc<HandleRanks>>,
     /// The unpacked accessions of the handles that NCBI's process holds so far
     /// (`UnpackedAccessions`), which decide a `pir` or `prf` accession's match to a name alone
     /// (`relation::NameBlockers`): kept only where a data source here holds a name alone, the
@@ -1534,8 +1546,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             subject_ids,
             added_handles: OnceCell::new(),
             located: queries.iter().any(|query| query.location.is_some()),
-            first_object: loaders.first_object(),
-            ranks: OnceCell::new(),
+            ranks: (loaders.object_ranks()).map_or_else(OnceCell::new, OnceCell::from),
             handles: handles.map(RefCell::new),
             untitled_ties: RefCell::new(Vec::new()),
             bioseqs_found: Vec::new(),
@@ -1742,10 +1753,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// The ranks of the records of the handles that NCBI's process makes for the request
     /// ([`request_ranks`] of the scope's queries and `-subject` Bioseqs), made once, by the first
-    /// lookup that needs them.
+    /// lookup that needs them; a later object's from the start (`ranks`).
     fn handle_ranks(&self) -> &HandleRanks {
         self.ranks
-            .get_or_init(|| request_ranks(self.first_object, self.queries, self.subjects))
+            .get_or_init(|| Arc::new(request_ranks(request_bioseqs(self.queries), self.subjects)))
     }
 
     /// The ids of the query Bioseq of the query `at` (none for a query location).
@@ -2130,7 +2141,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
         let handles = self.handles.as_ref().map(|held| held.borrow().clone());
         let mut scope = SubjectScope::with_handles(
-            self.first_object,
+            self.ranks.get().cloned(),
             self.subject_ids.clone(),
             self.subjects.len(),
             handles,
@@ -2508,6 +2519,9 @@ pub(super) struct LoaderRun {
     state: std::cell::RefCell<LoaderState>,
     /// The archive objects begun so far (`next_object`; 0 before the first, as in a test).
     objects: std::cell::Cell<u64>,
+    /// The ranks of the records that the first object's request made, which XML2/JSON's one
+    /// scope keeps for the objects after it (`keep_first_ranks`).
+    first_ranks: OnceCell<Arc<HandleRanks>>,
 }
 
 impl LoaderRun {
@@ -2523,6 +2537,28 @@ impl LoaderRun {
     /// the order NCBI's process made them (`relation::HandleRanks`, line RG-F3 item WKF-L3).
     pub(super) fn first_object(&self) -> bool {
         self.objects.get() <= 1
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1161-1185
+    /// Keeps, once, the ranks of the records that the run's first object made for its request
+    /// of the queries `queries` and the `-subject` Bioseqs `subjects` ([`request_ranks`]), for an
+    /// XML2/JSON object 2..N: NCBI formats every object there in one scope, which keeps the first
+    /// object's query and `-subject` Bioseqs (`AddScope`), so their records stay, and a later
+    /// object's Bioseq with a Seq-id of one of those records takes that record again, where it
+    /// lies in memory (line RG-F3 item WKF-L3, decision D93-4: cells `F3x_15`, `F3y_15`, NCBI
+    /// BLAST+ 2.17.0 rc 0, each twice; [`Self::object_ranks`]).
+    pub(super) fn keep_first_ranks(&self, queries: &Queries, subjects: &[Bioseq<'_>]) {
+        (self.first_ranks).get_or_init(|| Arc::new(request_ranks(queries.bioseqs(), subjects)));
+    }
+
+    /// The ranks that order the handles of the object begun last from its start: `None` in the
+    /// run's first object, whose own request's ranks its first walk makes ([`request_ranks`]);
+    /// past it, those of the first object's records where XML2/JSON's one scope keeps them
+    /// ([`Self::keep_first_ranks`]), else none (a scope for each object: no record of the object
+    /// before is known to stay, and one that the object makes has no known address).
+    pub(super) fn object_ranks(&self) -> Option<Arc<HandleRanks>> {
+        (!self.first_object()).then(|| self.first_ranks.get().cloned().unwrap_or_default())
     }
 
     /// `f`, whose lookups are of a hit that NCBI's report does not look up
@@ -5351,7 +5387,7 @@ fn located_in<'r>(
                 }
             }
         }
-        let mut scope = SubjectScope::new(inputs.loaders.first_object(), subjects, &locations);
+        let mut scope = SubjectScope::new(inputs.loaders.object_ranks(), subjects, &locations);
         // NCBI's query data source holds no Bioseq of query locations.
         let held = ScopeHeld {
             subjects,
@@ -5532,8 +5568,9 @@ impl KeptAnswers {
 /// where a `-subject` Bioseq has a name alone, of those names' trees: the `-subject` Bioseqs'
 /// ids and the query locations' at the start, `start_handles`, then the prefetch's Seq-align
 /// ids and each id looked up) and the ranks of the records of the `-subject` Bioseqs' ids
-/// (`request_ranks`, known in the run's first object alone), made by the first walk that needs
-/// them. The one lookup is [`Self::find`], NCBI's order of the object's lookups
+/// (`request_ranks`: of the run's first object, made by the first walk that needs them; of a
+/// later object, those of the first object that XML2/JSON's one scope keeps, else none, from the
+/// start, `LoaderRun::object_ranks`). The one lookup is [`Self::find`], NCBI's order of the object's lookups
 /// [`Self::replay`], and the rows read the state with [`Self::lookup`]
 /// (`ScopeBioseqs::subject_scope`); outfmt 7's header of each result set reads the answer of
 /// its subject's lookup at its turn (`headers`, [`Self::header`]). Line RG-F3 item WKF-L3,
@@ -5550,8 +5587,7 @@ pub(super) struct SubjectScope {
     readded: bool,
     turn: u32,
     handles: Option<UnpackedAccessions>,
-    ranks: std::sync::OnceLock<HandleRanks>,
-    first: bool,
+    ranks: std::sync::OnceLock<Arc<HandleRanks>>,
     headers: Vec<ScopeAnswer>,
 }
 
@@ -5752,8 +5788,13 @@ pub(super) fn tax_title_throws(bioseq: Bioseq<'_>) -> bool {
 
 impl SubjectScope {
     /// The scope of the `-subject` Bioseqs `subjects` before any lookup, in a request whose query
-    /// locations are `locations`, in the run's first object or not (`first`).
-    fn new(first: bool, subjects: &[Bioseq<'_>], locations: &[&ParsedSeqId]) -> Self {
+    /// locations are `locations`, whose handles' records have the ranks `ranks` from the start
+    /// (`LoaderRun::object_ranks`: `None` in the run's first object, whose first walk makes them).
+    fn new(
+        ranks: Option<Arc<HandleRanks>>,
+        subjects: &[Bioseq<'_>],
+        locations: &[&ParsedSeqId],
+    ) -> Self {
         let index = scope_index(subjects);
         let trees = index.only_name_trees();
         let handles = (trees != 0).then(|| {
@@ -5767,7 +5808,7 @@ impl SubjectScope {
             held.add_ids(locations.iter().copied());
             held
         });
-        Self::with_handles(first, index, subjects.len(), handles)
+        Self::with_handles(ranks, index, subjects.len(), handles)
     }
 
     /// [`Self::new`] of `count` `-subject` Bioseqs whose data source is `index` ([`scope_index`])
@@ -5775,7 +5816,7 @@ impl SubjectScope {
     /// Bioseqs `ScopeBioseqs::handles`: also of the query Bioseqs' ids and the earlier objects'
     /// loads; `None` where no data source holds a name alone).
     fn with_handles(
-        first: bool,
+        ranks: Option<Arc<HandleRanks>>,
         index: ScopeIndex,
         count: usize,
         handles: Option<UnpackedAccessions>,
@@ -5788,8 +5829,7 @@ impl SubjectScope {
             readded: false,
             turn: 0,
             handles,
-            ranks: std::sync::OnceLock::new(),
-            first,
+            ranks: ranks.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
             headers: Vec::new(),
         }
     }
@@ -5824,7 +5864,8 @@ impl SubjectScope {
 
     /// [`subject_finds`] of `id` (own keys `own`) among the Bioseqs found before (`before`), or
     /// by the data source, of the `-subject` Bioseqs of `held`, whose queries' records rank
-    /// before theirs ([`request_ranks`]).
+    /// before theirs ([`request_ranks`], made here in the run's first object; a later object's
+    /// are the scope's from the start, `ranks`).
     fn finds_in(
         &self,
         held: ScopeHeld<'_, '_>,
@@ -5833,9 +5874,10 @@ impl SubjectScope {
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> ScopeAnswer {
-        let ranks = || {
-            self.ranks
-                .get_or_init(|| request_ranks(self.first, held.queries, held.subjects))
+        let ranks = || -> &HandleRanks {
+            self.ranks.get_or_init(|| {
+                Arc::new(request_ranks(request_bioseqs(held.queries), held.subjects))
+            })
         };
         let (index, among) = if before {
             (&self.before, Some(self.found.as_slice()))
@@ -5883,8 +5925,9 @@ impl SubjectScope {
     /// The lookup of `id` that no answer kept answers: [`Self::unkept`]; after the `-subject`
     /// Bioseqs were added again ([`Self::readded`]), the data source's, where it holds `id` a
     /// [`SubjectMiss::Conflict`] (found before no longer counts: both copies hold it), several
-    /// alike too: each copy's walk takes one of them (`x_GetSeqMatch`), and the length that the
-    /// data source then gives is sure where all of them have one (`by_address` otherwise).
+    /// alike too: each copy's walk takes one of them (`x_GetSeqMatch`), the data source's one
+    /// where the ranks of the first object's records order them ([`subject_finds`]), else the
+    /// first added, whose length is sure where all of them have one (`by_address` otherwise).
     fn unresolved(
         &self,
         held: ScopeHeld<'_, '_>,

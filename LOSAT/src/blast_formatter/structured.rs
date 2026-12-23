@@ -962,6 +962,11 @@ impl Document {
             .as_ref()
             .map(Subject::bioseqs)
             .unwrap_or_default();
+        // XML2/JSON objects 2..N: the one scope keeps object 1's query and `-subject` Bioseqs, so
+        // the ranks of their records order this object's handles too (D93-4).
+        if let Some(obj1) = &self.obj1_queries {
+            args.loaders.keep_first_ranks(obj1, &subject_bioseqs);
+        }
         let inputs = ObjectInputs {
             settings: args.settings,
             options: args.options,

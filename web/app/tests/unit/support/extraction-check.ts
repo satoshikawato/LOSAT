@@ -60,8 +60,8 @@ export interface Searched {
 export const TRANSLATED: Readonly<Record<ProgramId, readonly InputRole[]>> = { blastn: [], blastp: [], blastx: ['query'], tblastn: ['subject'], tblastx: ['query', 'subject'], psiblast: [] };
 
 /** Runs a search, with the HSPs of its results and their rows of outfmt 6. */
-export async function searched(session: EngineSession, request: Omit<SearchRequest, 'requestedThreads' | 'extra'>, letters: RecordLetters): Promise<Searched> {
-  const { snapshot } = await session.search({ ...request, extra: ['-outfmt', FIELDS] });
+export async function searched(session: EngineSession, request: Omit<SearchRequest, 'requestedThreads'>, letters: RecordLetters): Promise<Searched> {
+  const { snapshot } = await session.search({ ...request, extra: [...(request.extra ?? []), '-outfmt', FIELDS] });
   const output = new TextDecoder().decode(await session.data.readOutput(snapshot.runId, 4));
   const hsps = await session.data.readHits(snapshot.runId);
   const sources = await session.sources(snapshot.runId);

@@ -54,7 +54,7 @@ import { OpfsCountsStore } from '../../src/infra/data/counts-store';
 import type { RunStatus, ToolRunSnapshot } from '../../src/domain/run';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
-import { FakeEngine, FAKE_MARKER } from '../../src/infra/fake/fake-engine';
+import { FakeEngine, FAKE_MARKER, fakeDatabaseLetters, fakeDatabaseTitle } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { COUNTS_IN_USE, type CountsLocks } from '../../src/ports/counts';
 import type { DataGateway } from '../../src/ports/data';
@@ -2105,6 +2105,49 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
       const refused = await gone.submit();
       expect(refused).toEqual({ ok: false, message: 'The search run of the archive is no longer in this session.' });
     });
+  });
+
+  // Line WPUB-SEQDL, item SEQDL-DB (step DB5, 2026-12-23): the Download of a -db search's subjects (`lettersTurn`) reads its
+  // database with what blast_formatter reads it with (`archiveReads`, the one source of both): the files given to the search,
+  // its registry file under its -conffile name, named by -conffile as the search named it, and its BLASTDB. A registry's
+  // `[BLAST] BLASTDB` can name the folder of a volume that the database's alias file lists: NCBI BLAST+ 2.17.0's blastdbcmd
+  // refuses that database without the registry ("Could not find volume or alias file (vol) referenced in alias file").
+  it("gives the Download's blastdbcmd of a -db search the files, the -conffile registry and the BLASTDB that blast_formatter has", async () => {
+    const engine = new FormatArchiveEngine();
+    engine.startResult = startOf({ conffile: 'settings.ini' });
+    const { coordinator } = setup(engine);
+    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 2, totalBytes: 6, taxdb: false, sqlite: false, blastdbEnv: 'mydb' } as const;
+    const files = [
+      { name: 'mydb/db.pin', file: new Blob(['pin']) },
+      { name: 'mydb/db.psq', file: new Blob(['psq']) },
+    ];
+    const conffile = new File(['[BLAST]\nBLASTDB=mydb/vols\n'], 'my settings.ini');
+    const search = await completedSearch(engine, coordinator, {
+      program: 'blastp', query: { text: '>q\nMKV\n' }, database, files, parameters: [], requestedThreads: 'auto', extra: ['-conffile', 'settings.ini'], conffile,
+    });
+    const length = fakeDatabaseLetters(0, true).length;
+    const turn = await coordinator.lettersTurn(search);
+    const letters: string[] = [];
+    try {
+      const runs = [{ sequences: [{ oid: 0, length, id: fakeDatabaseTitle(0).split(' ')[0]! }], wanted: [{ oid: 0, interval: { from: 1, to: length } }] }];
+      for await (const read of turn.read(search, runs)) letters.push(new TextDecoder().decode(read.letters));
+    } finally {
+      turn.end();
+    }
+    expect(letters.join('')).toBe(fakeDatabaseLetters(0, true));
+    const reads = coordinator.archiveReadsOf(search)!;
+    expect(reads.files.map(({ name }) => name)).toEqual(['mydb/db.pin', 'mydb/db.psq', 'settings.ini']);
+    const blastdbcmds = engine.toolRuns.filter(({ argv }) => argv[0] === 'blastdbcmd');
+    // The volumes of the database (-info), then its letters and titles by an alias file of the sequence (`databaseFiles`).
+    expect(blastdbcmds.map(({ argv }) => argv.includes('-info'))).toEqual([true, false]);
+    for (const { argv, directory, blastdb } of blastdbcmds) {
+      expect(argv.slice(-2)).toEqual(['-conffile', 'settings.ini']);
+      expect(directory.slice(0, reads.files.length)).toEqual(reads.files.map(({ name }) => name));
+      expect(blastdb).toBe(reads.blastdb);
+    }
+    // The registry's bytes are the file chosen for -conffile.
+    const given = engine.toolFiles.at(-1)!.find(({ name }) => name === 'settings.ini')!.file;
+    expect(await given.text()).toBe(await conffile.text());
   });
 
   // PR-2 review round 1, A-L5: blast_formatter reads the archive from the store's file, not from a copy on the page.

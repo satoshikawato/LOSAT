@@ -2031,11 +2031,17 @@ impl FoundCheck<'_> {
         {
             return Ok(None);
         }
-        // The batch's searched queries (`range`), the scope's span.
+        // The batch's searched queries (`range`), the scope's span: the PSSM's query of `-in_pssm`
+        // (the run's one query) with what its Bioseq's descriptors give (`PsiSearch::
+        // query_source`: its taxids and titles), as psiblast's (`PsiSearch::query_ref`).
+        let source = self.pssm.and_then(|psi| psi.query_source.as_deref());
         let record = |query: usize| {
-            Some(crate::report::query_bioseq::QueryRecordRef::of(
-                queries.get(query).filter(|_| query < range.end)?,
-            ))
+            Some(
+                crate::report::query_bioseq::QueryRecordRef::of(
+                    queries.get(query).filter(|_| query < range.end)?,
+                )
+                .with_source(source),
+            )
         };
         let found_formats =
             super::stage_e_report::found_formats(formats.iter().map(|format| format.outfmt));
@@ -3380,8 +3386,12 @@ fn search(
             .first()
             .and_then(crate::api::local_blast::FormatOutput::report_format)
             == Some(crate::blastinput::app::ReportFormat::Xml);
-        // The record that the report shows (`query_batch::xml_shown_of`).
+        // The record that the report shows (`query_batch::xml_shown_of`), and the titles of the
+        // whole PSSM's query Bioseq of `-in_pssm` (the run's one query), which are its title.
         let shown_scopes = batches.query_scopes.as_ref().map(|s| s.numbered_from(0));
+        let query_titles = pssm.as_deref().and_then(|psi| {
+            crate::report::query_bioseq::QuerySource::titles_of(psi.query_source.as_deref())
+        });
         let xml_cut = |query: usize| {
             let shown = crate::blastinput::query_batch::xml_shown_of(shown_scopes, query);
             queries.get(shown).is_some_and(|record| {
@@ -3392,6 +3402,7 @@ fn search(
                     record.seq_loc_believed(),
                     record.title(),
                     true,
+                    query_titles,
                 )
             })
         };

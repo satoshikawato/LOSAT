@@ -82,6 +82,35 @@ impl SearchPool<'_> {
         }
         work()
     }
+
+    // No NCBI counterpart: scheduling only. NCBI runs its batches one after the other; the two
+    // works given here share no state that either changes, so their results are those of
+    // `side()` then `main()` on one thread, which is how a pool without threads runs them.
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): `side` on another thread of this pool while `main` runs on
+    /// this thread (`rayon::ThreadPool::in_place_scope`); both results once both have returned.
+    pub fn x_beside<RS, RM>(
+        &self,
+        side: impl FnOnce() -> RS + Send,
+        main: impl FnOnce() -> RM,
+    ) -> (RS, RM)
+    where
+        RS: Send,
+    {
+        #[cfg(all(
+            feature = "parallel",
+            any(not(target_arch = "wasm32"), feature = "wasm-threads")
+        ))]
+        if let Some(pool) = self.pool {
+            let mut side_out = None;
+            let main_out = pool.in_place_scope(|scope| {
+                scope.spawn(|_| side_out = Some(side()));
+                main()
+            });
+            return (side_out.expect("the scope ran the side work"), main_out);
+        }
+        let side_out = side();
+        (side_out, main())
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3152-3187,3205-3236

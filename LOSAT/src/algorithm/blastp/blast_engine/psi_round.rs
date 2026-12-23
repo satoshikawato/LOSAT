@@ -836,6 +836,7 @@ fn round_reports<'r>(
         batch_pass: &[],
         pass_made: false,
         batch_others: super::BatchOthers::default(),
+        x_staged: false,
     }
 }
 
@@ -1529,6 +1530,7 @@ impl DomainCall<'_> {
             batch_pass: &[],
             pass_made: false,
             batch_others: self.batch_others,
+            x_staged: false,
         }
     }
 }

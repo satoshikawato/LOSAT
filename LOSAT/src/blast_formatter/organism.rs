@@ -15,8 +15,9 @@ use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_P
 use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
-    BioseqRecords, LoadsAt, ObjectInputs, PrefetchAligns, QueryLookups, ReportSink, RowIds,
-    ScopeBioseqs, ScopeInputs, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
+    tax_title_throws, BioseqRecords, LoadsAt, ObjectInputs, PrefetchAligns, QueryLookups,
+    ReportSink, RowIds, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects, TitlesRead,
+    LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -294,9 +295,10 @@ pub(super) fn print_object(
         let mut query_stops: Vec<Stop> = Vec::new();
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-997, 1030
         // NCBI's previous id (`previousId`) and its subject: the last HSP whose lookup found a
-        // Bioseq where the taxonomy database names taxid 0 (`taken`, `RowIds::TaxSubjects`). An
-        // id that matches it is skipped before its lookup: the HSP is that subject's, which the
-        // report's walk skips (cells `Ob2_t`, `Ob5_t` of WKFL3-16h, NCBI BLAST+ 2.17.0 rc 0).
+        // Bioseq whose title the report makes (`tax_title_throws`, cell `Ox1_t` of WKFL3-16i2)
+        // where the taxonomy database names taxid 0 (`taken`, `RowIds::TaxSubjects`). An id that
+        // matches it is skipped before its lookup: the HSP is that subject's, which the report's
+        // walk skips (cells `Ob2_t`, `Ob5_t` of WKFL3-16h, NCBI BLAST+ 2.17.0 rc 0).
         let mut previous: Option<(&ParsedSeqId, usize)> = None;
         for align in read_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if align.variant() == "disc" {
@@ -361,11 +363,12 @@ pub(super) fn print_object(
                     "use_this_gi scores (the GIs of the definition lines that the report shows)",
                 ));
             }
-            let found = matches!(
-                subjects.sources[subject],
-                SubjectSource::Bioseq(_) | SubjectSource::Query(_)
-            );
-            if taken && found && skipped.is_none() {
+            let found = match subjects.sources[subject] {
+                SubjectSource::Bioseq(at) => Some(scope.subjects[at]),
+                SubjectSource::Query(at) => scope.queries[at].bioseq(),
+                SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => None,
+            };
+            if taken && skipped.is_none() && found.is_some_and(|found| !tax_title_throws(found)) {
                 previous = Some((id, subject));
             }
             distinct.insert((id, subject));

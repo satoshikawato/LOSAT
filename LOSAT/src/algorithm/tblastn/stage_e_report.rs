@@ -783,7 +783,10 @@ pub(super) fn render(
                         reported_ranks,
                         |q_idx| Ok(described(view, q_idx)),
                         parsed,
-                        false,
+                        (
+                            false,
+                            &crate::algorithm::common::database::LineReads::unwalked(),
+                        ),
                         program,
                     )
                 }
@@ -797,7 +800,10 @@ pub(super) fn render(
                         parsed,
                         |rank| reported.loads.load(rank as usize),
                         oid_of,
-                        false,
+                        (
+                            false,
+                            &crate::algorithm::common::database::LineReads::unwalked(),
+                        ),
                         program,
                     )?;
                     let batches = batches.get_or_insert_with(|| {

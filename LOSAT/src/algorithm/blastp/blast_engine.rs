@@ -6607,7 +6607,10 @@ fn check_pairwise_shown_titles(
                 },
                 described,
                 view.listed_parsed,
-                true,
+                (
+                    true,
+                    &crate::algorithm::common::database::LineReads::unwalked(),
+                ),
                 view.args.app.name(),
             )
         }

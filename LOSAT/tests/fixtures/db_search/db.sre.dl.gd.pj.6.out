@@ -1,0 +1,10 @@
+qd1	pdb|2XYZ|B	pdb|2XYZ|B	qd1	2XYZ_B
+qd1	tr|Q9XYZ1|Q9XYZ1_HUMAN	tr|Q9XYZ1|Q9XYZ1_HUMAN	qd1	Q9XYZ1
+qd1	myseq	myseq	qd1	myseq
+qd1	ref|NP_000005.1|	ref|NP_000005.1|	qd1	NP_000005
+qd1	emb|CAA00002.1|	emb|CAA00002.1|	qd1	CAA00002
+qd1	sp|P12347|NOVER_HUMAN	sp|P12347|NOVER_HUMAN	qd1	P12347
+qd1	dbj|BAA00002.1|	dbj|BAA00002.1|	qd1	BAA00002
+qd1	ref|XP_000008.1|	ref|XP_000008.1|	qd1	XP_000008
+qd1	loc3	loc3	qd1	loc3
+qd1	loc2	loc2	qd1	loc2

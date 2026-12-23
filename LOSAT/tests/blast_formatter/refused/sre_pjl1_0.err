@@ -1,0 +1,1 @@
+Error: database sequence 0 has an outfmt 0 description id longer than 65 bytes (NCBI BLAST+ 2.17.0 pads the description line without end); this is not supported by LOSAT's BLAST_FORMATTER

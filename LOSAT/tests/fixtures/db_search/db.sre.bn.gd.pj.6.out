@@ -1,0 +1,5 @@
+qn1	emb|X00002.1|	emb|X00002.1|	qn1	X00002
+qn1	loc3	loc3	qn1	loc3
+qn1	gnl|mydb|ntag	gnl|mydb|ntag	qn1	mydb:ntag
+qn1	nseq	nseq	qn1	nseq
+qn1	ref|NM_000005.1|	ref|NM_000005.1|	qn1	NM_000005

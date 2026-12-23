@@ -1313,12 +1313,14 @@ pub(crate) struct PssmFile {
 impl PssmFile {
     /// `GetStream`: with version 0, `CFile::Exists` (a regular file, through symbolic links) and
     /// `Remove` (the name itself, the C library's `remove`; a failure is neither checked nor, by
-    /// default, logged), then `ofstream` (made or truncated, through symbolic links). A name of
-    /// the run's own standard output or error (`names_standard_stream`: `/dev/stdout`,
-    /// `/dev/stderr`) is not removed, where NCBI removes it when it may (as root, which replaces
-    /// the system's `/dev/stdout` with a regular file): the file is opened through the name, as
-    /// NCBI and LOSAT do for a user who may not remove it (PD-LOSAT-NCBI-DEFECTS #2262, Owner
-    /// 2026-12-23 Q-ROOT-STDOUT=A).
+    /// default, logged), then `ofstream` (made or truncated, through symbolic links). The system's
+    /// own name of the standard output or error (`names_standard_stream`: the entry `stdout` or
+    /// `stderr` of `/dev`) is not removed, where NCBI removes it when it may (as root, which
+    /// replaces the system's `/dev/stdout` with a regular file): the file is opened through the
+    /// name, as NCBI and LOSAT do for a user who may not remove it (PD-LOSAT-NCBI-DEFECTS #2262,
+    /// Owner 2026-12-23 Q-ROOT-STDOUT=A; psiblast's and deltablast's PSSM files alike). Every
+    /// other name, a user's own link to `/proc/self/fd/1` included, is removed as NCBI does.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:50-66
     // NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:4039-4042
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:2595-2610
     pub(crate) fn open(&self) -> std::io::Result<std::fs::File> {
@@ -1412,36 +1414,41 @@ fn is_standard_stream(metadata: &std::fs::Metadata) -> bool {
     .any(|stream| (stream.dev(), stream.ino()) == (metadata.dev(), metadata.ino()))
 }
 
-/// Whether `path` is a name of the run's own standard output or error: a symbolic link to entry
-/// 1 or 2 of the run's descriptor directory (`/dev/stdout` and `/dev/stderr` are links to
-/// `/proc/self/fd/1` and `/proc/self/fd/2`), which stands for the stream whatever file it is. A
-/// link to the file itself, or the file's own name, names that file and is not one.
-#[cfg(target_os = "linux")]
+/// Whether `path` is the system's own name of the standard output or error: the entry `stdout` or
+/// `stderr` of the directory `/dev` (on Linux a symbolic link to `/proc/self/fd/1` or `2`, on
+/// macOS's devfs to `fd/1` or `fd/2`), by any spelling of the directory (`is_dev`: the directory
+/// is resolved, not the name). Any other name of the stream, as a user's own link to
+/// `/proc/self/fd/1` or `/dev/fd/1`, is not one: NCBI's removal stays for it (PD-LOSAT-NCBI-DEFECTS
+/// #2262, Owner 2026-12-23 Q-ROOT-STDOUT=A).
 fn names_standard_stream(path: &std::path::Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let Ok(target) = std::fs::read_link(path) else {
+    let (Some(name), Some(dir)) = (path.file_name(), path.parent()) else {
         return false;
     };
-    let target = path
-        .parent()
-        .unwrap_or(std::path::Path::new(""))
-        .join(target);
-    let descriptors = |dir: &std::path::Path| match (
-        std::fs::metadata(dir),
-        std::fs::metadata("/proc/self/fd"),
-    ) {
-        (Ok(dir), Ok(own)) => (dir.dev(), dir.ino()) == (own.dev(), own.ino()),
-        _ => false,
+    let dir = if dir.as_os_str().is_empty() {
+        std::path::Path::new(".")
+    } else {
+        dir
     };
-    matches!(
-        target.file_name().and_then(|name| name.to_str()),
-        Some("1" | "2")
-    ) && target.parent().is_some_and(descriptors)
+    (name == "stdout" || name == "stderr") && is_dev(dir)
 }
 
-#[cfg(not(target_os = "linux"))]
-fn names_standard_stream(_path: &std::path::Path) -> bool {
-    false
+/// Whether the directory `dir` is `/dev`: the same directory, through symbolic links, `.` and `..`.
+#[cfg(unix)]
+fn is_dev(dir: &std::path::Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (std::fs::metadata(dir), std::fs::metadata("/dev")) {
+        (Ok(dir), Ok(dev)) => (dir.dev(), dir.ino()) == (dev.dev(), dev.ino()),
+        _ => false,
+    }
+}
+
+/// Whether the directory `dir` is `/dev` where `std` cannot resolve a directory (WASI: no
+/// `canonicalize`, and its inode numbers are unstable API): `dir` made absolute against the
+/// current directory reads `/dev`, `.` left out; a spelling through `..` or a symbolic link is not
+/// resolved and is not `/dev`. Windows has no `/dev` (its absolute paths have a drive).
+#[cfg(not(unix))]
+fn is_dev(dir: &std::path::Path) -> bool {
+    std::path::absolute(dir).is_ok_and(|dir| dir == std::path::Path::new("/dev"))
 }
 
 #[cfg(not(unix))]

@@ -1703,3 +1703,41 @@ fn the_kept_seq_aligns_make_the_msa_of_all_of_them() {
     assert_eq!(kept.ops.capacity(), 6);
     assert!(PssmSeqAligns::of(std::iter::empty(), 0.002).is_empty());
 }
+
+/// The PSSM file names that `PssmFile::open` does not remove (PD-LOSAT-NCBI-DEFECTS #2262, Owner
+/// 2026-12-23 Q-ROOT-STDOUT=A): the entries `stdout` and `stderr` of `/dev` by any spelling of the
+/// directory; not a user's own link to the stream, a file named `stdout` elsewhere or `/dev/null`.
+#[cfg(unix)]
+#[test]
+fn only_the_entries_stdout_and_stderr_of_dev_name_a_standard_stream() {
+    use std::path::PathBuf;
+    let dir = crate::utils::test_dir::TempDir::unique("std-stream-names");
+    let ups = std::env::current_dir().unwrap().components().count() - 1;
+    let dev_link = dir.join("dev");
+    std::os::unix::fs::symlink("/dev", &dev_link).unwrap();
+    for kept in [
+        PathBuf::from("/dev/stdout"),
+        PathBuf::from("/dev/./stderr"),
+        PathBuf::from("/dev/../dev/stdout"),
+        PathBuf::from("../".repeat(ups) + "dev/stdout"),
+        dev_link.join("stderr"),
+    ] {
+        assert!(names_standard_stream(&kept), "{}", kept.display());
+    }
+    let (own, file) = (dir.join("own"), dir.join("file"));
+    std::fs::create_dir(&own).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    std::os::unix::fs::symlink("/proc/self/fd/1", own.join("stdout")).unwrap();
+    std::os::unix::fs::symlink("/dev/fd/1", own.join("stderr")).unwrap();
+    std::fs::write(file.join("stdout"), b"").unwrap();
+    for removed in [
+        own.join("stdout"),
+        own.join("stderr"),
+        file.join("stdout"),
+        PathBuf::from("/dev/null"),
+        PathBuf::from("/dev/fd/1"),
+        PathBuf::from("stdout"),
+    ] {
+        assert!(!names_standard_stream(&removed), "{}", removed.display());
+    }
+}

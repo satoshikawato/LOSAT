@@ -294,9 +294,9 @@ export function renamedInputs(argv: readonly string[], output: StoredOutput, inp
  *   BLAST+ 2.17.0 opens -out first and empties the input, so it is copied.
  * A copy is the same file for both commands, unless BLAST+ reads the input decompressed. Each name is the first free one
  * with `_1`, `_2`, … before its extension (`x_1.fa`): one that no word of the commands has (the other input as given, a
- * -logfile, the value of a `-flag=value` word, each also as the last part of its path: `commandNames`), that no command writes, and that no
- * file named before it has. Names are compared as `fileNameKey` does. A query and a subject of one name and the same bytes
- * (or bytes not known) are one file, read under one name.
+ * -logfile, the value of a `-flag=value` word, each also as the last part of its path: `commandNames`), that no command
+ * writes, and that no file named before it has. Names are compared as `fileNameKey` does. A query and a subject of one
+ * name and the same bytes (or bytes not known) are one file, read under one name.
  */
 function inputNames(words: readonly string[], after: readonly string[], inputs: CommandInputs): Readonly<Record<CommandReader, readonly RenamedInput[]>> {
   const names: Record<CommandReader, RenamedInput[]> = { losat: [], ncbi: [] };
@@ -369,10 +369,10 @@ function commandNames(words: readonly string[]): readonly string[] {
 
 /**
  * The name of the file that a word names as a path: the last part of its path, read as written (`/` and Windows' `\`
- * between the parts, `.` parts dropped, `dir/..` folded); undefined where none is left or it is `..` (`/`, `..`, `x/..`). Any path
- * may name a file of the command's folder (a path from `/` or `C:\` into the user's folder, a symbolic link), and the page
- * knows neither that folder nor the links, so each is taken as one: a name taken that is no file of the folder only moves
- * the chosen name on to the next free one.
+ * between the parts, `.` parts dropped, `dir/..` folded); undefined where none is left or it is `..` (`/`, `..`, `x/..`).
+ * Any path may name a file of the command's folder (a path from `/` or `C:\` into the user's folder, a symbolic link),
+ * and the page knows neither that folder nor the links, so each is taken as one: a name taken that is no file of the
+ * folder only moves the chosen name on to the next free one.
  */
 function lastName(word: string): string | undefined {
   const parts: string[] = [];

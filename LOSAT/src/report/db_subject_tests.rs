@@ -3350,6 +3350,82 @@ fn copies_of_one_record_are_joined_and_other_matching_ids_are_not() {
     assert!(!rank_joins_as_copy(&parsed, 8, 0));
 }
 
+// LOSAT's gate of the sorted-rejoin refusal (`common::database::refuse_sorted_record_joins`,
+// review 5 B1 of line DBID item s7v): two subjects that join share a key of `join_keys`, so the
+// gate pairs only the subjects of one key; two that share a key need not join.
+#[test]
+fn the_subjects_that_join_share_a_join_key() {
+    use crate::seqid::model::TextseqId;
+    let text = |kind: fn(TextseqId) -> ParsedSeqId,
+                accession: Option<&str>,
+                name: Option<&str>,
+                version: Option<i32>| {
+        let bytes = |text: Option<&str>| text.map(|text| text.as_bytes().to_vec());
+        let id = kind(TextseqId {
+            accession: bytes(accession),
+            name: bytes(name),
+            version,
+            release: None,
+        });
+        record_of(id, b"t")
+    };
+    let keys = |subject: &Option<std::sync::Arc<ParsedSubject>>| {
+        let mut keys = std::collections::HashSet::new();
+        join_keys(subject.as_deref().unwrap(), |key| {
+            keys.insert(key);
+        });
+        keys
+    };
+    let share = |subjects: &[Option<std::sync::Arc<ParsedSubject>>], a: usize, b: usize| {
+        !keys(&subjects[a]).is_disjoint(&keys(&subjects[b]))
+    };
+    let records = vec![
+        text(ParsedSeqId::Genbank, Some("AAA00001"), None, Some(1)),
+        text(ParsedSeqId::Genbank, Some("AAA00001"), None, None),
+        text(ParsedSeqId::Embl, None, Some("LOCUSY"), None),
+        text(ParsedSeqId::Genbank, None, Some("locusy"), None),
+        text(ParsedSeqId::Genbank, Some("AAA00001"), None, Some(2)),
+        text(
+            ParsedSeqId::Genbank,
+            Some("BBB00002"),
+            Some("LOCUSZ"),
+            Some(1),
+        ),
+        text(ParsedSeqId::Ddbj, Some("CCC00003"), Some("LOCUSZ"), Some(1)),
+    ];
+    // The version pair (`gb|AAA00001.1|`, `gb|AAA00001|`) and the name pair (`emb||LOCUSY`,
+    // `gb||locusy`) join, either way round, and share a key.
+    for (a, b) in [(0, 1), (2, 3)] {
+        assert!(rank_joins_in_hit(&records, a, b) && rank_joins_in_hit(&records, b, a));
+        assert!(share(&records, a, b), "{a} {b}");
+    }
+    // Two versions of one accession share its key and do not join; nor do two accessions of one
+    // name (their accessions decide).
+    for (a, b) in [(0, 4), (5, 6)] {
+        assert!(share(&records, a, b), "{a} {b}");
+        assert!(!rank_joins_in_hit(&records, a, b) && !rank_joins_in_hit(&records, b, a));
+    }
+    assert!(!share(&records, 0, 5));
+    for a in 0..records.len() {
+        for b in 0..records.len() {
+            assert!(
+                !rank_joins_in_hit(&records, a, b) || share(&records, a, b),
+                "{a} {b}"
+            );
+        }
+    }
+    // blast_formatter's subjects join where their hits are one, whatever their ids, and share
+    // the hit's key.
+    let in_hit = |at: usize, hit: u32| {
+        Some(std::sync::Arc::new(
+            records[at].as_deref().unwrap().in_hit(hit),
+        ))
+    };
+    let hits = vec![in_hit(0, 3), in_hit(5, 3), in_hit(1, 4)];
+    assert!(rank_joins_in_hit(&hits, 0, 1) && share(&hits, 0, 1));
+    assert!(!rank_joins_in_hit(&hits, 0, 2));
+}
+
 #[test]
 fn refseq_accessions_whose_empty_titles_come_from_the_source() {
     use crate::seqid::model::{PdbSeqId, TextseqId};

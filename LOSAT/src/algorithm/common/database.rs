@@ -5856,9 +5856,12 @@ pub(crate) fn refuse_described_records(
 /// before any byte of the format, only under a sort and only for a query of whose reported
 /// subjects (`reported`, by subject index) two records join (`db_subject::rank_joins_in_hit`, the
 /// writer's `QuerySections::joins`), so a report that sorts nothing, or whose records join none,
-/// costs nothing. Line WQA item D63-sh1 owns the grouping after the sort
-/// (`db_subject::rejoins_in_hit`): whichever of the two reaches dev second replaces this refusal
-/// with it. A database's copies of one sequence, which the writer joins too
+/// builds no rows of its own. Two records that join share a key (`db_subject::join_keys`, whose
+/// doc proves it of each branch of `joins_in_hit`), so only the records of one key's bucket (those
+/// sharing an accession, a name or another id value, case-blind) are paired: one pass over a
+/// query's records where no two share a key, not one test per pair. Line WQA item D63-sh1 owns
+/// the grouping after the sort (`db_subject::rejoins_in_hit`): whichever of the two reaches dev
+/// second replaces this refusal with it. A database's copies of one sequence, which the writer joins too
 /// (`db_subject::joins_as_copy`), are that item's, as on dev.
 pub(crate) fn refuse_sorted_record_joins(
     num_queries: usize,
@@ -5871,24 +5874,39 @@ pub(crate) fn refuse_sorted_record_joins(
     if !sort.sorts() || records.iter().flatten().nth(1).is_none() {
         return Ok(());
     }
+    let record = |index: u32| records.get(index as usize).and_then(Option::as_deref);
+    let joins = |a: u32, b: u32| {
+        crate::report::db_subject::rank_joins_in_hit(records, a as usize, b as usize)
+    };
+    let mut buckets: rustc_hash::FxHashMap<crate::report::db_subject::JoinKey, Vec<u32>> =
+        rustc_hash::FxHashMap::default();
     for query in 0..num_queries {
         let mut ranks = reported(query);
         ranks.sort_unstable();
         ranks.dedup();
-        ranks.retain(|&rank| records.get(rank as usize).is_some_and(Option::is_some));
-        let joins = |a: u32, b: u32| {
-            crate::report::db_subject::rank_joins_in_hit(records, a as usize, b as usize)
-        };
-        let joinable = ranks
-            .iter()
-            .enumerate()
-            .any(|(at, &a)| ranks[at + 1..].iter().any(|&b| joins(a, b) || joins(b, a)));
+        buckets.clear();
+        for &rank in &ranks {
+            if let Some(subject) = record(rank) {
+                crate::report::db_subject::join_keys(subject, |key| {
+                    let bucket = buckets.entry(key).or_default();
+                    // A record that repeats a key is in its bucket once.
+                    if bucket.last() != Some(&rank) {
+                        bucket.push(rank);
+                    }
+                });
+            }
+        }
+        let joinable = buckets.values().any(|bucket| {
+            bucket
+                .iter()
+                .enumerate()
+                .any(|(at, &a)| bucket[at + 1..].iter().any(|&b| joins(a, b) || joins(b, a)))
+        });
         if !joinable {
             continue;
         }
         // The pair's subjects are records with parsed ids: two that join, or two of one hit,
         // which only joined records share.
-        let record = |index: u32| records.get(index as usize).and_then(Option::as_deref);
         if let Some((Some(earlier), Some(later))) =
             rejoined(query)?.map(|(earlier, later)| (record(earlier), record(later)))
         {

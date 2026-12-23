@@ -7653,6 +7653,37 @@ pub fn rank_joins_in_hit(
     }
 }
 
+/// A key of [`join_keys`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JoinKey {
+    /// blast_formatter's hit of the subject (`ParsedSubject::in_hit`).
+    Hit(std::num::NonZeroU32),
+    /// A key of `defline_set::match_keys` of the subject's Seq-align id.
+    Id(u64),
+}
+
+// No NCBI counterpart: a necessary condition of `joins_in_hit`, so that a list of subjects is
+// searched for two that join among the subjects of one key alone.
+/// Calls `emit` with the keys of `subject`: two subjects that join (`joins_in_hit` either way
+/// round) share at least one key, so subjects that share none never join (subjects that share one
+/// need not: `gb|X.1|` and `gb|X.2|`). Branch by branch of `joins_in_hit`: two subjects of
+/// blast_formatter's hits (both `hit` set) join only where their hits are one, and share
+/// [`JoinKey::Hit`]; two `-subject` records, and copies of one record (`joins_as_copy`), join only
+/// where `joined_in_reports` of their Seq-align ids holds, that is `compare` gives `Sic::Yes`
+/// (`gb|X.1|` and `gb|X|`, `emb||X` and `gb||X`), and ids that `compare` finds the same share a key
+/// of `defline_set::match_keys` (its own doc; `seqid::tests` checks it of every pair of its ids;
+/// the hasher of `match_keys_hashed` keeps it, equal values hashing the same), [`JoinKey::Id`].
+/// Keys of one subject may repeat.
+pub fn join_keys(subject: &ParsedSubject, mut emit: impl FnMut(JoinKey)) {
+    if let Some(hit) = subject.hit {
+        emit(JoinKey::Hit(hit));
+    }
+    crate::seqid::defline_set::match_keys_hashed::<rustc_hash::FxHasher>(
+        &subject.alignment_id,
+        |key| emit(JoinKey::Id(key)),
+    );
+}
+
 /// LOSAT's refusal of the `-subject` records `earlier` and `later` (with parsed ids), whose HSPs
 /// follow each other in the sorted report of query `query` (from 0) where NCBI groups them
 /// otherwise than LOSAT's report (`x_pairwise_par::QueryGroup::sorted_rejoin`): NCBI shows
@@ -7690,14 +7721,13 @@ pub fn sorted_join_refusal(
 #[cfg(test)]
 pub fn records_joined_in_hit() -> Vec<Option<std::sync::Arc<ParsedSubject>>> {
     let record = |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId, title: &[u8]| {
-        let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
-            vec![kind(crate::seqid::model::TextseqId {
+        record_of(
+            kind(crate::seqid::model::TextseqId {
                 name: Some(b"LOCUSY".to_vec()),
                 ..Default::default()
-            })],
-            crate::report::archive::bioseq::SeqLocStrand::Unknown,
-        );
-        Some(std::sync::Arc::new(ParsedSubject::of_record(&ids, title)))
+            }),
+            title,
+        )
     };
     let records = vec![
         record(ParsedSeqId::Embl, b"x"),
@@ -7709,6 +7739,17 @@ pub fn records_joined_in_hit() -> Vec<Option<std::sync::Arc<ParsedSubject>>> {
         records[1].as_deref().unwrap()
     ));
     records
+}
+
+/// The `-subject` record of the one id `id` and the title `title` read with `-parse_deflines`
+/// (`ParsedSubject::of_record`), for tests.
+#[cfg(test)]
+pub fn record_of(id: ParsedSeqId, title: &[u8]) -> Option<std::sync::Arc<ParsedSubject>> {
+    let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![id],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    Some(std::sync::Arc::new(ParsedSubject::of_record(&ids, title)))
 }
 
 /// Whether subject `index` of `parsed` (the subjects with parsed Seq-ids) is a `-subject` record

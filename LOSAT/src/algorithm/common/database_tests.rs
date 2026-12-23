@@ -2405,3 +2405,67 @@ fn a_check_by_oid_answers_as_each_read_of_the_header() {
     std::fs::write(&header, &bytes).unwrap();
     assert_eq!(other.read(2).unwrap(), keeps[2]);
 }
+
+// LOSAT's refusal of `-subject` records that a sort puts side by side where NCBI groups them
+// otherwise (review 5 B1 of line DBID item s7v): the rows of a query are asked for (`rejoined`)
+// only where two of its reported records join (`db_subject::join_keys` pairs the records of one
+// key: two versions of one accession share a key and do not join), and only under a sort.
+#[test]
+fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
+    use crate::report::db_subject::record_of;
+    let gb = |accession: &str, version| {
+        record_of(
+            crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+                accession: Some(accession.as_bytes().to_vec()),
+                version,
+                ..Default::default()
+            }),
+            b"t",
+        )
+    };
+    let records = vec![
+        gb("AAA00001", Some(1)),
+        gb("AAA00001", Some(2)),
+        gb("BBB00002", Some(1)),
+        gb("AAA00001", None),
+        None,
+    ];
+    let reported = |query: usize| match query {
+        0 => vec![2, 1, 0, 4, 1],
+        1 => vec![0, 2, 3],
+        _ => Vec::new(),
+    };
+    let sorted = crate::report::hit_sort::ReportSort {
+        hits: Some(3),
+        hsps: None,
+    };
+    let mut asked = Vec::new();
+    let rejoined = |query: usize| -> Result<Option<(u32, u32)>> {
+        asked.push(query);
+        Ok(None)
+    };
+    refuse_sorted_record_joins(3, sorted, reported, rejoined, &records, "BLASTP").unwrap();
+    assert_eq!(asked, [1]);
+    // The pair that the sorted report puts side by side is refused by name.
+    let refused = |_: usize| -> Result<Option<(u32, u32)>> { Ok(Some((3, 0))) };
+    let error = refuse_sorted_record_joins(3, sorted, reported, refused, &records, "BLASTP")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(
+            "the subject records gb|AAA00001| and gb|AAA00001.1| follow each other in the report \
+             of query 2 after -sorthits or -sorthsps, where NCBI BLAST+ shows them as one hit"
+        ),
+        "{error}"
+    );
+    let unsorted = |_: usize| -> Result<Option<(u32, u32)>> { panic!("asked without a sort") };
+    refuse_sorted_record_joins(
+        3,
+        Default::default(),
+        reported,
+        unsorted,
+        &records,
+        "BLASTP",
+    )
+    .unwrap();
+}

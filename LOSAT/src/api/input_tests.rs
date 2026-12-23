@@ -274,6 +274,7 @@ fn a_gap_and_its_run_are_one_record() {
             let (queries, _) = read_inputs(&search, query, b"").unwrap();
             let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
             crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects), &[TABULAR])
+                .map(drop)
                 .map_err(|(refusal, _)| refusal.to_string())
         };
         for (query, subject) in [(gapped, run), (run, gapped), (gapped, gapped)] {
@@ -331,6 +332,7 @@ fn a_gapped_record_s_other_finds_are_those_of_its_run() {
         let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
         let two =
             crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects), &[TABULAR])
+                .map(drop)
                 .map_err(|(refusal, _)| refusal);
         assert_eq!(one.is_err(), refused, "{context}: {one:?}");
         assert_eq!(

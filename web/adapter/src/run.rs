@@ -4084,8 +4084,11 @@ pub(crate) mod tests {
             ranged > 0,
             "the rows of a ranged first word write the archive"
         );
+        // The 33 rows of line DI-7 whose outfmt 0 line RG-KB item 12d froze, and the 6 rows
+        // pd.self.gap.tblastx.{1,6} and pd.self.gap.tblastx.s.{1,2,3,4} (line RG-XT item X7-6e),
+        // whose outfmt 0 are the rows pd.self.gap.tblastx.0 and pd.self.gap.tblastx.s.0.
         assert_eq!(
-            self_zero, 33,
+            self_zero, 39,
             "the pd.self rows of another format, each with its frozen outfmt 0"
         );
         eprintln!(

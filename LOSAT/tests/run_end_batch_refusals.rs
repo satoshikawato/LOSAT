@@ -6,7 +6,8 @@
 //! batch's read met a title or Seq-id that LOSAT does not write as NCBI (K-B); TBLASTX writes a
 //! custom table and the XML2 and JSON reports after its batch loop, so a later batch's refusal came
 //! before the reports where NCBI's run ends (K-X); and both checked the reported titles of every
-//! batch, also of those after the report whose load ended the run (the twins of TBLASTN's K-N).
+//! batch, also of those after the report whose load ended the run (the twins of TBLASTN's K-N), as
+//! BLASTP's XML2 and JSON documents read the reported subjects' taxids.
 //! A refusal of a batch that the run reaches stays (before the first byte). Cells: the list
 //! `multidb/pa ids/noacc_v5` (or `multidb/na multidb/nnp`) with a database of `tchar/`, whose
 //! second query's batch looks `pa`'s (`na`'s) parsed Seq-id up in a list with a database without an
@@ -240,14 +241,99 @@ fn blastp_checks_the_reported_titles_of_the_batches_the_run_reaches() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The files that `program` writes for the query `query` against the list `db` (names under
+/// `tests/db_search/`, as typed in that directory) with `PRE_FETCH_SEQS_LIMIT=0`, a batch per
+/// query and `-outfmt` `outfmt`, into a directory of their own (`tag`): its output, and the name
+/// and bytes of each file, by name.
+fn run_files(
+    dir: &Path,
+    tag: &str,
+    (program, query): (&str, &Path),
+    db: &str,
+    outfmt: &str,
+) -> (Output, Vec<(String, Vec<u8>)>) {
+    let files = dir.join(tag);
+    std::fs::create_dir_all(&files).unwrap();
+    let output = losat()
+        .current_dir(fixtures())
+        .envs(BATCH_1_OFF.iter().copied())
+        .arg(program)
+        .arg("-query")
+        .arg(query)
+        .args(["-db", db, "-num_threads", "1", "-evalue", "1e-10"])
+        .args(["-outfmt", outfmt, "-out"])
+        .arg(files.join("r.out"))
+        .output()
+        .unwrap();
+    let mut written: Vec<(String, Vec<u8>)> = std::fs::read_dir(&files)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read(&path).unwrap())
+        })
+        .collect();
+    written.sort();
+    (output, written)
+}
+
+/// The twin of K-N in BLASTP's XML2 and JSON documents of a file per report (outfmt 14 and 13):
+/// their reads of the reported subjects' taxids (`ListedTitles::read_taxids`) read z1's header
+/// (`tchar/tc_v5z_p`), which LOSAT refuses and which only the third batch reports, where NCBI's
+/// run ends at the second batch's load (the prefetch off): `mix2_c`'s file is empty, and the run
+/// writes the files of the run of the first two queries alone (NCBI's, but for the version's
+/// words: the first query's file, an empty second, an empty master file and NCBI's error).
+#[test]
+fn blastp_xml2_reads_no_subject_of_a_batch_after_the_run_ends() {
+    let dir = temp_dir("blastp-kb-xml2");
+    let mz = query(
+        &dir,
+        "mz.faa",
+        &[("multidb/mix2_qc.faa", 0..2), ("tchar/tc_qv5z.faa", 1..2)],
+    );
+    let two = query(&dir, "two.faa", &[("multidb/mix2_qc.faa", 0..2)]);
+    let db = "multidb/pa ids/noacc_v5 tchar/tc_v5z_p";
+    for (outfmt, side) in [("13", "json"), ("14", "xml")] {
+        let (output, written) =
+            run_files(&dir, &format!("mz{outfmt}"), ("blastp", &mz), db, outfmt);
+        let (alone, two_written) =
+            run_files(&dir, &format!("two{outfmt}"), ("blastp", &two), db, outfmt);
+        for (cell, output) in [("mz", &output), ("two", &alone)] {
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(STOP),
+                "{cell} {outfmt}"
+            );
+            assert!(output.stdout.is_empty(), "{cell} {outfmt}");
+            assert_eq!(output.status.code(), Some(2), "{cell} {outfmt}");
+        }
+        let names: Vec<&str> = written.iter().map(|(name, _)| name.as_str()).collect();
+        let first = format!("r.out_1.{side}");
+        let second = format!("r.out_2.{side}");
+        assert_eq!(
+            names,
+            ["r.out", first.as_str(), second.as_str()],
+            "{outfmt}"
+        );
+        assert!(
+            written[0].1.is_empty() && written[2].1.is_empty(),
+            "{outfmt}"
+        );
+        assert!(!written[1].1.is_empty(), "{outfmt}");
+        assert_eq!(written, two_written, "{outfmt}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// K-X: TBLASTX's custom tables are written after its batch loop, where a later batch's refusal
 /// came first. `multidb/mix2_q.fna` (glob1 of `nnp`, then HBA1, which hits `na`) and a third query
 /// that reads `tchar/tc_v5z_n`'s z1 (LOSAT's refusal of its `lcl|` id) or `tchar/tc_du5_n`'s
 /// titles (LOSAT's refusal of the order of NCBI's warning of a UTF8String header among their
 /// posts), with the prefetch off: the second query's report loads `na`'s subject, whose lookup
 /// walks `nnp` (no accession table) and throws where the row reads its length, and NCBI's run ends
-/// there; also with FAM A's titles (`tchar/tc_fam5_n`), which the writer's check of the reported
-/// titles refused (K-N's twin).
+/// there; also with FAM A's titles (`tchar/tc_fam5_n`) and w1's (`tchar/tc_v5_n`, a subject with
+/// parsed Seq-ids whose title holds 0xE9), which the writer's checks of the reported titles refused
+/// (K-N's twins).
 #[test]
 fn tblastx_writes_the_tables_where_the_run_ends_before_a_refused_batch() {
     let dir = temp_dir("tblastx-kx");
@@ -255,6 +341,7 @@ fn tblastx_writes_the_tables_where_the_run_ends_before_a_refused_batch() {
         ("mz.fna", ("tchar/tc_qv5z.fna", 1..2), "tchar/tc_v5z_n"),
         ("mdu.fna", ("tchar/tc_qdu.fna", 0..1), "tchar/tc_du5_n"),
         ("ma.fna", ("tchar/tc_qaba.fna", 0..1), "tchar/tc_fam5_n"),
+        ("mw.fna", ("tchar/tc_qv5.fna", 0..1), "tchar/tc_v5_n"),
     ] {
         let path = query(&dir, name, &[("multidb/mix2_q.fna", 0..2), third]);
         let list = ["multidb/na", "multidb/nnp", db];

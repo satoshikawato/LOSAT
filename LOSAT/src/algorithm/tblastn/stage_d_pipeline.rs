@@ -2156,6 +2156,11 @@ fn run_local_search_with_redo<R: MatchRedo>(
                     Ok(std::sync::Mutex::new(worker))
                 })
                 .collect::<Result<Vec<_>>>()?;
+            // LOSAT_X_TBNREDOLPT's rule is `parallel_redo`'s: this query batch is redone on the
+            // pool, every chunk in the LPT form below.
+            if x_tbn_redo_lpt() {
+                crate::utils::xreach::x_reach!("LOSAT_X_TBNREDOLPT", true);
+            }
             let batch_size = pool.threads().saturating_mul(32).max(64);
             for (chunk, batch) in preliminary_lists.chunks(batch_size).enumerate() {
                 let first = chunk * batch_size;
@@ -2252,7 +2257,12 @@ fn run_local_search_with_redo<R: MatchRedo>(
         }
     } else {
         // One thread (also a query batch searched side by side with others, on one thread each), one
-        // match, or the Smith-Waterman redo of e-value mode: the redo runs here, in stream order.
+        // match, or the Smith-Waterman redo of e-value mode: the redo runs here, in stream order,
+        // the reference side of LOSAT_X_TBNREDOLPT's rule (`parallel_redo`).
+        #[cfg(feature = "parallel")]
+        if x_tbn_redo_lpt() {
+            crate::utils::xreach::x_reach!("LOSAT_X_TBNREDOLPT", false);
+        }
         for (index, (context, oid, list)) in preliminary_lists.into_iter().enumerate() {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3383-3427,3525-3736
             // Each list in stream order: the early termination test on its best e-value against
@@ -2672,10 +2682,14 @@ unsafe impl<S: Send> Send for XRedoWorker<S> {}
 // No NCBI counterpart: reads the LOSAT_X_TBNREDOLPT variable once; it does not change any value
 // NCBI computes.
 /// EXPERIMENT (LOSAT_X_TBNREDOLPT): a switch of the strict set (`utils/xswitch.rs`), on unless
-/// it is `0`. It acts wherever the redo runs on the search pool (two or more threads, two or more
-/// matches), at any thread count, on every chunk (one with fewer than two matches to redo took the
-/// `par_iter` before #2083). (A limit of 16 threads, set while the reap of `kappa.rs` was
-/// quadratic, came off with `LOSAT_X_TBNREAPIDX`: `docs/agents/diagnostics.md`.)
+/// it is `0`. Its rule is `parallel_redo`'s: the redo of a query batch runs on the search pool
+/// when the pool has two or more threads, the batch has two or more matches and it is not the
+/// Smith-Waterman redo of e-value mode; then every chunk takes the LPT form, also one with fewer
+/// than two matches to redo (that chunk took the `par_iter` before #2083). Otherwise the batch is
+/// redone in stream order on the calling thread (the reference side, reached with the switch on
+/// or off). `=0` runs every chunk of the pool redo through the `par_iter`. The reach mark is set
+/// once per query batch at that choice. (A limit of 16 threads, set while the reap of `kappa.rs`
+/// was quadratic, came off with `LOSAT_X_TBNREAPIDX`: `docs/agents/diagnostics.md`.)
 #[cfg(feature = "parallel")]
 fn x_tbn_redo_lpt() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

@@ -319,7 +319,8 @@ their variables mean
   switches off are a diagnostic aid: `TBNKEEPFEW` only with four or more query batches;
   `TBNBATCHRULE` only where query batches are searched side by side (2 or more threads, four or
   more batches); `TBNOWNPOOLS` only with `TBNBATCHRULE`, natively; `TBNREDOLPT` only where the
-  composition-based redo runs on the pool (2 or more threads, 2 or more matches); `REDOCONTAINIDX` only where
+  composition-based redo runs on the pool (2 or more threads, 2 or more matches, not the Smith-Waterman redo of
+  e-value mode); `REDOCONTAINIDX` only where
   one query's list of kept alignments in a composition-based redo reaches 32; `TBNXLATESIMD` only
   on a packed subject (`TBNSTORE`: `-subject`, the plans of `run_local`'s letters; `-db`) and with AVX2; `TBNXLATE128`
   only where `TBNXLATESIMD`'s AVX2 loop does not run (`=2`: in its place); `BPSUBJRUN` acts only in the parallel `-subject` loop of blastp (2 or
@@ -6275,15 +6276,24 @@ Scheduling (each value computed by one thread with the original function; order 
   reports are the same (unit tests `the_redo_lpt_order_takes_the_wanted_matches_largest_first`,
   `the_redo_lpt_scope_returns_the_par_iter_results_by_index`, `a_panicking_redo_match_propagates_and_the_pool_stays_usable`;
   `tests/tblastn_redo_lpt.rs`). NCBI runs the same matches in one `omp for schedule(static)` (`blast_kappa.c`
-  3448-3451), whose fixed shares have the same problem. Every chunk of the redo on the pool runs it since #2083, also a chunk with no match or one match to redo (no task or
-  one task, as the `par_iter` had; before #2083 such a chunk kept the `par_iter`, the reference side of `x_reach!`).
-  The redo runs on the pool where `parallel_redo` (`stage_d_pipeline.rs`) holds: a pool of two or more threads, two
-  or more matches in the query batch, and not the Smith-Waterman redo of e-value mode (`-use_sw_tback` without sum
+  3448-3451), whose fixed shares have the same problem. Conditional, with the rule of `parallel_redo`
+  (`stage_d_pipeline.rs`): the redo of a query batch runs on the pool when the pool has two or more threads, the
+  batch has two or more matches and it is not the Smith-Waterman redo of e-value mode (`-use_sw_tback` without sum
   statistics, `MatchRedo::reads_heaps`), whose matches read the heaps and are redone in stream order on the calling
-  thread at any thread count, as NCBI's `-num_threads 1` redoes them. One thread or one match (also each query batch
-  searched side by side with others, on one thread) keeps the in-order loop on the calling thread; `parallel_redo`
-  picks that, not this switch. `tests/tblastn_redo_lpt.rs` shows the pool's redo ran at 2, 4 and 17 threads (the
-  `kappa_redo` stage line of `LOSAT_WASI_THREADS_DEBUG`, `parallel_selected=true`). Until 2026-10-27 a pool of more than 16
+  thread at any thread count, as NCBI's `-num_threads 1` redoes them (`x_reach!` once per query batch at that
+  choice). One thread (also each query batch searched side by side with others, on one thread), one match or the
+  Smith-Waterman redo of e-value mode keeps the in-order loop on the calling thread, the reference side. #2083
+  folded the switch's own chunk rule (two or more matches to redo in a chunk): every chunk of the redo on the pool
+  takes this form, also one with no match or one match to redo (no task or one task, as the `par_iter` had). The
+  one-thread form was measured and kept out: a probe that ran the chunked redo at every thread count and match
+  count (exp/spd-s3-tbn-redo-probe f6f6ca2783; only the Smith-Waterman redo of e-value mode stayed in order), p4ab
+  of the probe against 0097b8072b (#2083 at fix round 1), instructions of 9-round medians: x1.001563 (the `n4_sq`
+  fixture database with its own queries, one thread), x1.000075 (543 AP027133 proteins x AP027131 `-subject`, one
+  thread), x1.000679 (the 543 proteins x `n4_sq`, one thread), x1.001009 (the same at 8 threads), x1.000026
+  (`dmel_b4.faa` x zebrafish cDNAs, one thread; peak RSS +3 MiB against a band of 2 MiB); only the 543 proteins x
+  AP027131 at 8 threads was within the spread: a task on the calling thread still pays the chunk's workers, order
+  and result vector. `tests/tblastn_redo_lpt.rs`
+  checks the sides (`LOSAT_X_REACH`) at 1, 2, 4 and 17 threads. Until 2026-10-27 a pool of more than 16
   threads kept the `par_iter` too (the last part of this entry). Measured 2026-10-25 on the workstation (2x Xeon
   Gold 6338, cores warmed 3 s before each run, pairs alternating in order, `perf stat` walls; the first commit of
   the pull request that added it against its base 313fd4e7; every output of a case the same bytes in both arms),
@@ -6539,10 +6549,11 @@ Scheduling (each value computed by one thread with the original function; order 
   Reach: where the subject flow runs (new) or not (ref), recorded where the flow is chosen. The serial loop (one
   thread, one subject, a query batch searched beside others, builds without threads) keeps its buffers and its
   block: #2083 measured freeing there too and kept this rule. At one thread freeing there took more instructions
-  than keeping (`=0` of the same build, `perf stat`, medians of 5 runs on the workstation): 543 AP027133 proteins
-  (about 10 query batches) x the `n4_sq` fixture database +92k (x1.00009, spread 0.8k) and x AP027131 `-subject`
-  +59k (spread 36k), as the next query batch makes the buffers and reads the block again, while the peak memory
-  moved within the noise (-1 to -2 MiB against a spread of 1 to 3 MiB): no measured memory gain to pay for.
+  than keeping (the default against `=0` of the same build, 0097b8072b, `perf stat`, medians of 6 rounds on the
+  workstation): 543 AP027133 proteins (about 10 query batches) x the `n4_sq` fixture database +92k (x1.00009, spread
+  0.8k) and x AP027131 `-subject` +59k (spread 36k), as the next query batch makes the buffers and reads the block
+  again, while the one-thread peak memory moved within the noise (p4ab head/dev of those proteins x AP027131 and of
+  dmel_b4 x zebrafish cDNAs: -1 to -2 MiB against a band of 1 to 3 MiB): no measured memory gain to pay for.
   Measured 2026-11-02 on the workstation (2x Xeon Gold 6338; base dev d955d8df; every output of a case the same bytes
   in every arm). Peak memory (max of `/usr/bin/time` %M and a 2 ms VmHWM sample, node 0, untimed, at most 16 CPUs for
   every run, medians of the pairs in rotating order, NCBI BLAST+ 2.17.0 in the same rounds): `dmel_b4.faa` x zebrafish
@@ -6945,11 +6956,12 @@ Scheduling (each value computed by one thread with the original function; order 
   off at 1 and 2 threads, both sides reached). The probe's shadow of this index (the same range and order, lowest
   start first) visited 6,326 candidates in 0.30 thread-s with no answer differing. Shorter lists keep NCBI's loop.
   Conditional: the new side is a match whose redo gives 32 HSPs or more (`x_reach!`, once per match), the reference
-  side one with 2 to 31. #2083 measured one form for every list and kept this rule: at one thread (`perf stat`,
-  medians of 5 runs on the workstation, against dev) the index on every list of two HSPs or more took x1.000075 of
-  the instructions on the `n4_sq` fixture database with its own queries and x1.00005 on 543 AP027133 proteins x
-  `n4_sq`, and NCBI's loop on every list (`=0`) x0.999992 on those proteins x AP027131 `-subject` but x1.00009 and
-  x1.000008 on the first two: on short lists the loop costs less than building a `BTreeSet`, on long ones it is
+  side one with 2 to 31. #2083 measured one form for every list and kept this rule: at one thread the index on
+  every list of two HSPs or more took about x1.000073 of the instructions on the `n4_sq` fixture database with its
+  own queries and about x1.00005 on 543 AP027133 proteins x `n4_sq` (p4ab head/dev of #2083 at 96b2e5197e, 9-round
+  medians, less the share of `TBNLOOPFREE` from the `perf stat` runs), and NCBI's loop on every list (`=0` against
+  the default of the same build, 0097b8072b, `perf stat`, medians of 6 rounds on the workstation) x0.999992 on those
+  proteins x AP027131 `-subject` but x1.00009 and x1.000008 on the first two: on short lists the loop costs less than building a `BTreeSet`, on long ones it is
   quadratic, so neither form wins on both. Cost and floor: the reap was 73.6 thread-s (the probe) of the 706-730 s of user time of the
   35 proteins at 8 threads after `TBNLINKSETS` (here user 730 -> 662 s); the floor is the index, about 0.3 thread-s.
   Measured 2026-10-26 on the workstation (2x Xeon Gold 6338, cores warmed 3 s

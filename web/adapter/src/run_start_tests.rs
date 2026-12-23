@@ -2206,6 +2206,55 @@ fn a_subject_search_looks_its_taxids_up_along_the_search_path_of_its_start() {
     drop(conf);
 }
 
+// NCBI BLAST+ 2.17.0 (`LOSAT/tests/fixtures/subject_taxdb/<program>.{plur,csv20}.taxdb`, frozen with
+// `BLASTDB=tests/seqdb/taxdb/good`; NCBI's runs of the six programs with that folder as the
+// `[BLAST] BLASTDB` of a `-conffile` registry and no `BLASTDB` write the same bytes, line RG-XT U6
+// probe of 2026-12-23, review round 1): the plural names of the taxonomy database (`x_CheckTaxDB`)
+// of a `-subject` search warn that the database is missing once per formatter (outfmt 20 once more,
+// for its line of field names) unless `taxdb.bti` is on the search path, and name no subject (`N/A`:
+// the records have no taxid). The run gives its search the settings of its start for that
+// (`give_run_resources`; psiblast's search as BLASTP's arguments), as for the organism report above
+// (line RG-XT X7-2h K9: the run gave none, so stream 3 held the warnings with the database on the
+// path). Without the database the warnings are NCBI's: rows `tab.bn.tax.7` and
+// `tab.bx.delim_comma.6` of `a_custom_outfmt_is_written_as_the_cli_writes_it`.
+#[test]
+fn the_plural_names_of_a_subject_search_find_the_taxonomy_database_on_its_start_s_path() {
+    let folder = losat_dir().join("tests/seqdb/taxdb/good");
+    let registry = format!("[BLAST]\nBLASTDB={}\n", folder.display());
+    let conf = Registered::new("u6_plur_taxdb.ini", registry.as_bytes());
+    let psiblast = ("psiblast", "arch_bp_q.faa", "arch_bp_s.faa");
+    for (program, query, subject) in SEARCHES.into_iter().chain([psiblast]) {
+        for (format, outfmt) in [
+            ("plur", "6 qseqid sseqid sscinames"),
+            ("csv20", "20 qseqid sscinames"),
+        ] {
+            let row = format!("{program}.{format}.taxdb");
+            let words = [
+                program,
+                "-query",
+                query,
+                "-subject",
+                subject,
+                "-conffile",
+                "u6_plur_taxdb.ini",
+                "-outfmt",
+                outfmt,
+            ];
+            validate(&words).unwrap_or_else(|error| panic!("{row}: {error}"));
+            let streams = super::tests::registered_streams(&words, &input(query), &input(subject));
+            for (stream, extension) in [(STREAM_CUSTOM, "out"), (STREAM_DIAGNOSTICS, "err")] {
+                let ncbi = read(&format!("tests/fixtures/subject_taxdb/{row}.{extension}"));
+                assert_eq!(
+                    text(streams.get(&stream).map_or(&[][..], Vec::as_slice)),
+                    text(&losat::web_adapter::losat_output_bytes(&ncbi)),
+                    "{row}: stream {stream}"
+                );
+            }
+        }
+    }
+    drop(conf);
+}
+
 // NCBI BLAST+ 2.17.0 (line RG `E/SURVEY_E1b.md`): `-dryrun` ends the program after its start, its
 // arguments and the settings, with exit status 0 and no output; the arguments' errors are still
 // errors.

@@ -2266,6 +2266,22 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
     }
 
+    /// The `-subject` Bioseq (position) whose length the data source gives a whole query
+    /// location of the Seq-id `id` in an XML2/JSON object 2..N, where the `-subject` Bioseqs'
+    /// answer for it is a [`SubjectMiss::Conflict`] (two copies hold it; the queries that took
+    /// it do not count: they are those copies' Bioseqs), with whether NCBI picks that length by
+    /// memory addresses (`by_address`); `None` for any other answer. A held report's `query_len`
+    /// is that length at its flush (`HeldReport::flushed_len`).
+    pub(super) fn location_conflict(&self, id: &ParsedSeqId) -> Option<(usize, bool)> {
+        if !self.readded() {
+            return None;
+        }
+        match self.subjects_holding(&OwnKeys::of(id), id) {
+            Err(SubjectMiss::Conflict { source, by_address }) => Some((source, by_address)),
+            _ => None,
+        }
+    }
+
     /// Whether the object is an XML2/JSON object 2..N (of query Bioseqs or of query locations),
     /// before which NCBI added the `-subject` Bioseqs again ([`SubjectScope::seed`]).
     pub(super) fn readded(&self) -> bool {

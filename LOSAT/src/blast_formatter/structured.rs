@@ -239,16 +239,22 @@ struct StaleQuery {
     /// gives its sequence, which NCBI's report looks up (`QueryScope::conflicted`); `None` for any
     /// other query. Boxed as `result_id`.
     location: Option<Box<ParsedSeqId>>,
+    /// Whether the shown query is a whole location, whose `len` the scope gives (an interval's
+    /// is its own, `location_length`): a held report's is that of the scope of its flush
+    /// ([`HeldReport::flushed_len`]).
+    whole: bool,
 }
 
 impl StaleQuery {
     /// A query's summary whose results' query id is `result_id` (kept only where it is another id
-    /// than `seq_id`, the field's rule) and whose shown query's `-subject` location is `location`.
+    /// than `seq_id`, the field's rule) and whose shown query's `-subject` location is `location`,
+    /// a whole location where `whole`.
     fn new(
         identity: QueryIdentity<'_>,
         len: i32,
         result_id: Option<&ParsedSeqId>,
         location: Option<&ParsedSeqId>,
+        whole: bool,
     ) -> Self {
         let (id, title, fasta_id, seq_id) = identity;
         let result_id = result_id
@@ -262,6 +268,7 @@ impl StaleQuery {
             seq_id: seq_id.cloned(),
             result_id,
             location: location.map(|id| Box::new(id.clone())),
+            whole,
         }
     }
 
@@ -364,6 +371,8 @@ struct HeldReport {
     seq_id: Option<ParsedSeqId>,
     result_id: Option<ParsedSeqId>,
     location: Option<ParsedSeqId>,
+    /// `StaleQuery::whole`.
+    whole: bool,
     id: Vec<u8>,
     title: Vec<u8>,
     fasta_id: Vec<u8>,
@@ -419,6 +428,7 @@ impl HeldReport {
             seq_id: q_stale.seq_id.clone(),
             result_id: q_stale.result_id().cloned(),
             location: q_stale.location.as_deref().cloned(),
+            whole: q_stale.whole,
             id: q_stale.id.clone(),
             title: q_stale.title.clone(),
             fasta_id: q_stale.fasta_id.clone(),
@@ -430,15 +440,40 @@ impl HeldReport {
         }
     }
 
-    /// The report with its `Hit`s `hits` and their HSPs and rows `data`, made at its flush.
-    fn made<'n>(self, hits: Vec<HeldHit<'n>>, data: HitData) -> HeldIter<'n> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:582-596
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+    /// The report's `query_len` at its flush in the scope `scope` (NCBI's `sequence::GetLength`
+    /// of its query location then): of a whole `-subject` location whose lookup there finds two
+    /// copies of the `-subject` Bioseqs (`ScopeBioseqs::location_conflict`), the length that the
+    /// data source gives, as of a location of the flushing object (`located_queries`); refused
+    /// where NCBI picks that by memory addresses; else the length of its own object's scope
+    /// (rows `wkfl3_F3x_15`, `wkfl3_F3y_15` of line RG-F3 item WKF-L3: NCBI BLAST+ 2.17.0 writes
+    /// the length of the Bioseq that the ranks of object 1's records order last, in both of the
+    /// report's `Search`es).
+    fn flushed_len(&self, scope: &ScopeBioseqs<'_, '_>) -> Result<i32> {
+        let conflict = (self.location.as_ref())
+            .filter(|_| self.whole)
+            .and_then(|location| scope.location_conflict(location));
+        match conflict {
+            None => Ok(self.len),
+            Some((_, true)) => Err(refused(&format!(
+                "a query location whose id names several -subject Bioseqs, {}",
+                crate::seqid::relation::PICKED_BY_ADDRESS
+            ))),
+            Some((source, false)) => Ok(scope.subjects[source].length().unwrap_or(0) as i32),
+        }
+    }
+
+    /// The report with its `query_len` `len`, its `Hit`s `hits` and their HSPs and rows `data`,
+    /// made at its flush.
+    fn made<'n>(self, len: i32, hits: Vec<HeldHit<'n>>, data: HitData) -> HeldIter<'n> {
         HeldIter {
             seq_id: self.seq_id.map(Cow::Owned),
             location: self.location.map(Cow::Owned),
             id: Cow::Owned(self.id),
             title: Cow::Owned(self.title),
             fasta_id: Cow::Owned(self.fasta_id),
-            len: self.len,
+            len,
             stats: self.stats,
             masks: self.masks,
             result: self.result,
@@ -1411,10 +1446,12 @@ impl Document {
             // lookup writes that Seq-id.
             let location = queries[shown].location();
             let identity = located_identity(block, location, query_protein)?;
-            let len = match locs.get(shown) {
+            let loc = locs.get(shown);
+            let len = match loc {
                 Some(&loc) => location_length(loc, block),
                 None => block.length as i32,
             };
+            let whole = loc.is_some_and(|loc| loc.choice().0 == "whole");
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2377
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2107-2110
             // The results' query id, which NCBI's held XML2/JSON report compares: a location's
@@ -1427,6 +1464,7 @@ impl Document {
                 len,
                 query.result_id(),
                 subject_location,
+                whole,
             ));
         }
         self.stale_queries = stale;
@@ -1486,6 +1524,7 @@ impl Document {
                         };
                         let made = make_held(
                             std::mem::take(&mut self.held_iters),
+                            &scope,
                             &groups,
                             &mut |groups, data| {
                                 let taxonomy = &mut tax_printer;
@@ -1662,6 +1701,7 @@ impl Document {
             };
             let made = make_held(
                 std::mem::take(&mut self.held_iters),
+                &scope,
                 &groups,
                 &mut |groups, data| {
                     let taxonomy = &mut tax_printer;
@@ -2409,11 +2449,13 @@ struct HeldGroups<'g, 'r> {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2393
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:750-760
 /// The held reports `reports` with their `Hit`s, which NCBI makes at the report's flush, in
-/// order, by `fill` (`HspMaker::fill_hits` of the flushing scope): of a result set of the
+/// order, by `fill` (`HspMaker::fill_hits` of the flushing scope `scope`): of a result set of the
 /// flushing object its groups (`groups.object`), of one kept past its object the next of
-/// `groups.kept`, of an Error object's none.
+/// `groups.kept`, of an Error object's none; and with their `query_len` in that scope
+/// (`HeldReport::flushed_len`).
 fn make_held<'g, 'r, 'n>(
     reports: Vec<HeldReport>,
+    scope: &ScopeBioseqs<'_, '_>,
     groups: &HeldGroups<'g, 'r>,
     fill: &mut dyn FnMut(&'g [HitGroup<'r, usize>], &mut HitData) -> Result<Vec<HeldHit<'n>>>,
 ) -> Result<Vec<HeldIter<'n>>> {
@@ -2427,9 +2469,10 @@ fn make_held<'g, 'r, 'n>(
                 .next()
                 .expect("the flushing object groups every kept report"),
         };
+        let len = report.flushed_len(scope)?;
         let mut data = HitData::default();
         let hits = fill(of, &mut data)?;
-        made.push(report.made(hits, data));
+        made.push(report.made(len, hits, data));
     }
     Ok(made)
 }
@@ -2454,12 +2497,16 @@ fn made_at_error(
     run: RunInputs<'_>,
 ) -> Result<Vec<HeldIter<'static>>> {
     let values = HeldValues::of(&reports);
-    if values.sets.is_empty() {
-        let groups = HeldGroups {
-            object: &[],
-            kept: &[],
-        };
-        return make_held(reports, &groups, &mut |_, _| Ok(Vec::new()));
+    // Without a result set kept past its object (only Error objects' reports), the scope is read
+    // only for the length of a whole `-subject` location (`HeldReport::flushed_len`).
+    let reads_scope = |report: &HeldReport| report.whole && report.location.is_some();
+    if values.sets.is_empty() && !reports.iter().any(reads_scope) {
+        return Ok((reports.into_iter())
+            .map(|report| {
+                let len = report.len;
+                report.made(len, Vec::new(), HitData::default())
+            })
+            .collect());
     }
     let sets = values.sets();
     let obj1_bioseqs = obj1.map(Queries::bioseqs).unwrap_or_default();
@@ -2558,7 +2605,7 @@ fn made_at_error(
         object: &[],
         kept: &groups,
     };
-    make_held(reports, &groups, &mut |groups, data| {
+    make_held(reports, &scope, &groups, &mut |groups, data| {
         let hits = maker.fill_hits(
             groups,
             &object_subjects,

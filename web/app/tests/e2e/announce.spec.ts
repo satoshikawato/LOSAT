@@ -293,7 +293,7 @@ test('a click on the made text, in the notice or in the Alignments, focuses noth
 
   // The keyboard presses Cancel or Try again, which leaves the focus on its holder; then Shift+Tab, or a click on the
   // holder's text and Shift+Tab. The holder is text again after either.
-  const steps = [
+  const steps: { name: string; holder: Locator; holderId: string; before: string; button: Locator; text?: Locator }[] = [
     { ...inNotice, button: notice.getByTestId('made-cancel') },
     { ...inAlignments, button: page.getByTestId('alignments-retry') },
     { ...inAlignments, button: page.getByTestId('alignments-cancel'), text: page.getByTestId('alignments-not-shown') },

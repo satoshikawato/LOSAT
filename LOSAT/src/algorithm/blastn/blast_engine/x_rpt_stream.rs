@@ -499,7 +499,7 @@ impl Stream {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258-282
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
-    /// Writes the posts that a batch after the first makes before its search (`posts`: its
+    /// Writes the posts that a batch makes before its search (`posts`: its
     /// reader's messages; its search strategy request's mark, which releases the request with the
     /// `803.7` posts of the bytes that NCBI's stream replaced in it and any write fault of the
     /// strategy file; and the posts of the masker's load (`WindowMasker::load_posts`:
@@ -511,16 +511,19 @@ impl Stream {
     /// among it, first (`query_warnings::write_tied`); a `-out` file is not tied and keeps the
     /// start (`ReportWrite::tied_to_posts`, the same rule as `blast_xml::StartFirst::flush`, which
     /// a post written by a report call reaches). Posts that neither write nor flush the
-    /// diagnostics leave the start held.
+    /// diagnostics leave the start held. The first batch's posts (`first_batch`) are plain
+    /// `ostream::before_wait`: the run's first report call writes the document start itself.
     pub(super) fn posts_before_wait(
         &self,
+        first_batch: bool,
         outputs: &mut ReportOutputs<'_>,
         output_formats: &[BlastnOutputFormat],
         posts: &crate::report::diag_log::Posts,
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<()> {
         use crate::report::ostream::ReportWrite;
-        let (Some(carry), Some(kind)) = (
+        let (false, Some(carry), Some(kind)) = (
+            first_batch,
             self.xml.as_ref(),
             output_formats.first().and_then(|format| format.xml2_kind()),
         ) else {

@@ -10658,24 +10658,15 @@ fn run_in_pool(
             _ => stream.acting(),
         };
         if written_before {
-            if input_start > 0 {
-                // A later batch of the report stream: its posts are written where the run waits,
-                // and where a `-subject` XML2 or JSON document's start no call wrote yet, the
-                // first byte posted (or `cerr`'s flush) makes tied standard output write that
-                // start first, as `QueryWarnings` does where the batch's call writes the warnings.
-                stream.posts_before_wait(
-                    outputs,
-                    &output_formats,
-                    &batch_title_warnings,
-                    archive,
-                )?;
-            } else {
-                crate::report::ostream::before_wait(
-                    &batch_title_warnings,
-                    &mut *outputs.diagnostics,
-                    archive,
-                )?;
-            }
+            // The batch's posts are written where the run waits; a later batch's may first
+            // write the start of a `-subject` XML2 or JSON document (`posts_before_wait`).
+            stream.posts_before_wait(
+                input_start == 0,
+                outputs,
+                &output_formats,
+                &batch_title_warnings,
+                archive,
+            )?;
         } else {
             batch_warnings_slice!()[0].append(&batch_title_warnings);
         }

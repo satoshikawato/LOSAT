@@ -1761,7 +1761,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1074-1086
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2156
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.hpp:886, 945-956
+    // NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:886, 945-956
     /// The Bioseq that NCBI's archive (`-outfmt 11`) writes in each place of the `-subject`
     /// Bioseqs (`WriteArchive` of a search of `-subject` sequences, which makes each place a whole
     /// Seq-loc of its best id, `FindBestChoice` by `BestRank`, and writes the Bioseq that the

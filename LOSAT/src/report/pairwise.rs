@@ -5572,7 +5572,7 @@ fn write_description_table<W: Write>(
                 "   {:<max_total$}",
                 format_total_bitscore_ncbi(total)
             )?;
-            let coverage = format!("{}%", values.percent_coverage);
+            let coverage = query_cover_text(values.percent_coverage);
             write!(writer, "  {coverage:<5}")?;
         }
         write!(writer, "  {:<max_evalue$}", format_evalue_ncbi(evalue))?;
@@ -5699,8 +5699,8 @@ impl<'a> GivenRows<'a> {
 /// The values of one row's columns of `-sorthits` (`SortColumns`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SortColumnValues {
-    /// `percent_coverage`.
-    pub(super) percent_coverage: i64,
+    /// `percent_coverage`; `None` for a query of length 0 (`SortColumnValues::of`).
+    pub(super) percent_coverage: Option<i64>,
     /// `percent_identity`, not rounded (`shown_identity`).
     pub(super) percent_identity: f64,
 }
@@ -5726,7 +5726,7 @@ impl SortColumnValues {
             return Err(SortColumnRefusal::MaxIdent(values.percent_identity));
         }
         Ok(Self {
-            percent_coverage: values.percent_coverage,
+            percent_coverage: Some(values.percent_coverage),
             percent_identity: values.percent_identity,
         })
     }
@@ -5748,26 +5748,36 @@ impl SortColumnValues {
     /// (`shown_hsp`; without one NCBI's identities 0 over a length of 1): `GetSeqAlignSetCalcParams`
     /// with `m_TranslatedNucAlignment` false (TBLASTX's identities over its nucleotide lengths). The
     /// cover is computed without NCBI's `int` product `100*master_covered_length`, which
-    /// overflows above about 21 million covered letters.
+    /// overflows above about 21 million covered letters; for a query of length 0 there is none.
     pub(super) fn of(
         hits: &[&PairwiseHit],
         best: Option<&PairwiseHit>,
         columns: SortColumns,
     ) -> Self {
         use super::hit_sort::{percent_identity, query_coverage, HspScores};
-        let scores: Vec<HspScores> = hits.iter().map(|hit| HspScores::of(hit)).collect();
-        let covered = query_coverage(&scores);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:596-610
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:150-151,450-456
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4272-4275
-        // A query of length 0 (psiblast's PHI-BLAST results under a record without letters,
-        // whose report NCBI heads `Length=0`; LOSAT Web's table, `SubjectScores::of_occurrences`,
-        // which no NCBI output writes): NCBI's `(int)` of a division by 0 is undefined in C++;
-        // here the arithmetic carried out exactly, +inf, which the cast saturates and NCBI's own
-        // cap of a cover over 100 makes 99.
-        let mut percent_coverage =
-            (0.5 + (100 * covered) as f64 / columns.query_length as f64) as i64;
-        if percent_coverage > 100 {
-            percent_coverage = percent_coverage.min(99);
-        }
+        // A query of length 0 (decision D-78-Q2): psiblast's PHI-BLAST results under a record
+        // without letters, whose report NCBI heads `Length=0`. The table's own arithmetic divides
+        // by that 0, an `(int)` cast that C++ leaves undefined, but NCBI defines the same quantity
+        // of these subjects elsewhere: its tabular's `qcovs` (query coverage per subject) gets no
+        // `seq_percent_coverage` (`InsertSubjectScores` returns at a query length of 0 or less)
+        // and writes `N/A` (`query_cover_text`). LOSAT's CLI never writes this table for such a
+        // query (psiblast hands no `-sorthits` to its PHI-BLAST round, `report::phi_round`, and a
+        // query without letters has no HSPs in its other searches); LOSAT Web's table has it
+        // (`SubjectScores::of_occurrences`).
+        let percent_coverage = (columns.query_length > 0).then(|| {
+            let scores: Vec<HspScores> = hits.iter().map(|hit| HspScores::of(hit)).collect();
+            let covered = query_coverage(&scores);
+            let percent_coverage =
+                (0.5 + (100 * covered) as f64 / columns.query_length as f64) as i64;
+            if percent_coverage > 100 {
+                percent_coverage.min(99)
+            } else {
+                percent_coverage
+            }
+        });
         let (num_ident, length) = best.map_or((0, 1), |best| {
             let best = HspScores::of(best);
             (
@@ -5779,6 +5789,17 @@ impl SortColumnValues {
             percent_coverage,
             percent_identity: percent_identity(num_ident, length),
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:450-456
+/// The text of a Query Cover (`SortColumnValues::percent_coverage`): `N%`, or for a query of
+/// length 0, which has none, `N/A` as NCBI's tabular writes `qcovs` there.
+pub(crate) fn query_cover_text(percent_coverage: Option<i64>) -> String {
+    match percent_coverage {
+        Some(cover) => format!("{cover}%"),
+        None => super::tabular::NA_TEXT.to_string(),
     }
 }
 

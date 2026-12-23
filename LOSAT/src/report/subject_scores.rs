@@ -36,8 +36,10 @@ pub struct TableRow {
     pub max_score: f64,
     /// The sum of the bit scores of the subject's HSPs.
     pub total_score: f64,
-    /// The part of the query that the subject's HSPs cover together, in percent.
-    pub query_cover: i64,
+    /// The part of the query that the subject's HSPs cover together, in percent; `None` for a
+    /// query of length 0 (psiblast's PHI-BLAST results under a record without letters,
+    /// `SortColumnValues::of`), whose text is `N/A`.
+    pub query_cover: Option<i64>,
     /// The E-value of the HSP of the highest bit score, the first of equals.
     pub e_value: f64,
     /// The identity of that HSP in percent, not rounded.
@@ -58,9 +60,10 @@ impl TableRow {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1533-1541
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1821
-    /// The scores and the E-value as `GetScoreString` writes them, the cover as `N%`, and the
-    /// identity as NCBI's Web table does (`NStr::DoubleToString`, two decimals, and `%`); BLAST+'s
-    /// `-sorthits` text rounds the same number to a whole one.
+    /// The scores and the E-value as `GetScoreString` writes them, the cover as `N%` (`N/A`
+    /// without one, `pairwise::query_cover_text`), and the identity as NCBI's Web table does
+    /// (`NStr::DoubleToString`, two decimals, and `%`); BLAST+'s `-sorthits` text rounds the same
+    /// number to a whole one.
     pub fn text(&self) -> TableRowText {
         use super::outfmt6::{
             format_bitscore_ncbi, format_evalue_ncbi, format_total_bitscore_ncbi,
@@ -68,7 +71,7 @@ impl TableRow {
         TableRowText {
             max_score: format_bitscore_ncbi(self.max_score),
             total_score: format_total_bitscore_ncbi(self.total_score),
-            query_cover: format!("{}%", self.query_cover),
+            query_cover: pairwise::query_cover_text(self.query_cover),
             e_value: format_evalue_ncbi(self.e_value),
             percent_identity: format!("{:.2}%", self.percent_identity),
         }

@@ -974,6 +974,52 @@ fn psiblast_archive_beside_other_formats_of_several_queries_and_of_a_pattern() {
     each_report_is_its_formats_alone(&search, inputs, &[&["6", "11"]], "-phi_pattern");
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
+// Line WUX's WUX-PHI-QIDX (decision D-78-Q1): a record without letters before a query joins its
+// PHI-BLAST batch, whose results NCBI's reports name by that record (rows `db.phi.e1.*`: `Query=
+// e1 empty`, `Length=0`, outfmt 6's `qseqid` e1). Each record names the query of its outfmt 6 row,
+// with that query's length, and counts its rank among that query's records.
+#[test]
+fn a_phi_batch_has_its_records_under_its_first_query() {
+    let search = validate(Program::Psiblast, &["-num_iterations", "1", "-evalue", "1e-3"]).unwrap();
+    let query_name = "tests/fasta/psiblast/ps8_e1_q3.faa";
+    let (queries, _) =
+        crate::api::read_inputs(&search, &std::fs::read(query_name).unwrap(), b"").unwrap();
+    assert_eq!(queries.len(), 4);
+    assert!(queries[0].seq().is_empty(), "e1 has no letters");
+    let pattern = std::fs::read("tests/fixtures/phi/c2c.pat").unwrap();
+    let inputs = Inputs::database(&queries, "tests/db_search/paja")
+        .named(query_name, "ignored")
+        .phi_pattern(&pattern);
+    let outcome = run_collect(&search, inputs, &["6"]).unwrap();
+    let rows: Vec<&[u8]> = outcome.reports[0]
+        .bytes
+        .split(|&byte| byte == b'\n')
+        .filter(|line| line.contains(&b'\t'))
+        .collect();
+    assert_eq!(rows.len(), outcome.hsps.len());
+    for (record, row) in outcome.hsps.iter().zip(&rows) {
+        let qseqid = row.split(|&byte| byte == b'\t').next().unwrap();
+        assert_eq!(record.query_id.as_bytes(), qseqid, "record {}", record.index);
+        assert_eq!(record.query_id.as_bytes(), queries[record.q_idx].shown_id());
+        assert_eq!(record.query_length, queries[record.q_idx].seq().len());
+        assert!(record.occurrence.is_some(), "record {}", record.index);
+    }
+    let first = outcome.hsps.iter().filter(|record| record.q_idx == 0);
+    assert!(first.clone().count() > 0, "e1's batch has HSPs");
+    assert!(first.clone().all(|record| record.query_length == 0));
+    assert!(outcome.hsps.iter().all(|record| record.q_idx != 1));
+    for q_idx in 0..queries.len() {
+        let ranks: Vec<usize> = outcome
+            .hsps
+            .iter()
+            .filter(|record| record.q_idx == q_idx)
+            .map(|record| record.rank)
+            .collect();
+        assert_eq!(ranks, (0..ranks.len()).collect::<Vec<_>>(), "query {q_idx}");
+    }
+}
+
 #[test]
 fn a_self_search_gives_one_hsp_with_its_rows_and_sections() {
     let (query, subject) = one_protein();

@@ -62,7 +62,7 @@ fn each_subject_shows_its_best_hsp_and_what_its_hsps_cover_together() {
     assert_eq!(pairs, [(0, 7), (0, 3), (2, 7)]);
     let row = scores[0].row.expect("a row");
     assert_eq!((row.max_score, row.total_score), (60.5, 110.5));
-    assert_eq!((row.query_cover, row.e_value), (75, 1e-7));
+    assert_eq!((row.query_cover, row.e_value), (Some(75), 1e-7));
     let text = row.text();
     assert_eq!(
         (&*text.max_score, &*text.total_score, &*text.query_cover),
@@ -171,14 +171,15 @@ fn a_phi_blast_occurrence_has_the_values_of_its_own_hsps() {
     );
     let second = scores[3].row.expect("a row");
     assert_eq!((second.max_score, second.total_score), (20.0, 20.0));
-    assert_eq!((second.query_cover, second.e_value), (15, 4.0));
+    assert_eq!((second.query_cover, second.e_value), (Some(15), 4.0));
     assert!(of_hits(&hits, false, RowReads::All)
         .iter()
         .all(|row| row.occurrence.is_none()));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4275
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:596-610
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:450-456
 #[test]
 fn a_phi_blast_batch_has_its_tables_under_its_first_query() {
     // A record without letters (query 0, length 0) before query 1 joins its batch: the HSPs of
@@ -209,9 +210,8 @@ fn a_phi_blast_batch_has_its_tables_under_its_first_query() {
         .map(|s| (s.q_idx, s.occurrence, s.s_idx))
         .collect();
     assert_eq!(keys, [(0, Some(1), 7), (0, Some(1), 3), (0, Some(2), 3)]);
-    // The values of the searched query's HSPs, but the cover over the first query's length 0:
-    // NCBI's division by 0 as carried out exactly (+inf), which the table's own cap of a cover
-    // over 100 makes 99.
+    // The values of the searched query's HSPs, without a cover: the first query has no letters,
+    // and NCBI's tabular writes `qcovs` of these subjects as `N/A` (decision D-78-Q2).
     let searched: Vec<SubjectScores> = [(&hits[..2], 1), (&hits[2..], 2)]
         .into_iter()
         .flat_map(|(table, occurrence)| {
@@ -223,14 +223,16 @@ fn a_phi_blast_batch_has_its_tables_under_its_first_query() {
             q_idx: 0,
             occurrence: Some(occurrence),
             row: row.row.map(|values| TableRow {
-                query_cover: 99,
+                query_cover: None,
                 ..values
             }),
             ..row
         })
         .collect();
     assert_eq!(scores, searched);
-    assert!(scores
-        .iter()
-        .all(|s| s.row.is_some_and(|row| row.query_cover == 99)));
+    for row in scores.iter().map(|s| s.row.expect("a row")) {
+        assert_eq!(row.query_cover, None);
+        assert_eq!(row.text().query_cover, "N/A");
+        assert!(row.max_score > 0.0 && row.percent_identity > 0.0);
+    }
 }

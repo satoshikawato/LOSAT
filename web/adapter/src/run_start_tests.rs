@@ -3633,6 +3633,87 @@ fn psiblast_phi_pattern_runs_as_the_cli_does() {
     }
 }
 
+// Line WUX's WUX-PHI-QIDX (decisions D-78-Q1 and D-78-Q2): a record without letters before a
+// query joins its PHI-BLAST batch, whose results NCBI's reports name by that record (rows
+// `db.phi.e1.*`: `Query= e1 empty`, `Length=0`, outfmt 6's `qseqid` e1). The HSP records (stream
+// 1) are under it as the library's records are (`HspRecord::q_idx`), with its length (0: null),
+// and so are the values of their subjects (stream 15), whose Query Cover has no value there: null,
+// with the text `N/A`, as NCBI's tabular writes `qcovs` of these subjects.
+#[test]
+fn a_phi_batch_s_records_and_values_are_under_its_first_query() {
+    use losat::api::{read_fasta, validate, Inputs, Program, Role};
+    let query = "tests/fasta/psiblast/ps8_e1_q3.faa";
+    let database = "tests/db_search/paja";
+    let pattern = "tests/fixtures/phi/c2c.pat";
+    let options = ["-num_iterations", "1", "-evalue", "1e-3"];
+    let words = [
+        &["psiblast", "-db", database, "-query", "q"][..],
+        &["-phi_pattern", pattern],
+        &options,
+    ]
+    .concat();
+    let (result, streams) = database_run(&words, query);
+    result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+    let search = validate(Program::Psiblast, &options).unwrap();
+    let queries = read_fasta(Program::Psiblast, Role::Query, &read(query)).unwrap();
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let inputs = Inputs::database(&queries, &absolute).phi_pattern(&read(pattern));
+    let outcome = losat::api::run_collect(&search, inputs, &["6"]).unwrap();
+    let expected: Vec<String> = outcome
+        .hsps
+        .iter()
+        .map(|hsp| {
+            let length = (hsp.query_length > 0).then(|| hsp.query_length.to_string());
+            format!(
+                "{} {} {}",
+                hsp.index,
+                hsp.q_idx,
+                length.as_deref().unwrap_or("null")
+            )
+        })
+        .collect();
+    assert!(
+        outcome.hsps.iter().any(|hsp| hsp.q_idx == 0)
+            && outcome.hsps.iter().all(|hsp| hsp.q_idx != 1),
+        "the batch of the record without letters has HSPs, under it"
+    );
+    let field = |record: &str, name: &str| {
+        let key = format!("\"{name}\":");
+        let rest = &record[record.find(&key).unwrap_or_else(|| panic!("{name}: {record}")) + key.len()..];
+        rest[..rest.find([',', '}']).unwrap()].to_owned()
+    };
+    let records = text(&streams[&STREAM_HITS]);
+    let given: Vec<String> = records
+        .lines()
+        .map(|record| {
+            format!(
+                "{} {} {}",
+                field(record, "index"),
+                field(record, "q_idx"),
+                field(record, "query_length")
+            )
+        })
+        .collect();
+    assert_eq!(given, expected, "the records' queries and lengths");
+    let pairs = |lines: &str| -> std::collections::BTreeSet<(String, String)> {
+        lines
+            .lines()
+            .map(|line| (field(line, "q_idx"), field(line, "s_idx")))
+            .collect()
+    };
+    let values = text(&streams[&STREAM_SUBJECT_SCORES]);
+    assert_eq!(pairs(&values), pairs(&records), "stream 15 follows the records");
+    for line in values.lines() {
+        let texts = &line[line.find("\"text\":").unwrap() + 7..];
+        let (cover, cover_text) = (field(line, "query_cover"), field(texts, "query_cover"));
+        if field(line, "q_idx") == "0" {
+            assert_eq!((&*cover, &*cover_text), ("null", "\"N/A\""), "{line}");
+        } else {
+            assert_eq!(cover_text, format!("\"{cover}%\""), "{line}");
+        }
+    }
+}
+
 // Line WUX's WUX-WEB-PHI: the argv's own `-outfmt` of a PHI-BLAST search of two rounds (PHI-BLAST's,
 // then PSI-BLAST's), each format of psiblast that is neither one of the run's own 0, 6 and 7
 // (`phi_run_is_the_cli_s`) nor a set of files of `-out` (13 and 14, above): stream 4 is the CLI's run

@@ -3460,8 +3460,10 @@ fn emit_subject_scores(recorder: &RangeRecorder, ordinals: Option<&[usize]>) {
                     None => lines.push_str("null"),
                 }
             }
+            // Null also for a query without letters (`TableRow::query_cover`), whose text is
+            // `N/A`.
             lines.push_str(",\"query_cover\":");
-            json::optional(&mut lines, row.map(|row| row.query_cover));
+            json::optional(&mut lines, row.and_then(|row| row.query_cover));
             lines.push_str(",\"text\":");
             match row.map(|row| row.text()) {
                 Some(text) => {

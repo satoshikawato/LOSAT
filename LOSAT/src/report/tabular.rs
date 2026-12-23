@@ -2271,7 +2271,11 @@ fn write_quoted(out: &mut Vec<u8>, text: &[u8]) {
     out.push(b'"');
 }
 
-const NA: &[u8] = b"N/A";
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:57
+/// What NCBI's tabular writes for a field without a value (`NA`); also the Query Cover of LOSAT
+/// Web's description table where the query has no letters (`pairwise::query_cover_text`).
+pub(crate) const NA_TEXT: &str = "N/A";
+const NA: &[u8] = NA_TEXT.as_bytes();
 
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:548
 /// The exception that ends a tabular report at its first row when the query's Bioseq has the

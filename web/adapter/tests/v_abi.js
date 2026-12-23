@@ -703,20 +703,6 @@ function withFound(shownIds, run, label) {
   return { query: shownIds.query, subject, subjectLengths };
 }
 
-// psiblast's PHI-BLAST search (`-phi_pattern`) reports the queries without residues that its reader puts before the next
-// query with residues, and that query, as one batch headed by the batch's first query: the rows of the HSPs of the query
-// with residues show the first's ID (NCBI's `PhiBlastResults2SeqAlign_OMF`; LOSAT's `PhiBatch`), and the HSP records,
-// as the library's (`HspRecord::q_idx`), name the query with residues, whose search found them. By registered query
-// (the *register* response's records, with their `length`), the query whose ID the reports show for its HSPs.
-function phiReportedQueries(records) {
-  let first = 0;
-  return records.map(({ length }, at) => {
-    const reported = first;
-    if (length > 0) first = at + 1;
-    return length > 0 ? reported : at;
-  });
-}
-
 // The PHI-BLAST tables compared with the CLI's, and the occurrences with subjects that outfmt 0 shows in no table, those of a
 // query whose first occurrence has none (`checkPhiTables`).
 let phiTablesCompared = 0;
@@ -774,10 +760,9 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
   // records, in the order of their first records. In psiblast's PHI-BLAST search (`phi`, the argv's `-phi_pattern`), the
   // records of its first round, PHI-BLAST's (round 1, or no `round` in a search of one round), name the pattern occurrence
   // of their HSP (`occurrence`), and the objects are one for each occurrence and subject, with the occurrence
-  // (`checkPhiTables`); the records of the later rounds, and of every other search, name none (abi_v2.md §8). `phi` is
-  // false, or the query whose ID the reports show by registered query (`phiReportedQueries`); `argv`, the run's words.
+  // (`checkPhiTables`); the records of the later rounds, and of every other search, name none (abi_v2.md §8). A PHI-BLAST
+  // batch's records name the query that its reports name, the batch's first (decision D-78-Q1); `argv`, the run's words.
   const phiRound = ({ round }) => Boolean(phi) && (round === undefined || round === 1);
-  const reportedQuery = (q_idx) => (phi && phi[q_idx] !== undefined ? phi[q_idx] : q_idx);
   for (const record of records) {
     if (phiRound(record)) {
       assert.ok(Number.isInteger(record.occurrence) && record.occurrence >= 1, `${label}: a record of the PHI round names its occurrence`);
@@ -821,9 +806,9 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
     if (queryIds) {
       assert.ok(record.q_idx < queryIds.length, `${label}: q_idx of HSP ${index} within the registered queries`);
       if (index > 0) assert.ok(record.q_idx >= records[index - 1].q_idx, `${label}: q_idx order at HSP ${index}`);
-      const id = queryIds[reportedQuery(record.q_idx)];
+      const id = queryIds[record.q_idx];
       if (/^[A-Za-z_]+[0-9]+(\.[0-9]+)?$/.test(id)) assert.equal(fields[0], id, `${label}: q_idx of HSP ${index}`);
-      if (shownIds) assert.equal(fields[0], shownIds.query[reportedQuery(record.q_idx)], `${label}: the shown query ID of HSP ${index}`);
+      if (shownIds) assert.equal(fields[0], shownIds.query[record.q_idx], `${label}: the shown query ID of HSP ${index}`);
     } else {
       assert.ok(record.query_length > 0, `${label}: query_length of file-query HSP ${index}`);
     }
@@ -2719,7 +2704,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         for (const [name, before] of inputs) {
           assert.equal(sha256(fs.readFileSync(path.join(losatDir, name))), before, `${label}: the input ${name}`);
         }
-        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false, c.extra.includes("-phi_pattern") && phiReportedQueries(qRecords), baseArgv);
+        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false, c.extra.includes("-phi_pattern"), baseArgv);
         if (releasePerThread) {
           if (runQHandle > 0) assert.equal(reactor.call("losat_web2_release", runQHandle).status, 0);
           if (runSHandle > 0) assert.equal(reactor.call("losat_web2_release", runSHandle).status, 0);
@@ -2975,7 +2960,7 @@ async function main() {
           }
         }
         if (messagesPlace === 8) assert.ok(run.streams.has(8), `${label}: the run's messages are in the file of -logfile, which the run did not give`);
-        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label), search.database, search.argv.includes("-html"), search.argv.includes("-phi_pattern") && phiReportedQueries(queryRecords), search.argv) : null;
+        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label), search.database, search.argv.includes("-html"), search.argv.includes("-phi_pattern"), search.argv) : null;
         if (together) row.inputs = "register_inputs";
         results.push(row);
         console.log(`ok ${label}`);

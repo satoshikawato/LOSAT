@@ -3890,10 +3890,9 @@ impl ListedTitles<'_> {
     /// and a custom 6 write their own catch), the domain database's lookup gives the record
     /// itself (`ParsedSubject::found` is `None`), so that the length which the scope's first
     /// loader reads is the record's own, which its `Hit` writes, and the batch's prefetch does not
-    /// load the id (`batch_load` false, or the query records of the batch's scope at its prefetch,
-    /// `scope`, surely find a query for it, `QueryIndex::surely_finds`: the prefetch neither
-    /// looks it up nor loads it, `shared::PrefetchQueries::finds`), where the throw would stop the
-    /// run. Whether the report is the batch's last, made after NCBI drops the batch from its
+    /// load the id (`batch_load` false, or a query of the batch's scope at its prefetch, `scope`,
+    /// hides the subject there, `ParsedSubject::hidden_by_query`, the one rule of that find: the
+    /// prefetch neither looks it up nor loads it), where the throw would stop the run. Whether the report is the batch's last, made after NCBI drops the batch from its
     /// scope, does not count: only whether its scope finds a query. Probes of PS-FQBO3-L (NCBI
     /// BLAST+ 2.17.0, deltablast `-db pdbdual -rpsdb pdbdualdomn -show_domain_hits`, rc 0):
     /// `-parse_deflines` with the query `pdb|1AB1|A` then `qdn`, `-outfmt 15`, where the batch's
@@ -3909,7 +3908,7 @@ impl ListedTitles<'_> {
     ) -> bool {
         catches_alike
             && subject.found().is_none()
-            && (!batch_load || scope().surely_finds(subject.reported_keys()))
+            && (!batch_load || subject.hidden_by_query(scope))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1352-1354

@@ -1182,8 +1182,9 @@ impl<'d> AlnMap<'d> {
     /// gives fewer than the segment's length: a record shorter than the Seq-align's row) added to
     /// `fills` (columns from the row's first, the first byte of `out`, which it empties; at most
     /// one run a segment, as a run that starts where the one before ends extends it, after the
-    /// runs that `fills` holds): the rows of `read_aln_rows` (blast_formatter's pairwise HSPs,
-    /// whose `-` there is a residue of the row, and TBLASTN's of a found query).
+    /// runs that `fills` holds): the rows of `read_aln_rows`, blast_formatter's pairwise HSPs and
+    /// TBLASTN's of a found query, whose `-` there is a residue of the row (blast_formatter's
+    /// stored gaps, `residue_gaps`; the columns where TBLASTN's masks go, `found_query_rows`).
     pub(crate) fn whole_aln_row(
         &self,
         row: usize,

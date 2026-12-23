@@ -1888,8 +1888,8 @@ fn pairwise_hits(
                         // A found query's subject row: the translation of that query's letters, in
                         // the columns of the searched subject's (`found_query_rows`).
                         let sseq = match &found_rows {
-                            Some((Some([_, subject_row]), ..)) => {
-                                String::from_utf8_lossy(subject_row).into_owned()
+                            Some((Some(rows), ..)) => {
+                                String::from_utf8_lossy(&rows.letters[1]).into_owned()
                             }
                             _ => sseq,
                         };
@@ -1901,10 +1901,21 @@ fn pairwise_hits(
                         // The subject's row in its record's nucleotides (`record_coordinates`).
                         let s_shift = ranges.subjects.offset(oid) as u64;
                         let sbjct_letters = sseq.as_bytes();
+                        // A found query's row: its `-` past that query's end is a residue of the
+                        // map (`AlnRows::fills`), where `x_FillLocList` places a mask
+                        // (`GetAlnPosFromSeqPos`), as blast_formatter's and BLASTX's rows of a
+                        // found Bioseq count it (`subject_stored_gaps`).
+                        let fills = match &found_rows {
+                            Some((Some(rows), ..)) => Some(&rows.fills[1]),
+                            _ => None,
+                        };
                         let subject_row = (pair && !sbjct_letters.is_empty()).then(|| {
                             crate::report::query_anchored::LocRow {
                                 letters: sbjct_letters,
-                                residue: move |column: usize| sbjct_letters[column] != b'-',
+                                residue: move |column: usize| {
+                                    sbjct_letters[column] != b'-'
+                                        || fills.is_some_and(|fills| fills.contains(column as u32))
+                                },
                                 seq_range: (
                                     (s_start.min(s_end) - 1) as u64 + s_shift,
                                     (s_start.max(s_end) - 1) as u64 + s_shift,
@@ -1965,9 +1976,9 @@ fn pairwise_hits(
                 // A found query's identities are those of its rows' letters (as
                 // blast_formatter's, `found_query_rows`).
                 let num_ident = match &found_rows {
-                    Some((Some([query_row, subject_row]), ..)) => query_row
+                    Some((Some(rows), ..)) => rows.letters[0]
                         .iter()
-                        .zip(subject_row)
+                        .zip(&rows.letters[1])
                         .filter(|&(query, subject)| query.eq_ignore_ascii_case(subject))
                         .count(),
                     _ => payload.report_num_ident,
@@ -2024,8 +2035,10 @@ fn pairwise_hits(
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1765-1810 sets the HSP
                     // linked count; showalign.cpp:3595-3598 prints sum_n.
                     sum_n: Some(SumN::Linked(linked.num)),
-                    // No reader of these rows needs their gap residues (a PSSM query's): their
-                    // end gaps come from the edit script (`pairwise::row_spans`).
+                    // No writer of these rows needs their gap residues (a PSSM query's, a found
+                    // query's fills): their end gaps come from the edit script
+                    // (`pairwise::row_spans`); the masks read a found query's fills from its rows
+                    // (`found_query_rows`).
                     subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
                     query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
                     query_case: query_letters.case(),
@@ -2065,8 +2078,10 @@ fn pairwise_hits(
 /// `plus` in a record of `found`'s length that holds it, `seq_range::record_frame`) over the
 /// query's letters `query` (held from its record's offset) and `found`'s letters, which the
 /// display reads as the subject's nucleotides and translates in `display`
-/// (`aln_vec::read_aln_rows`, blast_formatter's reader): `None` where that translation throws
-/// (a slice clipped at `found`'s end that is not whole codons), whose HSP outfmt 0 skips.
+/// (`aln_vec::read_aln_rows`, blast_formatter's reader), with the columns of each row that the
+/// gap character fills past its Bioseq's end (`AlnRows::fills`: residues of the map, where the
+/// subject row's masks go): `None` where that translation throws (a slice clipped at `found`'s
+/// end that is not whole codons), whose HSP outfmt 0 skips.
 fn found_query_rows(
     found: &crate::report::shown_bioseq::FoundBioseq,
     (query, query_offset): (&[u8], usize),
@@ -2074,7 +2089,11 @@ fn found_query_rows(
     plus: bool,
     ops: &[GapEditOp],
     display: crate::algorithm::tblastx::report::DisplayCode,
-) -> Result<(Option<[Vec<u8>; 2]>, i32, usize)> {
+) -> Result<(
+    Option<crate::report::query_anchored::aln_vec::AlnRows>,
+    i32,
+    usize,
+)> {
     use crate::report::query_anchored::aln_vec::{read_aln_rows, AlnMap, MapBuffers};
     use crate::report::tabular_seqalign::{RowLetters, RowSequence, RowSource};
     let length = found.length();
@@ -2143,7 +2162,9 @@ fn found_query_rows(
             letters: RowSource::Held(letters, u64::try_from(offset)?),
             size: u64::try_from(offset + letters.len())?,
             protein: true,
-            // A protein's letters can hold a stored `-` (`RowSequence::gap_letters`).
+            // A protein's letters can hold a stored `-` (`RowSequence::gap_letters`). No reader
+            // here asks: the query's row is the search's, and the subject's is a translation
+            // (width 3), whose `-` columns are the fills (`AlnRows::fills`).
             gap_letters: true,
         })
     }
@@ -2152,12 +2173,7 @@ fn found_query_rows(
         subject: held(found.letters(), 0)?,
         codes: [None, Some(display)],
     };
-    // The rows' letters alone: TBLASTN's rows keep no stored gaps (`subject_stored_gaps`).
-    Ok((
-        read_aln_rows(&aln, &letters)?.map(|rows| rows.letters),
-        frame,
-        length,
-    ))
+    Ok((read_aln_rows(&aln, &letters)?, frame, length))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1490-1589;

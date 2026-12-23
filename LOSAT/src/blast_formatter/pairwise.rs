@@ -4649,26 +4649,26 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2003-2040
 /// The refusal of a query-anchored report (`view`) on which NCBI BLAST+ aborts or crashes, before
-/// the object's first byte, as the search programs refuse theirs (`pairwise::anchored_section_stop`,
-/// `pairwise::blastp_section_frees`) with the writer's HSPs (`pairwise::archive_section_aborts`
-/// for the untranslated sections): a section with a self-hit, whose merge leaves out the
-/// subject's rows, a translated section with a database subject that NCBI's scope finds as a
-/// query of the other molecule (`found_other`: `finds_other_molecule`, which
-/// `validate_object_hits` asks before it skips a section), whose merge NCBI may not finish
-/// (`query_anchored::merge_stop`), and an ungapped protein section whose HSP of length 0 the merge frees and reads. The
-/// self-hit's section is the one that the object's writer builds (`object_rows`: `rows`,
-/// `rows_nucleotide`; `db_subjects` for subjects of a database), of the block's query, whose
-/// record has `query_length` letters (the writer's `TblastxPairwiseQuery::query_length`,
-/// `validate_object_hits`). `parsed` holds the runs' subjects with parsed Seq-ids, whose hits
-/// join as the report's; the HSPs are the writer's (with the `seq_` scores that `-sorthits 3`
-/// compares, `build_query_hits`; those whose translated query row has neither strand listed in
-/// `strandless`, as `PairwiseConfig::strandless_query_rows`), its query rows of the other
-/// molecule `other_rows` marked (review R-L2Q-3a M-1: a protein query row's self-hit section at
-/// width 1 hid NCBI's abort), so a merge that fails on such a row gets the writer's refusal
-/// (`query_anchored::merge_stop`). `found` tells whether the Bioseqs that NCBI's scope finds for
-/// the query (`QueryEntry::found_protein`, which the translated sections read) and each subject
-/// (`section_found_proteins`) are proteins, which the section's merge reads as the report does
-/// (`Hsps::set_found`).
+/// the object's first byte, as the search programs refuse theirs
+/// (`pairwise::anchored_section_stop`, `pairwise::blastp_section_frees`) with the writer's HSPs
+/// (`pairwise::archive_section_aborts` for the untranslated sections): a section with a self-hit,
+/// whose merge leaves out the subject's rows, a translated section with a database subject that
+/// NCBI's scope finds as a query of the other molecule (`found_other`: `finds_other_molecule`,
+/// which `validate_object_hits` asks before it skips a section), whose merge NCBI may not finish
+/// (`query_anchored::merge_stop`), and an ungapped protein section whose HSP of length 0 the merge
+/// frees and reads. The self-hit's section is the one that the object's writer builds
+/// (`object_rows`: `rows`, `rows_nucleotide`; `db_subjects` for subjects of a database), of the
+/// block's query, whose record has `query_length` letters (the writer's
+/// `TblastxPairwiseQuery::query_length`, `validate_object_hits`). `parsed` holds the runs' subjects
+/// with parsed Seq-ids, whose hits join as the report's; the HSPs are the writer's (with the `seq_`
+/// scores that `-sorthits 3` compares, `build_query_hits`; those whose translated query row has
+/// neither strand listed in `strandless`, as `PairwiseConfig::strandless_query_rows`), its query
+/// rows of the other molecule `other_rows` marked (review R-L2Q-3a M-1: a protein query row's
+/// self-hit section at width 1 hid NCBI's abort), so a merge that fails on such a row gets the
+/// writer's refusal (`query_anchored::merge_stop`). `found` tells whether the Bioseqs that NCBI's
+/// scope finds for the query (`QueryEntry::found_protein`, which the translated sections read) and
+/// each subject (`section_found_proteins`) are proteins, which the section's merge reads as the
+/// report does (`Hsps::set_found`).
 #[allow(clippy::too_many_arguments)]
 fn refuse_anchored_aborts(
     view: PairwiseView,

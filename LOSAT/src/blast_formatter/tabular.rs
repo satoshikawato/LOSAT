@@ -1340,7 +1340,7 @@ pub(super) fn scope_index(subjects: &[Bioseq<'_>]) -> ScopeIndex {
 /// ([`LoaderRun::keep_first_ranks`], [`LoaderRun::object_ranks`]).
 fn request_ranks<'q>(
     queries: impl IntoIterator<Item = Bioseq<'q>>,
-    subjects: &[Bioseq<'_>],
+    subjects: &[Bioseq<'q>],
 ) -> HandleRanks {
     let queries = queries.into_iter().flat_map(Bioseq::ids);
     let subjects = subjects.iter().flat_map(|bioseq| bioseq.ids());

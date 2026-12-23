@@ -1624,7 +1624,18 @@ details > summary {
   flex-wrap: wrap;
 }
 
-.parameter-form .param-inline[data-kind='file'] .param-control > span:has(> .param-hint) {
+/* A file option's row outside Algorithm parameters (PSIBLAST's PHI pattern in Task Selection) wraps as it
+   does there: the box with its "?", or, when checked, the box and the file chosen beside it. In the one
+   column of `.param-control` the box and its "?" each took a line. */
+.param-row[data-kind='file'] .param-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+/* In either place the file's hint sentence and its "?" take a line of their own below the file. */
+.parameter-form .param-inline[data-kind='file'] .param-control > span:has(> .param-hint),
+.param-row[data-kind='file'] .param-control > span:has(> .param-hint) {
   flex: 1 0 100%;
 }
 

@@ -7,13 +7,14 @@
 //! TBLASTN, TBLASTX, RPSTBLASTN, PSI-TBLASTN).
 //!
 //! What a row reads of a Seq-align, in NCBI's order: its scores (`GetAlnScores`), the query's
-//! coverage (`hsp_percent_coverage`, else the span over the query's length; where a Std-seg's or
-//! discontinuous segments' query range throws, the query block's `catch` ends the row there:
-//! `RowPlan::leaves`), and where a field needs the alignment block its Dense-seg (a Dense-diag
-//! Seq-align's made by `CreateDensegFromDendiag`, a Std-seg Seq-align's by
-//! `CreateDensegFromStdseg`, of two nucleotide rows then `CreateTranslatedDensegFromNADenseg`;
-//! of discontinuous segments NCBI's exception, `RowPlan::counts_stop`), reversed where it is not
-//! translated and its first strand is minus, as `CAlnVec` reads it
+//! coverage (`hsp_percent_coverage`, else the span over the query's length; where a Std-seg's,
+//! discontinuous segments' or a Dense-seg's without segments query range throws, the query
+//! block's `catch` ends the row there: `RowPlan::leaves`), and where a field needs the alignment
+//! block its Dense-seg (a Dense-diag Seq-align's made by `CreateDensegFromDendiag`, a Std-seg
+//! Seq-align's by `CreateDensegFromStdseg`, of two nucleotide rows then
+//! `CreateTranslatedDensegFromNADenseg`; of discontinuous segments NCBI's exception, of a
+//! Dense-seg without segments the stop of its first read, `RowPlan::counts_stop`), reversed where
+//! it is not translated and its first strand is minus, as `CAlnVec` reads it
 //! (`query_anchored::aln_vec::AlnMap`: the lengths, the rows' letters translated on a row of width
 //! 3 with the formatter's genetic codes, and the coordinates and frames).
 
@@ -29,7 +30,7 @@ use crate::report::query_anchored::{pair_plus, Denseg, SeqKey, Sequences};
 use crate::report::serial::seqalign::{
     translate_na_to_aa_exception, unknown_genetic_code_exception, Strand,
 };
-use crate::report::serial::seqalign_read::{PairDenseg, ReadAlign, ReadStop};
+use crate::report::serial::seqalign_read::{NoneRead, PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular::{SubjectFetch, TabularField, TabularHsp, TabularSpec};
 use crate::seqid::defline_set::{compare, Sic};
 use TabularField::*;
@@ -207,17 +208,20 @@ pub(crate) struct RowPlan {
     /// `x_ResetFields`' 0 for the rest.
     pub(crate) leaves: bool,
     /// Where the counts' block opens on discontinuous segments: `GetDenseg`'s exception
-    /// (`ReadAlign::dense_seg`), which the driver raises after the subject block and the
-    /// lengths, where NCBI meets it (tabular.cpp:932-933).
+    /// (`ReadAlign::dense_seg`); on a Dense-seg without segments: the stop of its first read
+    /// (`none_counts_read`, `ReadAlign::none_read`). The driver raises it after the subject block
+    /// and the lengths, where NCBI meets it (tabular.cpp:932-933, 948-1062).
     pub(crate) counts_stop: Option<ReadStop>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:776-905
 /// The plan of the row of `align` whose scores are `scores`: the query block's coverage
-/// (`x_SetQueryCovSeqalign`; a Std-seg's or discontinuous segments' query range that throws ends
-/// the row there, `RowPlan::leaves`) and whether the counts' block opens (`opens_counts`), whose
-/// Dense-seg it reads (`ReadAlign::dense_seg`, whose exceptions are NCBI's, after the rows
-/// before; that of discontinuous segments is `RowPlan::counts_stop`). A BLASTN row
+/// (`x_SetQueryCovSeqalign`; a Std-seg's, discontinuous segments' or a Dense-seg's without
+/// segments query range that throws ends the row there, `RowPlan::leaves`) and whether the
+/// counts' block opens (`opens_counts`), whose Dense-seg it reads (`ReadAlign::dense_seg`,
+/// whose exceptions are NCBI's, after the rows before; that of discontinuous segments, and the
+/// first read of a Dense-seg without segments, `none_counts_read`, are `RowPlan::counts_stop`).
+/// A BLASTN row
 /// (`no_fetch`) that prints a count of identities that the Seq-align does not hold (`nident`,
 /// `pident`, `mismatch` from NCBI's -1) is refused: the shared writer counts identities without
 /// a sign.
@@ -245,11 +249,15 @@ pub(crate) fn row_plan(
         return Ok(plan(-1, None, true));
     }
     let disc = align.variant() == "disc";
+    // A Dense-seg without segments, whose reads are `ReadAlign::none_read`'s (an empty list of
+    // Dense-diags never reaches a writer).
+    let none = align.variant() == "denseg" && align.segments_none();
     // The coverage of the query block (`x_SetQueryCovSeqalign`) reads the Seq-align's range
-    // of the query: a Std-seg's or discontinuous segments' own (`ReadAlign::row_range`, whose
-    // exceptions the block's `catch` of a `CException` catches), else its Dense-seg's.
+    // of the query: a Std-seg's, discontinuous segments' or a Dense-seg's without segments own
+    // (`ReadAlign::row_range`, whose exceptions the block's `catch` of a `CException`
+    // catches), else its Dense-seg's.
     let mut ds = None;
-    let qcovhsp = if disc || align.variant() == "std" {
+    let qcovhsp = if disc || none || align.variant() == "std" {
         if query_block {
             match query_coverage_per_hsp(align, None, ctx.query_length) {
                 Ok(qcovhsp) => qcovhsp,
@@ -280,6 +288,12 @@ pub(crate) fn row_plan(
             ..plan(qcovhsp, None, false)
         });
     }
+    if none {
+        return Ok(RowPlan {
+            counts_stop: align.none_read(none_counts_read(spec, ctx.no_fetch)),
+            ..plan(qcovhsp, None, false)
+        });
+    }
     let ds = match ds {
         Some(ds) => ds,
         None => align.dense_seg(ctx.nucleotide[0] && ctx.nucleotide[1])?,
@@ -294,6 +308,44 @@ pub(crate) fn row_plan(
         ));
     }
     Ok(plan(qcovhsp, Some(ds), false))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:959-1094
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1107
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:199-224
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:241-250
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:664-694
+/// The first read of the counts' block of a Dense-seg without segments by the fields of `spec`
+/// (`no_fetch`: BLASTN's formatter, which reads no letters for the counts), in NCBI's order:
+/// the lengths (`GetAlignLengths`, whose `GetSeqAlnRange` of the query row GCC evaluates from
+/// its stop, the query row's last segment with letters), the letters (`GetWholeAlnSeqString`,
+/// which reads the last column first), the query's ends (`CAlnMap::GetSeqStart` of the query
+/// row, its first segment with letters), the subject's (after the strands of the Dense-seg, plus
+/// where it has none: `CAlnMap::GetSeqStart` of the subject row); the strands alone where the
+/// block reads none of them (`nident` alone without letters), whose row shows the Seq-align's
+/// count of identities and the 0s of the rest.
+fn none_counts_read(spec: &TabularSpec, no_fetch: bool) -> NoneRead {
+    if spec.has_any(&[
+        AlignmentLength,
+        Gaps,
+        Mismatches,
+        PercentPositives,
+        PercentIdentical,
+        GapOpenings,
+    ]) {
+        NoneRead::RowSeg {
+            row: 0,
+            left: false,
+        }
+    } else if reads_letters(spec, no_fetch) {
+        NoneRead::AlnStop
+    } else if spec.has_any(&[QueryStart, QueryEnd, QueryFrame, Frames]) {
+        NoneRead::RowSeg { row: 0, left: true }
+    } else if spec.has_any(&[SubjectStart, SubjectEnd, SubjectFrame, SubjectStrand]) {
+        NoneRead::RowSeg { row: 1, left: true }
+    } else {
+        NoneRead::Strands
+    }
 }
 
 impl RowPlan {

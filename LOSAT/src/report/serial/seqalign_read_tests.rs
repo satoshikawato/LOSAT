@@ -973,6 +973,85 @@ fn a_dense_seg_without_segments_reads_ncbis_range_exception_and_plus_strands() {
     }
 }
 
+// The reads that NCBI's writers make of a Dense-seg without segments before its alignment (line
+// WQA item D63-n0), each as its code path gives it (`ReadAlign::none_read`): `GetSeqStart`'s
+// exception (`Dense_seg.cpp:197`), `CAlnMap`'s first or last segment with letters of a row
+// (`alnmap.cpp:732, 753`), the last column (no defined result) and the strands alone (a value).
+// A set but empty list of strands has no first strand (`GetStrands().front()`): no defined
+// result, whatever the read. A Dense-seg of a segment, its rows not two, and a Seq-align of other
+// segments are not read here.
+#[test]
+fn the_reads_of_a_dense_seg_without_segments_are_ncbis() {
+    use crate::algorithm::blastn::left_of_query::dense_seg_empty_row_start;
+    use crate::report::serial::seqalign::aln_vec_row_gaps_only;
+    const ROW_SEG_00: NoneRead = NoneRead::RowSeg {
+        row: 0,
+        left: false,
+    };
+    const ROW_SEG_01: NoneRead = NoneRead::RowSeg { row: 0, left: true };
+    const ROW_SEG_11: NoneRead = NoneRead::RowSeg { row: 1, left: true };
+    const READS: [NoneRead; 5] = [
+        NoneRead::Strands,
+        NoneRead::SeqStart,
+        ROW_SEG_00,
+        ROW_SEG_01,
+        NoneRead::AlnStop,
+    ];
+    let none = denseg_align(0, "", "", "");
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &none)], false);
+    let exception = |read_one: NoneRead| match read[0].none_read(read_one) {
+        Some(ReadStop::Stop(Stop::Exception(exception))) => exception,
+        other => panic!("{read_one:?}: {other:?}"),
+    };
+    assert!(read[0].none_read(NoneRead::Strands).is_none());
+    assert_eq!(exception(NoneRead::SeqStart), dense_seg_empty_row_start());
+    assert_eq!(exception(NoneRead::SeqStart).site().line, 197);
+    for (read_one, row, left, line) in [
+        (ROW_SEG_00, 0, false, 753),
+        (ROW_SEG_01, 0, true, 732),
+        (ROW_SEG_11, 1, true, 732),
+    ] {
+        assert_eq!(exception(read_one), aln_vec_row_gaps_only(row, left));
+        assert_eq!(exception(read_one).site().line, line, "{read_one:?}");
+    }
+    assert_eq!(
+        stop_words(read[0].none_read(NoneRead::AlnStop).unwrap()),
+        "the last segment of an alignment without one"
+    );
+    // A set but empty list of strands: no first strand, before any other read.
+    let empty_strands = denseg_align(0, "", "", ", strands { }");
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &empty_strands)], false);
+    assert!(read[0].segments_none());
+    for read_one in READS {
+        assert_eq!(
+            stop_words(read[0].none_read(read_one).unwrap()),
+            "the first strand of a Dense-seg's empty list of strands",
+            "{read_one:?}"
+        );
+    }
+    // Its rows are checked first, as `pair_dense_seg` checks them.
+    let three_rows = value(
+        "Seq-align ::= { type partial, dim 2, segs denseg { dim 3, numseg 0, ids { local str \
+         \"q1\", local str \"s1\" }, starts { }, lens { } } }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &three_rows)], false);
+    assert_eq!(
+        stop_words(read[0].none_read(NoneRead::SeqStart).unwrap()),
+        "an alignment of other than two rows"
+    );
+    // Seq-aligns with segments, and an empty list of Dense-diags, are read by `dense_seg`.
+    for align in [
+        denseg_align(1, "0, 0", "4", ""),
+        denseg_align(1, "0, 0", "4", ", strands { plus, plus }"),
+        dendiag_align(&[]),
+    ] {
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+        for read_one in READS {
+            assert!(read[0].none_read(read_one).is_none(), "{read_one:?}");
+        }
+    }
+}
+
 // An empty list of Dense-diags (line WQA item D63-n0) is read as NCBI reads it: `GetSeqRange`
 // combines no Dense-diag's range (the empty range), `GetSeqStrand` reads `front()` of the empty
 // list (no defined result), as does its pair Dense-seg (`CAlnMap` of no segment). Dense-diags

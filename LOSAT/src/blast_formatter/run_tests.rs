@@ -375,12 +375,21 @@ fn a_web_run_s_sam_names_its_words_and_a_library_call_none() {
 /// Loads the `blastn_subject_mixnh.asn` fixture together with the byte range of its first
 /// `segs denseg { ... }` block.
 fn mixnh_first_denseg() -> (String, usize, usize) {
+    mixnh_denseg(0)
+}
+
+/// Loads the `blastn_subject_mixnh.asn` fixture together with the byte range of its `segs denseg
+/// { ... }` block `n` (from 0).
+fn mixnh_denseg(n: usize) -> (String, usize, usize) {
     let text = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/archive_read/blastn_subject_mixnh.asn"
     ))
     .expect("the fixture");
-    let start = text.find("segs denseg {").expect("first denseg");
+    let (start, _) = text
+        .match_indices("segs denseg {")
+        .nth(n)
+        .expect("the denseg");
     let end = start
         + text[start..]
             .find("\n        }\n      }")
@@ -437,6 +446,132 @@ fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
             && err.contains("Seq-align range: Row is empty"),
         "{err}"
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:214-243, 747-760
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:948-1062
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-754
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-199
+// A Dense-seg Seq-align without segments (`numseg 0`, line WQA item D63-n0) as the second hit of
+// Query_2: each writer reads it as NCBI's code path does. Tabular: the first read of the counts'
+// block by the fields (the lengths: the query row's last segment with letters; the query's ends:
+// its first; the subject's ends: the subject row's first; each NCBI's exception after the rows
+// before, exit status 255), the letters' last column (no defined result: refused before any
+// output), `nident` alone (no read: the Seq-align's count of identities). BLAST XML and the JSON
+// stream: `GetSeqStart`'s exception ("Row is empty"), which the query's report catches (exit
+// status 0, the next query's report follows). A list of strands set but empty has no first
+// strand (no defined result), nor has the sort of `-sorthits` its columns: both refused.
+#[test]
+fn a_dense_seg_without_segments_is_read_as_each_ncbi_writer_reads_it() {
+    let (text, start, end) = mixnh_denseg(1);
+    let none = |more: &str| {
+        format!(
+            "{}segs denseg {{\n          dim 2,\n          numseg 0,\n          ids {{\n            \
+             local str \"Query_2\",\n            local str \"Subject_7\"\n          }},\n          \
+             starts {{ }},\n          lens {{ }}{more}\n        }}{}",
+            &text[..start],
+            &text[end..]
+        )
+    };
+    let archive = none("");
+    let empty_strands = none(",\n          strands { }");
+    // Every run first, shown where an assertion fails.
+    let runs: Vec<(&str, &[&str], (i32, String, String))> = [
+        ("", &["-outfmt", "6"][..]),
+        ("", &["-outfmt", "6 sseqid qstart"]),
+        ("", &["-outfmt", "6 sseqid sstart"]),
+        ("", &["-outfmt", "6 qseq"]),
+        ("", &["-outfmt", "6 sseqid nident"]),
+        ("", &["-outfmt", "5"]),
+        ("", &["-outfmt", "15"]),
+        ("", &["-sorthits", "3", "-outfmt", "0"]),
+        (",strands { }", &["-outfmt", "6 sseqid nident"]),
+        (",strands { }", &["-outfmt", "5"]),
+    ]
+    .into_iter()
+    .map(|(more, words)| {
+        let mut line = vec!["-archive", "-"];
+        line.extend_from_slice(words);
+        let input = if more.is_empty() {
+            &archive
+        } else {
+            &empty_strands
+        };
+        (more, words, run_words(&line, input.as_bytes()))
+    })
+    .collect();
+    for (more, words, (status, out, err)) in &runs {
+        let head: Vec<&str> = out.lines().take(3).collect();
+        eprintln!("{more}{words:?}: {status}\n{head:?}\n{err}");
+    }
+    let run = |at: usize| &runs[at].2;
+    // The rows before it, then NCBI's exception of its first read.
+    for (at, words) in [
+        (
+            0,
+            "Alignment row stop: Invalid Dense-seg: Row 0 contains gaps only.",
+        ),
+        (
+            1,
+            "Alignment row start: Invalid Dense-seg: Row 0 contains gaps only.",
+        ),
+        (
+            2,
+            "Alignment row start: Invalid Dense-seg: Row 1 contains gaps only.",
+        ),
+    ] {
+        let (status, out, err) = run(at);
+        assert_eq!(*status, 255, "{at}");
+        assert_eq!(out.lines().count(), 1, "{at}");
+        assert!(out.contains("dup9\t"), "{at}");
+        assert!(err.contains(words), "{at}");
+    }
+    // The letters' last column: no defined result, refused before any output.
+    let (status, out, err) = run(3);
+    assert_eq!((*status, out.as_str()), (1, ""));
+    assert!(err.contains("the last segment of an alignment without one"));
+    // `nident` alone: the Seq-align's count of identities.
+    let (status, out, _) = run(4);
+    assert_eq!(*status, 0);
+    let rows: Vec<&str> = out.lines().take(2).collect();
+    assert_eq!(rows, ["dup9\t595", "dup1\t595"]);
+    // BLAST XML: hit 1 of Query_2, then the caught exception; Query_3's report follows.
+    let (status, out, err) = run(5);
+    assert_eq!(*status, 0);
+    let iteration_2 = out
+        .split("<Iteration_iter-num>2</Iteration_iter-num>")
+        .nth(1)
+        .and_then(|rest| {
+            rest.split("<Iteration_iter-num>3</Iteration_iter-num>")
+                .next()
+        })
+        .unwrap_or_else(|| panic!("{out}"));
+    assert_eq!(iteration_2.matches("<Hit_num>").count(), 1, "{out}");
+    assert!(
+        iteration_2.ends_with("</Hit>\n\n<Iteration>\n  "),
+        "{iteration_2}"
+    );
+    assert!(
+        err.contains("Error: Cannot write a query to the XML report:")
+            && err.contains("Dense-seg start: Row is empty")
+    );
+    let (status, _, err) = run(6);
+    assert_eq!(*status, 0);
+    assert!(err.contains("Dense-seg start: Row is empty"));
+    // The sort's columns: no defined result, refused before any output.
+    let (status, out, err) = run(7);
+    assert_eq!((*status, out.as_str()), (1, ""));
+    assert!(err.contains("the last segment of an alignment without one"));
+    // No first strand of an empty list: no defined result.
+    for at in [8, 9] {
+        let (status, out, err) = run(at);
+        assert_eq!(*status, 1, "{at}");
+        assert!(!out.contains("dup1"), "{at}");
+        assert!(
+            err.contains("the first strand of a Dense-seg's empty list of strands"),
+            "{at}"
+        );
+    }
 }
 
 // No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40):

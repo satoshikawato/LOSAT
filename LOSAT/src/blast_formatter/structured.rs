@@ -69,7 +69,7 @@ use crate::report::record::ProgramType;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign::Strand;
-use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
+use crate::report::serial::seqalign_read::{read_set, NoneRead, PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular_seqalign::GeneticCodes;
 use crate::report::tabular_seqalign::{pair_denseg, row_extent};
 use crate::seqdb::{SeqDb, SeqType};
@@ -2400,6 +2400,16 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         // A Std-seg (`kTranslated`) of a nucleotide query and subject (`both_na`) is TBLASTX's:
         // `CreateTranslatedDensegFromNADenseg`; `kIsBlastn` is `both_na` of a Seq-align that is not.
         let translated = align.variant() == "std";
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:186-187, 214-215, 238-243
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:174-175, 202-203, 226-231
+        // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:1457-1500, 1552-1557
+        // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:1867-1900, 1995-2000
+        // A Dense-seg without segments is the HSP's own: after its strands, its gaps and its
+        // length (0), `GetSeqStart` of the query row throws ("Row is empty"), which the query's
+        // `catch` catches (`ReadAlign::none_read`).
+        if let Some(stop) = align.none_read(NoneRead::SeqStart) {
+            return Err(caught_read_stop(stop));
+        }
         let ds = align.dense_seg(both_na).map_err(caught_read_stop)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:241-246
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:229-234

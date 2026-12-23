@@ -1385,7 +1385,7 @@ pub(super) fn print_object(
         if let Some(stop) = unconverted {
             catch_up_tables!(runs.len());
             if sort.sorts() {
-                stopped = Some((q, super::archive::stop_error(stop), true));
+                stopped = Some((q, report_stop(stop)?, true));
                 break 'queries;
             }
             if end.is_none() {
@@ -3661,28 +3661,41 @@ fn build_query_hits<'r>(
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
+/// The end of the report at a stop (`stop`) of a read that NCBI makes after the query's `Query=`
+/// block, before its alignments (the sort of `-sorthits` or `-sorthsps` above 0, the description
+/// table): one of NCBI's exceptions (`archive::stop_error`), which the report writes after the
+/// query's `Query=` lines; a stop that NCBI has no result for (`stop_error`'s refusals: a null
+/// pointer, an `abort`, a read of memory the input does not decide) is refused before any
+/// output, as the plan's refusals.
+fn report_stop(stop: Stop) -> Result<anyhow::Error> {
+    match stop {
+        Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. } => {
+            Ok(super::archive::stop_error(stop))
+        }
+        other => Err(super::archive::stop_error(other)),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1082-1128
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
-/// The end of the report at a Seq-align whose Seq-ids do not read (`stop`): one of NCBI's
-/// exceptions (`archive::stop_error`) where NCBI reads them after the query's `Query=` block
-/// (`read_by_table`): the sort of `-sorthits` or `-sorthsps` above 0 reads every Seq-align's, the
-/// description table those of its first `-num_descriptions` subjects and the first Seq-align of
-/// the next. A Seq-align past them is read by the alignments' display, which is refused, as the
-/// stops NCBI has no result for.
+/// The end of the report at a Seq-align whose Seq-ids do not read (`stop`): `report_stop`'s
+/// where NCBI reads them after the query's `Query=` block (`read_by_table`): the sort of
+/// `-sorthits` or `-sorthsps` above 0 reads every Seq-align's, the description table those of
+/// its first `-num_descriptions` subjects and the first Seq-align of the next. A Seq-align past
+/// them is read by the alignments' display, which is refused, as the stops NCBI has no result
+/// for.
 fn ids_stop(stop: Stop, read_by_table: bool) -> Result<anyhow::Error> {
     match stop {
         Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. }
-            if read_by_table =>
+            if !read_by_table =>
         {
-            Ok(super::archive::stop_error(stop))
-        }
-        Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. } => {
             Err(refused(
                 "a Seq-align whose Seq-ids do not read past the Seq-aligns of the description \
                  table, which NCBI BLAST+'s alignment display reads",
             ))
         }
-        other => Err(super::archive::stop_error(other)),
+        other => report_stop(other),
     }
 }
 
@@ -3964,7 +3977,7 @@ fn check_deferred(
                 pq.placeholders = placeholders;
                 None
             }
-            SortedConversions::Stop(stop) => Some((q, super::archive::stop_error(stop), true)),
+            SortedConversions::Stop(stop) => Some((q, report_stop(stop)?, true)),
         };
         // The report ends at this query, after its alignments' display or with the sort's stop
         // after its `Query=` lines: no later query's report, nor its sources.
@@ -4030,12 +4043,8 @@ fn table_end(
         let to = align_s_idx.partition_point(|&s_idx| (s_idx as usize) <= at);
         let run = &aligns[from..to];
         match table_reads(run) {
-            Err(ReadStop::Stop(
-                stop @ (Stop::Exception(_)
-                | Stop::InvalidSelection { .. }
-                | Stop::Unassigned { .. }),
-            )) => return Ok(Some(super::archive::stop_error(stop))),
-            Err(other) => return Err(read_stop(other)),
+            Err(ReadStop::Stop(stop)) => return report_stop(stop).map(Some),
+            Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
             Ok(read) => {
                 *display_disc |= !read && run.iter().any(|align| align.variant() == "disc");
                 *table_read += 1;

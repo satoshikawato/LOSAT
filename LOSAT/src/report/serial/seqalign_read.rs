@@ -21,7 +21,7 @@ use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::{IntList, V};
 use crate::report::serial::asn_types::{Value, M};
 use crate::report::serial::seqalign::{
-    row_range_exception, seq_align_exception, RowRangeError, Strand,
+    aln_vec_row_gaps_only, row_range_exception, seq_align_exception, RowRangeError, Strand,
 };
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::ParsedSeqId;
@@ -1268,9 +1268,35 @@ fn check_counts(numseg: usize, starts: usize) -> Result<(), ReadStop> {
         ));
     }
     if numseg == 0 {
-        return Err(Stop::Undefined("the last segment of an alignment without one").into());
+        return Err(Stop::Undefined(NO_LAST_SEGMENT).into());
     }
     Ok(())
+}
+
+/// `CAlnMap`'s last segment of an alignment without segments (`GetAlnStop` without a segment
+/// reads the stop of the segment before the first): no defined result.
+const NO_LAST_SEGMENT: &str = "the last segment of an alignment without one";
+
+/// The first strand of a Dense-seg's set but empty list of strands (`GetStrands().front()`): no
+/// defined result.
+const NO_FIRST_STRAND: &str = "the first strand of a Dense-seg's empty list of strands";
+
+/// A read of a Dense-seg without segments that a writer makes before its alignment
+/// (`ReadAlign::none_read`), each as NCBI's code path gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoneRead {
+    /// The strands alone, which every writer reads first: no stop where they are not set.
+    Strands,
+    /// `CDense_seg::GetSeqStart` of a row (`CSeq_align::GetSeqStart`): no segment with letters,
+    /// its exception "Row is empty" (Dense_seg.cpp:197).
+    SeqStart,
+    /// `CAlnMap`'s first (`left`, `x_GetSeqLeftSeg`) or last (`x_GetSeqRightSeg`) segment with
+    /// letters of the row `row`: none, its exception that the row has gaps only
+    /// (alnmap.cpp:732, 753).
+    RowSeg { row: usize, left: bool },
+    /// `CAlnMap::GetAlnStop()`, the last column: its last segment of none (`NO_LAST_SEGMENT`),
+    /// as `ReadAlign::dense_seg` stops.
+    AlnStop,
 }
 
 /// That a pair Dense-seg's starts `starts` (two per segment, in their cells) and lengths `lens`, of
@@ -1593,14 +1619,56 @@ impl<'a> ReadAlign<'a> {
         if self.segs_variant == SegsVariant::Dendiag {
             return Ok(EMPTY_RANGE);
         }
+        self.none_rows()?;
+        Err(
+            Stop::Exception(crate::algorithm::blastn::left_of_query::dense_seg_empty_row_stop())
+                .into(),
+        )
+    }
+
+    /// The two rows of a Dense-seg without segments, checked as `pair_dense_seg` checks them.
+    fn none_rows(&self) -> Result<(), ReadStop> {
         check_rows(
             self.segs_view(),
             member::dense_seg::DIM,
             member::dense_seg::IDS,
-        )?;
-        Err(
-            Stop::Exception(crate::algorithm::blastn::left_of_query::dense_seg_empty_row_stop())
-                .into(),
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:214-215
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:202-203
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:948-949
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:252-256
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-199
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:42-60, 716-754
+    // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:488-497, 599-603, 664-694
+    /// The stop of the read `read` of a Dense-seg without segments (`segments_none`) where a
+    /// writer reads it before the alignment, `None` where it gives a value; `None` for every
+    /// other Seq-align (its reads are `dense_seg`'s; an empty list of Dense-diags never reaches
+    /// a writer: its Seq-ids throw first, `seq_id`). The writers read the strands first, to
+    /// reverse a minus query row (`IsSetStrands()`, then `GetStrands().front()`): a list of
+    /// strands that is set but empty has no first one (`NO_FIRST_STRAND`). `CAlnMap` of no
+    /// segment is made without a read, each row plus (its strands are none). The one owner of
+    /// those reads for the writers.
+    pub(crate) fn none_read(&self, read: NoneRead) -> Option<ReadStop> {
+        if self.segs_variant != SegsVariant::Denseg || !self.segments_none() {
+            return None;
+        }
+        if let Err(stop) = self.none_rows() {
+            return Some(stop);
+        }
+        if self.segs_view().get(member::dense_seg::STRANDS).is_some() {
+            return Some(Stop::Undefined(NO_FIRST_STRAND).into());
+        }
+        use crate::algorithm::blastn::left_of_query::dense_seg_empty_row_start;
+        Some(
+            match read {
+                NoneRead::Strands => return None,
+                NoneRead::SeqStart => Stop::Exception(dense_seg_empty_row_start()),
+                NoneRead::RowSeg { row, left } => Stop::Exception(aln_vec_row_gaps_only(row, left)),
+                NoneRead::AlnStop => Stop::Undefined(NO_LAST_SEGMENT),
+            }
+            .into(),
         )
     }
 

@@ -27,8 +27,9 @@
 //   `> s1 first subject`, `>`); an interval is `>{id}:{from}-{to} {title}`, where {title} is the line after the spaces
 //   it begins with, without that ID and the one space after it where it begins with the ID (other spaces stay:
 //   `>s4  two spaces` gives `>s4:31-100  two spaces`), and the whole line after those spaces where it does not
-//   (`TPA: a third party`, which the results show as `a`); no space follows the interval where the title is empty
-//   (`>s1:43-152 first subject`, `>BL_ORD_ID:1:21-105`, `>unnamed:21-105`, `>gnl|BL_ORD_ID|1:21-105`).
+//   (`TPA: a third party`, which the results show as `a`), so ` s1 first subject` gives `>s1:43-152 first subject`;
+//   no space follows the interval where the title is empty (`>BL_ORD_ID:1:21-105`, `>unnamed:21-105`,
+//   `>gnl|BL_ORD_ID|1:21-105`).
 //
 // Letters are wrapped at 80 per line, as in NCBI's files. `extractionFasta` writes the sequences as it reads the letters: each record is
 // read once for all its sequences, and a sequence longer than one read is written in parts, so what is held does not

@@ -86,7 +86,6 @@ fn document(
         key: SamKey::Own(0),
         index: 0,
         length: 60,
-        empty_handle: None,
     };
     let subject = SamSequence {
         record: SamId::Subject(SubjectRecord {
@@ -98,7 +97,6 @@ fn document(
         key: SamKey::Own(0),
         index: 0,
         length: 100,
-        empty_handle: None,
     };
     let mut document = SamDocument::new(spec, "2.17.0+", cl.map(<[u8]>::to_vec));
     document
@@ -266,7 +264,6 @@ fn query_seq(index: usize, id: &'static str) -> SamSequence<'static> {
         key: SamKey::Own(index as u64),
         index,
         length: 60,
-        empty_handle: None,
     }
 }
 
@@ -281,7 +278,6 @@ fn subject_seq(index: usize, id: &'static str) -> SamSequence<'static> {
         key: SamKey::Own(index as u64),
         index,
         length: 100,
-        empty_handle: None,
     }
 }
 
@@ -363,12 +359,14 @@ fn the_default_mode_sorts_a_querys_records_stably_by_start_then_evalue() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-235
-// A subject whose Bioseq handle is empty (`EmptyHandle`, line DBID item pdbblank): as the target,
+// A subject whose Bioseq handle is empty (`SamKey::Empty`, line DBID item pdbblank; the key that
+// `database_reference` gives only where the scope finds no query's Bioseq): as the target,
 // no clip after its range (NCBI reads no `GetBioseqLength`) and, with `SQ`, an `N` for each letter
 // of its range; as the reference (`SR`), NCBI's `@SQ` line reads the length of the empty handle
 // (a null pointer exception): LOSAT refuses there, after the records before it.
 #[test]
 fn a_subject_with_an_empty_handle_has_no_back_clip_n_letters_and_stops_as_a_reference() {
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
     use crate::seqid::model::ObjectId;
     use crate::seqid::ParsedSeqId;
     let ops = [GapEditOp::Sub(10)];
@@ -376,22 +374,47 @@ fn a_subject_with_an_empty_handle_has_no_back_clip_n_letters_and_stops_as_a_refe
         ObjectId::Str(b"blank".to_vec()),
     ));
     assert!(blank.empty_handle());
+    let oids = crate::seqdb::OidMap::unrestricted();
+    let (_, key) = database_reference(Some(&blank), None, oids, 4);
+    assert!(
+        matches!(key, SamKey::Empty(EmptyHandle { subject, oid })
+            if std::ptr::eq(subject, &blank) && oid == oids.oid(4)),
+        "{key:?}"
+    );
     let empty = SamSequence {
-        empty_handle: EmptyHandle::of(
-            Some(&blank),
-            false,
-            crate::seqdb::OidMap::unrestricted().oid(4),
-        ),
+        key,
         ..subject_seq(1, "Subject_2")
     };
-    assert!(empty.empty_handle.is_some());
-    // The scope finds a query's Bioseq for the id: not empty.
-    assert!(EmptyHandle::of(
-        Some(&blank),
-        true,
-        crate::seqdb::OidMap::unrestricted().oid(4)
+    // The scope finds a query's Bioseq for the id: that Bioseq is the reference, not empty.
+    let query_ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![db_id("gb|AB000002.3|")],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    let found = crate::report::shown_bioseq::FoundBioseq::of_query(
+        crate::report::query_bioseq::QueryRecordRef {
+            believed: Some(&query_ids),
+            local_id: "Query_1",
+            title: b"q",
+            length: 8,
+            letters: b"ACGTACGT",
+        },
+        false,
     )
-    .is_none());
+    .expect("a query Bioseq");
+    let (_, key) = database_reference(Some(&blank), Some(&found), oids, 4);
+    assert!(matches!(key, SamKey::Found { .. }), "{key:?}");
+    // A sequence that the scope gets keeps its own key.
+    let plain = crate::report::db_subject::ParsedSubject::new(DeflineSet {
+        deflines: vec![BlastDefline {
+            ids: vec![db_id("gb|AB000003.1|")],
+            ..BlastDefline::default()
+        }],
+        utf8: false,
+    })
+    .unwrap();
+    assert!(!plain.empty_handle());
+    let (_, key) = database_reference(Some(&plain), None, oids, 4);
+    assert!(matches!(key, SamKey::Own(4)), "{key:?}");
     let subjects = [subject_seq(0, "Subject_1"), empty];
     let hsps = [
         hsp((0, 10), (5, 15), 1, 10, &ops),
@@ -756,7 +779,6 @@ fn tbx_document(hsps: &[HspRecord<'_>]) -> (String, usize) {
         key: SamKey::Own(0),
         index: 0,
         length: 600,
-        empty_handle: None,
     };
     let subject = |index: usize, id: &'static str| SamSequence {
         record: SamId::Subject(SubjectRecord {
@@ -768,7 +790,6 @@ fn tbx_document(hsps: &[HspRecord<'_>]) -> (String, usize) {
         key: SamKey::Own(index as u64),
         index,
         length: 700,
-        empty_handle: None,
     };
     let subjects = [subject(0, "Subject_1"), subject(1, "Subject_2")];
     let mut document = SamDocument::new(SamSpec::default(), "2.17.0+", None)
@@ -916,7 +937,6 @@ fn a_subject_past_int4_has_its_positions_and_clips_as_values() {
                 key: SamKey::Own(0),
                 index: 0,
                 length: 60,
-                empty_handle: None,
             };
             let subject = SamSequence {
                 record: SamId::Subject(SubjectRecord {
@@ -928,7 +948,6 @@ fn a_subject_past_int4_has_its_positions_and_clips_as_values() {
                 key: SamKey::Own(0),
                 index: 0,
                 length,
-                empty_handle: None,
             };
             let hsp = HspRecord {
                 s_offset: start,
@@ -1063,7 +1082,7 @@ fn db_id(text: &str) -> ParsedSeqId {
 }
 
 /// An `SR` reference named by `id`, told apart in `@SQ` by its length `length`.
-fn reference<'a>(length: SubjectPos, id: SeqId<'a>, key: SamKey) -> SamSequence<'a> {
+fn reference<'a>(length: SubjectPos, id: SeqId<'a>, key: SamKey<'a>) -> SamSequence<'a> {
     SamSequence {
         record: SamId::Subject(SubjectRecord {
             id,
@@ -1074,7 +1093,6 @@ fn reference<'a>(length: SubjectPos, id: SeqId<'a>, key: SamKey) -> SamSequence<
         key,
         index: 0,
         length,
-        empty_handle: None,
     }
 }
 
@@ -1316,7 +1334,6 @@ fn the_sq_lines_deduplicate_parsed_ids_by_seq_id_handle() {
             key: SamKey::Own(index as u64),
             index,
             length: 60,
-            empty_handle: None,
         };
         document
             .query(&run_record(), &query, &subjects, &hsps, &mut NoLetters)

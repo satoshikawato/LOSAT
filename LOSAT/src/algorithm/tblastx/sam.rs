@@ -28,8 +28,8 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::sam::{
-    database_reference, fasta_sam_id, record_reference, EmptyHandle, FoundLetters, SamDocument,
-    SamFinds, SamId, SamKey, SamLetters, SamRow, SamSequence, SamSpec,
+    database_reference, fasta_sam_id, record_reference, FoundLetters, SamDocument, SamFinds, SamId,
+    SamKey, SamLetters, SamRow, SamSequence, SamSpec,
 };
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -200,7 +200,7 @@ pub(crate) fn write_tblastx_sam(
         found_subjects.clear();
         for (record, &s_idx) in subject_records.iter().zip(&subject_indexes) {
             let seen = (finds.of)(q_idx, s_idx);
-            let ((id, key), length, empty_handle) = match subjects {
+            let ((id, key), length) = match subjects {
                 SeqalignSubjects::Records {
                     records,
                     placements,
@@ -208,21 +208,21 @@ pub(crate) fn write_tblastx_sam(
                 } => (
                     record_reference(&records[s_idx], seen, s_idx),
                     placements.length(s_idx, record.searched_length as usize) as SubjectPos,
-                    None,
                 ),
                 SeqalignSubjects::Database {
                     ordinals,
                     oids,
                     parsed,
                     ..
-                } => {
-                    let parsed = parsed.get(s_idx).and_then(Option::as_deref);
-                    (
-                        database_reference(parsed, seen, *oids, ordinals[s_idx]),
-                        record.searched_length,
-                        EmptyHandle::of(parsed, seen.is_some(), oids.oid(ordinals[s_idx])),
-                    )
-                }
+                } => (
+                    database_reference(
+                        parsed.get(s_idx).and_then(Option::as_deref),
+                        seen,
+                        *oids,
+                        ordinals[s_idx],
+                    ),
+                    record.searched_length,
+                ),
             };
             // The Std-segs keep the searched sequence's coordinates (`searched_length`, the
             // database sequence's: a minus frame counts from its end); the found query's Bioseq
@@ -239,7 +239,6 @@ pub(crate) fn write_tblastx_sam(
                 key,
                 index: s_idx,
                 length,
-                empty_handle,
             });
         }
         let query_record = QueryRecord {
@@ -252,7 +251,6 @@ pub(crate) fn write_tblastx_sam(
             key: SamKey::Own((queries_before + q_idx) as u64),
             index: q_idx,
             length: query_placements.length(q_idx, query.seq().len()) as SubjectPos,
-            empty_handle: None,
         };
         let failed = if found_subjects.is_empty() {
             document.query(

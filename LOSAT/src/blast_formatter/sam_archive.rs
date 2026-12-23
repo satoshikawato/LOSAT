@@ -238,7 +238,6 @@ pub(super) fn print_object(
             key: SamKey::Own(named as u64),
             index: named,
             length: SubjectPos::from(length),
-            empty_handle: None,
         };
         local_of.resize(slots.names.len(), usize::MAX);
         local_slots.clear();
@@ -421,7 +420,6 @@ impl<'a> Slots<'a> {
             key: SamKey::Own(slot as u64),
             index: self.sources[slot],
             length,
-            empty_handle: None,
         }
     }
 }

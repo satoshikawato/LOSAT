@@ -105,7 +105,6 @@ fn a_subject_reference_of_2_32_letters_or_more_writes_its_true_length() {
             key: SamKey::Own(0),
             index: 0,
             length: 120,
-            empty_handle: None,
         };
         let align = SamAlign {
             subject: 0,

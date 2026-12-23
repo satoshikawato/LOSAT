@@ -258,10 +258,10 @@ for (const place of ['notice', 'alignments'] as const) {
 }
 
 // The notice and the Alignments' place of the made text can take the focus only while they hold the one that their
-// button left (WA2-AX-04); otherwise they are text as any other. A mouse click on their text focuses nothing, and
-// Shift+Tab after it goes to the control before it (Firefox went to the page's body while a click focused them), and
-// from the focus that they hold after a button pressed Shift+Tab goes there too. Each check is soft, so that every
-// case is seen.
+// button left (WA2-AX-04); otherwise they are text as any other. A mouse click on their text focuses nothing, also while
+// they hold the focus, and Shift+Tab after it goes to the control before it (Firefox went to the page's body while a
+// click focused them); from the focus that they hold after a button pressed, Shift+Tab goes there too. Each check is
+// soft, so that every case is seen.
 test('a click on the made text, in the notice or in the Alignments, focuses nothing, and Shift+Tab goes to the control before it (WA2-AX-04)', async ({
   page,
 }) => {
@@ -273,32 +273,45 @@ test('a click on the made text, in the notice or in the Alignments, focuses noth
   await next.click();
   await expect(page.getByTestId('alignments-making')).toBeVisible();
   const notice = madeNotice(page);
-  const places = [
-    { name: 'notice', text: notice, holder: notice, holderId: 'results-notice', before: 'filter-clear' },
-    { name: 'Alignments', text: page.getByTestId('alignments-making'), holder: page.getByTestId('alignments-made'), holderId: 'alignments-made', before: 'alignments-download' },
-  ];
-
-  for (const { name, text, before } of places) {
+  const inNotice = { name: 'notice', holder: notice, holderId: 'results-notice', before: 'filter-clear' };
+  const inAlignments = { name: 'Alignments', holder: page.getByTestId('alignments-made'), holderId: 'alignments-made', before: 'alignments-download' };
+  const clickText = async (text: Locator) => {
     await text.scrollIntoViewIfNeeded();
     const box = (await text.boundingBox())!;
     await page.mouse.click(box.x + 30, box.y + box.height / 2);
+  };
+
+  for (const [{ name, before }, text] of [
+    [inNotice, notice],
+    [inAlignments, page.getByTestId('alignments-making')],
+  ] as const) {
+    await clickText(text);
     expect.soft(await focused(page), `${name}: its text clicked`).toBe('BODY');
     await page.keyboard.press('Shift+Tab');
     expect.soft(await focused(page), `${name}: Shift+Tab after its text clicked`).toBe(before);
   }
 
-  // The keyboard: Cancel in the notice, then Try again in the Alignments, pressed; each leaves the focus on its holder,
-  // which is text again once Shift+Tab has moved the focus on.
-  const pressed = [notice.getByTestId('made-cancel'), page.getByTestId('alignments-retry')];
-  for (const [i, { name, holder, holderId, before }] of places.entries()) {
-    const button = pressed[i]!;
+  // The keyboard presses Cancel or Try again, which leaves the focus on its holder; then Shift+Tab, or a click on the
+  // holder's text and Shift+Tab. The holder is text again after either.
+  const steps = [
+    { ...inNotice, button: notice.getByTestId('made-cancel') },
+    { ...inAlignments, button: page.getByTestId('alignments-retry') },
+    { ...inAlignments, button: page.getByTestId('alignments-cancel'), text: page.getByTestId('alignments-not-shown') },
+    { ...inNotice, button: notice.getByTestId('made-retry'), text: notice },
+  ];
+  for (const { name, holder, holderId, before, button, text } of steps) {
+    const how = text === undefined ? 'Shift+Tab' : 'its text clicked, then Shift+Tab';
     await button.focus();
     await page.keyboard.press('Enter');
     await expect(button).toHaveCount(0);
-    expect.soft(await focused(page), `${name}: its button pressed`).toBe(holderId);
+    expect.soft(await focused(page), `${name}: its button pressed (${how})`).toBe(holderId);
+    if (text !== undefined) {
+      await clickText(text);
+      expect.soft(await focused(page), `${name}: its text clicked while it held the focus`).toBe('BODY');
+    }
     await page.keyboard.press('Shift+Tab');
-    expect.soft(await focused(page), `${name}: Shift+Tab from the focus that it holds`).toBe(before);
-    await expect.soft(holder, `${name}: text again`).not.toHaveAttribute('tabindex');
+    expect.soft(await focused(page), `${name}: ${how} from the focus that it held`).toBe(before);
+    await expect.soft(holder, `${name}: text again (${how})`).not.toHaveAttribute('tabindex');
   }
 });
 

@@ -2738,12 +2738,12 @@ impl<'db> Subjects<'db> {
     }
 
     /// The first Seq-align subject id that found the subject `s_idx` (`index_of`), whose FASTA
-    /// form a report's `catch` writes; `None` for a subject that no read found.
-    pub(super) fn alignment_id(&self, s_idx: usize) -> Option<&ParsedSeqId> {
-        self.keys
-            .iter()
-            .find(|&&(_, at)| at == s_idx)
-            .map(|(id, _)| id)
+    /// form a report's `catch` writes, and whether another id found it too (each `Hit` of NCBI's
+    /// `catch` writes its own); `None` for a subject that no read found.
+    pub(super) fn alignment_id(&self, s_idx: usize) -> Option<(&ParsedSeqId, bool)> {
+        let mut found = self.keys.iter().filter(|&&(_, at)| at == s_idx);
+        let (first, _) = found.next()?;
+        Some((first, found.next().is_some()))
     }
 
     /// The subject index of the Seq-align subject id `id` where an id equal to it was found
@@ -3474,6 +3474,9 @@ pub(super) enum TitlesRead<'a> {
     SubjectIds {
         printed: &'a [bool],
         subject_ids: bool,
+        /// Whether the rows print a field that reads a subject's definition lines
+        /// (`CSeqDB::ExtractBlastDefline`): the `sall` ids, the taxonomy fields or the titles.
+        deflines: bool,
     },
 }
 
@@ -3654,24 +3657,26 @@ impl BioseqRecords {
             // the ids (`made`), else where the subject id of a row that the report prints (`row`)
             // reads them (below; `TitlesRead::SubjectIds`).
             let index = records.titles.len();
-            let (made, row, subject_ids) = match read {
-                TitlesRead::Every => (true, false, false),
-                TitlesRead::Shown(shown) => (shown[index], false, false),
+            let (made, row, subject_ids, reads_deflines) = match read {
+                TitlesRead::Every => (true, false, false, true),
+                TitlesRead::Shown(shown) => (shown[index], false, false, true),
                 TitlesRead::SubjectIds {
                     printed,
                     subject_ids,
-                } => (false, printed[index], subject_ids),
+                    deflines,
+                } => (false, printed[index], subject_ids, deflines),
             };
             let title = bioseq.title().unwrap_or_default();
             let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
             let mut titles = made.then(|| bioseq_titles(bioseq, &ids));
-            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-596,808-861
             // The definition lines of the Bioseq's own `ASN1_BlastDefLine` user object, which the
-            // formatters read (`CSeqDB::ExtractBlastDefline`) where they show the subject. The
-            // tabular rows take them (`sall` ids, titles, taxid), as the XML and JSON do
+            // formatters read (`CSeqDB::ExtractBlastDefline`) where they show the subject: the
+            // tabular rows only where they print a field that reads them (`reads_deflines`), and
+            // take them (`sall` ids, titles, taxid), as the XML and JSON do
             // (`structured::bioseq_subject_names`); the writers of outfmt 0 to 4 and the organism
             // report of them are not made: LOSAT refuses.
-            let request = if made || row {
+            let request = if (made || row) && reads_deflines {
                 crate::writedb::deflines::request_deflines(bioseq.value().value)
             } else {
                 None
@@ -4278,6 +4283,23 @@ pub(super) fn print_object(
                 TabularField::SubjectGi,
                 TabularField::SubjectAccession,
                 TabularField::SubjectAccessionVersion,
+            ]),
+            deflines: spec.has_any(&[
+                TabularField::SubjectAllSeqIds,
+                TabularField::SubjectAllGis,
+                TabularField::SubjectAllAccessions,
+                TabularField::SubjectTaxId,
+                TabularField::SubjectSciName,
+                TabularField::SubjectCommonName,
+                TabularField::SubjectBlastName,
+                TabularField::SubjectSuperKingdom,
+                TabularField::SubjectTaxIds,
+                TabularField::SubjectSciNames,
+                TabularField::SubjectCommonNames,
+                TabularField::SubjectBlastNames,
+                TabularField::SubjectSuperKingdoms,
+                TabularField::SubjectTitle,
+                TabularField::SubjectAllTitles,
             ]),
         },
     )?;

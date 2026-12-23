@@ -647,3 +647,47 @@ fn request_deflines_tells_a_throw_from_a_refusal() {
         "whose definition lines NCBI BLAST+'s reader throws on"
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1233-1259
+// The lines that LOSAT does not read as NCBI does are refused, not read: a descriptor stated as
+// NULL before the object (NCBI's loop reads it through a null reference), octets that NCBI's
+// reader posts a message about at each read (a title byte that it replaces), a set without a
+// Seq-id in any line (an empty set).
+#[test]
+fn request_deflines_refuses_what_losat_does_not_read_as_ncbi() {
+    let (_, encoded) = encoded_set(b"tX", b"x1");
+    let refused = |bioseq: &Value, what: &str| match request_deflines(bioseq) {
+        Some(Err(RequestDeflinesError::Refused(why))) => assert!(why.contains(what), "{why}"),
+        other => panic!("{what}: {other:?}"),
+    };
+
+    let mut with_null = request_bioseq(b"ASN1_BlastDefLine", Some(vec![encoded.clone()]));
+    let Value::Sequence(members) = &mut with_null else {
+        unreachable!("a Bioseq")
+    };
+    let Value::List(descriptors) = &mut members[0].1 else {
+        unreachable!("its descriptors")
+    };
+    descriptors.insert(0, Value::Null);
+    refused(&with_null, "NULL");
+    // A NULL descriptor after the object is not read.
+    descriptors.remove(0);
+    descriptors.push(Value::Null);
+    assert!(matches!(request_deflines(&with_null), Some(Ok(_))));
+
+    let at = encoded
+        .windows(2)
+        .position(|pair| pair == b"tX")
+        .expect("the title's bytes");
+    let mut replaced = encoded.clone();
+    replaced[at + 1] = 0xE9;
+    refused(
+        &request_bioseq(b"ASN1_BlastDefLine", Some(vec![replaced])),
+        "posts a message",
+    );
+
+    refused(
+        &request_bioseq(b"ASN1_BlastDefLine", Some(vec![vec![0x30, 0x80, 0x00, 0x00]])),
+        "no Seq-id",
+    );
+}

@@ -2020,7 +2020,8 @@ fn build_subject_names(
 /// (`written`), whose title NCBI makes there, and a title that LOSAT does not make is refused
 /// there; the names of a subject without a `Hit` are never read, and are not made. The
 /// `catch` of a throw of its definition lines names it by its Seq-align id (`alignment_id`, the
-/// first that found it).
+/// first that found it, and whether another id found it too: refused there, as each `Hit` of
+/// NCBI's `catch` writes its own).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:383-390
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264
@@ -2028,7 +2029,7 @@ fn bioseq_subject_names<'s>(
     bioseq: Bioseq<'_>,
     protein: bool,
     written: bool,
-    alignment_id: impl FnOnce() -> Option<&'s ParsedSeqId>,
+    alignment_id: impl FnOnce() -> Option<(&'s ParsedSeqId, bool)>,
 ) -> Result<(SubjectNames, SubjectPos)> {
     let len = bioseq.length().unwrap_or(0);
     if !written {
@@ -2039,10 +2040,19 @@ fn bioseq_subject_names<'s>(
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
     if let Some(deflines) = crate::writedb::deflines::request_deflines(bioseq.value().value) {
         let mut catch_fasta = Vec::new();
-        let id = alignment_id().expect("a subject with a Hit has the Seq-align id that found it");
+        let (id, several) =
+            alignment_id().expect("a subject with a Hit has the Seq-align id that found it");
         crate::seqid::label::fasta(id, &mut catch_fasta);
         let names = SubjectNames::of_bioseq_deflines(deflines, &ids, catch_fasta)
             .map_err(|what| refused(&what))?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:372,401
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:357,414
+        if several && (names.defline_thrown || names.unloaded) {
+            return Err(refused(
+                "a subject Bioseq found by more than one Seq-align id, whose definition lines \
+                 NCBI BLAST+ names in each Hit by that Hit's id",
+            ));
+        }
         return Ok((names, len));
     }
     let title = bioseq.title().unwrap_or_default();

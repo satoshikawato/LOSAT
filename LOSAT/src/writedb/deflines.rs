@@ -634,17 +634,25 @@ impl RequestDeflinesError {
 /// formatters' rule differs from `binary_header`'s (`x_GetBioseqBinaryHeader` of makeblastdb):
 /// the field's label is not checked and every octet string is read, not the first.
 /// `None` where the Bioseq has no such object; `Err` where NCBI's reader throws on the octets
-/// (`RequestDeflinesError::Throws`) and where LOSAT does not read them as NCBI does (a line or
-/// Seq-id stated as `NULL`) or NCBI crashes (an object without fields). Bytes after a whole set
-/// are not read (`CObjectIStreamAsnBinary` reads one object).
+/// (`RequestDeflinesError::Throws`) and where LOSAT does not read them as NCBI does: a
+/// descriptor stated as `NULL` before the object (NCBI reads it through a null reference), a
+/// line or Seq-id stated as `NULL`, octets that NCBI's reader posts a message about (a title
+/// byte that it replaces, a `UTF8String` tag), a set without a Seq-id in any line; or NCBI
+/// crashes (an object without fields). Bytes after a whole set are not read
+/// (`CObjectIStreamAsnBinary` reads one object).
 pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, RequestDeflinesError>> {
     let descr = bioseq.member(member::bioseq::DESCR.index());
     let Some(Value::List(descr)) = descr else {
         return None;
     };
     for descriptor in descr {
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1245
+        // `(*iter)->IsUser()` reads every descriptor before the object, a `NULL` one too.
         let Value::Choice(index, object) = descriptor else {
-            continue;
+            return Some(Err(RequestDeflinesError::Refused(
+                "whose descriptors hold one stated as NULL, which NCBI BLAST+ reads through a \
+                 null reference",
+            )));
         };
         if *index != member::seqdesc::USER.at {
             continue;
@@ -682,11 +690,28 @@ pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, Requ
                 }
             }
         }
-        let (decoded, _posts) = decode_binary_deflines(&octets);
+        let (decoded, posts) = decode_binary_deflines(&octets);
         return Some(match decoded {
             Ok(decoded) if decoded.null_defline || !decoded.null_seqids.is_empty() => Err(
                 RequestDeflinesError::Refused("whose definition lines hold a NULL line or Seq-id"),
             ),
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1233-1259
+            // Each read of the lines posts the reader's messages (a title byte replaced, a
+            // `UTF8String` tag), which LOSAT does not write where the formatters read them.
+            Ok(_) if !posts.is_empty() => Err(RequestDeflinesError::Refused(
+                "whose definition lines NCBI BLAST+'s reader posts a message about",
+            )),
+            Ok(decoded)
+                if decoded
+                    .set
+                    .deflines
+                    .iter()
+                    .all(|defline| defline.ids.is_empty()) =>
+            {
+                Err(RequestDeflinesError::Refused(
+                    "whose definition lines hold no Seq-id",
+                ))
+            }
             Ok(mut decoded) => {
                 strip_empty_lists(&mut decoded.set);
                 Ok(decoded.set)

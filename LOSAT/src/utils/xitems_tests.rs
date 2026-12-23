@@ -1,6 +1,7 @@
 use super::*;
+use crate::utils::thread_wait_tests::Signal;
 use std::sync::atomic::AtomicBool;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn work(i: usize) -> u64 {
     let rounds = 500 + (i * 7_919) % 5_000;
@@ -48,7 +49,8 @@ fn every_item_runs_once_in_index_order() {
 // item). A thread that waited in the pool (`join`, `par_iter`) would run that job before it
 // returned; the owner blocks instead, and the job runs on the other thread once its item has ended
 // (or after the owner returned). The roles go by thread, not by index: the helper job is queued
-// before the owner's first take, so either thread may take item 0.
+// before the owner's first take, so either thread may take item 0. The owner's item waits until
+// the other thread's item has started (`Signal`), whenever that comes.
 #[test]
 fn the_owner_runs_no_pool_job_while_it_waits() {
     let pool = pool(2);
@@ -56,20 +58,15 @@ fn the_owner_runs_no_pool_job_while_it_waits() {
         let owner = rayon::current_thread_index();
         let in_map = Arc::new(AtomicBool::new(false));
         let ran_on_owner_in_map = Arc::new(AtomicBool::new(false));
-        let helper_started = AtomicBool::new(false);
+        let helper_started = Signal::<bool>::default();
         let job_spawned = AtomicBool::new(false);
         in_map.store(true, Ordering::SeqCst);
         let got = x_map(2, |i| {
             if rayon::current_thread_index() == owner {
                 if !job_spawned.load(Ordering::SeqCst) {
-                    // Wait (up to 10 s) for the other thread to take the other item, then push a
-                    // job of the pool on this thread's queue.
-                    let start = Instant::now();
-                    while !helper_started.load(Ordering::SeqCst)
-                        && start.elapsed() < Duration::from_secs(10)
-                    {
-                        std::thread::yield_now();
-                    }
+                    // Wait for the other thread to take the other item, then push a job of the
+                    // pool on this thread's queue.
+                    helper_started.wait_until(|&started| started);
                     let (in_map, ran) = (Arc::clone(&in_map), Arc::clone(&ran_on_owner_in_map));
                     rayon::spawn(move || {
                         if rayon::current_thread_index() == owner && in_map.load(Ordering::SeqCst) {
@@ -79,14 +76,15 @@ fn the_owner_runs_no_pool_job_while_it_waits() {
                     job_spawned.store(true, Ordering::SeqCst);
                 }
             } else {
-                helper_started.store(true, Ordering::SeqCst);
+                helper_started.update(|started| *started = true);
                 std::thread::sleep(Duration::from_millis(100));
             }
             i
         });
         in_map.store(false, Ordering::SeqCst);
         assert_eq!(got, vec![0, 1]);
-        assert!(helper_started.load(Ordering::SeqCst) && job_spawned.load(Ordering::SeqCst));
+        assert!(!helper_started.gave_up(), "no helper took an item");
+        assert!(helper_started.read(|&started| started) && job_spawned.load(Ordering::SeqCst));
         assert!(!ran_on_owner_in_map.load(Ordering::SeqCst));
     });
 }
@@ -94,7 +92,10 @@ fn the_owner_runs_no_pool_job_while_it_waits() {
 // A panic of an item is raised by the owner, whether the owner ran the item or a helper job did
 // (the item the other thread takes while the owner's item waits for it); the owner waits for the
 // items the helpers took before it raises it, and the payload is the item's own. The roles go by
-// thread, not by index (either thread may take item 0).
+// thread, not by index (either thread may take item 0). The owner's item waits until the other
+// thread's item has started (`Signal`), and that item panics: the helper job is queued before
+// the owner's first take and the pool's other thread is free to run it, so a helper's panic is
+// raised in every run, whatever the scheduling.
 #[test]
 fn a_panicking_item_is_raised_by_the_owner() {
     let pool = pool(2);
@@ -104,23 +105,19 @@ fn a_panicking_item_is_raised_by_the_owner() {
         let panic = result.expect_err("item 0 panicked");
         assert_eq!(panic.downcast_ref::<&str>(), Some(&"item 0"));
         let owner = rayon::current_thread_index();
-        let helper_started = AtomicBool::new(false);
+        let helper_started = Signal::<bool>::default();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             x_map(2, |i| {
                 if rayon::current_thread_index() == owner {
-                    let start = Instant::now();
-                    while !helper_started.load(Ordering::SeqCst)
-                        && start.elapsed() < Duration::from_secs(10)
-                    {
-                        std::thread::yield_now();
-                    }
+                    helper_started.wait_until(|&started| started);
                 } else {
-                    helper_started.store(true, Ordering::SeqCst);
+                    helper_started.update(|started| *started = true);
                     panic!("an item on a helper");
                 }
                 i
             })
         }));
+        assert!(!helper_started.gave_up(), "no helper took an item");
         let panic = result.expect_err("the helper's item panicked");
         assert_eq!(panic.downcast_ref::<&str>(), Some(&"an item on a helper"));
     });

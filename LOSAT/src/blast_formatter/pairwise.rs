@@ -1539,6 +1539,7 @@ pub(super) fn print_object(
         global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        strandless_query_rows: Vec::new(),
         seq_align_ids: Vec::new(),
     };
     let query_titles: Vec<Arc<[u8]>> = block_queries
@@ -1758,7 +1759,11 @@ pub(super) fn print_object(
                 },
             ),
             Some(&given),
-            (&mut q_hits, &mut config.seq_scores),
+            (
+                &mut q_hits,
+                &mut config.seq_scores,
+                &mut config.strandless_query_rows,
+            ),
         )?;
         config.table_values = given.into_inner();
         query_rows(
@@ -2935,6 +2940,7 @@ fn object_query_reads<'r>(
     let mut loaded = vec![false; sources.len()];
     let mut hits = Vec::new();
     let mut seq = Vec::new();
+    let mut strandless = Vec::new();
     for pq in planned {
         build_query_hits(
             pq,
@@ -2952,7 +2958,7 @@ fn object_query_reads<'r>(
             matrix,
             (usize::MAX, 0),
             None,
-            (&mut hits, &mut seq),
+            (&mut hits, &mut seq, &mut strandless),
         )?;
         let scores = |i: usize| {
             crate::report::hit_sort::HspScores::of(&hits[i])
@@ -3280,6 +3286,7 @@ fn validate_object_hits<'r>(
         // The `seq_` scores of `q_hits` that `-sorthits 3` compares (`build_query_hits`), so that
         // the sections modelled here are sorted as the writer's (`PairwiseConfig::seq_scores`).
         let mut q_seq = Vec::new();
+        let mut q_strandless = Vec::new();
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
         let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
         let mut q_found: Vec<bool> = Vec::new();
@@ -3352,7 +3359,7 @@ fn validate_object_hits<'r>(
                 matrix,
                 (usize::MAX, 0),
                 None,
-                (&mut q_hits, &mut q_seq),
+                (&mut q_hits, &mut q_seq, &mut q_strandless),
             )?;
             section_found_proteins(
                 &pq.runs,
@@ -3368,6 +3375,7 @@ fn validate_object_hits<'r>(
                 q,
                 (&pq.self_runs, &pq.hsp_queries),
                 (&q_hits, &q_seq),
+                &q_strandless,
                 &q_subject_titles,
                 &q_run_parsed,
                 (translated, db.is_some()),
@@ -3434,7 +3442,9 @@ fn pairwise_reads(
 /// read with the table's scores, whose values go there by the HSP's index in `out` where they can
 /// give the table its row (`TableSink`, `report::pairwise::GivenRows`).
 /// `seq_out`: under `-sorthits 3`, the `seq_` scores of the HSPs kept (`PlannedQuery::seq_scores`),
-/// which the writer's sort compares.
+/// which the writer's sort compares. `strandless_out`: the HSPs, by index in `out`, whose
+/// translated query row has a strand other than plus and minus
+/// (`PairwiseConfig::strandless_query_rows`).
 #[allow(clippy::too_many_arguments)]
 fn build_query_hits<'r>(
     pq: &PlannedQuery<'_>,
@@ -3452,10 +3462,15 @@ fn build_query_hits<'r>(
     matrix: ScoringMatrix,
     (keep_s_idx_end, align_s_idx_end): (usize, usize),
     given: Option<&RefCell<Vec<(u32, TableValues)>>>,
-    (out, seq_out): (&mut Vec<PairwiseHit>, &mut Vec<(u32, [f64; 2])>),
+    (out, seq_out, strandless_out): (
+        &mut Vec<PairwiseHit>,
+        &mut Vec<(u32, [f64; 2])>,
+        &mut Vec<u32>,
+    ),
 ) -> Result<()> {
     out.clear();
     seq_out.clear();
+    strandless_out.clear();
     // Under a sort, `validate_object_hits` refused the Seq-aligns whose `seq_` scores do not read
     // that NCBI reads (`sorted_unread_refusal`): the others are read without them.
     let unread = RefCell::new(Vec::new());
@@ -3533,6 +3548,16 @@ fn build_query_hits<'r>(
         if empty_rows(&ds, translated) {
             out.push(empty_rows_hit(align, &ds, q_idx, s_idx, &context).map_err(read_stop)?);
             continue;
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:427-438
+        // A translated query row of a strand other than plus and minus: its rows show the plus
+        // frame of its low end (`hsp_core`), the query-anchored formats group it under the minus
+        // frame of its high end (`HspStrands::strandless_query`).
+        if translated.is_some()
+            && ds.widths[0] == 3
+            && !matches!(ds.strands[0], Strand::Plus | Strand::Minus)
+        {
+            strandless_out.push(u32::try_from(out.len()).unwrap_or(u32::MAX));
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
         // A row that the display cannot translate: outfmt 0 skips the HSP (`untranslatable`).
@@ -4526,9 +4551,11 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// subjects of a database), of the block's query, whose record has `query_length` letters (the
 /// writer's `TblastxPairwiseQuery::query_length`, `validate_object_hits`). `parsed` holds
 /// the runs' subjects with parsed Seq-ids, whose hits join as the report's; the HSPs are the
-/// writer's (with the `seq_` scores that `-sorthits 3` compares, `build_query_hits`), its query
-/// rows of the other molecule `other_rows` marked (review R-L2Q-3a M-1: a protein query row's
-/// self-hit section at width 1 hid NCBI's abort), so a merge that fails on such a row gets the
+/// writer's (with the `seq_` scores that `-sorthits 3` compares, `build_query_hits`; those whose
+/// translated query row has neither strand listed in `strandless`, as
+/// `PairwiseConfig::strandless_query_rows`), its query rows of the other molecule `other_rows`
+/// marked (review R-L2Q-3a M-1: a protein query row's self-hit section at width 1 hid NCBI's
+/// abort), so a merge that fails on such a row gets the
 /// writer's refusal (`query_anchored::merge_stop`).
 /// `found` tells whether the Bioseq that NCBI's scope finds for each subject is a protein
 /// (`section_found_proteins`), which the section's merge reads as the report does
@@ -4541,6 +4568,7 @@ fn refuse_anchored_aborts(
     q: usize,
     (self_runs, hsp_queries): (&[bool], &[SeqKey]),
     hits: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    strandless: &[u32],
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<ParsedSubject>>],
     (rows, db_subjects): (Option<Translated>, bool),
@@ -4583,6 +4611,7 @@ fn refuse_anchored_aborts(
                     (parsed, None),
                     is_query,
                     query_length,
+                    strandless,
                 ))
             },
         )
@@ -4606,6 +4635,7 @@ fn refuse_anchored_aborts(
                         group,
                         (parsed, None),
                         is_query,
+                        strandless,
                     ))
                 },
             )
@@ -5452,14 +5482,20 @@ fn hsp_core<'s>(
                 // length past it. That is the Bioseq's where the row lies inside it; past its end
                 // the Bioseq's `GetFrame` (`int` remainder of a negative distance: -1, 0 or +1 on
                 // the minus strand) is the shown frame alone (`PairwiseHit::shown_subject_frame`).
-                let start = if ds.strands[row] == Strand::Minus {
-                    (last, first)
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1273-1278
+                // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:599-603
+                // A row of any strand but minus (unknown, both, both-rev, other or none, which an
+                // archive can hold) is on the plus strand (`IsPositiveStrand`): the display shows
+                // the plus frame of its low end and that frame's masks, as of a plus row. Its
+                // query-anchored group is another frame (`HspStrands::strandless_query`).
+                let (start, strand) = if ds.strands[row] == Strand::Minus {
+                    ((last, first), Strand::Minus)
                 } else {
-                    (first, last)
+                    ((first, last), Strand::Plus)
                 };
                 let frame = crate::report::tabular_seqalign::frame(
                     start.0 as i64 - 1,
-                    ds.strands[row],
+                    strand,
                     lengths[row].max(last) as i64,
                     AlignRow::of(row),
                 );

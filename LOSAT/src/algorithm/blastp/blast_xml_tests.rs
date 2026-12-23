@@ -219,6 +219,7 @@ fn a_held_report_s_hit_found_as_the_call_s_query_shows_that_query() {
             title: b"qA title",
             length: 184,
             letters: b"HMF",
+            source: None,
         }),
         true,
     );

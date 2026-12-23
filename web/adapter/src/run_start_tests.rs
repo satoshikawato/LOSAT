@@ -3477,8 +3477,9 @@ fn a_ranged_seq_id_runs_without_its_refused_archive() {
 // web-matrix-search-path probe of 2026-12-24 with the `[NCBI] Data` of a `-conffile`): the
 // `-matrix` of an ungapped search (TBLASTX's always) that NCBI's tables do not have is looked for
 // as a file, also in the folder of the registry's `[NCBI] Data`; NCBI reads a file that it finds
-// (and aborts, exit status 134, on this one), which LOSAT refuses, naming the file, and without a
-// file the search fails with NCBI's "Unknown error code -1" (exit status 3). A run of LOSAT Web
+// (it aborts, exit status 134, on a matrix, and fails with "Unknown error code 2", exit status 3,
+// on this file, which is not one), which LOSAT refuses, naming the file, and without a file the
+// search fails with NCBI's "Unknown error code -1" (exit status 3). A run of LOSAT Web
 // looks the file up with the settings of its start, its `-subject` search as its `-db` search and
 // the command line (`give_run_resources`; line RG-XT web-matrix-search-path: the run gave the
 // `-subject` search none, so it failed with NCBI's error of a name without a file).

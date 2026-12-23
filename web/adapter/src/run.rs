@@ -2557,9 +2557,9 @@ fn give_run_resources(
     if let Commands::Blastn(args) = &mut *command {
         losat::web_adapter::resolve_blastn_repeat_filter(args, settings);
     }
-    // The file of a `-matrix` that NCBI's tables do not have, looked up in the run's directory and
-    // the folder of a registered registry's `[NCBI] Data`, as the command line and `api::run`'s
-    // call look it up (line RG-XT web-matrix-search-path: the run gave a `-subject` search none,
+    // The file of a `-matrix` that NCBI's tables do not have, looked up in the `data` folder of the
+    // run's directory and the folder of a registered registry's `[NCBI] Data`, as the command line
+    // and `api::run`'s call look it up (line RG-XT web-matrix-search-path: the run gave a `-subject` search none,
     // so it failed with NCBI's error of a name without a file where the command line refuses the
     // run for the file); a `-db` search's entry looks it up with the same settings.
     losat::web_adapter::give_subject_matrix_search(command, settings);

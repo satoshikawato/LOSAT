@@ -868,6 +868,14 @@ fn round_call_error(
         outputs.diagnostics.write_all(reader_warnings)?;
         super::write_request_posts(args, &mut *outputs.diagnostics)?;
     }
+    // The lines of the OID list builds that the round made before its failure (a filtered header
+    // read that failed; a round before took them at its reports).
+    let database = subject_source.database();
+    if let Some(database) = database {
+        database
+            .failed_batch_posts(args.domain_formatter.is_some())
+            .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+    }
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262, 572-576
     // NCBI's warning of its first read of a UTF8String header, where the round's Seq-aligns made
     // it before the failure (once per run: a round before posted its own), then the posts of the
@@ -876,7 +884,6 @@ fn round_call_error(
     // warnings and the request's posts, as the search of one round makes them (`search`): LOSAT's
     // refusal of the failed round's title posts (e.g. both 803.10 and 803.7 in one round) comes
     // where its other refusals at a query batch come, after what NCBI writes first.
-    let database = subject_source.database();
     let utf8 = database.and_then(|database| {
         failure
             .utf8

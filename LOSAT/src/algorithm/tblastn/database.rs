@@ -908,10 +908,14 @@ impl<'a> CallReads<'a> {
         )
     }
 
-    /// Writes NCBI's warning of that read to `diagnostics` (and the archive's messages) where the
-    /// failed batch of the queries `range` made it with its Seq-aligns, before the failure: after
-    /// the batch's reader messages and request posts; then the posts of the titles that those
-    /// Seq-aligns read before the failure (`titles`).
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    /// Writes to `diagnostics` (and the archive's messages), after the failed batch's reader
+    /// messages and request posts: the lines of the database's OID list where the batch of the
+    /// queries `range` built it before its failure, at a read of a header that the alias files
+    /// filter, which failed (`SeqDb::take_cerr`; none for a failure before the list's first use,
+    /// a set-up error; probes of line DBID dlz-alias-sl); NCBI's warning of that read where the
+    /// batch made it with its Seq-aligns, before the failure; then the posts of the titles that
+    /// those Seq-aligns read before the failure (`titles`).
     pub(super) fn write_failed(
         &self,
         range: &std::ops::Range<usize>,
@@ -919,6 +923,9 @@ impl<'a> CallReads<'a> {
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<()> {
         let db = self.database.map(|database| &database.db);
+        if let Some(db) = db {
+            crate::report::diag_log::Posts::cerr(db.take_cerr()).write(diagnostics, archive)?;
+        }
         if let Some(posts) = self.utf8.failed_post(db, Some(PROGRAM_NAME), range.start) {
             posts.write(diagnostics, archive)?;
         }

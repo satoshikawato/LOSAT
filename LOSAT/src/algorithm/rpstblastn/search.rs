@@ -201,6 +201,23 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
                         processed.set(processed.get() + queries.len());
                         Ok(())
                     },
+                    &mut || {
+                        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+                        // The batch's RPS search built its OID list at the read of a hit's
+                        // Seq-ids that failed (a read of a header that the alias files filter,
+                        // which marks the run's database's list built; `RpsBatchPosts::read`):
+                        // its lines before the error, none for a failure before (its set-up;
+                        // probes of line DBID dlz-alias-sl). Its `start` followed the request.
+                        let db = database.x_seqdb();
+                        crate::algorithm::common::database::rps_batch_posts(
+                            db,
+                            db.oid_list_built(),
+                            false,
+                        )
+                        .read
+                        .write(&mut **diagnostics.borrow_mut(), None)?;
+                        Ok(())
+                    },
                 )
                 .map_err(|error| match error.downcast::<RpsBatchError>() {
                     // NCBI's errors of the set-up of the batch (`BLAST engine error`).
@@ -729,8 +746,9 @@ struct RpsWindow {
 /// The events of a window in the reader's order (D1 of PS12s): each warning written (`warn`),
 /// each batch's search strategy request taken (`take`), then its results reported (`report`)
 /// with its records, from `searched` (one entry per batch, `search_window`); a batch that failed
-/// ends the replay with its error, after its request and the events before it, as it ended
-/// NCBI's loop of one batch at a time.
+/// ends the replay with its error, after its request, the events before it and what NCBI's
+/// search of it wrote before the error (`failed`), as it ended NCBI's loop of one batch at a
+/// time.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:193-208
 fn replay<T>(
@@ -739,6 +757,7 @@ fn replay<T>(
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
     take: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
     report: &mut dyn FnMut(&[FastaRecord], T) -> Result<()>,
+    failed: &mut dyn FnMut() -> Result<()>,
 ) -> Result<()> {
     let mut searched = searched.into_iter();
     for event in events {
@@ -747,10 +766,17 @@ fn replay<T>(
             RpsEvent::Batch(queries) => {
                 // The batch's request, before its search's result or error is looked at.
                 take(queries)?;
-                let results = searched
+                let results = match searched
                     .next()
                     .flatten()
-                    .expect("each batch up to the first that failed is searched")?;
+                    .expect("each batch up to the first that failed is searched")
+                {
+                    Ok(results) => results,
+                    Err(error) => {
+                        failed()?;
+                        return Err(error);
+                    }
+                };
                 report(queries, results)?;
             }
         }

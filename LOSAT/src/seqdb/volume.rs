@@ -42,6 +42,9 @@ pub struct Volume {
     /// The failure of NCBI's OID list that a search meets at its first read of a sequence
     /// (`Volume::set_sequence_read_failure`), none when the list can be built.
     read_failure: Option<super::oid_list::OidListError>,
+    /// The database's mark of NCBI's OID list (`SeqDb::oid_list_set_up`, `m_OidListSetup`),
+    /// which a volume of alias files holds (`Volume::set_oid_list_mark`), none elsewhere.
+    oid_list_mark: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// A list's rule for the definition lines of a volume's sequences, with the volume's `OIDStart` in
@@ -217,6 +220,7 @@ impl Volume {
             memb_bit: 0,
             columns: OnceLock::new(),
             read_failure: None,
+            oid_list_mark: None,
         })
     }
 
@@ -1588,6 +1592,21 @@ impl Volume {
         });
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    // NCBI's readers of a header (`GetHdr`, `GetSeqIDs`, `GetBioseq`) build the OID list
+    // (`x_GetOidList`) before `x_GetFilteredHeader` filters its lines, which may throw (an id
+    // list's test of a Seq-id, `filter::line_mask`): the lines of the alias files' id lists come
+    // before the error, at a first use of the list (probes of line DBID dlz-alias-sl: blastp,
+    // psiblast, rpsblast, rpstblastn, tblastn and deltablast on a first-use alias file).
+    /// Gives the volume the database's mark of its OID list (`SeqDb::set_tree_oids`), which a
+    /// failed filtered read of a header sets (`Volume::filtered_mask`).
+    pub(super) fn set_oid_list_mark(
+        &mut self,
+        mark: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        self.oid_list_mark = Some(mark);
+    }
+
     /// Whether the alias files attached id lists to this volume (`m_VolumeGiLists` not empty).
     pub(super) fn has_alias_lists(&self) -> bool {
         self.alias_lines.is_some()
@@ -1727,6 +1746,20 @@ impl Volume {
     /// exception of a lookup, LOSAT's refusals of a removed line with bytes NCBI reads as '#', of
     /// an id the accession guide warns about, and of `MEMB_BIT` past 32 bits on memberships.
     fn filtered_mask(
+        &self,
+        oid: u32,
+        set: &crate::seqid::DeflineSet,
+    ) -> Result<Option<Vec<bool>>, SeqDbError> {
+        let mask = self.filtered_mask_of(oid, set);
+        // NCBI built the OID list before the read that failed (`set_oid_list_mark`).
+        if let (Err(_), Some(mark)) = (&mask, &self.oid_list_mark) {
+            mark.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        mask
+    }
+
+    /// `filtered_mask` before its mark of a failure.
+    fn filtered_mask_of(
         &self,
         oid: u32,
         set: &crate::seqid::DeflineSet,

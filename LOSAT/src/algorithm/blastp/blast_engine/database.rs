@@ -166,6 +166,34 @@ impl BlastpDatabase {
         failure.title_posts(&self.db, utf8_posted, self.program)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+    /// NCBI's lines of the OID list builds that a batch (or round) failing after the reports of
+    /// those before made before its error, after its reader messages and its request's posts:
+    /// the database's where its constructor built the list or the batch built it at a read of a
+    /// header that the alias files filter, which failed ([`SeqDb::take_cerr`]; a failure before
+    /// the list's first use, a set-up error, writes none); rpsblast's, those of the batch's RPS
+    /// search, which opens the database again (`RpsBatchPosts::start`, every batch) and builds
+    /// its list at the read of a hit's Seq-ids, where that read failed (`RpsBatchPosts::read`;
+    /// the run's database marks its list built there); none for a domain section of deltablast's
+    /// `-show_domain_hits` (`domain`), which makes no search (as `report_prep`'s batch posts).
+    /// Probes of line DBID dlz-alias-sl (NCBI 2.17.0: a first-use alias file whose list throws
+    /// at a header read).
+    pub(super) fn failed_batch_posts(&self, domain: bool) -> crate::report::diag_log::Posts {
+        if domain {
+            return Default::default();
+        }
+        match self.rps_units {
+            Some(_) => {
+                let read = self.db.oid_list_built();
+                crate::algorithm::common::database::rps_batch_posts(&self.db, read, false)
+                    .joined()
+                    .0
+            }
+            None => crate::report::diag_log::Posts::cerr(self.db.take_cerr()),
+        }
+    }
+
     /// The taxonomy database's lookups back to a run's start (`shared::TaxdbRun::restart`), the
     /// loads' posts of NCBI's warning of a UTF8String header (`SeqDb::restart_utf8_loads`) and the
     /// model of NCBI's cache of header records (`SeqDb::restart_header_reads`), for the search

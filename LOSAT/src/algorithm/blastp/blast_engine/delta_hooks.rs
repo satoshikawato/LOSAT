@@ -590,7 +590,18 @@ impl DeltaRun {
         let (lists, gapped_ks) = if searched.is_empty() {
             (Vec::new(), Vec::new())
         } else {
-            side.search(&searched, range_length, pool, diagnostics)?
+            match side.search(&searched, range_length, pool, diagnostics) {
+                Ok(found) => found,
+                Err(error) => {
+                    let seqdb = side.database.seqdb();
+                    return Err(domain_search_error(
+                        error,
+                        seqdb,
+                        &mut *diagnostics,
+                        archive,
+                    )?);
+                }
+            }
         };
         let mut lists = lists.into_iter();
         let mut gapped_ks = gapped_ks.into_iter();
@@ -832,6 +843,30 @@ fn bioseq_query(record: &FastaRecord, letters: &[u8]) -> FastaRecord {
         .map(|&letter| crate::algorithm::blastp::encoding::ncbistdaa_to_ascii(letter) as u8)
         .collect();
     bioseq
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-176 (`CATCH_ALL`)
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// The run's error of a domain search that failed (`DomainSide::search`) on the domain database
+/// `seqdb`: NCBI's error of the search's batch (`ErrorAfterBatchReports`,
+/// `rps_hooks::failed_batch_error`) ends the run as itself (NCBI's exception: exit status 255 and
+/// its archive, `cli::exit_on_native_error`, not a LOSAT error that names it twice), after the
+/// lines of the domain database's OID list where the failed read built it (a read of a header
+/// that its alias files filter, [`crate::seqdb::SeqDb::take_cerr`]; none for a failure before
+/// that, a profile's letters; probes of line DBID dlz-alias-sl). Its batch error holds no read's
+/// posts (`ErrorAfterBatchReports::of_batch`). Any other error as it is.
+fn domain_search_error(
+    error: anyhow::Error,
+    seqdb: &crate::seqdb::SeqDb,
+    diagnostics: &mut dyn std::io::Write,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
+) -> Result<anyhow::Error> {
+    let failure = match error.downcast::<ErrorAfterBatchReports>() {
+        Ok(failure) => failure,
+        Err(error) => return Ok(error),
+    };
+    crate::report::diag_log::Posts::cerr(seqdb.take_cerr()).write(diagnostics, archive)?;
+    Ok(failure.error)
 }
 
 impl DomainSide {

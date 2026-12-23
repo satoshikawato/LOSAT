@@ -1875,8 +1875,10 @@ pub fn search_groups(formats: &[Output], command: &Commands) -> Vec<Vec<Output>>
 /// the options of `command` (`ReportCounts::warnings_with`, which each program's option handler
 /// writes for the first format of a search), of the counts that the engine takes for the format
 /// (`hit_list_size`: a strategy's kept hit list size has no few-matches line): `search_all` adds
-/// those of the formats after the first where the run completes.
-fn handler_warnings(program: Program, command: &Commands, number: u32) -> Vec<u8> {
+/// those of the formats after the first where the run completes. Public for the gate of line
+/// RG-XT (`examples/web_calls`), which compares what a run adds for each format with that
+/// format's run alone.
+pub fn handler_warnings(program: Program, command: &Commands, number: u32) -> Vec<u8> {
     let [_, descriptions, _] = count_options(command);
     let counts = losat::web_adapter::report_counts_of(command, number as i32);
     let warn = |formatting| {
@@ -4110,8 +4112,11 @@ pub(crate) mod tests {
         assert!(shown > 0);
         assert!(gaps > 0, "the rows of a gap line run");
         assert!(ranged > 0, "the rows of a ranged first word run");
+        // The 33 rows of line DI-7 whose outfmt 0 line RG-KB item 12d froze, and the 6 rows
+        // pd.self.gap.tblastx.{1,6} and pd.self.gap.tblastx.s.{1,2,3,4} (line RG-XT item X7-6e),
+        // whose outfmt 0 are the rows pd.self.gap.tblastx.0 and pd.self.gap.tblastx.s.0.
         assert_eq!(
-            self_zero, 33,
+            self_zero, 39,
             "the pd.self rows of another format, each with its frozen outfmt 0"
         );
         eprintln!(

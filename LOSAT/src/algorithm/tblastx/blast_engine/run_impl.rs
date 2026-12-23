@@ -2603,9 +2603,18 @@ fn write_tblastx_outputs(
             if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
                 format.report_format(),
                 output_format.tabular_spec(),
-                args.formatting.report_sort(),
                 crate::blastinput::app::Program::Tblastx,
             ) {
+                // A batch's reads in its reports' order (`SeqAlignReads::of_batch`): a pairwise
+                // report that sorts its hits, in the sorted order of each query's hits (in report
+                // order, by the model of the `-db` reports' loads,
+                // `database::pairwise_read_order`), the others in the Seq-aligns' (one for each
+                // subject of each query, `database::subject_hsps`).
+                let reading = super::super::database::pairwise_reading(
+                    std::slice::from_ref(&*format),
+                    args.formatting.report_sort(),
+                    args.report_counts,
+                );
                 format
                     .refusal
                     .check(crate::report::db_subject::refuse_weak_batches(
@@ -2619,9 +2628,23 @@ fn write_tblastx_outputs(
                             .map(|(batch, one_by_one)| {
                                 (
                                     one_by_one,
-                                    crate::report::db_subject::SeqAlignReads::of_report(
+                                    crate::report::db_subject::SeqAlignReads::of_batch(
+                                        reading,
+                                        one_by_one,
+                                        batch.clone(),
                                         super::super::database::subject_hsps(of_queries(batch))
                                             .map(|hsps| hsps[0].hit.s_idx as usize),
+                                        |query, reading| {
+                                            Ok(super::super::database::pairwise_read_order(
+                                                of_queries(query..query + 1),
+                                                |subject| {
+                                                    records_parsed
+                                                        .get(subject)
+                                                        .and_then(Option::as_deref)
+                                                },
+                                                reading,
+                                            ))
+                                        },
                                     ),
                                 )
                             }),
@@ -4408,6 +4431,7 @@ fn refuse_rows_past_found_query_len(
             || oid(ordinal),
             scopes.of_query(query).found(subject.reported_keys()),
             program,
+            None,
         ),
         None => Err(crate::report::query_bioseq::generated_refusal(
             subject,

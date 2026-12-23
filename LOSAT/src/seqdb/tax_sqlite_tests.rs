@@ -999,7 +999,7 @@ fn an_index_root_page_of_0_seeks_the_taxid_among_the_tables_rowids() {
 fn the_rowid_seek_finds_every_row_of_the_table() {
     let data = load("view.sqlite3");
     let db = TaxonomySqlite::open(&data).unwrap();
-    let root = db.table_root.expect("an integer root page");
+    let root = db.table_root;
     let mut rows = Vec::new();
     let mut budget = db.page_count + 64;
     db.walk_table(root as u32, 0, &mut budget, &mut |pl: Payload| {
@@ -1059,38 +1059,195 @@ fn a_null_root_page_fails_the_schema_load() {
     );
 }
 
-/// A root page stored as a text is refused in LOSAT's own words (SQLite takes the integer the
-/// text starts with, here none, so 0). Before this it was "[11] database disk image is malformed".
+// --- the root page of a `sqlite_master` row as SQLite 3.26.0's schema load takes it (line RL4, item
+// tax-sqlite-rootpage-text, 2026-12-23) ---
+
+fn int32_of(text: &str) -> i32 {
+    let mut t = Int32Text::Start;
+    for &c in text.as_bytes() {
+        t.char(c);
+    }
+    t.value()
+}
+
+/// The integer a text starts with, as SQLite's `sqlite3GetInt32` reads it, and 0 where it finds
+/// none or one outside the range of an `int`.
 #[test]
-fn a_root_page_stored_as_a_text_is_refused() {
-    let db_data = view_with(270, 0x01, 0x0f);
-    let db = TaxonomySqlite::open(&db_data).unwrap();
-    let error = db.descendants(7742).expect_err("a text root page");
-    assert!(
-        error.to_string().contains("not stored as an integer"),
-        "{error}"
-    );
-    assert!(QueryReadFailure::of(&error).is_none());
-    // sqlite3Atoi of an integer: itself in the range of an `int`, else 0.
-    let small = |b: &[u8]| {
-        let mut s = Small::new();
-        s.push(b);
-        s
+fn int32_text_reads_the_integer_a_text_starts_with() {
+    for (text, v) in [
+        ("3", 3),
+        ("5abc", 5),
+        ("5.9", 5),
+        ("1e3", 1),
+        ("", 0),
+        (" 5", 0),
+        ("-3", -3),
+        ("+0003", 3),
+        ("+-3", 0),
+        ("--3", 0),
+        ("0x10", 16),
+        ("0X1f", 31),
+        ("0x00000000ff", 255),
+        ("0x7fffffff", i32::MAX),
+        ("0x80000000", 0),
+        ("0x123456789", 0),
+        ("0x", 0),
+        ("0xg", 0),
+        ("-0x10", 0),
+        ("00x10", 0),
+        ("2147483647", i32::MAX),
+        ("2147483648", 0),
+        ("-2147483648", i32::MIN),
+        ("-2147483649", 0),
+        ("00000000002147483647", i32::MAX),
+        ("12345678901", 0),
+        ("1234567890a", 1234567890),
+        ("3\u{0}4", 3),
+        ("\u{80}3", 0),
+        ("Inf", 0),
+        ("-Inf", 0),
+    ] {
+        assert_eq!(int32_of(text), v, "{text:?}");
+    }
+    // The text of an integer column, its decimal digits, gives the integer itself in the range of
+    // an `int` and 0 outside it, which `RootColumn::page` takes directly.
+    for v in [
+        0i64,
+        1,
+        -1,
+        2147483647,
+        2147483648,
+        -2147483648,
+        -2147483649,
+        3000000000000000,
+    ] {
+        assert_eq!(
+            int32_of(&v.to_string()),
+            i32::try_from(v).unwrap_or(0),
+            "{v}"
+        );
+    }
+    for v in [i64::MAX, i64::MIN] {
+        assert_eq!(int32_of(&v.to_string()), 0, "{v}");
+    }
+}
+
+/// The integer that the text SQLite 3.26.0 writes for a real ("%!.15g", computed in x87 `long
+/// double`) starts with. The expected values are those of the item's C program in gcc's 80-bit
+/// `long double` (proof/rootreal.c of the item's folder), with which `real_text` gave the same
+/// integer on 3,878,870 doubles (boundary values and 1e6 random ones). Some differ from an exact
+/// rounding to 15 digits: 3.999999999999995e127 gives 3 there (4 when rounded exactly; NCBI
+/// BLAST+ 2.17.0 reads the root page 3 from it, probe rx87), 8.999999999999995e-97 gives 9. Some
+/// differ from the same steps in double arithmetic: 1.9999999999999949 gives 1 there, as rounded
+/// exactly (2 in double, where the sum with the rounding term rounds up to 2).
+#[test]
+fn real_text_gives_the_integer_of_sqlites_text_of_a_real() {
+    for (r, v) in [
+        (3.999999999999995e127, 3),
+        (8.999999999999995e-97, 9),
+        (1.9999999999999949, 1),
+        (3e-7, 3),
+        (3e15, 3),
+        (1e15, 1),
+        (1e14, 0),
+        (3.9, 3),
+        (-3.9, -3),
+        (0.0, 0),
+        (-0.0, 0),
+        (f64::MAX, 1),
+        (5e-324, 4),
+        (2147483647.0, i32::MAX),
+        (2147483648.0, 0),
+        (-2147483648.0, i32::MIN),
+        (-2147483649.0, 0),
+        (99999.99999999999, 100000),
+        (0.9999999999999999, 1),
+        (1e-5, 1),
+        (9.999999999999995e-5, 0),
+        (-7.5e-300, -7),
+        (f64::INFINITY, 0),
+        (f64::NEG_INFINITY, 0),
+    ] {
+        let mut t = Int32Text::Start;
+        real_text(r, &mut t);
+        assert_eq!(t.value(), v, "{r:e}");
+    }
+}
+
+/// The root page column as the schema load gets it, its bytes handed over in pieces as a column
+/// read hands them: a NULL (also a real that is not a number) is `None`; a text or a blob is read
+/// in the database's encoding, UTF-16 turned into UTF-8 with an odd last byte dropped, where a
+/// character outside ASCII ends the number.
+#[test]
+fn the_root_column_is_read_as_sqlite_reads_each_kind_of_value() {
+    let page = |enc: Enc, t: u32, pieces: &[&[u8]]| {
+        let mut root = RootColumn::new(enc);
+        for piece in pieces {
+            root.push(piece);
+        }
+        root.page(t)
     };
-    assert_eq!(schema_root(&small(&[0x09]), 1), Some(9));
-    assert_eq!(schema_root(&small(&[0xff]), 1), Some(-1));
-    assert_eq!(schema_root(&small(&[]), 8), Some(0));
-    assert_eq!(schema_root(&small(&[]), 9), Some(1));
+    let utf8 = Enc::Utf8;
+    for t in [0, 10, 11] {
+        assert_eq!(page(utf8, t, &[]), None, "{t}");
+    }
+    assert_eq!(page(utf8, 1, &[&[0x09]]), Some(9));
+    assert_eq!(page(utf8, 1, &[&[0xff]]), Some(-1));
+    assert_eq!(page(utf8, 8, &[]), Some(0));
+    assert_eq!(page(utf8, 9, &[]), Some(1));
+    assert_eq!(page(utf8, 5, &[&[0x00, 0x80, 0, 0, 0, 0]]), Some(0));
     assert_eq!(
-        schema_root(&small(&[0x00, 0x80, 0x00, 0x00, 0x00, 0x00]), 5),
-        Some(0)
-    );
-    assert_eq!(
-        schema_root(&small(&[0xff, 0xff, 0x80, 0x00, 0x00, 0x00]), 5),
+        page(utf8, 5, &[&[0xff, 0xff, 0x80, 0, 0, 0]]),
         Some(i32::MIN)
     );
+    let real = 3.9f64.to_be_bytes();
+    assert_eq!(page(utf8, 7, &[&real[..3], &real[3..]]), Some(3));
+    assert_eq!(page(utf8, 7, &[&f64::NAN.to_be_bytes()]), None);
+    assert_eq!(page(utf8, 7, &[&[0x7f, 0xf0, 0, 0, 0, 0, 0, 1]]), None);
+    assert_eq!(page(utf8, 15, &[b"9"]), Some(9));
+    assert_eq!(page(utf8, 14, &[b"9"]), Some(9));
+    assert_eq!(page(utf8, 23, &[b"1", b"2ab", b"c"]), Some(12));
+    assert_eq!(page(utf8, 17, &[b" 3"]), Some(0));
+    assert_eq!(page(Enc::Utf16Le, 21, &[b"3", b"\x007\x00"]), Some(37));
+    assert_eq!(page(Enc::Utf16Be, 21, &[b"\x003\x00", b"7"]), Some(37));
+    assert_eq!(page(Enc::Utf16Le, 19, &[b"3\x005"]), Some(3));
+    assert_eq!(page(Enc::Utf16Le, 21, &[b"4\x003\x01"]), Some(4));
+    assert_eq!(page(Enc::Utf16Le, 21, &[b"4\x00\xb3\x00"]), Some(4));
+    assert_eq!(page(Enc::Utf16Le, 25, &[b"4\x00\x00\x002\x00"]), Some(4));
+}
+
+// Byte 390 of `view.sqlite3` is the serial type of the root page of the table `TaxidInfo` (1, an
+// 8-bit integer) and byte 416 its value (2); bytes 270 and 315 are those of the index (9).
+
+/// A root page stored as a text or a blob is the integer its text starts with: the text or the
+/// blob "9" reads the file as the integer 9 does (probes t3 and b3, the text and the blob "3" in
+/// the probe's file: NCBI's output is the intact file's). A text that starts with no integer is
+/// 0: the index is then taken for the table's rowid, and the table's root page, also a text, is
+/// read the same way (probes sp3_t2abc and sp3_t9, an index root page " 3" with a table root page
+/// "2abc" or "9", `blastdbcmd -taxids 123456`: "Taxonomy ID(s) not found", or the corrupt file
+/// error of a root page past the file). Before this every such root page was refused in LOSAT's
+/// own words.
+#[test]
+fn a_root_page_stored_as_a_text_or_a_blob_is_the_integer_its_text_starts_with() {
+    let intact = sorted_descendants(&load("view.sqlite3"), 7742).unwrap();
+    assert!(!intact.is_empty());
+    for t in [0x0f, 0x0e] {
+        let data = view_with_all(&[(270, 0x01, t), (315, 9, b'9')]);
+        assert_eq!(sorted_descendants(&data, 7742).unwrap(), intact, "{t}");
+    }
+    let space = [(270, 0x01, 0x0f), (315, 9, b' ')];
+    let data = view_with_all(&space);
     assert_eq!(
-        schema_root(&small(&[0x40, 0x22, 0, 0, 0, 0, 0, 0]), 7),
-        None
+        sorted_descendants(&data, 123456).unwrap(),
+        Vec::<i32>::new()
     );
+    let error = sorted_descendants(&data, 7742).expect_err("a row of TaxidInfo");
+    assert!(error.to_string().starts_with(CORRUPT), "{error}");
+    let table_text = |c: u8| view_with_all(&[space[0], space[1], (390, 0x01, 0x0f), (416, 2, c)]);
+    assert_eq!(
+        sorted_descendants(&table_text(b'2'), 123456).unwrap(),
+        Vec::<i32>::new()
+    );
+    let error = sorted_descendants(&table_text(b'x'), 123456).expect_err("a table root page of 0");
+    assert!(error.to_string().starts_with(CORRUPT), "{error}");
 }

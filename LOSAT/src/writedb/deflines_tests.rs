@@ -678,7 +678,10 @@ fn request_deflines_refuses_what_losat_does_not_read_as_ncbi() {
     };
     refused(&with_null_at(true), "NULL");
     // A NULL descriptor after the object is not read.
-    assert!(matches!(request_deflines(&with_null_at(false)), Some(Ok(_))));
+    assert!(matches!(
+        request_deflines(&with_null_at(false)),
+        Some(Ok(_))
+    ));
 
     let at = encoded
         .windows(2)

@@ -141,3 +141,9 @@ d74_r_utf_f6t	-archive in/d74_r_utf.asn -outfmt '6 qseqid stitle'
 d74_r_hit2_f5	-archive in/d74_r_hit2.asn -outfmt 5
 d74_r_hit2_f15	-archive in/d74_r_hit2.asn -outfmt 15
 d74_d1_tax_f18	BLASTDB=in/d74_taxdb -archive in/d74_d1.asn -outfmt 18
+# Rows d74_d1ux_tax_f15 to d74_d1ux_f15 (2026-12-24): NCBI BLAST+ 2.17.0 blast_formatter (Linux vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false; two runs, identical), in/d74_d1ux.asn = d74_d1 whose line has taxid 12345, which in/d74_taxdb lacks: with the taxonomy database NCBI's XML2 and JSON describe the hit by the alignment's subject id alone (the lookup's catch), its tabular name fields are N/A and its organism report lists nothing; without one, the line as written.
+d74_d1ux_tax_f15	BLASTDB=in/d74_taxdb -archive in/d74_d1ux.asn -outfmt 15
+d74_d1ux_tax_f16	BLASTDB=in/d74_taxdb -archive in/d74_d1ux.asn -outfmt 16
+d74_d1ux_tax_f6n	BLASTDB=in/d74_taxdb -archive in/d74_d1ux.asn -outfmt '6 qseqid staxid ssciname sscinames scomnames sblastnames sskingdoms'
+d74_d1ux_tax_f18	BLASTDB=in/d74_taxdb -archive in/d74_d1ux.asn -outfmt 18
+d74_d1ux_f15	-archive in/d74_d1ux.asn -outfmt 15

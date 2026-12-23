@@ -2312,8 +2312,10 @@ pub(super) fn write_custom_tabular(
     );
     // The prefetch of `-db` that runs in the batch's scope before a domain section with one
     // round (`DomainResults::db_read`; unknown where no `-db` call of the section's query follows
-    // it); none before a `-db` report or a section with rounds, formatted before its batch's
-    // `-db` prefetch (`DomainResults::before_prefetch`).
+    // it); none before a section with rounds, formatted before its batch's `-db` prefetch
+    // (`DomainResults::before_prefetch`), or a `-db` report, whose prefetch of `-db` is its own.
+    // Before a `-db` report with one round and domain sections, the prefetch of the batch's
+    // domain results runs (`PsiRoundIo::domain_loads`), which its rows take by the Seq-id.
     let before = match reports.domain_results {
         Some(domain) if !domain.before_prefetch => domain.db_read.map_or(
             crate::report::query_bioseq::PrefetchBefore::Unknown,
@@ -2321,6 +2323,10 @@ pub(super) fn write_custom_tabular(
         ),
         _ => crate::report::query_bioseq::PrefetchBefore::None,
     };
+    let domain_loads = reports
+        .psi_round
+        .filter(|_| reports.domain_results.is_none())
+        .and_then(|io| io.domain_loads.as_deref());
     let tabular_subjects = match (listed_subjects.as_ref(), database) {
         (Some(listed), Some(database)) => tabular::TabularSubjects::Database {
             ids: subject_ids,
@@ -2339,6 +2345,7 @@ pub(super) fn write_custom_tabular(
                 .as_ref()
                 .map_or(&[][..], |found| found.pssm_read.as_slice()),
             before,
+            domain_loads,
             seen: listed_titles
                 .as_ref()
                 .map_or_else(Default::default, database::ListedTitles::seen),

@@ -328,6 +328,13 @@ pub(crate) struct PsiRoundIo {
     /// (the section's `Hit`s are the domain database's): this call's walk makes that report at its
     /// arrival, after the batch's prefetch as the section's arrival was with one round.
     pub(crate) follows_section: bool,
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
+    /// deltablast's `-show_domain_hits` with one round, a `-db` call: the `-db` Bioseqs that the
+    /// prefetch of the batch's domain results, which NCBI runs in the batch's scope before the
+    /// batch's sections and `-db` reports, loads there (`DomainLoads`, one for the batch), which
+    /// a row of the call's report that reads a subject's length alone takes
+    /// (`HeldBioseq::of`); `None` for the other calls.
+    pub(crate) domain_loads: Option<std::sync::Arc<crate::report::query_bioseq::DomainLoads>>,
     /// psiblast `-phi_pattern`'s rounds after round 1 (item PS8b): the batch's context 0 that
     /// PHI-BLAST's round 1 left in the options handle of the archive (`RoundOutcome::phi_handle`);
     /// `None` for the other rounds.

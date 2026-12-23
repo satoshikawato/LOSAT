@@ -1038,6 +1038,13 @@ impl DomainRecords {
         records.chain(ordinals)
     }
 
+    /// A domain section's records of `-db`'s sequences, by rank (ascending): the Bioseqs that
+    /// the scope's prefetch of the section's batch loads from `-db` by their Seq-align ids, with
+    /// one round (`psi_round::section_db_loads`).
+    pub(super) fn records(&self) -> &[(usize, crate::report::shown_bioseq::ShownBioseq)] {
+        &self.records
+    }
+
     /// The main report's subjects without parsed Seq-ids whose places show a domain sequence
     /// without them (`database::ListedTitles::show_ordinals`).
     pub(super) fn ordinals(&self) -> &[(usize, database::OrdinalShown)] {

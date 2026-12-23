@@ -788,6 +788,7 @@ fn round_io(
         // Set where the order of the run's reports is known (`run_queries`, `search_delta_batch`).
         follows_query: false,
         follows_section: false,
+        domain_loads: None,
         archive_keys: false,
     }
 }
@@ -1464,6 +1465,54 @@ fn section_db_read(
 ) -> Option<crate::report::db_subject::ReportRead> {
     next.filter(|(call, _, _)| call.query == section.query)
         .and_then(|(_, _, done)| done.prefetched.hit_loads().prefetch_of_report(0))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-754
+/// The `-db` Bioseqs that the prefetch of a batch's domain results with one round (one for the
+/// batch, `DomainPrefetch::Batch`) loads in its scope before the batch's `-db` reports
+/// (`PsiRoundIo::domain_loads`), from its domain sections `sections` (prefetched): their records
+/// of `-db` (`DomainRecords::records`, `ListedTitles::section_shown`), as the sections that report
+/// subjects read them (their prefetch's `ReportRead`). LOSAT does not know it
+/// (`DomainLoads::default`) where such a section has no titles or no read, or two such sections
+/// read differently; it loads nothing where no section reports a subject.
+fn section_db_loads(
+    sections: &[(
+        DomainCall<'_>,
+        super::SearchedCall<'_>,
+        super::CallPrefetch<'_>,
+    )],
+) -> crate::report::query_bioseq::DomainLoads {
+    use crate::report::db_subject::ReportRead;
+    use crate::report::query_bioseq::DomainLoads;
+    let mut read: Option<ReportRead> = None;
+    let mut loaded = Vec::new();
+    for (_, searched, done) in sections {
+        if (super::database::ListedTitles::reported_ranks(&searched.hit_lists).next()).is_none() {
+            continue;
+        }
+        let own = done.prefetched.hit_loads().prefetch_of_report(0);
+        let same = |one: ReportRead, other: ReportRead| {
+            (one.one_by_one, one.prefetch_fails) == (other.one_by_one, other.prefetch_fails)
+        };
+        match (own, read) {
+            (Some(own), Some(read)) if !same(own, read) => return DomainLoads::default(),
+            (Some(own), _) if searched.titles.is_some() => read = Some(own),
+            _ => return DomainLoads::default(),
+        }
+        loaded.extend(
+            (done.prefetched.domain.iter())
+                .flat_map(|domain| domain.records())
+                .map(|(_, bioseq)| {
+                    (
+                        bioseq.record.alignment_id(),
+                        bioseq.ordinal(),
+                        bioseq.record.bioseq_defline().ids.as_slice(),
+                    )
+                }),
+        );
+    }
+    DomainLoads::of(Some(read.unwrap_or(ReportRead::from(true))), loaded)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
@@ -2175,6 +2224,10 @@ fn search_delta_batch(
     // When `-num_iterations != 1`, NCBI formats `-show_domain_hits` before `DoPsiBlastIterations`
     // writes round 1's archive (`-outfmt 11`); with one round, `WriteArchive` runs in place of
     // `PrintOneResultSet` (`deltablast_app.cpp:360-362`).
+    // With one round, what the batch's prefetch of its domain results loads from `-db` before
+    // every `-db` report of the batch (`PsiRoundIo::domain_loads`).
+    let domain_loads = (one_round && domain_reports.is_some() && scope_next.is_some())
+        .then(|| std::sync::Arc::new(section_db_loads(&domain_prefetched)));
     let mut domain_sections = domain_prefetched.into_iter().peekable();
     // The query of the result reported last, and whether it was a domain section
     // (`PsiRoundIo::follows_query`, `PsiRoundIo::follows_section`).
@@ -2249,6 +2302,7 @@ fn search_delta_batch(
         let before = reported_query.replace((call.query, false));
         call.io.follows_query = before.is_some_and(|(query, _)| query == call.query);
         call.io.follows_section = before == Some((call.query, true));
+        call.io.domain_loads = domain_loads.clone();
         note_section_made(xml2_carries, before, call.query);
         let record = std::slice::from_ref(&searched_queries[call.query]);
         // The scope of the call's report, as at its prefetch (`round_one_scope`).

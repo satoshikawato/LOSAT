@@ -344,6 +344,7 @@ fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
             caught: &caught,
             pssm_read: &[],
             before: crate::report::query_bioseq::PrefetchBefore::None,
+            domain_loads: None,
             seen: Default::default(),
         };
         let spec = custom_tabular_spec(fields, BlastpApp::Deltablast).unwrap();
@@ -459,6 +460,7 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
             caught: &caught,
             pssm_read,
             before: crate::report::query_bioseq::PrefetchBefore::None,
+            domain_loads: None,
             seen: Default::default(),
         };
         let spec = custom_tabular_spec(fields, BlastpApp::Deltablast).unwrap();
@@ -694,6 +696,7 @@ fn the_slen_of_a_subject_without_parsed_ids_reads_the_domain_database_by_its_oid
             caught: &caught,
             pssm_read,
             before: PrefetchBefore::None,
+            domain_loads: None,
             seen: Default::default(),
         };
         let spec = custom_tabular_spec("6 qseqid slen evalue", BlastpApp::Deltablast).unwrap();
@@ -785,6 +788,7 @@ fn the_slen_of_a_domain_sections_light_row_reads_the_domain_database_first() {
             caught: &caught,
             pssm_read: &[],
             before,
+            domain_loads: None,
             seen: Default::default(),
         };
         let spec = custom_tabular_spec("7 qseqid slen evalue", BlastpApp::Rpsblast).unwrap();

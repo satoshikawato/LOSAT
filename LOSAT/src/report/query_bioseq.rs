@@ -4093,22 +4093,22 @@ pub trait CaughtLengthRead {
     /// parsed Seq-ids): NCBI's scope reads
     /// the length of the Bioseq that it holds for the Seq-align id, else asks its loaders in their
     /// order, the domain database's first ([`Self::domain_length`]). Where that gives none or
-    /// `read`, `read`; else what the scope of the report's batch holds decides (`held`, asked only
-    /// then): the Bioseq that the batch's prefetch or an earlier round's PSSM loaded from `-db`,
-    /// `read`; nothing, the domain database's length; refused in `program`'s words where LOSAT
-    /// does not tell which.
+    /// `read`, `read`; else what the scope of the report's batch holds for `id` decides (`held`,
+    /// asked only then): the Bioseq that a prefetch of the batch or an earlier round's PSSM loaded
+    /// from `-db`, `read`; nothing, the domain database's length; refused in `program`'s words
+    /// where LOSAT does not tell which.
     fn light(
         &self,
         id: &crate::seqid::ParsedSeqId,
         read: usize,
-        held: &dyn Fn() -> HeldBioseq,
+        held: &dyn Fn(&crate::seqid::ParsedSeqId) -> HeldBioseq,
         program: &str,
     ) -> anyhow::Result<usize> {
         let domain = match self.domain_length(id, program)? {
             Some(domain) if domain != read => domain,
             _ => return Ok(read),
         };
-        match held() {
+        match held(id) {
             HeldBioseq::Loaded => Ok(read),
             HeldBioseq::Nothing => Ok(domain),
             HeldBioseq::Untold(why) => {
@@ -4134,11 +4134,13 @@ pub trait CaughtLengthRead {
 /// earlier round of the query loads it there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldBioseq {
-    /// The Bioseq that the batch's prefetch of the reported sequences, or the PSSM of an earlier
-    /// round of the query, loaded from `-db`.
+    /// The Bioseq that the batch's prefetch of the reported sequences, the prefetch of its domain
+    /// results by this Seq-id ([`DomainLoads`]) or the PSSM of an earlier round of the query
+    /// loaded from `-db`.
     Loaded,
-    /// Nothing: no prefetch of the batch ran before the report, no row of the report reads the
-    /// sequence and the report is of its batch's first round.
+    /// Nothing: no prefetch of the batch ran before the report or loaded the sequence by this
+    /// Seq-id, no row of the report reads the sequence and the report is of its batch's first
+    /// round.
     Nothing,
     /// What LOSAT does not follow, with the words of why.
     Untold(&'static str),
@@ -4146,13 +4148,15 @@ pub enum HeldBioseq {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
-/// The prefetch of `-db` that NCBI runs in the scope of a report's batch before the report
-/// besides the report's own ([`HeldBioseq::of`]): with one round, deltablast prefetches the
-/// batch's `-db` results and then its domain results before it formats the domain section of
-/// `-show_domain_hits`; with rounds, it formats the sections before any prefetch.
+/// The prefetch that NCBI runs in the scope of a report's batch before the report besides the
+/// report's own ([`HeldBioseq::of`]): with one round, deltablast prefetches the batch's `-db`
+/// results and then its domain results before it formats the domain sections of
+/// `-show_domain_hits` and the `-db` reports; with rounds, it formats the sections before any
+/// prefetch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrefetchBefore {
-    /// None: a report of `-db`, whose prefetch is its own, or a domain section with rounds.
+    /// None: a report of `-db` without domain sections or with rounds, whose prefetch is its own,
+    /// or a domain section with rounds.
     None,
     /// `-db`'s prefetch of the batch of a domain section with one round, as the `-db` call of
     /// the section's query reads its subjects (`HitLoads::prefetch_of_report`).
@@ -4160,6 +4164,114 @@ pub enum PrefetchBefore {
     /// `-db`'s prefetch of the batch of a domain section with one round where LOSAT does not
     /// know it: no `-db` call of the section's query follows the section.
     Unknown,
+    /// What the prefetch of the domain results of the batch of a `-db` report with one round
+    /// holds of the row's subject by its Seq-align id ([`DomainLoads::held`]).
+    Domain(HeldBioseq),
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-754
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1813-1826
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2934-2961
+/// What deltablast's prefetch of a batch's domain results (`-show_domain_hits`, one round) loads
+/// from `-db` in the scope before the batch's `-db` reports ([`PrefetchBefore::Domain`]): it
+/// loads each domain subject by its Seq-align id, which the scope's loaders resolve in their
+/// order, so it loads `-db`'s Bioseq for the ids for which the domain database's loader serves
+/// none (a domain section's records of `-db`, `ListedTitles::section_shown`), and the scope then
+/// finds that Bioseq by that exact id (`x_FindBioseq_Info`), whose length `GetSequenceLength`
+/// reads before it asks the loaders. The default is a prefetch that LOSAT does not know.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct DomainLoads {
+    /// How the batch's domain sections read their subjects (their prefetch's `ReportRead`, one
+    /// for the batch): it runs (`one_by_one` off), does not, or fails; `None` where LOSAT does not
+    /// know it.
+    read: Option<crate::report::db_subject::ReportRead>,
+    /// The handle keys of the ids of the loaded `-db` Bioseqs: `Some(ordinal)` for a Seq-align
+    /// id by which the prefetch loaded the Bioseq of that ordinal id, `None` for the Bioseqs'
+    /// other ids and an id asked for two Bioseqs, by which LOSAT does not tell what the scope
+    /// finds.
+    ids: std::collections::HashMap<crate::report::db_subject::HandleKey, Option<u32>>,
+    /// Whether the prefetch loaded a `-db` Bioseq, for a row's id without a handle key.
+    loads_any: bool,
+}
+
+impl DomainLoads {
+    /// The loads of the domain prefetch whose sections read their subjects as `read` and that
+    /// loaded `loaded` from `-db`: each Bioseq's Seq-align id asked, its ordinal id and its ids.
+    pub fn of<'i>(
+        read: Option<crate::report::db_subject::ReportRead>,
+        loaded: impl IntoIterator<
+            Item = (
+                &'i crate::seqid::ParsedSeqId,
+                u32,
+                &'i [crate::seqid::ParsedSeqId],
+            ),
+        >,
+    ) -> Self {
+        use crate::report::db_subject::{handle_key, HandleKey};
+        // Notes `key` as an id of the sequence of `ordinal` (`None`: of none by that exact id),
+        // or of none where it is noted for another.
+        fn hold(
+            ids: &mut std::collections::HashMap<HandleKey, Option<u32>>,
+            key: HandleKey,
+            ordinal: Option<u32>,
+        ) {
+            let held = ids.entry(key).or_insert(ordinal);
+            if *held != ordinal {
+                *held = None;
+            }
+        }
+        let loaded: Vec<_> = loaded.into_iter().collect();
+        let mut ids = std::collections::HashMap::new();
+        for &(asked, ordinal, _) in &loaded {
+            if let Some(key) = handle_key(asked) {
+                hold(&mut ids, key, Some(ordinal));
+            }
+        }
+        // A loaded Bioseq's other ids, but those asked for the same sequence.
+        for &(_, ordinal, bioseq_ids) in &loaded {
+            for key in bioseq_ids.iter().filter_map(handle_key) {
+                if ids.get(&key) != Some(&Some(ordinal)) {
+                    hold(&mut ids, key, None);
+                }
+            }
+        }
+        DomainLoads {
+            read,
+            ids,
+            loads_any: !loaded.is_empty(),
+        }
+    }
+
+    /// What the scope holds by the Seq-align id `id` of the `-db` sequence of ordinal id
+    /// `ordinal` after the prefetch: its Bioseq where the prefetch loaded it by that id; nothing
+    /// where the prefetch did not run or loaded nothing by that id; refused where it fails, LOSAT
+    /// does not know it, or the id is one of a loaded Bioseq's that the prefetch did not ask for
+    /// that sequence.
+    pub fn held(&self, id: &crate::seqid::ParsedSeqId, ordinal: u32) -> HeldBioseq {
+        const MAY_HAVE: &str = "the prefetch of the query batch's domain results, which runs \
+                                before this report, may have loaded it";
+        match self.read {
+            None => HeldBioseq::Untold(
+                "the prefetch of the query batch's domain results, which runs before this \
+                 report, is unknown",
+            ),
+            Some(read) if read.prefetch_fails => HeldBioseq::Untold(
+                "the prefetch of the query batch's domain results, which runs before this \
+                 report, fails",
+            ),
+            Some(read) if read.one_by_one => HeldBioseq::Nothing,
+            Some(_) => match crate::report::db_subject::handle_key(id) {
+                Some(key) => match self.ids.get(&key) {
+                    Some(&Some(held)) if held == ordinal => HeldBioseq::Loaded,
+                    Some(_) => HeldBioseq::Untold(MAY_HAVE),
+                    None => HeldBioseq::Nothing,
+                },
+                None if self.loads_any => HeldBioseq::Untold(MAY_HAVE),
+                None => HeldBioseq::Nothing,
+            },
+        }
+    }
 }
 
 impl HeldBioseq {
@@ -4184,7 +4296,8 @@ impl HeldBioseq {
     /// after (the HSPs of one subject and the subjects of the queries before in the batch), the
     /// prefetch or a field of an earlier round's report loads the sequences that it reports, and
     /// `-db`'s prefetch before a domain section loads the batch's `-db` results, which LOSAT
-    /// follows in none of these.
+    /// follows in none of these; the prefetch of the batch's domain results before a `-db`
+    /// report it follows by the Seq-ids that it loads ([`DomainLoads`]).
     pub fn of(
         read: Option<crate::report::db_subject::ReportRead>,
         fetch: crate::report::tabular::SubjectFetch,
@@ -4214,6 +4327,7 @@ impl HeldBioseq {
                     "the prefetch of the -db results of the query batch, which runs before this \
                      domain report, may have loaded it",
                 ),
+                PrefetchBefore::Domain(held) => held,
             },
         }
     }

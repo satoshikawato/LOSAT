@@ -30,7 +30,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::config::ScoringMatrix;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseHit;
-use crate::report::query_bioseq::{CaughtLengthRead, HeldBioseq, PrefetchBefore};
+use crate::report::query_bioseq::{CaughtLengthRead, DomainLoads, HeldBioseq, PrefetchBefore};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
     coverage_percent, union_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup, TabularField,
@@ -151,6 +151,11 @@ pub(super) enum TabularSubjects<'a> {
         /// The prefetch of `-db` that runs in the batch's scope before the report besides its own
         /// (`PrefetchBefore`: a domain section's of deltablast's `-show_domain_hits`).
         before: PrefetchBefore,
+        /// The `-db` Bioseqs that the prefetch of the batch's domain results loads in its scope
+        /// before a `-db` report of deltablast's `-show_domain_hits` with one round, by the
+        /// Seq-ids that it asks (`DomainLoads`), which a row that reads a subject's length alone
+        /// takes in place of `before` (`PrefetchBefore::Domain`); `None` otherwise.
+        domain_loads: Option<&'a DomainLoads>,
         /// The queries whose Bioseqs NCBI's scope finds for reported sequences, by the call's
         /// query and the ordinal id (`report::query_bioseq`): such a row shows the query's
         /// (`TabularSubjects::values_for`).
@@ -303,6 +308,7 @@ impl<'a> TabularSubjects<'a> {
                 caught,
                 pssm_read,
                 before,
+                domain_loads,
                 seen,
             } => {
                 *occurrences = seen.of_occurrences(query, results);
@@ -320,6 +326,7 @@ impl<'a> TabularSubjects<'a> {
                     caught,
                     pssm_read,
                     before,
+                    domain_loads,
                     seen: occurrences.numbered_from(0),
                 }
             }
@@ -517,6 +524,7 @@ impl<'a> TabularSubjects<'a> {
                 caught,
                 pssm_read,
                 before,
+                domain_loads,
                 ..
             } => {
                 if let (Some(exception), Some(subject)) = (
@@ -546,18 +554,22 @@ impl<'a> TabularSubjects<'a> {
                     None => Cow::Owned(TabularTaxonomy::default()),
                 };
                 let length = if shows_length { length(s_idx) } else { 0 };
-                // What the scope of the report's batch holds of the subject where a row reads its
-                // length alone and the domain database gives another (`CaughtLengthRead::light`).
-                let held = || {
+                let ordinal = ordinals.get(s_idx).copied().unwrap_or_default();
+                // What the scope of the report's batch holds of the subject by its Seq-align id
+                // `id` where a row reads its length alone and the domain database gives another
+                // (`CaughtLengthRead::light`).
+                let held = |id: &crate::seqid::ParsedSeqId| {
                     HeldBioseq::of(
                         loads.prefetch_of_report(q_idx),
                         spec.subject_fetch(crate::blastinput::app::Program::Blastp),
                         iteration.is_none_or(|round| round == 1),
                         pssm_read.get(s_idx).copied().unwrap_or(false),
-                        before,
+                        domain_loads.map_or(before, |domain| {
+                            PrefetchBefore::Domain(domain.held(id, ordinal))
+                        }),
                     )
                 };
-                let oid = || oids.oid(ordinals.get(s_idx).copied().unwrap_or_default());
+                let oid = || oids.oid(ordinal);
                 match parsed.get(s_idx).and_then(Option::as_deref) {
                     // A sequence with parsed Seq-ids: the ids of each definition line and their
                     // titles.

@@ -735,12 +735,15 @@ impl DeltaRun {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:412-432
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi.c:233-260
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
     /// The query of a batch whose PSSM engine fails at it (`SetUpStop::at`: no letters, or a read
-    /// past the end of an earlier record): `CCddInputData::Process` runs first (`cdd_msa`: the
-    /// reopen of `-rpsdb` and its lines, the profile files, whose failure is NCBI's error, and the
-    /// lookup of the kept hits' Seq-ids, `DomainSide::fill_hits_data`: NCBI 2.17.0 probes of
-    /// review 1 of line RL4 item deltablast-rpsdb-nomatrix-row, rows `db.dl.rpsonly.efirst.6`,
-    /// `db.aff.dl.dtn.srep.6`); the engine's error that follows is the batch's (the caller's).
+    /// past the end of an earlier record): `CCddInputData::Process` runs first (`cdd_msa`,
+    /// `DomainSide::fill_hits_data`): the reopen of `-rpsdb`, whose lines come as that function
+    /// says (where the query keeps a hit in row `db.aff.dl.dtn.srep.6`), and the profile files,
+    /// whose failure is NCBI's error (NCBI 2.17.0 probes of review 1 of line RL4 item
+    /// deltablast-rpsdb-nomatrix-row, rows `db.dl.rpsonly.efirst.6`, `db.aff.dl.dtn.srep.6`), then
+    /// the lookup of the kept hits' Seq-ids (from the source: no row has a stopping query with a
+    /// kept hit); the engine's error that follows is the batch's (the caller's).
     pub(super) fn cdd_stop(
         &self,
         args: &ResolvedBlastpArgs,
@@ -1032,9 +1035,9 @@ impl DomainSide {
     /// `-rpsdb` opened again, without a list, then the profile files (`profile_files`), whose
     /// failure is NCBI's error, then each kept hit's Seq-id looked up (`SeqidToOid`, `fill_oids`).
     /// The lines of that open (`SeqDb::reopen_cerr`) come at the open where it builds the OID list
-    /// (probe O4-6 of line RG-F3), else at the first lookup, after the files (without `.wcounts`
-    /// NCBI writes the domain search's line, then the files' error: probe `dtn.nowc` of line DBID
-    /// item dlzpig255), and not at all where no hit is looked up.
+    /// (probe O4-6 of line RG-F3), else at the first lookup, after the files (none there where no
+    /// hit is looked up; without `.wcounts` NCBI writes the domain search's line, then the files'
+    /// error: probe `dtn.nowc` of line DBID item dlzpig255).
     fn fill_hits_data(
         &self,
         hits: &[Hit],

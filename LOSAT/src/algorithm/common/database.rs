@@ -5978,8 +5978,8 @@ impl LineReads {
 /// item 12, R1). Nothing is asked where no sequence has such a line. The `-subject` records go
 /// through the same refusals (`refuse_described_records`). `protein`: whether the lines are those
 /// of a protein program's subjects (`description_line_refusal`); `reads`: how the lines' printings
-/// read the run's rank (`LineReads`; empty for a search's); `program`: the name in the refusal
-/// (the running application's, also where it runs another program's strategy).
+/// read the run's rank (`LineReads`; `LineReads::unwalked` for a search's); `program`: the name in
+/// the refusal (the running application's, also where it runs another program's strategy).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_described_lines(
     num_queries: usize,

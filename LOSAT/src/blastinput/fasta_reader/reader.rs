@@ -475,7 +475,7 @@ impl<R: Read> FastaReader<R> {
     /// A query record whose `-parse_deflines` ids hold a `gi` reads the run's rank in its defline
     /// (`ParseDefLine`'s `FindBestChoice`); the run's first read of an unreadable `SEQ_ID_*` value
     /// throws there, after its post (`parse_believed_def_line`), and NCBI's batch reader of the
-    /// queries skips that exception (`catch (const exception&)`, `continue`): it reads on from the
+    /// queries catches that exception and goes on with its loop: it reads on from the
     /// line after the defline as the start of a record, which every later rank reads with the
     /// value after the failed read (`seqid::rank::RunRank`). That line is a data line in a usual
     /// input, the reader's `Input doesn't start with a defline` error (rows `db.sre.bp.db.pj.*`,

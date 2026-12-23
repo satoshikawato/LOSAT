@@ -3877,9 +3877,10 @@ The rows `db.sre.<bp|bx|bn|tn|tx|ps|dl>.db.*` (`<program>.sre.tsv`) search `sp_m
 `-db` and `SEQ_ID_PREFER_ACCESSION_OVER_GI=1` in outfmt 11, 0, 6, 16 and 15, and `SEQ_ID_AVOID_GI=1` in outfmt 11.
 The rows `db.sre.<bp|bx|bn|tn|tx|ps|dl>.db.lcl.*` (line DBID items seqrank-junk and seqrank-env B2, 2026-12-23) search
 them with the same queries read as local ids (blastp, psiblast and deltablast without `-parse_deflines`) and a value
-NCBI cannot read, `SEQ_ID_PREFER_ACCESSION_OVER_GI=junk` in outfmt 0, 6, 11 and 16 and `SEQ_ID_AVOID_GI=junk` in
-outfmt 15: the first rank of a subject's `gi` fails where the report is made, after the report's start (NCBI's exit
-status 255 with its post and exception report).
+NCBI cannot read, `SEQ_ID_PREFER_ACCESSION_OVER_GI=junk` in outfmt 0 (also with `-html`), 5, 6, 7, 11 and 16 (and
+1 and 18 for blastp) and `SEQ_ID_AVOID_GI=junk` in outfmt 15: the first rank of a subject's `gi` fails where the
+report is made (NCBI's exit status 255 with its post and exception report), after the start of the reports of outfmt
+0, 1, 11, 15 and 16 and `-html`, and before any byte of outfmt 5, 6, 7 and 18.
 `sp_mdl.fa` (review 1 of 2026-12-22) has two entries with several definition lines whose gi is on the second line
 (`emb|CAX00009.1| first title` then `gi|55|ref|NP_005555.1| second title`, ...), and `sp_mdl` is NCBI 2.17.0's
 `makeblastdb -parse_seqids -title sp_mdl` database of it; the rows `db.sre.bp.mdl.*` search it with `-db` and the query

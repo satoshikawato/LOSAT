@@ -11,11 +11,16 @@
 //! `Run`: `-ungapped` with composition-based statistics), a query that has no letters at all, a run
 //! that ends with messages no archive carried (an empty pipe as the query with `-max_target_seqs
 //! 1`: an error archive without an error, rc 0) and an empty query file (`Query is Empty!`,
-//! nothing written, rc 0).
+//! nothing written, rc 0), and the `-parse_deflines` runs of line RG-KB item 12i-d3 (`na_*`): a
+//! `-subject` record whose Seq-id is a `pir` or `prf` accession alone, which NCBI's scope finds as
+//! a record before it that holds that name alone (`gb||AB12`) or not, by the Seq-ids of the run's
+//! `-subject` records and queries. The runs of that kind that LOSAT still refuses keep NCBI's
+//! bytes in `tests/fixtures/outfmt11/na_<case>.out` (`KEPT_REFUSALS`).
 //!
 //! Frozen bytes: `tests/fixtures/outfmt11/bp_<case>.out` and `.err`, written by NCBI's `blastp
 //! -num_threads 1 <args> -outfmt 11` run from `LOSAT/` with the case's environment
-//! (S/of8/scripts/freeze_outfmt11_bp_tests.sh of the line OF8 records). Every case runs at 1, 4, 8
+//! (S/of8/scripts/freeze_outfmt11_bp_tests.sh of the line OF8 records; the `na_*` cases: three equal
+//! runs of NCBI BLAST+ 2.17.0 on ws, line RG-KB item 12i-d3, 2026-12-23). Every case runs at 1, 4, 8
 //! and 16 threads and, with the query-block search forced (`LOSAT_X_BPQBLOCK=1`, a block of one
 //! batch), must give the same bytes: the archive of each batch is the same document in or out of a
 //! block, and the run-level state (the last `EffectiveSearchSpace` and the saved messages) is the
@@ -52,8 +57,13 @@ fn input(name: &str) -> String {
 
 /// One run of `losat blastp` from `LOSAT/` in a clean environment plus `env`.
 fn run(env: &[(&str, &str)], args: &[&str], threads: &str) -> Output {
+    run_program("blastp", env, args, threads)
+}
+
+/// `run` of the search program `program`.
+fn run_program(program: &str, env: &[(&str, &str)], args: &[&str], threads: &str) -> Output {
     let mut command = Command::new(BIN);
-    command.current_dir(engine()).arg("blastp").args(args);
+    command.current_dir(engine()).arg(program).args(args);
     command.args(["-num_threads", threads]);
     for (name, _) in std::env::vars() {
         if name.starts_with("LOSAT_X_")
@@ -103,6 +113,26 @@ const fn case(
         extra,
         outfmt: "11",
         rc,
+    }
+}
+
+const PARSE_DEFLINES: &[&str] = &["-parse_deflines"];
+const BATCH_OF_ONE: (&str, &str) = ("BATCH_SIZE", "20");
+
+/// A `-parse_deflines` run of line RG-KB item 12i-d3 (`na_*` inputs): `-subject` records that hold
+/// `pir|AB12|` or `prf|AB12|` after a record that holds the name alone `gb||AB12`, whose archive
+/// lists that record or the `pir` record itself by the Seq-ids that the run's `-subject` records
+/// and the queries of its first batch hold (`report::db_subject::archive_listed`). `BATCH_OF_ONE`
+/// reads each 26-letter query as a batch of its own.
+const fn name_alone(
+    name: &'static str,
+    env: &'static [(&'static str, &'static str)],
+    query: &'static str,
+    subject: &'static str,
+) -> Case {
+    Case {
+        subject,
+        ..case(name, env, query, PARSE_DEFLINES, 0)
     }
 }
 
@@ -226,10 +256,42 @@ const CASES: &[Case] = &[
         &[],
         0,
     ),
+    // The record of the name alone twice (no Seq-id of the run holds an `AB` accession in the
+    // GenBank tree), also for `prf`, a third record of another prefix (`gb|CD34|`), another tree
+    // (`tpg|AB34|`) or a packed accession (`gb|AB345678|`), and two queries of two batches.
+    name_alone("na_q_s1", &[], "na_q.faa", "na_s1.faa"),
+    name_alone("na_q_p1", &[], "na_q.faa", "na_p1.faa"),
+    name_alone("na_q_s5c", &[], "na_q.faa", "na_s5c.faa"),
+    name_alone("na_q_s5t", &[], "na_q.faa", "na_s5t.faa"),
+    name_alone("na_q_s5p", &[], "na_q.faa", "na_s5p.faa"),
+    name_alone("na_b20_q2_s1", &[BATCH_OF_ONE], "na_q2.faa", "na_s1.faa"),
+    // The `pir` or `prf` record itself: a `-subject` record after or before it (with or without
+    // hits) or a query of the first batch holds `gb|AB34|NAMEX` (`emb|` too, in any letter case).
+    name_alone("na_q_s3a", &[], "na_q.faa", "na_s3a.faa"),
+    name_alone("na_q_s3b", &[], "na_q.faa", "na_s3b.faa"),
+    name_alone("na_q_s3c", &[], "na_q.faa", "na_s3c.faa"),
+    name_alone("na_q_s3d", &[], "na_q.faa", "na_s3d.faa"),
+    name_alone("na_q_p3a", &[], "na_q.faa", "na_p3a.faa"),
+    name_alone("na_q_s5e", &[], "na_q.faa", "na_s5e.faa"),
+    name_alone("na_q_s5l", &[], "na_q.faa", "na_s5l.faa"),
+    name_alone("na_qn_s1", &[], "na_qn.faa", "na_s1.faa"),
+    name_alone("na_qn_s3a", &[], "na_qn.faa", "na_s3a.faa"),
+    name_alone("na_qn_s3b", &[], "na_qn.faa", "na_s3b.faa"),
+    name_alone("na_qn_s3c", &[], "na_qn.faa", "na_s3c.faa"),
+    name_alone("na_qn_s3d", &[], "na_qn.faa", "na_s3d.faa"),
+    name_alone("na_qn_p1", &[], "na_qn.faa", "na_p1.faa"),
+    name_alone("na_b20_qnq_s1", &[BATCH_OF_ONE], "na_qnq.faa", "na_s1.faa"),
 ];
 
 /// The cases that the query-block search can take: more than one batch, no reader `stop`.
-const MULTI_BATCH: &[&str] = &["batches_sub", "batches_sub_bin", "warn_sub", "invbatch_sub"];
+const MULTI_BATCH: &[&str] = &[
+    "batches_sub",
+    "batches_sub_bin",
+    "warn_sub",
+    "invbatch_sub",
+    "na_b20_q2_s1",
+    "na_b20_qnq_s1",
+];
 
 fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str) {
     let mut env: Vec<(&str, &str)> = case.env.to_vec();
@@ -281,6 +343,165 @@ fn query_blocks_do_not_change_the_archives() {
                 case.name
             );
             check(case, &[("LOSAT_X_BPQBLOCK", "0")], threads);
+        }
+    }
+}
+
+/// A `-parse_deflines -outfmt 11` run of line RG-KB item 12i-d3 that LOSAT still refuses (exit
+/// status 1, nothing on standard output, a message holding `words` and naming the program) where
+/// NCBI BLAST+ 2.17.0 writes the archive frozen in `tests/fixtures/outfmt11/na_<name>.out` (its
+/// `-num_threads 1` run from `LOSAT/` with `env`; standard error empty). `UNSURE_FIND`: the
+/// `-subject` record `pir|AB12|` after the record `lcl|AB12|gb||AB12`, whose listing only a query
+/// of a later batch decides (`report::db_subject::archive_listed` knows the handles of the first
+/// batch and of all the queries; NCBI lists the record `gb||AB12` in both archives of `b20_qqn_s1`,
+/// so its scope keeps the first batch's find), and the same records in the searches other than
+/// blastp, which do not give the archive writer their query records yet. `ONE_SEQUENCE`: a query
+/// and a `-subject` record of one Seq-id, which another rule refuses. rpsblast takes no
+/// `-subject`, so its refusal cannot be reached.
+struct Kept {
+    name: &'static str,
+    program: &'static str,
+    env: &'static [(&'static str, &'static str)],
+    query: &'static str,
+    subject: &'static str,
+    /// Arguments after `-parse_deflines`.
+    extra: &'static [&'static str],
+    words: &'static str,
+}
+
+const UNSURE_FIND: &str = "only by a name alone on the line of the Bioseq";
+const ONE_SEQUENCE: &str = "a query and a subject record have the Seq-id";
+
+const fn kept(
+    name: &'static str,
+    program: &'static str,
+    env: &'static [(&'static str, &'static str)],
+    query: &'static str,
+    subject: &'static str,
+    words: &'static str,
+) -> Kept {
+    Kept {
+        name,
+        program,
+        env,
+        query,
+        subject,
+        extra: &[],
+        words,
+    }
+}
+
+const KEPT_REFUSALS: &[Kept] = &[
+    kept(
+        "b20_qqn_s1",
+        "blastp",
+        &[BATCH_OF_ONE],
+        "na_qqn.faa",
+        "na_s1.faa",
+        UNSURE_FIND,
+    ),
+    kept(
+        "qna_s1",
+        "blastp",
+        &[],
+        "na_qna.faa",
+        "na_s1.faa",
+        ONE_SEQUENCE,
+    ),
+    kept(
+        "b20_qqn_s3a",
+        "blastp",
+        &[BATCH_OF_ONE],
+        "na_qqn.faa",
+        "na_s3a.faa",
+        ONE_SEQUENCE,
+    ),
+    kept(
+        "ps_q_s1",
+        "psiblast",
+        &[],
+        "na_q.faa",
+        "na_s1.faa",
+        UNSURE_FIND,
+    ),
+    Kept {
+        extra: &["-rpsdb", "tests/db_search/delta/deltatest"],
+        ..kept(
+            "dl_q_s1",
+            "deltablast",
+            &[],
+            "na_q.faa",
+            "na_s1.faa",
+            UNSURE_FIND,
+        )
+    },
+    kept(
+        "bx_nq_s1",
+        "blastx",
+        &[],
+        "na_nq.fna",
+        "na_s1.faa",
+        UNSURE_FIND,
+    ),
+    kept(
+        "tn_q_ns1",
+        "tblastn",
+        &[],
+        "na_q.faa",
+        "na_ns1.fna",
+        UNSURE_FIND,
+    ),
+    kept(
+        "tx_nq_ns1",
+        "tblastx",
+        &[],
+        "na_nq.fna",
+        "na_ns1.fna",
+        UNSURE_FIND,
+    ),
+    kept(
+        "bn_nq_ns1",
+        "blastn",
+        &[],
+        "na_nq.fna",
+        "na_ns1.fna",
+        UNSURE_FIND,
+    ),
+];
+
+#[test]
+fn name_alone_listings_that_the_run_does_not_decide_stay_refused() {
+    for kept in KEPT_REFUSALS {
+        let ncbi = std::fs::read(
+            engine()
+                .join("tests/fixtures/outfmt11")
+                .join(format!("na_{}.out", kept.name)),
+        )
+        .unwrap_or_default();
+        assert!(
+            ncbi.starts_with(b"Blast4-archive ::="),
+            "{}: NCBI's archive is frozen",
+            kept.name
+        );
+        let query = input(kept.query);
+        let subject = input(kept.subject);
+        let mut args = vec!["-query", &query, "-subject", &subject, "-parse_deflines"];
+        args.extend_from_slice(kept.extra);
+        args.extend_from_slice(&["-outfmt", "11"]);
+        for threads in ["1", "4"] {
+            let output = run_program(kept.program, kept.env, &args, threads);
+            let label = format!("{} threads {threads}", kept.name);
+            assert_eq!(output.status.code(), Some(1), "{label}: exit status");
+            assert!(
+                output.stdout.is_empty(),
+                "{label}: nothing on standard output"
+            );
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let program = format!("not supported by LOSAT's {}", kept.program.to_uppercase());
+            assert!(
+                stderr.contains(kept.words) && stderr.contains(&program),
+                "{label}: the refusal: {stderr}"
+            );
         }
     }
 }

@@ -9876,8 +9876,8 @@ fn the_archive_listing_keeps_the_records_listed_in_another_s_place_and_its_refus
     );
 }
 
-// Line RG-KB item 12i-d3 (NCBI BLAST+ 2.17.0, blastp -parse_deflines -outfmt 11, probes
-// `remaining-gaps-20261112/K/kb/m65/ws2067/R/probe`, rows `kb12id3_*`): the archive lists
+// Line RG-KB item 12i-d3 (NCBI BLAST+ 2.17.0, blastp -parse_deflines -outfmt 11; the `na_*` rows
+// of `tests/outfmt11_blastp.rs`): the archive lists
 // `pir|AB12|` as the record `lcl|AB12|gb||AB12` before it where no handle of the run holds an
 // unpacked AB.. accession in the GenBank tree, and as itself where a `-subject` record (before or
 // after it, with hits or not) or a query read by the first batch holds `gb|AB34|NAMEX`; where only

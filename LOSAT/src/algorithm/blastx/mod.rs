@@ -97,6 +97,7 @@ mod held_record;
 // LOSAT Web's entry (web ABI v2): one search, every requested output format.
 mod local;
 pub use local::{check_options, run_local, run_local_database};
+pub(crate) use local::{run_local_database_reading, run_local_reading};
 /// The default size of a query batch, in letters (`GetQueryBatchSize`).
 pub(crate) use query_setup::BATCH_SIZE as QUERY_BATCH_SIZE;
 

@@ -4258,7 +4258,11 @@ impl DroppedRun {
 /// of the database's subjects (`seqid::rank::SubjectRank::at_load`): the run's reads of its rank
 /// that LOSAT's reading of the queries made ahead for those records are made here
 /// (`seqid::rank::read_queries_before`; line DBID item seqrank-batch-order). A batch loop calls it
-/// where NCBI reads the batch.
+/// where NCBI reads the batch: BLASTN's (`next_loop_batch`, which a live reading of the queries
+/// skips: it reads nothing ahead) and TBLASTX's (`run_batch_loop`); TBLASTN's batch loop and
+/// BLASTP's title loads (`ListedSubjects::read_titles`, psiblast's, deltablast's and rpsblast's
+/// calls too) through the batch of a searched query (`QueryBatches::read_batch_ranks_of`). BLASTX
+/// reads its batches as NCBI does, and the library's searches are these programs' searches.
 pub(crate) fn read_batch_ranks(input_end: usize, reads_end: bool) {
     crate::seqid::rank::read_queries_before(if reads_end { usize::MAX } else { input_end });
 }

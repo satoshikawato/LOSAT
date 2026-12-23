@@ -113,7 +113,7 @@ fn try_run_as(
         let result = run_local_blastx(
             args,
             queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             subjects,
             &mut outputs,
         );
@@ -174,7 +174,7 @@ impl Inputs {
             run_local_blastx(
                 blastx_args(&self.query, &self.subject, extra),
                 &queries,
-                crate::api::ReadingEnd::Input,
+                &crate::api::QueryEnd::Input,
                 &subjects,
                 outputs,
             )
@@ -502,7 +502,7 @@ fn hand_set_values_are_refused_as_ncbis_api_or_losat_refuses_them() {
             run_local_blastx(
                 args,
                 &queries,
-                crate::api::ReadingEnd::Input,
+                &crate::api::QueryEnd::Input,
                 &subjects,
                 &mut outputs,
             )
@@ -533,7 +533,7 @@ fn hand_set_values_are_refused_as_ncbis_api_or_losat_refuses_them() {
         crate::api::local_blast::run_local_database_blastx(
             args,
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             crate::blastinput::ncbi_environment::ApplicationSettings::default(),
             &mut outputs,
         )

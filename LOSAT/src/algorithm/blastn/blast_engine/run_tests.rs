@@ -859,7 +859,7 @@ fn word7_uses_subject_set_cutoffs() {
         run_local(
             options.blastn(),
             &reader_records(&query, ReaderConfig::query("BLASTN", false, false)),
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &reader_records(&subject, ReaderConfig::subject("BLASTN", false, false)),
             &mut ReportOutputs::single("6", OutputSink::Writer(&mut output), &mut stderr),
         )
@@ -2209,7 +2209,7 @@ fn run_local_refuses_database_and_unresolved_filter_inputs() {
         let result = {
             let mut outputs =
                 ReportOutputs::single(outfmt, OutputSink::Writer(&mut sink), &mut diagnostics);
-            run_local(args, &[], crate::api::ReadingEnd::Input, &[], &mut outputs)
+            run_local(args, &[], &crate::api::QueryEnd::Input, &[], &mut outputs)
         };
         (result, sink, diagnostics)
     };
@@ -2758,7 +2758,7 @@ fn a_search_with_a_full_list_ends_with_the_out_of_memory_report() {
         let result = run_local(
             options.blastn(),
             &reader_records(&query, ReaderConfig::query("BLASTN", false, false)),
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &reader_records(&subject, ReaderConfig::subject("BLASTN", false, false)),
             &mut ReportOutputs::single(outfmt, OutputSink::Writer(&mut output), &mut diagnostics),
         );

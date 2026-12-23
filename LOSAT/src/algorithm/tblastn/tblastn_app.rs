@@ -17,7 +17,7 @@ use crate::algorithm::blastn::blast_engine::QueryReading;
 use crate::algorithm::common::database::{prefetch_warning, PreliminaryReadError};
 use crate::algorithm::common::x_db_stream::XReadError;
 use crate::api::local_blast::{OutputSink, ReportOutputs};
-use crate::api::ReadingEnd;
+use crate::api::{QueryEnd, ReadingEnd};
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::QueryBatches;
@@ -1232,6 +1232,19 @@ fn resolve_db_mask(
 /// nucleotide reader reads them, the queries as its protein reader reads them. Queries
 /// without a record are NCBI's `Query is Empty!`.
 pub fn run_local(
+    args: TblastnArgs,
+    query_records: &[FastaRecord],
+    query_end: &QueryEnd,
+    subject_records: &[FastaRecord],
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    run_local_reading(args, query_records, query_end.into(), subject_records, outputs)
+}
+
+/// `run_local` of a call whose reading of the query records ended at `query_end`, with the
+/// messages of an `eEOF` that the call's replay of its reading with its own rank of a `gi` keeps
+/// (`api::run`, `RankedInputs::of`, `ReadingEnd::BlankLines`).
+pub(crate) fn run_local_reading(
     mut args: TblastnArgs,
     query_records: &[FastaRecord],
     query_end: ReadingEnd<'_>,
@@ -1343,6 +1356,19 @@ fn read_formats(
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
+    args: TblastnArgs,
+    query_records: &[FastaRecord],
+    query_end: &QueryEnd,
+    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    run_local_database_reading(args, query_records, query_end.into(), settings, outputs)
+}
+
+/// `run_local_database` of a call whose reading of the query records ended at `query_end`, with
+/// the messages of an `eEOF` that the call's replay of its reading with its own rank of a `gi`
+/// keeps (`api::run`, `RankedInputs::of`, `ReadingEnd::BlankLines`).
+pub(crate) fn run_local_database_reading(
     args: TblastnArgs,
     query_records: &[FastaRecord],
     query_end: ReadingEnd<'_>,
@@ -3044,6 +3070,13 @@ fn search(
             .map(|batch| (batch.searched.clone(), batch.input.clone()))
             .filter(|(searched, _)| !searched.is_empty() && searched.end <= searched_done)
         {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
+            // NCBI reads the batch's queries here (`GetNextSeqBatch`), before its search and its
+            // loads of the database's subjects: the run's reads of the rank of a `gi` that the
+            // reading of the queries made ahead for its records are made now
+            // (`QueryBatches::read_batch_ranks_of`, `read_batch_ranks`; line DBID item
+            // seqrank-batch-order).
+            batches.read_batch_ranks_of(range.start);
             // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:277-280
             // The batch's search strategy request (`-export_search_strategy`): once its query
             // factory is made, before any error of the batch is acted on (`x_search_batches` may

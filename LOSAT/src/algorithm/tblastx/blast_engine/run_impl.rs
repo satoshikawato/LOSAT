@@ -1616,6 +1616,19 @@ fn search_cli(
 /// are written where NCBI reads them): queries without a record are NCBI's
 /// `Query is Empty!`.
 pub fn run_local(
+    args: TblastxArgs,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    subject_records: &[FastaRecord],
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    run_local_reading(args, query_records, query_end.into(), subject_records, outputs)
+}
+
+/// `run_local` of a call whose reading of the query records ended at `query_end`, with the
+/// messages of an `eEOF` that the call's replay of its reading with its own rank of a `gi` keeps
+/// (`api::run`, `RankedInputs::of`, `ReadingEnd::BlankLines`).
+pub(crate) fn run_local_reading(
     mut args: TblastxArgs,
     query_records: &[FastaRecord],
     query_end: crate::api::ReadingEnd<'_>,
@@ -1727,6 +1740,19 @@ fn run_local_formats(
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
+    args: TblastxArgs,
+    query_records: &[FastaRecord],
+    query_end: &crate::api::QueryEnd,
+    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    run_local_database_reading(args, query_records, query_end.into(), settings, outputs)
+}
+
+/// `run_local_database` of a call whose reading of the query records ended at `query_end`, with
+/// the messages of an `eEOF` that the call's replay of its reading with its own rank of a `gi`
+/// keeps (`api::run`, `RankedInputs::of`, `ReadingEnd::BlankLines`).
+pub(crate) fn run_local_database_reading(
     args: TblastxArgs,
     query_records: &[FastaRecord],
     query_end: crate::api::ReadingEnd<'_>,
@@ -4875,6 +4901,12 @@ fn run_batch_loop(
         let std::ops::Range { start, end } = input.searched_in(input_start..input_end);
         let reading_ends_here =
             input_end == input.input_lengths.len() && !reached_size && reading.reads_past_records();
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
+        // NCBI reads the batch's queries here (`GetNextSeqBatch`), and what ends the input after them
+        // where the reading ends here, before the batch's search and its loads of the database's
+        // subjects: the run's reads of the rank of a `gi` that the reading of the queries made ahead
+        // for those records are made now (`read_batch_ranks`; line DBID item seqrank-batch-order).
+        crate::blastinput::query_batch::read_batch_ranks(input_end, reading_ends_here);
         // `CFastaReader` writes its messages about a batch's queries (their lines and
         // titles) when it reads them, after the report of the batch before: before the
         // report of the batch's first query (`QueryWarnings`). Skipped records are read too.

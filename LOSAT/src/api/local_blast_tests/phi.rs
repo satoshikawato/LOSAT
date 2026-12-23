@@ -3,7 +3,7 @@
 
 use super::support::{assert_tabular_ranges, field, reader_records, run_formats};
 use crate::api::local_blast::run_local_database_blastp;
-use crate::api::ReadingEnd;
+use crate::api::QueryEnd;
 use crate::blastinput::fasta_reader::ReaderConfig;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::cli::{try_parse_from, Cli, Commands};
@@ -42,7 +42,7 @@ fn a_phi_search_reports_each_hsp_by_its_index_in_the_hit_list() {
         run_local_database_blastp(
             args.into_blastp_args()?,
             &records,
-            ReadingEnd::Input,
+            &QueryEnd::Input,
             ApplicationSettings::default(),
             outputs,
         )

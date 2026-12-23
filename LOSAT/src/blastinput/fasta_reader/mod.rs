@@ -1310,6 +1310,9 @@ pub(crate) fn read_queries_noting<R: Read>(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
 /// The `catch` of `const exception&` skips a query whose Seq-id was not found or whose
 /// range does not fit (`seq_range.rs`); LOSAT rejects Seq-id lines.
+/// The programs read their queries ahead (`read_queries_ahead`); this reading, which spends the
+/// run's rank of a `gi` as it reads, is the tests' reading of the command line's records.
+#[cfg(test)]
 pub fn read_queries<R: Read>(source: &mut FastaInputSource<R>) -> QueryRecords {
     read_queries_with(source, |_, _| {})
 }

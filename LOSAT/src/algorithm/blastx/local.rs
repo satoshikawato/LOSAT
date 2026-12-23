@@ -22,7 +22,7 @@ use super::{
 };
 use crate::algorithm::common::database::library_subject;
 use crate::api::local_blast::{FormatProbe, FoundSubject, ReportOutputs, ReportedSubject};
-use crate::api::ReadingEnd;
+use crate::api::{QueryEnd, ReadingEnd};
 use crate::blastinput::app::{self, Program};
 use crate::blastinput::fasta_reader;
 use crate::blastinput::seq_range::{parse_optional_range, record_cut, RangeRole, SequenceRange};
@@ -53,6 +53,19 @@ use std::io::{self, Write};
 /// before the report of the batch that holds it. Queries without a record are NCBI's
 /// `Query is Empty!`.
 pub fn run_local(
+    args: BlastxArgs,
+    query_records: &[fasta_reader::FastaRecord],
+    query_end: &QueryEnd,
+    subject_records: &[fasta_reader::FastaRecord],
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    run_local_reading(args, query_records, query_end.into(), subject_records, outputs)
+}
+
+/// `run_local` of a call whose reading of the query records ended at `query_end`, with the
+/// messages of an `eEOF` that the call's replay of its reading with its own rank of a `gi` keeps
+/// (`api::run`, `RankedInputs::of`, `ReadingEnd::BlankLines`).
+pub(crate) fn run_local_reading(
     mut args: BlastxArgs,
     query_records: &[fasta_reader::FastaRecord],
     query_end: ReadingEnd<'_>,
@@ -1480,6 +1493,19 @@ fn write_run(
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
+    args: BlastxArgs,
+    query_records: &[fasta_reader::FastaRecord],
+    query_end: &QueryEnd,
+    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    run_local_database_reading(args, query_records, query_end.into(), settings, outputs)
+}
+
+/// `run_local_database` of a call whose reading of the query records ended at `query_end`, with
+/// the messages of an `eEOF` that the call's replay of its reading with its own rank of a `gi`
+/// keeps (`api::run`, `RankedInputs::of`, `ReadingEnd::BlankLines`).
+pub(crate) fn run_local_database_reading(
     args: BlastxArgs,
     query_records: &[fasta_reader::FastaRecord],
     query_end: ReadingEnd<'_>,

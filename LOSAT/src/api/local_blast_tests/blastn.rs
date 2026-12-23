@@ -78,7 +78,7 @@ impl Inputs {
             run_local_blastn(
                 self.args(extra),
                 &queries,
-                crate::api::ReadingEnd::Input,
+                &crate::api::QueryEnd::Input,
                 &subjects,
                 outputs,
             )
@@ -141,7 +141,7 @@ fn unsupported_formats_fail_before_searching() {
         let result = run_local_blastn(
             inputs.args(&[]),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             &mut outputs,
         );
@@ -192,7 +192,7 @@ fn formats_needing_different_hit_list_sizes_are_refused() {
         let result = run_local_blastn(
             inputs.args(extra),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             &mut outputs,
         );
@@ -387,7 +387,7 @@ fn subject_ids_of_subject_titles_follow_get_seq_id_list() {
         let error = run_local_blastn(
             inputs.args(&[]),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             &mut outputs,
         )
@@ -457,7 +457,7 @@ fn run_local_outputs(
         run_local_blastn(
             inputs.args(extra),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             &mut outputs,
         )
@@ -513,7 +513,7 @@ fn a_word_size_below_four_is_ncbis_core_error() {
             run_local_blastn(
                 args,
                 &queries,
-                crate::api::ReadingEnd::Input,
+                &crate::api::QueryEnd::Input,
                 &subjects,
                 &mut outputs,
             )
@@ -595,7 +595,7 @@ fn hand_set_template_lookup_and_task_are_refused() {
             run_local_blastn(
                 args,
                 &queries,
-                crate::api::ReadingEnd::Input,
+                &crate::api::QueryEnd::Input,
                 &subjects,
                 &mut outputs,
             )
@@ -626,7 +626,7 @@ fn hand_set_template_lookup_and_task_are_refused() {
         crate::api::local_blast::run_local_database_blastn(
             args,
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             crate::blastinput::ncbi_environment::ApplicationSettings::default(),
             &mut outputs,
         )
@@ -816,7 +816,7 @@ fn run_local_rejects_an_unknown_strand() {
         let result = run_local_blastn(
             args,
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             &mut outputs,
         );
@@ -894,7 +894,7 @@ fn blastn_batches_are_those_of_the_search_of_all_queries() {
             run_local_blastn(
                 args,
                 &queries,
-                crate::api::ReadingEnd::Input,
+                &crate::api::QueryEnd::Input,
                 &subjects,
                 &mut outputs,
             )
@@ -983,7 +983,7 @@ fn an_outfmt_0_refusal_of_a_parse_deflines_record_fails_outfmt_0_alone_or_the_ca
         let result = run_local_blastn(
             args(),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             &mut outputs,
         );

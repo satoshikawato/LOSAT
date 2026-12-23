@@ -56,12 +56,14 @@ impl ListedSubjects {
     // hit list; these are the same reads.
     /// EXPERIMENT (LOSAT_X_BPLISTEDLEAN): `read_titles` without the records: the definition lines
     /// of the subjects of the final hit lists (`hit_lists`), read in the same order with the same
-    /// errors, one `Arc` each; the other subjects share one empty title.
+    /// errors, one `Arc` each; the other subjects share one empty title. The run's batch reads of
+    /// the rank of a `gi` come before each query's loads as there (`run_batches`).
     pub(in crate::algorithm::blastp::blast_engine) fn x_read_titles_lean<'a>(
         &'a self,
         database: &'a BlastpDatabase,
         hit_lists: &[Option<BlastpHitList>],
         batch_starts: &[usize],
+        run_batches: Option<(&crate::blastinput::query_batch::QueryBatches, usize)>,
     ) -> Result<ListedTitles<'a>> {
         let ranks = self.ordinals.len();
         let mut titles: Vec<Arc<[u8]>> = vec![Arc::from(&b""[..]); ranks];
@@ -74,6 +76,9 @@ impl ListedSubjects {
             let Some(hit_list) = hit_list else {
                 continue;
             };
+            if let Some((batches, first)) = run_batches {
+                batches.read_batch_ranks_of(first + query);
+            }
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
             for hsp_list in &hit_list.hsplist_array[..count] {
                 let rank = hsp_list.oid as usize;

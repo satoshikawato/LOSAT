@@ -1723,6 +1723,11 @@ pub(super) struct CallTitles<'a> {
     database: Option<&'a BlastpDatabase>,
     /// The call's query batches, each with its searched queries.
     batches: &'a [crate::blastinput::seq_range::RangedBatch],
+    /// The run's query batches and the run's searched query of the call's first
+    /// (`BlastpRanges::searched_base`), whose batch reads the call's titles make before their loads
+    /// (`QueryBatches::read_batch_ranks_of`); `None` for a call that reports nothing and for the
+    /// reads of a call held before, which made them (`held_again`).
+    run_batches: Option<(&'a crate::blastinput::query_batch::QueryBatches, usize)>,
     utf8: shared::CallUtf8,
 }
 
@@ -1730,10 +1735,12 @@ impl<'a> CallTitles<'a> {
     pub(super) fn new(
         database: Option<&'a BlastpDatabase>,
         batches: &'a [crate::blastinput::seq_range::RangedBatch],
+        run_batches: Option<(&'a crate::blastinput::query_batch::QueryBatches, usize)>,
     ) -> Self {
         Self {
             database,
             batches,
+            run_batches,
             utf8: shared::CallUtf8::default(),
         }
     }
@@ -1764,9 +1771,9 @@ impl<'a> CallTitles<'a> {
             .map(|batch| batch.searched.start)
             .collect();
         let titles = if x_lean {
-            listed.x_read_titles_lean(database, hit_lists, &starts)
+            listed.x_read_titles_lean(database, hit_lists, &starts, self.run_batches)
         } else {
-            listed.read_titles(database, hit_lists, &starts)
+            listed.read_titles(database, hit_lists, &starts, self.run_batches)
         }
         .map_err(|error| self.after_seq_aligns(error, listed, hit_lists))?;
         if let Some(read) = &titles.utf8 {
@@ -1829,6 +1836,7 @@ impl<'a> CallTitles<'a> {
         Self {
             database,
             batches,
+            run_batches: None,
             utf8,
         }
     }
@@ -2014,11 +2022,17 @@ impl ListedSubjects {
     /// after the redo and before anything is dropped from them), in NCBI's order. A reader
     /// error of NCBI's own is an `ErrorAfterBatchReports` that names the query whose hit list
     /// reached it; LOSAT's refusals are errors of their own.
+    /// `run_batches` (the run's query batches and the run's searched query of the call's first,
+    /// `CallTitles::run_batches`): before the loads of a query's subjects, the run makes the reads
+    /// of the rank of a `gi` of the reading of its batch's queries (`QueryBatches::
+    /// read_batch_ranks_of`), so that a load of the first batch whose ranks NCBI reads before them
+    /// takes the failure of a later batch's query defline only after that batch is read.
     pub(super) fn read_titles<'a>(
         &'a self,
         database: &'a BlastpDatabase,
         hit_lists: &[Option<BlastpHitList>],
         batch_starts: &[usize],
+        run_batches: Option<(&crate::blastinput::query_batch::QueryBatches, usize)>,
     ) -> Result<ListedTitles<'a>> {
         let mut titles: Vec<Option<shared::StoredTitle>> = vec![None; self.ordinals.len()];
         let mut parsed = ParsedSubjects::default();
@@ -2027,6 +2041,9 @@ impl ListedSubjects {
             let Some(hit_list) = hit_list else {
                 continue;
             };
+            if let Some((batches, first)) = run_batches {
+                batches.read_batch_ranks_of(first + query);
+            }
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
             for hsp_list in &hit_list.hsplist_array[..count] {
                 let rank = hsp_list.oid as usize;

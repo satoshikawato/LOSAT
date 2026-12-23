@@ -19,9 +19,10 @@ use super::error::Error;
 use super::id::Id;
 use super::input::{check_archive_inputs, check_subject_id_families, is_protein, Inputs, Role};
 use super::local_blast::{
-    run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-    run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-    run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
+    run_local_database_reading_blastn, run_local_database_reading_blastp,
+    run_local_database_reading_blastx, run_local_database_reading_tblastn,
+    run_local_database_reading_tblastx, run_local_reading_blastn, run_local_reading_blastp,
+    run_local_reading_blastx, run_local_reading_tblastn, run_local_reading_tblastx, with_run_pool,
     FormatObserver, FormatOutput, FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst,
     ReportOutputs, ReportedSubject,
 };
@@ -953,23 +954,23 @@ fn run_local_entry(
         let settings = start.settings();
         return match command {
             Commands::Blastp(args) => {
-                run_local_database_blastp(args, query, end, settings, outputs)
+                run_local_database_reading_blastp(args, query, end, settings, outputs)
             }
             Commands::Tblastn(args) => {
-                run_local_database_tblastn(args, query, end, settings, outputs)
+                run_local_database_reading_tblastn(args, query, end, settings, outputs)
             }
             Commands::Blastn(args) => {
-                run_local_database_blastn(args, query, end, settings, outputs)
+                run_local_database_reading_blastn(args, query, end, settings, outputs)
             }
             Commands::Tblastx(args) => {
-                run_local_database_tblastx(args, query, end, settings, outputs)
+                run_local_database_reading_tblastx(args, query, end, settings, outputs)
             }
             Commands::Blastx(args) => {
-                run_local_database_blastx(args, query, end, settings, outputs)
+                run_local_database_reading_blastx(args, query, end, settings, outputs)
             }
             Commands::Psiblast(args) => {
                 let args = psiblast_args(args, outputs)?;
-                run_local_database_blastp(args, query, end, settings, outputs)
+                run_local_database_reading_blastp(args, query, end, settings, outputs)
             }
             Commands::Rpsblast(_)
             | Commands::Deltablast(_)
@@ -988,7 +989,7 @@ fn run_local_entry(
             if args.unknown_matrix_name() {
                 args.matrix_search = Some(start.settings().matrix_search);
             }
-            run_local_blastp(args, query, end, subject, "", "", outputs)
+            run_local_reading_blastp(args, query, end, subject, "", "", outputs)
         }
         Commands::Tblastn(mut args) => {
             // The file of an ungapped search's `-matrix` that NCBI's tables do not have, looked up
@@ -999,7 +1000,7 @@ fn run_local_entry(
                 args.matrix_search = Some(start.settings().matrix_search);
             }
             args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Tblastn);
-            run_local_tblastn(args, query, end, subject, outputs)
+            run_local_reading_tblastn(args, query, end, subject, outputs)
         }
         Commands::Blastn(mut args) => {
             args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Blastn);
@@ -1025,7 +1026,7 @@ fn run_local_entry(
                 let settings = start.settings();
                 args.resolve_repeat_filter(&settings);
             }
-            run_local_blastn(args, query, end, subject, outputs)
+            run_local_reading_blastn(args, query, end, subject, outputs)
         }
         Commands::Tblastx(mut args) => {
             // The file of a `-matrix` that NCBI's tables do not have, looked up at the entry, as
@@ -1034,7 +1035,7 @@ fn run_local_entry(
                 args.matrix_search = Some(start.settings().matrix_search);
             }
             args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Tblastx);
-            run_local_tblastx(args, query, end, subject, outputs)
+            run_local_reading_tblastx(args, query, end, subject, outputs)
         }
         Commands::Blastx(mut args) => {
             args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Blastx);
@@ -1043,12 +1044,12 @@ fn run_local_entry(
             if args.unknown_matrix_name() {
                 args.matrix_search = Some(start.settings().matrix_search);
             }
-            run_local_blastx(args, query, end, subject, outputs)
+            run_local_reading_blastx(args, query, end, subject, outputs)
         }
         Commands::Psiblast(args) => {
             let mut args = psiblast_args(args, outputs)?;
             args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Psiblast);
-            run_local_blastp(args, query, end, subject, "", "", outputs)
+            run_local_reading_blastp(args, query, end, subject, "", "", outputs)
         }
         Commands::Rpsblast(_)
         | Commands::Deltablast(_)

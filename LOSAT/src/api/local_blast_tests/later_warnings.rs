@@ -110,25 +110,19 @@ impl Search {
         crate::api::input::set_id_scope(&mut command, id_scope.as_ref());
         let result = match command {
             Commands::Blastn(args) => {
-                run_local_blastn(args, &queries, (&query_end).into(), &subjects, &mut outputs)
+                run_local_blastn(args, &queries, &query_end, &subjects, &mut outputs)
             }
-            Commands::Blastp(args) => run_local_blastp(
-                args,
-                &queries,
-                (&query_end).into(),
-                &subjects,
-                "",
-                "",
-                &mut outputs,
-            ),
+            Commands::Blastp(args) => {
+                run_local_blastp(args, &queries, &query_end, &subjects, "", "", &mut outputs)
+            }
             Commands::Blastx(args) => {
-                run_local_blastx(args, &queries, (&query_end).into(), &subjects, &mut outputs)
+                run_local_blastx(args, &queries, &query_end, &subjects, &mut outputs)
             }
             Commands::Tblastn(args) => {
-                run_local_tblastn(args, &queries, (&query_end).into(), &subjects, &mut outputs)
+                run_local_tblastn(args, &queries, &query_end, &subjects, &mut outputs)
             }
             Commands::Tblastx(args) => {
-                run_local_tblastx(args, &queries, (&query_end).into(), &subjects, &mut outputs)
+                run_local_tblastx(args, &queries, &query_end, &subjects, &mut outputs)
             }
             _ => unreachable!("a search program"),
         };

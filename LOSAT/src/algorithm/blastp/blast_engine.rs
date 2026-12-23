@@ -37,7 +37,7 @@ use crate::algorithm::tblastx::lookup::{
 use crate::algorithm::tblastx::ncbi_cutoffs::{gap_trigger_raw_score, x_drop_raw_score};
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::api::local_blast::{FormatObserver, FormatProbe, HspIndex, OutputSink, ReportOutputs};
-use crate::api::ReadingEnd;
+use crate::api::{QueryEnd, ReadingEnd};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range;
 use crate::common::{GapEditOp, Hit};
@@ -5827,6 +5827,29 @@ fn search_cli(
 /// kept it (`ReaderConfig::with_defline(true)`). Records without a kept defline get `>` and
 /// their title, which differs from NCBI for a defline with extra spaces or control bytes.
 pub fn run_local(
+    args: BlastpArgs,
+    query_records: &[FastaRecord],
+    query_end: &QueryEnd,
+    subject_records: &[FastaRecord],
+    query_label: &str,
+    subject_label: &str,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    run_local_reading(
+        args,
+        query_records,
+        query_end.into(),
+        subject_records,
+        query_label,
+        subject_label,
+        outputs,
+    )
+}
+
+/// `run_local` of a call whose reading of the query records ended at `query_end`, with the
+/// messages of an `eEOF` that the call's replay of its reading with its own rank of a `gi` keeps
+/// (`api::run`, `RankedInputs::of`, `ReadingEnd::BlankLines`).
+pub(crate) fn run_local_reading(
     mut args: BlastpArgs,
     query_records: &[FastaRecord],
     query_end: ReadingEnd<'_>,
@@ -6192,6 +6215,19 @@ fn run_local_formats(
 /// Outfmt 5 and the formats whose scope holds one query batch are searched apart where a later
 /// batch reads a record that meets an earlier batch's (`ReportOutputs::search_spans_apart`).
 pub fn run_local_database(
+    args: BlastpArgs,
+    query_records: &[FastaRecord],
+    query_end: &QueryEnd,
+    settings: crate::blastinput::ncbi_environment::ApplicationSettings,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    run_local_database_reading(args, query_records, query_end.into(), settings, outputs)
+}
+
+/// `run_local_database` of a call whose reading of the query records ended at `query_end`, with
+/// the messages of an `eEOF` that the call's replay of its reading with its own rank of a `gi`
+/// keeps (`api::run`, `RankedInputs::of`, `ReadingEnd::BlankLines`).
+pub(crate) fn run_local_database_reading(
     args: BlastpArgs,
     query_records: &[FastaRecord],
     query_end: ReadingEnd<'_>,
@@ -13745,7 +13781,17 @@ fn search_call<'a>(
         phi_call.as_ref(),
         x_listed_lean,
     )?;
-    let reads = database::CallTitles::new(database, &query_batches);
+    // The titles' loads come after the reads of the rank of a `gi` of the reading of their batch's
+    // queries, which the run makes there (`QueryBatches::read_batch_ranks_of`, line DBID item
+    // seqrank-batch-order): the run's batches, of which the call's queries are from its searched
+    // query `searched_base`.
+    let reads = database::CallTitles::new(
+        database,
+        &query_batches,
+        reports
+            .run_batches
+            .map(|batches| (batches, ranges.searched_base)),
+    );
     let listed_titles = reads.titles(listed_subjects.as_ref(), &hit_lists, x_listed_lean)?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:152-172
     // NCBI's search reads the Seq-align ids of its results (above), and posts its warning of a

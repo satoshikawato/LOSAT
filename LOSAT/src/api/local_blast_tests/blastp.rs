@@ -105,7 +105,7 @@ fn run(inputs: &Inputs, formats: &[&str], extra: &[&str], observe: bool) -> Run 
         run_local_blastp(
             args,
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             "",
             "",
@@ -183,7 +183,7 @@ fn unsupported_formats_fail_before_searching() {
         let result = run_local_blastp(
             args,
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             "",
             "",
@@ -227,7 +227,7 @@ fn the_words_after_a_pairwise_format_are_dropped() {
         run_local_blastp(
             args,
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             "",
             "",
@@ -290,7 +290,7 @@ fn formats_needing_different_hit_list_sizes_are_refused() {
         let result = run_local_blastp(
             blastp_args(&inputs.query, &inputs.subject, extra),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             "",
             "",
@@ -376,7 +376,7 @@ fn run_local_outputs(
         run_local_blastp(
             blastp_args(query, subject, &[]),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             "",
             "",
@@ -463,7 +463,7 @@ fn rows_made_per_window_write_the_bytes_of_rows_made_up_front() {
                 run_local_blastp(
                     args(),
                     &queries,
-                    crate::api::ReadingEnd::Input,
+                    &crate::api::QueryEnd::Input,
                     &subjects,
                     "",
                     "",
@@ -533,7 +533,7 @@ fn rows_made_per_window_write_the_bytes_of_rows_made_up_front() {
             run_local_blastp(
                 args(),
                 &queries,
-                crate::api::ReadingEnd::Input,
+                &crate::api::QueryEnd::Input,
                 &subjects,
                 "",
                 "",
@@ -700,7 +700,7 @@ fn an_observer_without_hit_records_numbers_the_hsps_over_the_whole_search() {
             run_local_blastp(
                 args,
                 &queries,
-                crate::api::ReadingEnd::Input,
+                &crate::api::QueryEnd::Input,
                 &subjects,
                 "",
                 "",
@@ -747,7 +747,7 @@ fn several_file_outputs_are_written_one_after_the_other() {
         run_local_blastp(
             args(),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             "",
             "",
@@ -783,7 +783,7 @@ fn several_file_outputs_are_written_one_after_the_other() {
         run_local_blastp(
             args(),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             "",
             "",
@@ -835,7 +835,7 @@ fn the_hit_records_of_the_block_search_are_those_of_the_search_of_all_queries() 
         run_local_blastp(
             args(),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             "",
             "",
@@ -874,7 +874,7 @@ fn the_hit_records_of_the_block_search_are_those_of_the_search_of_all_queries() 
         run_local_blastp(
             args(),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             "",
             "",
@@ -953,7 +953,7 @@ fn the_table_values_of_the_block_search_are_those_of_the_search_of_all_queries()
         run_local_blastp(
             blastp_args(&query.0, &subject, &["-evalue", "0.001"]),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             "",
             "",
@@ -1012,7 +1012,7 @@ fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
             run_local_blastp(
                 args(),
                 &queries,
-                crate::api::ReadingEnd::Input,
+                &crate::api::QueryEnd::Input,
                 &subjects,
                 "",
                 "",
@@ -1053,7 +1053,7 @@ fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
         let result = run_local_blastp(
             args(),
             &queries,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             &subjects,
             "",
             "",
@@ -1118,7 +1118,7 @@ fn a_format_that_refuses_a_generated_id_alone_leaves_the_others_as_alone() {
         let result = run_local_database_blastp(
             args,
             &records,
-            crate::api::ReadingEnd::Input,
+            &crate::api::QueryEnd::Input,
             ApplicationSettings::default(),
             &mut outputs,
         );
@@ -1172,7 +1172,7 @@ fn search_formats(argv: &[&str], formats: &[&str]) -> (anyhow::Result<()>, Vec<V
     let result = run_local_blastp(
         args.into_blastp_args().expect("psiblast args"),
         &read("-query", ReaderConfig::query("BLASTP", true, true)),
-        crate::api::ReadingEnd::Input,
+        &crate::api::QueryEnd::Input,
         &read("-subject", ReaderConfig::subject("BLASTP", true, true)),
         "",
         "",

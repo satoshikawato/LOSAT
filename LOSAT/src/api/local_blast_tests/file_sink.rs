@@ -16,7 +16,7 @@ use crate::api::local_blast::{
     run_local_tblastn, run_local_tblastx, FormatOutput, FormatRefusal, KeptFile, OutputSink,
     ReportOutputs,
 };
-use crate::api::ReadingEnd;
+use crate::api::QueryEnd;
 use crate::blastinput::fasta_reader::{FastaRecord, ReaderConfig};
 use crate::cli::{try_parse_from, Cli, Commands};
 
@@ -119,13 +119,15 @@ fn run(
     };
     let queries = records(query, name, true, query_protein);
     let subjects = records(subject, name, false, subject_protein);
-    let end = ReadingEnd::Input;
+    let end = QueryEnd::Input;
     match command(program, query, subject, extra) {
-        Commands::Blastn(args) => run_local_blastn(args, &queries, end, &subjects, outputs),
-        Commands::Blastp(args) => run_local_blastp(args, &queries, end, &subjects, "", "", outputs),
-        Commands::Blastx(args) => run_local_blastx(args, &queries, end, &subjects, outputs),
-        Commands::Tblastn(args) => run_local_tblastn(args, &queries, end, &subjects, outputs),
-        Commands::Tblastx(args) => run_local_tblastx(args, &queries, end, &subjects, outputs),
+        Commands::Blastn(args) => run_local_blastn(args, &queries, &end, &subjects, outputs),
+        Commands::Blastp(args) => {
+            run_local_blastp(args, &queries, &end, &subjects, "", "", outputs)
+        }
+        Commands::Blastx(args) => run_local_blastx(args, &queries, &end, &subjects, outputs),
+        Commands::Tblastn(args) => run_local_tblastn(args, &queries, &end, &subjects, outputs),
+        Commands::Tblastx(args) => run_local_tblastx(args, &queries, &end, &subjects, outputs),
         _ => unreachable!("a program of run_local"),
     }
 }
@@ -339,7 +341,7 @@ fn psiblast_rounds_of_a_database_search_write_one_file() {
         run_local_database_blastp(
             args.into_blastp_args()?,
             &records,
-            ReadingEnd::Input,
+            &QueryEnd::Input,
             crate::blastinput::ncbi_environment::ApplicationSettings::default(),
             outputs,
         )

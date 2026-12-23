@@ -3467,3 +3467,54 @@ fn a_later_batch_meets_an_earlier_batchs_record_only_across_batches() {
     assert!(!meets(skipping, fixed(6), range));
     assert!(meets(skipping, fixed(6), None));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
+/// `QueryBatches::read_batch_ranks_of`: the batch of a searched query makes the run's reads of the
+/// rank of a `gi` that the reading of the queries made ahead before the input record where the
+/// next batch starts; the last batch those before `input_done`, and the read of what ends the
+/// input too unless something stops the run after it (`stop`, a batch of its own). A read the
+/// batch leaves is the run's first after a load, which takes the failure (line DBID item
+/// seqrank-batch-order, review 3 B2).
+#[test]
+fn a_batch_makes_the_rank_reads_of_its_records_made_ahead() {
+    use crate::seqid::model::ParsedSeqId;
+    use crate::seqid::rank::{defer_query_reads, enter, GiRank, RunRank, SubjectRank};
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Last,
+    );
+    let gi = [ParsedSeqId::Gi(111)];
+    // Batches of input records 0..2, 2..4 and 4..6 (searched queries alike), then `stop`.
+    let batches = |stop: bool| super::QueryBatches {
+        warnings: vec![Vec::new(); 6],
+        input_done: 6,
+        searched_done: 6,
+        starts: vec![(0, 0), (2, 2), (4, 4)],
+        stop: stop.then(|| (Vec::new(), anyhow::anyhow!("the batch after"))),
+        stop_batch: None,
+        query_scopes: None,
+        scope_refusal: false,
+        xml_refusals: Vec::new(),
+    };
+    // Whether a load after the batch of `query` reads the rank, with one read made ahead that
+    // failed after `count` records.
+    let loads_after = |stop: bool, query: usize, count: usize| {
+        let _run = enter(RunRank::new(prefer));
+        defer_query_reads(&[count]);
+        batches(stop).read_batch_ranks_of(query);
+        SubjectRank::at_load(&gi).is_ok()
+    };
+    // A middle batch (queries 2 and 3) ends where the next starts, at record 4.
+    assert!(loads_after(false, 3, 3));
+    assert!(!loads_after(false, 2, 4));
+    assert!(!loads_after(true, 3, 4));
+    // The last batch reads what ends the input (a failure after record 6) ...
+    assert!(loads_after(false, 5, 5));
+    assert!(loads_after(false, 4, 6));
+    // ... unless the run stops at a batch after it, which reads it.
+    assert!(loads_after(true, 5, 5));
+    assert!(!loads_after(true, 4, 6));
+}

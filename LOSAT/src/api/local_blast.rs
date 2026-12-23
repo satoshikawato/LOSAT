@@ -32,6 +32,30 @@ pub use crate::algorithm::blastn::blast_engine::run_local as run_local_blastn;
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
 pub use crate::algorithm::blastn::blast_engine::run_local_database as run_local_database_blastn;
 
+// The same searches of a call whose reading of the query records ended so (`ReadingEnd`), with the
+// messages of an `eEOF` that the call's replay of its reading with its own rank of a `gi` keeps
+// (`api::run`, `RankedInputs::of`); the entries above are these with the end that a caller gives.
+pub(crate) use crate::algorithm::blastn::blast_engine::{
+    run_local_database_reading as run_local_database_reading_blastn,
+    run_local_reading as run_local_reading_blastn,
+};
+pub(crate) use crate::algorithm::blastp::blast_engine::{
+    run_local_database_reading as run_local_database_reading_blastp,
+    run_local_reading as run_local_reading_blastp,
+};
+pub(crate) use crate::algorithm::blastx::{
+    run_local_database_reading as run_local_database_reading_blastx,
+    run_local_reading as run_local_reading_blastx,
+};
+pub(crate) use crate::algorithm::tblastn::{
+    run_local_database_reading as run_local_database_reading_tblastn,
+    run_local_reading as run_local_reading_tblastn,
+};
+pub(crate) use crate::algorithm::tblastx::blast_engine::{
+    run_local_database_reading as run_local_database_reading_tblastx,
+    run_local_reading as run_local_reading_tblastx,
+};
+
 // Re-export the pool of a run of several searches (`run_local` calls of one argv), which they
 // share instead of building one each (no NCBI counterpart: NCBI's CLI searches once per run).
 pub use crate::utils::threading::with_run_pool;

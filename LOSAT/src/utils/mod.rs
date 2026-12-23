@@ -18,6 +18,10 @@ pub(crate) mod lower_bound;
 // cited in the module).
 pub(crate) mod mapped_file;
 pub mod matrix;
+// No NCBI counterpart: whether the file system lets the process open a file, asked without the
+// open (cited in the module).
+#[cfg(unix)]
+pub(crate) mod open_access;
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:95-99, 615-621 (a file name's bytes in
 // NCBI's messages, cited in the module).
 pub(crate) mod os_bytes;

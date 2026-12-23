@@ -54,7 +54,7 @@ use crate::report::pairwise::psiblast_round::{
     write_psiblast_epilog, write_psiblast_round_report, ReportRound,
 };
 use crate::report::pairwise::{
-    archive_section_aborts, blastp_section_frees, blastx_section_hsps, refuse_other_row_section,
+    archive_section_aborts, archive_section_hsps, blastp_section_frees, refuse_other_row_section,
     scan_mode_definition_bytes, section_aborts, section_merge_stop, tblastn_section_hsps,
     tblastx_section_hsps, write_blastn_pairwise_prolog, write_blastn_pairwise_report,
     write_blastp_epilog, write_blastp_pairwise_prolog, write_blastp_pairwise_window,
@@ -3440,7 +3440,11 @@ fn validate_object_hits<'r>(
                 (&q_hits, &q_seq),
                 &q_subject_titles,
                 &q_run_parsed,
-                (nucleotide, rows_nucleotide),
+                (
+                    nucleotide,
+                    rows_nucleotide,
+                    translated == Some(Translated::Blastx),
+                ),
                 |s_idx| pq.self_runs.get(s_idx as usize).copied().unwrap_or(false),
                 |hsp| pq.hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query),
                 &other_rows,
@@ -4168,7 +4172,12 @@ struct QueryArchiveSequences<'a, 'r> {
 /// (`PlannedQuery::hsp_queries`) and `runs` its subjects (`PlannedQuery::runs`) by their sources.
 /// Asked once, before the object's first byte (`validate_object_hits`), which keeps the rows for
 /// the writer (`OtherRows`). A query's molecule is its entry's (`QueryEntry::nucleotide`, its
-/// Bioseq's `bioseq_protein`).
+/// Bioseq's `bioseq_protein`). A translated section's one query row is marked only where it is
+/// BLASTX's (`Translated::Blastx`) and NCBI's scope finds a protein for it (a query location read
+/// from the archive's protein database, whose record carries the nucleotide query's Seq-id): the
+/// merge then reads it as a protein (`aln_mix::merge`; width 1 where the merge sets the widths,
+/// the Dense-segs' widths in the display's no-width Dense-seg otherwise) and its rows read the
+/// protein's letters (`query_anchored::Sequences::is_protein`).
 fn other_query_rows<'r>(
     query: &QueryEntry<'r>,
     hsp_queries: &[SeqKey],
@@ -4182,8 +4191,15 @@ fn other_query_rows<'r>(
     (translated, rows_protein): (Option<Translated>, bool),
 ) -> Vec<(SeqKey, bool)> {
     let mut other_rows = Vec::new();
-    if translated.is_some() {
-        return other_rows;
+    match translated {
+        Some(Translated::Blastx) => {
+            if query.found() && !query.nucleotide {
+                other_rows.push((SeqKey::Query, true));
+            }
+            return other_rows;
+        }
+        Some(_) => return other_rows,
+        None => {}
     }
     let protein_bioseq = super::tabular::bioseq_protein;
     let subjects_of = |protein: bool| {
@@ -4652,7 +4668,8 @@ fn refuse_anchored_aborts(
         .map_err(io_error)?,
         // A database sequence whose Seq-id names the query's own record (`-parse_seqids`,
         // `-parse_deflines`): the merge throws (`write_section` writes NCBI's exception) or
-        // aborts as the report's section tells.
+        // aborts as the report's section tells, its query row a protein where NCBI's scope finds
+        // one for it (`other_rows`, as the writer marks it: `archive_section_hsps`).
         Some(Translated::Blastx) if db_subjects => {
             section_merge_stop(
                 view,
@@ -4664,12 +4681,14 @@ fn refuse_anchored_aborts(
                 parsed,
                 is_query,
                 |group| {
-                    with_found(blastx_section_hsps(
+                    archive_section_hsps(
                         num_alignments,
                         group,
-                        (parsed, None),
-                        is_query,
-                    ))
+                        parsed,
+                        (false, false, true),
+                        (is_query, query_of),
+                        (other_rows, found),
+                    )
                 },
             )
             .map_err(io_error)?
@@ -4902,17 +4921,14 @@ fn tblastx_row_masks(
             }
             _ => None,
         };
-        if let (Some(row), Some(frame)) = (hit.query_seq.as_mut(), hit.query_frame) {
+        // The row's masks are those of its shown frame, also over the gaps of a row past the
+        // end of the query's record (`x_OutputSeq`'s frame is `s_GetFrame` in the record).
+        let frames = hit
+            .query_frame
+            .zip(hit.shown_query_frame(hit.hit.query_length));
+        if let (Some(row), Some((frame, shown))) = (hit.query_seq.as_mut(), frames) {
             let mut letters = std::mem::take(row).into_bytes();
             let ends = (hit.hit.q_start, hit.hit.q_end);
-            // The row's masks are those of its shown frame, also over the gaps of a row past the
-            // end of the query's record (`x_OutputSeq`'s frame is `s_GetFrame` in the record).
-            let shown = crate::report::pairwise::shown_frame(
-                frame,
-                ends,
-                Some(hit.hit.query_length),
-                AlignRow::Query,
-            );
             lower_row_masks(
                 &mut letters,
                 (frame, shown),

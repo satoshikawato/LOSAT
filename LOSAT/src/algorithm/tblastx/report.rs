@@ -958,15 +958,15 @@ pub(crate) fn xml_query_masks(
 /// row's frame `frame` (`s_GetStdsegMasterFrame`, the frame `x_OutputSeq` matches) that meet the
 /// row, at its columns (`HspMasks::set_row_met`, `x_FillLocList`: width 3, `[low, high]` the
 /// 0-based nucleotide range of the row on the plus strand of the record, a row on the plus strand
-/// where `plus`, a residue for each codon), in the masks' order; and the row with them in lower case (`HspMasks::lower_row`), as
-/// the hit records of the library API and the Web adapter show it (and outfmt 0, which gets no
-/// lists, `query_anchored::output_seq`). `false` when no mask meets the row. With
-/// `-query_loc` a mask's label is the frame of the searched letters, which can differ from the
-/// frame the record gives the same letters: NCBI then shows a mask of another frame on the row
-/// (`locFrame` equal to `frame`), and so does LOSAT. `subject` is the subject's row where its
-/// Seq-id matches the query's (`seqid::relation::RowPairs`): a mask that misses the query's row
-/// and meets the subject's range goes to the subject row's columns (`x_FillLocList` takes the
-/// first row whose id matches, line RG-KB item 12d).
+/// where `plus`, a residue for each codon), in the masks' order; and the row with them in lower
+/// case (`HspMasks::lower_row`), as the hit records of the library API and the Web adapter show it
+/// (and outfmt 0, which gets no lists, `query_anchored::output_seq`). `false` when no mask meets
+/// the row. With `-query_loc` a mask's label is the frame of the searched letters, which can differ
+/// from the frame the record gives the same letters: NCBI then shows a mask of another frame on the
+/// row (`locFrame` equal to `frame`), and so does LOSAT. `subject` is the subject's row where its
+/// Seq-id matches the query's (`seqid::relation::RowPairs`): a mask that misses the query's row and
+/// meets the subject's range goes to the subject row's columns (`x_FillLocList` takes the first row
+/// whose id matches, line RG-KB item 12d).
 ///
 /// The scan of a frame's ranges (`MaskSeek::for_each_meeting`; graduated 2026-10-27, the switch
 /// was `LOSAT_X_TBXMASKSEEK`) starts at the first range whose end, or the end of a range before

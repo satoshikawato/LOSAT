@@ -1003,12 +1003,15 @@ impl Sequences for OfQuery<'_> {
         }
     }
 
-    /// A subject's Bioseq as NCBI's scope finds it (`ReportSequences::subject_proteins`); the
-    /// query's (and a query row's of another Bioseq, `SeqKey::Row`) and the program's subjects'
-    /// rows keep the reading they have without it.
+    /// A subject's Bioseq as NCBI's scope finds it (`ReportSequences::subject_proteins`), and the
+    /// query's where it is a protein of the other molecule than the section's rows
+    /// (`ReportSequences::other_query_row`: blast_formatter's BLASTX query whose Bioseq is a
+    /// protein, its minus rows reversed); a query row's of another Bioseq (`SeqKey::Row`), the
+    /// query's otherwise and the program's subjects' rows keep the reading they have without it.
     fn is_protein(&self, seq: SeqKey) -> bool {
         match seq {
-            SeqKey::Query | SeqKey::Row(_) => false,
+            SeqKey::Query => self.sequences.other_query_row(self.q_idx, seq) == Some(true),
+            SeqKey::Row(_) => false,
             SeqKey::Subject(s_idx) => self
                 .subject_proteins
                 .and_then(|found| found.get(s_idx as usize).copied())

@@ -1494,16 +1494,19 @@ pub(super) fn pairwise_hits(
 /// its last, three a residue, on the row's strand), in the masks' order, which `x_OutputSeq` puts
 /// in lower case. The shown frame is the row's but on a minus row past the end of
 /// blast_formatter's query record read now shorter than the one searched
-/// (`report::pairwise::shown_frame`), whose masks are those of that frame. A mask of another frame never shows on the row (`x_OutputSeq` passes over it), so the
-/// row does not hold it. The row comes back so, as the hit records that the library API and
-/// LOSAT Web hand out show it. An HSP without query letters (an ungapped HSP of length 0,
-/// `-window_size 0`) has no mask. `subject` is the subject's row where the rows' Seq-ids match: a
+/// (`report::pairwise::shown_frame`), whose masks are those of that frame. A mask of another
+/// frame never shows on the row (`x_OutputSeq` passes over it), so the row does not hold it. The
+/// row comes back so, as the hit records that the library API and LOSAT Web hand out show it. An
+/// HSP without query letters (an ungapped HSP of length 0, `-window_size 0`) has no mask. A `-`
+/// at a column of `stored` (`PairwiseHit::query_stored_gaps`: a column where the row has letters
+/// that its Bioseq does not give, as blast_formatter's protein Bioseq of a query row past its
+/// end) is a residue of the row. `subject` is the subject's row where the rows' Seq-ids match: a
 /// mask that misses the query's row and meets the subject's range goes to its columns
 /// (`x_FillLocList` takes the first row whose id matches, line RG-KB item 12d).
 fn query_row_masks<R: Fn(usize) -> bool>(
     row: String,
     ends: (i32, i32),
-    (frame, plus): (i8, bool),
+    (frame, plus, stored): (i8, bool, &[u32]),
     query_masks: &[(i8, MaskSeek<u32>)],
     subject: Option<crate::report::query_anchored::LocRow<'_, R>>,
     masks: &mut crate::report::query_anchored::HspMasks,
@@ -1534,7 +1537,9 @@ fn query_row_masks<R: Fn(usize) -> bool>(
         frame,
         crate::report::query_anchored::LocRow {
             letters,
-            residue: |column: usize| letters[column] != b'-',
+            residue: |column: usize| {
+                letters[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
+            },
             seq_range: (u64::from(range.0), u64::from(range.1)),
             plus,
             width: 3,
@@ -1593,7 +1598,7 @@ pub(crate) fn lower_row_masks(
             hit.query_seq = Some(query_row_masks(
                 row,
                 ends,
-                (shown, frame > 0),
+                (shown, frame > 0, &hit.query_stored_gaps),
                 query_masks,
                 subject_row,
                 row_masks,

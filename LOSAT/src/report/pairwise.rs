@@ -4879,10 +4879,11 @@ pub(crate) fn section_merge_stop(
 /// fails without a checkable result (`query_anchored::refuse_other_row_merge`). The section is
 /// the report's, as for `section_aborts`: `rows` the rows of its hits in the final order, sorted
 /// by `sort`, the first `num_alignments` subjects aligned, joined by `parsed`; its HSPs are those
-/// of the writer's sections (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps`
-/// with `rows_nucleotide`), the subjects that are the query's own record `is_query` and each
-/// HSP's query row `query_of`, its subjects' rows of the molecule of the Bioseq that NCBI's scope
-/// finds for each (`found`, `Hsps::set_subject_proteins`). Asked before the object's first byte.
+/// of the writer's sections (`blastx_section_hsps` where `blastx`, `blastn_section_hsps` where
+/// `nucleotide`, else `blastp_section_hsps` with `rows_nucleotide`), the subjects that are the
+/// query's own record `is_query` and each HSP's query row `query_of`, its subjects' rows of the
+/// molecule of the Bioseq that NCBI's scope finds for each (`found`,
+/// `Hsps::set_subject_proteins`). Asked before the object's first byte.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_other_row_section(
     view: PairwiseView,
@@ -4892,7 +4893,7 @@ pub(crate) fn refuse_other_row_section(
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (nucleotide, rows_nucleotide): (bool, bool),
+    (nucleotide, rows_nucleotide, blastx): (bool, bool, bool),
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     other_rows: &[(super::query_anchored::SeqKey, bool)],
@@ -4914,7 +4915,7 @@ pub(crate) fn refuse_other_row_section(
         num_alignments,
         &group,
         parsed,
-        (nucleotide, rows_nucleotide),
+        (nucleotide, rows_nucleotide, blastx),
         (is_query, query_of),
         (other_rows, found),
     ))
@@ -4954,7 +4955,7 @@ pub(crate) fn archive_section_aborts(
                 num_alignments,
                 group,
                 parsed,
-                (nucleotide, rows_nucleotide),
+                (nucleotide, rows_nucleotide, false),
                 (&is_query, &query_of),
                 (other_rows, found),
             )
@@ -4963,24 +4964,27 @@ pub(crate) fn archive_section_aborts(
 }
 
 /// The HSPs of the query-anchored section `group` of a blast_formatter archive as its writer
-/// makes them (`blastn_section_hsps` where `nucleotide`, else `blastp_section_hsps` with
-/// `rows_nucleotide`), with the query rows `other_rows` of the other molecule than the subjects'
-/// or the section's rows' marked (`Hsps::set_other_query_rows`) and the subjects' rows of their
+/// makes them (`blastx_section_hsps` where `blastx`, `blastn_section_hsps` where `nucleotide`,
+/// else `blastp_section_hsps` with `rows_nucleotide`), with the query rows `other_rows` of the
+/// other molecule than the subjects' or the section's rows' marked (`Hsps::set_other_query_rows`;
+/// a BLASTX query whose Bioseq NCBI's scope finds a protein) and the subjects' rows of their
 /// found molecules `found` (`Hsps::set_subject_proteins`), as `write_anchored_section` marks
 /// them: one producer for the checks before the object's first byte (`archive_section_aborts`,
-/// `refuse_other_row_section`).
-fn archive_section_hsps(
+/// `refuse_other_row_section`, and BLASTX's `section_merge_stop` in blast_formatter).
+pub(crate) fn archive_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    (nucleotide, rows_nucleotide): (bool, bool),
+    (nucleotide, rows_nucleotide, blastx): (bool, bool, bool),
     (is_query, query_of): (
         impl Fn(u32) -> bool,
         impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     ),
     (other_rows, found): (&[(super::query_anchored::SeqKey, bool)], &[bool]),
 ) -> super::query_anchored::Hsps {
-    let mut hsps = if nucleotide {
+    let mut hsps = if blastx {
+        blastx_section_hsps(num_alignments, group, (parsed, None), is_query)
+    } else if nucleotide {
         blastn_section_hsps(
             num_alignments,
             group,

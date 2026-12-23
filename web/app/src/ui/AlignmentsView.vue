@@ -386,14 +386,15 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
       <div ref="madePlace" tabindex="-1" data-testid="alignments-made">
         <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
         <p v-if="subject.noHeading !== undefined" class="notice" data-testid="alignments-not-shown">
-          {{ subject.noHeading
-          }}<template v-if="retryable">
+          {{ subject.noHeading }}
+          <template v-if="retryable">
             <button type="button" class="link" data-testid="alignments-retry" @click="retryMade">Try again</button></template
           >
         </p>
         <p v-else-if="subject.text === 'making' && state.made?.phase === 'making'" class="muted" aria-busy="true" data-testid="alignments-making">
           <LosatLoader /><template v-if="waiting !== undefined">{{ waiting }} before making</template><template v-else>Making</template> the
-          description and alignments of this subject from the run's archive (blast_formatter)…<template v-if="cancellable">
+          description and alignments of this subject from the run's archive (blast_formatter)…
+          <template v-if="cancellable">
             <button type="button" class="link" data-testid="alignments-cancel" @click="emit('cancel')">Cancel</button></template
           >
         </p>

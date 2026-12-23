@@ -483,8 +483,10 @@ fn program_name(search: &Search) -> &'static str {
 }
 
 impl Batches<'_> {
-    /// How many queries the inputs hold (the records, or the one sequence of a PSSM or alignment
-    /// file, `Inputs::pssm`, `Inputs::msa`): with `Batch::query_indices`, how far the search is.
+    /// How many queries the call searches (the records of the inputs, up to a query of records of
+    /// two readings that the call refuses, `run::CallQueries`; or the one sequence of a PSSM or
+    /// alignment file, `Inputs::pssm`, `Inputs::msa`): with `Batch::query_indices`, how far the
+    /// search is.
     pub fn query_count(&self) -> usize {
         self.lengths.len()
     }

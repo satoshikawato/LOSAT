@@ -807,8 +807,9 @@ impl<'a> Inputs<'a> {
     /// Under `-parse_deflines`, the search refuses a query that a subject record finds as a record
     /// with other contents, as [`read_inputs`] refuses it, also where the queries and the subjects
     /// come from two readings, where it meets a reader's error on that query ([`QueryEnd`]): after
-    /// the checks of the options and of the formats, and the reports of the query batches before;
-    /// [`InputRecords::inputs`] keeps the ids that resolve it.
+    /// the checks of the options and of the formats, and the reports of the query batches before
+    /// the batch of that query; [`InputRecords::inputs`] keeps the ids of one reading, with which
+    /// the search treats such a query as the command line does.
     pub fn new(query: &'a [FastaRecord], subject: &'a [FastaRecord]) -> Self {
         Self {
             query,

@@ -140,8 +140,9 @@ fn call_refusal(
 // Line RG-XT item X7-6: a query whose Seq-id a subject record holds with other letters. The
 // reading keeps the ids that found it (`InputRecords::id_scope`, which `read_search_inputs` no
 // longer refuses); `read_inputs`, whose records leave those ids, refuses it, and so does a search
-// of the records without them where their subjects find it (`api::run::check_inputs`, where the
-// search meets the query: the queries before it are searched), not where they do not.
+// of the records without them where their subjects find it (`api::run::check_inputs`: the end of
+// the call's query records, which keep the queries before it; line RG-XT item
+// lib-refusal-order-fmt), not where they do not.
 #[test]
 fn a_query_found_as_a_subject_keeps_the_ids_of_its_reading() {
     let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
@@ -190,8 +191,9 @@ fn a_query_found_as_a_subject_keeps_the_ids_of_its_reading() {
 // weakly, a `pir` accession for a query's name), and of two queries with one id the order
 // decides (the first one's record is theirs: the subject's own record first is one record with
 // it, a record of other letters first is refused); not the subject's own record, nor records of
-// generated ids. The refusal ends the queries at the refused one (line RG-XT item
-// lib-refusal-order-fmt): a query of another id before it is searched.
+// generated ids. The refusal ends the call's query records at the refused query (line RG-XT item
+// lib-refusal-order-fmt): a query of another id before it is kept in them (a search meets the end
+// in the refused query's batch, which is not searched: `reader_end_tests.rs`).
 #[test]
 fn two_readings_refuse_what_one_reading_refuses() {
     let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();

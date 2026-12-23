@@ -1161,8 +1161,8 @@ pub(super) fn check_inputs(
 /// line's batches meet a query that the reader refuses: after the checks of the options and of
 /// the formats, which NCBI's application makes before it reads the first query (its refusal of
 /// `-outfmt 17` of a program other than BLASTN comes first, as on LOSAT's command line), and after
-/// the reports of the query batches before (line RG-XT item lib-refusal-order-fmt). None, and no
-/// allocation, in every other call.
+/// the reports of the query batches before its batch, which is not searched (line RG-XT item
+/// lib-refusal-order-fmt). None, and no allocation, in every other call.
 #[derive(Debug, Default)]
 pub(super) struct CallQueries(Option<(usize, super::input::QueryEnd)>);
 

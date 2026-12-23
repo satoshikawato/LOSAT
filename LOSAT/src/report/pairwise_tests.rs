@@ -2591,6 +2591,54 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
     assert_eq!(order(&[]), [0, 1, 2]);
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:171-230
+// Item bf-nobioseq-shape F1: the sorts read the rows' ranges that an archive's Seq-align stores
+// where its Dense-seg does not cover them (`PairwiseConfig::row_ranges`), as NCBI's `GetSeqRange`:
+// under `-sorthits 4` the subject whose query row is stored as 1-60 covers more of the query than
+// its row's ends 1-30 say, and comes first.
+#[test]
+fn the_modelled_section_group_sorts_by_the_row_ranges_an_archive_stores() {
+    let hit = |s_idx: u32| {
+        PairwiseHit::from(Hit {
+            s_idx,
+            q_start: 1,
+            q_end: 30,
+            s_start: 1,
+            s_end: 30,
+            length: 30,
+            raw_score: 100,
+            bit_score: 100.0,
+            e_value: 0.01,
+            query_length: 100,
+            ..make_hit()
+        })
+    };
+    let rows = [hit(0), hit(1), hit(2)];
+    let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
+    let sort = crate::report::hit_sort::ReportSort {
+        hits: Some(4),
+        hsps: None,
+    };
+    let order = |ranges: &[(u32, crate::report::hit_sort::GivenRowRanges)]| {
+        let given = crate::report::hit_sort::GivenScores {
+            seq_scores: &[],
+            row_ranges: ranges,
+        };
+        blastp_report_group(sort, 0, (&rows, given), &titles, |_, _| false)
+            .expect("hits")
+            .aligned(3)
+            .to_vec()
+    };
+    let own = order(&[]);
+    assert_ne!(own[0], 1);
+    let stored = order(&[(1, [Some((1, 60)), None])]);
+    assert_eq!(stored[0], 1);
+    assert_eq!(
+        stored[1..],
+        own.iter().copied().filter(|&s| s != 1).collect::<Vec<_>>()[..]
+    );
+}
+
 // Line DBID hlb 2b fix 2, review rv2 P-B1: the crash models asked before the reports read the
 // records that the query's report writes in its subjects' places (`FoundRecords`, as the
 // section's writer): a subject whose own record NCBI's scope finds no Bioseq for, but whose

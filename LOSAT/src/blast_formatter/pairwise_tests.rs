@@ -1202,11 +1202,13 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
         (None, Some((775, 776))),
         (Some((2, 10)), Some((777, 779))),
     ];
-    let cases: [(&str, &Segs, [(usize, usize); 2], usize); 5] = [
+    // (strand, segments, the rows' ranges, the Dense-seg's columns, whether the Dense-seg does
+    // not cover a row's intervals: `PairDenseg::truncated`)
+    let cases: [(&str, &Segs, [(usize, usize); 2], usize, bool); 6] = [
         // A row of strand unknown (nbs_bx1) or plus (nbs_bx1p) whose segments descend with a
         // jump: the ends of its Dense-seg's `AlnMap` (42 and 11) gave (33, 92) before.
-        ("strand unknown, ", jump, [(3, 92), (759, 780)], 22),
-        ("strand plus, ", jump, [(3, 92), (759, 780)], 22),
+        ("strand unknown, ", jump, [(3, 92), (759, 780)], 22, false),
+        ("strand plus, ", jump, [(3, 92), (759, 780)], 22, false),
         // A minus row whose segments ascend (nbs_bx2): (11, 42) before.
         (
             "strand minus, ",
@@ -1217,6 +1219,7 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
             ],
             [(3, 92), (759, 780)],
             22,
+            false,
         ),
         // A last segment with letters that faces a gap and whose 17 letters are not whole codons
         // (nbs_bx3): its Dense-seg keeps 5 codons of them, (1, 96) before.
@@ -1225,6 +1228,15 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
             &[(Some((0, 80)), Some((758, 784))), (Some((81, 97)), None)],
             [(1, 98), (759, 785)],
             32,
+            true,
+        ),
+        // The same of 15 letters, whole codons: the Dense-seg covers them.
+        (
+            "strand plus, ",
+            &[(Some((0, 80)), Some((758, 784))), (Some((81, 95)), None)],
+            [(1, 96), (759, 785)],
+            32,
+            false,
         ),
         // A protein row that descends with a jump (nbs_bx4): (1372, 1401) before.
         (
@@ -1235,10 +1247,11 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
             ],
             [(3, 92), (1363, 1420)],
             30,
+            false,
         ),
     ];
     let mut scratch = HspScratch::new();
-    for (strand, segs, ranges, columns) in cases {
+    for (strand, segs, ranges, columns, truncated) in cases {
         let align = std_align(strand, segs);
         let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
         assert_eq!(row_ranges(&read[0], None), ranges, "{strand}{segs:?}");
@@ -1246,6 +1259,7 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
         // (The Dense-seg that a Std-seg converts to is not read for its ranges.)
         assert_eq!(row_ranges(&read[0], Some(&ds)), ranges, "{strand}{segs:?}");
         assert_eq!(scratch.columns(&ds), Ok(columns), "{strand}{segs:?}");
+        assert_eq!(ds.truncated, truncated, "{strand}{segs:?}");
     }
     // A Dense-seg's rows: from its first segment with letters to its last (a minus row from its
     // last segment's start), as its `AlnMap`'s ends.
@@ -1258,4 +1272,5 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
     assert_eq!(row_ranges(&read[0], None), [(1, 10), (11, 20)]);
     let ds = read[0].dense_seg(false).expect("a Dense-seg");
     assert_eq!(row_ranges(&read[0], Some(&ds)), [(1, 10), (11, 20)]);
+    assert!(!ds.truncated);
 }

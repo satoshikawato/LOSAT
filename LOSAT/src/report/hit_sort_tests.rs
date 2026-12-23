@@ -399,6 +399,85 @@ fn the_sorts_compare_the_seqalign_s_e_values() {
     }
 }
 
+// Item bf-nobioseq-shape F1: `GivenScores::scores`, the one reader of an HSP's values for the
+// report, gives the HSP's row's values with the ranges of the rows and the `seq_` scores that an
+// archive gives of it by its index: a row's range only where one is given, nothing where the
+// index has none, and no lookup of the index where nothing is given (every search).
+#[test]
+fn given_scores_replace_only_what_an_archive_gives() {
+    let hit = pairwise_hit(2e-3);
+    let own = HspScores::of(&hit);
+    assert_eq!(
+        GivenScores::NONE.scores(&hit, || unreachable!("no lookup")),
+        own
+    );
+    let ranges = [(1, [Some((1, 410)), None]), (3, [None, Some((5, 9))])];
+    let seq = [(1, [1e-5, 90.0]), (2, [2e-5, 80.0])];
+    let given = GivenScores {
+        seq_scores: &seq,
+        row_ranges: &ranges,
+    };
+    let at = |index: Option<usize>| given.scores(&hit, || index);
+    assert_eq!(at(None), own);
+    assert_eq!(at(Some(0)), own);
+    assert_eq!(at(Some(4)), own);
+    let one = at(Some(1));
+    assert_eq!(
+        (one.query_from, one.query_to, one.query_sort_start),
+        (0, 409, 0)
+    );
+    assert_eq!(one.subject_from, own.subject_from);
+    assert_eq!((one.seq_evalue, one.seq_percent_identity), (1e-5, 90.0));
+    assert_eq!(at(Some(2)), own.with_seq_scores(Some([2e-5, 80.0])));
+    let three = at(Some(3));
+    assert_eq!(
+        (three.query_from, three.query_to),
+        (own.query_from, own.query_to)
+    );
+    assert_eq!(three.subject_from, 4);
+    let only_ranges = GivenScores {
+        seq_scores: &[],
+        row_ranges: &ranges,
+    };
+    assert_eq!(only_ranges.scores(&hit, || Some(1)).seq_evalue, -1.0);
+}
+
+// Item bf-nobioseq-shape F1: the report's readers of an HSP's values (the sorts, the models of
+// their reads, the description table's columns) read them through `GivenScores::scores`, so that
+// what an archive gives of an HSP reaches each; none calls `HspScores::of` itself.
+#[test]
+fn the_report_reads_hsp_values_through_the_given_scores() {
+    let path = "HspScores::of";
+    for (file, text) in [
+        (
+            "report/x_pairwise_par.rs",
+            include_str!("x_pairwise_par.rs"),
+        ),
+        ("report/pairwise.rs", include_str!("pairwise.rs")),
+        (
+            "report/subject_scores.rs",
+            include_str!("subject_scores.rs"),
+        ),
+        (
+            "blast_formatter/pairwise.rs",
+            include_str!("../blast_formatter/pairwise.rs"),
+        ),
+    ] {
+        for line in text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+        {
+            for (at, _) in line.match_indices(path) {
+                let next = line[at + path.len()..].chars().next();
+                assert!(
+                    next.is_some_and(|c| c.is_alphanumeric() || c == '_'),
+                    "{file}: {line}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn hsp_sorts_apply_to_every_hit() {
     let hit = vec![

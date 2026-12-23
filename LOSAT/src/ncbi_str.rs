@@ -12,7 +12,8 @@
 //! (makeblastdb's titles and the registry reader), `NStr::Replace` and `NStr::ReplaceInPlace`
 //! (makeblastdb's titles and the report's titles), `NStr::TruncateSpaces` (each `ETrunc`: the
 //! FASTA readers, the argument readers, the format guess), `NStr::IsBlank`, `NStr::StringToBool`
-//! and C's `isspace`.
+//! and C's `isspace`. With them `>>` of a number from a C++ input stream by libstdc++'s rules
+//! (module `istream`: the `.aux` file of a profile database and windowmasker's counts files).
 //!
 //! Not ported: `fConvErr_NoThrow` and the errno bookkeeping of `CS2N_Guard` (a caller that passes
 //! `fConvErr_NoThrow` takes NCBI's 0 for an error itself), the bases other than 10 (but 16 of
@@ -26,6 +27,7 @@
 
 mod data_size;
 mod double;
+pub(crate) mod istream;
 pub(crate) mod mask;
 pub(crate) mod utf8;
 

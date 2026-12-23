@@ -45,8 +45,10 @@
 //! checks:
 //!
 //! * the schema load reads the columns `name`, `rootpage` and `sql` of every `sqlite_master` row
-//!   (a NULL `rootpage` fails it); NCBI's sanity check then reads `type` of every row, and `name`
-//!   of the rows whose type is `index` or `table` ([`TaxonomySqlite::open`]);
+//!   (a NULL `rootpage`, as a real that is not a number reads, fails it) and takes the root page
+//!   as the integer that the text of `rootpage` starts with, whether it is stored as an integer,
+//!   a real, a text or a blob ([`RootColumn`]); NCBI's sanity check then reads `type` of every row,
+//!   and `name` of the rows whose type is `index` or `table` ([`TaxonomySqlite::open`]);
 //! * the query of [`TaxonomySqlite::descendants`] seeks the index with SQLite's binary search and
 //!   steps through it entry by entry; the whole key of each entry is read (the end test and the
 //!   rowid, which is the taxid), then its first column. When the root page of the index is 0 or
@@ -76,8 +78,6 @@
 //!   The definition of the table is not read: the query of an index whose root
 //!   page is 0 or below reads `TaxidInfo` as NCBI's table, whose rowid is the
 //!   taxid and whose second column is the parent.
-//! * A root page in `sqlite_master` stored as a real, a text or a blob, of whose
-//!   text SQLite takes the integer it starts with, is refused in LOSAT's own words.
 //! * When the root page of the index is 0 or below, the query of a taxid that is a
 //!   row of `TaxidInfo` finds that taxid as its own child again and again under
 //!   SQLite, so NCBI never finishes; LOSAT fails the query as a damaged file
@@ -105,6 +105,8 @@
 use std::cmp::Ordering;
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
+
+use crate::utils::x87::X87;
 
 use super::lmdb_read::{ReadAt, ReadError};
 
@@ -276,12 +278,11 @@ pub struct TaxonomySqlite<'r, R: ReadAt + ?Sized> {
     /// the parent of every page.
     auto_vacuum: bool,
     enc: Enc,
-    /// The root page of the index as SQLite's schema load takes it ([`schema_root`]); 0 or below,
+    /// The root page of the index as SQLite's schema load takes it ([`RootColumn`]); 0 or below,
     /// SQLite takes the index for the table's rowid ([`TaxonomySqlite::rowid_plan`]).
     index_root: i32,
-    /// The root page of the table `TaxidInfo` the same way (`None`: not stored as an integer),
-    /// which only that plan reads.
-    table_root: Option<i32>,
+    /// The root page of the table `TaxidInfo` the same way, which only that plan reads.
+    table_root: i32,
     /// `Err` when the `CREATE INDEX` text is not NCBI's: reported by `descendants`.
     index_def: Result<(), String>,
     cache: Mutex<Vec<Option<(u32, Arc<Vec<u8>>)>>>,
@@ -409,7 +410,7 @@ fn corrupt(what: &str) -> String {
     format!("{CORRUPT}: {what}")
 }
 
-// SQLite 3.26.0: src/prepare.c:75-90 and :128 (sqlite3InitCallback), src/legacy.c:91 (sqlite3_exec
+// SQLite 3.26.0: src/prepare.c:74-90 (sqlite3InitCallback), src/legacy.c:91 (sqlite3_exec
 // hands the callback each column as text), src/util.c:738-801 (sqlite3GetInt32, sqlite3Atoi)
 /// The root page that SQLite's schema load takes from the `rootpage` column of a `sqlite_master`
 /// row. The schema load gets every column as text and takes the root page as the integer that
@@ -461,24 +462,21 @@ impl RootColumn {
 
     /// The root page of a column of serial type `t`: `None` for a NULL.
     fn page(self, t: u32) -> Option<i32> {
-        let mut text = Int32Text::Start;
         match t {
-            0 | 10 | 11 => return None,
+            0 | 10 | 11 => None,
             7 => {
                 let r = f64::from_bits(be_uint(&self.small.buf[..self.small.len]));
-                if r.is_nan() {
-                    return None;
-                }
-                real_text(r, &mut text);
+                let mut text = Int32Text::Start;
+                (!r.is_nan()).then(|| {
+                    real_text(r, &mut text);
+                    text.value()
+                })
             }
-            12.. => return Some(self.text.value()),
-            _ => {
-                for &c in self.small.int(t)?.to_string().as_bytes() {
-                    text.char(c);
-                }
-            }
+            12.. => Some(self.text.value()),
+            // The text of an integer is its decimal digits, which give the integer itself in the
+            // range of an `int` and 0 outside it.
+            _ => Some(i32::try_from(self.small.int(t)?).unwrap_or(0)),
         }
-        Some(text.value())
     }
 }
 
@@ -565,56 +563,48 @@ impl Int32Text {
 
 // SQLite 3.26.0: src/vdbemem.c:378 (a real becomes the text "%!.15g"), src/printf.c:120-130 and
 // :470-570 (the conversion, in `long double`)
-/// The text SQLite writes for the real `r` (not a NaN), to its decimal point, fed to `text`. SQLite
-/// writes 15 significant digits in the format of `%g`: one digit before the point when the
-/// exponent is below -4 or above 14, else the integer part ("0" below 1). It computes them in
-/// `long double`, which on NCBI's x86-64 Linux build is the 80-bit extended format that [`Ext`]
-/// computes: the absolute value is divided by 10^k made of factors 1e100, 1e10 and 10 (doubles, so
-/// 1e100 is not exact) or multiplied by 1e8 and 10 until it lies in [1, 10); the double nearest
-/// 0.5e-14 got by multiplying 0.5 by 0.1 fourteen times is added (above 10, the sum is multiplied
-/// by 0.1 and k rises by one); then each digit is the integer part, the rest multiplied by 10. So a
-/// real a hair below a digit can give the digit below where an exact rounding gives the one above
-/// it (3.999999999999995e127 gives 3). An infinity is written "Inf" or "-Inf".
+/// The text SQLite writes for the real `r` (not a NaN), up to the end of its integer part, fed to
+/// `text`. SQLite writes 15 significant digits in the form of `%g`: one digit before the point when
+/// the decimal exponent is below -4 or above 14, else the integer part ("0" below 1). It computes
+/// them in `long double`, the x87 80-bit format on NCBI's x86-64 Linux build ([`X87`]): the
+/// absolute value is divided by a power of ten built from the doubles 1e100, 1e10 and 10 (1e100 is
+/// not exact; a finite double stays below 10^309), or multiplied by 1e8 and 10, until it lies in
+/// [1, 10); the double got by multiplying 0.5 by 0.1 fourteen times (near 5e-15) is added, and a
+/// sum of 10 or more is multiplied by 0.1 with the exponent one higher; then each digit is the
+/// integer part, and the rest is multiplied by 10. So a real a hair below a digit can give the
+/// digit below, where an exact rounding gives the one above it (3.999999999999995e127 gives 3).
+/// An infinity is written "Inf" and 0 "0.0".
 fn real_text(r: f64, text: &mut Int32Text) {
     if r < 0.0 {
         text.char(b'-');
     }
     let a = r.abs();
-    if a.is_infinite() {
-        text.char(b'I');
+    if a.is_infinite() || a == 0.0 {
+        text.char(if a == 0.0 { b'0' } else { b'I' });
         return;
     }
-    if a == 0.0 {
-        text.char(b'0');
-        return;
-    }
-    let mut v = Ext::from_f64(a);
-    let mut k = 0i32;
-    let mut scale = Ext::from_f64(1.0);
+    let x = X87::from_f64;
+    let ten = x(10.0);
+    let (mut v, mut scale, mut k) = (x(a), x(1.0), 0i32);
     for (factor, step) in [(1e100, 100), (1e10, 10), (10.0, 1)] {
-        let factor = Ext::from_f64(factor);
-        while v >= factor.mul(scale) && k <= 350 {
-            scale = scale.mul(factor);
+        while v.ge(x(factor).mul(scale)) {
+            scale = scale.mul(x(factor));
             k += step;
         }
     }
     v = v.div(scale);
-    let (tiny, e8, ten) = (Ext::from_f64(1e-8), Ext::from_f64(1e8), Ext::from_f64(10.0));
-    while v < tiny {
-        v = v.mul(e8);
+    while v.lt(x(1e-8)) {
+        v = v.mul(x(1e8));
         k -= 8;
     }
-    while v < Ext::from_f64(1.0) {
+    while v.lt(x(1.0)) {
         v = v.mul(ten);
         k -= 1;
     }
-    let mut half_unit = 0.5f64;
-    for _ in 0..14 {
-        half_unit *= 0.1;
-    }
-    v = v.add(Ext::from_f64(half_unit));
-    if v >= ten {
-        v = v.mul(Ext::from_f64(0.1));
+    let half_unit = (0..14).fold(0.5f64, |h, _| h * 0.1);
+    v = v.checked_add(x(half_unit)).expect("a sum below 11");
+    if v.ge(ten) {
+        v = v.mul(x(0.1));
         k += 1;
     }
     let digits = match k {
@@ -626,131 +616,12 @@ fn real_text(r: f64, text: &mut Int32Text) {
         _ => k + 1,
     };
     for _ in 0..digits {
-        let (d, rest) = v.split();
-        text.char(b'0' + d);
-        v = rest.mul(ten);
+        // the integer part of a value in [0, 10)
+        let d = v.to_u32_trunc();
+        text.char(b'0' + d as u8);
+        v = v.sub_u32_exact(d).mul(ten);
     }
     text.char(b'.');
-}
-
-/// A number of the x87 80-bit extended format, 0 or positive and finite: `m` × 2^`e` with the top
-/// bit of the 64-bit significand `m` set (0 is `m` = 0, `e` = 0). Each operation rounds its exact
-/// result to 64 significant bits, to nearest with ties to even, as the x87 unit does in its
-/// default (extended) precision. Only what [`real_text`] needs: the exponents of its values stay
-/// far within the format's range, so there is no overflow, underflow or subnormal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Ext {
-    m: u64,
-    e: i32,
-}
-
-impl Ext {
-    const ZERO: Ext = Ext { m: 0, e: 0 };
-
-    /// A double, 0 or positive and finite, exactly.
-    fn from_f64(x: f64) -> Ext {
-        let bits = x.to_bits();
-        let (field, frac) = ((bits >> 52) as i32 & 0x7ff, bits & ((1 << 52) - 1));
-        let (m, e) = if field == 0 {
-            (frac, -1074)
-        } else {
-            (frac | 1 << 52, field - 1075)
-        };
-        if m == 0 {
-            return Ext::ZERO;
-        }
-        let shift = m.leading_zeros();
-        Ext {
-            m: m << shift,
-            e: e - shift as i32,
-        }
-    }
-
-    /// `n` × 2^`e`, plus less than 2^`e` more when `sticky`, rounded; `n` has more than 64
-    /// significant bits whenever `sticky` is set.
-    fn round(n: u128, e: i32, sticky: bool) -> Ext {
-        if n == 0 {
-            return Ext::ZERO;
-        }
-        let bits = 128 - n.leading_zeros() as i32;
-        if bits <= 64 {
-            let shift = 64 - bits;
-            return Ext {
-                m: (n << shift) as u64,
-                e: e - shift,
-            };
-        }
-        let shift = bits - 64;
-        let rest = n & ((1u128 << shift) - 1);
-        let half = 1u128 << (shift - 1);
-        let mut m = n >> shift;
-        if rest > half || (rest == half && (sticky || m & 1 == 1)) {
-            m += 1;
-        }
-        if m >> 64 != 0 {
-            Ext {
-                m: 1 << 63,
-                e: e + shift + 1,
-            }
-        } else {
-            Ext {
-                m: m as u64,
-                e: e + shift,
-            }
-        }
-    }
-
-    fn mul(self, o: Ext) -> Ext {
-        Ext::round(u128::from(self.m) * u128::from(o.m), self.e + o.e, false)
-    }
-
-    /// `self` / `o`, `o` not 0.
-    fn div(self, o: Ext) -> Ext {
-        if self.m == 0 {
-            return Ext::ZERO;
-        }
-        // 66 or 67 bits of the quotient and a sticky bit from the remainder
-        let (num, den) = (u128::from(self.m) << 64, u128::from(o.m));
-        let (q, r) = (num / den, num % den);
-        let (q2, r2) = ((r << 2) / den, (r << 2) % den);
-        Ext::round(q << 2 | q2, self.e - o.e - 66, r2 != 0)
-    }
-
-    fn add(self, o: Ext) -> Ext {
-        let (a, b) = if o.m == 0 || (self.m != 0 && self.e >= o.e) {
-            (self, o)
-        } else {
-            (o, self)
-        };
-        if b.m == 0 {
-            return a;
-        }
-        let d = (a.e - b.e) as u32;
-        let wide = u128::from(b.m) << 63;
-        let (low, sticky) = if d >= 127 {
-            (0, true)
-        } else {
-            (wide >> d, wide & ((1u128 << d) - 1) != 0)
-        };
-        Ext::round((u128::from(a.m) << 63) + low, a.e - 63, sticky)
-    }
-
-    /// The integer part (below 10 here) and the rest, which is exact.
-    fn split(self) -> (u8, Ext) {
-        if self.m == 0 || self.e <= -64 {
-            return (0, self);
-        }
-        let shift = -self.e as u32;
-        let int = self.m >> shift;
-        let rest = self.m & ((1u64 << shift) - 1);
-        (int as u8, Ext::round(u128::from(rest), self.e, false))
-    }
-}
-
-impl PartialOrd for Ext {
-    fn partial_cmp(&self, o: &Ext) -> Option<Ordering> {
-        Some((self.m != 0, self.e, self.m).cmp(&(o.m != 0, o.e, o.m)))
-    }
 }
 
 /// SQLite file format, section 1.8 "Variable-Length Integers": big-endian, 7 bits
@@ -1273,7 +1144,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             auto_vacuum: false,
             enc: Enc::Utf8,
             index_root: 0,
-            table_root: None,
+            table_root: 0,
             index_def: Ok(()),
             cache: Mutex::new(Vec::new()),
         };
@@ -1346,7 +1217,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         me.cache = Mutex::new(vec![None; slots]);
         // sqlite_master: type, name, tbl_name, rootpage, sql
         let (mut n_table, mut n_index) = (0u32, 0u32);
-        let (mut index_root, mut table_root) = (None, None);
+        let (mut index_root, mut table_root) = (0, 0);
         let mut index_def: Option<Result<(), String>> = None;
         if len > 0 {
             let enc = me.enc;
@@ -1358,7 +1229,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 let mut row = me.row(pl.clone())?;
                 let mut name = Small::new();
                 let t_name = me.column(&mut row, 1, &mut |b| name.push(b))?;
-                let mut root = Small::new();
+                let mut root = RootColumn::new(enc);
                 let t_root = me.column(&mut row, 3, &mut |b| root.push(b))?;
                 let named = name.is_text(t_name, &index_name);
                 let mut def = IndexDef::new(enc);
@@ -1367,11 +1238,11 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                         def.push(b)
                     }
                 })?;
-                // SQLite 3.26.0: src/prepare.c:75-76 (sqlite3InitCallback)
+                // SQLite 3.26.0: src/prepare.c:74-75 (sqlite3InitCallback)
                 // A row whose root page is NULL is a corrupt schema, which fails the load.
-                if matches!(t_root, 0 | 10 | 11) {
+                let Some(root_page) = root.page(t_root) else {
                     return Err(corrupt("a row of sqlite_master without a root page").into());
-                }
+                };
                 // the sanity check
                 let mut row = me.row(pl)?;
                 let mut kind = Small::new();
@@ -1385,7 +1256,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                     let t_name = me.column(&mut row, 1, &mut |b| name.push(b))?;
                     if is_index && name.is_text(t_name, &index_name) {
                         n_index += 1;
-                        index_root = Some(schema_root(&root, t_root));
+                        index_root = root_page;
                         index_def = Some(if t_sql >= 13 && t_sql % 2 == 1 {
                             def.finish()
                         } else {
@@ -1394,7 +1265,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                     }
                     if is_table && name.is_text(t_name, &table_name) {
                         n_table += 1;
-                        table_root = schema_root(&root, t_root);
+                        table_root = root_page;
                     }
                 }
                 Ok(())
@@ -1416,13 +1287,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         // SQLite 3.26.0: src/btree.c:2106 (getAndInitPage), src/btree.c:5096-5098 (moveToRoot)
         // A root page past the file's pages is corrupt; page 1 is the b-tree of a table, which an
         // index cursor finds corrupt. 0 or below is the rowid plan.
-        match index_root.flatten() {
-            None => me.index_def = Err(not_an_integer_root(INDEX_NAME)),
-            Some(r) if r == 1 || u64::try_from(r).is_ok_and(|r| r > me.page_count) => {
-                me.index_def = Err(corrupt("root page of the index"))
-            }
-            Some(r) => me.index_root = r,
+        if index_root == 1 || u64::try_from(index_root).is_ok_and(|r| r > me.page_count) {
+            me.index_def = Err(corrupt("root page of the index"));
         }
+        me.index_root = index_root;
         Ok(me)
     }
 
@@ -2213,10 +2081,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// SQLite's query finds `x` as its own child without end, so NCBI never finishes; this reader
     /// reads the row's `parent` as SQLite does, then fails the query as a damaged file.
     fn rowid_plan(&self, x: i64) -> Result<Vec<i32>, ReadError> {
-        let root = self
-            .table_root
-            .ok_or_else(|| not_an_integer_root(TABLE_NAME))?;
-        let Some(pl) = self.seek_rowid(root, x)? else {
+        let Some(pl) = self.seek_rowid(self.table_root, x)? else {
             return Ok(Vec::new());
         };
         let mut row = self.row(pl)?;

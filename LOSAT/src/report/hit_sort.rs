@@ -160,9 +160,9 @@ impl HspScores {
         Self::of_row_ranges(hit)
     }
 
-    /// The values of the HSP of `hit` from the ranges of its rows ([`Self::of`]): its ends
-    /// ([`Self::of_hit`]), unless a row of a plus frame has its start above its end
-    /// (`seqalign::plus_row_descends`, which no search's row has): [`Self::of_descending_rows`].
+    /// The values of the HSP of `hit` from its rows' ranges ([`Self::of`]): its ends
+    /// ([`Self::of_hit`]), unless a plus-frame row starts above its end (`plus_row_descends`; of
+    /// a search's, only a length-0 BLASTX `-window_size 0` HSP's): [`Self::of_descending_rows`].
     #[inline(always)]
     fn of_row_ranges(hit: &PairwiseHit) -> Self {
         use crate::report::serial::seqalign::plus_row_descends;

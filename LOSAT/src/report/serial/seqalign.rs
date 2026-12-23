@@ -502,9 +502,9 @@ pub(crate) fn nucleotide_row_segments(
 /// (`blast_formatter`'s row of a strand other than minus whose segments are in the order of a
 /// minus-strand HSP's, gapped or not, `descending_row`): its segments are a minus-strand row's
 /// over the same nucleotides, with the plus strand that NCBI gives such a row
-/// (`IsPositiveStrand`, `high_end_row_segments`). No search makes such a row: the hit's frames
-/// and ends tell it (`plus_row_descends`), so a search's rows are made as they always were
-/// (`rows_segments`).
+/// (`IsPositiveStrand`, `high_end_row_segments`). A search's rows run up (the hit's frames and
+/// ends tell it, `plus_row_descends`) and are made as they always were (`rows_segments`), but
+/// the empty row of a length-0 BLASTX `-window_size 0` HSP, whose values are the same there.
 pub(crate) fn translated_row_segments(
     hit: &crate::common::Hit,
     query: Option<(i8, usize)>,
@@ -665,9 +665,9 @@ fn high_end_row_segments(
 }
 
 /// Whether a row whose shown start and end are `ends` can run from its high end
-/// (`high_end_row`): a row of a plus frame (`plus_frame`) whose start lies above its end. No
-/// search makes one (a search's row of a plus frame runs up, `translated_row_segments` and
-/// `hit_sort::HspScores::of` read their hits' rows as they are); `blast_formatter`'s archives can.
+/// (`high_end_row`): a row of a plus frame (`plus_frame`) whose start lies above its end. A
+/// search's row of a plus frame runs up but the empty row of a length-0 BLASTX `-window_size 0`
+/// HSP (`(from + 1, from)`; the same values on either path); `blast_formatter`'s archives can.
 #[inline(always)]
 pub(crate) fn plus_row_descends(ends: (usize, usize), plus_frame: bool) -> bool {
     ends.0 > ends.1 && plus_frame

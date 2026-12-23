@@ -169,6 +169,107 @@ test('a run that waits for another run says so when its page opens', async ({ pa
   await waitStatus(page, 2, 'completed');
 });
 
+/** The notice of the text made from the run's archive: the FakeEngine's outfmt 0 holds the alignments of 2 of the 3 subjects. */
+const madeNotice = (page: Page) => page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+
+/**
+ * Runs the query against THREE_SUBJECTS with the page's clock held, and moves the clock on 5 ms at a time until the job
+ * that makes the third subject's text from the run's archive is in the queue. The FakeEngine's blast_formatter waits
+ * 50 ms on the page's timers (composition.ts) before it writes, so the job is seen before it can end, and it stays
+ * until the clock goes on.
+ */
+async function holdMadeJob(page: Page): Promise<void> {
+  await page.clock.install();
+  await openSearch(page);
+  await program(page, 'blastp');
+  await paste(page, 'query', `>q1\n${PROTEIN}\n`);
+  await paste(page, 'subject', THREE_SUBJECTS);
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1000);
+  await submit(page);
+  const made = () =>
+    page.evaluate(() => document.querySelector('[data-testid="results-notice"][data-kind="outfmt0-partial"]')?.getAttribute('data-made'));
+  for (let step = 0; (await made()) !== 'making'; step++) {
+    expect(step, "the job that makes the text from the run's archive is queued within 20 s of the page's clock").toBeLessThan(4000);
+    await page.clock.runFor(5);
+  }
+}
+
+// The Cancel and the Try again of the text made from the run's archive come and go with its job, in the notice and in
+// the Alignments of the subject whose text it is. The one that has the focus as it goes (pressed, or Cancel as the job
+// ends) leaves the focus on what stays and holds the words of the job (WA2-AX-04): the notice, as a source card keeps
+// it when its buttons go (search.spec.ts), or in the Alignments the place of the subject's made text, which the notice
+// of why it is not shown, the line of its making, or its outfmt 0 heading fill. Tab goes on from there to the button
+// that came in place of the one pressed. The clock holds the job; each check is soft, so that every case is seen.
+for (const place of ['notice', 'alignments'] as const) {
+  test(`the made text's Cancel and Try again in the ${place} leave the focus on it as they go, pressed or as the job ends (WA2-AX-04)`, async ({
+    page,
+  }) => {
+    test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
+    await holdMadeJob(page);
+    const notice = madeNotice(page);
+    const ids =
+      place === 'notice'
+        ? { holder: 'results-notice', cancel: 'made-cancel', retry: 'made-retry' }
+        : { holder: 'alignments-made', cancel: 'alignments-cancel', retry: 'alignments-retry' };
+    const within = place === 'notice' ? notice : page.getByTestId('alignments');
+    const cancel = within.getByTestId(ids.cancel);
+    const retry = within.getByTestId(ids.retry);
+    if (place === 'alignments') {
+      // The third subject in the Alignments: its text is the job's.
+      const next = page.getByTestId('alignments-next-subject');
+      await next.click();
+      await next.click();
+      await expect(page.getByTestId('alignments-making')).toBeVisible();
+    }
+
+    // Cancel pressed: the job ends as cancelled, and Try again comes in its place.
+    await expect(cancel).toBeVisible();
+    await cancel.focus();
+    await page.keyboard.press('Enter');
+    await expect(notice).toHaveAttribute('data-made', 'failed');
+    await expect(retry).toBeVisible();
+    await expect(cancel).toHaveCount(0);
+    expect.soft(await focused(page), 'Cancel pressed').toBe(ids.holder);
+    await page.keyboard.press('Tab');
+    expect.soft(await focused(page), 'Tab after Cancel pressed').toBe(ids.retry);
+
+    // Try again pressed: the job is queued again, and its Cancel comes in its place.
+    await retry.focus();
+    await page.keyboard.press('Enter');
+    await expect(notice).toHaveAttribute('data-made', 'making');
+    await expect(cancel).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    expect.soft(await focused(page), 'Try again pressed').toBe(ids.holder);
+    await page.keyboard.press('Tab');
+    expect.soft(await focused(page), 'Tab after Try again pressed').toBe(ids.cancel);
+
+    // The job ends by itself with the focus on its Cancel.
+    await cancel.focus();
+    await page.clock.resume();
+    await expect(notice).toHaveAttribute('data-made', 'ready');
+    await expect(cancel).toHaveCount(0);
+    expect.soft(await focused(page), 'the job ended').toBe(ids.holder);
+  });
+}
+
+test('"Clear the filters" leaves with its notice: the focus goes to the tab shown, the next control (WA2-AX-04)', async ({ page }) => {
+  await start(page);
+  await program(page, 'blastp');
+  await paste(page, 'query', `>q1\n${PROTEIN}\n`);
+  await paste(page, 'subject', THREE_SUBJECTS);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await page.getByTestId('filter-subject').fill('no-such-subject');
+  await page.getByTestId('filter-apply').click();
+  const filteredOut = page.locator('[data-testid="results-notice"][data-kind="filtered-out"]');
+  await expect(filteredOut).toBeVisible();
+  await filteredOut.getByTestId('results-notice-clear').focus();
+  await page.keyboard.press('Enter');
+  await expect(filteredOut).toHaveCount(0);
+  await expect(page.getByTestId('results-hits')).toBeVisible();
+  expect(await focused(page)).toBe('results-view-hits');
+});
+
 test('"Run LOSAT" that cannot start says why in an alert, and keeps the focus', async ({ page }) => {
   await start(page);
   await program(page, 'blastn');

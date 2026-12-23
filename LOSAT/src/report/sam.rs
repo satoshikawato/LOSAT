@@ -194,7 +194,8 @@ pub enum SamKey<'a> {
     },
     /// A database sequence whose Bioseq handle NCBI's formatter gets empty for its Seq-align id
     /// ([`EmptyHandle`]): no Bioseq of its own, so never listed in `@SQ`. The variant fits beside
-    /// `Found`'s niche: a key stays 24 bytes and a [`SamSequence`] 88, as in dev.
+    /// `Found`'s niche: a key keeps dev's 24 bytes and a [`SamSequence`] dev's size (88 on 64-bit
+    /// targets).
     Empty(EmptyHandle<'a>),
 }
 

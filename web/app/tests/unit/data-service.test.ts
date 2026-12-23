@@ -394,7 +394,7 @@ describe('DataService runs and storage status', () => {
     // A run without it has no block of it, and says so when it is asked for.
     blocks.length = 0;
     const plain = new RunOutputWriter(await data.openRun('run-3', OUTPUT_FORMATS));
-    expect(blocks).toEqual(['out0', 'out6', 'out7', 'hits', 'diagnostics']);
+    expect(blocks).toEqual(['out0', 'out6', 'out7', 'hits', 'scores', 'diagnostics']);
     plain.end();
     expect((await data.commitRun('run-3')).byteLengths).toEqual({ 0: 0, 6: 0, 7: 0 });
     await expect(data.readOutput('run-3', CUSTOM_OUTPUT)).rejects.toThrow('run run-3 does not write output 4');

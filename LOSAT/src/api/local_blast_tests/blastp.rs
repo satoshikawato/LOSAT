@@ -8,9 +8,9 @@ use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
     assert_later_batch_find_as_alone, assert_observer_ranges, assert_refused_beside_outfmt_5,
-    assert_tabular_ranges, field, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
-    run_formats_with, search_refusing, search_refusing_posts, temp_path, with_padded_first_record,
-    Run, TempFasta,
+    assert_tabular_ranges, field, fixture_letters, pdbnorm_1ab8_letters, read_records,
+    reader_records, run_formats, run_formats_with, search_refusing, search_refusing_posts,
+    temp_path, with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -900,6 +900,79 @@ fn the_hit_records_of_the_block_search_are_those_of_the_search_of_all_queries() 
     );
 }
 
+/// An observer that reads the values of the description table: what each call gave.
+#[derive(Default)]
+struct ScoresObserver(Vec<Vec<crate::report::subject_scores::SubjectScores>>);
+
+impl crate::api::local_blast::FormatObserver for ScoresObserver {
+    fn hsp_begin(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+    fn hsp_end(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+    fn subject_begin(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+    fn subject_end(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+    fn wants_subject_scores(&self) -> bool {
+        true
+    }
+    fn subject_scores(&mut self, scores: Vec<crate::report::subject_scores::SubjectScores>) {
+        self.0.push(scores);
+    }
+}
+
+// No NCBI counterpart: the values of the description table (`FormatObserver::subject_scores`) that
+// the block search hands over are those of the search of all queries: one call, with one value for
+// each query and subject of the records. The reference is the same search with a BLAST archive too
+// (outfmt 11), which the block search declines in a call with an observer (`x_query_block_plan`).
+#[test]
+fn the_table_values_of_the_block_search_are_those_of_the_search_of_all_queries() {
+    let (query, subject) = block_inputs();
+    let (queries, subjects) = (queries(&query.0), subjects(&subject));
+    let call = |formats: &[&str]| {
+        let mut observer = ScoresObserver::default();
+        let mut pairs: Vec<(u32, u32)> = Vec::new();
+        let mut on_hits = |hits: std::sync::Arc<Vec<crate::report::PairwiseHit>>| {
+            pairs.extend(hits.iter().map(|hit| (hit.hit.q_idx, hit.hit.s_idx)));
+        };
+        let mut written = vec![Vec::new(); formats.len()];
+        let mut diagnostics = Vec::new();
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: formats
+                .iter()
+                .zip(&mut written)
+                .map(|(outfmt, bytes)| FormatOutput {
+                    outfmt: outfmt.as_bytes(),
+                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                    sink: OutputSink::Writer(bytes),
+                })
+                .collect(),
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: Some(&mut on_hits),
+            observer: Some(&mut observer),
+        };
+        run_local_blastp(
+            blastp_args(&query.0, &subject, &["-evalue", "0.001"]),
+            &queries,
+            &crate::api::QueryEnd::Input,
+            &subjects,
+            "",
+            "",
+            &mut outputs,
+        )
+        .expect("run_local");
+        drop(outputs);
+        pairs.dedup();
+        assert_eq!(observer.0.len(), 1, "one call for {formats:?}");
+        let scores = observer.0.remove(0);
+        let scored: Vec<(u32, u32)> = scores.iter().map(|s| (s.q_idx, s.s_idx)).collect();
+        assert_eq!(scored, pairs, "the subjects of the records of {formats:?}");
+        scores
+    };
+    let blocked = call(&["6"]);
+    assert!(!blocked.is_empty(), "the fixture must produce hits");
+    assert_eq!(blocked, call(&["6", "11"]));
+}
+
 // Line RG-KB item 12d (2026-11-29): with `-parse_deflines`, outfmt 0 of a query that is also a
 // subject and has masks is written, each mask at the first row whose Seq-id matches its id and
 // whose range meets it, as NCBI BLAST+ draws it (it was refused, line WQA's sweep, D7,
@@ -929,7 +1002,7 @@ fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
         &std::fs::read(&query.0).unwrap(),
         &std::fs::read(&subject.0).unwrap(),
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| crate::api::Error::from(error).to_string())
     .unwrap();
     assert!(queries[0]
         .believed()
@@ -2563,17 +2636,32 @@ fn a_psiblast_format_that_failed_alone_is_no_format_beside_outfmt_13_to_16() {
 // error of a database sequence whose Bioseq load throws).
 #[test]
 fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
-    // Outfmt 15 and outfmt 5 alone refuse the database sequence that holds a query's Seq-id in
-    // the second round, and the first round reports a database sequence whose load throws (row
-    // `db.pdbchain.dltx.psiblast.xb.13` with two rounds).
+    // The query `gb|AB600001.1|`, the Seq-id of `pdbdualx`'s record `first`, of the letters of
+    // `pdbchain/q_pdb1ab1.faa`, which also find the dual record. Under `-query_loc` outfmt 15 and
+    // outfmt 5 alone refuse the find of `first` at the check of the first round's reported
+    // sequences, before the round's prefetch (`resolve_seen_queries`: LOSAT writes a found query
+    // only for the whole query, `can_show`). Without `-query_loc` the run reaches the prefetch,
+    // whose load of the dual record fails as NCBI BLAST+'s does (`oid headers do not contain
+    // target gi/seq_id`, exit 2; as rows `db.pdbchain.pf9.*`). The two-round run of
+    // `q_dualxb.faa`, which this test read before, now writes outfmt 5 and 13 to 16, where the
+    // rounds' PSSM searches write the found query, and its outfmt 0 and 1 refuse only at their
+    // reports, after the prefetch (`FoundBefore::refuse_unsure_shown`).
+    let letters = fixture_letters("tests/db_search/pdbchain/q_pdb1ab1.faa");
+    let fasta = TempFasta::new(
+        "psiblast_all_failed_no_prefetch.fa",
+        &[("gb|AB600001.1| q1", &letters)],
+    );
+    let query = fasta.0.display().to_string();
     let argv = [
         "losat",
         "psiblast",
         "-db",
         "tests/db_search/pdbchain/pdbdualx",
         "-query",
-        "tests/db_search/pdbchain/q_dualxb.faa",
+        &query,
         "-parse_deflines",
+        "-query_loc",
+        "1-200",
         "-num_iterations",
         "2",
     ];

@@ -4,7 +4,7 @@
 // it with the writer in a separate worker and the real Data worker (OPFS). S09 runs it with
 // the writer inside the real Engine worker.
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type StoredOutput } from 'losat/domain';
-import { DIAGNOSTICS_STREAM, HITS_STREAM, type OutputStream, type RunOutputSink } from 'losat/ports';
+import { DIAGNOSTICS_STREAM, HITS_STREAM, SUBJECT_SCORES_STREAM, type OutputStream, type RunOutputSink } from 'losat/ports';
 import type { RunStore } from '../../src/ports/data';
 import {
   check,
@@ -79,7 +79,7 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
     name: 'every stream arrives in order and the run commits',
     async run(env) {
       const writer = await openWriter(env, 'run-a');
-      const written: Record<number, Uint8Array[]> = { 0: [], 6: [], 7: [], 1: [], 3: [] };
+      const written: Record<number, Uint8Array[]> = { 0: [], 6: [], 7: [], 1: [], 15: [], 3: [] };
       const send = async (stream: OutputStream, value: Uint8Array) => {
         written[stream]!.push(value);
         await writer.write(stream, value);
@@ -91,6 +91,8 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
       await send(HITS_STREAM, bytes(hitLine(0)));
       await send(HITS_STREAM, bytes(hitLine(1).slice(0, 10)));
       await send(HITS_STREAM, bytes(hitLine(1).slice(10)));
+      await send(SUBJECT_SCORES_STREAM, bytes('{"q_idx":0,"s_idx":0,"max_score":9.5}\n{"q_idx":0,'));
+      await send(SUBJECT_SCORES_STREAM, bytes('"s_idx":1,"max_score":null}\n'));
       await send(DIAGNOSTICS_STREAM, bytes('Warning: one\n'));
       await send(0, bytes('Lambda\n'));
       await send(7, bytes('# 2 hits found\n'));
@@ -106,6 +108,8 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
       const hits = await env.data.readHits('run-a');
       same(hits.length, 2, 'HSP records');
       same(hits[1]?.index, 1, 'second HSP record');
+      const scores = await env.data.readSubjectScores('run-a');
+      same(scores.map((row) => `${row.s_idx} ${row.max_score}`).join(), '0 9.5,1 null', 'the values of the subjects');
       same(await env.data.readDiagnostics('run-a'), 'Warning: one\n', 'diagnostics');
     },
   },
@@ -134,6 +138,7 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
         same((await env.data.readOutput('run-c', format)).length, 0, `outfmt ${format}`);
       }
       same((await env.data.readHits('run-c')).length, 0, 'HSP records');
+      same((await env.data.readSubjectScores('run-c')).length, 0, 'the values of the subjects');
       same(await env.data.readDiagnostics('run-c'), '', 'diagnostics');
     },
   },
@@ -251,6 +256,10 @@ export const RUN_OUTPUT_CASES: readonly ContractCase<RunOutputEnv>[] = [
       await writer.post({ type: 'discard', stream: HITS_STREAM, error: 'diagnostics' });
       await writer.end();
       await rejects(env.data.commitRun('run-p'), /incomplete/, 'commit');
+      const other = await openWriter(env, 'run-p2');
+      await other.post({ type: 'discard', stream: SUBJECT_SCORES_STREAM, error: 'diagnostics' });
+      await other.end();
+      await rejects(env.data.commitRun('run-p2'), /incomplete/, 'commit');
     },
   },
   {

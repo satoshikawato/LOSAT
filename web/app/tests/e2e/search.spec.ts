@@ -12,7 +12,7 @@ import { constants as zlib, gzipSync, zstdCompressSync } from 'node:zlib';
 import { COMPOSITION_MODES, MATRICES, PROTEIN_GAP_COSTS, PROTEIN_WORD_SIZES } from '../../src/domain/programs';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
-import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
+import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles, storageStarted } from './support/browser';
 import { accent, expectAccent, rgba } from './support/colour';
 import { focused } from './support/live';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
@@ -897,7 +897,7 @@ test("a run after the browser removed the tab's storage still completes", async 
   await program(page, 'blastn');
   await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTA\n');
   await paste(page, 'subject', '>s1\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTA\n');
-  test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'this browser keeps results in memory');
+  test.skip((await storageStarted(page)) !== 'opfs', 'this browser keeps results in memory');
   await submit(page);
   await waitStatus(page, 1, 'completed');
   // A synchronous access handle holds its file for a moment after it is closed: the removal is tried again.
@@ -1020,7 +1020,7 @@ test('a tab hidden while a run is in progress says on return which runs the brow
   await program(page, 'blastn');
   await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTA\n');
   await paste(page, 'subject', '>s1\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTA\n');
-  test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'this browser keeps results in memory');
+  test.skip((await storageStarted(page)) !== 'opfs', 'this browser keeps results in memory');
   await submit(page);
   await waitStatus(page, 1, 'completed');
   const [first] = await storedRuns(page);

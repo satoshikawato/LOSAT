@@ -12,7 +12,7 @@ TypeScript host that runs them. LOSAT Web runs its searches through this package
   needs memory that is shared between threads, which a browser allows only on a cross-origin
   isolated page (below).
 
-The two builds speak the same ABI (ABI v2 at version 20, `docs/web/abi_v2.md` in the repository). A search
+The two builds speak the same ABI (ABI v2 at version 21, `docs/web/abi_v2.md` in the repository). A search
 gets an argv, as on the command line, and FASTA bytes (or `-in_pssm`/`-in_msa` files in the run directory). It writes outfmt 0, 6 and 7 byte for byte
 as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`1` to `5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, the search's BLAST archive (its `-outfmt 11`, unless that is the argv's own format), and it also writes an HSP record for each hit. This holds for a host that
 drops the output that the engine tells it to discard (stream 9, in "Use").
@@ -29,7 +29,10 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 
 | package | engine | ABI |
 |---|---|---|
-| 0.2.0 | 0.2.0 | 20 |
+| 0.2.0 | 0.2.0 | 21 |
+
+The v0.2.0 release (tag `v0.2.0`) speaks ABI version 19. A build of a later commit can keep the same
+package and engine version and speak the ABI version of the row above; it refuses modules of any other.
 
 `losat/reactors/artifacts.json` is the record of the build of the two modules: how they were built
 and the SHA-256 of each as it was built. The threaded module in the package is that build with a guard
@@ -86,7 +89,19 @@ const engine = new WasmEngine({ assets: ENGINE_ASSETS, control });
 `engine.validate(argv)` checks an argv the way the command line checks it. `engine.run(request,
 output, onPhase)` runs one search. The outputs arrive at `output` (a `RunOutputSink`) as chunks of
 each stream; a `RunOutputReceiver` is one, and reads them. The page gives each message on from the
-engine's worker; no port is moved between threads. `EngineInput.records`
+engine's worker; no port is moved between threads.
+
+Two streams hold JSON Lines, which the host joins before it reads them. Stream 1 (`HITS_STREAM`)
+holds one object per HSP (`HspRecord`; `parseHitLines` reads the text). Stream 15
+(`SUBJECT_SCORES_STREAM`) holds one object per subject of a query (`SubjectScores`;
+`parseSubjectScores`), and per round of `psiblast`: the Max Score, Total Score, Query Cover, E value
+and Per. Ident of NCBI's description table, as numbers to sort by and, in `text`, as NCBI writes
+them. A host shows `text` and calculates none of them from the HSPs. One case is not NCBI's: with
+`-sorthits` 1 to 4, copies of one record (`-db` with the record in two databases) that only the sort
+brings next to each other keep a row each, where NCBI joins them into one row (`docs/web/abi_v2.md`
+§8).
+
+`EngineInput.records`
 holds the ID and length of every record of the input. `ReactorScanner` produces them, and the
 engine checks them before it searches. When the reader fails on a query record, the scan ends there:
 its records are those before it, and `reader_error` gives the command line's message, the offset
@@ -135,7 +150,7 @@ arrived holds the warnings that the command line writes to its standard error be
 Linux reads it in a working directory holding the run's files (the run directory's files, plus a
 search's `-query`, `-subject`, `-conffile` and `-window_masker_db` names): a name in a folder that
 is missing (`logs/run.log` without `logs`) or naming a folder gives no file and keeps its messages
-on stream 3; a name that is an existing file of the run or a file the run opens or checks for reading even when that file is missing (`q.fa`, `.ncbirc`, `/tmp/q.fa`, a `-db` list file, a database lookup file of `-db`, `-filtering_db` or `windowmasker -infmt blastdb`, `taxdb.bti` when `-outfmt` consults the taxonomy database, an input of `windowmasker` including entries listed by `-fa_list true`, inside or outside the working directory) is refused, because LOSAT Web does not write to the run's files. When a file is
+on stream 3; a name that is an existing file of the run or a file the run opens or checks for reading even when that file is missing (`q.fa`, `.ncbirc`, `/tmp/q.fa`, a `-db` list file, a database lookup file of `-db`, `-filtering_db` or `windowmasker -infmt blastdb`, the taxonomy files that the run looks for along its search path, the working directory first (`taxdb.bti` for a search of a database, a tool's `-infmt blastdb` database, a `blast_formatter` report of a database archive that reads its subjects (every report but `-outfmt` 8, 9, 11 and 12, and 17 of an archive that is not `blastn`'s) and a `-subject` search or archive whose `-outfmt` looks every taxid up (plural names, 18), with the `taxdb.btd` beside it where the run looks names up (not for those plural names, nor for `-filtering_db` without `-db`); `taxonomy4blast.sqlite3` for a widened taxonomy filter), an input of `windowmasker` including entries listed by `-fa_list true`, inside or outside the working directory) is refused, because LOSAT Web does not write to the run's files. When a file is
 made, its name is the command line's file name (`run.log` for ` run.log` and `./run.log`, `logs` for
 `logs/`, `sub/run.log` when `sub` is a folder of the run, `/tmp/run.log` outside the working
 directory, and `/dev/stdout` for a search's `/dev/stdout`); show and save it as a name, not as a
@@ -179,8 +194,9 @@ the lists of its filters (`-seqidlist`, `-taxidlist`, `-gilist` and their negati
 `EngineRunRequest.files`: each a `DirectoryFile`, a `File` named by its path in the run's working
 directory, as the command line run from that directory names it (`-db db/nt` reads `db/nt.nal`,
 `db/nt.00.nin`, ...). The engine looks for the taxonomy files (`taxdb.bti`, `taxdb.btd`,
-`taxonomy4blast.sqlite3`) as the command line does: at the directory's root, or in the directory that
-`[BLAST] BLASTDB` of the run's `.ncbirc` or `-conffile` names (a registry file), not beside the
+`taxonomy4blast.sqlite3`) as the command line does: at the directory's root, or in a folder that the run's `BLASTDB` names:
+`EngineRunRequest.blastdb` (the `BLASTDB=<folders>` of the shown command: folders of `files`, relative to the run's
+directory, `:` between them) or `[BLAST] BLASTDB` of the run's `.ncbirc` or `-conffile` (a registry file), not beside the
 database; files named `db/taxdb.*` give the command line's `N/A` names. The directory is the engine's
 current directory, `/work`: a relative name is a file of it, an absolute one (`/db/nt`) names none, and
 a path is looked up as the OS looks it up (`nofolder/../db/nt` fails), as on the command line run from

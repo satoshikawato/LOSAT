@@ -5249,6 +5249,40 @@ impl BlastnReportInputs<'_> {
     }
 }
 
+// The values of the description table of each subject of `hits`, the report's rows, for the
+// caller (`FormatObserver::subject_scores`).
+#[cold]
+#[inline(never)]
+fn blastn_subject_scores(
+    report: &BlastnReportInputs<'_>,
+    hits: &[crate::report::PairwiseHit],
+) -> Vec<crate::report::subject_scores::SubjectScores> {
+    use crate::report::subject_scores::{RowReads, SubjectScores, TableReport};
+    // The `Length=` of each query, as `blastn_pairwise_report` shows it.
+    let placements = &report.ranges.queries.placements;
+    let records: Vec<usize> = report
+        .queries
+        .iter()
+        .enumerate()
+        .map(|(q_idx, query)| placements.length(q_idx, query.seq().len()))
+        .collect();
+    let lengths = crate::blastinput::query_batch::shown_lengths(report.query_scopes, &records);
+    SubjectScores::of_hits(
+        hits,
+        &TableReport {
+            sort: report.formatting.report_sort(),
+            tblastx: false,
+            reads: if report.ungapped {
+                RowReads::All
+            } else {
+                RowReads::DenseSegs
+            },
+            parsed: report.database_parsed,
+        },
+        |q_idx| lengths[q_idx],
+    )
+}
+
 /// The per-query and run-level data of the pairwise report.
 // Kept out of line: this runs only for outfmt 0 or hit records, and inlining it into the
 // shared post-processing makes every BLASTN run compile it in Wasm hosts.
@@ -5931,6 +5965,11 @@ fn post_process_hits_and_write(
             });
             if !subjects.is_empty() {
                 observer.found_subjects(subjects);
+            }
+        }
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            if observer.wants_subject_scores() {
+                observer.subject_scores(blastn_subject_scores(report, hits));
             }
         }
     }
@@ -7463,6 +7502,11 @@ pub fn run_local(
     subject_records: &[FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // The warnings of an imported strategy, as the command line's import posts them before its run.
+    crate::report::archive::read::import::ImportRun::post_warnings(
+        args.import.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
     // parser has checked it, a caller of `run_local` has not.
     crate::algorithm::blastn::args::BLASTN_TASK.check(&mut args.task)?;
@@ -7485,15 +7529,14 @@ pub fn run_local(
         .map(|handle| outputs.with_archive_outfmt(handle));
     }
     let archive = args.archive.clone();
-    let import = args.import.clone();
     let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input();
     outputs.run_records(
-        import.as_ref(),
+        args,
         strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |outputs| run_local_formats(args, query_records, query_end, subject_records, outputs),
+        |args, outputs| run_local_formats(args, query_records, query_end, subject_records, outputs),
     )
 }
 
@@ -7655,6 +7698,11 @@ fn search_formats_database(
     opened: Option<database::OpenedDatabase>,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // The warnings of an imported strategy, as the command line's import posts them before its run.
+    crate::report::archive::read::import::ImportRun::post_warnings(
+        args.import.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
     // parser has checked it, a caller of `run_local` has not.
     crate::algorithm::blastn::args::BLASTN_TASK.check(&mut args.task)?;
@@ -7666,7 +7714,7 @@ fn search_formats_database(
             .formats
             .iter()
             .map(|format| (format.outfmt, format.side_out(args.out.as_deref()))),
-        args.export_search_strategy.is_some(),
+        args.export_search_strategy.is_some() || args.import.is_some(),
     )?;
     // The archive shares the options handle of the run's search strategy (LOSAT Web's
     // `-export_search_strategy`, `web_adapter::give_strategy`), as on the command line (`run`).
@@ -7679,15 +7727,14 @@ fn search_formats_database(
     .map(|handle| outputs.with_archive_outfmt(handle));
     crate::utils::threading::validate_threads(args.num_threads)?;
     let archive = args.archive.clone();
-    let import = args.import.clone();
     let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input();
     outputs.run_records(
-        import.as_ref(),
+        args,
         strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |outputs| {
+        |args, outputs| {
             search_database(
                 args,
                 query_records,
@@ -9578,6 +9625,7 @@ fn check_batch_subject_finds(
                         title: &[],
                         length: *lengths.get(query)?,
                         letters: &[],
+                        source: None,
                     });
                 }
                 None => {}
@@ -10611,15 +10659,13 @@ fn run_in_pool(
             _ => stream.acting(),
         };
         if written_before {
-            if input_start > 0 {
-                // A `-subject` XML2 or JSON document whose start no call wrote yet: a post
-                // makes tied standard output write it first, as `QueryWarnings` does where the
-                // batch's call writes the warnings.
-                stream.start_xml2_before_posts(outputs, &output_formats, &batch_title_warnings)?;
-            }
-            crate::report::ostream::before_wait(
+            // The batch's posts are written where the run waits; a later batch's may first
+            // write the start of a `-subject` XML2 or JSON document (`posts_before_wait`).
+            stream.posts_before_wait(
+                input_start == 0,
+                outputs,
+                &output_formats,
                 &batch_title_warnings,
-                &mut *outputs.diagnostics,
                 archive,
             )?;
         } else {
@@ -11234,6 +11280,7 @@ fn run_in_pool(
                             record.seq_loc_believed(),
                             &record.title,
                             false,
+                            None,
                         )
                     })
                 };
@@ -12124,9 +12171,17 @@ fn write_reports_untimed(
             if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
                 format.report_format(),
                 output_format.tabular_spec(),
-                args.formatting.report_sort(),
                 crate::blastinput::app::Program::Blastn,
             ) {
+                // A batch's reads in its reports' order (`SeqAlignReads::of_batch`): a pairwise
+                // report that sorts its hits, in the sorted order of the model of the `-db`
+                // reports' loads (`database::pairwise_read_order`), the others in the
+                // Seq-aligns' (`batch_records`).
+                let reading = database::pairwise_reading(
+                    std::slice::from_ref(output_format),
+                    args.formatting.report_sort(),
+                    args.report_counts,
+                );
                 format
                     .refusal
                     .check(crate::report::db_subject::refuse_weak_batches(
@@ -12140,8 +12195,27 @@ fn write_reports_untimed(
                             .map(|(batch, one_by_one)| {
                                 (
                                     one_by_one,
-                                    crate::report::db_subject::SeqAlignReads::of_report(
+                                    crate::report::db_subject::SeqAlignReads::of_batch(
+                                        reading,
+                                        one_by_one,
+                                        batch.clone(),
                                         batch_records(batch),
+                                        |query, reading| {
+                                            Ok(database::pairwise_read_order(
+                                                std::slice::from_ref(&hit_lists[query]),
+                                                // The placements of the call's
+                                                // queries, as the writer's (its own
+                                                // batch's where the stream writes it).
+                                                |_| ranges.queries.placements.offset(query),
+                                                args.ungapped,
+                                                reading,
+                                                |subject| {
+                                                    records_parsed
+                                                        .get(subject as usize)
+                                                        .and_then(Option::as_deref)
+                                                },
+                                            ))
+                                        },
                                     ),
                                 )
                             }),

@@ -12,9 +12,7 @@ fn own(key: HitKey) -> u32 {
     *std::borrow::Borrow::<u32>::borrow(&key)
 }
 
-fn by_key<V: Clone>(
-    map: &std::collections::HashMap<u32, V>,
-) -> std::collections::HashMap<HitKey, V> {
+fn by_key<V: Clone>(map: &std::collections::HashMap<u32, V>) -> rustc_hash::FxHashMap<HitKey, V> {
     map.iter()
         .map(|(&s_idx, value)| (HitKey::of_subject(s_idx), value.clone()))
         .collect()

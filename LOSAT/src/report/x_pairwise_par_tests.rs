@@ -1,5 +1,6 @@
 use super::*;
 use crate::common::Hit;
+use std::collections::HashMap;
 use std::io::Write;
 
 fn hit(q_idx: u32, s_idx: u32, length: usize) -> PairwiseHit {

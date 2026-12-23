@@ -448,7 +448,7 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         )
     };
     let text = format!(
-        "Bioseq-set ::= {{ seq-set {{ {}, {}, {}, {} }} }}",
+        "Bioseq-set ::= {{ seq-set {{ {}, {}, {}, {}, {}, {} }} }}",
         seq(
             1,
             &format!(
@@ -462,6 +462,9 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         ),
         seq(3, "title \"sn3 a>c\""),
         seq(4, &format!("{}title \"sn4 its own\"", user(">other words"))),
+        // A text that `NStr::PrintableString` does not write (`\q`), and a carriage return.
+        seq(5, &format!("{}title \"sn5 aqb\"", user(r">sn5 a\qb"))),
+        seq(6, &format!("{}title \"sn6 a\"", user(r">sn6 a\rb"))),
     );
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
     assert!(posts.is_empty(), "{posts:?}");
@@ -487,7 +490,7 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
     assert_eq!(
         String::from_utf8_lossy(&text),
         format!(
-            "{}\nACGT\n{}\nACGT\n>sn3 a_c\nACGT\n>sn4 its own\nACGT\n",
+            "{}\nACGT\n{}\nACGT\n>sn3 a_c\nACGT\n>sn4 its own\nACGT\n>sn5 aqb\nACGT\n>sn6 a\nACGT\n",
             String::from_utf8_lossy(own[0]),
             String::from_utf8_lossy(own[1])
         )
@@ -499,7 +502,9 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         ">lcl|Subject_1 sn1 a->b, back\\slash and \"q\"  \nACGT\n\
          >lcl|Subject_2 sn2 tab\there > beta\nACGT\n\
          >lcl|Subject_3 sn3 a_c\nACGT\n\
-         >lcl|Subject_4 sn4 its own\nACGT\n"
+         >lcl|Subject_4 sn4 its own\nACGT\n\
+         >lcl|Subject_5 sn5 aqb\nACGT\n\
+         >lcl|Subject_6 sn6 a\nACGT\n"
     );
     assert_eq!(
         kept,
@@ -508,6 +513,8 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
             own[1].to_vec(),
             b">lcl|Subject_3 sn3 a_c".to_vec(),
             b">lcl|Subject_4 sn4 its own".to_vec(),
+            b">lcl|Subject_5 sn5 aqb".to_vec(),
+            b">lcl|Subject_6 sn6 a".to_vec(),
         ])
     );
     // The reader gives each record the line it keeps, its id and title from the line read.

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { parseToolDescription } from 'losat/domain';
 import type { ToolEngine } from 'losat/ports';
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
-import type { EnqueueAllResult, ToolRequest } from '../../src/application/coordinator';
+import type { ArchiveReads, EnqueueAllResult, ToolRequest } from '../../src/application/coordinator';
 import { archiveFileName, formatLabel, SAM_TAGS } from '../../src/domain/output-format';
 import {
   buildBlastFormatterArgv,
@@ -149,7 +149,7 @@ describe('made formats (formatterValues, madeFormatterArgv)', () => {
 });
 
 describe('BlastFormatterDraft', () => {
-  function setup(options: { readonly busy?: boolean } = {}) {
+  function setup(options: { readonly busy?: boolean; readonly searches?: ReadonlyArray<readonly [string, ArchiveReads]> } = {}) {
     const fake = new FakeEngine();
     const validateTool = vi.fn((...args: Parameters<ToolEngine['validateTool']>) => fake.validateTool(args[0]));
     const engine = { describeTool: (tool: string) => fake.describeTool(tool), validateTool, start: (argv: readonly string[]) => fake.start(argv) };
@@ -159,10 +159,14 @@ describe('BlastFormatterDraft', () => {
       return { ok: true, runIds: requests.map((_, idx) => `run-${idx + 1}`) };
     });
     const getSessionArchiveFile = vi.fn(async (_runId: string, name: string) => new File(['Blast4-archive ::= {}'], name));
+    // What blast_formatter is given beside the archive of a search of this session (`Coordinator.archiveReadsOf`).
+    const searches = new Map<string, ArchiveReads>(options.searches ?? []);
+    const getSessionArchiveReads = vi.fn((runId: string): ArchiveReads | undefined => searches.get(runId) ?? { files: [] });
     const draft = new BlastFormatterDraft({
       engine,
       enqueueToolAll,
       getSessionArchiveFile,
+      getSessionArchiveReads,
       isBusy: () => options.busy === true,
       debounceMs: 0,
     });
@@ -250,6 +254,7 @@ describe('BlastFormatterDraft', () => {
       },
       enqueueToolAll: async (): Promise<EnqueueAllResult> => ({ ok: true, runIds: [] }),
       getSessionArchiveFile: async (_runId: string, name: string) => new File([''], name),
+      getSessionArchiveReads: () => ({ files: [] }),
       debounceMs: 0,
     });
     draft.ensureLoaded();
@@ -290,6 +295,49 @@ describe('BlastFormatterDraft', () => {
     const bad = await draft.submit();
     expect(bad.ok).toBe(false);
     expect(!bad.ok && bad.message).toMatch(/BLAST_FORMATTER|Choose|Paste/);
+  });
+
+  // Line WPUB-COLTITLE, item COLTITLE-FASESSION (2026-12-22): the archive of a search of this session is formatted with the
+  // files given to that search and its BLASTDB (`Coordinator.archiveReadsOf`), in the directory that the form's check sees
+  // too (review F1 round 1, F-1); the command shows its BLASTDB.
+  it("gives a session archive's run the files and the BLASTDB of its search, and shows that BLASTDB before losat", async () => {
+    const pin = new Blob(['pin']);
+    const { draft, queued, validateTool } = setup({ searches: [['r1', { files: [{ name: 'protdb/tfp.pin', file: pin }], blastdb: 'protdb' }]] });
+    const name = archiveFileName({ number: 1, program: 'blastp', queuedAt: 0 });
+    draft.useSessionArchive({ runId: 'r1', runNumber: 1, program: 'blastp', name });
+    await waitDescribed(draft);
+    draft.setOutfmt('6');
+    expect(draft.previewCommandWords()).toEqual(['BLASTDB=protdb', 'losat', 'blast_formatter', '-archive', name, '-outfmt', '6']);
+    expect((await draft.submit()).ok).toBe(true);
+    expect(queued[0]!.blastdb).toBe('protdb');
+    expect(queued[0]!.directory.map((entry) => [entry.name, entry.origin])).toEqual([
+      ['protdb/tfp.pin', { kind: 'given', runNumber: 1 }],
+      [name, { kind: 'archive', runNumber: 1 }],
+    ]);
+    expect(queued[0]!.directory[0]!.file).toBe(pin);
+    expect(validateTool.mock.calls.at(-1)![1]!.directory!.map((entry) => entry.name)).toEqual(['protdb/tfp.pin', name]);
+    // A command that prints its help or the version reads no archive: no BLASTDB, no files of the search.
+    draft.setExtra('-version');
+    await vi.waitFor(() => expect(draft.previewCommandWords()[0]).toBe('losat'));
+    expect((await draft.submit()).ok).toBe(true);
+    expect(queued[1]!.directory).toEqual([]);
+    expect('blastdb' in queued[1]!).toBe(false);
+    expect(validateTool.mock.calls.at(-1)![1]!.directory).toEqual([]);
+    draft.setExtra('');
+
+    // A search without one (-subject) gives no BLASTDB and no file beside its archive.
+    draft.useSessionArchive({ runId: 'r2', runNumber: 2, program: 'blastp', name });
+    expect(draft.previewCommandWords()[0]).toBe('losat');
+    expect((await draft.submit()).ok).toBe(true);
+    expect('blastdb' in queued[2]!).toBe(false);
+    expect(queued[2]!.directory.map((entry) => entry.name)).toEqual([name]);
+
+    // An archive chosen as a file or pasted is read with the run's own files only.
+    draft.setArchiveFile(new File(['Blast4-archive ::= {}'], 'bn.asn'));
+    expect(draft.previewCommandWords().slice(0, 4)).toEqual(['losat', 'blast_formatter', '-archive', 'bn.asn']);
+    expect((await draft.submit()).ok).toBe(true);
+    expect('blastdb' in queued[3]!).toBe(false);
+    expect(queued[3]!.directory.map((entry) => entry.name)).toEqual(['bn.asn']);
   });
 
   it('keeps the chosen outfmt for the session archives of every program, translated searches included', async () => {

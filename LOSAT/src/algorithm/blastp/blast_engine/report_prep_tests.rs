@@ -331,6 +331,64 @@ fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// Line DBID item s7sort, review 2 note a: BLASTP's model joins two `-subject` records whose
+// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as the writer does
+// (`rank_joins_in_hit`), not only copies of one record: two hits otherwise.
+#[test]
+fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
+    use crate::algorithm::blastp::hsp::{BlastpHsp, BlastpHspList};
+    let list = |oid: u32, e_value: f64| BlastpHspList {
+        oid,
+        query_index: 0,
+        hsps: vec![BlastpHsp::from_hit(crate::common::Hit {
+            identity: 100.0,
+            length: 10,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 1,
+            q_end: 10,
+            s_start: 1,
+            s_end: 10,
+            e_value,
+            bit_score: 30.0,
+            num_ident: 10,
+            query_frame: 0,
+            query_length: 0,
+            q_idx: 0,
+            s_idx: oid,
+            raw_score: 60,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: None,
+            num_positives: 10,
+        })],
+        best_evalue: e_value,
+    };
+    let mut hit_list = BlastpHitList::new(10);
+    hit_list.update(list(0, 1e-10));
+    hit_list.update(list(1, 1e-9));
+    let reading = crate::report::pairwise::PairwiseReading {
+        sort: crate::report::hit_sort::ReportSort::default(),
+        shown: crate::report::db_subject::Shown {
+            descriptions: 500,
+            alignments: 250,
+        },
+    };
+    let reads = pairwise_read_order(
+        &crate::report::db_subject::records_joined_in_hit(),
+        &[Some(hit_list)],
+        0,
+        &EngineCounts::of_call(false),
+        reading,
+        None,
+    );
+    assert_eq!(reads.hits, [vec![0, 1]]);
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
 // Line DBID item s7v-mts: psiblast's cut to `-max_target_seqs` of the hit lists of `-subject`
 // records read with `-parse_deflines` (`records_joined_cut`) counts a following record whose

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pc",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pc",
+  "number-of-letters": 41,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T10:04:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49545,
+  "bytes-to-cache": 140,
+  "files": [
+    "pc.pdb",
+    "pc.phr",
+    "pc.pin",
+    "pc.pog",
+    "pc.pos",
+    "pc.pot",
+    "pc.psq",
+    "pc.ptf",
+    "pc.pto"
+  ]
+}

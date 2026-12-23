@@ -1,0 +1,151 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+
+
+Conserved Domain Database: domqid
+           3 sequences; 60 total letters
+
+Database: dommain
+           3 sequences; 60 total letters
+
+Results from domain search
+
+
+Query= myprof my pd query
+
+Length=18
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+myprof my pd query                                                    31.7    1e-09
+
+
+>myprof my pd query
+Length=18
+
+ Score = 31.7 bits (73),  Expect = 1e-09, Method: Composition-based stats.
+ Identities = 17/17 (100%), Positives = 17/17 (100%), Gaps = 0/17 (0%)
+
+Query  1   KTPAIRLLDKAKIPYEL  17
+           KTPAIRLLDKAKIPYEL
+Sbjct  1   KTPAIRLLDKAKIPYEL  17
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.140    0.392    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1020
+Results from round 1
+
+
+Query= myprof my pd query
+
+Length=18
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+P00002.1 main protein 2                                               28.9    2e-08
+
+
+>P00002.1 main protein 2
+Length=18
+
+ Score = 28.9 bits (64),  Expect = 2e-08, Method: Composition-based stats.
+ Identities = 17/17 (100%), Positives = 17/17 (100%), Gaps = 0/17 (0%)
+
+Query  1   KTPAIRLLDKAKIPYEL  17
+           KTPAIRLLDKAKIPYEL
+Sbjct  1   KTPAIRLLDKAKIPYEL  17
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.178    0.539    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0544    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1020
+Results from round 2
+
+
+Query= myprof my pd query
+
+Length=18
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+Sequences used in model and found again:
+
+P00002.1 main protein 2                                               27.7    5e-08
+
+Sequences not found previously or not previously below threshold:
+
+
+
+>P00002.1 main protein 2
+Length=18
+
+ Score = 27.7 bits (60),  Expect = 5e-08, Method: Composition-based stats.
+ Identities = 17/17 (100%), Positives = 17/17 (100%), Gaps = 0/17 (0%)
+
+Query  1   KTPAIRLLDKAKIPYEL  17
+           KTPAIRLLDKAKIPYEL
+Sbjct  1   KTPAIRLLDKAKIPYEL  17
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.140    0.393    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0430    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1020
+
+Search has CONVERGED!
+
+
+Conserved Domain  Database: domqid
+    Posted date:  Nov 29, 2026  12:31 PM
+  Number of letters in database: 60
+  Number of sequences in database:  3
+
+  Database: dommain
+    Posted date:  Nov 29, 2026  12:31 PM
+  Number of letters in database: 60
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

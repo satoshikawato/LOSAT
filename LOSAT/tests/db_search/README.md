@@ -1105,6 +1105,12 @@ the first is `gb|JHT00001|`: two Bioseqs, not copies of one record, and LOSAT re
 NCBI's lookup gives for the third's id too: copies for LOSAT as well, and the report is NCBI's (rows `.m1.sh2.0`,
 which a refusal of more than the m2 records would break).
 
+The same two records next to each other in the search's order (line WPUB SORT11; rows `db.sortjoin.<program>.so.0`,
+no `-sorthits`): `make_ids.py --sortjoin-only` also writes `ids/psort_so` and `ids/nsort_so` (version 5) from the
+FASTA of `ids/make_sortjoin_fasta.py` (`MATCHING` so): `gb|JHT00001.1|`, then `gb|JHT00001|`, both with s1's letters.
+NCBI's lookup of the second's id gives the first, so its reports show both in one hit with the first's names; every
+program reads the pair with the record that the writer writes (the holder's), as the check of the sort's order does.
+
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then
 `gnl|BL_ORD_ID|2`, its own number, `gnl|BL_ORD_ID|6`, the number of no sequence, and `gnl|BL_ORD_ID|1`, the

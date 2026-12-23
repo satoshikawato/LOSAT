@@ -22,6 +22,8 @@ them (`psort_m1.faa`, `psort_m2.faa`, `nsort_m1.fna`, `nsort_m2.fna`): `-sorthit
       the third's id gives the first, whose letters and names NCBI shows for both (one Bioseq)
   m2  gb|JHT00001| record one, gb|JHT00002.1| record two (s2), gb|JHT00001.1| record one again: two Bioseqs, which
       NCBI's pairwise reports show as one hit after the sort (LOSAT refuses them)
+  so  gb|JHT00001.1| record one, gb|JHT00001| record one again (`psort_so.faa`, `nsort_so.fna`): next to each other
+      in the search's order; NCBI's lookup of the second's id gives the first (one Bioseq, one hit without -sorthits)
 
 usage: make_sortjoin_fasta.py [--out LOSAT/tests/db_search/ids]
 """
@@ -50,6 +52,7 @@ MATCHING = {
            ("gb|JHT00001| record one again", "s1")],
     "m2": [("gb|JHT00001| record one", "s1"), ("gb|JHT00002.1| record two", "s2"),
            ("gb|JHT00001.1| record one again", "s1")],
+    "so": [("gb|JHT00001.1| record one", "s1"), ("gb|JHT00001| record one again", "s1")],
 }
 
 

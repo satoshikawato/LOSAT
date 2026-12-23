@@ -5751,7 +5751,9 @@ impl ListedTitles<'_> {
     /// 6, 7, 13 to 16; `ParsedSubject::fetched`), two of them that follow each
     /// other in a hit list with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written,
     /// but for copies of one record, which those reports show in one hit (`joined`,
-    /// `shared::refuse_joined_hits`), and a word of a title made from the taxids that a table
+    /// `shared::refuse_joined_hits`; each subject with the record that the writer joins by,
+    /// `written_subject`: its holder's where the reports write one), and a word of a title made
+    /// from the taxids that a table
     /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
     /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or
     /// their names, 13 to 16, a table of taxonomy fields and the organism report; a subject whose
@@ -5898,7 +5900,7 @@ impl ListedTitles<'_> {
                     query,
                     hit_list.hsplist_array[..count].iter().map(|hsp_list| {
                         let rank = hsp_list.oid as usize;
-                        self.parsed_subject(rank)
+                        self.written_subject((&shown_records, loads), query, rank)
                             .map(|subject| (self.listed.ordinals[rank], subject))
                     }),
                     self.oids,
@@ -5909,22 +5911,54 @@ impl ListedTitles<'_> {
         Ok(shown_records)
     }
 
+    /// The parsed subject of rank `rank` as the reports of query `query` write it, the record by
+    /// which the writer joins following hits (`QuerySections::joins`): the record of its holder
+    /// or domain sequence that those reports write (`shown`: the record of the query's batch in
+    /// `ShownRecords::scoped`, by the scopes' queries of `loads`, `HitLoads::scope_reports`, else
+    /// the call's in `ShownRecords::call`; both ascending by rank, as `check_parsed_reports`
+    /// keeps them), else its own (`None` for a subject without parsed Seq-ids). So two sequences
+    /// whose holder is one record (NCBI's lookup of the second's Seq-align id gives the first) are
+    /// the copies that the writer shows in one hit. The one reading of the checks of the joins in
+    /// the search's order (`check_parsed_reports`) and in the sort's (`refuse_sorted_joined_hits`).
+    pub(super) fn written_subject<'s>(
+        &'s self,
+        (shown, loads): (&'s ShownRecords, &HitLoads),
+        query: usize,
+        rank: usize,
+    ) -> Option<&'s ParsedSubject> {
+        let scoped = &shown.scoped[shown.scoped.partition_point(|&(held, ..)| held < rank)..];
+        let batch_record =
+            scoped
+                .iter()
+                .take_while(|&&(held, ..)| held == rank)
+                .find(|(_, scopes, _)| {
+                    scopes
+                        .iter()
+                        .any(|&scope| loads.scope_reports(scope).contains(&query))
+                });
+        if let Some((.., bioseq)) = batch_record {
+            return Some(bioseq.record.as_ref());
+        }
+        match shown.call.binary_search_by_key(&rank, |&(held, _)| held) {
+            Ok(index) => Some(shown.call[index].1.record.as_ref()),
+            Err(_) => self.parsed_subject(rank),
+        }
+    }
+
     /// `shared::refuse_sorted_joined_hits` of the HSPs `hsps` of query `query` (each with the
     /// rank of its subject, in the order of the rows, with its values `scores`) that the pairwise
     /// report sorts by `sort`: two subjects with parsed Seq-ids that the sort puts next to each
     /// other with matching Seq-align ids are refused where they are not copies of one record.
-    /// Each subject is asked with the record that the writer joins by (`QuerySections::joins` of
-    /// the listed records with `shown`, the records of the holders that the reports write for
-    /// subjects, in their places: `show_holders`), so that two sequences whose holder is one
-    /// record (NCBI's lookup of the second's Seq-align id gives the first) are the copies that the
-    /// writer shows in one hit.
+    /// Each subject is asked with the record that the writer joins by (`written_subject` of
+    /// `shown`, the records that `check_parsed_reports` returns, and the loads of its reports), as
+    /// the check of the search's order asks it.
     pub(super) fn refuse_sorted_joined_hits<T>(
         &self,
         query: usize,
         hsps: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
         sort: crate::report::hit_sort::ReportSort,
-        shown: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+        shown: (&ShownRecords, &HitLoads),
     ) -> Result<()> {
         if self.parsed.is_empty() {
             return Ok(());
@@ -5935,12 +5969,8 @@ impl ListedTitles<'_> {
             scores,
             |rank| {
                 let rank = rank as usize;
-                // `shown` is in ascending rank order (`check_parsed_reports`).
-                let subject = match shown.binary_search_by_key(&rank, |&(shown, _)| shown) {
-                    Ok(index) => Some(shown[index].1.record.as_ref()),
-                    Err(_) => self.parsed_subject(rank),
-                };
-                subject.map(|subject| (self.listed.ordinals[rank], subject))
+                self.written_subject(shown, query, rank)
+                    .map(|subject| (self.listed.ordinals[rank], subject))
             },
             (sort, false),
             self.oids,

@@ -936,24 +936,6 @@ impl ReportedSubjects {
                     }),
                 &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
             ));
-        if reports && joined && !parsed.is_empty() {
-            for batch in batches.iter() {
-                for (qidx, lists) in batch.queries.iter().enumerate() {
-                    shared::refuse_joined_hits(
-                        batch.query_ordinal + qidx,
-                        lists
-                            .iter()
-                            .filter(|list| super::report::reported(list, gapped))
-                            .map(|list| {
-                                let ordinal = u32::try_from(list.oid).ok()?;
-                                Some((ordinal, parsed.get(&list.oid)?.as_ref()))
-                            }),
-                        database.db.oid_map(),
-                        database.program,
-                    )?;
-                }
-            }
-        }
         // RPSTBLASTN's merged lists of several volumes, longer than the hit list size: NCBI's
         // formatter keeps the Seq-aligns of its first `cut` subjects, counting following ones
         // whose Seq-ids match as one (`PruneSeqalign`, cited at `shared::joined_cut`): a copy of
@@ -1076,25 +1058,43 @@ impl ReportedSubjects {
         } else {
             BTreeMap::new()
         };
+        // Each subject with the record that the writer joins by (`QuerySections::joins` of
+        // `reported.parsed`): its holder's where the reports write one (`shown_records`,
+        // `Written::of`), so that two sequences whose holder is one record (NCBI's lookup of the
+        // second's Seq-align id gives the first) are the copies that the writer shows in one hit.
+        // The one reading of the checks of the joins in the search's order and in the sort's.
+        let written = |oid: u32| {
+            let subject = match shown_records.get(&(oid as usize)) {
+                Some(holder) => &holder.record,
+                None => parsed.get(&(oid as usize))?,
+            };
+            Some((oid, subject.as_ref()))
+        };
+        // The hits that follow each other in the search's order.
+        if reports && joined && !parsed.is_empty() {
+            for batch in batches.iter() {
+                for (qidx, lists) in batch.queries.iter().enumerate() {
+                    shared::refuse_joined_hits(
+                        batch.query_ordinal + qidx,
+                        lists
+                            .iter()
+                            .filter(|list| super::report::reported(list, gapped))
+                            .map(|list| written(u32::try_from(list.oid).ok()?)),
+                        database.db.oid_map(),
+                        database.program,
+                    )?;
+                }
+            }
+        }
         // The hits that the pairwise report's sort puts next to each other, of the lists that the
-        // formatter's cut keeps (`BatchResults::cut_lists`), each subject with the record that
-        // the writer joins by (`QuerySections::joins` of `reported.parsed`): its holder's where
-        // the reports write one (`shown_records`, `Written::of`), so that two sequences whose
-        // holder is one record (NCBI's lookup of the second's Seq-align id gives the first) are
-        // the copies that the writer shows in one hit.
+        // formatter's cut keeps (`BatchResults::cut_lists`).
         if let Some(reading) = sorted {
             for &(query, length, lists) in &report_lists {
                 shared::refuse_sorted_joined_hits(
                     query,
                     pairwise_hits(lists, length, gapped)?,
                     |scores| *scores,
-                    |oid| {
-                        let subject = match shown_records.get(&(oid as usize)) {
-                            Some(holder) => &holder.record,
-                            None => parsed.get(&(oid as usize))?,
-                        };
-                        Some((oid, subject.as_ref()))
-                    },
+                    written,
                     (reading.sort, false),
                     database.db.oid_map(),
                     database.program,

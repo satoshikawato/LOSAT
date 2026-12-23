@@ -5552,8 +5552,10 @@ fn check_seqids(db: &SeqDb, settings: &ApplicationSettings, program: &str) -> Re
 /// copies of one record (`joins_as_copy`): NCBI's XML, XML2, JSON and outfmt 0 reports show
 /// their alignments as one hit, and its tabular `qcovs` and `qcovus` the coverage of both on the
 /// first row (`N/A` on the other), which LOSAT does only for copies. `subjects` gives the ordinal
-/// id and the parsed subject of each HSP list of the hit list, in its order (`None` for a
-/// sequence without parsed Seq-ids); `oids` the OIDs, by which the refusal names them.
+/// id and the parsed subject of each HSP list of the hit list, in its order, as the writer joins
+/// it (`QuerySections::joins`: the record of its holder where the reports write one,
+/// `report::shown_bioseq::Written`, else its own; `None` for a sequence without parsed Seq-ids),
+/// as `refuse_sorted_joined_hits` asks it; `oids` the OIDs, by which the refusal names them.
 pub(crate) fn refuse_joined_hits<'a>(
     query: usize,
     subjects: impl IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
@@ -5661,7 +5663,9 @@ pub(crate) fn pruned_kept<T, E>(
 }
 
 /// The number of HSP lists of a hit list (query `query`; `subjects` and `oids`, as
-/// `refuse_joined_hits` takes them) that its cut to `max_target_seqs` subjects keeps, as NCBI's
+/// `refuse_joined_hits` takes them, but each subject with its own record: the cut is counted
+/// before the reports' loads, which give the holders) that its cut to `max_target_seqs` subjects
+/// keeps, as NCBI's
 /// formatter cuts it (`pruned_kept`): following Seq-aligns whose Seq-align ids match count as
 /// those of one subject. A copy of one record that follows another (`joins_as_copy`) is kept with
 /// it; two other parsed subjects that the count reaches with matching Seq-align ids are LOSAT's

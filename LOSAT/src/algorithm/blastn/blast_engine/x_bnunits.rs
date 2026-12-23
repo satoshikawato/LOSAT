@@ -45,8 +45,13 @@ pub(super) fn count_chains_fallback() {
     CHAINS_FALLBACK.fetch_add(1, Ordering::Relaxed);
 }
 
-/// The count of `count_chains_fallback` (the tests read it; stage C reports it).
-#[cfg(test)]
+/// The count of `count_chains_fallback` (the tests of the stages from a point read it, which run
+/// stages in pools; stage C reports it).
+#[cfg(all(
+    test,
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 pub(super) fn chains_fallback() -> u64 {
     CHAINS_FALLBACK.load(Ordering::Relaxed)
 }

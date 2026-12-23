@@ -335,7 +335,7 @@ fn masked_positions_are_lowercase_in_the_row_direction() {
     let shown = subject_mask_seek([(7, 9)].into_iter());
     set_subject_row_masks(
         &mut masks,
-        loc_row(&row, &[], (10, 7)),
+        loc_row(&row, &ColumnRuns::new(), (10, 7)),
         &shown,
         crate::report::query_anchored::NO_ROW,
     );
@@ -353,9 +353,10 @@ fn a_mask_past_a_found_row_lies_on_its_gap_characters() {
     let row = b"CCG--";
     let found = hsp(1, (0, 5), (0, 5), None);
     let (query_stored, subject_stored) = shown_rows_gaps(&found, b"CCGTA", row);
+    let columns_of = |runs: &ColumnRuns| runs.columns().collect::<Vec<_>>();
     assert_eq!(
-        (query_stored, &subject_stored[..]),
-        (Vec::new(), &[3, 4][..])
+        (columns_of(&query_stored), columns_of(&subject_stored)),
+        (vec![], vec![3, 4])
     );
     let columns = |mask: (usize, usize)| {
         let mut masks = crate::report::query_anchored::HspMasks::default();
@@ -386,7 +387,13 @@ fn a_minus_strand_rows_residue_gaps_follow_the_reversed_edit_script() {
         Some(vec![GapEditOp::Sub(3), GapEditOp::Del(2)]),
     );
     let (query_stored, subject_stored) = shown_rows_gaps(&minus, b"--CG-", b"TTG--");
-    assert_eq!((query_stored, subject_stored), (vec![4], vec![3, 4]));
+    assert_eq!(
+        (
+            query_stored.columns().collect::<Vec<_>>(),
+            subject_stored.columns().collect::<Vec<_>>()
+        ),
+        (vec![4], vec![3, 4])
+    );
 }
 
 // A context in BLASTNA (either letter case, no uppercase copy) gives the block of the

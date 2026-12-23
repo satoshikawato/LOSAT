@@ -11,7 +11,7 @@ use crate::common::GapEditOp;
 use crate::core::blast_encoding::encode_iupac_to_blastna;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::query_anchored::{shown_residue, LocRow, MaskSeek};
-use crate::report::row_letters::{shown_gap_columns, RowSide};
+use crate::report::row_letters::{shown_gap_columns, ColumnRuns, RowSide};
 use crate::stats::{
     compute_karlin_params_ungapped, score_freq_profile_from_probabilities, KarlinParams,
 };
@@ -543,8 +543,8 @@ impl Rows<'_> {
                     ),
                     comp_adjust_method: None,
                     sum_n: None,
-                    subject_stored_gaps: Vec::new(),
-                    query_stored_gaps: Vec::new(),
+                    subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+                    query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
                     query_case: Default::default(),
                     seqalign_num_ident: hsp.num_ident as i64,
                     edge: crate::report::pairwise::PairwiseEdge::QueryLeftOfRecord,
@@ -901,7 +901,11 @@ fn merged(masks: &[MaskedInterval]) -> Vec<MaskedInterval> {
 /// found query's (`found_rows_into`), a shorter holder's (`row_letters::shown_subject_row`), or
 /// the query record's for an HSP outside its context (`context_letters`).
 /// `PairwiseHit::query_stored_gaps`, `subject_stored_gaps`.
-fn shown_rows_gaps(hsp: &BlastnHsp, query_row: &[u8], subject_row: &[u8]) -> (Vec<u32>, Vec<u32>) {
+fn shown_rows_gaps(
+    hsp: &BlastnHsp,
+    query_row: &[u8],
+    subject_row: &[u8],
+) -> (ColumnRuns, ColumnRuns) {
     let ungapped = [GapEditOp::Sub(query_row.len() as u32)];
     let ops = hsp.gap_info.as_deref().unwrap_or(&ungapped);
     let reversed = hsp.query_frame < 0;
@@ -924,7 +928,7 @@ fn shown_rows_gaps(hsp: &BlastnHsp, query_row: &[u8], subject_row: &[u8]) -> (Ve
 /// mask past the end of a found query's letters on the row's `-` (line RG-KB item dbsm).
 fn loc_row<'a>(
     letters: &'a [u8],
-    stored: &'a [u32],
+    stored: &'a ColumnRuns,
     ends: (usize, usize),
 ) -> LocRow<'a, impl Fn(usize) -> bool + Copy + 'a> {
     LocRow::of_ends(letters, shown_residue(letters, stored), ends, 1)

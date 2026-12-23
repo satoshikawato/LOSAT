@@ -2,13 +2,17 @@
 //! and the refusal of what NCBI crashes on (DESIGN_OF4 1.5, 2.2, 2.3). NCBI's XML stream writes
 //! every other text itself, a byte >= 0x80 or a control byte included (`report::serial::xml`).
 
-use crate::report::defline::{first_word, generate_defline};
+use crate::report::defline::{first_word, generate_bioseq_defline, generate_defline, BioseqTitles};
 
 /// NCBI's `-outfmt 5` crashes making the text; LOSAT refuses the search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// `x_CleanAndCompress` reads past the end of the title (NCBI crashes there).
     ReadsPastEnd,
+    /// The title of a whole query Bioseq that LOSAT does not make
+    /// (`report::query_bioseq::QuerySource::titles` `Err`; the runs refuse such a query before
+    /// the XML and JSON reports, `pssm_search::in_pssm::refuse_unmade_pssm_title`).
+    BioseqTitles,
 }
 
 impl Refusal {
@@ -26,6 +30,10 @@ impl Refusal {
             Refusal::ReadsPastEnd => {
                 "punctuation that NCBI BLAST+ 2.17.0 crashes on when it makes the definition line"
             }
+            Refusal::BioseqTitles => {
+                "parts of its Bioseq from which LOSAT does not make the title (nor does LOSAT's \
+                 makeblastdb)"
+            }
         }
     }
 }
@@ -38,8 +46,10 @@ fn generated(title: &[u8], protein: bool) -> Result<Option<Vec<u8>>, Refusal> {
     generated_of(generate_defline(title, protein, false))
 }
 
-/// `generated` of a Bioseq whose `GenerateDefline` (no flags) gave `defline`.
-fn generated_of(
+/// `generated` of a Bioseq whose `GenerateDefline` (no flags) gave `defline`: the one producer
+/// of the XML family's generated titles (a record's title, a whole Bioseq's
+/// `report::defline::BioseqTitles`, a query's Bioseq with its Seq-ids, `query_title`).
+pub(crate) fn generated_of(
     defline: Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>,
 ) -> Result<Option<Vec<u8>>, Refusal> {
     let Ok(defline) = defline else {
@@ -63,22 +73,30 @@ pub fn xml_query_title(title: &[u8], protein: bool) -> Result<Option<Vec<u8>>, R
     generated(title, protein)
 }
 
-/// `xml_query_title` of a query whose ids `-parse_deflines` read: the parts of the title that
-/// come from the Seq-ids (`GenerateDefline`, `report::defline::BioseqFacts`).
-fn believed_query_title(
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:590-592
+/// `xml_query_title` of a query as the Bioseq that NCBI's scope holds for it: the title that
+/// `GenerateDefline` makes of the whole Bioseq where it holds more than its title (`titles`: a
+/// PSSM's query of `-in_pssm`, `report::query_bioseq::QuerySource::titles_of`), else of its title
+/// with the parts that come from the Seq-ids that `-parse_deflines` read (`believed`,
+/// `report::defline::BioseqFacts`).
+fn query_title(
     title: &[u8],
     protein: bool,
-    believed: &crate::blastinput::fasta_reader::believed::BelievedIds,
+    believed: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
+    titles: Option<&BioseqTitles>,
 ) -> Result<Option<Vec<u8>>, Refusal> {
-    let ids = crate::report::defline::bioseq_facts(&believed.ids);
-    let Ok(defline) = crate::report::defline::generate_bioseq_defline(title, protein, false, &ids)
-    else {
-        return Ok(None);
-    };
-    if defline.reads_past_end {
-        return Err(Refusal::ReadsPastEnd);
+    if let Some(titles) = titles {
+        return generated_of(titles.get(false));
     }
-    Ok(Some(defline.text))
+    match believed {
+        Some(believed) => generated_of(generate_bioseq_defline(
+            title,
+            protein,
+            false,
+            &crate::report::defline::bioseq_facts(&believed.ids),
+        )),
+        None => xml_query_title(title, protein),
+    }
 }
 
 /// `kSeqId.AsFastaString()` of a query or `-subject` record: `lcl|` and the local id, or the
@@ -204,11 +222,30 @@ pub fn query_text(
     warnings: &[String],
     has_hits: bool,
 ) -> anyhow::Result<QueryText> {
-    let generated = match believed {
-        Some(ids) => believed_query_title(title, protein, ids),
-        None => xml_query_title(title, protein),
-    }
-    .map_err(|refusal| refusal.error(program, "a query title"))?;
+    query_text_with_titles(
+        program, local_id, warning_id, believed, seq_loc, title, protein, None, warnings, has_hits,
+    )
+}
+
+/// [`query_text`] of a query whose Bioseq holds more than its title (a PSSM's query of
+/// `-in_pssm`), whose generated title is that of its whole Bioseq, `titles`
+/// (`report::query_bioseq::QuerySource::titles_of`, `query_title`); `None` for a query read
+/// from FASTA.
+#[allow(clippy::too_many_arguments)]
+pub fn query_text_with_titles(
+    program: &str,
+    local_id: &[u8],
+    warning_id: &[u8],
+    believed: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
+    seq_loc: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
+    title: &[u8],
+    protein: bool,
+    titles: Option<&BioseqTitles>,
+    warnings: &[String],
+    has_hits: bool,
+) -> anyhow::Result<QueryText> {
+    let generated = query_title(title, protein, believed, titles)
+        .map_err(|refusal| refusal.error(program, "a query title"))?;
     let message = own_message(warning_id, title, warnings, has_hits);
     Ok(match generated {
         Some(title) => QueryText {
@@ -282,7 +319,8 @@ pub fn labelled_query_text(
 /// `Iteration_query-def` (`report::serial::xml::us_ascii_stream_throws`), the strings it writes
 /// before the hits. NCBI then makes none of the loads of the report's reads, whose texts go to its
 /// next loads that make the same asks (`report::query_warnings::ReadCursor::cut`). A title that
-/// LOSAT refuses (`Refusal`) is not written, so it cuts nothing.
+/// LOSAT refuses (`Refusal`) is not written, so it cuts nothing. `titles` as
+/// [`query_text_with_titles`]'s: the title is the one that the `Iteration` writes.
 pub fn iteration_cut_before_hits(
     local_id: &[u8],
     warning_id: &[u8],
@@ -290,9 +328,10 @@ pub fn iteration_cut_before_hits(
     seq_loc: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
     title: &[u8],
     protein: bool,
+    titles: Option<&BioseqTitles>,
 ) -> bool {
     use crate::report::serial::xml::us_ascii_stream_throws;
-    query_text(
+    query_text_with_titles(
         "",
         local_id,
         warning_id,
@@ -300,6 +339,7 @@ pub fn iteration_cut_before_hits(
         seq_loc,
         title,
         protein,
+        titles,
         &[],
         true,
     )
@@ -321,7 +361,7 @@ pub fn query_texts(
     labelled: impl Fn(usize) -> bool,
 ) -> anyhow::Result<Vec<QueryText>> {
     query_texts_with_warning_title(
-        program, records, protein, warnings, None, has_hits, labelled,
+        program, records, protein, warnings, None, None, has_hits, labelled,
     )
 }
 
@@ -329,13 +369,17 @@ pub fn query_texts(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293
 /// [`query_texts`] with an optional `warning_title` override for `Iteration_message`'s query label
 /// (when a PSSM search's query Bioseq has a different title than the FASTA record, e.g.
-/// deltablast's CDD PSSM whose query Bioseq carries no title, `PsiSearch::warning_title`).
+/// deltablast's CDD PSSM whose query Bioseq carries no title, `PsiSearch::warning_title`), and
+/// the `titles` of the whole PSSM's query Bioseq of `-in_pssm` where it holds more than its
+/// title ([`query_text_with_titles`]; `None` for queries read from FASTA).
+#[allow(clippy::too_many_arguments)]
 pub fn query_texts_with_warning_title(
     program: &str,
     records: &[crate::blastinput::fasta_reader::FastaRecord],
     protein: bool,
     warnings: &[Vec<String>],
     warning_title: Option<&[u8]>,
+    titles: Option<&BioseqTitles>,
     has_hits: impl Fn(usize) -> bool,
     labelled: impl Fn(usize) -> bool,
 ) -> anyhow::Result<Vec<QueryText>> {
@@ -345,6 +389,7 @@ pub fn query_texts_with_warning_title(
         protein,
         warnings,
         warning_title,
+        titles,
         has_hits,
         labelled,
     };
@@ -370,6 +415,7 @@ pub fn query_text_at(
         protein,
         warnings,
         warning_title: None,
+        titles: None,
         has_hits,
         labelled,
     }
@@ -384,6 +430,7 @@ struct RecordTexts<'a, H, L> {
     protein: bool,
     warnings: &'a [Vec<String>],
     warning_title: Option<&'a [u8]>,
+    titles: Option<&'a BioseqTitles>,
     has_hits: H,
     labelled: L,
 }
@@ -397,6 +444,7 @@ impl<H: Fn(usize) -> bool, L: Fn(usize) -> bool> RecordTexts<'_, H, L> {
             protein,
             warnings,
             warning_title,
+            titles,
             ref has_hits,
             ref labelled,
         } = *self;
@@ -410,7 +458,7 @@ impl<H: Fn(usize) -> bool, L: Fn(usize) -> bool> RecordTexts<'_, H, L> {
                 has_hits(q_idx),
             ));
         }
-        let mut text = query_text(
+        let mut text = query_text_with_titles(
             program,
             record.local_id.as_bytes(),
             record.warning_id(),
@@ -418,6 +466,7 @@ impl<H: Fn(usize) -> bool, L: Fn(usize) -> bool> RecordTexts<'_, H, L> {
             record.seq_loc_believed(),
             &record.title,
             protein,
+            titles,
             &warnings[q_idx],
             has_hits(q_idx),
         )?;

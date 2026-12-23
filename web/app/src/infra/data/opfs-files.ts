@@ -3,7 +3,9 @@
 // dedicated workers), a tolerant removal, and the reading of a small JSON file. A saved file is a
 // data file and then a `meta.json`; the stores decide what the meta file says.
 import { failureName } from 'losat/domain';
+import { removalLockName } from '../../domain/saved-copy-locks';
 import { StorageFullError } from './block-store';
+import type { SessionLocks } from './session';
 
 /** Bytes copied from a Blob at once. */
 export const WRITE_CHUNK_BYTES = 8 * 1024 * 1024;
@@ -53,6 +55,30 @@ export async function readText(directory: FileSystemDirectoryHandle, name: strin
     ignoreNotFound(error);
     return undefined;
   }
+}
+
+/**
+ * Removes a saved copy for a Delete that holds the copy's own lock `copyLock`: holds the removal's lock beside it
+ * (domain/saved-copy-locks.ts removalLockName, exclusive), tells `onHeld` once both are held, before anything is removed,
+ * and lets it go at the removal's end. The other tabs wait for that lock (ports `settled`): it is granted to them after
+ * the removal, whether it ended or failed, or once its tab closed, and their grant, held until their page runs it, is of
+ * that lock alone, which nothing but a next removal of the copy asks for (it then waits that long; WUX-WMF-XTAB, review 1
+ * L2 of #2197).
+ */
+export function removeHeld(locks: SessionLocks, copyLock: string, onHeld: (() => void) | undefined, remove: () => Promise<void>): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    locks
+      .request(removalLockName(copyLock), {}, async () => {
+        try {
+          onHeld?.();
+          await remove();
+          resolve();
+        } catch (error) {
+          reject(error as Error);
+        }
+      })
+      .catch(reject);
+  });
 }
 
 /**

@@ -143,7 +143,9 @@ fn check_body(
 // No NCBI counterpart: LOSAT Web refuses a `-logfile` or `-out` that names a missing input of the
 // run, which the command line makes and then reads (line WQA D19).
 /// Which of the files that a `blastdbcmd` run with `words` makes it reads (`-entry_batch`,
-/// `-ipg_batch`, `-taxidlist`, the files of the database, a database that `-list` finds):
+/// `-ipg_batch`, `-taxidlist`, the files of the database, a database that `-list` finds, the
+/// taxonomy files that it looks for along its search path: `taxdb.bti` and the `taxdb.btd` beside
+/// it where it prints taxonomy names, `taxonomy4blast.sqlite3` for `-taxids`/`-taxidlist`):
 /// `(for_logfile, for_out)` (`log_inputs::outputs_read_back`; `-out` is opened first).
 pub(crate) fn read_files<S: AsRef<std::ffi::OsStr> + Clone>(
     words: &[S],

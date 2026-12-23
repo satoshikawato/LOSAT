@@ -72,6 +72,14 @@ pub struct PairwiseConfig {
     /// (`PairwiseEdge::unconverted`): the alignment display throws it at the first of them that it
     /// converts (`x_pairwise_par::unconverted_at`). `None` for every other report.
     pub(crate) unconverted: Option<Box<crate::ncbi_exception::NcbiException>>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:556-566
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1555
+    /// Whether the first of the query's Seq-aligns, after the split of ungapped ones and the sort
+    /// of `-sorthits` or `-sorthsps`, is `type global` (`s_IsGlobalSeqAlign`, which no BLAST
+    /// program writes: `blast_formatter` of a crafted archive): the query's report has no
+    /// description table, each HSP's score line is its `NW Score` (`write_score_line`) and its
+    /// `Gaps` counts every gap column (`PairwiseHit::header_gaps`). False for every search.
+    pub(crate) global: bool,
     /// The values of the query's HSPs, by index in the query's hits (`HspIndex`) in increasing
     /// order, whose Seq-align of an archive carries a `seq_hspnum` other than 0 (`TableValues`;
     /// `blast_formatter`): the description table takes a subject's row from them where its first
@@ -82,6 +90,13 @@ pub struct PairwiseConfig {
     /// (`blast_formatter` under `-sorthits 3`, which compares the hits by those of their first
     /// HSPs: `hit_sort::HspScores::seq_evalue`); -1 for the others. Empty for every search.
     pub(crate) seq_scores: Vec<(u32, [f64; 2])>,
+    /// The query's HSPs, by index in the query's hits (`HspIndex`) in increasing order, whose
+    /// translated query row has a strand other than plus and minus in its archive's Seq-align
+    /// (unknown, both, both-rev, other or none: `blast_formatter` of a crafted archive of BLASTX
+    /// or TBLASTX): their rows show the plus frame of the row's low end (as a plus row's), and
+    /// the query-anchored formats group them under the minus frame of its high end
+    /// (`query_anchored::HspStrands::strandless_query`). Empty for every search.
+    pub(crate) strandless_query_rows: Vec<u32>,
     /// The Seq-align ids of the query's HSPs, by index in the query's hits (`HspIndex`): each
     /// entry the id of the HSPs from its index to the next entry's, in increasing order
     /// (`seq_align_ids_match`). NCBI's alignment display asks whether each alignment's id
@@ -133,8 +148,10 @@ impl Default for PairwiseConfig {
             unreadable_query: None,
             section: None,
             unconverted: None,
+            global: false,
             table_values: Vec::new(),
             seq_scores: Vec::new(),
+            strandless_query_rows: Vec::new(),
             seq_align_ids: Vec::new(),
             rows_nucleotide: None,
         }
@@ -395,6 +412,38 @@ pub(crate) struct SortColumns {
     pub(crate) tblastx: bool,
 }
 
+/// The size of an HSP's linked set as the producer of its row holds it (`PairwiseHit::sum_n`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SumN {
+    /// A search's `BlastHSP::num`: the size of the linked set that sum statistics put the HSP
+    /// in, 1 for an HSP on its own; 0 where the HSP was not linked (NCBI's HSPs start at 0,
+    /// blast_hits.c:143).
+    Linked(i32),
+    /// The "sum_n" score of an archive's Seq-align (`blast_formatter`), above 0.
+    Score(i32),
+}
+
+impl SumN {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1180-1183
+    /// The Seq-align's "sum_n" score: a search writes it only for a linked set of two or more;
+    /// an archive's as read.
+    #[inline]
+    pub fn score(self) -> Option<i32> {
+        match self {
+            Self::Linked(num) => (num > 1).then_some(num),
+            Self::Score(score) => Some(score),
+        }
+    }
+
+    /// The number itself: the library's `HspRecord::sum_n`.
+    #[inline]
+    pub fn value(self) -> i32 {
+        match self {
+            Self::Linked(value) | Self::Score(value) => value,
+        }
+    }
+}
+
 /// Extended hit information for pairwise display
 ///
 /// For full pairwise output, we need the actual aligned sequences.
@@ -423,25 +472,32 @@ pub struct PairwiseHit {
     // c++/src/objtools/align_format/showalign.cpp:3599-3604:
     // eCompoScaleOldMatrix => Method 1; other adjusted matrices => Method 2.
     pub comp_adjust_method: Option<u8>,
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3595-3598:
-    pub sum_n: Option<i32>,
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3595-3598
+    /// The size of the HSP's linked set, where the program links HSPs (a search's), or the
+    /// "sum_n" score of its Seq-align (`blast_formatter`'s): the number in parentheses after
+    /// the score line's `Expect` is its Seq-align's score (`SumN::score`, `write_score_line`).
+    pub sum_n: Option<SumN>,
     /// The columns (0-based) of `subject_seq` whose letter is a stored gap character (`-`,
     /// NCBIstdaa 0, which makeblastdb stores for a `-` of a protein FASTA): residues of the
     /// subject that the row shows as the letter of a gap. In blast_formatter and BLASTN's search
     /// also a column that the Seq-align gives the row past the end of the Bioseq read for it,
-    /// which the row shows as `-` (`stored_gap_columns` there, `blastn::pairwise::shown_rows_gaps`:
-    /// a found query's letters, a shorter holder's). Empty when the subject holds none.
+    /// which the row shows as `-`. blast_formatter takes them from the fills of
+    /// `AlnMap::whole_aln_row` for a row of width 1 whose letters cannot hold `-`
+    /// (`RowSequence::gap_letters` unset), else from the scan of its letters (`stored_gap_columns`
+    /// there); BLASTN's search from the scan of its rows (`blastn::pairwise::shown_rows_gaps`: a
+    /// found query's letters, a shorter holder's). Both scans are `row_letters::shown_gap_columns`.
+    /// Empty when the subject holds none.
     /// NCBI counts the coordinates of the rows by the Dense-seg, where these columns are
     /// residues (`write_hsp_rows`).
-    pub subject_stored_gaps: Vec<u32>,
+    pub subject_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// The columns (0-based) of `query_seq` whose letter is the gap residue of the query (`-` of
     /// ncbieaa, 0 of ncbistdaa, which a PSSM query of `-in_pssm` can hold): residues of the query
     /// that the row shows as the letter of a gap, as `subject_stored_gaps` are the subject's.
     /// In blast_formatter and BLASTN's search also a column that the Seq-align gives the row past
-    /// the end of the Bioseq read for it (`stored_gap_columns` there, `shown_rows_gaps` in
-    /// BLASTN's: the query record's end, for an HSP outside its context). Empty when the query
-    /// holds none.
-    pub query_stored_gaps: Vec<u32>,
+    /// the end of the Bioseq read for it, as for `subject_stored_gaps` (the fills of
+    /// `AlnMap::whole_aln_row`, or `stored_gap_columns` there; `shown_rows_gaps` in BLASTN's: the
+    /// query record's end, for an HSP outside its context). Empty when the query holds none.
+    pub query_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// How the reports compare the letters of `query_seq` (`row_letters::QueryCase`): a record's
     /// row, whose lower case is a mask, or a PSSM query's Bioseq letters as they are.
     pub(crate) query_case: super::row_letters::QueryCase,
@@ -623,6 +679,19 @@ impl PairwiseHit {
             self.hit.gap_info.as_deref().unwrap_or_default(),
             self.hit.raw_score,
         )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2576-2613
+    /// The `Gaps` of the HSP's header (`x_GetNumGaps`): where the query's first Seq-align is
+    /// `type global` (`PairwiseConfig::global`) every gap column of either row, end gaps
+    /// included (the hit's count of its whole alignment), else those inside the query row's
+    /// aligned range (`query_range_lengths`).
+    pub(crate) fn header_gaps(&self, global: bool) -> usize {
+        if global {
+            self.gaps.unwrap_or_else(|| self.hit.gap_letters())
+        } else {
+            self.query_range_lengths().gaps
+        }
     }
 }
 
@@ -848,8 +917,8 @@ impl From<Hit> for PairwiseHit {
             subject_title: None,
             comp_adjust_method: None,
             sum_n: None,
-            subject_stored_gaps: Vec::new(),
-            query_stored_gaps: Vec::new(),
+            subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+            query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
             query_case: Default::default(),
             seqalign_num_ident: seqalign_num_ident as i64,
             edge: PairwiseEdge::Normal,
@@ -1628,7 +1697,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
         },
         place,
         |writer, hit, hsp_index| {
-            write_hsp_info(writer, hit, config)?;
+            write_hsp_info(writer, hit, config, false)?;
             write_decorated_alignment(writer, hit, row_masks.of(hsp_index), config, decoration)
         },
     )
@@ -2156,15 +2225,60 @@ fn ncbi_percent_match(numerator: usize, denominator: usize) -> usize {
 }
 
 /// The `Expect` label of an HSP's header: `Expect` followed by n in parentheses for an HSP whose
-/// Seq-align has the "sum_n" score n above 0 (`PairwiseHit::sum_n`: the searches give it for a
-/// linked set of n > 1 HSPs, as their Seq-aligns hold it, blast_seqalign.cpp:1180-1182; an
-/// archive's Seq-align may hold any value), else `Expect` (showalign.cpp:3593-3598, cited at
-/// `write_hsp_info`).
-#[inline]
-fn expect_label(sum_n: Option<i32>) -> String {
-    sum_n
-        .filter(|&count| count > 0)
-        .map_or_else(|| "Expect".to_string(), |count| format!("Expect({count})"))
+/// Seq-align has the "sum_n" score n above 0 (`SumN::score`: a search's linked set of n > 1
+/// HSPs, an archive's value), else `Expect` (showalign.cpp:3593-3598, cited at
+/// `write_score_line`). Written into the score line as it is formatted (no string of its own).
+struct ExpectLabel(Option<i32>);
+
+impl std::fmt::Display for ExpectLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0.filter(|&count| count > 0) {
+            Some(count) => write!(f, "Expect({count})"),
+            None => f.write_str("Expect"),
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3578-3606
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1554-1555
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:654-655
+/// The score line of an HSP's header (`x_DisplayAlignInfo`), the one writer of it for every
+/// program: where the query's first Seq-align is `type global` (`PairwiseConfig::global`, first
+/// in NCBI's test) the raw score as `NW Score`, ended by one line feed; else under BLASTN's
+/// matrix-only scoring (`raw_only`: NCBI's `m_DisableKAStats`, which sets `eShowRawScoreOnly`)
+/// the raw score and an empty line; else the bit score, the raw score, `Expect` with the
+/// Seq-align's "sum_n" score above 0 (`ExpectLabel`), the E-value and the method of the HSP's
+/// "comp_adjustment_method" score.
+fn write_score_line<W: Write>(
+    writer: &mut W,
+    hit: &PairwiseHit,
+    (global, raw_only): (bool, bool),
+) -> io::Result<()> {
+    let h = &hit.hit;
+    if global {
+        return writeln!(writer, " NW Score = {}", h.raw_score);
+    }
+    if raw_only {
+        writeln!(writer, " Score = {}", h.raw_score)?;
+        return writeln!(writer);
+    }
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
+    // The method of the HSP's "comp_adjustment_method" score (1 and 2 name one), whatever the
+    // program: a search's where its HSP has one, blast_formatter's where the archive's Seq-align
+    // holds it.
+    let method = match hit.comp_adjust_method {
+        Some(1) => ", Method: Composition-based stats.",
+        Some(2) => ", Method: Compositional matrix adjust.",
+        _ => "",
+    };
+    writeln!(
+        writer,
+        " Score = {} bits ({}),  {} = {}{method}",
+        format_bitscore_ncbi(h.bit_score),
+        h.raw_score,
+        ExpectLabel(hit.sum_n.and_then(SumN::score)),
+        format_evalue_ncbi(h.e_value),
+    )
 }
 
 /// Write HSP score information
@@ -2177,51 +2291,15 @@ fn expect_label(sum_n: Option<i32>) -> String {
 ///  Identities = AA/BB (CC%), Positives = DD/BB (EE%), Gaps = FF/BB (GG%)
 ///  Frame = +X/+Y
 /// ```
+/// `raw_only`: BLASTN's matrix-only scoring (reward 0, penalty 0), whose score line is the raw
+/// score alone and an empty line (`write_score_line`).
 pub fn write_hsp_info<W: Write>(
     writer: &mut W,
     hit: &PairwiseHit,
     config: &PairwiseConfig,
+    raw_only: bool,
 ) -> io::Result<()> {
-    let h = &hit.hit;
-
-    // Score line
-    // NCBI: " Score = XXX bits (YYY),  Expect = Z.Ze-NN"
-    let bit_score_str = format_bitscore_ncbi(h.bit_score);
-    let evalue_str = format_evalue_ncbi(h.e_value);
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3598
-    // An HSP of a linked set (psiblast's `-sum_stats true`) has its "sum_n" score, the set's size.
-    let expect = expect_label(hit.sum_n);
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
-    // The method of the HSP's "comp_adjustment_method" score, whatever the program: the searches
-    // give one only where their Seq-aligns hold it (blastp's, psiblast's first round, deltablast's,
-    // rpsblast's redo, and the rounds after PHI-BLAST's round 1; BLASTN gives none),
-    // blast_formatter where the archive's Seq-align holds it.
-    let method = match hit.comp_adjust_method {
-        Some(1) => ", Method: Composition-based stats.",
-        Some(2) => ", Method: Compositional matrix adjust.",
-        _ => "",
-    };
-    writeln!(
-        writer,
-        " Score = {} bits ({}),  {} = {}{}",
-        bit_score_str, h.raw_score, expect, evalue_str, method
-    )?;
-    write_hsp_identities(writer, hit, config)
-}
-
-/// The header of a BLASTN HSP under matrix-only scoring (reward 0, penalty 0: NCBI's
-/// `m_DisableKAStats`, which sets `eShowRawScoreOnly`): the raw score alone and an empty line,
-/// then the lines of `write_hsp_identities`.
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3586-3591,3605
-/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:654-655
-pub fn write_hsp_info_raw_score<W: Write>(
-    writer: &mut W,
-    hit: &PairwiseHit,
-    config: &PairwiseConfig,
-) -> io::Result<()> {
-    writeln!(writer, " Score = {}", hit.hit.raw_score)?;
-    writeln!(writer)?;
+    write_score_line(writer, hit, (config.global, raw_only))?;
     write_hsp_identities(writer, hit, config)
 }
 
@@ -2243,7 +2321,7 @@ fn write_hsp_identities<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
     let pos_pct = ncbi_percent_match(positives, align_len);
 
-    let gaps = hit.query_range_lengths().gaps;
+    let gaps = hit.header_gaps(config.global);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
     let gap_pct = ncbi_percent_match(gaps, align_len);
 
@@ -3787,14 +3865,8 @@ fn write_blastp_final_footer<W: ReportWrite>(
         )?,
     }
     write_matrix_line(writer, report.matrix_name.as_deref())?;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2288 (cited at
-    // `write_blastn_final_footer`): with `options.GetGappedMode()` true it writes "Gap Penalties: ".
     if report.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, report.gap_extend
-        )?;
+        write_gap_penalties(writer, report.gap_open, 2 * i64::from(report.gap_extend))?;
     }
     write_epilog_end(
         writer,
@@ -3802,6 +3874,31 @@ fn write_blastp_final_footer<W: ReportWrite>(
         report.window_size as i64,
         html,
     )
+}
+
+/// The `Gap Penalties` line of `CBlastFormat::PrintEpilog` of formats 0-4, the one place of it for
+/// every program, which writes it in a gapped search (`GetGappedMode()`): the existence cost, an
+/// `int`, then the extension, a double (the extension cost, or BLASTN's value for an extension
+/// cost of 0, `write_blastn_final_footer`) written with the stream's default format (`%g` with
+/// precision 6, `cpp_default_double`): an extension cost of 999999 is `999999`, one of 1000000
+/// `1e+06`, one of 1234567 `1.23457e+06` (NCBI BLAST+ 2.17.0: rows `db.gpx.*` for 1000000 and
+/// 1234567, a probe for 999999). The protein programs take only the costs of their matrix's table
+/// (`Blast_KarlinBlkGappedLoadFromTables`), all below 1000000, which both forms write alike.
+/// The extension is a whole or half number, given in halves (`extension_halves`, twice it) and
+/// written from its exact digits (`g_of_halves`), the same text without float formatting.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280
+/// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_options.hpp:415-418
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3576-3646
+fn write_gap_penalties<W: Write + ?Sized>(
+    writer: &mut W,
+    gap_open: i32,
+    extension_halves: i64,
+) -> io::Result<()> {
+    let extension = g_of_halves(extension_halves);
+    write!(writer, "Gap Penalties: Existence: {gap_open}, Extension: ")?;
+    writer.write_all(extension.bytes())?;
+    writer.write_all(b"\n")
 }
 
 /// The end of `CBlastFormat::PrintEpilog` of formats 0-4, the one place of the end of their output
@@ -4059,6 +4156,7 @@ fn section_hsps(
     ),
     is_query: impl Fn(u32) -> bool,
     segments_of: impl FnMut(
+        HspIndex,
         &PairwiseHit,
         &mut super::serial::seqalign::Segments,
     ) -> super::query_anchored::HspStrands,
@@ -4095,6 +4193,7 @@ fn section_hsps_of(
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     mut segments_of: impl FnMut(
+        HspIndex,
         &PairwiseHit,
         &mut super::serial::seqalign::Segments,
     ) -> super::query_anchored::HspStrands,
@@ -4130,7 +4229,7 @@ fn section_hsps_of(
             .iter()
             .zip(&group.subject_hit_indices[&s_idx])
         {
-            let strands = segments_of(hit, &mut segments);
+            let strands = segments_of(hsp, hit, &mut segments);
             // A query row that is a subject's Bioseq has that subject's row (as a subject does).
             let query = match query_of(hsp) {
                 super::query_anchored::SeqKey::Subject(subject) => {
@@ -4232,7 +4331,7 @@ pub(crate) fn blastp_section_hsps(
         parsed,
         is_query,
         query_of,
-        |hit, segments| {
+        |_, hit, segments| {
             if nucleotide {
                 blastn_row_segments(hit, segments)
             } else {
@@ -4277,7 +4376,7 @@ pub(crate) fn blastn_section_hsps(
         parsed,
         is_query,
         query_of,
-        blastn_row_segments,
+        |_, hit, segments| blastn_row_segments(hit, segments),
     )
 }
 
@@ -4314,15 +4413,38 @@ pub(crate) fn blastx_section_hsps(
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
+    strandless: &[u32],
 ) -> super::query_anchored::Hsps {
+    // The query's record, in which `blastx_row_segments` makes each HSP's rows (the hits' own).
     section_hsps(
-        super::query_anchored::Hsps::of_translated_query(),
+        super::query_anchored::Hsps::of_translated_query(group_query_length(group)),
         num_alignments,
         group,
         parsed,
         is_query,
-        blastx_row_segments,
+        |hsp, hit, segments| {
+            let strands = blastx_row_segments(hit, segments);
+            query_row_strands(strandless, hsp, hit, hit.hit.query_length, strands)
+        },
     )
+}
+
+/// The strands of the HSP `hit` of a translated query (by index `hsp` in the query's hits), as
+/// its row segments give them (`strands`): `HspStrands::strandless_query` where its query row
+/// has a strand other than plus and minus (`strandless`: `PairwiseConfig::strandless_query_rows`),
+/// in the query's record of `query_length` nucleotides.
+fn query_row_strands(
+    strandless: &[u32],
+    hsp: HspIndex,
+    hit: &PairwiseHit,
+    query_length: usize,
+    strands: super::query_anchored::HspStrands,
+) -> super::query_anchored::HspStrands {
+    if u32::try_from(hsp).is_ok_and(|hsp| strandless.binary_search(&hsp).is_ok()) {
+        strands.strandless_query(hit.hit.q_start.max(hit.hit.q_end), query_length)
+    } else {
+        strands
+    }
 }
 
 /// The Dense-seg segments of a BLASTX HSP, for its rows in outfmt 0 (`write_blastx_alignment`)
@@ -4499,6 +4621,7 @@ fn blastx_anchored_stop(
             group,
             (&[], None),
             |_| false,
+            &config.strandless_query_rows,
         ))?;
     Ok(frees.then_some(EmptyRowsStop::MergeFreesSegment))
 }
@@ -4567,7 +4690,7 @@ pub(crate) fn tblastn_section_hsps(
         group,
         parsed,
         is_query,
-        tblastn_row_segments,
+        |_, hit, segments| tblastn_row_segments(hit, segments),
     )
 }
 
@@ -4586,14 +4709,18 @@ pub(crate) fn tblastx_section_hsps(
     ),
     is_query: impl Fn(u32) -> bool,
     query_length: usize,
+    strandless: &[u32],
 ) -> super::query_anchored::Hsps {
     section_hsps(
-        super::query_anchored::Hsps::of_translated_nucleotides(),
+        super::query_anchored::Hsps::of_translated_nucleotides(query_length),
         num_alignments,
         group,
         parsed,
         is_query,
-        |hit, segments| tblastx_row_segments(hit, query_length, segments),
+        |hsp, hit, segments| {
+            let strands = tblastx_row_segments(hit, query_length, segments);
+            query_row_strands(strandless, hsp, hit, query_length, strands)
+        },
     )
 }
 
@@ -5020,6 +5147,12 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         // subject's place (line RG item X7-3, `FoundRecords`).
         let parsed = self.found.parsed_of(self.parsed_subjects, q_idx);
         let parsed = &parsed[..];
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1545
+        // No description table for a query whose first Seq-align is `type global`
+        // (`PairwiseConfig::global`); the line feed before the alignments stays.
+        if self.config.global {
+            return writeln!(writer);
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:606-611
         // The table follows `x_InitDeflineTable` (`write_blastn_description_table`): the
         // subject's highest bit score and that HSP's E-value, and the protein title of the
@@ -5381,7 +5514,9 @@ fn write_description_table<W: Write>(
                 return Some((*s_idx, None, 0.0, 0, None));
             }
             let best = shown_hsp(hits);
-            let sum_n = first.sum_n.filter(|&num| num > 1).unwrap_or(1);
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1502
+            // A Seq-align without a "sum_n" score (`SumN::score`) counts 1.
+            let sum_n = first.sum_n.and_then(SumN::score).unwrap_or(1);
             Some((
                 *s_idx,
                 best,
@@ -5724,12 +5859,23 @@ fn finds_no_bioseq(
 /// hit (`QueryGroup::subject_hits`): which `FoundRecords` asks for where a writer has the group
 /// and not the query.
 pub(crate) fn group_query(group: &super::x_pairwise_par::QueryGroup<'_>) -> usize {
+    group_first_hit(group).map_or(0, |hit| hit.hit.q_idx as usize)
+}
+
+/// The length of the query's record that the hits of `group` give (`Hit::query_length`, one
+/// query's: BLASTX's, the Bioseq that NCBI's scope finds for the query), read as `group_query`
+/// reads the query.
+fn group_query_length(group: &super::x_pairwise_par::QueryGroup<'_>) -> usize {
+    group_first_hit(group).map_or(0, |hit| hit.hit.query_length)
+}
+
+/// The first hit of the first subject of `group` (`QueryGroup::subject_hits`).
+fn group_first_hit<'h>(group: &super::x_pairwise_par::QueryGroup<'h>) -> Option<&'h PairwiseHit> {
     group
         .subject_order
         .first()
         .and_then(|s_idx| group.subject_hits.get(s_idx))
-        .and_then(|hits| hits.first())
-        .map_or(0, |hit| hit.hit.q_idx as usize)
+        .and_then(|hits| hits.first().copied())
 }
 
 /// A record by (the call's query, subject index), ascending (`FoundRecords`).
@@ -6416,8 +6562,10 @@ fn write_query_footer<W: crate::report::ostream::ReportWrite>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2261-2279
 // The word threshold and the window size are 0 for blastn (blast_format.cpp:2281-2288),
-// so those lines are not printed. The extension is a whole or half number, which the
-// C++ stream and Rust print alike (`2`, `2.5`).
+// so those lines are not printed. The extension is the extension cost, or for a cost of 0
+// in the tasks megablast and blastn (`zero_gap_extension_formula`) the reward less twice the
+// penalty, halved; `write_gap_penalties` takes it in halves and writes it as the stream writes
+// a double (`2.5`, `1e+06`).
 fn write_blastn_final_footer<W: ReportWrite>(
     writer: &mut W,
     report: &BlastnPairwiseReport,
@@ -6438,17 +6586,13 @@ fn write_blastn_final_footer<W: ReportWrite>(
         report.reward, report.penalty
     )?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2288
-    let gap_extension = if report.zero_gap_extension_formula && report.gap_extend == 0 {
-        f64::from(-2 * report.penalty + report.reward) / 2.0
+    let extension_halves = if report.zero_gap_extension_formula && report.gap_extend == 0 {
+        i64::from(report.reward) - 2 * i64::from(report.penalty)
     } else {
-        f64::from(report.gap_extend)
+        2 * i64::from(report.gap_extend)
     };
     if report.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, gap_extension
-        )?;
+        write_gap_penalties(writer, report.gap_open, extension_halves)?;
     }
     write_epilog_end(writer, 0.0, report.window_size as i64, html)
 }
@@ -6682,8 +6826,10 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             }
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:606-611
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1533-1543
-        if report.intro.matrix_only {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1545
+        // Neither the table nor its read of the rows below under matrix-only scoring or for a
+        // query whose first Seq-align is `type global` (`PairwiseConfig::global`).
+        if report.intro.matrix_only || self.config.global {
             return writeln!(writer);
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1068-1155
@@ -6742,13 +6888,8 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let config = self.config;
-        // The HSP header: the raw score alone under matrix-only scoring
-        // (`write_hsp_info_raw_score`), chosen once for the subject.
-        let hsp_info = if self.report.intro.matrix_only {
-            write_hsp_info_raw_score::<W>
-        } else {
-            write_hsp_info::<W>
-        };
+        // The HSP header: the raw score alone under matrix-only scoring (`write_score_line`).
+        let raw_only = self.report.intro.matrix_only;
         // A database sequence's heading is its stored title after `>` (a `BL_ORD_ID`
         // id is not shown), as BLASTP's (`write_database_subject_alignments_part`), or the lines
         // of the definition lines of one with parsed Seq-ids.
@@ -6782,7 +6923,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             },
             place,
             |writer, hit, hsp_index| {
-                hsp_info(writer, hit, config)?;
+                write_hsp_info(writer, hit, config, raw_only)?;
                 write_alignment(writer, hit, self.row_masks.of(hsp_index), config)
             },
         )
@@ -7016,22 +7157,20 @@ pub fn write_tblastx_pairwise_prolog<W: ReportWrite>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3606
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:310-332
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4229-4230
-// The Seq-align has a "sum_n" score only for an HSP of a linked set of two or more
-// (blast_seqalign.cpp:1180-1183); without it the display's `sum_n` is -1, which prints no
-// count. The counts are those of the displayed rows (`x_FillIdentityInfo`), which the
-// caller puts in the record; a TBLASTX HSP has no gaps.
-fn write_tblastx_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Result<()> {
+// The score line is `write_score_line`'s (`Expect` with a Seq-align's "sum_n" score n above 0
+// in parentheses). The counts are those of the displayed rows (`x_FillIdentityInfo`), which the caller puts
+// in the record; a TBLASTX search's HSP has no gaps.
+/// `global`: the query's first Seq-align is `type global` (`PairwiseConfig::global`).
+fn write_tblastx_hsp_info<W: Write>(
+    writer: &mut W,
+    hit: &PairwiseHit,
+    global: bool,
+) -> io::Result<()> {
     let h = &hit.hit;
-    let bits = format_bitscore_ncbi(h.bit_score);
-    let evalue = format_evalue_ncbi(h.e_value);
-    write!(writer, " Score = {bits} bits ({}),  Expect", h.raw_score)?;
-    if let Some(sum_n) = hit.sum_n.filter(|&num| num > 1) {
-        write!(writer, "({sum_n})")?;
-    }
-    writeln!(writer, " = {evalue}")?;
+    write_score_line(writer, hit, (global, false))?;
     let length = h.length;
     let positives = hit.positives.unwrap_or(h.num_positives);
-    let gaps = hit.gaps.unwrap_or(0);
+    let gaps = hit.header_gaps(global);
     writeln!(
         writer,
         " Identities = {}/{length} ({}%), Positives = {positives}/{length} ({}%), Gaps = {gaps}/{length} ({}%)",
@@ -7207,25 +7346,85 @@ fn g_of_shortest(value: f64) -> Option<String> {
     }
     // 8 digits or more: up from a 7th digit of 5 or more (one of 5 has nonzero digits after it).
     if count > 7 && seventh >= 5 {
-        let mut i = 5;
-        loop {
-            if kept[i] < 9 {
-                kept[i] += 1;
-                break;
-            }
-            kept[i] = 0;
-            if i == 0 {
-                kept[0] = 1;
-                exponent += 1;
-                break;
-            }
-            i -= 1;
+        round_up_at_sixth_digit(&mut kept, &mut exponent);
+    }
+    let out = g_layout(value < 0.0, &kept, exponent);
+    std::str::from_utf8(out.bytes()).ok().map(String::from)
+}
+
+/// `%g` with precision 6 (`cpp_default_double`) of the double `halves / 2`, from its exact
+/// decimal, without float formatting: the digits of the whole part, then a 5 for an odd `halves`,
+/// rounded at the 6th significant digit to the nearest, a tie to an even 6th digit as glibc's
+/// `printf` rounds an exact decimal (1234565 is `1.23456e+06`, 999999.5 is `1e+06`), then laid
+/// out as `%g` lays out every double (`g_layout`): a whole value below 1000000 is its digits
+/// (`999999`), one of 1000000 `1e+06`. Every `halves` up to 2^53 in magnitude is exact as a
+/// double, whose `cpp_default_double` is the same text.
+fn g_of_halves(halves: i64) -> Bytes32 {
+    if halves == 0 {
+        // No significant digit: glibc's `%g` of 0 (a positive zero; `halves` has no sign of 0).
+        let mut out = Bytes32::default();
+        out.push(b'0');
+        return out;
+    }
+    let magnitude = halves.unsigned_abs();
+    // The exact decimal's digits, the first the most significant: the whole part's (at most 19),
+    // then the half's 5. `exponent` is the power of ten of the first.
+    let mut digits = [0u8; 20];
+    let mut count = 0;
+    let mut whole = magnitude / 2;
+    while whole > 0 {
+        digits[count] = (whole % 10) as u8;
+        whole /= 10;
+        count += 1;
+    }
+    digits[..count].reverse();
+    let mut exponent = count as i32 - 1;
+    if magnitude % 2 == 1 {
+        digits[count] = 5;
+        count += 1;
+    }
+    // The first 6 significant digits (0 past the last). Past them: up from a 7th digit above 5,
+    // or of 5 with a nonzero digit after it or an odd 6th digit (a tie goes to the even digit).
+    let mut kept = [0u8; 6];
+    kept.copy_from_slice(&digits[..6]);
+    if count > 6 {
+        let seventh = digits[6];
+        let after = digits[7..count].iter().any(|&d| d != 0);
+        if seventh > 5 || (seventh == 5 && (after || kept[5] % 2 == 1)) {
+            round_up_at_sixth_digit(&mut kept, &mut exponent);
         }
     }
+    g_layout(halves < 0, &kept, exponent)
+}
+
+/// Adds 1 at the 6th of the significant digits `kept`, the first of which is at the power of ten
+/// `exponent`: a carry out of the first (999999 up) makes them 100000 at the next power.
+fn round_up_at_sixth_digit(kept: &mut [u8; 6], exponent: &mut i32) {
+    let mut i = 5;
+    loop {
+        if kept[i] < 9 {
+            kept[i] += 1;
+            return;
+        }
+        kept[i] = 0;
+        if i == 0 {
+            kept[0] = 1;
+            *exponent += 1;
+            return;
+        }
+        i -= 1;
+    }
+}
+
+/// The text of `%g` with precision 6 of a double other than 0, an infinity or a NaN, from its
+/// sign and its 6 significant digits rounded (`kept`, the first not 0), the first at the power
+/// of ten `exponent`: the exponent form outside 10^-4 to 10^6, else the digits around a point,
+/// without trailing zeros in both forms.
+fn g_layout(negative: bool, kept: &[u8; 6], exponent: i32) -> Bytes32 {
     let digits = 6 - kept.iter().rev().take_while(|&&d| d == 0).count();
     let mut out = Bytes32::default();
     let digit = |i: usize| b'0' + kept[i];
-    if value < 0.0 {
+    if negative {
         out.push(b'-');
     }
     if !(-4..6).contains(&exponent) {
@@ -7257,10 +7456,11 @@ fn g_of_shortest(value: f64) -> Option<String> {
         (1..-exponent).for_each(|_| out.push(b'0'));
         (0..digits).for_each(|i| out.push(digit(i)));
     }
-    std::str::from_utf8(out.bytes()).ok().map(String::from)
+    out
 }
 
-/// Up to 32 bytes of text kept on the stack (`g_of_shortest`): a double in `{:e}` or in `%g`.
+/// Up to 32 bytes of text kept on the stack (`g_of_shortest`, `g_of_halves`, `g_layout`): a
+/// double in `{:e}` or in `%g`.
 #[derive(Default)]
 struct Bytes32 {
     bytes: [u8; 32],
@@ -7450,6 +7650,12 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             }
             return Ok(());
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1545
+        // No description table for a query whose first Seq-align is `type global`
+        // (`PairwiseConfig::global`); the line feed before the alignments stays.
+        if self.config.global {
+            return writeln!(writer);
+        }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:606-613
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:165-167
         // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:157 (the formatter's
@@ -7491,7 +7697,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         // group are its hits (`x_pairwise_par::write` groups them by `Hit::q_idx`).
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
             let query_length = self.queries[hit.hit.q_idx as usize].query_length;
-            write_tblastx_hsp_info(writer, hit)?;
+            write_tblastx_hsp_info(writer, hit, config.global)?;
             let masks = self.row_masks.of(hsp_index);
             write_tblastx_alignment(writer, hit, masks, query_length, config)?;
             writeln!(writer)
@@ -7580,6 +7786,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
                 (&self.report.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
                 query_length,
+                &self.config.strandless_query_rows,
             )
         })
     }
@@ -7832,6 +8039,12 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             writer.flush()?;
             return Err(io::Error::other(stop));
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1545
+        // No description table for a query whose first Seq-align is `type global`
+        // (`PairwiseConfig::global`); the line feed before the alignments stays.
+        if self.config.global {
+            return writeln!(writer);
+        }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1011
         // The table of every program follows `x_InitDeflineTable`
         // (`write_blastn_description_table`): the subject's highest bit score and that HSP's
@@ -7902,7 +8115,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3650-3668:
         // display leaves an extra blank line after each translated HSP.
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
-            write_tblastn_hsp_info(writer, hit, false)?;
+            write_tblastn_hsp_info(writer, hit, (false, config.global))?;
             write_tblastn_alignment(writer, hit, self.row_masks.of(hsp_index), config)?;
             writeln!(writer)
         };
@@ -8058,37 +8271,20 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
 /// `nucleotide`: the program's display is a nucleotide alignment's (`PairwiseConfig::
 /// nucleotide_display`, a BLASTX Seq-align that `blast_formatter` shows under BLASTN's program):
 /// the line has no Positives and the strands (`Strand=`) come before the frame.
+/// `global`: the query's first Seq-align is `type global` (`PairwiseConfig::global`).
 fn write_tblastn_hsp_info<W: Write>(
     writer: &mut W,
     hit: &PairwiseHit,
-    nucleotide: bool,
+    (nucleotide, global): (bool, bool),
 ) -> io::Result<()> {
     let h = &hit.hit;
-    let bits = format_bitscore_ncbi(h.bit_score);
-    let evalue = format_evalue_ncbi(h.e_value);
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3599-3604:
-    // Append the composition-adjustment method suffix for methods 1 and 2.
-    let method = match hit.comp_adjust_method {
-        Some(1) => ", Method: Composition-based stats.",
-        Some(2) => ", Method: Compositional matrix adjust.",
-        _ => "",
-    };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1180-1182:
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3595-3598:
-    // TBLASTN's and BLASTX's rows carry the HSP's `BlastHSP::num` (1 for an HSP of no linked
-    // set), whose Seq-align has a "sum_n" score only above 1.
-    let expect = expect_label(hit.sum_n.filter(|&num| num > 1));
-    writeln!(
-        writer,
-        " Score = {} bits ({}),  {} = {}{}",
-        bits, h.raw_score, expect, evalue, method
-    )?;
+    write_score_line(writer, hit, (global, false))?;
     let length = h.length;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161:
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3152-3161
     let percent = |n: usize| ncbi_percent_match(n, length);
     let positives = hit.positives.unwrap_or(h.num_positives);
-    let gaps = hit.query_range_lengths().gaps;
+    let gaps = hit.header_gaps(global);
     if nucleotide {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-320
         writeln!(
@@ -8372,7 +8568,7 @@ impl BlastxSections<'_> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3650-3668:
         // display leaves an extra blank line after each translated HSP.
         let write_hsp = |writer: &mut W, hit: &PairwiseHit, hsp_index: HspIndex| {
-            write_tblastn_hsp_info(writer, hit, config.nucleotide_display())?;
+            write_tblastn_hsp_info(writer, hit, (config.nucleotide_display(), config.global))?;
             write_blastx_alignment(writer, hit, self.row_masks.of(hsp_index), config)?;
             writeln!(writer)
         };
@@ -8483,6 +8679,12 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         if let Some(stop) = sort_stop(self.config.sort, self.remaps(), order, grouped) {
             writer.flush()?;
             return Err(io::Error::other(stop));
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1532-1545
+        // No description table for a query whose first Seq-align is `type global`
+        // (`PairwiseConfig::global`); the line feed before the alignments stays.
+        if self.config.global {
+            return writeln!(writer);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:606-611
         // The table follows `x_InitDeflineTable` (`write_description_table`): the subject's
@@ -8606,6 +8808,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
                     self.database.is_some().then_some(self.loads),
                 ),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                &self.config.strandless_query_rows,
             )
         })
     }
@@ -8683,11 +8886,7 @@ pub fn write_blastx_epilog(
     }
     write_matrix_line(writer, report.matrix_name.as_deref())?;
     if options.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, report.gap_extend
-        )?;
+        write_gap_penalties(writer, report.gap_open, 2 * i64::from(report.gap_extend))?;
     }
     write_epilog_end(
         writer,

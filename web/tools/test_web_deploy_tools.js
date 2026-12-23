@@ -1292,10 +1292,16 @@ test('web.yml holds no credentials, pins its actions, and `web result` waits for
   const workflow = readFileSync(WORKFLOW_PATH, 'utf8');
   // Cloudflare publishes the site (web/deploy/README.md): without a secret or a variable, nothing here can.
   assert.doesNotMatch(workflow, /\$\{\{[^}]*\b(?:secrets|vars)\b/);
-  const actions = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map((match) => match[1]);
+  const uses = (text) => [...text.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map((match) => match[1]);
+  const actions = uses(workflow);
   assert.ok(actions.length > 0);
   for (const action of actions) {
-    assert.match(action, /@[0-9a-f]{40}$/, `action must be pinned by full 40-char commit SHA: ${action}`);
+    // A workflow of this repository (`uses: ./.github/workflows/web-walk.yml`) runs at the caller's
+    // commit, which pins it; the actions it uses are pinned like web.yml's own.
+    const called = action.startsWith('./.github/workflows/') ? uses(readFileSync(join(REPO_ROOT, action), 'utf8')) : [action];
+    for (const pinned of called) {
+      assert.match(pinned, /@[0-9a-f]{40}$/, `action must be pinned by full 40-char commit SHA: ${pinned} (${action})`);
+    }
   }
   const job = (name) => workflow.match(new RegExp(`^  ${name}:\\n(?:(?:    .*| *)\\n)*`, 'm'))?.[0] ?? '';
   assert.match(job('result'), /^    needs: \[[^\]]*\bdeploy-tools\b/m);

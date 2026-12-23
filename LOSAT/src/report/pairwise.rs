@@ -254,8 +254,7 @@ impl UnreadableQuery {
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let mut ids = std::collections::BTreeMap::new();
-        for hit in hits {
-            let s_idx = hit.hit.s_idx;
+        for s_idx in hits.iter().map(|hit| hit.hit.s_idx) {
             ids.entry(s_idx)
                 .or_insert_with(|| self.skipped_id(parsed, s_idx));
         }

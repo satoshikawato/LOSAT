@@ -2313,8 +2313,9 @@ fn a_skipped_hsp_of_a_joined_hit_names_its_own_subject() {
 // NCBI BLAST+ 2.17.0 tblastn -in_pssm of the molecule `other` -db d63pv/nv6 -sorthits 2 and
 // psiblast -in_pssm of it -subject d63pv/pdb.faa (rows db.d63pv.tblastn.oth_s2,
 // db.d63pv.psiblast.oth_pdb): where the query cannot be read, the line in place of each HSP of
-// a hit of two sequences whose ids match names that HSP's own sequence (`1ABC` x 5, then
-// `1ABC_A` x 5), as the catch writes the subject id of each Seq-align (showalign.cpp:1976-1981).
+// a hit of two sequences whose ids match names that HSP's own sequence (oth_s2: `1ABC` x 5, then
+// `1ABC_A` x 5; oth_pdb: `1ABC_A` x 5, then `1ABC` x 5), as the catch writes the subject id of
+// each Seq-align (showalign.cpp:1976-1981).
 #[test]
 fn an_unreadable_query_s_line_names_each_hsp_s_own_subject_in_a_joined_hit() {
     let owned: Vec<PairwiseHit> = [0, 0, 1, 1]

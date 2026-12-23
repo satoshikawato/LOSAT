@@ -5601,7 +5601,9 @@ fn stopped_subject(
 /// removed (`-qcov_hsp_perc`; a list left empty is removed) and their subject best hits
 /// (`-subject_besthit`), the lists sorted by e-value and cut to `hitlist_size`, and the HSPs
 /// of each list sorted for the Seq-aligns (`post_process_hits_and_write`; a database search
-/// does it after each query batch's traceback, `run_in_pool`).
+/// does it after each query batch's traceback, `run_in_pool`). `sorts_results`: whether NCBI's
+/// traceback sorts the lists by e-value (`DbStatistics::sorts_results`), which `run_in_pool`
+/// reads once for the batch, not for each query (read at the formatter, `ShownSubjects::new`).
 fn finish_query_hit_list(
     hit_list: &mut BlastnHitList,
     query_len: usize,
@@ -10158,8 +10160,6 @@ fn run_in_pool(
     // The subjects as the reports show them, and the stored titles of the database
     // sequences that the final hit lists of the batches name (`database::read_titles`).
     let shown = ShownSubjects::new(&args, source);
-    // The subjects' numbers (`SubjectSource::metadata`), read once for the run: the search of
-    // every batch takes them (`search_query_batch`).
     let subject_metadata = source.metadata();
     // The archive's listing of the `-subject` records, made once before the search
     // (`db_subject::archive_listed`); the run's refusal of the archive raises its refusal.
@@ -10944,8 +10944,6 @@ fn run_in_pool(
         let mut title_loads = Ok(crate::report::diag_log::Posts::default());
         if let SubjectSource::Database(database) = source {
             let hitlist_size = args.report_counts.hitlist_size;
-            // Read at the formatter, before the run's first batch (`ShownSubjects::new`): once
-            // for the batch, not for each query.
             let sorts_results = database.sorts_results();
             for (q_idx, hit_list) in batch_hit_lists.iter_mut().enumerate() {
                 if let Some(hit_list) = hit_list {

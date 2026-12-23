@@ -13345,12 +13345,12 @@ struct CallPrefetch<'a> {
     set_writes: Vec<SetWrites>,
 }
 
-/// The search of a call (`run_call`) up to NCBI's reads of its results' Seq-align ids (the titles
-/// of a database's reported subjects, `database::CallTitles::titles`), with what its prefetch and
-/// reports read (`SearchedCall`); `None` for a call of the preliminary stage only (`PrelimOnly`),
-/// which hands its lists over.
+/// The search of a call (`run_call`) through its preliminary stage and its redo, with what its final
+/// stage reads (`RedoneCall`); `None` for a call of the preliminary stage only (`PrelimOnly`), which
+/// hands its lists over. The final stage (`search_final`) follows it: the two are apart so that a
+/// caller may hold the redone call between them.
 #[allow(clippy::too_many_arguments)]
-fn search_call<'a>(
+fn search_head<'a>(
     args: ResolvedBlastpArgs,
     query_records: &'a [FastaRecord],
     subject_source: BlastpSubjectSource<'a>,
@@ -13361,7 +13361,7 @@ fn search_call<'a>(
     ranges: &BlastpRanges<'_>,
     reports: &BlastpReports<'_>,
     mut x_ahead: x_lookup_ahead::XAheadBlock<'_>,
-) -> Result<Option<SearchedCall<'a>>> {
+) -> Result<Option<RedoneCall<'a>>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1633-1681
     // The records of a FASTA subject set (none for a database, whose sequences are read
     // in blocks below and, for the hit lists, after the preliminary stage).
@@ -13865,7 +13865,7 @@ fn search_call<'a>(
     // definition lines are read after the redo (`ListedSubjects::read_titles`).
     // The listed subjects have no copy of their residues (`ListedSubjects::x_list`); the redo
     // reads each match's subject from the database.
-    let mut listed_subjects = match database {
+    let listed_subjects = match database {
         Some(database) => Some(database::ListedSubjects::x_list(
             database,
             &mut preliminary_hit_lists,
@@ -14062,58 +14062,8 @@ fn search_call<'a>(
         );
     }
 
-    let final_traceback_start = blastp_timing_start(timing_enabled);
-    traceback::finish_hit_lists(
-        &args,
-        &mut hit_lists,
-        prelim_hitlist_size,
-        rps_multi_volume,
-        sorts_results,
-    );
-    // NCBI's Seq-aligns of the hit lists (`LocalBlastResults2SeqAlign` below): none for a subject
-    // that the seqid list keeps without a definition line (line DBID item lineless; `-ungapped`:
-    // also under a negative list). psiblast's lists are cut to the preliminary size here; the
-    // formatter's cut to `-max_target_seqs` below takes the Seq-aligns: no place for it there.
-    if let (Some(listed), Some(database)) = (listed_subjects.as_ref(), database) {
-        listed.drop_unaligned(database, &mut hit_lists, !args.ungapped);
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:267-275
-    // A database: the definition lines of the final hit lists are read first, where NCBI
-    // reads the Seq-ids of its Seq-aligns (`database::ListedSubjects::read_titles`), before
-    // the HSPs of score 0 are dropped.
-    // EXPERIMENT (LOSAT_X_BPLISTEDLEAN): the titles of the reported subjects only, and the
-    // letters from the stored residues (`database/x_listed_lean.rs`).
-    let x_listed_lean = database::x_bp_listed_lean();
-    if listed_subjects.is_some() && database.is_some() && x_listed_lean {
-        crate::utils::xreach::x_reach!("LOSAT_X_BPLISTEDLEAN", true);
-    }
-    report_prep::read_shown_residues(
-        &args,
-        reports,
-        query_records,
-        database,
-        &requested_formats,
-        outputs,
-        &mut listed_subjects,
-        &hit_lists,
-        phi_call.as_ref(),
-        x_listed_lean,
-    )?;
-    let reads = database::CallTitles::new(database, &query_batches);
-    let listed_titles = reads.titles(listed_subjects.as_ref(), &hit_lists, x_listed_lean)?;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:152-172
-    // NCBI's search reads the Seq-align ids of its results (above), and posts its warning of a
-    // UTF8String header there: where the call's reader messages came before it
-    // (`posts_as_made`, deltablast's calls), the warning is written here, before the
-    // search of the batch's next query, round 1's PSSM files and the batch's prefetch; elsewhere
-    // with the reader messages of the batch, before its first query's report (`report_call`).
-    if posts_as_made(&args) {
-        if let Some((_, posts)) = reads.header_read(args.formatter_app().ncbi_name()) {
-            posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-        }
-    }
-    // Nothing reads the lookup table after the search: it is freed here, before the call's prefetch
-    // and reports (a call that the round driver holds keeps none, `SearchedCall`). EXPERIMENT
+    // Nothing reads the lookup table after the search: it is freed here, before the call's final
+    // stage, prefetch and reports (a call that the round driver holds keeps none, `SearchedCall`). EXPERIMENT
     // (LOSAT_X_BPLKPFLAT): the flat table's vectors kept for the next block's build
     // (`x_query_blocks::x_bp_lookup_spare`) instead of being freed. EXPERIMENT
     // (LOSAT_X_BPLKPAHEAD): exact blastp's, for the build of a later block's table ahead of it
@@ -14147,47 +14097,185 @@ fn search_call<'a>(
         }
         Some(BlastpRuntimeLookup::Aa(_) | BlastpRuntimeLookup::Compressed(_)) | None => {}
     }
-    let titles = listed_titles.map(database::ListedTitles::held);
-    let utf8 = reads.into_held();
     // The subjects' statistics and the search-space closure borrow the call's values, which the
-    // held call takes.
+    // redone call takes.
     drop(subject_parameters);
     drop(option_space_of);
-    Ok(Some(SearchedCall {
-        requested_formats,
-        query_ids,
-        query_titles,
-        query_lengths,
-        query_frames: query_frames_held,
-        subject_set: subject_set_held,
-        x_meta,
-        subject_titles,
-        gapped_params,
-        gapped_gumbel,
-        contexts,
-        query_batches,
-        query_valid,
-        query_batch_skipped,
-        total_db_len,
-        rps_units,
-        search_spaces,
-        exact_search_spaces,
-        rps_gapped_k,
-        rps_multi_volume,
-        rps_unlisted,
-        phi_call,
-        hit_lists,
-        listed_subjects,
-        titles,
-        utf8,
-        timing,
-        timing_enabled,
-        kappa_range_counters_enabled,
-        t_total,
-        t_search,
-        final_traceback_start,
-        args,
+    Ok(Some(RedoneCall {
+        call: SearchedCall {
+            requested_formats,
+            query_ids,
+            query_titles,
+            query_lengths,
+            query_frames: query_frames_held,
+            subject_set: subject_set_held,
+            x_meta,
+            subject_titles,
+            gapped_params,
+            gapped_gumbel,
+            contexts,
+            query_batches,
+            query_valid,
+            query_batch_skipped,
+            total_db_len,
+            rps_units,
+            search_spaces,
+            exact_search_spaces,
+            rps_gapped_k,
+            rps_multi_volume,
+            rps_unlisted,
+            phi_call,
+            hit_lists,
+            listed_subjects,
+            titles: None,
+            utf8: Default::default(),
+            timing,
+            timing_enabled,
+            kappa_range_counters_enabled,
+            t_total,
+            t_search,
+            final_traceback_start: None,
+            args,
+        },
+        prelim_hitlist_size,
+        sorts_results,
     }))
+}
+
+/// A call's search through its redo (`search_head`): the call as its prefetch and reports read it
+/// (`SearchedCall`) but for the titles of its reported subjects and their reads' record, which its
+/// final stage reads (`search_final`), and what that stage reads besides.
+struct RedoneCall<'a> {
+    call: SearchedCall<'a>,
+    prelim_hitlist_size: usize,
+    sorts_results: bool,
+}
+
+/// The final stage of a call's search (`search_head`'s redone call, `redone`) up to NCBI's reads of
+/// its results' Seq-align ids (the titles of a database's reported subjects,
+/// `database::CallTitles::titles`), with what its prefetch and reports read (`SearchedCall`).
+fn search_final<'a>(
+    redone: RedoneCall<'a>,
+    query_records: &'a [FastaRecord],
+    database: Option<&database::BlastpDatabase>,
+    outputs: &mut ReportOutputs<'_>,
+    reports: &BlastpReports<'_>,
+) -> Result<SearchedCall<'a>> {
+    let RedoneCall {
+        call: mut searched,
+        prelim_hitlist_size,
+        sorts_results,
+    } = redone;
+    let SearchedCall {
+        ref args,
+        ref requested_formats,
+        ref query_batches,
+        rps_multi_volume,
+        ref phi_call,
+        timing_enabled,
+        ref mut hit_lists,
+        ref mut listed_subjects,
+        ..
+    } = searched;
+    let final_traceback_start = blastp_timing_start(timing_enabled);
+    traceback::finish_hit_lists(
+        &args,
+        hit_lists,
+        prelim_hitlist_size,
+        rps_multi_volume,
+        sorts_results,
+    );
+    // NCBI's Seq-aligns of the hit lists (`LocalBlastResults2SeqAlign` below): none for a subject
+    // that the seqid list keeps without a definition line (line DBID item lineless; `-ungapped`:
+    // also under a negative list). psiblast's lists are cut to the preliminary size here; the
+    // formatter's cut to `-max_target_seqs` below takes the Seq-aligns: no place for it there.
+    if let (Some(listed), Some(database)) = (listed_subjects.as_ref(), database) {
+        listed.drop_unaligned(database, hit_lists, !args.ungapped);
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:267-275
+    // A database: the definition lines of the final hit lists are read first, where NCBI
+    // reads the Seq-ids of its Seq-aligns (`database::ListedSubjects::read_titles`), before
+    // the HSPs of score 0 are dropped.
+    // EXPERIMENT (LOSAT_X_BPLISTEDLEAN): the titles of the reported subjects only, and the
+    // letters from the stored residues (`database/x_listed_lean.rs`).
+    let x_listed_lean = database::x_bp_listed_lean();
+    if listed_subjects.is_some() && database.is_some() && x_listed_lean {
+        crate::utils::xreach::x_reach!("LOSAT_X_BPLISTEDLEAN", true);
+    }
+    report_prep::read_shown_residues(
+        &args,
+        reports,
+        query_records,
+        database,
+        &requested_formats,
+        outputs,
+        listed_subjects,
+        &hit_lists,
+        phi_call.as_ref(),
+        x_listed_lean,
+    )?;
+    let reads = database::CallTitles::new(database, &query_batches);
+    let listed_titles = reads.titles(listed_subjects.as_ref(), &hit_lists, x_listed_lean)?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:152-172
+    // NCBI's search reads the Seq-align ids of its results (above), and posts its warning of a
+    // UTF8String header there: where the call's reader messages came before it
+    // (`posts_as_made`, deltablast's calls), the warning is written here, before the
+    // search of the batch's next query, round 1's PSSM files and the batch's prefetch; elsewhere
+    // with the reader messages of the batch, before its first query's report (`report_call`).
+    if posts_as_made(&args) {
+        if let Some((_, posts)) = reads.header_read(args.formatter_app().ncbi_name()) {
+            posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
+    }
+    let titles = listed_titles.map(database::ListedTitles::held);
+    let utf8 = reads.into_held();
+    searched.titles = titles;
+    searched.utf8 = utf8;
+    searched.final_traceback_start = final_traceback_start;
+    Ok(searched)
+}
+
+/// The search of a call (`run_call`) up to NCBI's reads of its results' Seq-align ids (the titles
+/// of a database's reported subjects, `database::CallTitles::titles`), with what its prefetch and
+/// reports read (`SearchedCall`): its search through the redo (`search_head`), then its final stage
+/// (`search_final`); `None` for a call of the preliminary stage only (`PrelimOnly`), which hands its
+/// lists over.
+#[allow(clippy::too_many_arguments)]
+fn search_call<'a>(
+    args: ResolvedBlastpArgs,
+    query_records: &'a [FastaRecord],
+    subject_source: BlastpSubjectSource<'a>,
+    subject_label: &str,
+    outputs: &mut ReportOutputs<'_>,
+    blastp_parallel_pool: &crate::utils::threading::SearchPool<'a>,
+    prelim: Option<PrelimOnly<'a>>,
+    ranges: &BlastpRanges<'_>,
+    reports: &BlastpReports<'_>,
+    x_ahead: x_lookup_ahead::XAheadBlock<'_>,
+) -> Result<Option<SearchedCall<'a>>> {
+    let Some(redone) = search_head(
+        args,
+        query_records,
+        subject_source,
+        subject_label,
+        outputs,
+        blastp_parallel_pool,
+        prelim,
+        ranges,
+        reports,
+        x_ahead,
+    )?
+    else {
+        return Ok(None);
+    };
+    search_final(
+        redone,
+        query_records,
+        subject_source.database(),
+        outputs,
+        reports,
+    )
+    .map(Some)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364,489-490

@@ -1400,6 +1400,21 @@ impl ReopenCerr<'_> {
             Vec::new()
         }
     }
+
+    /// The lines in the two places where such a `CSeqDB` writes them, one of the two empty: at
+    /// its open (where its constructor builds the list), and at its first use of the list (where
+    /// it does not, and it uses the list, `uses`). Its two users write the first, then what they
+    /// open after it, then the second: NCBI's RPS search of a batch
+    /// (`common::database::rps_batch_posts`) and deltablast's PSSM input (`delta_hooks`, the
+    /// profile files).
+    pub fn at_open_and_first_use(&self, uses: bool) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+        let lines = self.lines_if(uses);
+        if self.at_open {
+            (lines, Vec::new())
+        } else {
+            (Vec::new(), lines)
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:375-391

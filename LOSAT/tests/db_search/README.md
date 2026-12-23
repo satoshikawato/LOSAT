@@ -3719,13 +3719,17 @@ whose sequence files are `makeblastdb -dbtype prot -parse_seqids -blastdb_versio
 does): NCBI's PSSM input looks `lcl|qa`'s kept domain hit `gnl|PIG|abc` up after it opens the profile files
 (`CCddInputData::x_FillHitsData`, `CHit::FillData`), the lookup throws `CObject_id::GetId`'s exception on the id itself, and
 NCBI ends with it (exit status 255; outfmt 0 after the prolog, 11 with the error archive, 15 and 16 after their openings).
-`q0a.faa` (`lcl|q0` without a domain hit, then `lcl|qa`) with `BATCH_SIZE=1` (`db.dlz.pig.b1.f0`, `db.dlz.pig.b1.f11`): batch
-1's report, then the exception. `db.dlz.pig.dth.f6` (`-domain_inclusion_ethresh 1e-30`): no domain hit, nothing is looked up,
-exit status 0. Without `.wcounts` NCBI ends with the profile files' error (exit status 3) before any lookup:
-`tests/deltablast_refusals.rs` (`the_profile_files_open_before_the_lookup_of_the_kept_hits`) copies `dpig` without it into
-a temporary directory, and `idlist/dt_sqffn` over `delta/deltatest` without it, whose id list's line NCBI writes once, for
-the domain search: the PSSM input's lookup, which would write it again, comes after the files. dev before the item exited 1 with the exception's text, before the profile files (probes in
-`blastdb-ids-20261021/R/ad124/inv/pig/`).
+`q0a.faa` (`lcl|q0` without a domain hit, then `lcl|qa`) with `BATCH_SIZE=1` (`db.dlz.pig.b1.f0`, `.b1.f5`, `.b1.f7`,
+`.b1.f8`, `.b1.f11`, `.b1.f18`): batch 1's report (outfmt 8: no byte, `lcl|q0` has no hit), then the exception; with
+`-num_iterations 2` (`db.dlz.pig.it2.f0`, `.it2.f11`; each query its own rounds): `lcl|q0`'s report or archive, then the
+exception or the error archive; with `PRE_FETCH_SEQS_LIMIT=0` in one batch (`db.dlz.pig.pf0.f0`): the prolog, then the
+exception. NCBI's runs at `-num_threads 4` write the 1-thread bytes (no `n4` freeze). `db.dlz.pig.dth.f6`
+(`-domain_inclusion_ethresh 1e-30`, a guard): no domain hit, nothing is looked up, exit status 0. Without `.wcounts` NCBI
+ends with the profile files' error (exit status 3) before any lookup: `tests/deltablast_refusals.rs`
+(`the_profile_files_open_before_the_lookup_of_the_kept_hits`) copies `dpig` without it into a temporary directory, and
+`idlist/dt_sqffn` over `delta/deltatest` without it, whose id list's line NCBI writes once, for the domain search: the PSSM
+input's lookup, which would write it again, comes after the files. dev before the item exited 1 with the exception's text,
+before the profile files (probes in `blastdb-ids-20261021/R/ad124/inv/pig/`).
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

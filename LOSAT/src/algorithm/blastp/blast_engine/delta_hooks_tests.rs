@@ -156,8 +156,10 @@ fn fill_oids_throws_ncbis_exception_of_the_id_in_the_hits_order() {
             ncbi,
             "{name}"
         );
-        // Ids that find their own profiles, one of them for two hits; no hit at all.
+        // Ids that find their own profiles, one of them for two adjacent hits (one lookup) and a
+        // third hit after another profile's (looked up again); no hit at all.
         fill(vec![
+            hit(ordinal(1), 1),
             hit(ordinal(1), 1),
             hit(ordinal(0), 0),
             hit(ordinal(1), 1),

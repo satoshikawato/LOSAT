@@ -730,15 +730,17 @@ impl DeltaRun {
         // O4-6 of line RG-F3), else at the first lookup, after the files: without `.wcounts` NCBI
         // writes the domain search's line, then the files' error (probe `dtn.nowc` of line DBID
         // item dlzpig255).
-        let reopen = side.database.seqdb().reopen_cerr();
-        crate::report::diag_log::Posts::cerr(reopen.lines_if(false))
+        let (at_open, at_first_use) = side
+            .database
+            .seqdb()
+            .reopen_cerr()
+            .at_open_and_first_use(!hits.is_empty());
+        crate::report::diag_log::Posts::cerr(at_open)
             .write(&mut *diagnostics, args.archive.as_ref())?;
         // The files open after the domain search, also for a query without a hit.
         let files = side.profile_files()?;
-        if !reopen.at_open {
-            crate::report::diag_log::Posts::cerr(reopen.lines_if(!hits.is_empty()))
-                .write(&mut *diagnostics, args.archive.as_ref())?;
-        }
+        crate::report::diag_log::Posts::cerr(at_first_use)
+            .write(&mut *diagnostics, args.archive.as_ref())?;
         fill_oids(side.database.seqdb(), &hits)?;
         let msa = cdd_input::build_msa(letters, &hits, &files, range_start)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:412-445
@@ -995,11 +997,13 @@ impl DomainSide {
 /// `CCddInputData::x_FillHitsData` after the profile files open: each kept hit's Seq-align id
 /// looked up in the domain database `seqdb` (`CHit::FillData`'s `SeqidToOid`), in the hits' order,
 /// whose OID's columns the PSSM reads. A lookup that throws on the id
-/// (`SeqidLookup::throws_on_id`: a `PIG` or `BL_ORD_ID` id with a string tag) ends the run with
-/// NCBI's exception (`cli::NativeError::exception`, exit status 255), one that fails on a file
-/// with the reader's error (`common::database::database_error_of`); an id that finds another
+/// (`SeqidLookup::throws_on_id`, such as on a `PIG` or `BL_ORD_ID` id with a string tag) ends the
+/// run with NCBI's exception (`cli::NativeError::exception`, exit status 255), one that fails on a
+/// file with the reader's error (`common::database::database_error_of`); an id that finds another
 /// profile or none is LOSAT's refusal (NCBI reads another profile's columns). One lookup for each
-/// profile: its hits have one id.
+/// run of hits of one profile: `cdd_input::remove_multiple_cd_hits` sorts the hits by id and a
+/// profile's hits have one id (a later run of the same profile looks it up again, with the same
+/// answer).
 fn fill_oids(seqdb: &crate::seqdb::SeqDb, hits: &[Hit]) -> Result<()> {
     use crate::algorithm::common::database::database_error_of;
     use crate::cli::NativeError;
@@ -1009,11 +1013,12 @@ fn fill_oids(seqdb: &crate::seqdb::SeqDb, hits: &[Hit]) -> Result<()> {
     let lookup = seqdb
         .seqid_lookup()
         .map_err(|error| database_error_of(&error, "DELTABLAST"))?;
-    let mut looked_up = std::collections::BTreeSet::new();
+    let mut previous = None;
     for hit in hits {
-        if !looked_up.insert(hit.oid) {
+        if previous == Some(hit.oid) {
             continue;
         }
+        previous = Some(hit.oid);
         let found = match lookup.seqid_to_oid(&hit.id) {
             Ok(found) => found,
             Err(error) => {

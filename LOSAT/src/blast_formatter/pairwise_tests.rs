@@ -497,6 +497,7 @@ fn plan_of(
         !joined_aligns.is_empty() || bioseq_in_hits(runs[..hits].iter().copied().enumerate());
     PlannedQuery {
         aligns: Vec::new(),
+        shown_end: align_s_idx.len(),
         align_s_idx,
         runs,
         rows: Vec::new(),
@@ -1458,4 +1459,60 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
     // Found by its other id.
     plan.run_ids[1] = &NM;
     assert!(plan.runs_differ(&[gi, record]));
+}
+
+/// `prune_end` of Seq-aligns given by their subjects: `Some(n)` a Seq-align of the subject
+/// `gi|n`, `None` one of discontinuous segments.
+fn pruned(subjects: &[Option<i64>], number: usize) -> usize {
+    let ids: Vec<Option<ParsedSeqId>> = subjects.iter().map(|s| s.map(ParsedSeqId::Gi)).collect();
+    prune_end(ids.iter().map(Option::as_ref), number)
+}
+
+// NCBI's alignment display takes a Seq-align of discontinuous segments wherever its count reaches
+// it: it counts one subject and is kept past `-num_alignments`, and the ids' comparison passes
+// over it (NCBI BLAST+ 2.17.0: with `-num_alignments 1` it shows Subject_9's run and the Disc-seg
+// after it, line WQA item D43-discqa, rows q_one_3_nd0na1, D_3_na1).
+#[test]
+fn prune_end_keeps_discontinuous_segments_as_ncbi_prune_seqalign() {
+    // A Disc-seg after the cut is never reached.
+    assert_eq!(pruned(&[Some(1), Some(2), None], 1), 1);
+    // A Disc-seg right after the last run is kept; the run of its own subject after it is not.
+    assert_eq!(pruned(&[Some(9), None, Some(9)], 1), 2);
+    assert_eq!(pruned(&[Some(9), None, Some(7)], 1), 2);
+    // The id after a Disc-seg is compared with the one before it: `gi|7` after `gi|7` adds no
+    // subject, but the count already passed the cut there.
+    assert_eq!(pruned(&[Some(7), None, Some(7)], 1), 2);
+    assert_eq!(pruned(&[Some(7), None, Some(7), Some(7)], 2), 4);
+    assert_eq!(pruned(&[Some(7), None, Some(7), Some(1)], 2), 3);
+    // Disc-segs in a row are each kept.
+    assert_eq!(pruned(&[Some(1), None, None, None, Some(2)], 1), 4);
+    // A Disc-seg first counts one: the first other Seq-align passes the cut.
+    assert_eq!(pruned(&[None, Some(1), Some(1), Some(2)], 1), 1);
+    assert_eq!(pruned(&[None, Some(1), Some(1), Some(2)], 2), 3);
+    // q_split (line WQA item D43-discqa): Subject_9, a Disc-seg of Subject_7, Subject_7's
+    // Seq-align, Subject_1; NCBI cuts Subject_7's Seq-align at `-num_alignments 2` and keeps it
+    // at 3.
+    let q_split = [Some(9), None, Some(7), Some(1)];
+    assert_eq!(pruned(&q_split, 2), 2);
+    assert_eq!(pruned(&q_split, 3), 3);
+    assert_eq!(pruned(&q_split, 4), 4);
+    // `-num_alignments 0`: no other Seq-align, but a Disc-seg first is kept.
+    assert_eq!(pruned(&[Some(1)], 0), 0);
+    assert_eq!(pruned(&[None, Some(1)], 0), 1);
+    assert_eq!(pruned(&[], 3), 0);
+}
+
+// Without discontinuous segments `PruneSeqalign` cuts at the first Seq-align of the run
+// `-num_alignments` (a run opens where an id does not match the one before).
+#[test]
+fn prune_end_without_discontinuous_segments_is_the_runs_cut() {
+    let subjects = [Some(1), Some(1), Some(2), Some(3), Some(3), Some(1)];
+    let align_s_idx = [0usize, 0, 1, 2, 2, 3];
+    for number in 0..6 {
+        assert_eq!(
+            pruned(&subjects, number),
+            align_s_idx.partition_point(|&s_idx| s_idx < number),
+            "-num_alignments {number}"
+        );
+    }
 }

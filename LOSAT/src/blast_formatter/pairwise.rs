@@ -307,6 +307,15 @@ impl<'a> MaskIdCheck<'a> {
 struct PlannedQuery<'a> {
     aligns: Vec<ReadAlign<'a>>,
     align_s_idx: Vec<u32>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1556
+    /// Without a sort, the Seq-aligns that NCBI's alignment display takes under `-num_alignments`
+    /// (`aligns[..shown_end]`, `PruneSeqalign`, `prune_end`): the runs before `-num_alignments`,
+    /// and a Disc-seg that the count reaches past them.
+    #[expect(
+        dead_code,
+        reason = "the plan of the parts (D43-discqa step 4) reads it"
+    )]
+    shown_end: usize,
     runs: Vec<u32>,
     /// The query of each Seq-align (`ScopeBioseqs::row_query`, an index of `QueryLookups::entry`),
     /// whose letters its alignment shows; the block's own for an archive of query Bioseqs.
@@ -1308,7 +1317,7 @@ pub(super) fn print_object(
         if table_steps && (check_table_eager || end.is_some()) {
             catch_up_tables!(runs.len());
         } else if has_disc {
-            // Only under a sort (unsorted, the loop refuses one where the table does not run).
+            // Under a sort, or unsorted without the table (the loop refuses those of `-outfmt 0`).
             catch_up_tables!(0);
             // The table runs unless the sort puts a `type global` Seq-align first; where the sort
             // stops at a read (a Disc-seg's columns, `front_global`), so does the report.
@@ -1392,6 +1401,7 @@ pub(super) fn print_object(
         let joined_aligns = joined.append_to(&mut runs, &mut run_ids);
         let hits_by_runs = held_in_hits || !joined_aligns.is_empty();
         planned.push(PlannedQuery {
+            shown_end: shown_end(&aligns, formatting.counts.num_alignments),
             aligns,
             align_s_idx,
             runs,
@@ -3690,6 +3700,54 @@ fn disc_display_refusal() -> anyhow::Error {
     refused(
         "a discontinuous Seq-align that NCBI BLAST+'s description table does not read, which \
          its alignment display reads",
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1556
+/// How many of a query's Seq-aligns, in their order, NCBI's alignment display takes under
+/// `-num_alignments` `number` (`PruneSeqalign`), from the subject id of each (`GetSeq_id` of row 1,
+/// `None` for discontinuous segments). A Seq-align of discontinuous segments counts one subject,
+/// is taken wherever the walk reaches it and is passed over by the ids' comparison; any other
+/// counts one where it is the first such or its id does not `Match` that of the one such before
+/// it, and the walk stops before it where the count passes `number`.
+fn prune_end<'i>(
+    subject_ids: impl IntoIterator<Item = Option<&'i ParsedSeqId>>,
+    number: usize,
+) -> usize {
+    let mut previous: Option<&ParsedSeqId> = None;
+    let mut num_align = 0usize;
+    let mut end = 0;
+    for subject_id in subject_ids {
+        match subject_id {
+            None => num_align += 1,
+            Some(id) => {
+                if previous.is_none_or(|previous| compare(id, previous) != Sic::Yes) {
+                    num_align += 1;
+                }
+                if num_align > number {
+                    break;
+                }
+                previous = Some(id);
+            }
+        }
+        end += 1;
+    }
+    end
+}
+
+/// `PlannedQuery::shown_end` of a query's Seq-aligns `aligns` under `-num_alignments`
+/// `num_alignments`: `prune_end` of their subject ids. Without discontinuous segments that is the
+/// first Seq-align of the run `num_alignments` (a run opens where an id does not match the one
+/// before).
+fn shown_end(aligns: &[ReadAlign<'_>], num_alignments: usize) -> usize {
+    prune_end(
+        aligns.iter().map(|align| match align.variant() {
+            "disc" => None,
+            // Read in the plan (a Seq-align whose ids do not read ends the query before it).
+            _ => align.seq_id(1).ok(),
+        }),
+        num_alignments,
     )
 }
 

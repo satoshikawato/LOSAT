@@ -1505,16 +1505,21 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     assert!(lines[3].contains("NM_100000.1"), "{text:?}");
     assert!(!text.contains("NM_100001"), "{text:?}");
     let mut out = Vec::new();
-    write_database_subject_alignments_part(
+    write_subject_alignments_part(
         &mut out,
         None,
-        DatabaseHeading::loaded(parsed[1].as_deref().unwrap(), false, 2, true),
+        &|_| {
+            SubjectHeading::Database(DatabaseHeading::loaded(
+                parsed[1].as_deref().unwrap(),
+                false,
+                2,
+                true,
+            ))
+        },
         false,
-        &parsed,
-        None,
+        (&parsed, None),
         AlignIds::NONE,
-        &hits[&1],
-        &[1, 2],
+        (&hits[&1], &[1, 2]),
         0..2,
         None,
         &mut crate::report::query_warnings::ReportHooks::new(

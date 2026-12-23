@@ -442,16 +442,19 @@ fn heading_of(title: &[u8]) -> String {
     });
     hit.subject_length = Some(142);
     let mut written = Vec::new();
-    write_database_subject_alignments_part(
+    write_subject_alignments_part(
         &mut written,
         None,
-        DatabaseHeading::Title(title, &crate::report::defline::UNNAMED_SOURCE),
+        &|_| {
+            SubjectHeading::Database(DatabaseHeading::Title(
+                title,
+                &crate::report::defline::UNNAMED_SOURCE,
+            ))
+        },
         true,
-        &[],
-        None,
+        (&[], None),
         AlignIds::NONE,
-        &[&hit],
-        &[0],
+        (&[&hit], &[0]),
         0..1,
         None,
         &mut crate::report::query_warnings::ReportHooks::new(
@@ -2012,16 +2015,14 @@ fn later_part_html_posts_wait_for_first_shown_hsp_with_class_n() {
                 Ok(())
             };
             let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
-            write_database_subject_alignments_part(
+            write_subject_alignments_part(
                 &mut out,
                 None,
-                DatabaseHeading::Title(&[], &bad_source),
+                &|_| SubjectHeading::Database(DatabaseHeading::Title(&[], &bad_source)),
                 false,
-                &[],
-                Some(&[0]),
+                (&[], Some(&[0])),
                 AlignIds::NONE,
-                &hits,
-                &indices,
+                (&hits, &indices),
                 part.clone(),
                 Some(html),
                 &mut hook,
@@ -2133,16 +2134,14 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
             };
             let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
             if is_db {
-                write_database_subject_alignments_part(
+                write_subject_alignments_part(
                     &mut out,
                     None,
-                    DatabaseHeading::Title(b"a0_r2", &source),
+                    &|_| SubjectHeading::Database(DatabaseHeading::Title(b"a0_r2", &source)),
                     false,
-                    &[],
-                    Some(&[0]),
+                    (&[], Some(&[0])),
                     AlignIds::NONE,
-                    &hits,
-                    &indices,
+                    (&hits, &indices),
                     part.clone(),
                     Some(html),
                     &mut hook,
@@ -2309,6 +2308,65 @@ fn a_skipped_hsp_of_a_joined_hit_names_its_own_subject() {
     )
     .unwrap();
     assert_eq!(String::from_utf8_lossy(&out), format!("<hsp 0>\n{skipped}"));
+}
+
+// NCBI BLAST+ 2.17.0 tblastn -in_pssm of the molecule `other` -db d63pv/nv6 -sorthits 2 and
+// psiblast -in_pssm of it -subject d63pv/pdb.faa (rows db.d63pv.tblastn.oth_s2,
+// db.d63pv.psiblast.oth_pdb): where the query cannot be read, the line in place of each HSP of
+// a hit of two sequences whose ids match names that HSP's own sequence (`1ABC` x 5, then
+// `1ABC_A` x 5), as the catch writes the subject id of each Seq-align (showalign.cpp:1976-1981).
+#[test]
+fn an_unreadable_query_s_line_names_each_hsp_s_own_subject_in_a_joined_hit() {
+    let owned: Vec<PairwiseHit> = [0, 0, 1, 1]
+        .into_iter()
+        .map(|s_idx| {
+            let mut hit = PairwiseHit::from(make_hit());
+            hit.hit.s_idx = s_idx;
+            hit.subject_length = Some(59);
+            hit
+        })
+        .collect();
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let indices: Vec<HspIndex> = (0..hits.len()).collect();
+    let line = |id: &str| {
+        format!("Sequence with id {id} no longer exists in database...alignment skipped\n")
+    };
+    for (query, [first, second]) in [
+        (UnreadableQuery::default(), ["Subject_1", "Subject_2"]),
+        (
+            UnreadableQuery {
+                oids: Some(Arc::from([45_u32, 481])),
+            },
+            ["BL_ORD_ID:45", "BL_ORD_ID:481"],
+        ),
+    ] {
+        let expected = [first, first, second, second].map(line).concat();
+        for parts in [
+            vec![0..4],
+            vec![0..1, 1..4],
+            vec![0..2, 2..4],
+            vec![0..3, 3..4],
+        ] {
+            let mut out = Vec::new();
+            for part in parts {
+                query
+                    .write_part(
+                        &mut out,
+                        None,
+                        true,
+                        &[],
+                        (&hits, &indices),
+                        part,
+                        &mut crate::report::query_warnings::ReportHooks::new(
+                            &mut crate::report::query_warnings::no_places,
+                            false,
+                        ),
+                    )
+                    .unwrap();
+            }
+            assert_eq!(String::from_utf8_lossy(&out), expected);
+        }
+    }
 }
 
 #[test]

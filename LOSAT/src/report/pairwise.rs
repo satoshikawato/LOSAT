@@ -198,27 +198,6 @@ impl PairwiseConfig {
         self.rows_nucleotide
             .unwrap_or_else(|| self.nucleotide_display())
     }
-
-    /// The Seq-id text of NCBI's line in place of each alignment of the subject `s_idx` where the
-    /// query's sequence cannot be read (`UnreadableQuery`); `None` for a readable query.
-    fn unreadable_query_id(
-        &self,
-        parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-        s_idx: u32,
-    ) -> Option<Vec<u8>> {
-        self.unreadable_query
-            .as_ref()
-            .map(|query| query.skipped_id(parsed, s_idx))
-    }
-
-    /// The OIDs that the ids of an unreadable query's lines read (`UnreadableQuery::oids`), for
-    /// the line of each HSP skipped before the display (`write_hsp_skipped`), whose subject can be
-    /// another than the heading's.
-    fn unreadable_query_oids(&self) -> Option<&[u32]> {
-        self.unreadable_query
-            .as_ref()
-            .and_then(|query| query.oids.as_deref())
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:108-140
@@ -231,7 +210,8 @@ impl PairwiseConfig {
 /// `Sequence with id <id> no longer exists in database...alignment skipped` for each HSP, no
 /// heading and no score lines: the same line as where a heading's title cannot be made
 /// (`write_skipped_alignment`), for every subject, so the Seq-id text of each subject's
-/// Seq-align id is the one thing to know of it (`skipped_id`).
+/// Seq-align id is the one thing to know of it (`skipped_id`), each HSP's that of its own
+/// subject (`write_part`).
 #[derive(Clone, Debug, Default)]
 pub struct UnreadableQuery {
     /// The OIDs of a database's listed subjects by subject index (`ListedSubjects::ordinals` in
@@ -251,6 +231,47 @@ impl UnreadableQuery {
         s_idx: u32,
     ) -> Vec<u8> {
         subject_skipped_id(parsed, self.oids.as_deref(), s_idx)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+    /// The lines in place of the alignments of the HSPs `part` of a hit (`hits`, `hsp_indices`;
+    /// `protein`: BLASTP's and PSIBLAST's, not TBLASTN's): each HSP's line names the Seq-id text of
+    /// its own Seq-align (the catch writes `GetSeqId(1)` of the alignment that threw), the id of
+    /// its own subject (`skipped_id` of `hit.s_idx`), so that in a hit of sequences whose ids
+    /// `Match` (`QuerySections::joins`, `rejoins`) the HSPs of each sequence name that sequence.
+    /// Written by `write_subject_alignments_part` with each subject's `DatabaseHeading::Skipped`
+    /// (no heading started, `HeadingStarts::Never`), so the probe marks one empty heading for each
+    /// subject tried, as for a load that throws.
+    #[allow(clippy::too_many_arguments)]
+    fn write_part<W: Write>(
+        &self,
+        writer: &mut W,
+        probe: Option<&mut FormatProbe<'_>>,
+        protein: bool,
+        parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        (hits, hsp_indices): (&[&PairwiseHit], &[HspIndex]),
+        part: std::ops::Range<usize>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
+    ) -> io::Result<()> {
+        let mut ids = std::collections::BTreeMap::new();
+        for hit in hits {
+            let s_idx = hit.hit.s_idx;
+            ids.entry(s_idx)
+                .or_insert_with(|| self.skipped_id(parsed, s_idx));
+        }
+        write_subject_alignments_part(
+            writer,
+            probe,
+            &|s_idx| SubjectHeading::Database(DatabaseHeading::Skipped(&ids[&s_idx])),
+            protein,
+            (parsed, self.oids.as_deref()),
+            AlignIds::NONE,
+            (hits, hsp_indices),
+            part,
+            None,
+            place,
+            |_, _, _| unreachable!("a skipped alignment is written by its line"),
+        )
     }
 }
 
@@ -1162,7 +1183,7 @@ pub fn write_subject_header<W: Write>(
 /// The alignments of the HSPs `part` of the hit's (`hits`, `hsp_indices`; the heading with the
 /// first); the parts of `0..hits.len()` in order write its bytes (`x_pairwise_par`'s pieces). The
 /// heading of each subject is `heading_of` of its index (a `-subject` record's, as above, or a
-/// database sequence's, `write_database_subject_alignments_part`). Each HSP shown tries the heading
+/// database sequence's, `write_database_subject_heading`). Each HSP shown tries the heading
 /// of its own subject until one is made (`x_pairwise_par::heading_state`, the one owner of the
 /// hit's headings): in a hit of subjects whose ids `Match` (`QuerySections::joins`), the HSPs of
 /// another subject after a heading that throws try that subject's heading, which may be made. A
@@ -1479,7 +1500,7 @@ fn group_heading<'g>(
 /// The alignments of the HSPs `part` of hit `key` of `group` (its heading with the first): the
 /// heading, that of the subject of the hit's first shown HSP (`QueryGroup::heading_subject`), is
 /// `heading_of(key, s_idx)` of that subject `s_idx` (a database heading or a `-subject` record's,
-/// `write_database_subject_alignments_part`, `write_subject_alignments_part`; `records`: the
+/// `write_database_subject_heading`, `write_subject_alignments_part`; `records`: the
 /// `-subject` records' parsed Seq-ids), or of another subject the hit shows whose HSP tries its
 /// own heading after one that throws (`x_pairwise_par::heading_state`), each HSP by `write_hsp`. With `-html` (`config.html`, the
 /// report's links) the heading's rank counts the headings of the subjects before it
@@ -1609,22 +1630,15 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
     place: super::query_warnings::ReportHook<'_, '_, W>,
     decoration: &D,
 ) -> io::Result<()> {
-    let s_idx = group.heading_subject(key);
-    if let Some(id) = config.unreadable_query_id(parsed_subjects, s_idx) {
-        return write_database_subject_alignments_part(
+    if let Some(query) = &config.unreadable_query {
+        return query.write_part(
             writer,
             probe,
-            DatabaseHeading::Skipped(&id),
             true,
             parsed_subjects,
-            config.unreadable_query_oids(),
-            AlignIds::NONE,
-            &group.subject_hits[&key],
-            &group.subject_hit_indices[&key],
+            (&group.subject_hits[&key], &group.subject_hit_indices[&key]),
             part,
-            None,
             place,
-            |_, _, _| unreachable!("a skipped alignment is written by its line"),
         );
     }
     write_subject_part(
@@ -1670,58 +1684,6 @@ fn write_heading_lines<W: Write>(
     writeln!(writer)
 }
 
-/// The alignments of one database subject (an `-db` search) in outfmt 0: each HSP by
-/// `write_hsp`, the first one after the subject's heading. The heading of a sequence that
-/// has a BLAST definition line with the id `gnl|BL_ORD_ID|n` is `>` and the stored title
-/// (no id and no space), or the title that `GenerateDefline` makes when the stored one is
-/// empty, wrapped as every heading, then `Length=`. `probe` marks the heading and each
-/// HSP without changing the written bytes.
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2249-2254
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2383-2386
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2421-2422
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2461-2479
-/// Nothing was written after `>` for a `BL_ORD_ID` id, so `tellp()` is 1 and no space
-/// follows it. A stored title is a VisibleString (bytes from ' ' to '~'); the title that
-/// `GenerateDefline` makes of an empty one from a name of the taxonomy database that NCBI
-/// cannot decode throws, and NCBI's line in place of each alignment is written instead
-/// (`DatabaseHeading::skipped_id`). `protein` is the database's molecule type (BLASTP and
-/// BLASTN share this heading).
-///
-/// The alignments of the HSPs `part` of the subject's (the heading `title` with the first) by
-/// `write_subject_alignments_part`, every HSP's heading `title` (one subject's hit, or every
-/// alignment's line where the query cannot be read, `DatabaseHeading::Skipped`).
-#[allow(clippy::too_many_arguments)]
-fn write_database_subject_alignments_part<W: Write>(
-    writer: &mut W,
-    probe: Option<&mut FormatProbe<'_>>,
-    title: DatabaseHeading<'_>,
-    protein: bool,
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    oids: Option<&[u32]>,
-    align_ids: AlignIds<'_>,
-    hits: &[&PairwiseHit],
-    hsp_indices: &[HspIndex],
-    part: std::ops::Range<usize>,
-    html: Option<HtmlHeading<'_>>,
-    place: super::query_warnings::ReportHook<'_, '_, W>,
-    write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
-) -> io::Result<()> {
-    write_subject_alignments_part(
-        writer,
-        probe,
-        &|_| SubjectHeading::Database(title),
-        protein,
-        (parsed, oids),
-        align_ids,
-        (hits, hsp_indices),
-        part,
-        html,
-        place,
-        write_hsp,
-    )
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
 /// The Seq-align ids of a query's HSPs that a report holds (`PairwiseConfig::seq_align_ids`):
 /// NCBI's line in place of an alignment (`write_skipped_alignment`) names the subject row of
@@ -1765,9 +1727,9 @@ fn write_hsp_skipped<W: Write>(
 /// NCBI names the subject row of that alignment's own Seq-align (`CAlnVec::GetSeqId` of row 1,
 /// `GetSeqIdString`), so the line names the Seq-align id where the report holds it
 /// (`align_ids`), else `id`, the Seq-id text of the HSP's own subject: for an HSP skipped before
-/// the display (`write_hsp_skipped`), or for one whose try of its own subject's heading throws
+/// the display (`write_hsp_skipped`), for one whose try of its own subject's heading throws
 /// (`write_subject_alignments_part`, `DatabaseHeading::skipped_id`, `Subject_N` of a `-subject`
-/// record).
+/// record), or for every HSP where the query cannot be read (`UnreadableQuery::write_part`).
 fn write_skipped_alignment<W: Write>(
     writer: &mut W,
     (align_ids, hsp): (AlignIds<'_>, HspIndex),
@@ -1986,10 +1948,25 @@ pub fn stored_source(
         .unwrap_or(&super::defline::UNNAMED_SOURCE)
 }
 
-/// The heading `heading` of database sequence `s_idx`'s alignments
-/// (`write_database_subject_alignments_part`): its definition-line lines (`DatabaseHeading::write_lines`), then `Length=` when the length (`length`) is
-/// known, and one blank line; or nothing, and the Seq-id text of NCBI's line in place of each
-/// alignment, where NCBI cannot make the heading's title.
+/// The heading `heading` of database sequence `s_idx`'s alignments (a `-db` search's subject,
+/// `SubjectHeading::Database`, written by `write_subject_alignments_part` before the first HSP
+/// shown): its definition-line lines (`DatabaseHeading::write_lines`), then `Length=` when the
+/// length (`length`) is known, and one blank line; or nothing, and the Seq-id text of NCBI's line
+/// in place of each alignment, where NCBI cannot make the heading's title. The heading of a
+/// sequence that has a BLAST definition line with the id `gnl|BL_ORD_ID|n` is `>` and the stored
+/// title (no id and no space), or the title that `GenerateDefline` makes when the stored one is
+/// empty, wrapped as every heading.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2249-2254
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2383-2386
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2421-2422
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2461-2479
+/// Nothing was written after `>` for a `BL_ORD_ID` id, so `tellp()` is 1 and no space
+/// follows it. A stored title is a VisibleString (bytes from ' ' to '~'); the title that
+/// `GenerateDefline` makes of an empty one from a name of the taxonomy database that NCBI
+/// cannot decode throws, and NCBI's line in place of each alignment is written instead
+/// (`DatabaseHeading::skipped_id`). `protein` is the database's molecule type (BLASTP and
+/// BLASTN share this heading).
 fn write_database_subject_heading<W: Write>(
     writer: &mut W,
     heading: DatabaseHeading<'_>,
@@ -6716,7 +6693,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         // The HSP header: the raw score alone under matrix-only scoring (`write_score_line`).
         let raw_only = self.report.intro.matrix_only;
         // A database sequence's heading is its stored title after `>` (a `BL_ORD_ID`
-        // id is not shown), as BLASTP's (`write_database_subject_alignments_part`), or the lines
+        // id is not shown), as BLASTP's (`write_database_subject_heading`), or the lines
         // of the definition lines of one with parsed Seq-ids.
         let report = self.report;
         // A found query's record in its subject's place (line RG item X7-3, `FoundRecords`).
@@ -7883,24 +7860,18 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let (config, s_idx) = (self.config, group.heading_subject(key));
+        let config = self.config;
         // A PSSM query whose letters the display cannot read (`UnreadableQuery`): NCBI's line in
         // place of each alignment.
-        if let Some(id) = config.unreadable_query_id(self.parsed_subjects, s_idx) {
-            return write_database_subject_alignments_part(
+        if let Some(query) = &config.unreadable_query {
+            return query.write_part(
                 writer,
                 probe,
-                DatabaseHeading::Skipped(&id),
                 false,
                 self.parsed_subjects,
-                config.unreadable_query_oids(),
-                AlignIds::NONE,
-                &group.subject_hits[&key],
-                &group.subject_hit_indices[&key],
+                (&group.subject_hits[&key], &group.subject_hit_indices[&key]),
                 part,
-                None,
                 place,
-                |_, _, _| unreachable!("a skipped alignment is written by its line"),
             );
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3650-3668:
@@ -8344,7 +8315,7 @@ impl BlastxSections<'_> {
     /// BLASTP's, BLASTN's and TBLASTN's `-db` reports), or the lines of the definition lines of a
     /// sequence with parsed Seq-ids (also a `-subject` record's), or NCBI's line in place of each
     /// alignment where it cannot make the heading's title
-    /// (`write_database_subject_alignments_part`); a `-subject` record's is the title that
+    /// (`write_database_subject_heading`); a `-subject` record's is the title that
     /// `GenerateDefline` makes (flags 0, `write_subject_alignments_part`).
     fn write_part<W: Write>(
         &self,

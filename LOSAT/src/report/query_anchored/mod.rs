@@ -98,6 +98,33 @@ impl HspStrands {
             frame
         }
     }
+
+    /// The strands of an HSP whose translated query row has a strand other than plus and minus in
+    /// its archive's Seq-align (`PairwiseConfig::strandless_query_rows`), made in the plus frame
+    /// of the row's low end (as its rows show, `blast_formatter::pairwise::hsp_core`):
+    /// `s_GetStdsegMasterFrame` reads every strand but plus as minus, so the HSP's group is the
+    /// minus frame of the row's high end `high` (1-based) in the query's record of `length`
+    /// nucleotides. A row that starts with a gap keeps the minus frame of the record's length
+    /// (`master_frame`; its first interval reads no strand): the frame that the plus frame of the
+    /// row gave is negative only there. NCBI BLAST+ 2.17.0 groups such BLASTX and TBLASTX HSPs
+    /// under -1, -2 and -3.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:427-438
+    pub(crate) fn strandless_query(self, high: usize, length: usize) -> Self {
+        if self.query_frame <= 0 {
+            return self;
+        }
+        let frame = crate::report::tabular_seqalign::frame(
+            high as i64 - 1,
+            crate::report::serial::seqalign::Strand::Minus,
+            length.max(high) as i64,
+            crate::core::subject_pos::AlignRow::Query,
+        );
+        Self {
+            query_frame: frame as i8,
+            ..self
+        }
+    }
 }
 
 /// One HSP of a section (`Hsps::iter`): the key of its query row's sequence (`Query` but for
@@ -486,7 +513,9 @@ impl Hsps {
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2006-2041
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-450
     /// The query's first Std-seg holds the HSP's first letter on the query's strand: its frame is
-    /// that of the HSP in the query's record (`HspStrands::query_frame`, which the program gives).
+    /// that of the HSP in the query's record (`HspStrands::query_frame`, which the program gives),
+    /// except for a query row of neither strand, which is shown in a plus frame and grouped under
+    /// a minus one (`HspStrands::strandless_query`).
     /// A BLASTX Dense-seg without widths (`HspStrands::no_widths`, an HSP of length 0) is in the
     /// first group (the `else` above).
     fn groups(&self) -> [Vec<usize>; K_NUM_FRAME] {

@@ -3059,9 +3059,9 @@ fn translated_sections_read_the_found_record_in_a_subjects_place() {
             .expect("hits");
             let records = (&parsed[..], records, None);
             match program {
-                "blastx" => blastx_section_hsps(1, &group, records, |_| false),
+                "blastx" => blastx_section_hsps(1, &group, records, |_| false, &[]),
                 "tblastn" => tblastn_section_hsps(1, &group, records, |_| false),
-                _ => tblastx_section_hsps(1, &group, records, |_| false, 30),
+                _ => tblastx_section_hsps(1, &group, records, |_| false, 30, &[]),
             }
         };
         assert!(!section(FoundRecords::new(&found)).is_empty(), "{program}");
@@ -3158,9 +3158,9 @@ fn subjects_found_as_one_query_share_its_row() {
             let is_query = |s_idx: u32| own && s_idx != 1;
             let records = (&parsed[..], FoundRecords::new(&found), None);
             let hsps = match program {
-                "blastx" => blastx_section_hsps(3, &group, records, is_query),
+                "blastx" => blastx_section_hsps(3, &group, records, is_query, &[]),
                 "tblastn" => tblastn_section_hsps(3, &group, records, is_query),
-                "tblastx" => tblastx_section_hsps(3, &group, records, is_query, 30),
+                "tblastx" => tblastx_section_hsps(3, &group, records, is_query, 30, &[]),
                 _ => blastp_section_hsps(
                     3,
                     &group,

@@ -2026,8 +2026,8 @@ fn pairwise_hits(
                     sum_n: Some(SumN::Linked(linked.num)),
                     // No reader of these rows needs their gap residues (a PSSM query's): their
                     // end gaps come from the edit script (`pairwise::row_spans`).
-                    subject_stored_gaps: Vec::new(),
-                    query_stored_gaps: Vec::new(),
+                    subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+                    query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
                     query_case: query_letters.case(),
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:519-531
                     // The Seq-align's `num_ident` (`tabular.rs`, the outfmt 8 / 11 / 12
@@ -2150,7 +2150,12 @@ fn found_query_rows(
         subject: held(found.letters(), 0)?,
         codes: [None, Some(display)],
     };
-    Ok((read_aln_rows(&aln, &letters)?, frame, length))
+    // The rows' letters alone: TBLASTN's rows keep no stored gaps (`subject_stored_gaps`).
+    Ok((
+        read_aln_rows(&aln, &letters)?.map(|rows| rows.letters),
+        frame,
+        length,
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1490-1589;

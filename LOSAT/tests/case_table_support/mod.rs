@@ -5,15 +5,15 @@
 //! file `cases.d/<name>.tsv` in the byte order of `<name>`, all of one row form: a name, a tab,
 //! then what the reader reads (lines that start with `#` and empty lines are not rows).
 //!
-//! A pull request that adds rows writes them into a file of its own, `cases.d/<item>.tsv`
-//! (one file name: a branch name has its `/` written `-`), so that two pull requests that add rows change different files. Rows added at
-//! the end of `cases.tsv` made every other open pull request that added rows there conflict when
-//! one of them merged (2026-12-23, line RG-KB: 6 of the line's 9 branches, each a new dev merge
-//! and CI run). Each row has a name of its own, the name of its NCBI output `ncbi/<name>.*`: a
-//! name that an earlier row of the table has, in `cases.tsv` or in a file of `cases.d/`, fails the
-//! test and names both rows. Before 2026-12-23 a name given again replaced the earlier row, and
-//! dustmasker's table had run one of its rows (`-window " 5"`) never: the next row had its name,
-//! and the probe kept that row's output under it.
+//! A pull request that adds rows writes them into a file of its own, `cases.d/<item>.tsv` (one file
+//! name: a branch name has its `/` written `-`), so that two pull requests that add rows change
+//! different files. Rows added at the end of `cases.tsv` made every other open pull request that
+//! added rows there conflict when one of them merged (2026-12-23, line RG-KB: 6 of the line's 9
+//! branches, each a new dev merge and CI run). Each row has a name of its own, the name of its NCBI
+//! output `ncbi/<name>.*`: a name that an earlier row of the table has, in `cases.tsv` or in a file
+//! of `cases.d/`, fails the test and names both rows. Before 2026-12-23 a name given again replaced
+//! the earlier row, and dustmasker's table had run one of its rows (`-window " 5"`) never: the next
+//! row had its name, and the probe kept that row's output under it.
 //!
 //! No NCBI counterpart: test plumbing.
 

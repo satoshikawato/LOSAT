@@ -453,13 +453,10 @@ impl QuerySections for RoundSections<'_> {
         &self.config.seq_align_ids
     }
 
-    /// `BlastpSections::joins`.
+    /// `BlastpSections::joins` (`db_subject::rank_search_joins`).
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_joins_in_hit(
-            self.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        let (joins, _) = crate::report::db_subject::rank_search_joins(self.parsed_subjects);
+        joins(previous, s_idx)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476

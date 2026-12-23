@@ -257,6 +257,51 @@ for (const place of ['notice', 'alignments'] as const) {
   });
 }
 
+// The notice and the Alignments' place of the made text can take the focus only while they hold the one that their
+// button left (WA2-AX-04); otherwise they are text as any other. A mouse click on their text focuses nothing, and
+// Shift+Tab after it goes to the control before it (Firefox went to the page's body while a click focused them), and
+// from the focus that they hold after a button pressed Shift+Tab goes there too. Each check is soft, so that every
+// case is seen.
+test('a click on the made text, in the notice or in the Alignments, focuses nothing, and Shift+Tab goes to the control before it (WA2-AX-04)', async ({
+  page,
+}) => {
+  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's runs wait on the page's timers, which the test holds");
+  await holdMadeJob(page);
+  // The third subject in the Alignments: its text is the job's.
+  const next = page.getByTestId('alignments-next-subject');
+  await next.click();
+  await next.click();
+  await expect(page.getByTestId('alignments-making')).toBeVisible();
+  const notice = madeNotice(page);
+  const places = [
+    { name: 'notice', text: notice, holder: notice, holderId: 'results-notice', before: 'filter-clear' },
+    { name: 'Alignments', text: page.getByTestId('alignments-making'), holder: page.getByTestId('alignments-made'), holderId: 'alignments-made', before: 'alignments-download' },
+  ];
+
+  for (const { name, text, before } of places) {
+    await text.scrollIntoViewIfNeeded();
+    const box = (await text.boundingBox())!;
+    await page.mouse.click(box.x + 30, box.y + box.height / 2);
+    expect.soft(await focused(page), `${name}: its text clicked`).toBe('BODY');
+    await page.keyboard.press('Shift+Tab');
+    expect.soft(await focused(page), `${name}: Shift+Tab after its text clicked`).toBe(before);
+  }
+
+  // The keyboard: Cancel in the notice, then Try again in the Alignments, pressed; each leaves the focus on its holder,
+  // which is text again once Shift+Tab has moved the focus on.
+  const pressed = [notice.getByTestId('made-cancel'), page.getByTestId('alignments-retry')];
+  for (const [i, { name, holder, holderId, before }] of places.entries()) {
+    const button = pressed[i]!;
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect(button).toHaveCount(0);
+    expect.soft(await focused(page), `${name}: its button pressed`).toBe(holderId);
+    await page.keyboard.press('Shift+Tab');
+    expect.soft(await focused(page), `${name}: Shift+Tab from the focus that it holds`).toBe(before);
+    await expect.soft(holder, `${name}: text again`).not.toHaveAttribute('tabindex');
+  }
+});
+
 test('"Clear the filters" leaves with its notice: the focus goes to the tab shown, the next control (WA2-AX-04)', async ({ page }) => {
   await start(page);
   await program(page, 'blastp');

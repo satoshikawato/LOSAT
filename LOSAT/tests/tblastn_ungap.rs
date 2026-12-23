@@ -12,8 +12,8 @@
 //! compares them with the reference in one process, with every matrix), so the property under test
 //! is that the report does not depend on the switch, with BLOSUM62 and with other matrices
 //! (BLOSUM45, PAM30, each with its own byte table); that reports equal NCBI's is the business of
-//! the fixture comparisons. `LOSAT_X_REACH` records no side of the switch. The input (the first 40 proteins of
-//! AvCLPV against its genome) gives extensions and HSPs.
+//! the fixture comparisons. `LOSAT_X_REACH` records no side of the switch. The input (the first 40
+//! proteins of AvCLPV against its genome) gives extensions and HSPs.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

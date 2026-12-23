@@ -1297,11 +1297,25 @@ const LOCKFILE = 'web/package-lock.json';
 /** A workflow's text without its comment lines. */
 const uncommented = (text) => text.replace(/^[ \t]*#.*$/gm, '');
 
+/** Where a key of a workflow can start: at a line's start (after a `- `), or after the `{`, `[` or `,` of a flow collection. */
+const KEY_START = String.raw`(?:^[ \t]*(?:-[ \t]*)?|[[{,][ \t]*)`;
+
 /**
- * The value of each `uses:` key of a workflow: in a block mapping (`- uses: x`, `uses: x`, or the value on the next
- * line) or in a flow one (`- { name: n, uses: x }`).
+ * The places where a workflow's text has the key `key`, spelled out (plain, or quoted without an escape): in a block
+ * mapping (`key: v`, `- key: v`) or in a flow one (`- { name: n, key: v }`, `[key: v]`), with or without an anchor or
+ * a tag before it (`&a key: v`). `value` reads what follows the colon. A new pattern at each call: a `g` pattern keeps
+ * its place between calls.
  */
-const usesOf = (text) => [...uncommented(text).matchAll(/(?:^[ \t]*(?:-[ \t]*)?|[{,][ \t]*)uses:\s*([^\s#,}]+)/gm)].map((match) => match[1]);
+const keyAt = (key, value = '') => new RegExp(String.raw`${KEY_START}(?:[&!]\S*[ \t]+)*(["']?)${key}\1[ \t]*:${value}`, 'gm');
+
+/**
+ * A key that `keyAt` does not read, which could be any key: an explicit one (`? key`, its colon on the next line), an
+ * alias (`*a : v`), or a double-quoted one with an escape (`"k\x65y": v`).
+ */
+const UNREAD_KEY = new RegExp(String.raw`${KEY_START}(?:\?(?:[ \t]|$)|\*[^\s,[\]{}]+[ \t]*:(?:[ \t]|$)|"[^"\n]*\\)`);
+
+/** The value of each `uses:` key of a workflow (`keyAt`), on its line or on the next one. */
+const usesOf = (text) => [...uncommented(text).matchAll(keyAt('uses', String.raw`\s*([^\s#,}\]]+)`))].map((match) => match[2]);
 
 /**
  * A workflow of this repository that a job calls (`uses: ./.github/workflows/web-walk.yml`): GitHub runs it at the
@@ -1324,12 +1338,6 @@ function workflowRun(read = readRepoFile) {
   return files;
 }
 
-/** The jobs of a workflow: the name and the text of each. */
-function jobsOf(text) {
-  const section = /^jobs:[ \t]*\n((?:[ \t]+.*\n|\n)*)/m.exec(uncommented(text))?.[1] ?? '';
-  return [...section.matchAll(/^  ([\w-]+):[ \t]*\n((?:    .*\n|[ \t]*\n)*)/gm)].map(([, name, body]) => [name, body]);
-}
-
 /** The version of @playwright/test that `npm ci` installs for web/app: the entry of the lock file that Node resolves from there. */
 function playwrightVersion(read = readRepoFile) {
   const { packages } = JSON.parse(read(LOCKFILE));
@@ -1341,37 +1349,42 @@ function playwrightVersion(read = readRepoFile) {
 /**
  * What is wrong in the files of a run (`workflowRun`), each line naming its file:
  * - Cloudflare publishes the site (web/deploy/README.md): without a secret or a variable, nothing here can. So no file
- *   reads one, and no job gives secrets to a workflow that it calls (`secrets: inherit` or a map).
+ *   reads one, and no file has a `secrets:` key: no job gives secrets to a workflow that it calls (`secrets: inherit` or
+ *   a map), and no workflow that a job calls takes any (`on.workflow_call.secrets`).
  * - Every action, and every workflow of another repository, is pinned by a full commit SHA.
- * - The jobs run in Playwright's image (web.yml's `app` has the reasons): its tag is the version of @playwright/test that
- *   `npm ci` installs (the image holds the browsers of that version only, so a bump of one without the other fails
- *   here, not as a missing browser), and its digest pins it as the actions are pinned.
+ * - Every file names Playwright's image, for its jobs to run in (web.yml's `app` has the reasons; which of its jobs do
+ *   is the file's to say: web.yml's `platforms` runs on Windows and macOS). The image's tag is the version of
+ *   @playwright/test that `npm ci` installs (the image holds the browsers of that version only, so a bump of
+ *   @playwright/test without the tag, or of the tag alone, fails here, not as a missing browser), and a sha256 digest
+ *   pins it as the actions are pinned (that the digest is the tag's is the bump's to keep).
+ * The keys are read with `keyAt`; a key that it does not read (`UNREAD_KEY`) is refused, as is the image in a form
+ * that this does not read.
  */
 function runDefects(files, playwright) {
   const defects = [];
   const want = `v${playwright}-noble`;
-  let images = 0;
   for (const [path, text] of files) {
+    const body = uncommented(text);
+    const lines = body.split('\n');
     if (/\$\{\{[^}]*\b(?:secrets|vars)\b/.test(text)) defects.push(`${path}: reads a secret or a variable`);
-    for (const [name, body] of jobsOf(text)) {
-      if (/^    uses:/m.test(body) && /^[ \t]+secrets:/m.test(body)) defects.push(`${path}: job ${name} gives secrets to the workflow that it calls`);
-    }
+    if (keyAt('secrets').test(body)) defects.push(`${path}: has a \`secrets:\` key: no workflow of the run gives secrets or takes them`);
+    for (const line of lines.filter((l) => UNREAD_KEY.test(l))) defects.push(`${path}: a key in a form that this check does not read: ${line.trim()}`);
     for (const action of usesOf(text)) {
       if (!LOCAL_WORKFLOW.test(action) && !/@[0-9a-f]{40}$/.test(action)) defects.push(`${path}: action must be pinned by full 40-char commit SHA: ${action}`);
     }
-    for (const line of uncommented(text).split('\n').filter((l) => l.includes('mcr.microsoft.com/playwright'))) {
+    const images = lines.filter((l) => l.includes('mcr.microsoft.com/playwright'));
+    if (images.length === 0) defects.push(`${path}: no Playwright image: run its jobs in mcr.microsoft.com/playwright:${want}@sha256:<digest>, as web.yml's \`app\` does`);
+    for (const line of images) {
       const image = /^[ \t]+(?:image|container):[ \t]*mcr\.microsoft\.com\/playwright:(\S+)$/.exec(line)?.[1];
       if (image === undefined) {
         defects.push(`${path}: the Playwright image in a form that this check does not read: ${line.trim()}`);
         continue;
       }
-      images += 1;
       const [tag, digest] = image.split('@');
       if (tag !== want) defects.push(`${path}: the container image is playwright:${tag}, but @playwright/test installs ${want}: change the tag and the digest together`);
       if (!/^sha256:[0-9a-f]{64}$/.test(digest ?? '')) defects.push(`${path}: the container image playwright:${image} has no @sha256 digest: pin it as the actions are pinned`);
     }
   }
-  if (images === 0) defects.push('no Playwright image in the run');
   return defects;
 }
 
@@ -1423,13 +1436,15 @@ test('the checks of a run of web.yml read every workflow that it calls, and refu
       '      - uses:',
       '          actions/setup-node@v7',
       '      - run: echo ${{ vars.CLOUDFLARE_ACCOUNT_ID }}',
+      '  m:',
+      '    steps: [uses: actions/cache@v4]',
       '',
     ].join('\n'),
   };
   const files = workflowRun((path) => fake[path]);
   assert.deepEqual([...files.keys()], ['.github/workflows/web.yml', '.github/workflows/called.yml', '.github/workflows/nested.yml']);
   assert.deepEqual(runDefects(files, '1.2.3'), [
-    '.github/workflows/web.yml: job walk gives secrets to the workflow that it calls',
+    '.github/workflows/web.yml: has a `secrets:` key: no workflow of the run gives secrets or takes them',
     '.github/workflows/called.yml: reads a secret or a variable',
     '.github/workflows/called.yml: action must be pinned by full 40-char commit SHA: actions/checkout@v7',
     '.github/workflows/called.yml: action must be pinned by full 40-char commit SHA: actions/cache@v5',
@@ -1437,14 +1452,64 @@ test('the checks of a run of web.yml read every workflow that it calls, and refu
     '.github/workflows/called.yml: the container image playwright:v1.2.3-noble has no @sha256 digest: pin it as the actions are pinned',
     '.github/workflows/nested.yml: reads a secret or a variable',
     '.github/workflows/nested.yml: action must be pinned by full 40-char commit SHA: actions/setup-node@v7',
+    '.github/workflows/nested.yml: action must be pinned by full 40-char commit SHA: actions/cache@v4',
     `.github/workflows/nested.yml: the Playwright image in a form that this check does not read: container: 'mcr.microsoft.com/playwright:v1.2.3-noble'`,
   ]);
-  // A bump of @playwright/test without the image, and a run without the image.
+  // A bump of @playwright/test without the image, and a workflow without the image.
   const web = new Map([['.github/workflows/web.yml', fake['.github/workflows/web.yml'].replace(/    uses: \.\/[^]*/, '')]]);
   assert.deepEqual(runDefects(web, '1.2.4'), [
     '.github/workflows/web.yml: the container image is playwright:v1.2.3-noble, but @playwright/test installs v1.2.4-noble: change the tag and the digest together',
   ]);
-  assert.deepEqual(runDefects(new Map([['.github/workflows/web.yml', 'jobs:\n  a:\n    steps:\n      - run: true\n']]), '1.2.3'), ['no Playwright image in the run']);
+  assert.deepEqual(runDefects(new Map([['.github/workflows/web.yml', 'jobs:\n  a:\n    steps:\n      - run: true\n']]), '1.2.3'), [
+    ".github/workflows/web.yml: no Playwright image: run its jobs in mcr.microsoft.com/playwright:v1.2.3-noble@sha256:<digest>, as web.yml's `app` does",
+  ]);
+});
+
+test('each workflow of a run of web.yml names Playwright\'s image, and none gives or takes secrets, whatever its layout', () => {
+  const image = `mcr.microsoft.com/playwright:v1.2.3-noble@sha256:${'0'.repeat(64)}`;
+  const walk = "  walk:\n    needs: [changes]\n    if: needs.changes.outputs.walk == 'true'\n    uses: ./.github/workflows/called.yml\n";
+  const run = {
+    '.github/workflows/web.yml': `on: pull_request\njobs:\n  app:\n    container:\n      image: ${image}\n    steps:\n      - run: npm run e2e\n${walk}`,
+    '.github/workflows/called.yml': `on: workflow_call\njobs:\n  walk:\n    container:\n      image: ${image}\n    steps:\n      - run: npx playwright test\n`,
+  };
+  const defects = (file, from, to) => {
+    const edited = { ...run };
+    assert.ok(edited[file].includes(from), from);
+    edited[file] = edited[file].replace(from, to);
+    const files = workflowRun((path) => edited[path]);
+    assert.deepEqual([...files.keys()], Object.keys(run), 'the call is followed');
+    return runDefects(files, '1.2.3');
+  };
+  assert.deepEqual(runDefects(workflowRun((path) => run[path]), '1.2.3'), []);
+  // One file's image does not cover another's.
+  const noImage = (file) => [`.github/workflows/${file}: no Playwright image: run its jobs in mcr.microsoft.com/playwright:v1.2.3-noble@sha256:<digest>, as web.yml's \`app\` does`];
+  const container = `    container:\n      image: ${image}\n`;
+  assert.deepEqual(defects('.github/workflows/called.yml', container, ''), noImage('called.yml'));
+  assert.deepEqual(defects('.github/workflows/called.yml', image, `node:24-bookworm@sha256:${'1'.repeat(64)}`), noImage('called.yml'));
+  assert.deepEqual(defects('.github/workflows/web.yml', container, ''), noImage('web.yml'));
+  // A `secrets:` key, wherever the job's layout puts it, and in a called workflow's declaration.
+  const secrets = (file) => [`.github/workflows/${file}: has a \`secrets:\` key: no workflow of the run gives secrets or takes them`];
+  for (const layout of [
+    walk.replace('  walk:', '  walk: # the full walk') + '    secrets: inherit\n',
+    `  walk: { needs: [changes], if: "needs.changes.outputs.walk == 'true'", uses: ./.github/workflows/called.yml, secrets: inherit }\n`,
+    walk.replace(/^    /gm, '      ') + '      secrets: inherit\n',
+    walk + '    "secrets": inherit\n',
+    walk + "    &s 'secrets' : inherit\n",
+    walk + '    secrets:\n      token: a-token\n',
+  ]) {
+    assert.deepEqual(defects('.github/workflows/web.yml', walk, layout), secrets('web.yml'), layout);
+  }
+  assert.deepEqual(defects('.github/workflows/called.yml', 'on: workflow_call\n', 'on:\n  workflow_call:\n    secrets:\n      token:\n        required: true\n'), secrets('called.yml'));
+  // A key that `keyAt` does not read could be `secrets`.
+  assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk}    ? secrets\n    : inherit\n`), [
+    '.github/workflows/web.yml: a key in a form that this check does not read: ? secrets',
+  ]);
+  assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk.replace('  walk:\n', '  walk:\n    name: &a-key secrets\n')}    *a-key : inherit\n`), [
+    '.github/workflows/web.yml: a key in a form that this check does not read: *a-key : inherit',
+  ]);
+  assert.deepEqual(defects('.github/workflows/web.yml', walk, `${walk}    "secr\\x65ts": inherit\n`), [
+    '.github/workflows/web.yml: a key in a form that this check does not read: "secr\\x65ts": inherit',
+  ]);
 });
 
 test('`changes` runs `deploy-tools` on a change of any file that the checks of the workflows read', () => {

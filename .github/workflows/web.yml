@@ -155,8 +155,8 @@ jobs:
 
   # The tools that publish LOSAT Web (web/deploy/README.md), without credentials: their tests, and the configuration
   # as the pinned cf reads it. `result` needs this job, so an update of cf that cannot read it does not merge into dev.
-  # The tests also check this file and the workflows that it calls: no credentials, actions pinned by SHA, the
-  # Playwright image's tag and digest.
+  # The tests also check this file and the workflows that it calls: no credentials, actions pinned by SHA, and
+  # Playwright's image in each, with the installed @playwright/test as its tag and a sha256 digest.
   deploy-tools:
     needs: [changes]
     if: needs.changes.outputs.deploy_tools == 'true'
@@ -212,8 +212,9 @@ jobs:
       # the browsers of that version only. The digest pins the image as the actions here are pinned by
       # SHA; a bump changes the tag and the digest together (the tag's multi-arch index digest, the
       # Docker-Content-Digest header of https://mcr.microsoft.com/v2/playwright/manifests/<tag>).
-      # Job `deploy-tools` checks both, here and in the workflows that this file calls
-      # (web/tools/test_web_deploy_tools.js), so a bump of one without the other fails there.
+      # Job `deploy-tools` (web/tools/test_web_deploy_tools.js) checks, here and in each workflow that
+      # this file calls, that the image is there, that its tag is the installed @playwright/test and
+      # that it has a sha256 digest; that the digest is the tag's is the bump's to keep.
       image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
       # Playwright's CI advice for Chromium in a container: a shared IPC namespace, and an init
       # process that reaps the browsers' children.

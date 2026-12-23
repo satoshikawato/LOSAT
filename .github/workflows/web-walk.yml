@@ -112,7 +112,7 @@ jobs:
     # ends the walk first, so that the steps after it still write and upload what it found.
     timeout-minutes: 150
     # Playwright's image, as web.yml's `app` job runs it (see there; web.yml's job `deploy-tools`
-    # checks this file's tag and digest too).
+    # checks this file's image as it checks web.yml's).
     container:
       image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
       options: --ipc=host --init --security-opt seccomp=unconfined

@@ -2350,7 +2350,10 @@ impl SeqDb {
     // false): every id, simplified and lower-cased, is a key of the string index; an id that
     // devolves to a number (a gi) becomes the empty key, which no line has (probe R12, R13).
     // An exception of `SeqDB_SimplifyAccession` (an id such as `sp||`) is not a database
-    // error in NCBI (`Error: <what>`, exit status 255); LOSAT refuses it with the text.
+    // error in NCBI (`Error: <what>`, exit status 255); LOSAT refuses it with the text. A failed
+    // rank of a `gi` id (`FindBestChoice` with `BestRank` in a run whose `SEQ_ID_*` value NCBI
+    // cannot read) is NCBI's post and exception report (`SeqDbError::Rank`, rows
+    // db.sre.bp.v4.*).
     /// [`SeqDb::restrict_seqids`] on a version 4 database: the string ISAM lookups of each
     /// volume (`CSeqDBVol::IdsToOids`), after `PreprocessIdsForISAMSiLookup`.
     fn restrict_seqids_v4(
@@ -2366,16 +2369,19 @@ impl SeqDb {
         let protein = matches!(self.seqtype, SeqType::Protein);
         let mut ids: Vec<Vec<u8>> = Vec::with_capacity(list.file.ids.len());
         for id in &list.file.ids {
-            ids.push(isam::simplify_accession_for_isam(id).map_err(|error| {
-                SeqDbError::NcbiThrows {
-                    path: self.volumes[0].base().to_path_buf(),
-                    message: format!(
-                        "the id {} of the seqid list throws in NCBI's simplification of the id: {}",
-                        String::from_utf8_lossy(id),
-                        error.to_string().trim_end()
-                    ),
-                }
-            })?);
+            ids.push(
+                isam::simplify_accession_for_isam(id).map_err(|error| match error {
+                    isam::SimplifyError::Rank(error) => SeqDbError::Rank(error),
+                    error => SeqDbError::NcbiThrows {
+                        path: self.volumes[0].base().to_path_buf(),
+                        message: format!(
+                            "the id {} of the seqid list throws in NCBI's simplification of the id: {}",
+                            String::from_utf8_lossy(id),
+                            error.to_string().trim_end()
+                        ),
+                    },
+                })?,
+            );
         }
         let string_isam = |at: usize| -> Result<isam::StringIsam, SeqDbError> {
             let base = self.volumes[at].base();

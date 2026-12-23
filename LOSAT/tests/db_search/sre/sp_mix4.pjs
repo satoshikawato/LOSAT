@@ -1,0 +1,23 @@
+{
+  "version": "1.2",
+  "dbname": "sp_mix4",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "sp_mix4",
+  "number-of-letters": 1995,
+  "number-of-sequences": 19,
+  "last-updated": "2026-12-23T11:06:00",
+  "number-of-volumes": 1,
+  "bytes-total": 4788,
+  "bytes-to-cache": 2239,
+  "files": [
+    "sp_mix4.phr",
+    "sp_mix4.pin",
+    "sp_mix4.pnd",
+    "sp_mix4.pni",
+    "sp_mix4.pog",
+    "sp_mix4.psd",
+    "sp_mix4.psi",
+    "sp_mix4.psq"
+  ]
+}

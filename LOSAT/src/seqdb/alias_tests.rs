@@ -2269,3 +2269,55 @@ fn database_of_file_takes_the_extensions_of_the_molecule() {
         Some(&b"db"[..])
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2535-2618
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:456-461
+// On a version 4 database NCBI simplifies each id of a text seqid list for its string index
+// (`PreprocessIdsForISAMSiLookup`): a `gi` id is ranked (`FindBestChoice` with `BestRank`), and
+// in a run whose `SEQ_ID_PREFER_ACCESSION_OVER_GI` NCBI cannot read, that first rank fails with
+// the rank's post and exception (NCBI BLAST+ 2.17.0, rows db.sre.bp.v4.sl.pj.0 for -seqidlist and
+// db.sre.bp.v4.al.pj.0 for an alias file's SEQIDLIST: exit 255), not LOSAT's refusal of an id
+// that throws. The run's one failing read is taken (`rank::may_fail` false after it).
+#[test]
+fn a_failed_rank_of_a_gi_in_a_v4_text_list_is_the_ranks_error() {
+    use crate::seqid::rank::{enter, may_fail, GiRank, RankError, RunRank};
+    let sre = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/sre");
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let open_sre = |name: &str| SeqDb::open(sre.join(name).to_str().unwrap(), SeqType::Protein);
+    let is_rank =
+        |error: &SeqDbError| matches!(error, SeqDbError::Rank(rank) if *rank == RankError(param));
+    // -seqidlist on the version 4 database (`filter::restrict_seqids_v4`).
+    {
+        let _run = enter(RunRank::new(prefer));
+        let mut db = open_sre("sp_mix4").unwrap();
+        assert!(may_fail());
+        let bytes = std::fs::read(sre.join("gi111.txt")).unwrap();
+        let mut warns = Vec::new();
+        let file = super::super::seqidlist::read_si_list(&bytes, &mut warns).unwrap();
+        let list = super::super::filter::SeqidList {
+            negative: false,
+            file,
+        };
+        let error = db.restrict_seqids(&list, &mut Vec::new()).unwrap_err();
+        assert!(is_rank(&error), "{error}");
+        assert!(!may_fail());
+    }
+    // An alias file's SEQIDLIST over it (`alias::ListIds::Si`): the open's build of the OID
+    // list, or a later one, meets the same error.
+    let _run = enter(RunRank::new(prefer));
+    let error = match open_sre("sp_mix4_gl") {
+        Err(error) => error,
+        Ok(db) => db.build_oid_list().unwrap_err(),
+    };
+    assert!(is_rank(&error), "{error}");
+    assert!(!may_fail());
+}

@@ -333,9 +333,11 @@ pub enum SeqDbError {
     /// status 255 ([`SeqDbError::ncbi_exception`]).
     Ncbi(crate::ncbi_exception::NcbiException),
     /// The rank of a `gi` among the Seq-ids of a sequence the database gave (its Seq-align id,
-    /// `seqid::DeflineSet::alignment_id`) in a run whose `SEQ_ID_*` value NCBI cannot read: the
-    /// post and the exception of `seqid::rank::RankError`, which NCBI's search programs report as
-    /// every other end of theirs by a `RankError` (`cli::NativeError::rank`, by
+    /// `seqid::DeflineSet::alignment_id`), or of a `gi` id of a text seqid list that a version 4
+    /// database simplifies for its string index (`filter::restrict_seqids_v4`, an alias file's
+    /// `SEQIDLIST`), in a run whose `SEQ_ID_*` value NCBI cannot read: the post and the exception
+    /// of `seqid::rank::RankError`, which NCBI's search programs report as every other end of
+    /// theirs by a `RankError` (`cli::NativeError::rank`, by
     /// `algorithm::common::database::database_error_of`).
     Rank(crate::seqid::rank::RankError),
     /// A file of the taxonomy database (`taxdb.bti`, `taxdb.btd`) that does not open or whose

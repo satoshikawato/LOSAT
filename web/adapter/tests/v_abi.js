@@ -722,12 +722,13 @@ function phiReportedQueries(records) {
 let phiTablesCompared = 0;
 let phiOccurrencesUntabled = 0;
 
-// Stream 15 in psiblast's PHI-BLAST round (`objects`, abi_v2.md §8; line WUX's D-76-P3, 2026-12-23): every subject of an
+// Stream 15 in psiblast's PHI-BLAST round (`objects`, abi_v2.md §8): each occurrence's table has the five columns of every
+// other description table from the one producer of their values, run on the occurrence's HSPs. Every subject of an
 // occurrence's table has its row, and Max Score and E value of the objects of each occurrence are those of that occurrence's
 // table in outfmt 0 (`out0`, the run's stream 0, which the case compares with the CLI's), `Score (Bits)` and `E Value`, row by
 // row: the k-th table with rows of the reports' first rounds is the k-th occurrence with subjects of a query whose first
 // occurrence has subjects, its rows the first `-num_descriptions` of the occurrence's objects. A query whose first occurrence
-// has none has `No hits found` there and no table, whatever its other occurrences found (NCBI's blast_format.cpp:2108-2115,
+// has none has `No hits found` there and no table, whatever its other occurrences found (NCBI's blast_format.cpp:2110-2116,
 // LOSAT's `write_phi_round_report`), so its occurrences' objects have no rows in outfmt 0 to compare. Not compared under
 // -html, without outfmt 0, or where outfmt 0 is another search than outfmt 6 (abi_v2.md §7: its hit list can be another).
 function checkPhiTables(objects, out0, argv, html, label) {

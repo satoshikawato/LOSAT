@@ -277,16 +277,16 @@ the WASI imports.
   bytes (no file system is used, so the browser's WASI runs the option); the warnings that the CLI
   posts before an error of the import come first in the text of that error that `validate` and
   `register_inputs` give, and a run writes them among its messages, before its error (§10,
-  2026-12-21). An import that fails ends the argv as it ends the CLI's run. Where the CLI's run writes the error archive (an `-outfmt` of
-  11 and an error of NCBI's; LOSAT's own refusals, such as a binary or XML strategy or a strategy
-  sequence that LOSAT does not import, write none), `validate` passes it, the *start* response's
-  `register_inputs` is true, `register_inputs` reads no bytes and returns no records, and `run`
-  writes the import's warnings among its messages, sends the archive on stream 4, posts NCBI's
-  message where the run's messages go (TBLASTX's `-logfile`, as for a search's error) and then
-  fails with the import's error. Without an archive
+  2026-12-21). An import that fails ends the argv as it ends the CLI's run. Where the CLI's run
+  writes the error archive (an `-outfmt` of 11 and an error of NCBI's; LOSAT's own refusals, such
+  as a binary or XML strategy or a strategy sequence that LOSAT does not import, write none),
+  `validate` passes it, the *start* response's `register_inputs` is true, `register_inputs` reads
+  no bytes and returns no records, and `run` writes the import's warnings among its messages, sends
+  the archive on stream 4, posts NCBI's message where the run's messages go (TBLASTX's `-logfile`,
+  as for a search's error) and then fails with the import's error alone. Without an archive
   `validate` and `register_inputs` fail with the import's error, and the *start* response's
-  `register_inputs` is false.
-  With `-dryrun` the run ends before the import, as on the command line.
+  `register_inputs` is false. With `-dryrun` the run ends before the import, as on the command
+  line.
 - `-out` is rejected: the adapter writes every format the program supports (`describe` lists
   them).
 - `-outfmt` (once, as on the command line; `-outfmt=value` too) is read as the CLI reads it, with

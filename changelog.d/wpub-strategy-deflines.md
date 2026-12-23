@@ -7,8 +7,9 @@
   `-outfmt 11`, on the command line and in LOSAT Web: a strategy file that is missing, cut off or
   holds a search that BLAST+ does not run now writes NCBI's error archive, to the standard output
   or to `-out` (in LOSAT Web, the search's output). Before, only the message came and the output
-  stayed empty. In LOSAT Web, such a search with `-dryrun` now ends without an error, and the file
-  of `tblastx`'s `-logfile` holds the error, as on the command line.
+  stayed empty. In LOSAT Web, the warnings that come before the error are among the search's
+  messages, such a search with `-dryrun` now ends without an error, and the file of `tblastx`'s
+  `-logfile` holds the error, as on the command line.
 - `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` with `-import_search_strategy` of a
   database search whose strategy holds an empty taxid list (as a `-seqidlist` search exports it):
   the BLAST archive (`-outfmt 11`) keeps that empty list, as NCBI BLAST+ does; LOSAT left it out

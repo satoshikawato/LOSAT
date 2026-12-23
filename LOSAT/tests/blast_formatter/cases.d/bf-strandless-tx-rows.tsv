@@ -1,0 +1,25 @@
+# The rows of this file (line RG-KB item bf-strandless-tx-rows, agents btx1-btx3 of ad-RG-KB-80, 2026-12-23): the HSP of the gap Std-seg of in/bfsh_txq.asn (its subject row without letters) and of in/bfsh_txs.asn (its query row without letters), which LOSAT refused ("an alignment row without letters"). NCBI converts it (CreateDensegFromStdseg, CreateTranslatedDensegFromNADenseg) and throws only where a report reads the row: the XML and JSON reports at its CSeq_align::GetSeqRange ("Row is empty", the query's iteration empty, exit 0), the tabular formats at CAlnMap's search of the row's first or last segment ("Invalid Dense-seg: Row <row> contains gaps only.", exit 255) in the order of their counts' block: GetAlignLengths reads row 0's range, its stop first (length, gaps, gapopen, mismatch, pident, ppos; row 1's chunks never throw); the letters read row 0 then row 1, each from its first segment; qstart, qend, qframe and frames read row 0's start (its stop where the query is translated on the minus strand), sstart, send, sframe, frames and sstrand row 1's start. The other fields print the row (btx_txq_len, btx_txq_q, btx_txs_s, btx_txs_id; btx_txq_sfr: sframe alone opens no counts' block; btx_txs_std leaves at the query block). NCBI BLAST+ 2.17.0 blast_formatter on ws (env_blast), each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false, unshare -rnu with host name probe (remaining-gaps-20261112/K/kb/m80/btx1/probe/probe_ws.py).
+bfsh_txq_5	-archive in/bfsh_txq.asn -outfmt 5
+bfsh_txq_6	-archive in/bfsh_txq.asn -outfmt '6 std qframe sframe frames sstrand qseq sseq btop'
+bfsh_txq_7	-archive in/bfsh_txq.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand'
+bfsh_txq_15	-archive in/bfsh_txq.asn -outfmt 15
+bfsh_txq_16	-archive in/bfsh_txq.asn -outfmt 16
+bfsh_txs_5	-archive in/bfsh_txs.asn -outfmt 5
+bfsh_txs_15	-archive in/bfsh_txs.asn -outfmt 15
+bfsh_txs_16	-archive in/bfsh_txs.asn -outfmt 16
+btx_txq_len	-archive in/bfsh_txq.asn -outfmt '6 qseqid sseqid length gaps gapopen'
+btx_txq_q	-archive in/bfsh_txq.asn -outfmt '6 qseqid qstart qend qframe'
+btx_txq_s	-archive in/bfsh_txq.asn -outfmt '6 qseqid sstart send'
+btx_txq_sfr	-archive in/bfsh_txq.asn -outfmt '6 qseqid sframe'
+btx_txq_qseq	-archive in/bfsh_txq.asn -outfmt '6 qseqid qseq'
+btx_txq_std	-archive in/bfsh_txq.asn -outfmt 6
+btx_txq_10	-archive in/bfsh_txq.asn -outfmt 10
+btx_txs_len	-archive in/bfsh_txs.asn -outfmt '6 sseqid length'
+btx_txs_gaps	-archive in/bfsh_txs.asn -outfmt '6 sseqid gaps gapopen'
+btx_txs_q	-archive in/bfsh_txs.asn -outfmt '6 sseqid qstart'
+btx_txs_qe	-archive in/bfsh_txs.asn -outfmt '6 sseqid qend'
+btx_txs_qfr	-archive in/bfsh_txs.asn -outfmt '6 sseqid qframe'
+btx_txs_s	-archive in/bfsh_txs.asn -outfmt '6 sseqid sstart send sstrand'
+btx_txs_sseq	-archive in/bfsh_txs.asn -outfmt '6 sseqid sseq'
+btx_txs_id	-archive in/bfsh_txs.asn -outfmt '6 sseqid evalue'
+btx_txs_std	-archive in/bfsh_txs.asn -outfmt 6

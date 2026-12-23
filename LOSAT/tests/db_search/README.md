@@ -3333,6 +3333,20 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   query batch reports a subject whose holder (from the first batch) is in another volume than the lookup's record, with
   no taxonomy database; `pcnc/README.md` says how they were built.
 
+## `runend/`: batches after the run's end (line RG-XT item X7-2h-U12)
+
+`runend/make_runend.py` (run from `LOSAT/`) writes the queries of the rows `db.runend.*` (`blastp`, `psiblast`,
+`tblastx`; `PRE_FETCH_SEQS_LIMIT=0`) from the records of `multidb/` and `tchar/`, each copied byte for byte: the first
+query of `multidb/mix2_qc.faa` (`multidb/mix2_q.fna`) hits `ids/noacc_v5` (`multidb/nnp`) alone, and the second's
+report loads `multidb/pa`'s (`multidb/na`'s) parsed subject, whose lookup in a list with that database without an
+accession table throws and ends NCBI's run (`BLAST Database error`, exit status 2); the third query reads a database of
+`tchar/` that NCBI never reaches there: `q_cu2.faa` (`tchar/tc_qu8.faa`'s qu2: `tc_u85_p`'s titles with 0xE9 and a
+UTF8String header, the title posts of a batch after the run's end), `q_mz.faa` (`tchar/tc_qv5z.faa`'s z1: the XML2 and
+JSON documents' taxid reads), `q_ca.faa` and `q_ma.fna` (FAM's family A, `tchar/tc_qaba`'s first query: in one batch,
+the titles that only the report after the load that ends the run reports), `q_mw.fna` (`tchar/tc_qv5.fna`'s w1, a
+subject with parsed Seq-ids) and `q_cpa.faa` (mix2_qc's first query, then one query of mix2_qc's second query's letters
+followed by FAM A's: the `Hit`s after the one whose load throws, in the report that ends the run).
+
 ## `apost/`: outfmt 11 posts of a replaced title byte on a failing device (line RG item T8f)
 
 Rows `db.device.*.apost.*` (`tests/db_search_manifest/<program>.device.tsv`, device `out-full`). The queries

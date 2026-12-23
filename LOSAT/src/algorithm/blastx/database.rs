@@ -1001,24 +1001,11 @@ impl ReportedSubjects {
                 })
             })
             .collect();
-        // The hits that the pairwise report's sort puts next to each other, of the lists that the
-        // formatter's cut keeps (`BatchResults::cut_lists`).
         let (after, pairwise_reading) = after;
-        if let Some(reading) = pairwise_reading
-            .filter(|reading| reports && joined && !parsed.is_empty() && reading.sort.sorts())
-        {
-            for &(query, length, lists) in &report_lists {
-                shared::refuse_sorted_joined_hits(
-                    query,
-                    pairwise_hits(lists, length, gapped)?,
-                    |scores| *scores,
-                    |oid| Some((oid, parsed.get(&(oid as usize))?.as_ref())),
-                    (reading.sort, false),
-                    database.db.oid_map(),
-                    database.program,
-                )?;
-            }
-        }
+        // The reading of a pairwise report whose sort the check of the sort's joins asks (below,
+        // once the holders' records are known).
+        let sorted = pairwise_reading
+            .filter(|reading| reports && joined && !parsed.is_empty() && reading.sort.sorts());
         let one_by_one = read.one_by_one;
         // A pairwise report's reads (`pairwise_read_order`), of the lists that the formatter's cut
         // keeps (`BatchResults::cut_lists`).
@@ -1089,6 +1076,31 @@ impl ReportedSubjects {
         } else {
             BTreeMap::new()
         };
+        // The hits that the pairwise report's sort puts next to each other, of the lists that the
+        // formatter's cut keeps (`BatchResults::cut_lists`), each subject with the record that
+        // the writer joins by (`QuerySections::joins` of `reported.parsed`): its holder's where
+        // the reports write one (`shown_records`, `Written::of`), so that two sequences whose
+        // holder is one record (NCBI's lookup of the second's Seq-align id gives the first) are
+        // the copies that the writer shows in one hit.
+        if let Some(reading) = sorted {
+            for &(query, length, lists) in &report_lists {
+                shared::refuse_sorted_joined_hits(
+                    query,
+                    pairwise_hits(lists, length, gapped)?,
+                    |scores| *scores,
+                    |oid| {
+                        let subject = match shown_records.get(&(oid as usize)) {
+                            Some(holder) => &holder.record,
+                            None => parsed.get(&(oid as usize))?,
+                        };
+                        Some((oid, subject.as_ref()))
+                    },
+                    (reading.sort, false),
+                    database.db.oid_map(),
+                    database.program,
+                )?;
+            }
+        }
         let mut reported = ReportedSubjects {
             resolves_subjects: reads || prefetched,
             walk: walk.filter(|_| reads || prefetched),

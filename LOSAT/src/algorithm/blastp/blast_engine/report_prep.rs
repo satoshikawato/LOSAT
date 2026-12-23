@@ -3475,7 +3475,8 @@ fn check_answer_reports(
         (words, tables, writers),
     )?;
     // The hits that the pairwise report's sort puts next to each other (the first pairwise
-    // format's reading, as the loads take it).
+    // format's reading, as the loads take it), each subject with the record that the writer
+    // joins by: its holder's where the answer's reports write one (`shown_records.call`).
     if let Some(reading) = (format_plans.iter())
         .find_map(|&plan| pairwise_reading(args, plan))
         .filter(|reading| reading.sort.sorts())
@@ -3490,6 +3491,7 @@ fn check_answer_reports(
                 ),
                 pairwise_scores,
                 reading.sort,
+                &shown_records.call,
             )?;
         }
     }

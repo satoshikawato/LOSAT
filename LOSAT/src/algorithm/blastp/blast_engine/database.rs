@@ -5913,12 +5913,18 @@ impl ListedTitles<'_> {
     /// rank of its subject, in the order of the rows, with its values `scores`) that the pairwise
     /// report sorts by `sort`: two subjects with parsed Seq-ids that the sort puts next to each
     /// other with matching Seq-align ids are refused where they are not copies of one record.
+    /// Each subject is asked with the record that the writer joins by (`QuerySections::joins` of
+    /// the listed records with `shown`, the records of the holders that the reports write for
+    /// subjects, in their places: `show_holders`), so that two sequences whose holder is one
+    /// record (NCBI's lookup of the second's Seq-align id gives the first) are the copies that the
+    /// writer shows in one hit.
     pub(super) fn refuse_sorted_joined_hits<T>(
         &self,
         query: usize,
         hsps: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> crate::report::hit_sort::HspScores,
         sort: crate::report::hit_sort::ReportSort,
+        shown: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
     ) -> Result<()> {
         if self.parsed.is_empty() {
             return Ok(());
@@ -5929,8 +5935,12 @@ impl ListedTitles<'_> {
             scores,
             |rank| {
                 let rank = rank as usize;
-                self.parsed_subject(rank)
-                    .map(|subject| (self.listed.ordinals[rank], subject))
+                // `shown` is in ascending rank order (`check_parsed_reports`).
+                let subject = match shown.binary_search_by_key(&rank, |&(shown, _)| shown) {
+                    Ok(index) => Some(shown[index].1.record.as_ref()),
+                    Err(_) => self.parsed_subject(rank),
+                };
+                subject.map(|subject| (self.listed.ordinals[rank], subject))
             },
             (sort, false),
             self.oids,

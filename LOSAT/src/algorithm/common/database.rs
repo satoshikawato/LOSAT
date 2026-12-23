@@ -5584,8 +5584,10 @@ pub(crate) fn refuse_joined_hits<'a>(
 /// subjects that follow each other in the search's order). `hsps`: each HSP of the query's hit
 /// list that the report shows with its subject's key, in the order of the rows, with its values
 /// `scores` (as the program's model of the report's reads passes them to
-/// `QueryGroup::read_order`); `subject` gives the ordinal id and the parsed subject of a key
-/// (`None` for a sequence without parsed Seq-ids); `oids` the OIDs, by which the refusal names
+/// `QueryGroup::read_order`); `subject` gives the ordinal id and the parsed subject of a key as
+/// the writer joins it (`QuerySections::joins`: the record of its holder where the reports write
+/// one, `report::shown_bioseq::Written`, else its own; `None` for a sequence without parsed
+/// Seq-ids); `oids` the OIDs, by which the refusal names
 /// them. The sort's hits are the writer's (`QueryGroup::sorted_neighbours`); nothing is read
 /// where `sort` sorts nothing. One check answers for every pairwise format of a run: NCBI sorts
 /// the hits first and then each hit's HSPs, and reads `-sorthsps` for outfmt 0 only, so the hits

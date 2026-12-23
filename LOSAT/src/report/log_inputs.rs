@@ -1548,12 +1548,13 @@ fn list_file_bytes(value: Option<&[u8]>) -> Result<Vec<u8>, ListFile> {
 
 /// Whether the run opens `path` (`metadata`), a file that is neither a regular file nor a
 /// folder, to read it, without opening it here (a pipe would wait for its writer): on Unix a
-/// socket does not open, and another file opens where the process may read it (`access`).
+/// socket does not open, and another file opens where the process may read it
+/// (`utils::open_access::open_permits`).
 #[cfg(unix)]
 fn opens_to_read(path: &Path, metadata: &std::fs::Metadata) -> bool {
+    use crate::utils::open_access::open_permits;
     use std::os::unix::fs::FileTypeExt;
-    !metadata.file_type().is_socket()
-        && rustix::fs::access(path, rustix::fs::Access::READ_OK).is_ok()
+    !metadata.file_type().is_socket() && open_permits(path, rustix::fs::Access::READ_OK)
 }
 
 /// Whether the run opens `path`, a file that is neither a regular file nor a folder, to read it:

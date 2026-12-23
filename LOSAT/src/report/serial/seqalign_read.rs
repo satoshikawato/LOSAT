@@ -1539,6 +1539,23 @@ impl<'a> ReadAlign<'a> {
         Self::new(align, None, SegsVariant::from_index(variant_idx), segs)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1125-1147
+    /// The parts of discontinuous segments as NCBI's alignment display takes them in place of
+    /// the Seq-align (`ExtractSeqalignSetFromDiscSegs`): each Seq-align of the `disc` set, one
+    /// level, in order (a part that is itself discontinuous stays one Seq-align of variant
+    /// `disc`); none for every other variant.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the plan of the parts (D43-discqa step 4) reads them"
+        )
+    )]
+    pub(crate) fn disc_parts(&self) -> impl Iterator<Item = ReadAlign<'a>> + 'a {
+        let segs = (self.segs_variant == SegsVariant::Disc).then(|| self.segs_view());
+        segs.into_iter().flat_map(V::items).map(ReadAlign::of)
+    }
+
     /// `GetSeqRange` of `row` (`TSeqPos` from and to, 64-bit as `denseg_range`'s): a Std-seg
     /// Seq-align's (`std_range`), that of discontinuous segments (`disc_range`), else that of its
     /// Dense-seg (`seq_range`).

@@ -424,6 +424,40 @@ fn discontinuous_segments_combine_their_ranges_and_take_the_first_strand() {
     ));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1125-1147
+// `ExtractSeqalignSetFromDiscSegs` puts each part of discontinuous segments in the Seq-align's
+// place, one level and in order: a nested part stays one Seq-align of discontinuous segments;
+// an empty set gives none, every other variant none.
+#[test]
+fn discontinuous_segments_give_their_parts_one_level_in_order() {
+    let dense = &DENSEG["Seq-align ::= ".len()..];
+    let std =
+        "{ type partial, dim 2, segs std { { dim 2, ids { local str \"q1\", local str \"s2\" \
+               }, loc { int { from 0, to 8, id local str \"q1\" }, int { from 0, to 2, id local \
+               str \"s2\" } } } } }";
+    let disc = disc_align(&format!(
+        "{DENSEG_MINUS}, {{ type partial, dim 2, segs disc {{ {dense} }} }}, {std}, {dense}"
+    ));
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &disc)], false);
+    let parts: Vec<ReadAlign<'_>> = read[0].disc_parts().collect();
+    let variants: Vec<&str> = parts.iter().map(ReadAlign::variant).collect();
+    assert_eq!(variants, ["denseg", "disc", "std", "denseg"]);
+    // Each part reads as a Seq-align of its own: its ranges, strands and ids.
+    assert_eq!(parts[0].row_range(0).unwrap(), (30, 33));
+    assert_eq!(parts[0].row_strand(0).unwrap(), Strand::Minus);
+    assert_eq!(parts[1].row_range(1).unwrap(), (10, 19));
+    assert_eq!(parts[1].disc_parts().count(), 1);
+    assert_eq!(parts[2].std_range(1).unwrap(), (0, 2));
+    let local = |id: &[u8]| ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(id.to_vec()));
+    assert_eq!(parts[2].seq_id(1).unwrap(), &local(b"s2"));
+    assert_eq!(parts[3].seq_id(1).unwrap(), &local(b"s1"));
+    assert_eq!(parts[3].row_range(0).unwrap(), (0, 9));
+    for align in [disc_align(""), value(DENSEG)] {
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+        assert_eq!(read[0].disc_parts().count(), 0);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4361-4410
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4471-4500
 // `hspNum` of `GetSeqAlignSetCalcParamsFromASN`: the last `seq_hspnum` of the Seq-align's own

@@ -1252,22 +1252,24 @@ pub(super) fn print_object(
             let first_q = *first_query_id.get_or_insert(query_id);
             mask_check.visit(first_q, (query_id, id), subject_id);
             previous = Some((id, source));
-            if align.variant() == "disc" {
-                check_table_eager = true;
-            }
+            let is_disc = align.variant() == "disc";
+            check_table_eager |= is_disc;
             // The table processes a run after the Seq-ids of the first Seq-align of the next
             // are read (`x_InitDeflineTable`), whatever the run holds; a sort reads every
             // Seq-align's first.
             if table_steps && check_table_eager {
                 catch_up_tables!(s_idx);
             }
-            if align.variant() == "disc" {
-                if !sort.sorts() && (!table_runs || s_idx >= num_descriptions) {
-                    catch_up_tables!(s_idx);
-                    return Err(disc_display_refusal());
-                }
-                has_disc = true;
+            // Discontinuous segments that only the alignment display reads: `-outfmt 0` refuses
+            // them here (D44); a query-anchored view's are the plan's after the loop.
+            let display_only =
+                is_disc && !sort.sorts() && (!table_runs || s_idx >= num_descriptions);
+            if display_only && view == PairwiseView::Pairwise {
+                catch_up_tables!(s_idx);
+                return Err(disc_display_refusal());
             }
+            has_disc |= is_disc;
+            display_disc |= display_only;
             // The description table's and the alignment display's reads of a Std-seg.
             if let Err(error) = plan_std_align(
                 &align,

@@ -1723,17 +1723,17 @@ fn a_format_searched_apart_in_later_rounds_adds_no_records_to_the_call() {
     }
 }
 
-// A library call of psiblast whose searches by hit list size refuse a lookup that throws together
-// (outfmt 0 beside the organism report, `FormatThrow::of_search`) gives that refusal to the answers
-// of formats that read the subjects only: outfmt 8, which reads none, by batches of its own that
-// read one by one beside formats that prefetch (after them or first), keeps its own answer, whose
-// run alone loads no subject in its reports (`FormatAnswers::refused`). Its PSSM then reads each
-// included subject as that run does; the walk of the refusal, which loads every subject in an
-// order LOSAT does not know, made the read of `prf||NM1_X`, which database sequences 12 and 26 both
-// hold, a refusal of the call (line RG item X7-2h, FIX2 of ad-RG-XT-97; the archive's cases are
-// `psiblast_archive_join`'s `held_*_18_11`).
+// A library call of psiblast of outfmt 0 beside the organism report and outfmt 8 (searched apart,
+// `api::run::search_groups`) writes each format as its call alone: each search answers a lookup
+// that throws as its own formats' runs alone (`blastp::report_prep::run_answers`), so outfmt 8,
+// which reads none, by batches of its own that read one by one beside formats that prefetch
+// (after them or first), keeps the walk of its run alone, which loads no subject in its reports.
+// Its PSSM then reads each included subject as that run does; a walk that loads every subject in
+// an order LOSAT does not know (`HitLoads::unordered`) made the read of `prf||NM1_X`, which
+// database sequences 12 and 26 both hold, a refusal of the call (the archive's cases are
+// `psiblast_archive_join`'s `held_*_18_11` and `pairwise_after_archive`).
 #[test]
-fn a_format_that_reads_no_subject_keeps_its_own_run_beside_formats_that_refuse_a_throw_together() {
+fn a_format_beside_the_formats_of_other_searches_keeps_its_own_run() {
     let directory =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/psiblast_held_reads/prf");
     let options = [

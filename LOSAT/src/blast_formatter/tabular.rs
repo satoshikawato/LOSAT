@@ -1115,9 +1115,7 @@ pub(super) fn load_names(
             || sets
                 .iter()
                 .flat_map(|set| iter_set(&alignments[set.clone()], false))
-                .any(|align| {
-                    (0..2).any(|row| align.seq_id(row).is_ok_and(asks_name_blockers))
-                }))
+                .any(|align| (0..2).any(|row| align.seq_id(row).is_ok_and(asks_name_blockers))))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-246

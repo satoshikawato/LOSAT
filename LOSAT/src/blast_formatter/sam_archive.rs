@@ -107,7 +107,8 @@ pub(super) fn print_object(
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let load_names = super::tabular::load_names(inputs.database.is_some(), &queries, sets, alignments);
+    let load_names =
+        super::tabular::load_names(inputs.database.is_some(), &queries, sets, alignments);
     let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders, load_names);
     let mut subjects = Subjects::default();
 

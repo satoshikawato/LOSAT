@@ -6287,12 +6287,12 @@ Scheduling (each value computed by one thread with the original function; order 
   takes this form, also one with no match or one match to redo (no task or one task, as the `par_iter` had). The
   one-thread form was measured and kept out: a probe that ran the chunked redo at every thread count and match
   count (exp/spd-s3-tbn-redo-probe f6f6ca2783; only the Smith-Waterman redo of e-value mode stayed in order), p4ab
-  of the probe against 0097b8072b (#2083 at fix round 1), instructions of 9-round medians: x1.001563 (the `n4_sq`
-  fixture database with its own queries, one thread), x1.000075 (543 AP027133 proteins x AP027131 `-subject`, one
-  thread), x1.000679 (the 543 proteins x `n4_sq`, one thread), x1.001009 (the same at 8 threads), x1.000026
-  (`dmel_b4.faa` x zebrafish cDNAs, one thread; peak RSS +3 MiB against a band of 2 MiB); only the 543 proteins x
-  AP027131 at 8 threads was within the spread: a task on the calling thread still pays the chunk's workers, order
-  and result vector. `tests/tblastn_redo_lpt.rs`
+  of the probe against 0097b8072b (#2083 at fix round 1), instructions of medians of 9 rounds (3 for
+  `dmel_b4.faa`): x1.001563 (the `n4_sq` fixture database with its own queries, one thread), x1.000075 (543
+  AP027133 proteins x AP027131 `-subject`, one thread), x1.000679 (the 543 proteins x `n4_sq`, one thread),
+  x1.001009 (the same at 8 threads), x1.000026 (`dmel_b4.faa` x zebrafish cDNAs, one thread; peak RSS +3 MiB
+  against a band of 2 MiB); only the 543 proteins x AP027131 at 8 threads was within the spread: a task on the
+  calling thread still pays the chunk's workers, order and result vector. `tests/tblastn_redo_lpt.rs`
   checks the sides (`LOSAT_X_REACH`) at 1, 2, 4 and 17 threads. Until 2026-10-27 a pool of more than 16
   threads kept the `par_iter` too (the last part of this entry). Measured 2026-10-25 on the workstation (2x Xeon
   Gold 6338, cores warmed 3 s before each run, pairs alternating in order, `perf stat` walls; the first commit of

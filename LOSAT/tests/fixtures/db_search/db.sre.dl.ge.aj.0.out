@@ -1,0 +1,579 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: User specified sequence set.
+           10 sequences; 1,050 total letters
+
+
+
+Query= qe1 query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+2XYZ_B subject 3                                                      204     3e-74
+
+
+>2XYZ_B subject 3
+Length=105
+
+ Score = 204 bits (519),  Expect = 3e-74, Method: Composition-based stats.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.132    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64000
+
+
+Query= qe1 query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+Q9XYZ1 subject 4                                                      204     3e-74
+
+
+>Q9XYZ1 subject 4
+Length=105
+
+ Score = 204 bits (519),  Expect = 3e-74, Method: Composition-based stats.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.132    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64000
+
+
+Query= qe1 query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+myseq subject 6                                                       204     3e-74
+
+
+>myseq subject 6
+Length=105
+
+ Score = 204 bits (519),  Expect = 3e-74, Method: Composition-based stats.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.132    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64000
+
+
+Query= qe1 query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+NP_000005.1 subject 8                                                 204     3e-74
+
+
+>NP_000005.1 subject 8
+Length=105
+
+ Score = 204 bits (519),  Expect = 3e-74, Method: Composition-based stats.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.132    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64000
+
+
+Query= qe1 query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CAA00002.1 subject 9                                                  204     3e-74
+
+
+>CAA00002.1 subject 9
+Length=105
+
+ Score = 204 bits (519),  Expect = 3e-74, Method: Composition-based stats.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.132    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64000
+
+
+Query= qe1 query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+P12347 subject 10                                                     204     3e-74
+
+
+>P12347 subject 10
+Length=105
+
+ Score = 204 bits (519),  Expect = 3e-74, Method: Composition-based stats.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.132    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64000
+
+
+Query= qe1 query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BAA00002.1 subject 11                                                 204     3e-74
+
+
+>BAA00002.1 subject 11
+Length=105
+
+ Score = 204 bits (519),  Expect = 3e-74, Method: Composition-based stats.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.132    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64000
+
+
+Query= qe1 query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+XP_000008.1 subject 15                                                204     3e-74
+
+
+>XP_000008.1 subject 15
+Length=105
+
+ Score = 204 bits (519),  Expect = 3e-74, Method: Composition-based stats.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.132    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64000
+
+
+Query= qe1 query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+loc3 subject 16                                                       204     3e-74
+
+
+>loc3 subject 16
+Length=105
+
+ Score = 204 bits (519),  Expect = 3e-74, Method: Composition-based stats.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.132    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64000
+
+
+Query= qe1 query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+loc2 subject 17                                                       204     3e-74
+
+
+>loc2 subject 17
+Length=105
+
+ Score = 204 bits (519),  Expect = 3e-74, Method: Composition-based stats.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.132    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0405    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64000
+
+
+Query= qt1 translated query
+
+Length=29
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.148    0.560    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0453    0.140     1.90     42.6     43.6 
+
+Effective search space used: 26520
+
+
+Query= qt1 translated query
+
+Length=29
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.148    0.560    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0453    0.140     1.90     42.6     43.6 
+
+Effective search space used: 26520
+
+
+Query= qt1 translated query
+
+Length=29
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.148    0.560    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0453    0.140     1.90     42.6     43.6 
+
+Effective search space used: 26520
+
+
+Query= qt1 translated query
+
+Length=29
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.148    0.560    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0453    0.140     1.90     42.6     43.6 
+
+Effective search space used: 26520
+
+
+Query= qt1 translated query
+
+Length=29
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.148    0.560    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0453    0.140     1.90     42.6     43.6 
+
+Effective search space used: 26520
+
+
+Query= qt1 translated query
+
+Length=29
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.148    0.560    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0453    0.140     1.90     42.6     43.6 
+
+Effective search space used: 26520
+
+
+Query= qt1 translated query
+
+Length=29
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.148    0.560    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0453    0.140     1.90     42.6     43.6 
+
+Effective search space used: 26520
+
+
+Query= qt1 translated query
+
+Length=29
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.148    0.560    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0453    0.140     1.90     42.6     43.6 
+
+Effective search space used: 26520
+
+
+Query= qt1 translated query
+
+Length=29
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.148    0.560    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0453    0.140     1.90     42.6     43.6 
+
+Effective search space used: 26520
+
+
+Query= qt1 translated query
+
+Length=29
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.148    0.560    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0453    0.140     1.90     42.6     43.6 
+
+Effective search space used: 26520
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 1,050
+  Number of sequences in database:  10
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

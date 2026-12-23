@@ -3947,6 +3947,16 @@ NCBI cannot read, `SEQ_ID_PREFER_ACCESSION_OVER_GI=junk` in outfmt 0 (also with 
 1 and 18 for blastp) and `SEQ_ID_AVOID_GI=junk` in outfmt 15: the first rank of a subject's `gi` fails where the
 report is made (NCBI's exit status 255 with its post and exception report), after the start of the reports of outfmt
 0, 1, 11, 15 and 16 and `-html`, and before any byte of outfmt 5, 6, 7 and 18.
+`qgd.faa`, `qge.faa`, `qgd.fna` and `qge.fna` (review 3 S2 of 2026-12-23) are queries with a record whose ids hold
+a `gi` (`gi|999|emb|...|`, `gi|998|emb|...|`) and no data line, first (`qgd.*`, before records of the letters of `qg.fa`
+and `qt.faa`, or `qn.fa` and `qx.fna`, under local ids) or last, at the input's end (`qge.*`); `sp_nogi.fa` and
+`sn_nogi.fa` are the records of `sp_mix.fa` and `sn_mix.fa` whose ids hold no `gi`, for `-subject`. The rows
+`db.sre.<bn|bx|tn|tx|ps|dl>.{db.pj,db.aj,db.gd,db.ge,pj,gd,ge}.*` (`<program>.sre.tsv`) read them, and `qg.fa` or
+`qgx.fna` (a `gi` query followed by its data line), with `-parse_deflines` and a value NCBI cannot read, with `-db`
+and with `-subject`: the query's read makes the run's first rank of a `gi`, which fails there; a data line after the
+definition line is NCBI's FASTA reader's query error (exit 1), a definition line or the input's end skips the record
+and the run goes on (exit 0, the post), but where psiblast's one-query batches load the database before the last
+record is read (a subject's `gi` fails there, exit 255) or leave a batch with no query (exit 3).
 `sp_mdl.fa` (review 1 of 2026-12-22) has two entries with several definition lines whose gi is on the second line
 (`emb|CAX00009.1| first title` then `gi|55|ref|NP_005555.1| second title`, ...), and `sp_mdl` is NCBI 2.17.0's
 `makeblastdb -parse_seqids -title sp_mdl` database of it; the rows `db.sre.bp.mdl.*` search it with `-db` and the query

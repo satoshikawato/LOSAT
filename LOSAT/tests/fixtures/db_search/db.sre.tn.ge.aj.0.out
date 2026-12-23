@@ -1,0 +1,129 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/sre/sn_nogi.fa).
+           5 sequences; 2,100 total letters
+
+
+
+Query= qe1 query one
+
+Length=105
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.131    0.397    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 47970
+
+
+Query= qt1 translated query
+
+Length=29
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+X00002.1 subject 7                                                    63.5    1e-19
+loc3 subject 6                                                        63.5    1e-19
+mydb:ntag subject 4                                                   63.5    1e-19
+nseq subject 3                                                        63.5    1e-19
+NM_000005.1 subject 2                                                 63.5    1e-19
+
+
+>X00002.1 subject 7
+Length=420
+
+ Score = 63.5 bits (153),  Expect = 1e-19, Method: Compositional matrix adjust.
+ Identities = 29/29 (100%), Positives = 29/29 (100%), Gaps = 0/29 (0%)
+ Frame = +1
+
+Query  1    IVVYECNQHITAPNFDWVINKHHVSGGGL  29
+            IVVYECNQHITAPNFDWVINKHHVSGGGL
+Sbjct  115  IVVYECNQHITAPNFDWVINKHHVSGGGL  201
+
+
+>loc3 subject 6
+Length=420
+
+ Score = 63.5 bits (153),  Expect = 1e-19, Method: Compositional matrix adjust.
+ Identities = 29/29 (100%), Positives = 29/29 (100%), Gaps = 0/29 (0%)
+ Frame = +1
+
+Query  1    IVVYECNQHITAPNFDWVINKHHVSGGGL  29
+            IVVYECNQHITAPNFDWVINKHHVSGGGL
+Sbjct  115  IVVYECNQHITAPNFDWVINKHHVSGGGL  201
+
+
+>mydb:ntag subject 4
+Length=420
+
+ Score = 63.5 bits (153),  Expect = 1e-19, Method: Compositional matrix adjust.
+ Identities = 29/29 (100%), Positives = 29/29 (100%), Gaps = 0/29 (0%)
+ Frame = +1
+
+Query  1    IVVYECNQHITAPNFDWVINKHHVSGGGL  29
+            IVVYECNQHITAPNFDWVINKHHVSGGGL
+Sbjct  115  IVVYECNQHITAPNFDWVINKHHVSGGGL  201
+
+
+>nseq subject 3
+Length=420
+
+ Score = 63.5 bits (153),  Expect = 1e-19, Method: Compositional matrix adjust.
+ Identities = 29/29 (100%), Positives = 29/29 (100%), Gaps = 0/29 (0%)
+ Frame = +1
+
+Query  1    IVVYECNQHITAPNFDWVINKHHVSGGGL  29
+            IVVYECNQHITAPNFDWVINKHHVSGGGL
+Sbjct  115  IVVYECNQHITAPNFDWVINKHHVSGGGL  201
+
+
+>NM_000005.1 subject 2
+Length=420
+
+ Score = 63.5 bits (153),  Expect = 1e-19, Method: Compositional matrix adjust.
+ Identities = 29/29 (100%), Positives = 29/29 (100%), Gaps = 0/29 (0%)
+ Frame = +1
+
+Query  1    IVVYECNQHITAPNFDWVINKHHVSGGGL  29
+            IVVYECNQHITAPNFDWVINKHHVSGGGL
+Sbjct  115  IVVYECNQHITAPNFDWVINKHHVSGGGL  201
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.141    0.490    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 17810
+
+
+  Database: User specified sequence set (Input: tests/db_search/sre/sn_nogi.fa).
+    Posted date:  Unknown
+  Number of letters in database: 2,100
+  Number of sequences in database:  5
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

@@ -1,0 +1,228 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set.
+           10 sequences; 1,050 total letters
+
+Results from round 1
+
+
+Query= qe1 query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+loc2 subject 17                                                       205     9e-75
+loc3 subject 16                                                       205     9e-75
+XP_000008.1 subject 15                                                205     9e-75
+BAA00002.1 subject 11                                                 205     9e-75
+P12347 subject 10                                                     205     9e-75
+CAA00002.1 subject 9                                                  205     9e-75
+NP_000005.1 subject 8                                                 205     9e-75
+myseq subject 6                                                       205     9e-75
+Q9XYZ1 subject 4                                                      205     9e-75
+2XYZ_B subject 3                                                      205     9e-75
+
+
+>loc2 subject 17
+Length=105
+
+ Score = 205 bits (522),  Expect = 9e-75, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>loc3 subject 16
+Length=105
+
+ Score = 205 bits (522),  Expect = 9e-75, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>XP_000008.1 subject 15
+Length=105
+
+ Score = 205 bits (522),  Expect = 9e-75, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>BAA00002.1 subject 11
+Length=105
+
+ Score = 205 bits (522),  Expect = 9e-75, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>P12347 subject 10
+Length=105
+
+ Score = 205 bits (522),  Expect = 9e-75, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>CAA00002.1 subject 9
+Length=105
+
+ Score = 205 bits (522),  Expect = 9e-75, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>NP_000005.1 subject 8
+Length=105
+
+ Score = 205 bits (522),  Expect = 9e-75, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>myseq subject 6
+Length=105
+
+ Score = 205 bits (522),  Expect = 9e-75, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>Q9XYZ1 subject 4
+Length=105
+
+ Score = 205 bits (522),  Expect = 9e-75, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>2XYZ_B subject 3
+Length=105
+
+ Score = 205 bits (522),  Expect = 9e-75, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.131    0.397    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 64000
+Results from round 1
+
+
+Query= qt1 translated query
+
+Length=29
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.141    0.490    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 26520

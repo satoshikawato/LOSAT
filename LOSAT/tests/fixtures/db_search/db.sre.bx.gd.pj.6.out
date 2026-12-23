@@ -1,0 +1,10 @@
+qx1	loc2	loc2	qx1	loc2
+qx1	loc3	loc3	qx1	loc3
+qx1	ref|XP_000008.1|	ref|XP_000008.1|	qx1	XP_000008
+qx1	dbj|BAA00002.1|	dbj|BAA00002.1|	qx1	BAA00002
+qx1	sp|P12347|NOVER_HUMAN	sp|P12347|NOVER_HUMAN	qx1	P12347
+qx1	emb|CAA00002.1|	emb|CAA00002.1|	qx1	CAA00002
+qx1	ref|NP_000005.1|	ref|NP_000005.1|	qx1	NP_000005
+qx1	myseq	myseq	qx1	myseq
+qx1	tr|Q9XYZ1|Q9XYZ1_HUMAN	tr|Q9XYZ1|Q9XYZ1_HUMAN	qx1	Q9XYZ1
+qx1	pdb|2XYZ|B	pdb|2XYZ|B	qx1	2XYZ_B

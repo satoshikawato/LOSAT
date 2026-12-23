@@ -5708,3 +5708,136 @@ fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
         let _ = std::fs::remove_file(&same_path);
     }
 }
+
+/// The rows of NCBI BLAST+ 2.17.0 of one record as a query and as a subject under
+/// `-parse_deflines` in the query-anchored formats (`tests/db_search_manifest`:
+/// `db.of1.tx.self.f1` and `.f4`, `db.of1.tx.self.ql.f1`, `db.of1.tx.self.noseg.f1`,
+/// `db.of1.bn.selfrc.f1`, `db.of1.bn.selfrc.lc.f3`, `db.of1.bp.self1.f1` to `.f4`): the program,
+/// the query and the subject files of `tests/db_search/of1`, the options and the formats.
+type OneRecordRow = (
+    Program,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    &'static [&'static str],
+);
+const ONE_RECORD_ROWS: &[OneRecordRow] = &[
+    (
+        Program::Tblastx,
+        "txself.fa",
+        "txself.fa",
+        &["-parse_deflines"],
+        &["1", "4"],
+    ),
+    (
+        Program::Tblastx,
+        "txself.fa",
+        "txself.fa",
+        &["-parse_deflines", "-query_loc", "1-150"],
+        &["1"],
+    ),
+    (
+        Program::Tblastx,
+        "txselfq.fa",
+        "txselfs3.fa",
+        &["-parse_deflines", "-seg", "no"],
+        &["1"],
+    ),
+    (
+        Program::Blastn,
+        "bselfrc.fa",
+        "bselfrc.fa",
+        &["-task", "blastn", "-parse_deflines"],
+        &["1"],
+    ),
+    (
+        Program::Blastn,
+        "bselfrc.fa",
+        "bselfrc.fa",
+        &["-task", "blastn", "-parse_deflines", "-lcase_masking"],
+        &["3"],
+    ),
+    (
+        Program::Blastp,
+        "self1.fa",
+        "self1.fa",
+        &[
+            "-parse_deflines",
+            "-query_loc",
+            "1-48",
+            "-subject_loc",
+            "49-223",
+            "-comp_based_stats",
+            "0",
+        ],
+        &["1", "2", "3", "4"],
+    ),
+];
+
+/// Line RG-XT item lib-two-read-tx-anchored: one record read as a query by one `read_inputs` call
+/// and as a subject by another is one record with it, as in one reading of both (before: only a
+/// reading of both marked it, `BelievedIds::shared`, so the query-anchored formats wrote the
+/// subject's rows apart from the query's, and wrote the section that NCBI BLAST+ aborts on): the
+/// command line's reports, which are the frozen rows of NCBI BLAST+ (`ONE_RECORD_ROWS`), and its
+/// refusal of the section that NCBI aborts on (`db.of1.bp.selfseg3.reject`).
+#[test]
+fn one_record_of_two_readings_is_one_record_as_in_one_reading() {
+    let of1 = |name: &str| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/of1")
+            .join(name)
+    };
+    for &(program, query, subject, options, formats) in ONE_RECORD_ROWS {
+        let (query_path, subject_path) = (of1(query), of1(subject));
+        let (query_bytes, subject_bytes) = (
+            std::fs::read(&query_path).unwrap(),
+            std::fs::read(&subject_path).unwrap(),
+        );
+        let search = validate(program, options).unwrap();
+        let names = (query_path.to_str().unwrap(), subject_path.to_str().unwrap());
+        let (queries, _) = read_inputs(&search, &query_bytes, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", &subject_bytes).unwrap();
+        let two = Inputs::new(&queries, &subjects).named(names.0, names.1);
+        let case = Case {
+            program,
+            query: "",
+            subject: "",
+            options,
+            formats: &[],
+        };
+        for &outfmt in formats {
+            let context = format!("{program} {query} {options:?} -outfmt {outfmt}");
+            let (bytes, _) = cli(&case, &query_path, &subject_path, outfmt);
+            let outcome = run_collect(&search, two, &[outfmt])
+                .unwrap_or_else(|error| panic!("{context}: {error}"));
+            assert!(
+                outcome.reports[0].bytes == bytes,
+                "{context}\n--- two readings\n{}\n--- cli\n{}",
+                String::from_utf8_lossy(&outcome.reports[0].bytes),
+                String::from_utf8_lossy(&bytes)
+            );
+        }
+    }
+    // BLASTP's section that NCBI BLAST+ aborts on: refused, as one reading refuses it.
+    let path = of1("selfseg3.fa");
+    let bytes = std::fs::read(&path).unwrap();
+    let search = validate(Program::Blastp, &["-parse_deflines", "-seg", "yes"]).unwrap();
+    let one = read_input_records(&search, &bytes, &bytes).unwrap();
+    let (queries, _) = read_inputs(&search, &bytes, b"").unwrap();
+    let (_, subjects) = read_inputs(&search, b"", &bytes).unwrap();
+    for outfmt in ["1", "2", "3", "4"] {
+        let refused = run_collect(&search, one.inputs(), &[outfmt]).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("is both a query and a subject under -parse_deflines"),
+            "-outfmt {outfmt}: {refused}"
+        );
+        let two = run_collect(&search, Inputs::new(&queries, &subjects), &[outfmt]);
+        assert_eq!(
+            two.map(drop).map_err(|error| error.to_string()),
+            Err(refused.to_string()),
+            "-outfmt {outfmt}"
+        );
+    }
+}

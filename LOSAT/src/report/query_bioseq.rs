@@ -2679,10 +2679,10 @@ pub(crate) struct SeenRun<'s, 'r> {
     /// database (`load_texts`) and its warning of a UTF8String header then keep LOSAT's refusal.
     /// So does a load that throws (`ParsedSubject::lookup_throws`) in the pairwise report and the
     /// query-anchored formats of BLASTX, RPSTBLASTN and TBLASTN, which read their walk's load
-    /// (`FoundWriters::reads_found_loads`; not psiblast's PSSM read, which no report reads; a
-    /// generated-id find keeps their refusal anyway, `PAIRWISE_EFFECT`), until line DBID's item
-    /// dlz-thr-f0 passes the finds of BLASTX, RPSTBLASTN and TBLASTN to their walks and removes
-    /// this guard.
+    /// (`FoundWriters::reads_found_loads`; not the PSSM read of psiblast and deltablast, which no
+    /// report reads; a generated-id find keeps their refusal anyway, `PAIRWISE_EFFECT`), until line
+    /// DBID's item dlz-thr-f0 passes the finds of BLASTX, RPSTBLASTN and TBLASTN to their walks and
+    /// removes this guard.
     pub loads_found: bool,
     pub load_texts: bool,
     pub found: &'s FoundCompare<'s>,

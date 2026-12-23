@@ -4,11 +4,11 @@
 //! the allocator reuses a freed block, blocks aligned past a page are served, and threads that
 //! allocate, resize and free at once keep their bytes. On 64-bit Linux with glibc also: a freed
 //! block serves the next request of its size, a shorter one and (joined with the idle bytes next to
-//! it) a longer one, a zeroed reuse keeps which pages are resident, a block grows in place into the
-//! idle bytes after it, its large blocks begin on a page, freed blocks do not pile up in the
-//! address space, and a forked child reads its own `/proc/<pid>/statm` and allocates although a
-//! thread of its parent held the idle list's lock at the fork. The bounds of its idle list and its lock are tested in the crate
-//! (`src/utils/x_alloc_tests.rs`).
+//! it) a longer one, a zeroed reuse holds only the pages its user touches, a growing block moves by
+//! `mremap` with its new tail absent, its large blocks begin on a page, freed blocks do not pile
+//! up in the address space, and a forked child reads its own `/proc/<pid>/statm` and allocates
+//! although a thread of its parent held the idle list's lock at the fork. The bounds of its idle
+//! list and its lock are tested in the crate (`src/utils/x_alloc_tests.rs`).
 
 use std::alloc::{alloc, alloc_zeroed, dealloc, realloc, Layout};
 
@@ -360,37 +360,26 @@ fn resident_pages(p: *mut u8, len: usize) -> Vec<bool> {
 
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
-fn zeroed_reuse_keeps_which_pages_are_resident() {
+fn zeroed_reuse_holds_only_the_pages_it_touches() {
     let _one = serial();
     // SAFETY: sysconf has no preconditions.
     let pg = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
     let size = 2 * MIB + 3 * pg;
     let lay = layout(size, 8);
-    // SAFETY: a nonzero size; the block is freed with its layout; madvise covers whole pages of it.
+    // SAFETY: a nonzero size; the block is freed with its layout.
     unsafe {
         let p = std::hint::black_box(alloc(lay));
         assert!(!p.is_null());
         std::ptr::write_bytes(p, 0xa5, size);
-        // every page but the first two handed back, as pages its user never touched
-        assert_eq!(
-            libc::madvise(p.add(2 * pg).cast(), size - 2 * pg, libc::MADV_DONTNEED),
-            0
-        );
         dealloc(std::hint::black_box(p), lay);
         let q = std::hint::black_box(alloc_zeroed(lay));
         assert_eq!(q, p, "the freed block taken");
-        // the pages the last user left resident stay resident (written zero, not faulted again);
-        // the others stay absent until touched
+        // the last user's pages handed back: none resident until touched, as a fresh mapping
         let res = resident_pages(q, size);
-        assert_eq!(&res[..2], &[true, true]);
-        assert_eq!(
-            res[2..].iter().position(|&r| r),
-            None,
-            "untouched pages absent"
-        );
+        assert_eq!(res.iter().position(|&r| r), None, "no page resident");
         *q.add(5 * pg) = 1;
         let res = resident_pages(q, size);
-        assert_eq!(res.iter().filter(|&&r| r).count(), 3);
+        assert_eq!(res.iter().filter(|&&r| r).count(), 1);
         *q.add(5 * pg) = 0;
         let s = std::slice::from_raw_parts(q, size);
         assert_eq!(s.iter().position(|&b| b != 0), None);
@@ -400,7 +389,7 @@ fn zeroed_reuse_keeps_which_pages_are_resident() {
 
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
-fn a_block_grows_in_place_into_idle_bytes() {
+fn a_growing_block_moves_by_mremap() {
     let _one = serial();
     // Sizes above every block the other tests leave idle (24 MiB at most), so that the freed
     // block is the closest idle block to the next request.
@@ -415,12 +404,14 @@ fn a_block_grows_in_place_into_idle_bytes() {
         let p = std::hint::black_box(alloc(lay(33 * MIB)));
         assert_eq!(p, big);
         fill(p, 33 * MIB, 7);
-        // grown into the idle bytes that follow: same place, no copy
+        // grown by `mremap` though idle bytes follow it: the bytes kept without a copy, the new
+        // tail absent until touched (not the idle pages after it, resident)
         let q = realloc(p, lay(33 * MIB), 36 * MIB);
-        assert_eq!(q, p, "grown in place");
+        assert!(!q.is_null());
         assert_eq!(first_wrong(q, 33 * MIB, 7), None);
+        let tail = resident_pages(q.add(33 * MIB), 3 * MIB);
+        assert_eq!(tail.iter().position(|&r| r), None, "grown tail absent");
         fill(q, 36 * MIB, 8);
-        // past them (the next request found no idle block that long): `mremap`, bytes kept
         let r = realloc(q, lay(36 * MIB), 50 * MIB);
         assert!(!r.is_null());
         assert_eq!(first_wrong(r, 36 * MIB, 8), None);

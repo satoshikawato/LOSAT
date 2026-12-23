@@ -2,18 +2,21 @@
 //! blocks' addresses are made up and never mapped; only the list's own mapping is real). The
 //! allocator installed as a process's global allocator is tested in `tests/losat_alloc.rs`.
 
-use super::large::{round, statm_of, statm_resident, statm_slot, Evict, Idle, Locked, State};
+use super::large::{
+    present, round, statm_of, statm_resident, statm_slot, Evict, Idle, Locked, State,
+};
 
 fn p() -> usize {
     assert!(super::large::ready(), "the kernel's page size");
     super::large::page()
 }
 
-/// A list holding blocks `(base, len)` in this order (the first is the oldest).
+/// A list holding blocks `(base, len)` in this order (the first is the oldest), every page
+/// resident.
 fn with_idle(blocks: &[(usize, usize)]) -> State {
     let mut st = State::new();
     for &(base, len) in blocks {
-        assert!(st.push(base, len));
+        assert!(st.push(base, len, len));
     }
     st
 }
@@ -84,7 +87,7 @@ fn take_picks_the_closest_block() {
     st.went_live(4 * pg);
     assert_eq!((st.live, st.hw), (10 * pg, 10 * pg));
     // none long enough: the longest, whole
-    st.push(0x40_0000, 2 * pg);
+    st.push(0x40_0000, 2 * pg, 2 * pg);
     let b = st.take(32 * pg).expect("a block");
     assert_eq!((b.base, b.len), (0x20_0000, 16 * pg));
     assert_eq!(bases(&st), vec![0x30_0000 + 6 * pg, 0x40_0000]);
@@ -113,7 +116,7 @@ fn freed_bytes_join_the_idle_blocks_next_to_them() {
     let mut st = with_idle(&[(a, 2 * pg), (a + 4 * pg, 2 * pg), (a + 10 * pg, pg)]);
     assert_eq!(st.n, 3);
     // the bytes between the first two join both: one block, idle from now (the youngest)
-    assert!(st.push(a + 2 * pg, 2 * pg));
+    assert!(st.push(a + 2 * pg, 2 * pg, 2 * pg));
     let blocks: Vec<(usize, usize)> = {
         let mut v: Vec<_> = st.idle().map(|b| (b.base, b.len)).collect();
         v.sort_unstable();
@@ -126,8 +129,8 @@ fn freed_bytes_join_the_idle_blocks_next_to_them() {
     assert_eq!(ev.blocks(), &[(a + 10 * pg, pg)]);
     // bytes that end where a block begins, and bytes that begin where one ends
     let mut st = with_idle(&[(a + 4 * pg, 2 * pg)]);
-    assert!(st.push(a + 2 * pg, 2 * pg));
-    assert!(st.push(a + 6 * pg, pg));
+    assert!(st.push(a + 2 * pg, 2 * pg, 2 * pg));
+    assert!(st.push(a + 6 * pg, pg, pg));
     let only: Vec<(usize, usize)> = st.idle().map(|b| (b.base, b.len)).collect();
     assert_eq!(only, vec![(a + 2 * pg, 5 * pg)]);
 }
@@ -138,18 +141,18 @@ fn a_block_grows_into_the_idle_bytes_after_it() {
     let a = 0x1000_0000;
     let mut st = with_idle(&[(a + 4 * pg, 8 * pg), (a + 20 * pg, 2 * pg)]);
     // a live block [a, a + 4 pages) grows by 3 pages: they come off the block after it
-    assert!(st.take_at(a + 4 * pg, 3 * pg));
+    assert!(st.take_at(a + 4 * pg, 3 * pg).is_some());
     let mut v: Vec<(usize, usize)> = st.idle().map(|b| (b.base, b.len)).collect();
     v.sort_unstable();
     assert_eq!(v, vec![(a + 7 * pg, 5 * pg), (a + 20 * pg, 2 * pg)]);
     assert_eq!(st.idle_bytes, 7 * pg);
     // not enough bytes after it, or no idle block there: nothing is taken
-    assert!(!st.take_at(a + 7 * pg, 6 * pg));
-    assert!(!st.take_at(a + 8 * pg, pg));
+    assert!(st.take_at(a + 7 * pg, 6 * pg).is_none());
+    assert!(st.take_at(a + 8 * pg, pg).is_none());
     assert_eq!(st.idle_bytes, 7 * pg);
     // a split block's rest keeps its age: it goes before a block freed after it
     let mut st = with_idle(&[(a, 8 * pg), (a + 20 * pg, 2 * pg)]);
-    assert!(st.take_at(a, 2 * pg));
+    assert!(st.take_at(a, 2 * pg).is_some());
     let mut ev = Evict::new();
     assert_eq!(st.evict(1, &mut ev), 0);
     assert_eq!(ev.blocks(), &[(a + 2 * pg, 6 * pg)]);
@@ -176,7 +179,7 @@ fn lock_left_held_by_a_parent_process_starts_an_empty_list() {
     let list = Locked::new();
     {
         let mut st = list.lock(100);
-        assert!(st.push(0x10_0000, 4 * pg));
+        assert!(st.push(0x10_0000, 4 * pg, 4 * pg));
         st.went_live(8 * pg);
     }
     // a thread of process 100 holds the lock in the middle of an update when the process forks
@@ -185,7 +188,7 @@ fn lock_left_held_by_a_parent_process_starts_an_empty_list() {
     // the child (another process ID) takes it and starts an empty list
     let mut st = list.lock(200);
     assert_eq!((st.n, st.idle_bytes, st.live, st.hw), (0, 0, 0, 0));
-    assert!(st.push(0x20_0000, 2 * pg));
+    assert!(st.push(0x20_0000, 2 * pg, 2 * pg));
     drop(st);
     // a free lock keeps the list across processes (a fork while no thread held it)
     let st = list.lock(300);
@@ -218,7 +221,7 @@ fn list_grows_past_its_first_page() {
     let count = 3 * pg / std::mem::size_of::<Idle>() + 7;
     let mut st = State::new();
     for i in 0..count {
-        assert!(st.push((i + 1) * 0x1000_0000, pg));
+        assert!(st.push((i + 1) * 0x1000_0000, pg, pg));
     }
     assert_eq!(st.n, count);
     assert_eq!(st.idle_bytes, count * pg);
@@ -270,33 +273,87 @@ fn capacity_bound_goes_on_after_a_full_batch() {
 }
 
 #[test]
-fn resident_bound_follows_the_runs_own_high_water() {
+fn freed_bytes_keep_their_resident_bytes() {
     let pg = p();
-    let (a, b) = (0xa000_0000, 0xb000_0000);
-    // the first reading sets the high water outside the idle list: 20 - 8 = 12 pages. A free adds
-    // no page: nothing goes, though the 8 idle pages are over the high water
-    let mut st = with_idle(&[(a, 4 * pg), (b, 4 * pg)]);
-    assert_eq!(st.rss_excess(20 * pg, 0), 0);
-    assert_eq!(st.h, 12 * pg);
-    // an event that adds 3 pages at 20 resident (over the high water): 3 idle pages go, so that
-    // the resident bytes do not rise; the oldest block covers them
-    assert_eq!(st.rss_excess(20 * pg, 3 * pg), 3 * pg);
-    let mut ev = Evict::new();
-    assert_eq!(st.evict(3 * pg, &mut ev), 0);
-    assert_eq!(ev.blocks(), &[(a, 4 * pg)]);
-    assert_eq!(bases(&st), vec![b]);
+    let a = 0x1000_0000;
+    let mut st = State::new();
+    assert!(st.push(a, 4 * pg, pg));
+    assert!(st.push(a + 6 * pg, 2 * pg, 2 * pg));
+    assert_eq!((st.idle_bytes, st.idle_res), (6 * pg, 3 * pg));
+    // joined: their resident bytes add up
+    assert!(st.push(a + 4 * pg, 2 * pg, 0));
+    let only: Vec<(usize, usize, usize)> = st.idle().map(|b| (b.base, b.len, b.res)).collect();
+    assert_eq!(only, vec![(a, 8 * pg, 3 * pg)]);
+    // a request takes part of it: the rest counts at most the block's resident bytes until the
+    // taken part's are read
+    let t = st.take(2 * pg).expect("a block");
+    assert_eq!((t.base, t.len), (a, 2 * pg));
+    assert_eq!(st.idle_res, 3 * pg);
+    st.took_resident(&t, pg);
+    assert_eq!(st.idle_res, 2 * pg);
+    // read once: a second reading finds nothing to lower, and a taken rest is not found
+    st.took_resident(&t, 0);
+    assert_eq!(st.idle_res, 2 * pg);
+    let rest = st.take(6 * pg).expect("the rest");
+    assert_eq!((rest.base, rest.len), (a + 2 * pg, 6 * pg));
+    assert_eq!((st.n, st.idle_bytes, st.idle_res), (0, 0, 0));
+    st.took_resident(&t, 0);
+    assert_eq!(st.idle_res, 0);
+    // a rest joined with a freed block (a new block) keeps the joined count
+    let mut st = State::new();
+    assert!(st.push(a, 4 * pg, 4 * pg));
+    let t = st.take(pg).expect("a block");
+    assert!(st.push(a + 4 * pg, pg, pg));
+    st.took_resident(&t, pg);
+    assert_eq!(st.idle_res, 4 * pg);
+}
 
+#[test]
+fn pagemap_present_bit() {
+    assert!(present(1 << 63));
+    assert!(present((1 << 63) | 0x1234));
+    // in swap (bit 62) or never touched: not resident
+    assert!(!present(1 << 62));
+    assert!(!present(0));
+}
+
+#[test]
+fn resident_bound_pulls_down_to_the_runs_own_high_water() {
+    let pg = p();
+    let (a, b, c) = (0xa000_0000, 0xb000_0000, 0xc000_0000);
+    // 12 idle pages, 5 of them resident; the oldest holds none
+    let mut st = State::new();
+    assert!(st.push(c, 4 * pg, 0));
+    assert!(st.push(a, 4 * pg, 4 * pg));
+    assert!(st.push(b, 4 * pg, pg));
+    assert_eq!(st.idle_res, 5 * pg);
+    // the first reading sets the high water outside the idle list (20 - 5 = 15 pages): every idle
+    // resident page is above it, also at an event that adds none (a free)
+    assert_eq!(st.rss_excess(20 * pg, 0), 5 * pg);
+    assert_eq!(st.h, 15 * pg);
     // under the high water: nothing goes while the event stays under it, and the high water stays
-    let mut st = with_idle(&[(a, 4 * pg), (b, 4 * pg)]);
-    st.h = 16 * pg;
-    assert_eq!(st.rss_excess(14 * pg, 2 * pg), 0);
-    assert_eq!(st.h, 16 * pg);
-    // the bytes the event adds past the high water: 14 + 3 - 16
-    assert_eq!(st.rss_excess(14 * pg, 3 * pg), pg);
-
-    // the resident bytes outside the idle list raise the high water
-    assert_eq!(st.rss_excess(30 * pg, 0), 0);
-    assert_eq!(st.h, 22 * pg);
+    st.h = 18 * pg;
+    assert_eq!(st.rss_excess(15 * pg, 2 * pg), 0);
+    assert_eq!(st.h, 18 * pg);
+    // other threads touched pages since the last event: the resident bytes went above the high
+    // water with idle pages under them; they come down to it, not only by the bytes the event adds
+    assert_eq!(st.rss_excess(20 * pg, 0), 2 * pg);
+    assert_eq!(st.rss_excess(20 * pg, 2 * pg), 4 * pg);
+    // at most the idle resident bytes
+    assert_eq!(st.rss_excess(20 * pg, 10 * pg), 5 * pg);
+    // eviction counts resident bytes, the oldest block that holds any first
+    let mut ev = Evict::new();
+    assert_eq!(st.evict(2 * pg, &mut ev), 0);
+    assert_eq!(ev.blocks(), &[(a, 4 * pg)]);
+    assert_eq!((st.idle_res, bases(&st)), (pg, vec![b, c]));
+    // no idle byte resident: nothing more goes (the block without resident pages stays)
+    let mut ev = Evict::new();
+    assert_eq!(st.evict(9 * pg, &mut ev), 0);
+    assert_eq!(ev.blocks(), &[(b, 4 * pg)]);
+    assert_eq!((st.idle_res, bases(&st)), (0, vec![c]));
+    let mut ev = Evict::new();
+    assert_eq!(st.evict(pg, &mut ev), 0);
+    assert!(ev.blocks().is_empty());
 
     // a batch that fills stops with the bytes still to go; an emptied list leaves none
     let blocks: Vec<(usize, usize)> = (0..40).map(|i| ((i + 1) * 0x1_0000_0000, pg)).collect();

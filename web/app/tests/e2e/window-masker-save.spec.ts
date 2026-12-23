@@ -10,8 +10,8 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
-import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
-import { lineSettled, madeCopySaved } from './support/download-line';
+import { BUILD_HAS_ENGINE, ORIGIN, storageStarted } from './support/browser';
+import { lineSettled, madeCopySaved, savedCountsRead } from './support/download-line';
 import { REPOSITORY } from './support/harness-server';
 import { expectRunMarks } from './support/marks';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
@@ -292,7 +292,7 @@ test('a made copy saved for 562 is read after a reload: CountsLine says Made in 
 }) => {
   const site = await stubCountsSite(page);
   await openSearch(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageStarted(page);
   test.skip(backend !== 'opfs', 'a copy kept across a reload needs OPFS');
 
   await showWmTab(page);
@@ -318,17 +318,86 @@ test('a made copy saved for 562 is read after a reload: CountsLine says Made in 
 
   await showWmTab(page);
   await page.getByTestId('wm-stage-mask').check();
+  await savedCountsRead(page, 'ustat');
+  // Once read, the row's note on the read goes.
+  await expect(page.getByTestId('wm-ustat-saved-note')).toHaveCount(0);
   const ustatOption = page.locator('[data-testid="wm-ustat-select"] option[value="saved:562"]');
   await expect(ustatOption).toHaveCount(1);
   await expect(ustatOption).toContainText('windowmasker/562/wmasker.obinary (made in this browser,');
 
   await page.getByTestId('wm-stage-convert').check();
+  await savedCountsRead(page, 'convert');
   const convertOption = page.locator('[data-testid="wm-convert-select"] option[value="saved:562"]');
   await expect(convertOption).toHaveCount(1);
   await expect(convertOption).toContainText('windowmasker/562/wmasker.obinary (made in this browser,');
   // With counts to pick, "Counts file" names the select.
   await expect(page.getByTestId('wm-convert-select')).toHaveAccessibleName(/^Counts file\s*-in$/);
   expect(site.away).toEqual([]);
+});
+
+/** The BroadcastChannel whose message ends the Data worker's held first read of the saved counts' list (failFirstListRead). */
+const LIST_GATE = 'losat-e2e-list-gate';
+const LIST_REFUSAL = 'the test refused to read the directory';
+
+/**
+ * Holds the Data worker's first read of the saved WindowMasker counts until a message on LIST_GATE, then fails it: the
+ * first iteration of the `windowmasker` directory (OpfsCountsStore.listCounts, its one reader) waits, then rejects with a
+ * NotReadableError; every later one is the browser's. The worker is served with that in front of it, as
+ * window-masker-taxid.spec.ts serves a held storage (holdStorage).
+ */
+async function failFirstListRead(page: Page): Promise<void> {
+  await page.context().route('**/assets/data-worker-*.js', async (route) => {
+    const response = await route.fetch();
+    const wrapper =
+      "{ if (typeof FileSystemDirectoryHandle === 'function') { " +
+      `const gate = new Promise((resolve) => { const channel = new BroadcastChannel('${LIST_GATE}'); ` +
+      'channel.onmessage = () => { channel.close(); resolve(); }; }); ' +
+      'const D = FileSystemDirectoryHandle.prototype; const tagged = new WeakSet(); const dir = D.getDirectoryHandle; ' +
+      'const entries = D.entries; let first = true; ' +
+      'D.getDirectoryHandle = function (name, ...rest) { const got = dir.call(this, name, ...rest); ' +
+      "return name === 'windowmasker' ? got.then((handle) => { tagged.add(handle); return handle; }) : got; }; " +
+      'D.entries = function (...args) { if (!first || !tagged.has(this)) return entries.apply(this, args); first = false; ' +
+      `const it = { next: () => gate.then(() => Promise.reject(new DOMException('${LIST_REFUSAL}', 'NotReadableError'))), ` +
+      '[Symbol.asyncIterator]() { return it; } }; return it; }; } }\n';
+    await route.fulfill({ response, body: wrapper + (await response.text()) });
+  });
+}
+
+// Review r1 M1, L5 and L6 of #2236 (line WUX, 2026-12-23): a failed read of the saved counts showed its reason in the row
+// but told a screen reader nothing, and nothing but leaving the tab and coming back read them again.
+test('a read of the saved counts that fails: the row looks, says why with Try again, tells it as an alert, and Try again reads them again', async ({
+  page,
+}) => {
+  await failFirstListRead(page);
+  await openSearch(page);
+  const backend = await storageStarted(page);
+  test.skip(backend !== 'opfs', "the read held and failed is the OPFS store's");
+
+  await showWmTab(page);
+  await page.getByTestId('wm-stage-mask').check();
+  const pick = page.getByTestId('wm-ustat-pick');
+  const note = page.getByTestId('wm-ustat-saved-note');
+  await expect(pick).toHaveAttribute('data-saved-counts', 'reading');
+  await expect(note).toHaveText('Looking for saved counts…');
+
+  await page.evaluate((name) => {
+    const channel = new BroadcastChannel(name);
+    channel.postMessage('fail');
+    channel.close();
+  }, LIST_GATE);
+  await savedCountsRead(page, 'ustat');
+  const failure = `The saved counts could not be read: ${LIST_REFUSAL}`;
+  await expect(pick).toHaveAttribute('data-saved-counts', 'failed');
+  await expect(note).toHaveText(`${failure} Try again`);
+  await expect(page.getByTestId('announce-alert')).toHaveText(failure);
+
+  // Pressed from the keyboard, the button goes as the read starts: the focus goes to the row's Choose file….
+  await page.getByTestId('wm-ustat-saved-retry').focus();
+  await page.keyboard.press('Enter');
+  await savedCountsRead(page, 'ustat');
+  await expect(pick).toHaveAttribute('data-saved-counts', 'ready');
+  await expect(note).toHaveCount(0);
+  await expect(page.getByTestId('wm-ustat-choose')).toBeFocused();
 });
 
 test('save is refused while another tab downloads the same ID, and cross-tab changes sync across pages', async ({
@@ -363,7 +432,7 @@ test('save is refused while another tab downloads the same ID, and cross-tab cha
 
   await stubCountsSite(page);
   await openSearch(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageStarted(page);
   test.skip(backend !== 'opfs', 'cross-tab Web Locks and OPFS persistence require OPFS');
 
   // Page 1 starts downloading taxid 562, receives headers + first 100 KB, and holds the Web Lock open. The line shows the
@@ -411,7 +480,9 @@ test('save is refused while another tab downloads the same ID, and cross-tab cha
       timeout: 30_000,
     });
 
-    // Page 1 deletes -> page 2's Mask saved-counts select drops saved:562.
+    // Page 1 deletes -> page 2's Mask saved-counts select drops saved:562. Page 2's list holds saved:562 already: its
+    // Replace read the list before the status above was set, and the read that showing the tab starts keeps the list
+    // `ready`, so savedCountsRead would wait for nothing here.
     await showWmTab(page2);
     await page2.getByTestId('wm-stage-mask').check();
     await expect(page2.locator('[data-testid="wm-ustat-select"] option[value="saved:562"]')).toHaveCount(1);
@@ -551,7 +622,7 @@ test.describe('real reactors and native CLI parity', () => {
     writeFileSync(join(nativeDir, 'subject.fa'), subjectBytes);
 
     await openWindowMasker(page);
-    const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+    const backend = await storageStarted(page);
     test.skip(backend !== 'opfs', 'a copy kept across a reload needs OPFS');
 
     // Make obinary counts and save them for 562.
@@ -597,6 +668,7 @@ test.describe('real reactors and native CLI parity', () => {
     // Mask using saved taxonomy-ID copy in WindowMasker -ustat picker.
     await showWmTab(page);
     await page.getByTestId('wm-stage-mask').check();
+    await savedCountsRead(page, 'ustat');
     await page.getByTestId('wm-ustat-select').selectOption(`saved:${TAXID}`);
     await expect(page.getByTestId('wm-ustat-chosen')).toContainText(`windowmasker/${TAXID}/wmasker.obinary`);
     await addWmFastaFile(page, 'query.fa', queryBytes);
@@ -749,7 +821,7 @@ test.describe('real reactors and native CLI parity', () => {
     writeFileSync(join(nativeDir, 'subject.fa'), subjectBytes);
 
     await openWindowMasker(page);
-    const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+    const backend = await storageStarted(page);
     test.skip(backend !== 'opfs', 'Web Lock protection of OPFS saved counts requires OPFS');
 
     // Run 1: build obinary counts for genome.fa and save for taxonomy ID 562.

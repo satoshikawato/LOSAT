@@ -10,7 +10,10 @@
 //! GZ, DECISIONS 5).
 
 use super::test_data::{assert_pushed_as_read, bzip2_streams, pushed, read, zstd_frames, PIECES};
-use super::{block_len, frame_header_len, Compression, PushInflater, Whole, ZstdFrames};
+use super::{
+    block_len, content_size_bytes, frame_header_len, Compression, PushInflater, Whole, ZstdFrames,
+    ZSTD_CONTENT_SIZE_FIELD,
+};
 use std::io::Write;
 
 fn fixture(path: &str) -> Vec<u8> {
@@ -150,9 +153,18 @@ fn zstd_pieces_inflate_as_the_reader_reads() {
     for cut in cuts(&rle, 1) {
         alike(Compression::Zstd, cut);
     }
-    assert!(checked(Compression::Zstd, &frame(5, &block_header(3, 5)[..3])).is_err());
+    assert_eq!(
+        words(checked(
+            Compression::Zstd,
+            &frame(5, &block_header(3, 5)[..3])
+        )),
+        "a zstd block is of the reserved type"
+    );
     let oversize = frame(5, &[&block_header(0, 200_000)[..3], b"ACGTA"].concat());
-    assert!(checked(Compression::Zstd, &oversize).is_err());
+    assert_eq!(
+        words(checked(Compression::Zstd, &oversize)),
+        "a zstd block's header gives 200000 bytes, more than the 131072 a block holds"
+    );
 }
 
 // A zstd unit (a frame header, a block) that one piece of input holds whole is decoded in that
@@ -219,6 +231,20 @@ fn waits_one_byte_short(unit: &[u8], len: impl Fn(&[u8]) -> usize) -> bool {
     ZstdFrames::new()
         .gather(&unit[..unit.len() - 1], &mut taken, false, len)
         .is_none()
+}
+
+// `ZSTD_CONTENT_SIZE_FIELD`, which `ZstdFrames::check_frame` tests, gives the header a
+// `Frame_Content_Size` field exactly where `content_size_bytes` (checked against ruzstd below)
+// gives it bytes: every Frame_Header_Descriptor value.
+#[test]
+fn the_content_size_mask_is_the_field() {
+    for descriptor in 0..=255u8 {
+        assert_eq!(
+            descriptor & ZSTD_CONTENT_SIZE_FIELD != 0,
+            content_size_bytes(descriptor) != 0,
+            "descriptor {descriptor:#04x}"
+        );
+    }
 }
 
 // `frame_header_len` and `block_len` against what ruzstd 0.9.1 reads: every
@@ -331,17 +357,78 @@ fn the_unit_lengths_are_what_ruzstd_reads() {
     }
 }
 
-// Every single-bit flip of the zstd CLI's files: the pieces give what the reader gives (the
-// intact bytes, or the same error).
+/// Whether `words` is one of LOSAT's sentences for a damaged `.zst` file (`invalid_zstd`,
+/// `wrong_magic`, `ZstdFrames::check_frame`, `refuse_reserved_bit`, a skippable frame cut
+/// short), with its numbers in decimal and its bytes in hex: never the Debug text of an error.
+fn zstd_words(words: &str) -> bool {
+    const FIXED: [&str; 9] = [
+        "the file ends inside the 4-byte magic number that begins a frame",
+        "the file ends inside a frame's header",
+        "the file ends inside a zstd frame",
+        "a zstd block is of the reserved type",
+        "a zstd block's data is damaged",
+        "a zstd frame is damaged",
+        "a zstd frame's checksum does not match its data",
+        "a zstd frame's header has the Reserved bit set",
+        "a skippable frame is cut short",
+    ];
+    let number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let numbers = |text: &str, between: &str| {
+        text.split_once(between)
+            .is_some_and(|(a, b)| number(a) && number(b))
+    };
+    let within = |before: &str, after: &str| {
+        words
+            .strip_prefix(before)
+            .and_then(|rest| rest.strip_suffix(after))
+    };
+    let hex = |text: &str| {
+        text.len() == 11
+            && text.split(' ').all(|byte| {
+                byte.len() == 2 && byte.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+    };
+    FIXED.contains(&words)
+        || within(
+            "a zstd block's header gives ",
+            " bytes, more than the 131072 a block holds",
+        )
+        .is_some_and(number)
+        || within(
+            "a zstd frame needs a dictionary (Dictionary_ID ",
+            "), and LOSAT takes no zstd dictionary",
+        )
+        .is_some_and(number)
+        || within("a zstd frame holds ", "")
+            .is_some_and(|rest| numbers(rest, " bytes where its header gives "))
+        || within("Specified window_size is too big; Requested: ", "")
+            .is_some_and(|rest| numbers(rest, ", Max: "))
+        || within(
+            "a zstd frame of a format from before zstd 1.0 (v0.",
+            "), which LOSAT does not read",
+        )
+        .is_some_and(|version| ["1", "2", "3", "4", "5", "6", "7"].contains(&version))
+        || within(
+            "the bytes ",
+            " stand where a zstd frame begins with its magic number 28 b5 2f fd",
+        )
+        .is_some_and(hex)
+}
+
+// Every single-bit flip of the zstd CLI's files, and each byte's flip of all its bits: the pieces
+// give what the reader gives (the intact bytes, or the same error), and an error is one of
+// LOSAT's sentences (`zstd_words`).
 #[test]
 fn damaged_zstd_pieces_fail_as_the_reader_fails() {
     for path in ["compressed/mask_nucl.fna.zst", "compressed/prot.faa.zst"] {
         let bytes = fixture(path);
         for at in 0..bytes.len() {
-            for bit in 0..8 {
+            for flip in (0..8).map(|bit| 1 << bit).chain([0xFF]) {
                 let mut damaged = bytes.clone();
-                damaged[at] ^= 1 << bit;
-                alike(Compression::Zstd, &damaged);
+                damaged[at] ^= flip;
+                if let Err((_, said)) = checked(Compression::Zstd, &damaged) {
+                    assert!(zstd_words(&said), "{path}, byte {at} ^ {flip:#04x}: {said}");
+                }
             }
         }
     }
@@ -684,10 +771,10 @@ fn zstd_frames_with_a_large_window_are_read_in_one_pass() {
 // refused as before, with the window's words: the probe's C (no content size), F (a content size
 // of 16,385, also in a 2-byte field) and H (a frame of 16,385 bytes), each exit status 6 in
 // makeblastdb ("Frame requires too much memory for decoding"); window log 32 (libzstd's largest
-// is 31); the Reserved bit set (makeblastdb: "Unsupported frame parameter", exit status 6); A cut
-// short at every byte; a block of the reserved type. A frame read in one pass whose content is
-// not its content size fails (the probe's K, makeblastdb "Corrupted block detected", exit status
-// 6), as does the zstd CLI's frame of `prot.faa.zst` (no content size) with a window of log 28.
+// is 31); A cut short at every byte; a block of the reserved type. A frame read in one pass whose
+// content is not its content size fails (the probe's K, makeblastdb "Corrupted block detected",
+// exit status 6), as does the zstd CLI's frame of `prot.faa.zst` (no content size) with a window
+// of log 28.
 #[test]
 fn zstd_frames_not_read_in_one_pass_keep_the_window_refusal() {
     let a = record("a1", 100);
@@ -721,10 +808,6 @@ fn zstd_frames_not_read_in_one_pass_keep_the_window_refusal() {
     assert_eq!(frame_h.len(), 16_385);
     refused(&frame_h, "H");
     refused(&sized_frame(WINDOW_LOG_32, &a), "window log 32");
-    refused(
-        &windowed_frame(0x08, WINDOW_LOG_28, Some(a.len() as u32), &[Block::Raw(&a)]).0,
-        "Reserved bit",
-    );
     let frame_a = sized_frame(WINDOW_LOG_28, &a);
     for cut in 10..frame_a.len() {
         refused(&frame_a[..cut], &format!("A cut at {cut}"));
@@ -739,6 +822,217 @@ fn zstd_frames_not_read_in_one_pass_keep_the_window_refusal() {
     assert_eq!(cli[4], 0x04);
     let windowed = [&cli[..5], &[WINDOW_LOG_28], &cli[6..]].concat();
     refused(&windowed, "prot.faa.zst, window log 28");
+}
+
+// LOSAT: a frame whose Frame_Header_Descriptor has the Reserved bit set is refused once its header
+// is whole, whatever it declares after that bit, as libzstd refuses it before its window, its
+// dictionary and its content size (`refuse_reserved_bit`): the probe's R1 (window log 20) and R2
+// (window log 28), each exit status 6 in makeblastdb 2.17.0 ("Unsupported frame parameter",
+// probe of 2026-12-22, line RL4, item zstd-single-pass-window), a single-segment frame, window
+// log 32, a Dictionary_ID; the first frame or one after a frame or a skippable frame (makeblastdb
+// reads the first frame only, `PD-LOSAT-NCBI-DEFECTS` exception 7; the zstd CLI refuses such a
+// later frame too). R1 without the bit is read, and a header cut short fails as the end of the
+// file inside a header, before the bit is looked at.
+#[test]
+fn zstd_frames_with_the_reserved_bit_set_are_refused() {
+    const WORDS: &str = "a zstd frame's header has the Reserved bit set";
+    let r = record("r1", 100);
+    let sized = |flags: u8, window: u8| {
+        windowed_frame(flags, window, Some(r.len() as u32), &[Block::Raw(&r)]).0
+    };
+    let r1 = sized(0x08, WINDOW_LOG_20);
+    assert_eq!(r1.len(), 118);
+    assert_eq!(&r1[..6], &[0x28, 0xB5, 0x2F, 0xFD, 0x88, WINDOW_LOG_20]);
+    let r2 = sized(0x08, WINDOW_LOG_28);
+    let single_segment = [&r1[..4], &[0x28 | 0x80], &r1[6..]].concat();
+    let dictionary = [&r1[..4], &[0x08 | 0x01, WINDOW_LOG_20, 0x07], &r1[6..]].concat();
+    let usual = sized(0, WINDOW_LOG_20);
+    let skip = skippable_frame(b"skip");
+    let cases = [
+        ("R1", r1.clone()),
+        ("R2", r2),
+        ("single segment", single_segment),
+        ("window log 32", sized(0x08, WINDOW_LOG_32)),
+        ("a Dictionary_ID", dictionary),
+        ("after a frame", [&usual[..], &r1].concat()),
+        ("after a skippable frame", [&skip[..], &r1].concat()),
+    ];
+    for (case, bytes) in cases {
+        assert_eq!(words(checked(Compression::Zstd, &bytes)), WORDS, "{case}");
+    }
+    assert_eq!(checked(Compression::Zstd, &usual), Ok(r.clone()));
+    for cut in 5..10 {
+        assert_eq!(
+            words(checked(Compression::Zstd, &r1[..cut])),
+            "the file ends inside a frame's header",
+            "R1 cut at {cut}"
+        );
+    }
+}
+
+// LOSAT: a `.zst` file whose frame does not begin with zstd's magic number is named by what it
+// holds, in LOSAT's words in place of ruzstd's `BadMagicNumber(<decimal>)` (`wrong_magic`): a frame
+// of zstd's formats v0.1 to v0.7, from before zstd 1.0, which LOSAT does not read; makeblastdb
+// 2.17.0 reads v0.5, v0.6 and v0.7 (probe of 2026-12-22, line RL4, item zstd-legacy-frames) and
+// refuses v0.1 to v0.4 (exit status 6, probe of 2026-12-22, item zstd-frame-refusals); the refusal
+// reads the 4 bytes of the magic number only, v0.1's big-endian. Any other 4 bytes are given in
+// hex: v0.1's magic number written little-endian, a plain FASTA file, bytes after a frame.
+#[test]
+fn zstd_files_with_another_magic_number_say_what_they_are() {
+    let legacy = |magic: u32| {
+        [
+            &magic.to_le_bytes()[..],
+            b"\x00\x00\x40\x00\x78>s1 legacy zstd probe\nACGT\n",
+        ]
+        .concat()
+    };
+    let v01 = 0xFD2F_B51Eu32.swap_bytes();
+    assert_eq!(&legacy(v01)[..4], &[0xFD, 0x2F, 0xB5, 0x1E]);
+    for (magic, version) in [
+        (v01, 1),
+        (0xFD2F_B522, 2),
+        (0xFD2F_B523, 3),
+        (0xFD2F_B524, 4),
+        (0xFD2F_B525, 5),
+        (0xFD2F_B526, 6),
+        (0xFD2F_B527, 7),
+    ] {
+        assert_eq!(
+            words(checked(Compression::Zstd, &legacy(magic))),
+            format!(
+                "a zstd frame of a format from before zstd 1.0 (v0.{version}), which LOSAT does not read"
+            )
+        );
+    }
+    let usual = sized_frame(WINDOW_LOG_20, &record("r1", 100));
+    let cases: [(&[u8], &str); 3] = [
+        (&legacy(0xFD2F_B51E), "1e b5 2f fd"),
+        (b">r1\nACGT\n", "3e 72 31 0a"),
+        (&[&usual[..], b"junk"].concat(), "6a 75 6e 6b"),
+    ];
+    for (bytes, hex) in cases {
+        assert_eq!(
+            words(checked(Compression::Zstd, bytes)),
+            format!(
+                "the bytes {hex} stand where a zstd frame begins with its magic number 28 b5 2f fd"
+            )
+        );
+    }
+}
+
+// A frame whose Frame_Content_Size field is there and gives 0 holds no byte: one that holds a
+// record is refused with the words of any other content size that does not match the data
+// (`ZstdFrames::check_frame`), with the field in 4 bytes (the probe's fcs0, without a checksum:
+// makeblastdb 2.17.0 "Corrupted block detected", exit status 6, probe of 2026-12-22, line RL4,
+// item zstd-frame-refusals; `zstd -d` "Data corruption detected") or in 8, and after a frame that
+// is read. A frame without the field, and one whose field gives 0 that holds no byte, are read.
+#[test]
+fn zstd_frames_whose_content_size_gives_0_hold_no_byte() {
+    let r = record("z1", 100);
+    let (fcs0, _) = windowed_frame(0, WINDOW_LOG_20, Some(0), &[Block::Raw(&r)]);
+    assert_eq!(&fcs0[4..10], &[0x80, WINDOW_LOG_20, 0, 0, 0, 0]);
+    let fcs0_8 = [&fcs0[..4], &[0xC0, WINDOW_LOG_20], &[0; 8], &fcs0[10..]].concat();
+    let usual = sized_frame(WINDOW_LOG_20, &record("u1", 100));
+    let refused = format!(
+        "a zstd frame holds {} bytes where its header gives 0",
+        r.len()
+    );
+    for (case, bytes) in [
+        ("a 4-byte field", fcs0.clone()),
+        ("an 8-byte field", fcs0_8),
+        ("after a frame", [&usual[..], &fcs0].concat()),
+    ] {
+        assert_eq!(words(checked(Compression::Zstd, &bytes)), refused, "{case}");
+    }
+    let no_field = windowed_frame(0, WINDOW_LOG_20, None, &[Block::Raw(&r)]).0;
+    assert_eq!(checked(Compression::Zstd, &no_field), Ok(r.clone()));
+    let empty = windowed_frame(0, WINDOW_LOG_20, Some(0), &[Block::Raw(b"")]).0;
+    assert_eq!(checked(Compression::Zstd, &empty), Ok(Vec::new()));
+}
+
+// LOSAT's words for each fault that ruzstd finds (`invalid_zstd`), in place of the Debug text of
+// ruzstd's error: a file or a frame that ends inside the magic number, inside a frame's header
+// (also a skippable frame's length) or after the header; a block of the reserved type or over
+// 128 KiB; a frame that needs a dictionary; the largest Window_Descriptor, whose window ruzstd
+// does not read at all, refused with the words of every window over 128 MiB. Every cut of the
+// zstd CLI's `mask_nucl.fna.zst` (a header of 7 bytes) is one of the three ends. makeblastdb
+// 2.17.0 (probe of 2026-12-22, line RL4, item zstd-frame-refusals) builds nothing from a first
+// frame cut in its magic number or header, or a skippable frame cut in its length ("No sequences
+// added", exit status 1), and refuses a frame with a Dictionary_ID ("Dictionary mismatch", exit
+// status 6); LOSAT stops the build as for any file that is not zstd data.
+#[test]
+fn zstd_faults_are_said_in_losat_words() {
+    const MAGIC: &str = "the file ends inside the 4-byte magic number that begins a frame";
+    const HEADER: &str = "the file ends inside a frame's header";
+    const FRAME: &str = "the file ends inside a zstd frame";
+    let usual = sized_frame(WINDOW_LOG_20, &record("u1", 100));
+    let r = record("d1", 100);
+    let dictionary = [
+        &0xFD2F_B528u32.to_le_bytes()[..],
+        &[0x81, WINDOW_LOG_20, 0x07],
+        &(r.len() as u32).to_le_bytes(),
+        &(((r.len() as u32) << 3) | 1).to_le_bytes()[..3],
+        &r,
+    ]
+    .concat();
+    let mut largest_window = usual.clone();
+    largest_window[5] = 0xFF;
+    let cases: [(&str, Vec<u8>, String); 8] = [
+        ("3 bytes", b"ab\n".to_vec(), MAGIC.into()),
+        (
+            "a frame, then 2 bytes",
+            [&usual[..], b"ab"].concat(),
+            MAGIC.into(),
+        ),
+        ("the magic number alone", usual[..4].to_vec(), HEADER.into()),
+        (
+            "a frame, then a header cut in its content size",
+            [
+                &usual[..],
+                &[0x28, 0xB5, 0x2F, 0xFD, 0x80, WINDOW_LOG_20, 0x69],
+            ]
+            .concat(),
+            HEADER.into(),
+        ),
+        (
+            "a skippable frame cut in its length",
+            vec![0x50, 0x2A, 0x4D, 0x18, 0x04, 0x00],
+            HEADER.into(),
+        ),
+        (
+            "a frame cut after its header",
+            usual[..10].to_vec(),
+            FRAME.into(),
+        ),
+        (
+            "Dictionary_ID 7",
+            dictionary,
+            "a zstd frame needs a dictionary (Dictionary_ID 7), and LOSAT takes no zstd dictionary"
+                .into(),
+        ),
+        (
+            "Window_Descriptor 0xFF",
+            largest_window,
+            "Specified window_size is too big; Requested: 4123168604160, Max: 134217728".into(),
+        ),
+    ];
+    for (case, bytes, said) in cases {
+        assert_eq!(words(checked(Compression::Zstd, &bytes)), said, "{case}");
+    }
+    let cli = fixture("compressed/mask_nucl.fna.zst");
+    assert_eq!(frame_header_len(&cli), 7);
+    for cut in 1..cli.len() {
+        let said = match cut {
+            1..4 => MAGIC,
+            4..7 => HEADER,
+            _ => FRAME,
+        };
+        assert_eq!(
+            words(read(Compression::Zstd, &cli[..cut])),
+            said,
+            "cut at {cut}"
+        );
+    }
 }
 
 // LOSAT: what follows a frame read in one pass is read from where that frame ends, as after a frame

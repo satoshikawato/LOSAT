@@ -500,10 +500,13 @@ pub(crate) fn weak_match_holds_with(
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1507
-/// Whether NCBI's scope can get a Bioseq with the ids `bioseq` for `id` only by the name match of
-/// a `pir` or `prf` accession alone (`eOnlyName`, [`only_name_match`]): no id of it finds `id` by
-/// its own keys, and one has that name and nothing else (a database load built of the line that
-/// holds `id` by its local form, `lcl|AB12|gb||AB12` for `pir|AB12|`; line RG-KB item 12i-d2).
+/// Whether NCBI's scope can get a Bioseq with the ids `bioseq` for `id` by the name match of a
+/// `pir` or `prf` accession alone (`eOnlyName`, [`only_name_match`]) where no id of it finds `id`
+/// by its own keys: one of its ids has that name and nothing else (a database load built of the
+/// line that holds `id` by its local form, `lcl|AB12|gb||AB12` for `pir|AB12|`; line RG-KB item
+/// 12i-d2). The other weak matches of its ids are not excluded (`pir|AB12.1|` matches too: an
+/// accession without a version matches each version of it, seq_id_tree.cpp:1469-1479); the scope
+/// gets the same Bioseq whichever match finds it.
 /// An accession that does not pack asks the name match too (NCBI BLAST+ 2.17.0 writes the Bioseq
 /// of `lcl|ABCDE12|gb||ABCDE12` for `pir|ABCDE12|`, rows `kb12id2_al6_*`).
 /// Whether the match holds is [`loaded_find`]'s.

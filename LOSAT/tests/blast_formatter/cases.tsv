@@ -4647,3 +4647,12 @@ kb12id2_al7_18	-archive in/kb12id2_al7.asn -outfmt 18
 kb12id2_al7_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al7.asn -outfmt 0
 kb12id2_al7_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al7.asn -outfmt 5
 kb12id2_al7_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al7.asn -outfmt 6
+# Rows kb12id2_al2_0 to kb12id2_al8_np6 (line RG-KB item 12i-d2, agents fx12d2a to fx12d2c of ad-RG-KB-79 and ad-RG-KB-80, 2026-12-23): NCBI BLAST+ 2.17.0 blast_formatter on ws (the conda build env_blast), every NCBI run under env -i, prlimit 8 GiB, timeout 300 (al2) or 120 (al8) and unshare -rnu with the host name rgkb-probe, so that NCBI's ask of its servers names no machine, in this directory, by remaining-gaps-20261112/K/kb/m79/fx12d2a/ws/frz2.py; each row's stdout and exit status are the same in three NCBI runs, and its stderr too but for the addresses of the stack trace of al8's -outfmt 6 rows. in/kb12id2_al<n>.asn is the archive that NCBI BLAST+ 2.17.0 writes in this directory for `blastp -query ../db_search/kb12ic/zq.faa -db ../db_search/kb12ic/al<n> -outfmt 11` (the same bytes in two runs). al2 (aA `lcl|AB12|gb||AB12` with `pir|AB12` on its second line, then aBx `gb|AB34|NAMEX` best and `pir|AB12`): the handle of the hit gb|AB34|NAMEX skips the name match by which NCBI's scope would get aA's Bioseq for the hit pir|AB12|, so NCBI asks its servers (exit status 0). al8 (aAo `lcl|AB12|gb||AB12` alone, aA's letters, then aB `pir|AB12`): the lookup of the hit pir|AB12| (aB's letters) gives aAo, which NCBI's data loader does not keep for it (`x_GetOid`: none of aAo's ids is pir|AB12|), so NCBI asks its servers, writes the description line `pir|AB12| Unknown` and stops (exit status 255). LOSAT refuses every row (refused/, REFUSED_ROWS of tests/masker_fixtures.rs). Rows kb12id2_al<n>_np<f> run with PRE_FETCH_SEQS_LIMIT=0.
+kb12id2_al2_0	-archive in/kb12id2_al2.asn -outfmt 0
+kb12id2_al2_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al2.asn -outfmt 0
+kb12id2_al2_6	-archive in/kb12id2_al2.asn -outfmt 6
+kb12id2_al2_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al2.asn -outfmt 6
+kb12id2_al8_0	-archive in/kb12id2_al8.asn -outfmt 0
+kb12id2_al8_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al8.asn -outfmt 0
+kb12id2_al8_6	-archive in/kb12id2_al8.asn -outfmt 6
+kb12id2_al8_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id2_al8.asn -outfmt 6

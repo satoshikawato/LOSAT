@@ -31,9 +31,9 @@ use super::formatter_options::FormatterOptions;
 use super::refusals::{FormatsName, Refusal};
 use super::PROGRAM;
 use crate::algorithm::common::database::{
-    database_error, parsed_refusal, prefetch_messages, prefetch_warning_of, read_header_of_id,
-    subject_taxonomy, tabular_names, HeaderReader, ReportedHeader, StoredTitle, TaxdbRun,
-    TaxdbSetting,
+    database_error, loader_keeps, parsed_refusal, prefetch_messages, prefetch_warning_of,
+    read_header_of_id, subject_taxonomy, tabular_names, HeaderReader, ReportedHeader, StoredTitle,
+    TaxdbRun, TaxdbSetting,
 };
 use crate::algorithm::common::tabular::{SubjectId, SubjectValues, TabularSubjects};
 use crate::blastinput::app::FormatChoice;
@@ -3337,7 +3337,8 @@ fn lookup_database_oid(
 /// it is ([`load_given_elsewhere`]: `ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`,
 /// `scope_finds_none`, or a Bioseq whose ids NCBI's scope may not find for `id`,
 /// `seqid::relation::loaded_find`, with the lookup's handles: those of the scope `scope` of the
-/// pair `loaders`, unknown where there is none yet) are refused; an id that an earlier load registered gives that load's OID (`LoaderRun::resolve`,
+/// pair `loaders`, unknown where there is none yet), or that `x_GetOid` does not keep for `id`
+/// ([`database_sequence_of`]) are refused; an id that an earlier load registered gives that load's OID (`LoaderRun::resolve`,
 /// refused where the map may have dropped it). The scope's
 /// places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
 /// for the objects after it (`LoaderRun::note_source`), by the caller.
@@ -3380,12 +3381,21 @@ fn asks_no_server(id: &ParsedSeqId) -> bool {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-417
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
 /// Builds [`SubjectSource::Database`] for `id` from a resolved `(oid, from_loader)` pair
 /// (`lookup_database_oid`), refused where [`load_given_elsewhere`] is, with the handles of the
 /// scope `scope` at this lookup (`ScopeBioseqs::with_blockers`; `None`, a query location read
 /// before the scope exists: not known, `NameBlockers::Unknown`): the one place where a database
-/// load asks the run's handles.
+/// load asks the run's handles. Refused too (`SCOPE_ELSEWHERE`) where `x_GetOid` does not keep
+/// the sequence that the database's lookup gives (`from_loader` false: the loader's map of ids,
+/// which it answers first, did not give it): none of its ids (`GetSeqIDs`, every definition line's)
+/// compares equal to the handle's Seq-id (`ParsedSubject::loader_id`;
+/// `algorithm::common::database::loader_keeps`, the one test of that rule). The loader then
+/// serves nothing for `id`, and NCBI's scope asks its next loader, which asks NCBI's servers
+/// (line RG-KB item 12i-d2: `pir|AB12|` of `tests/db_search/kb12ic/al8`, whose lookup gives `aAo`
+/// by the name `AB12` of its `lcl|AB12`; NCBI BLAST+ 2.17.0 writes the description line
+/// `pir|AB12| Unknown` and stops), not the other sequence that holds `id`.
 fn database_sequence_of(
     db: &SeqDb,
     headers: &HeaderReader<'_>,
@@ -3403,11 +3413,14 @@ fn database_sequence_of(
     }
     let header = read_header_of_id(headers, ordinal, id, from_loader, PROGRAM)?;
     if let ReportedHeader::Parsed(subject) = &header {
+        let kept = from_loader || loader_keeps(subject.defline_set(), &subject.loader_id());
         let elsewhere = |blockers: NameBlockers<'_>| load_given_elsewhere(subject, id, blockers);
-        if scope.map_or_else(
-            || elsewhere(NameBlockers::Unknown),
-            |scope| scope.with_blockers(elsewhere),
-        ) {
+        if !kept
+            || scope.map_or_else(
+                || elsewhere(NameBlockers::Unknown),
+                |scope| scope.with_blockers(elsewhere),
+            )
+        {
             return Err(refused_in(format, SCOPE_ELSEWHERE));
         }
     }
@@ -3430,7 +3443,9 @@ fn database_sequence_of(
 /// scope gets by the name of a `pir` or `prf` accession alone (`seqid::relation::
 /// found_by_name_alone`: its line holds `id` only by its local form) is the one the formatters
 /// show: NCBI BLAST+ 2.17.0 writes its rows (probe P of 12i-d2: `pir|AB12|` of `tests/db_search/
-/// kb12ic/al1` gives `aA`'s Bioseq and letters in every format).
+/// kb12ic/al1` gives `aA`'s Bioseq and letters in every format), where `x_GetOid` keeps the
+/// sequence, as it does there (`aA`'s second definition line is `pir|AB12`), which [`database_sequence_of`]
+/// tests before this.
 fn load_given_elsewhere(
     subject: &ParsedSubject,
     id: &ParsedSeqId,

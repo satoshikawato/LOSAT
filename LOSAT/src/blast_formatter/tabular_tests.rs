@@ -1262,6 +1262,56 @@ fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
     ));
 }
 
+/// Line RG-KB item 12i-d2 (rows `kb12id2_al8_*`: NCBI BLAST+ 2.17.0's blast_formatter with `-db
+/// tests/db_search/kb12ic/al8` asks its servers for `pir|AB12|` and stops): the lookup of
+/// `pir|AB12|` gives `aAo` (`lcl|AB12|gb||AB12`, no `pir` line) by the name `AB12`, which
+/// `x_GetOid` does not keep for it (`loader_keeps`: none of its ids compares equal), so LOSAT
+/// refuses the load even where the scope's handles leave the name open. `aA`, whose second line
+/// is `pir|AB12`, is kept, and `aAo` is for its own `lcl|AB12`.
+#[test]
+fn a_database_sequence_that_the_loader_does_not_keep_is_refused() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use std::path::Path;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let open = |volume: &str| {
+        let path = root.join("db_search/kb12ic").join(volume);
+        let name = path.to_str().unwrap().as_bytes().to_vec();
+        SeqDb::open_in(&name, SeqType::Protein, &search).unwrap()
+    };
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let pir = id("pir|AB12|");
+    let kept = |db: &SeqDb| {
+        let headers = HeaderReader::new(db, false);
+        let ReportedHeader::Parsed(subject) =
+            read_header_of_id(&headers, 0, &pir, false, PROGRAM).unwrap()
+        else {
+            panic!("aA and aAo have parsed Seq-ids");
+        };
+        loader_keeps(subject.defline_set(), &subject.loader_id())
+    };
+    let (a_a, a_ao) = (open("aA"), open("aAo"));
+    assert!(kept(&a_a));
+    assert!(!kept(&a_ao));
+    let located = [QueryEntry::unresolved(&pir, false, false)];
+    let scope = ScopeBioseqs::new(&located, &[], &LoaderRun::default(), true);
+    let headers = HeaderReader::new(&a_ao, false);
+    let Err(err) = database_sequence_of(&a_ao, &headers, &pir, (0, false), format, Some(&scope))
+    else {
+        panic!("pir|AB12| of aAo is refused");
+    };
+    assert!(err.to_string().contains(SCOPE_ELSEWHERE), "{err}");
+    let lcl = id("lcl|AB12");
+    assert!(database_sequence_of(&a_ao, &headers, &lcl, (0, false), format, None).is_ok());
+    let headers = HeaderReader::new(&a_a, false);
+    assert!(database_sequence_of(&a_a, &headers, &pir, (0, false), format, Some(&scope)).is_ok());
+}
+
 /// Line RG-KB item 12i-d2: the scope keeps every text tree's handles from the start
 /// (`ScopeBioseqs::new`'s `load_names`) only where a database is read and an id that the object
 /// looks up there is a `pir` or `prf` accession alone that packs; a query location of another id,

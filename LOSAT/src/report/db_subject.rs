@@ -7018,6 +7018,29 @@ impl ParsedSubject {
         Some((&self.set.deflines[shown.index], shown.found))
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433
+    /// Whether this subject's description line is the one of a hit whose own Seq-align id is
+    /// `aln_id`, an id by which the subject's sequence was found too (blast_formatter keeps one
+    /// subject per sequence, of the first Seq-align id that found it; NCBI's
+    /// `x_FillDeflineAndId` reads each hit's own id): the same id, or one whose line
+    /// `GetDisplayIds` takes is the same (`DeflineSet::display_defline`: the same display id, GI
+    /// and title) where the description is not the `catch`'s of the id itself
+    /// (`thrown_description`: an unfetchable id, an empty handle or a throwing load). NCBI BLAST+
+    /// 2.17.0 shows `pir|AB12| other loc` and `AB12 other loc` for the hits `pir|AB12|` and
+    /// `lcl|AB12` of one sequence (line RG-KB item 12i-d2, rows `kb12id2_al3_0`).
+    pub fn describes_hit_of(&self, aln_id: &ParsedSeqId) -> bool {
+        if *aln_id == self.alignment_id {
+            return true;
+        }
+        let shown = |id: &ParsedSeqId| {
+            self.set
+                .display_defline(id)
+                .map(|shown| (shown.index, shown.found))
+        };
+        !(self.unfetchable || self.scope_finds_none || self.load_throws)
+            && shown(aln_id) == shown(&self.alignment_id)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498
     /// The display id: the id of the description line (`GetDisplayIds`' `wid`, the `WorstRank`
     /// best id of `display_defline`), by which the description table (outfmt 0 to 4) looks the

@@ -7356,6 +7356,48 @@ fn a_load_by_another_lines_id_makes_that_lines_bioseq() {
     assert!(!second.unfetchable() && !second.scope_finds_none() && !second.bioseq_load_throws());
 }
 
+// Line RG-KB item 12i-d2 (rows kb12id2_al3_0): NCBI BLAST+ 2.17.0 shows `pir|AB12| other loc`
+// and `AB12 other loc` for the hits `pir|AB12|` and `lcl|AB12` of the sequence
+// `lcl|AB12|gb||AB12 other loc` ^A `pir|AB12 other acc`: each hit's description line is the
+// one of its own Seq-align id, which the subject of the other id does not show. Two ids of one
+// line show the same line (`gb||LOCN` and `gb|AB000001.1|LOCN`, review 3 S1 of line DBID
+// s7wk-a11).
+#[test]
+fn a_hit_of_another_id_is_described_by_the_subject_where_the_line_is_the_same() {
+    let id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let set = DeflineSet {
+        deflines: vec![
+            BlastDefline {
+                title: Some(b"other loc".to_vec()),
+                ids: vec![id("lcl|AB12"), id("gb||AB12")],
+                ..BlastDefline::default()
+            },
+            BlastDefline {
+                title: Some(b"other acc".to_vec()),
+                ids: vec![id("pir|AB12|")],
+                ..BlastDefline::default()
+            },
+        ],
+        utf8: false,
+    };
+    let by_pir = ParsedSubject::of_seq_align_id(set.clone(), Some(&id("pir|AB12|"))).unwrap();
+    assert!(by_pir.describes_hit_of(&id("pir|AB12|")));
+    assert!(!by_pir.describes_hit_of(&id("lcl|AB12")));
+    let by_local = ParsedSubject::of_seq_align_id(set, Some(&id("lcl|AB12"))).unwrap();
+    assert!(!by_local.describes_hit_of(&id("pir|AB12|")));
+    assert!(by_local.describes_hit_of(&id("gb||AB12")));
+    let one_line =
+        ParsedSubject::new(one_defline(vec![id("gb||LOCN"), id("gb|AB000001.1|LOCN")])).unwrap();
+    assert!(one_line.describes_hit_of(&id("gb|AB000001.1|LOCN")));
+}
+
 // Review of line RG series D's D-SO-5, H1 and L6: the run's record notes each query batch alone
 // (the stream's notes, and the stop's copy of the batches that the loop holds,
 // `common::database::TaxdbRun::loads_at_stop`), so a later batch's load registers a handle after

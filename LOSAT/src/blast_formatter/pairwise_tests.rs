@@ -525,6 +525,68 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     assert!(!held && refusal.is_ok());
 }
 
+// Line RG-KB item 12i-d2 (rows kb12id2_al3_0, 0h, np0): the hits `pir|AB12|` and `lcl|AB12` of one
+// database sequence share the subject of the first id; NCBI BLAST+ 2.17.0 describes the second by
+// its own id (`AB12 other loc`), which that subject does not show: refused, in any hit and any
+// query of the object. A hit of the subject's own id, of another id of the same line, or of a
+// source without definition lines (here a Seq-align id that no sequence holds) is not.
+#[test]
+fn a_hit_described_by_another_line_than_its_subjects_is_refused() {
+    use crate::seqid::{BlastDefline, DeflineSet};
+    let id = |text: &str| {
+        crate::seqid::parse::seq_id_from_text(
+            text.as_bytes(),
+            crate::seqid::accguide::parse_flags::ANY_RAW,
+            &mut |_| {},
+        )
+        .expect("a Seq-id")
+    };
+    let line = |title: &[u8], ids: Vec<ParsedSeqId>| BlastDefline {
+        title: Some(title.to_vec()),
+        ids,
+        ..BlastDefline::default()
+    };
+    let set = DeflineSet {
+        deflines: vec![
+            line(b"other loc", vec![id("lcl|AB12"), id("gb||AB12")]),
+            line(b"other acc", vec![id("pir|AB12|")]),
+        ],
+        utf8: false,
+    };
+    let (pir, local, name) = (id("pir|AB12|"), id("lcl|AB12"), id("gb||AB12"));
+    let subject = ParsedSubject::of_seq_align_id(set, Some(&pir)).unwrap();
+    let sources = [
+        SubjectSource::Database {
+            oid: 0,
+            ordinal: 0,
+            header: ReportedHeader::Parsed(Arc::new(subject)),
+        },
+        SubjectSource::NoBioseq(kcd8_gi_subject()),
+    ];
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&pir, &local], &sources).is_err());
+    assert!(refuse_hit_of_another_line(&[0], &[&local], &sources).is_err());
+    assert!(refuse_hit_of_another_line(&[0, 1], &[&pir, &local], &sources).is_ok());
+    assert!(refuse_hit_of_another_line(&[1, 0], &[&local, &pir], &sources).is_ok());
+    let by_local = ParsedSubject::of_seq_align_id(
+        DeflineSet {
+            deflines: vec![
+                line(b"other loc", vec![id("lcl|AB12"), id("gb||AB12")]),
+                line(b"other acc", vec![id("pir|AB12|")]),
+            ],
+            utf8: false,
+        },
+        Some(&local),
+    )
+    .unwrap();
+    let of_local = [SubjectSource::Database {
+        oid: 0,
+        ordinal: 0,
+        header: ReportedHeader::Parsed(Arc::new(by_local)),
+    }];
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &name], &of_local).is_ok());
+    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &pir], &of_local).is_err());
+}
+
 fn kcd8_gi_subject() -> Arc<ParsedSubject> {
     use crate::seqid::{model::ObjectId, BlastDefline, DeflineSet};
     let set = DeflineSet {

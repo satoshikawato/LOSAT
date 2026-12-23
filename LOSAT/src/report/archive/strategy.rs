@@ -318,39 +318,171 @@ struct Shared {
     /// (`release_through`). Its own lock, taken after `state`'s where both are, so that the panic
     /// hook can wait for it (`hook_lock`).
     held: Mutex<HeldSink>,
-    /// The note of the call whose shared search holds the run's posts (`api::alone`), given where
-    /// the run starts (`StrategyExport::posts_first_with`): the posts before a write of the file
-    /// reach the run's diagnostics first (`Shared::posts_first`).
-    posts_first: std::sync::OnceLock<Arc<PostsFirst>>,
+    /// The strategy file of the call of several formats whose shared search the run is
+    /// (`CallStrategy`), given where the run starts (`StrategyExport::join_call`).
+    call: std::sync::OnceLock<Arc<CallStrategy>>,
 }
 
-// No NCBI counterpart: NCBI writes its posts as it makes them; LOSAT's call of several formats
-// holds the posts of its shared search (`api::alone`), as its first format's run alone may post
-// otherwise after them.
-/// The note that a run reaches a write of its strategy file, for the holder of the run's posts in
-/// a call's shared search (`api::alone::HeldPosts`): NCBI's run writes each batch's request after
-/// the posts before it (the reports of the batches before, the batch's reading), into a file that
-/// may be its `-logfile`'s too (LOSAT Web's TBLASTX, whose messages go to the file of `-logfile`:
-/// the request's bytes then cover what the log wrote before, at their own position). The note is
-/// set and delivered by an empty write to the run's diagnostics (`deliver`), which carries no byte
-/// to any writer on the way and reaches the holder, which writes the posts it holds through where
-/// the call's first format has not diverged; the note is cleared after, delivered or not.
-#[derive(Debug, Default)]
-pub(crate) struct PostsFirst(std::sync::atomic::AtomicBool);
+// No NCBI counterpart: NCBI's command line runs one search, whose file this is. LOSAT's call of
+// several formats (`api::alone`) shares a search, whose posts it holds, as its first format's run
+// alone may post otherwise after them.
+/// The strategy file of a call of several formats (`api::alone`,
+/// `ReportOutputs::search_formats_alone`), which the run of the call's first format writes, as
+/// that format's command line does: the call's shared search, until the first format ends in its
+/// run alone, and then that run alone, after what the shared search wrote of the file.
+/// - The shared search holds its posts (`api::alone::HeldPosts`). While its run writes the file
+///   (`writing`), the posts held and those of the write reach the call's diagnostics: NCBI writes
+///   each batch's request after the posts before it (the reports of the batches before, the
+///   batch's reading) and posts the request's replaced bytes as it writes it, into a file that may
+///   be its `-logfile`'s too (LOSAT Web's TBLASTX, whose messages go to the file of `-logfile`: a
+///   request's bytes then cover what the log wrote before, at their own position).
+/// - Once the first format ends in its run alone (`first_alone`: an error diverged it,
+///   `api::alone::Diverging::diverge`, or the shared search's own error does at the run's end,
+///   `ReportOutputs::run_records`), the shared search writes no more of the file: the requests
+///   that it holds are dropped (`Shared::write_held`), and its run's end leaves the file, its sink
+///   with the count of its requests written, to that run alone (`end_run`), whose requests of the
+///   later batches go to it at their batches' starts (`StrategyExport::continue_call`,
+///   `Continued`), after the run's posts, which reach the call's diagnostics as the run makes
+///   them (`api::alone::FirstPosts`).
+#[derive(Default)]
+pub(crate) struct CallStrategy {
+    writing: std::sync::atomic::AtomicBool,
+    alone: std::sync::atomic::AtomicBool,
+    left: Mutex<Option<LeftFile>>,
+}
 
-impl PostsFirst {
-    /// Sets the note, delivers it to `diagnostics` (an empty write) and clears it.
-    pub(crate) fn deliver(&self, diagnostics: &mut dyn Write) -> std::io::Result<()> {
-        use std::sync::atomic::Ordering;
-        self.0.store(true, Ordering::SeqCst);
-        let delivered = diagnostics.write(&[]);
-        self.0.store(false, Ordering::SeqCst);
-        delivered.map(|_| ())
+impl std::fmt::Debug for CallStrategy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallStrategy")
+            .field("alone", &self.first_ends_alone())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The strategy file that a call's shared search left to the run alone of the call's first format
+/// (`CallStrategy`): its sink and the count of the requests written to it.
+struct LeftFile {
+    sink: Box<dyn StrategySink>,
+    written: usize,
+}
+
+impl CallStrategy {
+    /// Whether the run of the call's shared search writes the strategy file (`writing_file`).
+    pub(crate) fn writing(&self) -> bool {
+        self.writing.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Whether the note is set (`deliver`), which this clears: the holder's empty write takes it.
-    pub(crate) fn take(&self) -> bool {
-        self.0.swap(false, std::sync::atomic::Ordering::SeqCst)
+    /// Notes that the call's first format ends in its run alone: the shared search writes no more
+    /// of the file.
+    pub(crate) fn first_alone(&self) {
+        self.alone.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the call's first format ends in its run alone (`first_alone`).
+    pub(crate) fn first_ends_alone(&self) -> bool {
+        self.alone.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// `write`, a write of the file with the run's diagnostics `diagnostics`, made as one
+    /// (`writing`): an empty write before it, which carries no byte to any writer on the way,
+    /// brings the posts held to the call's diagnostics first (`api::alone::HeldPosts`).
+    pub(crate) fn writing_file<R>(
+        &self,
+        diagnostics: &mut dyn Write,
+        write: impl FnOnce(&mut dyn Write) -> std::io::Result<R>,
+    ) -> std::io::Result<R> {
+        use std::sync::atomic::Ordering;
+        self.writing.store(true, Ordering::SeqCst);
+        let written = diagnostics
+            .write(&[])
+            .and_then(|_| write(&mut *diagnostics));
+        self.writing.store(false, Ordering::SeqCst);
+        written
+    }
+
+    /// The file that the shared search left (`end_run`), until the first format's run alone takes
+    /// it (`StrategyExport::continue_call`).
+    fn left(&self) -> std::sync::MutexGuard<'_, Option<LeftFile>> {
+        self.left
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Ends the file that the shared search left where no run alone took it (the first format's
+    /// run alone ended before its run, which writes no request then): as the shared search left
+    /// it.
+    pub(crate) fn end(&self) {
+        let left = self.left().take();
+        if let Some(mut left) = left {
+            left.sink.hand_over();
+        }
+    }
+}
+
+// No NCBI counterpart: see `CallStrategy`.
+/// The sink of the run alone of a call's first format (`StrategyExport::continue_call`): the
+/// strategy file that the call's shared search left (`CallStrategy`). The run's first `skip`
+/// requests, those of the batches whose requests the shared search wrote, post their replaced
+/// bytes only (`NoSink`), as NCBI's run posts them as it writes them; the later ones go to the
+/// file after those.
+struct Continued {
+    sink: Box<dyn StrategySink>,
+    skip: usize,
+}
+
+impl Continued {
+    /// Whether the next request is one whose batch's request the shared search wrote (counted).
+    fn written_before(&mut self) -> bool {
+        let before = self.skip > 0;
+        self.skip = self.skip.saturating_sub(1);
+        before
+    }
+}
+
+impl StrategySink for Continued {
+    fn write_request(
+        &mut self,
+        bytes: &[u8],
+        pieces: &[BufferPiece],
+        posts: &[(u64, Vec<u8>)],
+        diagnostics: &mut dyn Write,
+        archive: Option<&ArchiveHandle>,
+    ) -> std::io::Result<()> {
+        match self.written_before() {
+            true => NoSink.write_request(bytes, pieces, posts, diagnostics, archive),
+            false => self
+                .sink
+                .write_request(bytes, pieces, posts, diagnostics, archive),
+        }
+    }
+
+    fn write_partial(
+        &mut self,
+        bytes: &[u8],
+        pieces: &[BufferPiece],
+        posts: &[(u64, Vec<u8>)],
+        end: DocumentEnd,
+        diagnostics: &mut dyn Write,
+        archive: Option<&ArchiveHandle>,
+    ) -> std::io::Result<()> {
+        match self.written_before() {
+            true => NoSink.write_partial(bytes, pieces, posts, end, diagnostics, archive),
+            false => self
+                .sink
+                .write_partial(bytes, pieces, posts, end, diagnostics, archive),
+        }
+    }
+
+    fn hand_over(&mut self) {
+        self.sink.hand_over();
+    }
+
+    fn failed(&self) -> bool {
+        self.sink.failed()
+    }
+
+    fn attach(&mut self, report: &RequestPoint) {
+        self.sink.attach(report);
     }
 }
 
@@ -375,6 +507,9 @@ enum HeldRequest {
 struct HeldSink {
     sink: Box<dyn StrategySink>,
     requests: std::collections::VecDeque<(usize, HeldRequest)>,
+    /// The requests written to the sink, whose batches' requests the run alone of a call's first
+    /// format does not write again (`CallStrategy`).
+    written: usize,
 }
 
 impl HeldSink {
@@ -388,14 +523,14 @@ impl HeldSink {
     ) -> std::io::Result<()> {
         while self.requests.front().is_some_and(|(at, _)| through(*at)) {
             if let Some((_, request)) = self.requests.pop_front() {
-                match request {
+                let written = match request {
                     HeldRequest::Complete(encoded) => self.sink.write_request(
                         &encoded.bytes,
                         &encoded.pieces,
                         &encoded.posts,
                         diagnostics,
                         archive,
-                    )?,
+                    ),
                     HeldRequest::Partial(encoded) => self.sink.write_partial(
                         &encoded.bytes,
                         &encoded.pieces,
@@ -403,46 +538,76 @@ impl HeldSink {
                         encoded.end,
                         diagnostics,
                         archive,
-                    )?,
-                }
+                    ),
+                };
+                written?;
+                self.written += 1;
             }
         }
         Ok(())
+    }
+
+    // No NCBI counterpart: see `CallStrategy`.
+    /// Drops the held requests whose batches' first queries pass `through`: the run alone of a
+    /// call's first format writes them (`CallStrategy`).
+    fn drop_through(&mut self, through: impl Fn(usize) -> bool) {
+        while self.requests.front().is_some_and(|(at, _)| through(*at)) {
+            self.requests.pop_front();
+        }
     }
 }
 
 impl Shared {
     // No NCBI counterpart: acquires the panic-hook-aware mutex around `HeldSink::write_through`.
-    /// `HeldSink::write_through` under the panic-hook-aware lock.
+    /// `HeldSink::write_through` under the panic-hook-aware lock. In a call's shared search
+    /// (`CallStrategy`) it is a write of the file (`CallStrategy::writing_file`), where a request
+    /// passes `through`; once the call's first format ends in its run alone, the requests that pass
+    /// `through` are dropped instead (`HeldSink::drop_through`).
     fn write_held(
         &self,
         through: impl Fn(usize) -> bool,
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
-        hook_lock(&self.held).write_through(through, diagnostics, archive)
+        let Some(call) = self.call.get() else {
+            return hook_lock(&self.held).write_through(through, diagnostics, archive);
+        };
+        if call.first_ends_alone() {
+            hook_lock(&self.held).drop_through(through);
+            return Ok(());
+        }
+        if !self.writes_through(&through) {
+            return Ok(());
+        }
+        call.writing_file(diagnostics, |diagnostics| {
+            hook_lock(&self.held).write_through(&through, diagnostics, archive)
+        })
     }
 
-    // No NCBI counterpart: see `PostsFirst`.
+    /// Whether the first request held is of a batch whose first query passes `through`.
+    fn writes_through(&self, through: &impl Fn(usize) -> bool) -> bool {
+        hook_lock(&self.held)
+            .requests
+            .front()
+            .is_some_and(|(at, _)| through(*at))
+    }
+
+    // No NCBI counterpart: see `CallStrategy`.
     /// Before the held requests whose batches' first queries pass `through` are written to the
-    /// file with the run's diagnostics `diagnostics`: the note of the call that holds the run's
-    /// posts (`posts_first`), where there is one and such a request, so that the posts before
-    /// reach the diagnostics first (`PostsFirst::deliver`).
+    /// file apart from the run's diagnostics `diagnostics` (`end_export`): in a call's shared
+    /// search (`CallStrategy`) whose first format does not end in its run alone, an empty write of
+    /// the file (`CallStrategy::writing_file`), where there is such a request, so that the posts
+    /// held before reach the diagnostics first.
     fn posts_first(
         &self,
         through: impl Fn(usize) -> bool,
         diagnostics: &mut dyn Write,
     ) -> std::io::Result<()> {
-        let Some(note) = self.posts_first.get() else {
-            return Ok(());
-        };
-        let writes = hook_lock(&self.held)
-            .requests
-            .front()
-            .is_some_and(|(at, _)| through(*at));
-        match writes {
-            true => note.deliver(diagnostics),
-            false => Ok(()),
+        match self.call.get() {
+            Some(call) if !call.first_ends_alone() && self.writes_through(&through) => {
+                call.writing_file(diagnostics, |_| Ok(()))
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -659,12 +824,51 @@ impl StrategyExport {
         hook_lock(&self.0.held).sink.attach(&report);
     }
 
-    /// The note `note` of the call whose shared search holds the run's posts
-    /// (`api::alone::HeldPosts`), given where the run starts (`ReportOutputs::run_records`): each
-    /// write of the file delivers it first (`PostsFirst`). A run is the shared search of one call,
-    /// so a note given again is not taken.
-    pub(crate) fn posts_first_with(&self, note: Arc<PostsFirst>) {
-        let _ = self.0.posts_first.set(note);
+    /// The strategy file `call` of the call of several formats whose shared search this run is
+    /// (`CallStrategy`), given where the run starts (`ReportOutputs::run_records`). A run is the
+    /// shared search of one call, so a file given again is not taken.
+    pub(crate) fn join_call(&self, call: Arc<CallStrategy>) {
+        let _ = self.0.call.set(call);
+    }
+
+    // No NCBI counterpart: see `CallStrategy`.
+    /// The export of the run alone of a call's first format (`ReportOutputs::run_records`), whose
+    /// shared search left the strategy file `call` (`CallStrategy`, `end_run`): the run's requests
+    /// go to that file after those that the shared search wrote (`Continued`). A call whose shared
+    /// search left none (it ended before its run, which writes the file) is LOSAT's internal error,
+    /// not a file without the run's requests.
+    pub(crate) fn continue_call(&self, call: &CallStrategy) -> Result<()> {
+        let left = call.left().take().ok_or_else(|| {
+            anyhow::anyhow!(
+                "LOSAT internal error: the run alone of the first format of a call of several formats has no search strategy file of the call's shared search to write"
+            )
+        })?;
+        hook_lock(&self.0.held).sink = Box::new(Continued {
+            sink: left.sink,
+            skip: left.written,
+        });
+        Ok(())
+    }
+
+    /// The end of the run of a call's shared search whose first format ends in its run alone
+    /// (`end_run`, `CallStrategy`): the requests held and the posts waiting are dropped, as that run
+    /// alone makes and writes them, and the file, with the count of its requests written, is left
+    /// to it.
+    fn leave_to(&self, call: &CallStrategy) {
+        let waiting = self.with_state(|state| {
+            state.thrown = None;
+            std::mem::take(&mut state.pending)
+        });
+        drop(waiting);
+        let left = {
+            let mut held = hook_lock(&self.0.held);
+            held.requests.clear();
+            LeftFile {
+                sink: std::mem::replace(&mut held.sink, Box::new(NoSink)),
+                written: held.written,
+            }
+        };
+        *call.left() = Some(left);
     }
 }
 
@@ -810,8 +1014,12 @@ impl StrategyExport {
                 pending: Vec::new(),
                 thrown: None,
             }),
-            held: Mutex::new(HeldSink { sink, requests }),
-            posts_first: std::sync::OnceLock::new(),
+            held: Mutex::new(HeldSink {
+                sink,
+                requests,
+                written: 0,
+            }),
+            call: std::sync::OnceLock::new(),
         }));
         let mut open = hook_lock(&HOLDING);
         open.retain(|shared| shared.strong_count() > 0);
@@ -999,7 +1207,6 @@ impl StrategyExport {
         diagnostics: &mut dyn Write,
         archive: Option<&ArchiveHandle>,
     ) -> std::io::Result<()> {
-        self.0.posts_first(|at| at <= first, diagnostics)?;
         self.0.write_held(|at| at <= first, diagnostics, archive)
     }
 
@@ -1227,9 +1434,14 @@ pub fn end_run(
     let Some(strategy) = strategy else {
         return result;
     };
+    // The shared search of a call whose first format ends in its run alone: the file is that run's
+    // from here (`CallStrategy`), with the run's result as it is.
+    if let Some(call) = strategy.0.call.get().filter(|call| call.first_ends_alone()) {
+        strategy.leave_to(call);
+        return result;
+    }
     let thrown = strategy.with_state(|state| state.thrown.take());
     let written = thrown.map_or(Ok(()), |first| {
-        strategy.0.posts_first(|at| at <= first, diagnostics)?;
         strategy
             .0
             .write_held(|at| at <= first, diagnostics, archive)
@@ -1242,7 +1454,7 @@ pub fn end_run(
         Err(error) => result.and(Err(error.into())),
     };
     // The requests that a run that ended well writes at its end (`end_export`) come after its posts,
-    // as each batch's at its start (`PostsFirst`); a run that failed keeps them held: its last
+    // as each batch's at its start (`CallStrategy`); a run that failed keeps them held: its last
     // posts may be those of an error of a call's shared search, which its first format's run
     // alone decides (`api::alone`).
     let result = match result {

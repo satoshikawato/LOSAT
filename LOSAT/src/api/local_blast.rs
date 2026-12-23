@@ -631,6 +631,13 @@ pub enum FormatRefusal {
     /// (`api::alone`). The call gives the format its own refusal back after its run alone.
     #[doc(hidden)]
     Diverged(Diverging),
+    /// `FailsCall` of the one format of a format's run alone in a call of several formats
+    /// (`api::alone`, after the call's shared search): an error fails that run, as `FailsCall`'s.
+    /// Its mark names the format's place in the call: the run alone of the call's first format
+    /// writes the call's strategy file after what the shared search wrote of it
+    /// (`ReportOutputs::run_records`, `strategy::CallStrategy`). A caller never sees it.
+    #[doc(hidden)]
+    FailsCallAlone(Diverging),
 }
 
 /// The count of the formats that failed alone so far in the process (`FormatRefusal::check`): the
@@ -705,7 +712,7 @@ impl FormatRefusal {
         match (checked, &*self) {
             (_, FormatRefusal::Refused(_) | FormatRefusal::Diverged(_)) => Ok(false),
             (Ok(()), _) => Ok(true),
-            (Err(error), FormatRefusal::FailsCall) => Err(error),
+            (Err(error), FormatRefusal::FailsCall | FormatRefusal::FailsCallAlone(_)) => Err(error),
             (Err(error), FormatRefusal::FailsCallAt(place)) => {
                 place.note(&error);
                 Err(error)
@@ -786,12 +793,15 @@ impl FormatRefusal {
         refusals.into_iter().position(|refusal| !refusal.stopped())
     }
 
-    /// Whether an error of the format fails the call (`FailsCall`, and `FailsCallAt` of a format
-    /// of a call whose formats are searched apart): `check` gives the error back.
+    /// Whether an error of the format fails the call (`FailsCall`, `FailsCallAt` of a format of a
+    /// call whose formats are searched apart, and `FailsCallAlone` of a format's run alone):
+    /// `check` gives the error back.
     pub(crate) fn fails_call(&self) -> bool {
         matches!(
             self,
-            FormatRefusal::FailsCall | FormatRefusal::FailsCallAt(_)
+            FormatRefusal::FailsCall
+                | FormatRefusal::FailsCallAt(_)
+                | FormatRefusal::FailsCallAlone(_)
         )
     }
 
@@ -1781,10 +1791,16 @@ impl<'a> ReportOutputs<'a> {
         no_query: bool,
         run: impl FnOnce(A, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
-        // A call's shared search holds the run's posts (`api::alone::HeldPosts`): the posts before
-        // each write of the strategy file reach the diagnostics first (`strategy::PostsFirst`).
-        if let (Some(strategy), Some(note)) = (strategy, self.posts_first()) {
-            strategy.posts_first_with(note);
+        // The strategy file of a call of several formats (`strategy::CallStrategy`): the call's
+        // shared search writes it until the call's first format ends in its run alone, which
+        // writes the rest of it.
+        let call = self.call_strategy();
+        if let (Some(strategy), Some((call, alone))) = (strategy, &call) {
+            if *alone {
+                strategy.continue_call(call)?;
+            } else {
+                strategy.join_call(std::sync::Arc::clone(call));
+            }
         }
         let run = |outputs: &mut ReportOutputs<'_>| {
             crate::report::archive::read::import::before_database_of_records(
@@ -1808,6 +1824,14 @@ impl<'a> ReportOutputs<'a> {
                 Err(error) if error.is::<FormatsAllFailed>() => Ok(()),
                 result => result.map_err(|error| AloneExact::take(error).0),
             };
+            // An error of the shared search itself that diverges the call's first format leaves
+            // the file to that format's run alone, as the format's divergence does
+            // (`api::alone::Diverging::diverge`).
+            if let Some((call, false)) = &call {
+                if outputs.first_ends_alone(&result) {
+                    call.first_alone();
+                }
+            }
             let result = crate::report::archive::strategy::end_run(
                 strategy,
                 &mut *outputs.diagnostics,

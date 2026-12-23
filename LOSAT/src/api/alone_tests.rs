@@ -589,10 +589,10 @@ fn diverge_first(outputs: &mut ReportOutputs<'_>) -> anyhow::Result<()> {
 }
 
 /// A call of outfmt 6 (failing the call) and 7 (failing alone) whose shared search posts
-/// `Warning: start`, writes its strategy file (`strategy::PostsFirst::deliver`, as the run's
-/// export does before each write of the file) and posts `Warning: end`; its first format
-/// diverges before that write (`Some(true)`), after it (`Some(false)`) or not (`None`); a run
-/// alone posts `alone`. The call's result, the call's diagnostics at the write and after the call.
+/// `Warning: start`, writes its strategy file (`strategy::CallStrategy::writing_file`, as the
+/// run's export does each write of the file) and posts `Warning: end`; its first format diverges
+/// before that write (`Some(true)`), after it (`Some(false)`) or not (`None`); a run alone posts
+/// `alone`. The call's result, the call's diagnostics at the write and after the call.
 fn strategy_call(
     first_diverges: Option<bool>,
     alone: &'static [u8],
@@ -630,8 +630,8 @@ fn strategy_call(
                     if first_diverges == Some(true) {
                         diverge_first(outputs)?;
                     }
-                    let note = outputs.posts_first().expect("a shared search's note");
-                    note.deliver(&mut *outputs.diagnostics)?;
+                    let (call, _) = outputs.call_strategy().expect("a shared search's file");
+                    call.writing_file(&mut *outputs.diagnostics, |_| Ok(()))?;
                     seen = diagnostics.bytes();
                     if first_diverges == Some(false) {
                         diverge_first(outputs)?;
@@ -660,8 +660,8 @@ fn strategy_call(
 }
 
 // The posts that a call's shared search holds reach the call's diagnostics where the run writes
-// its strategy file (`strategy::PostsFirst`, which the run's export delivers before each write of
-// the file), while the call's first format has not diverged: the posts before a batch's start,
+// its strategy file (`strategy::CallStrategy::writing_file`, the run's export's each write of the
+// file), while the call's first format has not diverged: the posts before a batch's start,
 // which its command line writes before the request, into a file that may be its `-logfile`'s too
 // (LOSAT Web's TBLASTX with `-logfile` and `-export_search_strategy` of one file, whose request
 // covers the log's warning as on the command line: the adapter's tests
@@ -698,6 +698,234 @@ fn the_posts_before_a_write_of_the_strategy_file_reach_the_calls_diagnostics_fir
                 .to_owned()
         )
     );
+}
+
+/// The file of `-logfile` and `-export_search_strategy` of one name (LOSAT Web's TBLASTX), as one
+/// stream of what a run writes to it in its order (`strategy_file_of`): the posts that reach the
+/// call's diagnostics and each request of the strategy file, written as the query id it holds.
+struct FileLog(SharedBytes);
+
+impl FileLog {
+    /// The query id of the request `bytes` (its first `local str`).
+    fn request_id(bytes: &[u8]) -> String {
+        let text = String::from_utf8_lossy(bytes);
+        let start = text
+            .find("local str \"")
+            .map_or(0, |at| at + "local str \"".len());
+        text[start..]
+            .split('"')
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    }
+}
+
+impl crate::report::archive::strategy::StrategySink for FileLog {
+    fn write_request(
+        &mut self,
+        bytes: &[u8],
+        _pieces: &[crate::report::serial::encoder::BufferPiece],
+        posts: &[(u64, Vec<u8>)],
+        diagnostics: &mut dyn Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+    ) -> io::Result<()> {
+        crate::report::ostream::emit_strategy_posts(posts, None, diagnostics, archive)?;
+        writeln!(self.0, "[request {}]", Self::request_id(bytes))
+    }
+
+    fn write_partial(
+        &mut self,
+        bytes: &[u8],
+        pieces: &[crate::report::serial::encoder::BufferPiece],
+        posts: &[(u64, Vec<u8>)],
+        _end: crate::report::ostream::DocumentEnd,
+        diagnostics: &mut dyn Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+    ) -> io::Result<()> {
+        self.write_request(bytes, pieces, posts, diagnostics, archive)
+    }
+}
+
+/// How the scripted searches of `strategy_batches` meet outfmt 6 in the second of their three
+/// query batches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Second {
+    /// It writes.
+    Writes,
+    /// The call's model diverges it in the call's shared search; alone it writes.
+    Model,
+    /// Its own error, at which every run of it stops (its command line's run alone too).
+    Stops,
+    /// The shared search's own error, before the third batch's reading; alone it writes.
+    Run,
+}
+
+/// A run of the scripted search of `strategy_file_of`, whose export of the strategy file is
+/// `export`: three query batches of one query each (`b0`, `b1`, `b2`; `b0`'s title holds 0xE9,
+/// which its request posts as NCBI's replaced byte when it is written), each made a request, read
+/// (`Warning: batch <n>`), started (its request released, `StrategyExport::write_posts`) and
+/// reported in each format (`<n>`), outfmt 6 in the second batch as `second` says; `shared`: the
+/// call's shared search.
+fn strategy_batches(
+    outputs: &mut ReportOutputs<'_>,
+    export: &crate::report::archive::strategy::StrategyExport,
+    shared: bool,
+    second: Second,
+) -> anyhow::Result<()> {
+    use crate::report::archive::writer::{RequestInputs, RequestQueries};
+    for batch in 0..3usize {
+        if shared && second == Second::Run && batch == 2 {
+            anyhow::bail!("the run's own error");
+        }
+        let title: &[u8] = match batch {
+            0 => b"q caf\xe9",
+            _ => b"q",
+        };
+        let queries = [crate::report::archive::bioseq::BioseqInput {
+            id: ["b0", "b1", "b2"][batch],
+            ids: None,
+            seq_loc: None,
+            defline: std::borrow::Cow::Owned([&b">"[..], title].concat()),
+            title,
+            letters: b"MWCHWCMWCHWC",
+            protein: true,
+        }];
+        let request = RequestInputs {
+            queries: RequestQueries::Bioseqs(&queries),
+            subjects: &[],
+            listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+            found_subjects: &[],
+            required: None,
+            lcase_masks: &[],
+        };
+        export.write_request(batch..batch + 1, &request)?;
+        writeln!(outputs.diagnostics, "Warning: batch {batch}")?;
+        export.write_posts(&mut *outputs.diagnostics, None)?;
+        export.note_searched(batch..batch + 1, None)?;
+        for format in outputs.formats.iter_mut() {
+            if format.refusal.refused() {
+                continue;
+            }
+            let six = format.outfmt == b"6";
+            let checked = match (six, batch, second) {
+                (true, 1, Second::Model) if shared => {
+                    Err(anyhow::anyhow!("the call's model of outfmt 6"))
+                }
+                (true, 1, Second::Stops) => Err(anyhow::anyhow!("outfmt 6 stops at batch 1")),
+                _ => Ok(()),
+            };
+            if format.refusal.check(checked)? {
+                let OutputSink::Writer(writer) = &mut format.sink else {
+                    panic!("the call's writers")
+                };
+                writeln!(writer, "{batch}")?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A scripted call of `formats` (`-outfmt` value, whether it fails alone) with a strategy file
+/// (`strategy_batches`, outfmt 6 in the second batch as `second` says): its result and what it
+/// writes to the file of `-logfile` and `-export_search_strategy` of one name (`FileLog`), its
+/// diagnostics and its strategy file's requests in their order. Each search is a run of records
+/// (`ReportOutputs::run_records`), the call's with the call's export, a run alone with one of the
+/// same request written nowhere (as `alone_command` makes it).
+fn strategy_file_of(formats: &[(&str, bool)], second: Second) -> (Result<(), String>, String) {
+    use crate::report::archive::read::import::StrategyArgs as _;
+    use crate::report::archive::strategy::StrategyExport;
+    let file = SharedBytes::default();
+    let export = StrategyExport::new(
+        Box::new(FileLog(file.clone())),
+        &crate::report::archive::options::OptionInputs::new(
+            crate::blastinput::app::Program::Blastp,
+            "blastp",
+        ),
+        Some(b"d"),
+        crate::report::archive::OptionsHandle::default(),
+    );
+    let mut diagnostics = file.clone();
+    let mut sinks = vec![Vec::new(); formats.len()];
+    let result = {
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: formats
+                .iter()
+                .zip(sinks.iter_mut())
+                .map(|(&(outfmt, fails_alone), sink)| FormatOutput {
+                    outfmt: outfmt.as_bytes(),
+                    sink: OutputSink::Writer(sink),
+                    refusal: match fails_alone {
+                        true => FormatRefusal::FailsAlone,
+                        false => FormatRefusal::FailsCall,
+                    },
+                })
+                .collect(),
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+        };
+        outputs.search_formats_alone(&mut |place, outputs| {
+            let mut own = Some(export.clone());
+            if place.is_some() {
+                StrategyExport::later_search(&mut own);
+            }
+            let own = own.expect("the run's export");
+            let shared = place.is_none() && outputs.formats.len() > 1;
+            let args = crate::algorithm::blastp::BlastpArgs::defaults()?;
+            outputs.run_records(args, Some(&own), None, false, |_, outputs| {
+                strategy_batches(outputs, &own, shared, second)
+            })
+        })
+    };
+    (
+        result.map_err(|error| error.to_string()),
+        String::from_utf8_lossy(&file.bytes()).into_owned(),
+    )
+}
+
+// The call's strategy file is what its first format's command line writes (unit U1b, ws run 8's
+// round, HANDOVER U1BC8 Next 6): the call's shared search writes it until the first format ends in
+// its run alone (an error diverged it, `Model` and `Stops`, or the shared search's own error does,
+// `Run`), and that run alone writes the requests of its later batches at their starts, after its
+// posts, which reach the call's diagnostics as it makes them; the posts of a request's replaced
+// bytes reach them as the request is written. In the file of `-logfile` and
+// `-export_search_strategy` of one name (LOSAT Web's TBLASTX), which shows each order, the call
+// writes what outfmt 6's command line alone writes. Before: the shared search wrote every batch's
+// request (one that the command line never reaches, `Stops`, and the run alone's posts after all
+// of them, `Model`), a run alone wrote its requests nowhere (`Run`), and the shared search's posts
+// of a request's replaced bytes came after the request (every case).
+#[test]
+fn the_calls_strategy_file_is_its_first_formats_command_lines() {
+    let unlike: Vec<String> = [Second::Writes, Second::Model, Second::Stops, Second::Run]
+        .into_iter()
+        .filter_map(|second| {
+            let alone = strategy_file_of(&[("6", false)], second);
+            let call = strategy_file_of(&[("6", false), ("7", true)], second);
+            (call != alone).then(|| format!("{second:?}: the call {call:?}, alone {alone:?}"))
+        })
+        .collect();
+    assert!(unlike.is_empty(), "{}", unlike.join("\n"));
+    // The command line's run of the script: the batches' requests, each after the batch's reading
+    // and with its posts first; where outfmt 6 stops in the second batch, its error after the
+    // second request.
+    let (result, file) = strategy_file_of(&[("6", false)], Second::Writes);
+    assert_eq!(result, Ok(()));
+    let posted = file.find("803.7").expect("the post of the replaced byte");
+    assert!(
+        file.starts_with("Warning: batch 0\n")
+            && posted < file.find("[request b0]").expect("the first request"),
+        "{file}"
+    );
+    assert!(
+        file.ends_with("Warning: batch 1\n[request b1]\nWarning: batch 2\n[request b2]\n"),
+        "{file}"
+    );
+    let (result, file) = strategy_file_of(&[("6", false)], Second::Stops);
+    assert_eq!(result, Err("outfmt 6 stops at batch 1".to_owned()));
+    assert!(file.ends_with("Warning: batch 1\n[request b1]\n"), "{file}");
 }
 
 // An error of a format's own writer, with which its run alone ends alike (`AloneExact`: R0's XML

@@ -17,6 +17,7 @@ use std::sync::Mutex;
 use super::defline_set::scope_keys;
 use super::label;
 use super::model::ParsedSeqId;
+use crate::blastinput::fasta_reader::gap_letter;
 
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
 // callers keep this path.
@@ -25,13 +26,18 @@ pub(crate) use super::relation::{
     weak_keys, weak_match_choice, Finds, ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
 };
 
+/// The piece through which a record's mark takes its letters and runs into its stream
+/// (`RecordMark::new_in`): 4 KiB at a time.
+pub type MarkPiece = [u8; 4096];
+
 /// What tells a record from another of the same ids, taken while it is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordMark {
     /// Of its molecule, its defline as written (the archive shows the query's for both: `>a` and
     /// `>lcl|a` are one id, not one record) and its letters in upper case (`U` as `T` in a
-    /// nucleotide record: NCBI's packed letters do not tell them apart; a gap line as its run of
-    /// `N` or `X`: NCBI's reader makes it one). Non-zero so `Option<RecordMark>` stays 8 bytes.
+    /// nucleotide record: NCBI's packed letters do not tell them apart), a `>?` gap as the run of
+    /// `N` or `X` that NCBI's reader makes of it (one raw Bioseq of a gap and of its run written
+    /// out). Non-zero so `Option<RecordMark>` stays 8 bytes.
     digest: NonZeroU64,
 }
 
@@ -42,48 +48,72 @@ impl RecordMark {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1351-1448 (`AssembleSeq`
-    // without `fParseGaps`: each gap a run of `N` or `X` among the letters)
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1386-1425 (each gap becomes
+    // its run, and `m_Gaps` is cleared)
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1441-1448 (with `fNoSplit` the
+    // Bioseq is raw)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:319-334 (the
+    // BLAST input sets `fNoSplit` and not `fParseGaps`)
     /// The mark of the record with the defline `defline`, whose letters are `letters` (in upper
     /// case: the mark takes them so, without a copy) with the gaps `gaps` (position in `letters`,
-    /// length; ascending) among them, each as the run of `N` (`X` in a protein record) that the
-    /// record's letters hold (`FastaReader::assemble_seq`).
+    /// length; in order) between them: each gap is the run of its length of the letter that the
+    /// reader puts there (`fasta_reader::gap_letter`), so a record read with a gap line and one
+    /// whose letters hold that run (a record of the library's reading, `api::run::call_reading`)
+    /// are one record, as NCBI's reader makes one raw Bioseq of both (line RG-XT item X7-6e).
     ///
     /// Used by [`IdScope`] for query-vs-subject sharing in `-subject` searches: a query and a
     /// subject record are one record only where their raw deflines match too (for example
     /// `>lcl|q1 t` and `>q1 t` differ in the archive's `CFastaReader` `DefLine` user object), so the
-    /// mark holds the defline as written with the letters. A gap line (`>?5`) and the run it makes
-    /// written as letters are one record's letters: NCBI's reader makes the one the other, and
-    /// NCBI BLAST+ 2.17.0 writes the same bytes for both, its archive's included (line RG-XT item
-    /// lib-two-read-tx-anchored, fix round 1, probe LTRC), so the mark holds no place of a gap,
-    /// and a record read again from its letters (`api::run::call_reading`) has its reading's mark.
+    /// mark holds the defline as written with the letters.
     pub fn new(
         defline: &[u8],
         protein: bool,
         letters: &[u8],
         gaps: impl Iterator<Item = (u32, u32)>,
     ) -> Self {
+        Self::new_in(&mut [0; 4096], defline, protein, letters, gaps)
+    }
+
+    /// [`RecordMark::new`] through `piece`, whose bytes may be any: the mark writes each byte of
+    /// it before it reads it. A reader makes its piece once, with its id scope
+    /// (`FastaReader::set_id_scope`), so the end of a record (`FastaReader::assemble_seq`), which
+    /// every record runs with or without `-parse_deflines`, holds no 4 KiB of it in its frame (a
+    /// stack probe per record) and no record fills it with zeros first.
+    pub fn new_in(
+        piece: &mut MarkPiece,
+        defline: &[u8],
+        protein: bool,
+        letters: &[u8],
+        mut gaps: impl Iterator<Item = (u32, u32)>,
+    ) -> Self {
         let mut hasher = DefaultHasher::new();
         protein.hash(&mut hasher);
         defline.hash(&mut hasher);
-        // `write` takes the bytes as one stream, in any pieces.
-        let mut piece = [0u8; 4096];
+        // `write` takes the bytes as one stream, in any pieces: the letters up to each gap, then
+        // its run, both through `piece`; the letters after the last gap end the record.
         let mut from = 0;
-        for (position, length) in gaps {
-            let to = (position as usize).clamp(from, letters.len());
-            Self::write_letters(&mut hasher, &mut piece, &letters[from..to], protein);
-            Self::write_gap(&mut hasher, &mut piece, length, protein);
+        loop {
+            let gap = gaps.next();
+            // The reader's gaps are in order and within the letters; another caller's are
+            // clamped there.
+            let to = gap.map_or(letters.len(), |(position, _)| {
+                (position as usize).clamp(from, letters.len())
+            });
+            Self::write_letters(&mut hasher, piece, &letters[from..to], protein);
+            let Some((_, length)) = gap else {
+                break;
+            };
+            Self::write_run(&mut hasher, piece, gap_letter(protein), length as usize);
             from = to;
         }
-        Self::write_letters(&mut hasher, &mut piece, &letters[from..], protein);
         Self::finish(hasher)
     }
 
-    /// `letters` to the mark's stream, in upper case (a nucleotide record's `U` as `T`).
-    #[inline]
+    /// `letters` into the mark's stream, in upper case (`U` as `T` in a nucleotide record), through
+    /// `piece`.
     fn write_letters(
         hasher: &mut DefaultHasher,
-        piece: &mut [u8; 4096],
+        piece: &mut MarkPiece,
         letters: &[u8],
         protein: bool,
     ) {
@@ -100,15 +130,16 @@ impl RecordMark {
         }
     }
 
-    /// A gap of `length` letters to the mark's stream: its run of `N` (`X` in a protein record).
+    /// A run of `length` letters `letter` into the mark's stream, through `piece`, whose first
+    /// `length` bytes (at most all of it) it fills with `letter`: no more than the run's own
+    /// letters, which the hash reads after it.
     #[cold]
-    #[inline(never)]
-    fn write_gap(hasher: &mut DefaultHasher, piece: &mut [u8; 4096], length: u32, protein: bool) {
-        let letter = if protein { b'X' } else { b'N' };
-        let mut left = length as usize;
+    fn write_run(hasher: &mut DefaultHasher, piece: &mut MarkPiece, letter: u8, length: usize) {
+        let filled = length.min(piece.len());
+        piece[..filled].fill(letter);
+        let mut left = length;
         while left > 0 {
             let part = left.min(piece.len());
-            piece[..part].fill(letter);
             hasher.write(&piece[..part]);
             left -= part;
         }

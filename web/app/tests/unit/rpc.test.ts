@@ -8,6 +8,7 @@ interface Service {
   hidden(): Promise<string>;
   count(bytes: Uint8Array, onStep: (step: number, of: number) => void): Promise<string>;
   take(command: { readonly op: string; readonly bytes: Uint8Array }, whole: Uint8Array, part: Uint8Array): Promise<number[]>;
+  wait(signal: AbortSignal): Promise<void>;
 }
 
 class Impl implements Service {
@@ -27,6 +28,13 @@ class Impl implements Service {
   }
   /** The function that the last `count` was given, kept to call it after the call has settled. */
   told?: (step: number, of: number) => void;
+  /** The signal that the last `wait` was given. */
+  given?: AbortSignal;
+  async wait(signal: AbortSignal) {
+    this.given = signal;
+    if (!signal.aborted) await new Promise((resolve) => signal.addEventListener('abort', resolve));
+    signal.throwIfAborted();
+  }
   async count(bytes: Uint8Array, onStep: (step: number, of: number) => void) {
     this.told = onStep;
     for (let step = 1; step <= bytes.length; step++) onStep(step, bytes.length);
@@ -53,8 +61,8 @@ function pair(): [RpcEndpoint, RpcEndpoint] {
 
 function connect(service: Service | Promise<Service> = new Impl()) {
   const [clientEnd, serverEnd] = pair();
-  serveRpc(serverEnd, service, ['add', 'fail', 'bytes', 'count', 'take']);
-  return rpcClient<Service>(clientEnd, ['add', 'fail', 'bytes', 'hidden', 'count', 'take']);
+  serveRpc(serverEnd, service, ['add', 'fail', 'bytes', 'count', 'take', 'wait']);
+  return rpcClient<Service>(clientEnd, ['add', 'fail', 'bytes', 'hidden', 'count', 'take', 'wait']);
 }
 
 describe('rpc', () => {
@@ -111,6 +119,23 @@ describe('rpc', () => {
     impl.told!(4, 3);
     expect(await client.add(1, 1)).toBe(2);
     expect(steps).toHaveLength(3);
+  });
+
+  it("aborts the served method's signal once the caller's is aborted, before or after the call, and not of another call", async () => {
+    const impl = new Impl();
+    const client = connect(impl);
+    const stop = new AbortController();
+    const waiting = client.wait(stop.signal);
+    const other = new AbortController();
+    const waitingToo = client.wait(other.signal);
+    expect(await client.add(1, 1)).toBe(2);
+    expect(impl.given!.aborted).toBe(false);
+    stop.abort();
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
+    expect(impl.given!.aborted).toBe(false);
+    other.abort();
+    await expect(waitingToo).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(client.wait(AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' });
   });
 
   // Line WQA, D49b (2026-12-04): a chunk of a tool run's output reaches the Data worker moved (DataGateway.toolOutput); since

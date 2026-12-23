@@ -10,6 +10,7 @@ fn no_writers() -> crate::report::query_bioseq::FoundWriters<'static> {
         writers: Vec::new(),
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
+        alone: false,
     }
 }
 
@@ -151,6 +152,8 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
             },
             &|_: &()| Vec::new(),
             &|kept: &()| vec![*kept],
+            &|_: &()| 1,
+            false,
         )
     })
     .unwrap();
@@ -390,6 +393,30 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
             }
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// Line DBID item s7sort, review 2 note a: BLASTN's model joins two `-subject` records whose
+// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as the writer does
+// (`joins_in_hit`), not only copies of one record: two hits otherwise.
+#[test]
+fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
+    let parsed = crate::report::db_subject::records_joined_in_hit();
+    let reading = crate::report::pairwise::PairwiseReading {
+        sort: crate::report::hit_sort::ReportSort::default(),
+        shown: crate::report::db_subject::Shown {
+            descriptions: 500,
+            alignments: 250,
+        },
+    };
+    let reads = pairwise_read_order(
+        &[hit_list(vec![(0, 1e-10), (1, 1e-9)], 2)],
+        |_| 0,
+        false,
+        reading,
+        |key| parsed[key as usize].as_deref(),
+    );
+    assert_eq!(reads.hits, [vec![0, 1]]);
 }
 
 // Review R2 finding 1: for an ungapped `-query_loc` search with one HSP lifted to >= 0 by the
@@ -790,6 +817,8 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                 },
                 &|_: &u32| Vec::new(),
                 &|kept: &u32| vec![*kept],
+                &|kept: &u32| *kept as usize,
+                true,
             )
         })
         .unwrap();
@@ -848,6 +877,8 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
                 },
                 &|_: &u32| Vec::new(),
                 &|kept: &u32| vec![*kept],
+                &|kept: &u32| *kept as usize,
+                false,
             )
         })
         .unwrap();
@@ -857,6 +888,142 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
             (1..=threads as u64).contains(&made),
             "{threads} threads: {made} scratches"
         );
+    }
+}
+
+// No NCBI counterpart (scheduling only, LOSAT_X_BNQGANY): the parallel traceback that hands the
+// sequences out most `weight` first gives what the parallel iterator and the serial loop give,
+// list for list in listed order, at 1 to 8 and 16 threads; the weights are random with many ties
+// and one entry holding most of the work. Without nested parallel work each claim job makes one
+// scratch at most (`1..=min(threads, listed)`).
+#[test]
+#[cfg_attr(
+    not(feature = "parallel"),
+    ignore = "needs threads: a build without the parallel feature has none"
+)]
+fn the_traceback_by_weight_gives_the_listed_order() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let database = open("nucl_mv");
+    let mut seed = 0xD1B4_0000_2026_1209u64;
+    let mut next = |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % bound
+    };
+    // Each sequence 20 times, in ascending ordinal order, numbered in `kept`.
+    let listed: Vec<(u32, u32)> = (0..12u32 * 20).map(|i| (i / 20, i)).collect();
+    let mut weights: Vec<usize> = listed.iter().map(|_| next(4) as usize).collect();
+    let heavy = next(listed.len() as u64) as usize;
+    weights[heavy] = 1_000;
+    let work = |entry: u32| -> u64 {
+        let rounds = 50 + weights[entry as usize] as u64 * 300 + next_free(entry);
+        (0..rounds).fold(u64::from(entry), |acc, x| {
+            acc.wrapping_mul(31).wrapping_add(x)
+        })
+    };
+    let trace = |ordinal: u32, kept: &u32| (ordinal % 5 != 3).then(|| (*kept, work(*kept)));
+    let serial = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
+        traceback_listed(
+            &database,
+            true,
+            None,
+            pool,
+            false,
+            &listed,
+            &|| (),
+            &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>, kept: &u32| trace(ordinal, kept),
+            &|_: &u32| Vec::new(),
+            &|kept: &u32| vec![*kept],
+            &|kept: &u32| weights[*kept as usize],
+            false,
+        )
+    })
+    .unwrap();
+    assert_eq!(serial.len(), listed.len() - 2 * 20);
+    for threads in (1..=8usize).chain([16]) {
+        for by_weight in [true, false] {
+            let scratches = AtomicU64::new(0);
+            let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+                traceback_listed(
+                    &database,
+                    true,
+                    None,
+                    pool,
+                    threads > 1,
+                    &listed,
+                    &|| {
+                        scratches.fetch_add(1, Ordering::Relaxed);
+                    },
+                    &|_: &mut (), ordinal: u32, _: BlastnSubjectRef<'_>, kept: &u32| {
+                        trace(ordinal, kept)
+                    },
+                    &|_: &u32| Vec::new(),
+                    &|kept: &u32| vec![*kept],
+                    &|kept: &u32| weights[*kept as usize],
+                    by_weight,
+                )
+            })
+            .unwrap();
+            assert_eq!(found, serial, "{threads} threads, by weight {by_weight}");
+            let made = scratches.load(Ordering::Relaxed);
+            assert!(
+                (1..=threads as u64).contains(&made),
+                "{threads} threads, by weight {by_weight}: {made} scratches"
+            );
+        }
+    }
+}
+
+/// No NCBI counterpart (test input): a few more rounds for some entries, so that equal weights
+/// do not mean equal work.
+fn next_free(entry: u32) -> u64 {
+    u64::from(entry.wrapping_mul(7919) % 500)
+}
+
+// No NCBI counterpart (scheduling only): the walk of a parallel traceback's results in listed
+// order gives the results in that order, a damaged sequence's lists in turn and nothing for a
+// sequence without HSPs, or the first error in listed order, wherever the errors are.
+#[test]
+fn put_in_order_gives_the_first_error_in_listed_order() {
+    let mut seed = 0x0BAD_5EED_0000_0001u64;
+    let mut next = |bound: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % bound
+    };
+    for _ in 0..300 {
+        let len = next(20) as usize;
+        let errors = next(3) != 0;
+        let mut results: Vec<u32> = Vec::new();
+        let mut first_error: Option<String> = None;
+        let found: Vec<Result<Option<Traced<u32>>>> = (0..len as u32)
+            .map(|at| {
+                let kind = next(if errors { 5 } else { 4 });
+                let traced = match kind {
+                    0 => Ok(None),
+                    1 | 2 => Ok(Some(Traced::One(at * 10))),
+                    3 => Ok(Some(Traced::Lists(vec![at * 10 + 1, at * 10 + 2]))),
+                    _ => Err(anyhow::anyhow!("sequence {at}")),
+                };
+                if first_error.is_none() {
+                    match &traced {
+                        Ok(Some(Traced::One(result))) => results.push(*result),
+                        Ok(Some(Traced::Lists(lists))) => results.extend(lists),
+                        Ok(None) => {}
+                        Err(error) => first_error = Some(error.to_string()),
+                    }
+                }
+                traced
+            })
+            .collect();
+        let want = match first_error {
+            Some(error) => Err(error),
+            None => Ok(results),
+        };
+        let got = put_in_order(found).map_err(|error| error.to_string());
+        assert_eq!(got, want);
     }
 }
 
@@ -1382,4 +1549,65 @@ fn database_rows_show_the_masks_of_their_seq_id() {
             Some("ACGTaCGTTG")
         ]
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:338-345 (cited at
+// `shared::names_total_length`)
+// The total that BLASTN's mixer reads for its first size from the opening that the search takes
+// (`shared::open_for_total`, line RG-XT item X7-2h V1: one opening per call) is the
+// reports' total of the database opened alone (`pairwise_database`, as `open` reads it), for each
+// form: versions 4 and 5, volumes of an alias file, alias files of several databases, with
+// `LENGTH`, `NSEQ`, OID ranges and id lists, a `-db` of two names; 0 where the database does not
+// open.
+#[test]
+fn the_total_of_the_first_batch_size_is_the_reports_total_of_each_form() {
+    let settings = ApplicationSettings::default();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut names: Vec<String> = [
+        "nucl_v4",
+        "nucl_v5",
+        "nucl_mv",
+        "mask_nucl_v5",
+        "mask_remap",
+    ]
+    .into_iter()
+    .map(fixture)
+    .collect();
+    names.push(format!("{} {}", fixture("nucl_v4"), fixture("nucl_v5")));
+    names.push(root.join("tests/db_search/nslice").display().to_string());
+    names.push(root.join("tests/seqdb/db/missing_db").display().to_string());
+    for dir in [
+        "tests/db_search/aliaskeys",
+        "tests/db_search/idlist",
+        "tests/db_search/oidrange",
+    ] {
+        let mut aliases: Vec<String> = std::fs::read_dir(root.join(dir))
+            .expect(dir)
+            .map(|entry| entry.expect(dir).path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "nal"))
+            .map(|path| path.with_extension("").display().to_string())
+            .collect();
+        aliases.sort();
+        names.extend(aliases);
+    }
+    let mut compared = 0;
+    for name in &names {
+        // The names' records read with their masks (a search with a database mask) or without.
+        let [(total, opened), (masked, _)] = [false, true].map(|masks| {
+            shared::open_for_total(name.as_bytes(), SeqType::Nucleotide, &settings, masks)
+        });
+        assert_eq!(masked, total, "{name}: the masks are not counted");
+        if opened.is_err() {
+            assert_eq!(total, 0, "{name}: does not open");
+        }
+        if let Ok(database) = BlastnDatabase::open(name, &settings) {
+            assert_eq!(
+                total,
+                database.pairwise_database().total_letters,
+                "{name}: the reports' total"
+            );
+            compared += 1;
+        }
+    }
+    assert!(compared >= 20, "{compared} forms opened");
 }

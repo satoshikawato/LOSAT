@@ -1,0 +1,24 @@
+Blast4-archive ::= {
+  request {
+    body get-request-info {
+      request-id "Error"
+    }
+  },
+  results {
+  },
+  messages {
+    {
+      code 1,
+      message "Warning: [tblastn] Overriding database/subject in saved strategy"
+    },
+    {
+      code 1,
+      message "Warning: [tblastn] Overriding query in saved strategy"
+    },
+    {
+      code 2,
+      message "Command line argument error: Argument ""query"". File is not
+ accessible: `nosuch_q.fa'"
+    }
+  }
+}

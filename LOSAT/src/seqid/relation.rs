@@ -1386,7 +1386,10 @@ pub(crate) const UNSURE_FIND: &str = "whose Bioseq NCBI BLAST+'s scope gets for 
 /// `gb|AB34|NAMEX` is reported in the same run). Where the lookup knows the handles' unpacked
 /// accessions (`blockers`: `NameBlockers::Known`, which hold those of `registered`; line RG-F3
 /// item WKF), they decide that skipped match ([`weak_match_holds_with`]), and nothing is
-/// `Unsure`; the other callers ask with `NameBlockers::Unknown`.
+/// `Unsure`; the other callers ask with `NameBlockers::Unknown`. Both answers take the one owner
+/// of the blocker rule, `mask_handle::UnpackedAccessions` (line RG-KB item 12i-d, decision
+/// KB-12id-1): an `Unknown` lookup asks it of the handles of `registered` alone, which are a part
+/// of the run's at any lookup: a block there is sure, an open tree is not.
 pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
     bioseq: &[ParsedSeqId],
     registered: impl Fn() -> I,
@@ -1394,6 +1397,8 @@ pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
     blockers: NameBlockers<'_>,
 ) -> LoadedFind {
     let mut unsure = false;
+    // The unpacked accessions of `registered`, made at the first lookup that asks them.
+    let mut own_handles: Option<UnpackedAccessions> = None;
     for held in bioseq {
         match scope_find_keys(held, id) {
             KeysFind::None => {}
@@ -1405,11 +1410,16 @@ pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
             // `eOnlyName` match of a packed `pir` or `prf` accession, which the tree's handles
             // decide (known handles have decided it above).
             KeysFind::Weak if matches!(blockers, NameBlockers::Known(..)) => {}
+            // Not known: the sequence's own handles (`registered`) are held at the lookup. Where
+            // the match holds with them alone, the rest of the run's handles decide (`Unsure`);
+            // where they block it, or the pair has no such match, it is not found.
             KeysFind::Weak => {
-                if let Some(prefix) = skipped_name_prefix(id, held) {
-                    let tree = super::mask_handle::handle_tree(held);
-                    unsure |= !registered().any(|other| holds_unpacked_prefix(other, tree, prefix));
-                }
+                let own: &UnpackedAccessions = own_handles.get_or_insert_with(|| {
+                    UnpackedAccessions::of(
+                        registered().filter_map(super::mask_handle::unpacked_accession),
+                    )
+                });
+                unsure |= weak_match_holds_with(id, held, NameBlockers::Known(own, own.now()));
             }
         }
     }
@@ -1418,44 +1428,6 @@ pub(crate) fn loaded_find<'a, I: Iterator<Item = &'a ParsedSeqId>>(
     } else {
         LoadedFind::NotFound
     }
-}
-
-/// The prefix of the packed accession of `id` where the weak keys find `held` for `id` only by
-/// NCBI's match of a `pir` or `prf` accession alone that packs with an id of that name and
-/// nothing else (`eOnlyName`), which the tree of `held` skips where it holds an unpacked
-/// accession of that prefix ([`loaded_find`]); `None` for any other pair.
-fn skipped_name_prefix<'i>(id: &'i ParsedSeqId, held: &ParsedSeqId) -> Option<&'i [u8]> {
-    let (text, held_text) = (id.textseq()?, held.textseq()?);
-    let only_name = held_text.accession.is_none()
-        && held_text.version.is_none()
-        && held_text.release.is_none()
-        && held_text.name.as_deref().is_some_and(|name| {
-            text.accession
-                .as_deref()
-                .is_some_and(|accession| accession.eq_ignore_ascii_case(name))
-        });
-    if !matches!(id, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_))
-        || text.version.is_some()
-        || !only_name
-    {
-        return None;
-    }
-    // Where the accession does not pack, `weak_match_holds` takes the pair.
-    super::mask_handle::textseq_pack_prefix(text)
-}
-
-/// Whether `id` is a Seq-id of the handle tree `tree` (`mask_handle::handle_tree`) with an
-/// accession that does not pack and starts with `prefix` in any letter case: a key of that tree's
-/// map of unpacked accessions (`m_ByAcc`) that `GoodPrefix` takes.
-fn holds_unpacked_prefix(id: &ParsedSeqId, tree: u8, prefix: &[u8]) -> bool {
-    super::mask_handle::handle_tree(id) == tree
-        && id.textseq().is_some_and(|text| {
-            !super::mask_handle::textseq_packs(text)
-                && text.accession.as_deref().is_some_and(|accession| {
-                    accession.len() >= prefix.len()
-                        && accession[..prefix.len()].eq_ignore_ascii_case(prefix)
-                })
-        })
 }
 
 /// [`KeysFind`] of `held` for `id`.
@@ -1740,16 +1712,53 @@ pub(crate) fn mapper_handle_hashes(id: &ParsedSeqId) -> Option<MapperHandleHashe
 /// reaches this: a record with one is refused when it is read
 /// (`blastinput::fasta_reader::believed::refused_id`).
 pub(crate) fn mapper_synonyms(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
-    let handle = |id: &ParsedSeqId| mask_handle_key(id).ok().flatten();
-    let (Some(a_handle), Some(b_handle)) = (handle(a), handle(b)) else {
+    let (Some(a_handle), Some(b_handle)) = (mapper_handle(a), mapper_handle(b)) else {
         return false;
     };
-    let among = |id: &ParsedSeqId, wanted: &[u8]| {
-        matching_ids(id)
-            .iter()
-            .any(|matching| handle(matching).as_deref() == Some(wanted))
+    a_handle == b_handle
+        || among_matching_handles(b, &a_handle)
+        || among_matching_handles(a, &b_handle)
+}
+
+/// The `CSeq_id_Handle` of `id` as a Seq-loc mapper without a scope keys it
+/// ([`super::mask_handle::mask_handle_key`]).
+fn mapper_handle(id: &ParsedSeqId) -> Option<Vec<u8>> {
+    mask_handle_key(id).ok().flatten()
+}
+
+/// Whether the handle `wanted` is that of one of `id`'s [`matching_ids`].
+fn among_matching_handles(id: &ParsedSeqId, wanted: &[u8]) -> bool {
+    matching_ids(id)
+        .iter()
+        .any(|matching| mapper_handle(matching).as_deref() == Some(wanted))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1540-1546,1630-1637,1855-1860
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:1403-1436
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_mapper_base.cpp:2222-2226,2259-2280
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:355-365,1014-1022
+/// Whether `-subject_loc`'s remap of a Seq-align (`s_RemapToSubjectLoc`) leaves its subject row
+/// at the searched interval's coordinates, for the query's Seq-align id `query` and the
+/// subject's `subject`. The mapper, which has no scope, keys its mapping by the subject's handle
+/// and gives it the handles of the subject's [`matching_ids`]; reading the alignment it asks
+/// every row's sequence type, so the query's handle and those of the query's matching ids go to
+/// the query (`CollectSynonyms` overwrites a matching id's entry), unless the query's handle is
+/// one of the subject's already. Where the subject's handle is one of the query's matching ids,
+/// the subject row then names the query, which the mapping does not hold, and stays as it is:
+/// `gb|X|` searched for `gb|X.1|`, `gb||N` for `gb|X.1|N`, `gb|X.1|` for `gb|X.1|N`,
+/// `emb|AB000007|` for `gb|AB000007.1|` (one packed handle), `sp||N` for `sp|P1.1|N` (line WUX
+/// item D-59-3, probe `wux59/sloc/rule`, NCBI 2.17.0). Not `gb|X.1|N` for `gb||N` nor
+/// `pir|ABCD|` for `pir||ABCD` (the query matches nothing less specific), nor `sp|P1|` for
+/// `sp|P1.1|N` (FASTA's `sp|` sets a release that the matching forms drop). Such a subject is
+/// one that the scope finds weakly as that query ([`weak_match_holds`]).
+pub(crate) fn subject_remap_kept(query: &ParsedSeqId, subject: &ParsedSeqId) -> bool {
+    let (Some(query_handle), Some(subject_handle)) = (mapper_handle(query), mapper_handle(subject))
+    else {
+        return false;
     };
-    a_handle == b_handle || among(b, &a_handle) || among(a, &b_handle)
+    query_handle != subject_handle
+        && !among_matching_handles(subject, &query_handle)
+        && among_matching_handles(query, &subject_handle)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 (the reader
@@ -1829,6 +1838,15 @@ impl Found {
     }
 }
 
+/// What a scope finds among its queries for a reported sequence by its Seq-align id (`own`), else
+/// by its display id ([`QueryFinds::record_found`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RecordFound {
+    pub(crate) found: Found,
+    /// Whether by the Seq-align id ([`QueryFinds::found`]), not by the display id alone.
+    pub(crate) own: bool,
+}
+
 /// What a scope of NCBI's finds among its queries for a reported sequence, as the readers of a
 /// searched query's scope ask it (`query_batch::QueryScopes::of_query`; fix 4 of line XT item
 /// X7-2a-1): a scope of the run or of shown records ([`QueryIndex`]), or a scope of one batch once
@@ -1857,6 +1875,40 @@ impl QueryFinds<'_> {
         match self {
             QueryFinds::Keys(set) => set.finds_keys(&keys.display, &keys.display_weak),
             QueryFinds::Index(index) => index.display_found(keys),
+        }
+    }
+
+    /// [`QueryFinds::found`] without the queries that have the Seq-align id itself: what the scope
+    /// finds weakly, which the query of that id hides there.
+    pub(crate) fn found_weakly(self, keys: &ReportedKeys) -> Option<Found> {
+        match self {
+            QueryFinds::Keys(set) => set.finds_keys(&[], &keys.weak),
+            QueryFinds::Index(index) => {
+                QueryIndex::of_items(index.shown.finds_keys(&[], &keys.weak))
+            }
+        }
+    }
+
+    /// [`QueryFinds::display_found`] without the queries that have the display id itself: what
+    /// the scope finds weakly, which the query of that id hides there.
+    pub(crate) fn display_found_weakly(self, keys: &ReportedKeys) -> Option<Found> {
+        match self {
+            QueryFinds::Keys(set) => set.finds_keys(&[], &keys.display_weak),
+            QueryFinds::Index(index) => {
+                QueryIndex::of_items(index.shown.finds_keys(&[], &keys.display_weak))
+            }
+        }
+    }
+
+    /// What the scope finds for a reported sequence with the keys `keys` by its Seq-align id
+    /// ([`QueryFinds::found`]), else by its display id ([`QueryFinds::display_found`]): the find
+    /// of a `-subject` record that `query_batch::SubjectFinds::resolve` judges.
+    pub(crate) fn record_found(self, keys: &ReportedKeys) -> Option<RecordFound> {
+        match self.found(keys) {
+            Some(found) => Some(RecordFound { found, own: true }),
+            None => self
+                .display_found(keys)
+                .map(|found| RecordFound { found, own: false }),
         }
     }
 }
@@ -2028,6 +2080,20 @@ impl QueryIndex {
     /// keys `keys` (the description lines' second lookup).
     pub(crate) fn display_found(&self, keys: &ReportedKeys) -> Option<Found> {
         Self::of_items(self.shown.finds_keys(&keys.display, &keys.display_weak))
+    }
+
+    /// Whether these queries find a reported sequence with the keys `keys` as `find` does: by the
+    /// same id of it (its Seq-align id where `find.own`, `found`; else its display id,
+    /// `display_found`) and as weakly ([`Found::weak`]). Of a scope of one query's ids: whether
+    /// the record of a find of several or unnumbered queries holds that query, which
+    /// `query_batch::SubjectFinds::resolve` names where it is the first query read so held.
+    pub(crate) fn finds_as(&self, keys: &ReportedKeys, find: RecordFound) -> bool {
+        let found = if find.own {
+            self.found(keys)
+        } else {
+            self.display_found(keys)
+        };
+        found.is_some_and(|found| found.weak() == find.found.weak())
     }
 
     fn of_items((finds, weak): (Option<Finds>, bool)) -> Option<Found> {

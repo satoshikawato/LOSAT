@@ -141,6 +141,12 @@ const FIELDS: [(&str, TabularField, &str); 50] = [
     ),
 ];
 
+/// Each field's `-outfmt` name and its name on outfmt 7's `# Fields:` line, in `FIELDS`' order
+/// (NCBI's): the columns that LOSAT Web offers (its `describe`).
+pub fn field_names() -> impl Iterator<Item = (&'static str, &'static str)> {
+    FIELDS.iter().map(|&(name, _, header)| (name, header))
+}
+
 /// The fields of `std` and of a list without a known field.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-43
@@ -409,12 +415,6 @@ impl PrintedIds {
             subject: self.subject || other.subject,
             all: self.all || other.all,
         }
-    }
-
-    /// Whether the report prints any subject id column whose word can come from `GenerateDefline`
-    /// (`sseqid`, `sacc`, `saccver`, `sallseqid`, `sallacc`).
-    pub fn any(self) -> bool {
-        self.subject || self.all
     }
 }
 
@@ -1166,7 +1166,7 @@ fn translated_subject(program: crate::blastinput::app::Program) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:174-185
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:262-272
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:266-273
 /// Where NCBI has no result for a tabular report of `spec` (`None`: the default fields, whose
 /// `saccver` is the first case) at a row whose subject lookups fail as `failure` says, the row
 /// being the first of its result set when `first`: `sacc` and `saccver` of the empty
@@ -2561,7 +2561,7 @@ impl<'a> TabularWriter<'a> {
         titles: Option<&crate::report::query_warnings::TitleDecodes>,
         key: u32,
     ) -> bool {
-        titles.is_some_and(|titles| !titles.of(key).is_empty())
+        titles.is_some_and(|titles| titles.of(key).is_some())
             && self.spec.reads_defline()
             && self.reads_title(subject)
     }
@@ -2877,18 +2877,7 @@ impl<'a> TabularWriter<'a> {
                 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
                 if !has_any_end_gaps(hsp.ops) {
-                    let (mut ident, mut positive) = (0usize, 0usize);
-                    for (&q, &s) in qrow.iter().zip(srow) {
-                        if q == s {
-                            ident += 1;
-                            positive += 1;
-                        } else if self.matrix.is_some_and(|matrix| {
-                            crate::utils::matrix::protein_display_score(matrix, q, s) > 0
-                        }) {
-                            positive += 1;
-                        }
-                    }
-                    (ident, positive)
+                    count_row_ident_and_positives(qrow, srow, self.matrix)
                 } else {
                     count_row_ident_and_positives_end_gaps(qrow, srow, hsp.ops, self.matrix)
                 }
@@ -3281,6 +3270,39 @@ fn end_char(letter: u8, column: usize, span: (usize, usize)) -> u8 {
         b' '
     } else {
         letter
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+/// Identities and positives of tabular rows without end gaps: the letters that are equal, and
+/// those with a positive score in `matrix`. Its own function, not inline in `found_row` (which is
+/// inline in `row`), so that the counters stay in registers whatever the caller's register
+/// pressure, and the count without a matrix (positives are the identities) is one vectorizable
+/// pass (no NCBI counterpart: code placement only).
+#[inline(never)]
+fn count_row_ident_and_positives(
+    qrow: &[u8],
+    srow: &[u8],
+    matrix: Option<ScoringMatrix>,
+) -> (usize, usize) {
+    match matrix {
+        None => {
+            let ident = qrow.iter().zip(srow).filter(|&(&q, &s)| q == s).count();
+            (ident, ident)
+        }
+        Some(matrix) => {
+            let (mut ident, mut positive) = (0usize, 0usize);
+            for (&q, &s) in qrow.iter().zip(srow) {
+                if q == s {
+                    ident += 1;
+                    positive += 1;
+                } else if crate::utils::matrix::protein_display_score(matrix, q, s) > 0 {
+                    positive += 1;
+                }
+            }
+            (ident, positive)
+        }
     }
 }
 

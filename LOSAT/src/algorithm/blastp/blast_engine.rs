@@ -5401,7 +5401,6 @@ fn answers_at_open(
     };
     Some(report_prep::run_answers(
         resolved,
-        outputs.other_outfmts,
         &report_prep::read_outfmts_of(&outputs.formats, &plans),
         |format| by_other.get(format) == Some(&true),
     ))

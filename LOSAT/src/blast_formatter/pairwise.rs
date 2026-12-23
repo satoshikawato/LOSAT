@@ -1755,9 +1755,12 @@ pub(super) fn print_object(
         // (`SubjectSource::load_throws`), by run: the writers end the run where the alignments
         // load one (`x_pairwise_par::alignment_end`) or write NCBI's skipped line in its place,
         // as the search programs do where the prefetch fails (`AfterThrow`).
-        let q_loads = HitLoads::of_throws(q_run_parsed.iter().enumerate().filter_map(
-            |(run, parsed)| Some((run, parsed.as_deref()?.lookup_throws()?)),
-        ));
+        let q_loads = HitLoads::of_throws(
+            q_run_parsed
+                .iter()
+                .enumerate()
+                .filter_map(|(run, parsed)| Some((run, parsed.as_deref()?.lookup_throws()?))),
+        );
         swap_run_values(
             (
                 blastn_report.as_mut().filter(|_| swap_blastn),

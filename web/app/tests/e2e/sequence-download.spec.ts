@@ -5,7 +5,7 @@
 // minus strand) and the names `<run>.sequences.fa` and `<run>.aligned.fa`. Their letters are those that the engine's
 // reader stores for the run's own FASTA input, or, of the subjects of a search of a database (-db), those that blastdbcmd
 // in the engine reads from its files (NCBI BLAST+ 2.17.0's bytes: data/db-search.*), so these tests run real searches.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { exampleById, exampleQuery } from '../../src/domain/examples';
@@ -19,10 +19,12 @@ import {
   described,
   fasta,
   openFiles,
+  openParameters,
   openSearch,
   openToolTab,
   paste,
   program,
+  result,
   RUN_TIME,
   settled,
   showOutput,
@@ -199,6 +201,13 @@ async function showSubject(page: Page, sIdx: number): Promise<void> {
 
 /** A file of tests/e2e/data whose bytes the unit test of a database's files (extraction-database.test.ts) compares too. */
 const dbData = (name: string) => readFileSync(new URL(`./data/${name}`, import.meta.url), 'latin1');
+
+/**
+ * The files of a folder of NCBI BLAST+ 2.17.0 (data/db-search.registry, made as the head of db-search.blastdbcmd-2.17.0.txt
+ * says): the alias file db.nal (`DBLIST vol`) and, in vols, the volume `vol` of db-search.subjects.fna.
+ */
+const REGISTRY_DATA = new URL('./data/db-search.registry/', import.meta.url);
+const REGISTRY_FOLDER = ['db.nal', ...readdirSync(new URL('vols/', REGISTRY_DATA)).sort().map((name) => `vols/${name}`)];
 
 /** NCBI BLAST+ 2.17.0's standard output of a command of db-search.blastdbcmd-2.17.0.txt (each command after "$ "). */
 function ncbi(command: string): string {
@@ -468,6 +477,55 @@ test.describe('engine build', () => {
       await expectDatabaseFiles(page, { run: 4, blast, dbtype, end, made: 'np' });
     });
   }
+
+  // Step DEV2C (2026-12-23; main's -db branch: step DB5): the alias file reg/db.nal of a chosen folder lists the volume
+  // `vol`, which is in reg/vols, the folder that the [BLAST] BLASTDB of the registry of -conffile names. The Download's
+  // blastdbcmd reads the database with the files, the registry and the BLASTDB of the search (`archiveReads`, as
+  // blast_formatter): NCBI BLAST+ 2.17.0 writes for reg/db with the registry the bytes of nucl_ps, a database of the same
+  // records made with -parse_seqids, and refuses it without the registry (the probe in the head of
+  // db-search.blastdbcmd-2.17.0.txt).
+  test("BLASTN of an alias (-db) whose volume is in the folder that the registry of -conffile names ([BLAST] BLASTDB): the Download's files are blastdbcmd 2.17.0's, read with that registry", async ({
+    page,
+  }) => {
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', dbData('db-search.query.fna'));
+    await page.getByTestId('subject-source-database').check();
+    // The folder reg as a folder pick gives it, in each browser: its files with their path in it (webkitRelativePath).
+    // `files` keeps each File referenced while the change event is handled (blast-formatter-tool.spec.ts: WebKit drops
+    // a File that nothing references, and input.files then gives one without the path).
+    const picked = await page.evaluate(
+      (items) => {
+        const input = document.querySelector<HTMLInputElement>('[data-testid="subject-db-folder-input"]')!;
+        const files = items.map((item) => {
+          const file = new File([new Uint8Array(item.bytes)], item.path.split('/').at(-1)!);
+          Object.defineProperty(file, 'webkitRelativePath', { value: item.path });
+          return file;
+        });
+        const dt = new DataTransfer();
+        for (const file of files) dt.items.add(file);
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return files.map((file) => file.webkitRelativePath);
+      },
+      REGISTRY_FOLDER.map((path) => ({ path: `reg/${path}`, bytes: [...readFileSync(new URL(path, REGISTRY_DATA))] })),
+    );
+    expect(picked).toEqual(REGISTRY_FOLDER.map((path) => `reg/${path}`));
+    await page.getByTestId('subject-db-select').selectOption('reg/db');
+    await expect(page.getByTestId('subject-db-select')).toHaveValue('reg/db');
+    await openParameters(page);
+    await page.getByTestId('param-extra').fill('-conffile settings.ini');
+    await page
+      .getByTestId('param-conffile-file')
+      .setInputFiles({ name: 'settings.ini', mimeType: 'text/plain', buffer: Buffer.from('[BLAST]\nBLASTDB=reg/vols\n') });
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    const { command } = await result(page, 1, 6);
+    expect(command).toContain(' -db reg/db ');
+    expect(command).toContain(' -conffile settings.ini');
+    await chooseRun(page, 1);
+    await expectDatabaseFiles(page, { run: 1, blast: 'blastn', dbtype: 'nucl', end: 'fna', made: 'ps' });
+  });
 
   test('from the keyboard the list of each Download opens, its items are reached in turn, Escape closes it and the focus stays on its button; axe finds nothing with it open', async ({
     page,

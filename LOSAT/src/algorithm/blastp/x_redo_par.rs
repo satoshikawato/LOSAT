@@ -119,8 +119,8 @@
 //! the job keeps the test's E-value and score: the replay asks the query's heap with them where the
 //! one-thread loop asks it, and where that answers TRUE redoes the match there
 //! (`x_redo_at_replay`), its test asked of the heap as it is. With E-values that are numbers the
-//! answer stays FALSE (the proof is at `x_sw_heap_test`), so that redo never runs. Otherwise the job
-//! answers FALSE, so the match's redo stops at the test as NCBI's does on FALSE, and keeps the
+//! answer stays FALSE (the proof is at `x_sw_heap_test`), so that redo never runs. Otherwise the
+//! job answers FALSE, so the match's redo stops at the test as NCBI's does on FALSE, and keeps the
 //! E-value and score; the replay asks the query's heap with them at the point where the one-thread
 //! loop asks it (before the match's insert, after every match before it). On FALSE the job's result
 //! is NCBI's (no alignment, status 0) and nothing was computed in vain. On TRUE the replay stops at
@@ -528,10 +528,10 @@ struct XCarry {
 /// where the copy answers TRUE the replay redoes the match, which may insert a list, so the
 /// look-ahead of its query ends there. A match ended before its window also ends it: the replay
 /// tests it again and redoes it where the test is false, which the copy of one heap cannot answer.
-/// Where the E-values are numbers neither changes what is continued: the copy answers FALSE, and
-/// after a match ended before its window every later match of its query may be ended
-/// (`end_above`: the engine sorts a query's matches by E-value, `blast_engine/prelim_run.rs`), so
-/// none was continued.
+/// Where the E-values are numbers the first changes nothing: the copy answers FALSE. The second
+/// changes nothing whatever the E-values: after a match ended before its window every later match
+/// of its query may be ended (`end_above`: the engine sorts a query's matches by E-value,
+/// `blast_engine/prelim_run.rs`), so none was continued; it stays as a guard.
 ///
 /// A deferred test that the rule does not continue counts as one that may insert a list, without
 /// asking the heap: below the threshold the test without its side effect is TRUE whatever the key,
@@ -733,9 +733,9 @@ fn x_next_job(lists: &[Option<BlastpHitList>], cursor: &mut XMatch, job: &mut Ve
 /// within two budgets, where a `SW` window has a carry: below) and, for a job at risk of query q,
 /// fewer than `caps[q]` jobs at risk of q. A match whose test is already true is marked ended;
 /// with E-values that are numbers the test stays true until its replay, which tests it again and
-/// redoes the match where it is false (`x_replay`). A match may be ended later only if all of these hold
-/// (each is necessary for the test to be true at its replay; a job with such a match, not ended,
-/// is at risk):
+/// redoes the match where it is false (`x_replay`). A match may be ended later only if all of
+/// these hold (each is necessary for the test to be true at its replay; a job with such a match,
+/// not ended, is at risk):
 /// - its E-value is above `end_above` of its query (`x_end_above`, from the heaps before the
 ///   replay);
 /// - no query of its batch whose matches are all replayed (the queries before the window's first)

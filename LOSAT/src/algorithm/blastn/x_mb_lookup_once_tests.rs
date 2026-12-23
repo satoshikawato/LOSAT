@@ -420,6 +420,10 @@ fn check_prefault(
 /// A tandem repeat of `len` letters: copies of one random 60-mer, each with 0 to 2 letters set at
 /// random (a 60 bp unit). Its few distinct words leave most pages of a 4^11 or 4^12 table
 /// unwritten, so the fill writes no 2 MiB region in full.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 fn unit_repeat(rng: &mut Lcg, len: usize) -> Vec<u8> {
     let unit: Vec<u8> = (0..60).map(|_| rng.below(4) as u8).collect();
     let mut q = Vec::with_capacity(len + 60);

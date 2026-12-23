@@ -179,7 +179,7 @@ fn megablast_prefaults_the_regions_the_fill_writes_in_full() {
     assert_eq!(field(&stderr, ONCE, "prefault_rounds="), fills, "{stderr}");
     let touches = field(&stderr, ONCE, "prefault_touches=");
     assert!(
-        touches > 0 && touches % 512 == 0 && touches <= 12_290,
+        touches > 0 && touches.is_multiple_of(512) && touches <= 12_290,
         "whole regions of the 4^12 table of 3-byte cells: {stderr}"
     );
     let (report, stderr, _log) = blastn(task, query, query, 8, &[MB24_OFF, TIMING]);
@@ -187,7 +187,7 @@ fn megablast_prefaults_the_regions_the_fill_writes_in_full() {
     assert_eq!(field(&stderr, ONCE, "prefault_rounds="), fills, "{stderr}");
     let touches = field(&stderr, ONCE, "prefault_touches=");
     assert!(
-        touches > 0 && touches % 512 == 0 && touches <= 16_385,
+        touches > 0 && touches.is_multiple_of(512) && touches <= 16_385,
         "whole regions of the 4^12 table of 4-byte cells: {stderr}"
     );
     let (report, stderr, _log) = blastn(task, query, query, 8, &[PREFAULT_OFF, TIMING]);
@@ -204,7 +204,7 @@ fn megablast_prefaults_the_regions_the_fill_writes_in_full() {
     assert_eq!(field(&stderr, ONCE, "prefault_rounds="), fills, "{stderr}");
     let touches = field(&stderr, ONCE, "prefault_touches=");
     assert!(
-        touches > 0 && touches % 512 == 0 && touches <= 12_290,
+        touches > 0 && touches.is_multiple_of(512) && touches <= 12_290,
         "whole regions of the 4^12 table of 3-byte cells at 2 threads: {stderr}"
     );
 }

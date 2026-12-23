@@ -2856,8 +2856,9 @@ impl<'db> Subjects<'db> {
     /// (`SubjectSource::NoBioseq`; `false` without one), and whether the load of one of those
     /// throws (`SubjectSource::load_throws`), which ends NCBI's loads there
     /// (`GetBioseqHandles`, whose loop over the handles stops at the throw; the prefetch's `catch`
-    /// writes its warning): the object is refused where the prefetch loads a database sequence
-    /// too, as the loads made before the throw follow the order of NCBI's handles.
+    /// writes its warning): each database sequence may then have been loaded before the throw
+    /// or not (`ScopeWalk::failed_prefetch`), which is refused only where that order shows
+    /// (`PREFETCH_THROW_ORDER`: a text of the loads, or the handles' moment of a lookup).
     pub(super) fn prefetch<'i>(
         &mut self,
         inputs: &ObjectInputs<'db>,
@@ -2933,17 +2934,23 @@ impl<'db> Subjects<'db> {
         let throws = pending
             .iter()
             .any(|(_, source)| source.load_throws().is_some());
+        // The loads made before the throw are those of the first handles; the others come at
+        // the reports' reads. That order shows only in the texts of the loads and in the
+        // handles' moment of a lookup that asks them (`keeps_handles`): there the object is
+        // refused, as the search programs refuse a load whose place to the throw they do not
+        // know where it writes a text (`common::database::batch_prefetch`).
         if throws
+            && inputs.database.is_some_and(|(_, db)| {
+                inputs.taxdb.subject_reads_can_post(db)
+                    || (scope.keeps_handles()
+                        && (pieces_decide
+                            || pending.iter().any(|(_, source)| display_asks(source))))
+            })
             && pending
                 .iter()
                 .any(|(_, source)| matches!(source, SubjectSource::Database { .. }))
         {
-            return Err(refused_in(
-                inputs.formats(),
-                "a database sequence that NCBI BLAST+'s prefetch loads with an id whose lookup in \
-                 the database throws, where the loads made before the throw follow the order of \
-                 NCBI BLAST+'s Seq-id handles",
-            ));
+            return Err(refused_in(inputs.formats(), PREFETCH_THROW_ORDER));
         }
         if let Some((_, db)) = inputs.database {
             let parsed = pending
@@ -2962,10 +2969,32 @@ impl<'db> Subjects<'db> {
                 })
                 .collect::<Vec<_>>();
             let (_, _, walk) = self.readers(db)?;
-            let answers;
-            (order, answers) = walk.bulk_in_order(parsed);
+            let answers: Vec<HitLoad> = if throws {
+                // Each database sequence may have been loaded before the throw
+                // (`ScopeWalk::failed_prefetch`); the places then give each Seq-align id its
+                // answer (`ScopeWalk::peek`: a blob loaded before that registered the id of the
+                // subject that throws gave the pass that blob), as for the search programs'
+                // failed prefetch (`HitLoads::prefetched`). The subjects come in the order of
+                // the Seq-aligns, that of the reports' reads.
+                walk.failed_prefetch(parsed.iter().copied());
+                pending
+                    .iter()
+                    .filter_map(|(_, source)| match source {
+                        SubjectSource::Database {
+                            header: ReportedHeader::Parsed(subject),
+                            ..
+                        }
+                        | SubjectSource::NoBioseq(subject) => Some(walk.peek(subject)),
+                        _ => None,
+                    })
+                    .collect()
+            } else {
+                let answers;
+                (order, answers) = walk.bulk_in_order(parsed);
+                answers.into_values().collect()
+            };
             if answers
-                .values()
+                .iter()
                 .any(|load| !matches!(load, HitLoad::Loaded | HitLoad::Placed))
             {
                 return Err(refused_in(inputs.formats(), SCOPE_ELSEWHERE));
@@ -3256,6 +3285,12 @@ const SCOPE_ELSEWHERE: &str =
 /// or a query location whose lookup throws (`LoaderOid::found`).
 const LOOKUP_THROWS: &str = "an id whose lookup in the database throws, where NCBI BLAST+'s \
      data loader may give a sequence loaded before";
+
+/// The refusal of an object whose prefetch loads database sequences and a subject whose lookup
+/// throws on the id, where the loads' order to the throw shows (`Subjects::prefetch`).
+const PREFETCH_THROW_ORDER: &str = "database sequences that NCBI BLAST+'s prefetch loads before \
+     or after an id whose lookup in the database throws, where that order shows in the texts of \
+     the loads or in the Seq-id handles that a lookup asks";
 
 /// What NCBI's BLAST database data loader resolves for a Seq-id (`resolve_database_oid`).
 #[derive(Debug, PartialEq, Eq)]

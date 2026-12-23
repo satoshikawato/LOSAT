@@ -479,13 +479,15 @@ pub struct PairwiseHit {
     pub sum_n: Option<SumN>,
     /// The columns (0-based) of `subject_seq` whose letter is a stored gap character (`-`,
     /// NCBIstdaa 0, which makeblastdb stores for a `-` of a protein FASTA): residues of the
-    /// subject that the row shows as the letter of a gap. In blast_formatter and BLASTN's search
-    /// also a column that the Seq-align gives the row past the end of the Bioseq read for it,
-    /// which the row shows as `-`. blast_formatter takes them from the fills of
+    /// subject that the row shows as the letter of a gap. In blast_formatter and BLASTN's and
+    /// BLASTX's searches also a column that the Seq-align gives the row past the end of the
+    /// Bioseq read for it, which the row shows as `-`. blast_formatter takes them from the fills of
     /// `AlnMap::whole_aln_row` for a row of width 1 whose letters cannot hold `-`
     /// (`RowSequence::gap_letters` unset), else from the scan of its letters (`stored_gap_columns`
     /// there); BLASTN's search from the scan of its rows (`blastn::pairwise::shown_rows_gaps`: a
     /// found query's letters, a shorter holder's). Both scans are `row_letters::shown_gap_columns`.
+    /// BLASTX's search marks them column by column as it builds the row
+    /// (`row_letters::shown_subject_letter` past a shorter holder's end, `blastx::report`).
     /// Empty when the subject holds none.
     /// NCBI counts the coordinates of the rows by the Dense-seg, where these columns are
     /// residues (`write_hsp_rows`).

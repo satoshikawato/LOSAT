@@ -501,7 +501,11 @@ fn an_import_that_fails_writes_the_command_lines_error_archive() {
         // The warnings before the error go to stream 3, and the run's error is the error alone.
         let ended = run_imported(&argv, b"", b"").expect_err(&name);
         let written = text(&emitted_of(STREAM_DIAGNOSTICS));
-        assert_eq!(format!("{written}{ended}"), error, "{name}: the run's messages");
+        assert_eq!(
+            format!("{written}{ended}"),
+            error,
+            "{name}: the run's messages"
+        );
         assert!(!ended.starts_with("Warning"), "{name}: {ended}");
         assert_eq!(
             text(&emitted_of(STREAM_CUSTOM)),
@@ -511,8 +515,12 @@ fn an_import_that_fails_writes_the_command_lines_error_archive() {
         crate::emit::EMITTED.with(|emitted| {
             for (stream, bytes) in emitted.borrow().iter() {
                 assert!(
-                    [STREAM_CUSTOM, STREAM_DIAGNOSTICS, crate::emit::STREAM_MESSAGES]
-                        .contains(stream)
+                    [
+                        STREAM_CUSTOM,
+                        STREAM_DIAGNOSTICS,
+                        crate::emit::STREAM_MESSAGES
+                    ]
+                    .contains(stream)
                         || bytes.is_empty(),
                     "{name}: stream {stream}"
                 );

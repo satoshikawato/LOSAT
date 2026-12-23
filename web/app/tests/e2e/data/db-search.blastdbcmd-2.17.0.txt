@@ -1,6 +1,11 @@
 # NCBI BLAST+ 2.17.0 (/home/kawato/micromamba/bin, 2026-12-23): each command after "$ ", then its standard output.
 # nucl_ps, prot_ps: makeblastdb -in db-search.subjects.fna|faa -dbtype nucl|prot -out nucl_ps|prot_ps -parse_seqids
 # nucl_np, prot_np: the same without -parse_seqids (as LOSAT Web's "Make database" makes them).
+# reg/db (2026-12-23): the files of db-search.registry/ in a folder reg: the alias file reg/db.nal (TITLE db, DBLIST vol) and the
+# volume reg/vols/vol (makeblastdb -in db-search.subjects.fna -dbtype nucl -parse_seqids -blastdb_version 4 -out reg/vols/vol).
+# With -conffile settings.ini ([BLAST] BLASTDB=reg/vols), `blastn -query db-search.query.fna -db reg/db -outfmt 6` and
+# `blastdbcmd -db reg/db -entry s1,s2,s3,s5,s4` and each `-entry <id> -range <r>` below write the bytes of nucl_ps; without
+# -conffile both exit 2: "BLAST Database error: Could not find volume or alias file (vol) referenced in alias file (.../reg/db)."
 $ blastn -query db-search.query.fna -db nucl_ps -outfmt 6
 q1	s1	100.000	150	0	0	1	150	101	250	3.09e-79	278
 q1	s2	100.000	120	0	0	1	120	190	71	1.47e-62	222

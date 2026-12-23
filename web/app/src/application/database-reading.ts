@@ -27,6 +27,7 @@ import {
   type DatabaseSequences,
   type TitleForm,
   type TitleLine,
+  type Titles,
 } from '../domain/database-letters';
 
 /** The standard output of the blastdbcmd of `form` on the sequences of a run. */
@@ -147,7 +148,7 @@ async function lettersOf(run: DatabaseRun, ask: DatabaseOutput): Promise<{ reado
 export async function readDatabaseRun(run: DatabaseRun, output: DatabaseOutput, checkOpen: () => void, listed: boolean): Promise<DatabaseSequences> {
   const ask = askedWhileOpen(output, checkOpen);
   const { letters, definitions } = await lettersOf(run, ask);
-  const titles = run.laterRange ? new Map<number, Uint8Array>() : await titlesAlone(run.sequences, ask, definitions, listed);
+  const titles: Titles = run.laterRange ? new Map() : await titlesAlone(run.sequences, ask, definitions, listed);
   return { letters: wantedLetters(run, letters), titles };
 }
 
@@ -178,18 +179,18 @@ async function clearStopsAndGaps(run: DatabaseRun, letters: Map<number, Uint8Arr
  * (`listed`), which keeps only lines with IDs, and that of its first line where none did, as NCBI's search shows them. The
  * `definitions` of their FASTA tell a title "N/A" from none.
  */
-function titlesAlone(sequences: DatabaseRun['sequences'], ask: DatabaseOutput, definitions: ByOid | undefined, listed: boolean): Promise<ByOid> {
-  const read = async (some: DatabaseRun['sequences'], form: TitleForm): Promise<ByOid> =>
+function titlesAlone(sequences: DatabaseRun['sequences'], ask: DatabaseOutput, definitions: ByOid | undefined, listed: boolean): Promise<Titles> {
+  const read = async (some: DatabaseRun['sequences'], form: TitleForm): Promise<Titles> =>
     databaseTitles(some, await ask({ sequences: some, wanted: [] }, form), form, definitions);
   return together(sequences, (some) => read(some, 'titles'), (some) => read(some, listed ? 'shownTitle' : 'bareTitles'));
 }
 
 /** What `read` gives of the sequences together, or of each half of them where blastdbcmd refuses them; `last` reads a sequence that it refuses alone. */
-async function together(
+async function together<T>(
   sequences: DatabaseRun['sequences'],
-  read: (sequences: DatabaseRun['sequences']) => Promise<ByOid>,
-  last?: (sequences: DatabaseRun['sequences']) => Promise<ByOid>,
-): Promise<ByOid> {
+  read: (sequences: DatabaseRun['sequences']) => Promise<ReadonlyMap<number, T>>,
+  last?: (sequences: DatabaseRun['sequences']) => Promise<ReadonlyMap<number, T>>,
+): Promise<ReadonlyMap<number, T>> {
   try {
     return await read(sequences);
   } catch (error) {

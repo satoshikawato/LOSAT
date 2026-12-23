@@ -8,6 +8,7 @@
 // blastdbcmd reads each volume once, by ascending OID. Here are the runs of blastdbcmd that some intervals need, its words, and the reading of its standard
 // output (application/database-reading.ts asks for it). Each sequence must have the letters that were asked for.
 import { intervalLength, intervalText, type Interval } from './coordinates';
+import type { RecordTitle } from './extraction';
 import { seqdbNameList } from './list-flags';
 import type { DatabaseSnapshot } from './run';
 
@@ -333,12 +334,14 @@ export const databaseLengths = (run: DatabaseRun): string => run.sequences.map((
 export interface DatabaseSequences {
   /** The letters that the run was made for, those of each of its `wanted` one after another. */
   readonly letters: Uint8Array;
-  /** What follows the ID of each of its sequences on the line of blastdbcmd's FASTA, by OID (`databaseTitle`). Empty for a `laterRange`. */
-  readonly titles: ReadonlyMap<number, Uint8Array>;
+  /** The title of each of its sequences for their header lines, by OID (`databaseTitle`). Empty for a `laterRange`. */
+  readonly titles: Titles;
 }
 
 /** Something of each sequence of a run, by OID. */
 export type ByOid = ReadonlyMap<number, Uint8Array>;
+/** The title of each sequence of a run for its header lines, by OID (`databaseTitle`). */
+export type Titles = ReadonlyMap<number, RecordTitle>;
 
 /** The letters of each of a run's `wanted`, one after another, from those that its sequences have in the run's range. */
 export function wantedLetters(run: DatabaseRun, given: ByOid): Uint8Array {
@@ -458,20 +461,12 @@ function shownLine(lines: readonly TitleLine[], id: string): number {
  * The shown line (`shownLine`), and whether it has an ID of its own. blastdbcmd 2.17.0's FASTA writes such a line as its
  * ID, a space and its title, as the database keeps it, spaces and all (`>s4  two spaces` where makeblastdb -parse_seqids
  * read `>s4  two spaces`; `>s3 ` without a title). A line of a database without IDs of its own (made without
- * -parse_seqids) it writes as its title alone, whose first word is the ID that the results show (`>s3`).
+ * -parse_seqids) it writes alone, as the database keeps it (`> s1 first subject`, `>`), whatever ID the results show.
  */
-function lineTitle(lines: readonly TitleLine[], id: string): { readonly line: number; readonly text: Uint8Array; readonly ownId: boolean; readonly titleAlone: boolean } {
+function lineTitle(lines: readonly TitleLine[], id: string): { readonly line: number; readonly text: Uint8Array; readonly ownId: boolean } {
   const line = shownLine(lines, id);
   const { own, text } = lines[line]!;
-  const ownId = !own.startsWith(NO_ID);
-  return { line, text, ownId, titleAlone: !ownId && !isShownAs(own, id) };
-}
-
-/** What follows the first word of a title (a view): the spaces after it and the rest, as they are; nothing after a title of one word. */
-function afterFirstWord(text: Uint8Array): Uint8Array {
-  let end = 0;
-  while (end < text.length && text[end]! > SPACE) end++;
-  return text.subarray(end);
+  return { line, text, ownId: !own.startsWith(NO_ID) };
 }
 
 /** Whether the title of a sequence with `lines` that the results show as `id` is "N/A" by blastdbcmd and its FASTA tells whether it is that title or none (`databaseTitle`). */
@@ -481,16 +476,17 @@ export function titleNeedsDefinition(lines: readonly TitleLine[], id: string): b
 }
 
 /**
- * What follows the ID on the line of blastdbcmd's FASTA of a sequence with definition `lines` (`databaseTitleLines` of `form`;
- * `linesTitles`) that the results show as `id` (`lineTitle`): a space and the title of the line with that ID, or of the first;
- * of `bareTitles`, which have no IDs, of the first; of `shownTitle`, the one line. blastdbcmd gives "N/A" for a line without a
- * title too; such a line has none (a space alone) unless the sequence's FASTA (`definition`) has that title (`hasTitleNa`). The
- * FASTA does not tell which line a `shownTitle` is, so there "N/A" is none. In a database without IDs of its own it is what
- * follows the title's first word, "N/A" too.
+ * The title for the header lines of a sequence with definition `lines` (`databaseTitleLines` of `form`; `linesTitles`) that
+ * the results show as `id` (`lineTitle`): what follows the ID on the line of blastdbcmd's FASTA, a space and the title of the
+ * line with that ID, or of the first; of `bareTitles`, which have no IDs, of the first; of `shownTitle`, the one line.
+ * blastdbcmd gives "N/A" for a line without a title too; such a line has none (a space alone) unless the sequence's FASTA
+ * (`definition`) has that title (`hasTitleNa`). The FASTA does not tell which line a `shownTitle` is, so there "N/A" is none.
+ * In a database without IDs of its own it is the line as the database keeps it (`TitleAlone`, domain/extraction.ts), whose
+ * `%t` gives an empty title as none and "N/A" only for that title.
  */
-export function databaseTitle(lines: readonly TitleLine[], id: string, form: TitleForm | 'linesTitles', definition?: Uint8Array): Uint8Array {
-  const { line, text, ownId, titleAlone } = lineTitle(lines, id);
-  if (titleAlone) return afterFirstWord(text).slice();
+export function databaseTitle(lines: readonly TitleLine[], id: string, form: TitleForm | 'linesTitles', definition?: Uint8Array): RecordTitle {
+  const { line, text, ownId } = lineTitle(lines, id);
+  if (!ownId) return { alone: text.slice() };
   const texts = lines.map((each) => each.text);
   const none = decoder.decode(text) === NO_TITLE && !(form !== 'shownTitle' && ownId && hasTitleNa(definition, texts, line) === true);
   const after = new Uint8Array(none ? 1 : 1 + text.length);
@@ -500,10 +496,10 @@ export function databaseTitle(lines: readonly TitleLine[], id: string, form: Tit
 }
 
 /**
- * What follows the ID of each of `sequences` on the line of blastdbcmd's FASTA (`databaseTitle`, with its FASTA's line:
- * `definitions`, by OID), from the whole standard output of the blastdbcmd of their `form` (`databaseTitleLines`).
+ * The title of each of `sequences` for its header lines (`databaseTitle`, with its FASTA's line: `definitions`, by OID), from
+ * the whole standard output of the blastdbcmd of their `form` (`databaseTitleLines`).
  */
-export function databaseTitles(sequences: DatabaseRun['sequences'], output: Uint8Array, form: TitleForm, definitions?: ByOid): ByOid {
+export function databaseTitles(sequences: DatabaseRun['sequences'], output: Uint8Array, form: TitleForm, definitions?: ByOid): Titles {
   const lines = databaseTitleLines(sequences, output, form);
   return new Map(sequences.map(({ oid, id }) => [oid, databaseTitle(lines.get(oid)!, id, form, definitions?.get(oid))]));
 }

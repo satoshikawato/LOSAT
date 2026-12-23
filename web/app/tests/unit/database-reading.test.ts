@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { BlastdbcmdRefusal, BlastdbcmdTooLarge, readDatabaseRun, readDatabaseRuns, type DatabaseOutput } from '../../src/application/database-reading';
 import { databaseRuns, type DatabaseForm, type DatabaseRun } from '../../src/domain/database-letters';
+import type { RecordTitle } from '../../src/domain/extraction';
 
 /** A sequence of a database: its letters, and its definition lines, `[accession, title]`. */
 interface Entry {
@@ -73,7 +74,13 @@ const whole = (database: Database, oids = Object.keys(database).map(Number), sho
 async function read(run: DatabaseRun, output: DatabaseOutput, checkOpen = (): void => undefined, listed = false) {
   const { letters, titles } = await readDatabaseRun(run, output, checkOpen, listed);
   const text = (bytes: Uint8Array): string => new TextDecoder('latin1').decode(bytes);
-  return { letters: text(letters), titles: Object.fromEntries([...titles].map(([oid, title]) => [oid, text(title)])) };
+  return { letters: text(letters), titles: Object.fromEntries([...titles].map(([oid, title]) => [oid, titleText(title)])) };
+}
+
+/** A title as text: what follows the ID, or `{ alone }`, the definition line of a sequence of a database without IDs of its own. */
+function titleText(title: RecordTitle): string | { readonly alone: string } {
+  const text = (bytes: Uint8Array): string => new TextDecoder('latin1').decode(bytes);
+  return title instanceof Uint8Array ? text(title) : { alone: text(title.alone) };
 }
 
 const plain = (oid: number): Entry => ({ letters: `MKV${'ACDEFGHIKL'[oid % 10]}`, lines: [[`P${oid}.1`, `title ${oid}`]] });
@@ -222,9 +229,9 @@ const runsOf = (database: Database, together: number, oids = Object.keys(databas
 /** What `readDatabaseRuns` gives of each run, in their order; of a database with a file of IDs unless `ownIds` is false. */
 async function readAll(runs: readonly DatabaseRun[], output: DatabaseOutput, checkOpen = (): void => undefined, listed = false, ownIds = true) {
   const text = (bytes: Uint8Array): string => new TextDecoder('latin1').decode(bytes);
-  const given: Array<{ readonly letters: string; readonly titles: Readonly<Record<number, string>> }> = [];
+  const given: Array<{ readonly letters: string; readonly titles: Readonly<Record<number, ReturnType<typeof titleText>>> }> = [];
   for await (const { letters, titles } of readDatabaseRuns(runs, output, checkOpen, listed, ownIds)) {
-    given.push({ letters: text(letters), titles: Object.fromEntries([...titles].map(([oid, title]) => [oid, text(title)])) });
+    given.push({ letters: text(letters), titles: Object.fromEntries([...titles].map(([oid, title]) => [oid, titleText(title)])) });
   }
   return given;
 }

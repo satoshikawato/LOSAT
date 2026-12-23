@@ -383,10 +383,9 @@ FOUND_QUERY_PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psi
 # LOSAT's refusals of formats 0, 6 and 7 in the found-query searches (`found_queries`, names without `db.x76.`), as the
 # native CLI makes them (line WUX X7, 2026-12-16, at #2072 with #2098): where the CLI refuses outfmt 0 and writes 6 and
 # 7, the search's own -outfmt is 6 and stream 0 fails alone beside them (`FOUND_QUERY_OWN_6`); where it refuses all
-# three, the search fails as the CLI's run of outfmt 0 fails (`FOUND_QUERY_FAILS`), before any output where the CLI
-# refuses the subject file as it reads it (`FOUND_QUERY_FAILS_EARLY`: two records of one accession with and without a
-# version). Every other search writes outfmt 0, its own. v_abi.js stops at a search whose CLI run of its own -outfmt
-# fails or succeeds otherwise ("native ... failed"), which names the search to move when LOSAT's refusals change.
+# three, the search fails as the CLI's run of outfmt 0 fails (`FOUND_QUERY_FAILS`). Every other search writes outfmt 0,
+# its own. v_abi.js stops at a search whose CLI run of its own -outfmt fails or succeeds otherwise ("native ...
+# failed"), which names the search to move when LOSAT's refusals change.
 FOUND_QUERY_OWN_6 = {
     "blastn.disp_several", "blastp.disp_several", "blastx.disp.p1", "blastx.disp.p2", "blastx.qloc_nohit",
     "blastx.qloc_skip", "blastx.weak_pir.p2.num_descriptions.2.num_alignments.1", "tblastn.disp.p1",
@@ -403,7 +402,6 @@ FOUND_QUERY_FAILS = {
     "tblastn.own_nonbest.p1", "tblastn.own_ref.p1", "tblastn.qloc", "tblastn.weak_pir.p1", "tblastn.weak_pir.p2",
     "tblastn.weak_pir.p2.num_descriptions.1", "tblastx.short", "tblastx.wk_short",
 }
-FOUND_QUERY_FAILS_EARLY = {"blastp.dup_a", "blastp.dup_b", "blastp.dup_c"}
 
 # Found-query searches of other hit list sizes (`found_queries`): the base search's name -> the options added.
 # `-num_descriptions` and `-num_alignments` give outfmt 0 a search of its own where its hit list size differs from that
@@ -479,7 +477,7 @@ def found_queries() -> list[dict]:
             suffix = ".".join(word.lstrip("-") for word in added)
             variants.append({"program": base["program"], "argv": [*base["argv"], *added], "cwd": base["cwd"],
                              "cases": [f"db.x76.{name}.{suffix}"], "frozen": {}})
-    refused = FOUND_QUERY_OWN_6 | FOUND_QUERY_FAILS | FOUND_QUERY_FAILS_EARLY
+    refused = FOUND_QUERY_OWN_6 | FOUND_QUERY_FAILS
     for name, row in rows:
         if row["outfmt"] in ("0", "6", "7"):
             writes = name not in refused or (name in FOUND_QUERY_OWN_6 and row["outfmt"] != "0")
@@ -492,11 +490,9 @@ def found_queries() -> list[dict]:
         if name in FOUND_QUERY_OWN_6:
             search["outfmt"] = "6"
             search["frozen"].pop("0", None)
-        elif name in FOUND_QUERY_FAILS or name in FOUND_QUERY_FAILS_EARLY:
+        elif name in FOUND_QUERY_FAILS:
             search["expect"] = "failure"
             search["frozen"] = {}  # a failed run keeps no output to compare with NCBI's
-            if name in FOUND_QUERY_FAILS_EARLY:
-                search["prolog"] = False
     return found
 
 

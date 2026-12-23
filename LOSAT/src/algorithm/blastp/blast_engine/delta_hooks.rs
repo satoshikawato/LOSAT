@@ -719,7 +719,9 @@ impl DeltaRun {
         }
         let range_start = query.placement.map_or(0, |placement| placement.offset);
         let hits = side.hits(list.as_ref(), range_start)?;
-        let hits = cdd_input::included_hits(hits, self.options.domain_inclusion_ethresh);
+        // A Seq-align without its E-value is NCBI's error (exit 3), before `-rpsdb` opens again.
+        let hits = cdd_input::included_hits(hits, self.options.domain_inclusion_ethresh)
+            .map_err(engine_error)?;
         let hits = cdd_input::remove_multiple_cd_hits(hits)
             .map_err(|refusal| anyhow!(refusal.message()))?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236

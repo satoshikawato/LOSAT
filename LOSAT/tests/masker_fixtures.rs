@@ -239,9 +239,10 @@ fn command(binary: &Path, program: &str, case: &Case) -> Command {
     command
 }
 
-/// NCBI's stdout, stderr and exit status for `case` of `program`. NCBI's bytes come from Linux.
-/// Where NCBI's code does otherwise on Windows, the row expects what it does there (the rest of
-/// the text is the Linux build's, which LOSAT writes on every platform):
+/// NCBI's stdout, stderr and exit status for `case` of `program`; a row of an approved exception
+/// expects what its table names (`EMPTY_ID_ROWS`, `NESTED_QUERY_ROWS`, `TRUE_LENGTH_ROWS`). NCBI's
+/// bytes come from Linux. Where NCBI's code does otherwise on Windows, the row expects what it does
+/// there (the rest of the text is the Linux build's, which LOSAT writes on every platform):
 /// - a directory does not open as a file (`CArg_InputFile::x_Open`: the `ifstream::open` of
 ///   MSVC's library fails on a directory, `is_open()` is false, the exception
 ///   `CArgException::eNoFile`), so `-in` naming one is "File is not accessible" as a file that
@@ -326,7 +327,9 @@ fn expected(program: &str, case: &Case) -> Streams {
         err.extend_from_slice(b"BLAST failed to write output\n");
         return (out, err, 6);
     }
-    failed_write_end(program, case, expected_row(program, &case.name))
+    let (out, err, status) = expected_row(program, &case.name);
+    let out = with_true_length(program, &case.name, out);
+    failed_write_end(program, case, (out, err, status))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-526
@@ -524,6 +527,77 @@ const NESTED_MASKED_ROWS: [(&str, &str); 4] = [
     ("refused_nest_mask_n2_6", "of6_mask_n2"),
     ("refused_nest_mask_n2_11", "of11_mask_n2"),
 ];
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:398-399
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:410-411
+/// blast_formatter's rows of `PD-LOSAT-NCBI-DEFECTS` approved exception 40, as
+/// `PD-LOSAT-NCBI-DEFECTS #2066` extends it (Owner 2026-12-10): the XML (`-outfmt 5`) and JSON
+/// (`-outfmt 15`) reports of the `-subject` archives `in/sh_tx_d1f.asn` and `in/sh_tn_d1.asn`,
+/// whose nucleotide subject `s1` declares 4294967295 letters, and `in/sh_bx_d1.asn`, whose protein
+/// subject `p1` does (Owner 2026-12-22: protein subjects alike), with the prefetch off
+/// (`PRE_FETCH_SEQS_LIMIT=0`), so that its `Hit` reads the declared length. NCBI writes that length
+/// as its `int`, -1; LOSAT writes the true length, as its searches' reports write a subject's
+/// length and as NCBI's own table writes it for the subject's first HSP (`slen` of the row
+/// `of6_sh_tn_d1_nopf`, line 3). Each entry: the row, the line of its standard output (from 1)
+/// and that line in NCBI's bytes and in LOSAT's; every other byte is NCBI's (`expected`;
+/// `the_true_length_rows_are_ncbis_bytes_with_the_hit_length_true`).
+const TRUE_LENGTH_ROWS: [(&str, usize, &str, &str); 6] = [
+    (
+        "of5_sh_tx_d1f_pf0",
+        32,
+        "  <Hit_len>-1</Hit_len>",
+        "  <Hit_len>4294967295</Hit_len>",
+    ),
+    (
+        "of5_sh_tn_d1_pf0",
+        79,
+        "  <Hit_len>-1</Hit_len>",
+        "  <Hit_len>4294967295</Hit_len>",
+    ),
+    (
+        "of15_sh_tx_d1f_pf0",
+        37,
+        r#"                "len": -1,"#,
+        r#"                "len": 4294967295,"#,
+    ),
+    (
+        "of15_sh_tn_d1_pf0",
+        87,
+        r#"                "len": -1,"#,
+        r#"                "len": 4294967295,"#,
+    ),
+    (
+        "of5_sh_bx_d1_pf0",
+        32,
+        "  <Hit_len>-1</Hit_len>",
+        "  <Hit_len>4294967295</Hit_len>",
+    ),
+    (
+        "of15_sh_bx_d1_pf0",
+        53,
+        r#"                "len": -1,"#,
+        r#"                "len": 4294967295,"#,
+    ),
+];
+
+/// `out`, the standard output of NCBI's row `name` of `program`, with the line of
+/// `TRUE_LENGTH_ROWS` that names the row in LOSAT's form; any other row's `out` as it is.
+fn with_true_length(program: &str, name: &str, out: Vec<u8>) -> Vec<u8> {
+    let Some(&(_, line, ncbi, losat)) = TRUE_LENGTH_ROWS
+        .iter()
+        .find(|(row, ..)| program == "blast_formatter" && *row == name)
+    else {
+        return out;
+    };
+    let mut lines: Vec<&[u8]> = out.split(|&byte| byte == b'\n').collect();
+    assert_eq!(
+        lines.get(line - 1).copied(),
+        Some(ncbi.as_bytes()),
+        "{name}: line {line} of NCBI's standard output"
+    );
+    lines[line - 1] = losat.as_bytes();
+    lines.join(&b'\n')
+}
 
 /// The row of each program's table whose `-in` names a file that does not exist.
 const MISSING_INPUT: [(&str, &str); 4] = [
@@ -843,7 +917,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 184] = [
+static REFUSED_ROWS: [RefusedRow; 189] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1378,6 +1452,53 @@ static REFUSED_ROWS: [RefusedRow; 184] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "one subject Bioseq in two hits",
+    },
+    // NCBI's own archive of `blastp -subject -parse_deflines -outfmt 11` whose -subject records
+    // `lcl|AB12|gb||AB12` and `pir|AB12|` NCBI takes for one Bioseq (the packed accession finds
+    // gb||AB12 by its name): its two hits name that Bioseq under the Seq-ids pir|AB12| and
+    // gb||AB12, which do not match. NCBI writes -outfmt 1 to 4 and 18 (exit status 0, its bytes
+    // stay in `ncbi/`); LOSAT refuses 1 to 4 as it does a11_x9_1 (`refuse_bioseq_in_hits`) and 18
+    // by the organism report's `check_skips` (line RG-KB item 12i-d; lifting is line RG-F3's item
+    // F-2HIT, one Bioseq under two Seq-ids). Its other formats give NCBI's bytes.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_2",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_3",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_4",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id_n_s1_18",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "Seq-aligns of one subject under ids that do not match",
     },
     // The rows of #1987 (D63) whose one subject Bioseq is in two hits under `-sorthits 1` (and
     // `-sorthsps 1`): NCBI writes them (exit status 0, its bytes stay in `ncbi/`), LOSAT refuses
@@ -3046,6 +3167,66 @@ fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
         // NCBI completes the flat row.
         assert_eq!(expected_row(program, flat).2, 0, "{flat}");
     }
+}
+
+/// The rows of `TRUE_LENGTH_ROWS` (approved exception 40, `PD-LOSAT-NCBI-DEFECTS #2066`), run
+/// with the prefetch off: NCBI's record of each writes the subject's length as its `int`, -1, in
+/// the named line and nowhere else, while NCBI's table of the same archive writes the true length,
+/// 4294967295, for the subject's first HSP (`slen` of `of6_sh_tn_d1_nopf`, line 3; its later HSPs
+/// get the length of the sequence map the first row made, 400); LOSAT writes NCBI's bytes with
+/// that length true, in the XML and the JSON report alike, for a nucleotide and a protein subject.
+#[test]
+fn the_true_length_rows_are_ncbis_bytes_with_the_hit_length_true() {
+    let program = "blast_formatter";
+    let dir = fixtures(program);
+    let table = fs::read_to_string(dir.join("ncbi").join("of6_sh_tn_d1_nopf.out")).unwrap();
+    assert!(
+        table
+            .lines()
+            .any(|row| row.split('\t').nth(1) == Some("s1") && row.ends_with("\t4294967295")),
+        "of6_sh_tn_d1_nopf: {table}"
+    );
+    let rows = cases(program);
+    let mut differ = Vec::new();
+    for &(name, line, ncbi, _) in &TRUE_LENGTH_ROWS {
+        let case = rows.iter().find(|case| case.name == name).expect(name);
+        assert!(
+            case.variables
+                .iter()
+                .any(|(variable, value)| variable == "PRE_FETCH_SEQS_LIMIT" && value == "0"),
+            "{name}: the prefetch is on"
+        );
+        let record = fs::read_to_string(dir.join("ncbi").join(format!("{name}.out"))).unwrap();
+        let at: Vec<usize> = record
+            .split('\n')
+            .enumerate()
+            .filter(|(_, text)| *text == ncbi)
+            .map(|(at, _)| at + 1)
+            .collect();
+        assert_eq!(at, [line], "{name}: NCBI's lines of the -1 length");
+        let (got, want) = (run(program, case), expected(program, case));
+        if got != want {
+            // The first line of the standard output that differs, LOSAT's then the expected.
+            let (got_out, want_out) = (
+                String::from_utf8_lossy(&got.0),
+                String::from_utf8_lossy(&want.0),
+            );
+            let first = got_out
+                .split('\n')
+                .zip(want_out.split('\n'))
+                .enumerate()
+                .find(|(_, (a, b))| a != b)
+                .map(|(at, (a, b))| format!("line {}: {a:?}, expected {b:?}", at + 1));
+            differ.push(format!(
+                "{name}: status {} (expected {}), standard error {:?}, {}",
+                got.2,
+                want.2,
+                String::from_utf8_lossy(&got.1),
+                first.unwrap_or_else(|| "standard output of another length".to_string())
+            ));
+        }
+    }
+    assert!(differ.is_empty(), "{differ:#?}");
 }
 
 #[test]

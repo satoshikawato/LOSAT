@@ -395,7 +395,7 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
     assert_eq!(frames(&tn), (0, 2, [false, true]));
     // A minus-strand subject of 2^31 + 10 letters counts its frame from that true length, as the
     // searches' frames do (line RG-D2 item ls): -2; NCBI's `int` of the length, -2^31 + 10, would
-    // give -1. Its `Hit` still writes NCBI's `int` of the length (`hit_len`).
+    // give -1.
     let long: SubjectPos = (1 << 31) + 10;
     let mut tn = hsp((3, 12), (long - 29, long - 1));
     tn.set_translated([false, true], [Strand::Plus, Strand::Minus], 1, [12, long]);
@@ -404,7 +404,6 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
         i32::from(frames(&tn).1),
         translation_frame(false, long - 29, long - 1, long)
     );
-    assert_eq!(hit_len(long), -2_147_483_638);
     // TBLASTX: both frames.
     let mut tx = hsp((7, 33), (20, 46));
     tx.set_translated([true, true], [Strand::Plus, Strand::Minus], 3, [90, 60]);
@@ -537,5 +536,22 @@ fn xml2_and_json_reports_held_for_later_iterations_give_ncbis_bytes() {
     for format in ["15", "16"] {
         assert_database_row("ps", "../db_search/paja", format, &format!("of{format}_ps"));
         assert_database_row("bp_subject", "", format, &format!("of{format}_bp_subject"));
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:236-246
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:174-185
+/// XML2 and JSON name each `-subject` Bioseq of an archive by the `BestRank` best of its ids
+/// (`xml2_subject_names`), the id of its Seq-loc, as NCBI's searches do: a gi before an
+/// accession (`gi|123` of `gi|123|gb|AAA00001.1|`, rows `xsub_bp_gA_*`), before a local id
+/// (`xsub_bp_gL_*`) and a general one (`xsub_tn_gG_*`); a GenBank accession before a RefSeq one
+/// (`xsub_bp_rA_*`); each Bioseq of a set alone (`xsub_bn_two_*`).
+#[test]
+fn xml2_and_json_name_subject_bioseqs_by_their_best_rank_id() {
+    for format in ["15", "16"] {
+        for archive in ["bp_gA", "bp_gL", "tn_gG", "bp_rA", "bn_two"] {
+            let row = format!("xsub_{archive}_{format}");
+            assert_database_row(&format!("xsub_{archive}"), "", format, &row);
+        }
     }
 }

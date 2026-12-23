@@ -156,6 +156,50 @@ fn the_reach_of_a_minus_frame_counts_from_the_subjects_end() {
     assert_eq!(reaches[2].end(100).unwrap(), 0);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// Line DBID item s7sort, review 2 note a: TBLASTN's model joins two `-subject` records whose
+// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as the writer does
+// (`joins_in_hit`), not only copies of one record: two hits otherwise.
+#[test]
+fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
+    use super::super::stage_d_results::KappaHspPayload;
+    use crate::core::composition_adjustment::redo_alignment::EMatrixAdjustRule;
+    let parsed = crate::report::db_subject::records_joined_in_hit();
+    let pairwise = crate::report::pairwise::PairwiseReading {
+        sort: crate::report::hit_sort::ReportSort::default(),
+        shown: crate::report::db_subject::Shown {
+            descriptions: 500,
+            alignments: 250,
+        },
+    };
+    let mut hitlist = hitlist(&[(0, 50), (1, 40)]);
+    for list in hitlist.lists_mut() {
+        list.payloads = vec![KappaHspPayload {
+            bit_score: 20.0,
+            num_ident: 1,
+            num_positives: 1,
+            report_num_ident: 1,
+            report_mismatches: 0,
+            align_length: 1,
+            mismatches: 0,
+            gap_opens: 0,
+            gap_letters: 0,
+            edit_script: Vec::new(),
+            matrix_adjust_rule: EMatrixAdjustRule::DontAdjustMatrix,
+            query_left_out: 0,
+            nullb: None,
+        }];
+    }
+    let reads = pairwise_read_order(
+        hitlist.lists(),
+        |_| Ok(100),
+        |key| parsed.get(key).and_then(Option::as_deref),
+        pairwise,
+    )
+    .unwrap();
+    assert_eq!(reads.hits, [vec![0, 1]]);
+}
+
 /// What the reports of these tests read (`reported_subjects`): no format, a gapped search.
 fn reading() -> ReportReading<'static, 'static> {
     ReportReading {

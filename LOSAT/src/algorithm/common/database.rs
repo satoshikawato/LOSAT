@@ -5867,17 +5867,18 @@ pub(crate) fn description_line_refusal(
     }
     let id_length = if unloaded {
         subject.thrown_description().0.len()
-    } else if read == RankRead::Fails {
+    } else if read != RankRead::Settled && subject.printed_description_line(protein).1.reads() {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433,1587-1590
         // The row that makes a failing read of the run's rank prints the `catch`'s start (the
-        // Seq-align id's, `thrown_description`; `DescriptionLabel::read_at_print`).
-        subject.thrown_description().0.len()
-    } else if read == RankRead::Either {
-        subject
-            .description_line(protein)
-            .0
-            .len()
-            .max(subject.thrown_description().0.len())
+        // Seq-align id's, `thrown_description`; `DescriptionLabel::read_at_print`); a row that
+        // LOSAT cannot place before the report is measured both ways. A line whose making ranks
+        // no `gi` reads nothing and prints its own start.
+        let thrown = subject.thrown_description().0.len();
+        if read == RankRead::Fails {
+            thrown
+        } else {
+            subject.description_line(protein).0.len().max(thrown)
+        }
     } else if subject.description_may_throw() {
         subject.description_line(protein).0.len()
     } else {
@@ -5888,13 +5889,15 @@ pub(crate) fn description_line_refusal(
 
 // NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
 /// How the printing of an outfmt 0 to 4 description line reads the run's rank
-/// (`description_line_refusal`). A search's lines read nothing (their ranks were read at the
-/// loads); blast_formatter's ranks as it prints, so a line whose making ranks a `gi` reads the
-/// run's rank, and while a read can still fail (`seqid::rank::failures_left`) the report's order
-/// of its reads decides which line fails (`LineReads`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// (`description_line_refusal`). The lines of a search's database sequences read nothing (their
+/// ranks were read at the loads); blast_formatter's subjects and the `-subject` records rank as
+/// they print (`SubjectRank::Run`), so a line whose making ranks a `gi` reads the run's rank, and
+/// while a read can still fail (`seqid::rank::failures_left`) the report's order of its reads
+/// decides which line fails (`LineReads`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum RankRead {
     /// No read of the line fails: it prints its own start.
+    #[default]
     Settled,
     /// The line's read fails: it prints the `catch`'s start.
     Fails,
@@ -5906,15 +5909,33 @@ pub(crate) enum RankRead {
 /// The description lines of a run's reports whose printing makes, or may make, a failing read
 /// of the run's rank (`RankRead`), by query and subject (rank or record index), and the query whose
 /// `Query=` line certainly fails its read, which ends the run before its description lines (no
-/// later line is printed). Empty (every line `RankRead::Settled`) where no read can fail, and for
-/// a search's lines.
+/// later line is printed): blast_formatter's walk of its report's reads. Empty (every line
+/// `RankRead::Settled`) where no read can fail; `unwalked` for a report that LOSAT does not walk.
 #[derive(Debug, Default)]
 pub(crate) struct LineReads {
     lines: std::collections::HashMap<(usize, u32), RankRead>,
     ends_at: Option<usize>,
+    /// How a line that the walk does not mark reads: `Settled`, or `Either` in a report that
+    /// LOSAT does not walk while a read can still fail (`unwalked`).
+    unmarked: RankRead,
 }
 
 impl LineReads {
+    /// The reads of a search's report, which LOSAT does not walk before it: while a read of the
+    /// run's rank can still fail (`seqid::rank::may_fail`), each line whose printing reads it (a
+    /// `-subject` record's that ranks a `gi`; a database sequence's reads nothing) is measured
+    /// both ways (`RankRead::Either`, `description_line_refusal`).
+    pub(crate) fn unwalked() -> Self {
+        LineReads {
+            unmarked: if crate::seqid::rank::may_fail() {
+                RankRead::Either
+            } else {
+                RankRead::Settled
+            },
+            ..LineReads::default()
+        }
+    }
+
     /// The line of subject `subject` in the report of query `query` reads as `read`; a subject
     /// with several lines in one report, which read differently, is measured both ways.
     pub(crate) fn mark(&mut self, query: usize, subject: u32, read: RankRead) {
@@ -5938,12 +5959,10 @@ impl LineReads {
         self.ends_at.map_or(num_queries, |at| at.min(num_queries))
     }
 
-    /// How the line of subject `subject` in the report of query `query` reads.
-    fn of(&self, query: usize, subject: u32) -> RankRead {
-        self.lines
-            .get(&(query, subject))
-            .copied()
-            .unwrap_or(RankRead::Settled)
+    /// How the line of subject `subject` in the report of query `query` reads, where the walk
+    /// marked it (`unmarked` otherwise).
+    fn marked(&self, query: usize, subject: u32) -> Option<RankRead> {
+        self.lines.get(&(query, subject)).copied()
     }
 }
 
@@ -6034,28 +6053,33 @@ fn described_refusal(
         let subject = parsed.get(rank as usize)?.as_deref()?;
         description_line_refusal(subject, load_of(rank), protein, read)
     };
-    // The lines that no failing read takes, by rank, once.
+    // The lines that the walk does not mark, by rank, once.
     let refusals: std::collections::BTreeMap<u32, String> = (0..parsed.len())
         .filter_map(|rank| {
             let rank = u32::try_from(rank).ok()?;
-            refusal(rank, RankRead::Settled).map(|reason| (rank, reason))
+            refusal(rank, reads.unmarked).map(|reason| (rank, reason))
         })
         .collect();
     if refusals.is_empty() && reads.lines.is_empty() {
         return Ok(None);
     }
     for query in 0..reads.printed_queries(num_queries) {
-        let read_of = |rank: u32| reads.of(query, rank);
+        // A line that the walk marks with another read than an unmarked line's.
+        let marked = |rank: u32| {
+            reads
+                .marked(query, rank)
+                .filter(|&read| read != reads.unmarked)
+        };
         if !reported(query)
             .iter()
-            .any(|&rank| refusals.contains_key(&rank) || read_of(rank) != RankRead::Settled)
+            .any(|&rank| refusals.contains_key(&rank) || marked(rank).is_some())
         {
             continue;
         }
         for rank in described(query)? {
-            let reason = match read_of(rank) {
-                RankRead::Settled => refusals.get(&rank).cloned(),
-                read => refusal(rank, read),
+            let reason = match marked(rank) {
+                Some(read) => refusal(rank, read),
+                None => refusals.get(&rank).cloned(),
             };
             if let Some(reason) = reason {
                 return Ok(Some((rank, reason)));

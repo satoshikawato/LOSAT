@@ -226,7 +226,10 @@ pub(crate) fn refuse_pairwise_reports(
             reported_ranks,
             described,
             records,
-            (false, &Default::default()),
+            (
+                false,
+                &crate::algorithm::common::database::LineReads::unwalked(),
+            ),
             program,
         );
     };
@@ -239,7 +242,10 @@ pub(crate) fn refuse_pairwise_reports(
         &reported.parsed,
         |rank| reported.loads.load(rank as usize),
         oid_of,
-        (false, &Default::default()),
+        (
+            false,
+            &crate::algorithm::common::database::LineReads::unwalked(),
+        ),
         program,
     )?;
     let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::new(

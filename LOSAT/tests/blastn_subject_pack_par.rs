@@ -205,7 +205,12 @@ fn run_local_packs_the_records_on_its_pool_and_gives_ncbi_report() {
     let engine = engine();
     let query = engine.join(case.args[3]);
     let subject = engine.join(case.args[5]);
-    let mut run = run_local_support::Files::new(Program::Blastn, &query, &subject).collect(
+    // The report names the files as the command line gives them (paths from `LOSAT/`, as NCBI's run).
+    let files = run_local_support::Files {
+        names: Some((case.args[3], case.args[5])),
+        ..run_local_support::Files::new(Program::Blastn, &query, &subject)
+    };
+    let mut run = files.collect(
         &["0"],
         &[
             "-task",

@@ -242,7 +242,7 @@ impl Sequences for Unread<'_> {
 }
 
 // Review r3 M1 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23; NCBI BLAST+ 2.17.0's bytes: rows
-// tx_ord_q1r_1 and bp_ord_q1r_1 of tests/blast_formatter/cases.tsv): a merged group whose display
+// tx_ord_q1r_1 and bp_ord_q1r_1 of tests/blast_formatter/cases.d/d64-x5.tsv): a merged group whose display
 // throws at a read of its rows' letters writes its heading alone (the group's `catch`), the other
 // groups as without it (f0616.d.nd0.f1 with the groups of frames +3 and -1 unread).
 #[test]

@@ -137,7 +137,7 @@ FASTA files:
   (`gen_sets.py 11 30`), whose HSPs of length 0 with `-strand minus` make segments of length 0 of a query row,
   where NCBI's `FillUnalignedRegions` frees one that it still reads.
 
-- The database `bx_html_ver` (rows `bx_html_ver_c3_*` of `LOSAT/tests/blast_formatter/cases.tsv`, line WQA item D64-x5,
+- The database `bx_html_ver` (rows `bx_html_ver_c3_*` of `LOSAT/tests/blast_formatter/cases.d/d64-x5.tsv`, line WQA item D64-x5,
   2026-12-23; title `bx html ver subjects`, `-parse_seqids -blastdb_version 4`) is the two subjects
   `tests/fasta/outfmt0/bx_html_ver.faa`, two versions of one accession (`gb|ABC00001.1|` and `gb|ABC00001.2|`),
   with the query `bx_html_ver_q.fna` there; NCBI's blastx `-outfmt 11` archive of the pair, its third Seq-align
@@ -146,7 +146,7 @@ FASTA files:
         makeblastdb -in tests/fasta/outfmt0/bx_html_ver.faa -dbtype prot -parse_seqids \
             -out tests/db_search/bx_html_ver -title "bx html ver subjects" -blastdb_version 4
 
-- The database `bf_ins` (rows `bp_ins*` of `LOSAT/tests/blast_formatter/cases.tsv`, line WQA item D64-x5,
+- The database `bf_ins` (rows `bp_ins*` of `LOSAT/tests/blast_formatter/cases.d/d64-x5.tsv`, line WQA item D64-x5,
   2026-12-23; title `bf ins subject`, `-parse_seqids -blastdb_version 4`) is the one subject
   `tests/fasta/outfmt0/bf_ins.faa`, `q1` (3200 letters), the first of the two queries `bf_ins_q.faa` there; NCBI's
   blastp `-parse_deflines -outfmt 11` archive of the pair, edited (its rows' comment), is

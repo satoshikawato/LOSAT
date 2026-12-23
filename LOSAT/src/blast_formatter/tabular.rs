@@ -76,7 +76,8 @@ use crate::seqid::mask_handle::{
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
-    asks_name_blockers, loaded_find, AddedHandles, LoadedFind, NameBlockers, OwnKeys, UNSURE_FIND,
+    asks_name_blockers, found_by_name_alone, loaded_find, AddedHandles, LoadedFind, NameBlockers,
+    OwnKeys, UNSURE_FIND,
 };
 use crate::seqid::ParsedSeqId;
 
@@ -3420,19 +3421,22 @@ fn database_sequence_of(
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
 /// Whether NCBI's lookup or loader may not give the database sequence `subject` as it is for the
 /// id `id` of its load ([`database_sequence_of`]'s refusal, `SCOPE_ELSEWHERE`): the lookup gives
-/// another sequence or none (`ParsedSubject::found`), the formatters do not find its definition
-/// line (`unfetchable`), the load throws (`bioseq_load_throws`), the handle is empty
-/// (`scope_finds_none`), or NCBI's scope does not get its Bioseq for `id`, or gets it or not by
-/// the rest of the run's handles (`seqid::relation::loaded_find`, line RG-KB item 12i-c), which
-/// the lookup's handles `blockers` decide where they are known (the caller's scope at its
-/// lookup, `ScopeBioseqs::with_blockers`, line RG-KB item 12i-d2).
+/// another sequence or none (`ParsedSubject::found`), the load throws (`bioseq_load_throws`),
+/// the handle is empty (`scope_finds_none`), NCBI's scope does not get its Bioseq for `id`, or
+/// gets it or not by the rest of the run's handles (`seqid::relation::loaded_find`, line RG-KB
+/// item 12i-c), which the lookup's handles `blockers` decide where they are known (the caller's
+/// scope at its lookup, `ScopeBioseqs::with_blockers`, line RG-KB item 12i-d2), or the scope
+/// gets it but the formatters do not find its definition line (`unfetchable`). A Bioseq that the
+/// scope gets by the name of a `pir` or `prf` accession alone (`seqid::relation::
+/// found_by_name_alone`: its line holds `id` only by its local form) is the one the formatters
+/// show: NCBI BLAST+ 2.17.0 writes its rows (probe P of 12i-d2: `pir|AB12|` of `tests/db_search/
+/// kb12ic/al1` gives `aA`'s Bioseq and letters in every format).
 fn load_given_elsewhere(
     subject: &ParsedSubject,
     id: &ParsedSeqId,
     blockers: NameBlockers<'_>,
 ) -> bool {
     subject.found().is_some()
-        || subject.unfetchable()
         || subject.bioseq_load_throws()
         || subject.scope_finds_none()
         || match loaded_find(
@@ -3441,7 +3445,9 @@ fn load_given_elsewhere(
             id,
             blockers,
         ) {
-            LoadedFind::Found => false,
+            LoadedFind::Found => {
+                subject.unfetchable() && !found_by_name_alone(&subject.bioseq_defline().ids, id)
+            }
             LoadedFind::NotFound | LoadedFind::Unsure => true,
         }
 }

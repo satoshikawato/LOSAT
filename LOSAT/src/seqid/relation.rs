@@ -500,6 +500,21 @@ pub(crate) fn weak_match_holds_with(
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1489
+/// Whether NCBI's scope can get a Bioseq with the ids `bioseq` for `id` only by the name match of
+/// a `pir` or `prf` accession alone (`eOnlyName`, [`only_name_match`]): no id of it finds `id` by
+/// its own keys, and one has that name and nothing else (a database load built of the line that
+/// holds `id` by its local form, `lcl|AB12|gb||AB12` for `pir|AB12|`; line RG-KB item 12i-d2).
+/// Whether the match holds is [`loaded_find`]'s.
+pub(crate) fn found_by_name_alone(bioseq: &[ParsedSeqId], id: &ParsedSeqId) -> bool {
+    bioseq
+        .iter()
+        .all(|held| !matches!(scope_find_keys(held, id), KeysFind::Own))
+        && bioseq
+            .iter()
+            .any(|held| only_name_match(id, held).is_some())
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1438-1489
 /// Where `reported` is a `pir` or `prf` accession alone ([`only_name_lookup`]) and `query` an id
 /// with that name and nothing else (`eOnlyName`): the handle tree of `query` (`handle_tree`) and
 /// the accession's packed prefix (`None`: it does not pack), whose unpacked accessions in that

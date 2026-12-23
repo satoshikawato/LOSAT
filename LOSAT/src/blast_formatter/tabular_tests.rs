@@ -1207,6 +1207,90 @@ fn a_database_sequence_found_by_a_name_alone_is_refused() {
     .is_ok());
 }
 
+/// Line RG-KB item 12i-d2 (probe P: NCBI BLAST+ 2.17.0's blast_formatter with `-db
+/// tests/db_search/kb12ic/al1` writes `aA`'s Bioseq for the Seq-align id `pir|AB12|`): where the
+/// lookup knows the run's handles (`ScopeBioseqs::with_blockers`), they decide the name match of
+/// the load of `aA` (`lcl|AB12 gb||AB12 ^A pir|AB12`) for `pir|AB12|`: no unpacked `AB..`
+/// accession in the GenBank tree finds it, and its Bioseq is the one the formatters show (not
+/// refused, where dev refused it as `unfetchable` and `Unsure`); `gb|AB34|NAMEX` among them skips
+/// it (refused, as NCBI asks its servers then). Handles that do not keep that tree decide nothing.
+#[test]
+fn a_database_sequence_found_by_a_name_alone_takes_the_lookups_handles() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::mask_handle::{handle_tree, UnpackedAccessions};
+    use crate::seqid::parse::seq_id_from_text;
+    use std::path::Path;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let path = root.join("db_search/kb12ic/aA");
+    let name = path.to_str().unwrap().as_bytes().to_vec();
+    let db = SeqDb::open_in(&name, SeqType::Protein, &search).unwrap();
+    let headers = HeaderReader::new(&db, false);
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let pir = id("pir|AB12|");
+    let ReportedHeader::Parsed(subject) =
+        read_header_of_id(&headers, 0, &pir, false, PROGRAM).unwrap()
+    else {
+        panic!("aA has parsed Seq-ids");
+    };
+    let open = UnpackedAccessions::of([]);
+    let opened = NameBlockers::Known(&open, open.now());
+    assert!(!load_given_elsewhere(&subject, &pir, opened));
+    assert!(database_sequence_of(&db, &headers, &pir, (0, false), format, opened).is_ok());
+    let blocked = UnpackedAccessions::of_ids([&id("gb|AB34|NAMEX")]);
+    let blocking = NameBlockers::Known(&blocked, blocked.now());
+    assert!(load_given_elsewhere(&subject, &pir, blocking));
+    let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format, blocking) else {
+        panic!("pir|AB12| of aA is skipped where gb|AB34|NAMEX is held");
+    };
+    assert!(err.to_string().contains(SCOPE_ELSEWHERE), "{err}");
+    // A handle noted after the lookup's moment is not seen at it.
+    let mut later = UnpackedAccessions::of([]);
+    let moment = later.now();
+    later.add_ids([&id("gb|AB34|NAMEX")]);
+    assert!(!load_given_elsewhere(
+        &subject,
+        &pir,
+        NameBlockers::Known(&later, moment)
+    ));
+    let unkept = UnpackedAccessions::in_trees(1 << handle_tree(&pir), []);
+    assert!(load_given_elsewhere(
+        &subject,
+        &pir,
+        NameBlockers::Known(&unkept, unkept.now())
+    ));
+}
+
+/// Line RG-KB item 12i-d2: the scope keeps every text tree's handles from the start
+/// (`ScopeBioseqs::new`'s `load_names`) only where a database is read and an id that the object
+/// looks up there is a `pir` or `prf` accession alone that packs; a query location of another id,
+/// or no database, keeps today's trees.
+#[test]
+fn the_handles_of_every_text_tree_are_kept_only_for_a_name_lookup_of_a_database() {
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let located = |text: &str| [QueryEntry::unresolved(&id(text), false, false)];
+    assert!(load_names(true, &located("pir|AB12|"), &[], &[]));
+    assert!(load_names(true, &located("prf|AB12|"), &[], &[]));
+    assert!(!load_names(false, &located("pir|AB12|"), &[], &[]));
+    assert!(!load_names(true, &located("pir|ABCDE12|"), &[], &[]));
+    assert!(!load_names(true, &located("lcl|zzq"), &[], &[]));
+    assert!(!load_names(true, &located("gb|AB12|"), &[], &[]));
+    assert!(!load_names(true, &[], &[], &[]));
+    let queries = located("pir|AB12|");
+    let open = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true);
+    assert!(open.keeps_handles());
+    let shut = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
+    assert!(!shut.keeps_handles());
+}
+
 // NCBI's formatter adds each query Bioseq to its scope alone (`Queries::bioseqs`), so the taxid
 // that `x_SetTaxInfo` reads (`sequence::GetTaxId`) of a subject that the scope finds as a query
 // is the query Bioseq's own: a BioSource on the queries' Bioseq-set, or on a set around one

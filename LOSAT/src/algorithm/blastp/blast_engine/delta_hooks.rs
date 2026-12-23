@@ -591,8 +591,10 @@ impl DeltaRun {
         // LOSAT's refusal of a domain database of several volumes (NCBI 2.17.0 searches one,
         // probes `delta2`, `delta2_0` of PS13a's fix round 2a), where NCBI's domain search starts
         // reading them: after the open and the options' check (`open_side`), so NCBI's errors of
-        // those come first (#1664's review of R6, S1: probe `d2_dih0`), and after the set-up whose
-        // error stops a first batch (`psi_round::search_rounds`).
+        // those come first (#1664's review of R6, S1: probe `d2_dih0`), and after the set-up that
+        // any batch its PSSM engine stops runs first (`psi_round::search_delta_batch`,
+        // `DeltaRun::stop_set_up`): with several volumes whose first `.aux` has no matrix name,
+        // that batch writes NCBI's error, as NCBI does.
         if side.database.seqdb().volumes().len() > 1 {
             bail!("a domain database of several volumes is not supported by LOSAT's DELTABLAST");
         }

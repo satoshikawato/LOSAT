@@ -2785,7 +2785,7 @@ fn flush_prolog(bytes: &[u8], output: &mut Output<'_>, diag: &mut Diag) -> Resul
 /// status 1. A failure of the stream is the stream's (`Output::end_object`).
 fn flush_hit_posts(
     report: &[u8],
-    hit_posts: &HitPosts,
+    hit_posts: &HitPosts<'_>,
     query: usize,
     serial_end: bool,
     output: &mut Output<'_>,
@@ -2806,7 +2806,7 @@ fn flush_hit_posts(
 /// made (`HitSink::drain`, `Output::write_structured_part`), ending in `carry`.
 fn flush_report_end(
     report: &[u8],
-    hit_posts: &HitPosts,
+    hit_posts: &HitPosts<'_>,
     query: usize,
     serial_end: bool,
     carry: &mut PartCarry,

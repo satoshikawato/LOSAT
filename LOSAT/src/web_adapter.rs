@@ -94,7 +94,8 @@ pub fn windowmasker_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     crate::windowmasker::read_files(words)
 }
 
-/// The input file names that a `blast_formatter` run with `words` opens for reading
+/// The input file names that a `blast_formatter` run with `words` opens for reading, where its
+/// `-logfile` names a file; none otherwise, and its archive is then read by the run alone
 /// (`blast_formatter::read_files`): `(for_logfile, for_out)`.
 pub fn blast_formatter_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     crate::blast_formatter::read_files(words)

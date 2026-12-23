@@ -13,11 +13,12 @@
   with id ... no longer exists in database...alignment skipped` in place of each such alignment,
   a query-anchored report (`-outfmt` 1 to 4) writes nothing of each such group of alignments but
   its heading where it has one (a translated query's line `For reading frame ... of query
-  sequence:`, written when its alignments fall in more than one frame), and a report that shows
-  no alignment (`-num_alignments 0`) reads none of those letters, where LOSAT refused the whole
-  archive before (`... cannot read are not supported by LOSAT's BLAST_FORMATTER`, exit 1). Where
-  NCBI's display reads the letters that it writes (in `-outfmt` 1 and 2 it reads the letters of an
-  inserted stretch only for the lines that show it), LOSAT still refuses the archive.
+  sequence:`, written when its alignments fall in more than one frame), and a query-anchored
+  report that shows no alignment (`-num_alignments 0`) reads none of those letters, where LOSAT
+  refused the whole archive before (`... cannot read are not supported by LOSAT's BLAST_FORMATTER`,
+  exit 1). Where NCBI's display reads the letters that it writes (in `-outfmt` 1 and 2 it reads the
+  letters of an inserted stretch only for the lines that show it), LOSAT still refuses the archive,
+  in `-outfmt 0` also with `-num_alignments 0`.
 - `blast_formatter`: a hand-made BLASTX archive with an alignment of length 0 is read as NCBI
   BLAST+'s `blast_formatter` reads it where the archive names no database (its alignments as
   written, without the `-subject` search's mapping of them) or its description table takes the

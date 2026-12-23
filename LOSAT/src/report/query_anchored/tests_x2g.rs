@@ -321,11 +321,12 @@ fn unread_groups_lists_the_groups_whose_read_throws() {
 }
 
 // Review r4 N1 of D64-x5 (line WQA, agent I-D64x5x, 2026-12-23): the anchored views' map
-// (outfmt 1 and 2, `SetAnchor(0)`, showalign.cpp:1206-1208) reads no letter of a row where the
-// query's row has a gap: `GetWholeAlnSeqString` records that insertion (alnvec.cpp:252-275), whose
-// letters the display reads later, block by block; the flat views' map reads every segment. The
-// segments of probe rv4/stage2/ins2_3050.asn of review r4: q2 0..99 = q1 0..99, q1 100..1999
-// against a query gap, q2 100..199 = q1 2000..2099.
+// (outfmt 1 and 2, anchored on the query's row by `SetAnchor`, showalign.cpp:1206-1208) reads no
+// letter of a row where the query's row has a gap: `GetWholeAlnSeqString` records that insertion
+// (alnvec.cpp:252-275), whose letters the display reads later, block by block; the flat views' map
+// reads every segment. The segments of the Dense-seg of
+// tests/blast_formatter/in/bp_ins1900_c3050.asn: q2 0..99 = q1 0..99, q1 100..1999 against a
+// query gap, q2 100..199 = q1 2000..2099.
 #[test]
 fn the_anchored_views_read_no_insertion_before_the_group_s_lines() {
     let ds = Denseg {

@@ -842,8 +842,9 @@ struct RefusedRow {
 /// is the line's evidence), so the row shows LOSAT's message alone, with nothing before it.
 const WITHOUT_END: i32 = -1;
 
-/// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 187] = [
+/// The rows that LOSAT refuses by name (one static table: past 16 KiB a `const` array is
+/// clippy's `large_const_arrays`, as each use would copy it).
+static REFUSED_ROWS: [RefusedRow; 187] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.

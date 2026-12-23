@@ -1744,27 +1744,28 @@ fn only_the_entries_stdout_and_stderr_of_dev_name_a_standard_stream() {
     }
 }
 
-/// `/dev`'s entry `stdout` or `stderr` is kept only while it is a symbolic link (the system's name
-/// of the stream; PD-LOSAT-NCBI-DEFECTS #2262, 2026-12-24): `PssmFile::open` removes a regular file
-/// `stdout` (NCBI's state after a run that removed the link) and makes it again, as NCBI does, so a
-/// second name of the old file keeps the old bytes; it writes the PSSM through the link `stderr`
-/// into the stream's file, which keeps its inode. A directory of the test stands for `/dev`.
+/// `/dev`'s entry `stdout` or `stderr` is kept only while it is a symbolic link that leads to the
+/// run's standard output or error (PD-LOSAT-NCBI-DEFECTS #2262, 2026-12-24): `PssmFile::open`
+/// removes a regular file `stdout` (NCBI's state after a run that removed the link) and makes it
+/// again, as NCBI does, so a second name of the old file keeps the old bytes; it removes a link
+/// `stderr` placed by hand that leads to another file and makes a regular file of the name, as
+/// NCBI does, so the other file keeps its bytes. A directory of the test stands for `/dev`.
 #[cfg(unix)]
 #[test]
-fn a_regular_file_in_place_of_dev_stdout_is_made_again_and_the_link_is_kept() {
+fn a_regular_file_or_a_link_elsewhere_in_place_of_dev_stdout_is_made_again() {
     use std::io::Write;
     use std::os::unix::fs::MetadataExt;
     let dir = crate::utils::test_dir::TempDir::unique("std-stream-link");
-    let (dev, stream, old) = (dir.join("dev"), dir.join("stream"), dir.join("old"));
+    let (dev, elsewhere, old) = (dir.join("dev"), dir.join("elsewhere"), dir.join("old"));
     std::fs::create_dir(&dev).unwrap();
     std::fs::write(dev.join("stdout"), b"old").unwrap();
     std::fs::hard_link(dev.join("stdout"), &old).unwrap();
-    std::fs::write(&stream, b"report").unwrap();
-    std::os::unix::fs::symlink(&stream, dev.join("stderr")).unwrap();
+    std::fs::write(&elsewhere, b"elsewhere").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dev.join("stderr")).unwrap();
     let inode = |path: &std::path::Path| std::fs::metadata(path).unwrap().ino();
-    let (old_inode, stream_inode) = (inode(&old), inode(&stream));
+    let (old_inode, elsewhere_inode) = (inode(&old), inode(&elsewhere));
     assert!(!names_standard_stream(&dev.join("stdout"), &dev));
-    assert!(names_standard_stream(&dev.join("stderr"), &dev));
+    assert!(!names_standard_stream(&dev.join("stderr"), &dev));
     for name in ["stdout", "stderr"] {
         let file = PssmFile {
             path: dev.join(name),
@@ -1778,10 +1779,47 @@ fn a_regular_file_in_place_of_dev_stdout_is_made_again_and_the_link_is_kept() {
     assert_eq!(std::fs::read(dev.join("stdout")).unwrap(), b"pssm");
     assert_ne!(inode(&dev.join("stdout")), old_inode);
     assert_eq!(std::fs::read(&old).unwrap(), b"old");
-    let link = std::fs::symlink_metadata(dev.join("stderr")).unwrap();
-    assert!(link.file_type().is_symlink());
-    assert_eq!(std::fs::read(&stream).unwrap(), b"pssm");
-    assert_eq!(inode(&stream), stream_inode);
+    let made = std::fs::symlink_metadata(dev.join("stderr")).unwrap();
+    assert!(made.file_type().is_file());
+    assert_eq!(std::fs::read(dev.join("stderr")).unwrap(), b"pssm");
+    assert_eq!(std::fs::read(&elsewhere).unwrap(), b"elsewhere");
+    assert_eq!(inode(&elsewhere), elsewhere_inode);
+}
+
+/// A link of `/dev` that leads to the run's own standard output or error is kept
+/// (`names_standard_stream`; PD-LOSAT-NCBI-DEFECTS #2262, 2026-12-24), as the system's links are:
+/// on Linux links to `/proc/self/fd/1` and `2`, elsewhere to `/dev/fd/1` and `2` (macOS's devfs
+/// links to `fd/1` and `fd/2`). A directory of the test stands for `/dev`; the streams are not
+/// opened, which would write into the test's own output. Outside Linux a descriptor that is a pipe
+/// or a socket (as under nextest) is not asserted: macOS's `/dev/fd` gives such a file another
+/// inode than its descriptor does (`leads_to_standard_stream`), and `PssmFile::open` asks only for
+/// a regular file.
+#[cfg(unix)]
+#[test]
+fn a_link_of_dev_to_the_runs_own_stream_is_kept() {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::FileTypeExt;
+    let dir = crate::utils::test_dir::TempDir::unique("std-stream-own");
+    let dev = dir.join("dev");
+    std::fs::create_dir(&dev).unwrap();
+    let fd_dir = if cfg!(target_os = "linux") {
+        "/proc/self/fd"
+    } else {
+        "/dev/fd"
+    };
+    for (name, fd, stream) in [
+        ("stdout", 1, std::io::stdout().as_fd().try_clone_to_owned()),
+        ("stderr", 2, std::io::stderr().as_fd().try_clone_to_owned()),
+    ] {
+        let file_type = std::fs::File::from(stream.unwrap())
+            .metadata()
+            .unwrap()
+            .file_type();
+        std::os::unix::fs::symlink(format!("{fd_dir}/{fd}"), dev.join(name)).unwrap();
+        if cfg!(target_os = "linux") || !(file_type.is_fifo() || file_type.is_socket()) {
+            assert!(names_standard_stream(&dev.join(name), &dev), "{name}");
+        }
+    }
 }
 
 /// The entries of `/dev` outside Unix (`is_dev`'s other form; PD-LOSAT-NCBI-DEFECTS #2262): WASI

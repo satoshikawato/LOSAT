@@ -2515,7 +2515,8 @@ static REFUSED_ROWS: [RefusedRow; 187] = [
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
-    },    // A query-anchored group (`-outfmt 1`) whose subject row's Bioseq holds fewer letters than it
+    },
+    // A query-anchored group (`-outfmt 1`) whose subject row's Bioseq holds fewer letters than it
     // declares and whose reads of the display's first step do not throw (line WQA item D64-x5,
     // review r4 N1): NCBI writes the group, reading each inserted stretch's letters for the lines
     // that show it; LOSAT's writer reads the letters whole and refuses before the object's first

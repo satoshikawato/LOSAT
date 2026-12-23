@@ -1639,7 +1639,7 @@ pub(super) fn print_object(
     note_shown_subjects_read(
         &planned[..write_end],
         table,
-        counts.num_alignments,
+        (counts.num_alignments, view, html),
         (&subjects.sources, &scope, inputs.loaders),
     );
     // Stream one query at a time (matching NCBI's per-query `PrintOneResultSet` loop), reusing
@@ -1864,17 +1864,22 @@ pub(super) fn print_object(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1529
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:396
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2302
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:633-636
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1262-1268
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1210-1216
 /// Notes the subject reads of the queries that the report writes (`written`): a query's
 /// description table, where it runs (`table_rows`, `sorted_table`: not under matrix-only scoring
-/// nor where its first Seq-align is `type global`), loads the subject of each line it shows
-/// (`described_sources`, `table`: the sort, whether the program is TBLASTX,
-/// `-num_descriptions`), its alignment display that of each of its first `num_alignments` hits
-/// (`-num_alignments`, after the sort: `first_sources`): either extracts the subject's
-/// definition lines (`sources` in the scope `scope`, `LoaderRun::note_subjects_read`).
+/// nor where its first Seq-align is `type global`), extracts the definition lines of the subject
+/// of each line it shows (`described_sources`, `table`: the sort, whether the program is TBLASTX,
+/// `-num_descriptions`); its alignment display reads the subject of each of its first
+/// `-num_alignments` hits (after the sort: `first_runs`), and extracts its definition lines in the
+/// pairwise view (`view`, outfmt 0: each alignment's heading), but in the merged view of outfmt 1
+/// to 4 only under `-html` for a hit whose Seq-align id is local, whose taxid its rows ask; else
+/// it loads the subject alone (`sources` in the scope `scope`, `LoaderRun::note_subjects_read`).
 fn note_shown_subjects_read(
     written: &[PlannedQuery<'_>],
     table: (ReportSort, bool, usize),
-    num_alignments: usize,
+    (num_alignments, view, html): (usize, PairwiseView, bool),
     (sources, scope, loaders): (
         &[SubjectSource],
         &ScopeBioseqs<'_, '_>,
@@ -1886,18 +1891,28 @@ fn note_shown_subjects_read(
         if loaders.subjects_read() {
             return;
         }
-        let shown = first_sources(pq, (sort, tblastx, num_alignments));
+        let shown = first_runs(pq, (sort, tblastx, num_alignments));
         let described = if pq.table_rows > 0 || pq.sorted_table {
             described_sources(pq, table)
         } else {
             Vec::new()
         };
+        let extracts = |run: &usize| {
+            view == PairwiseView::Pairwise
+                || (html && matches!(pq.run_ids[*run], ParsedSeqId::Local(_)))
+        };
+        let source = |&run: &usize| &sources[pq.runs[run] as usize];
         loaders.note_subjects_read(
             shown
                 .iter()
-                .chain(&described)
-                .map(|&at| &sources[at as usize]),
+                .filter(|run| extracts(*run))
+                .map(source)
+                .chain(described.iter().map(|&at| &sources[at as usize])),
             SubjectRead::Extracts(scope),
+        );
+        loaders.note_subjects_read(
+            shown.iter().filter(|run| !extracts(*run)).map(source),
+            SubjectRead::Loads,
         );
     }
 }
@@ -2160,20 +2175,23 @@ fn described_sources(pq: &PlannedQuery<'_>, table: (ReportSort, bool, usize)) ->
     if !pq.sorted_table {
         return pq.runs[..pq.hits.min(pq.table_rows)].to_vec();
     }
-    first_sources(pq, table)
+    first_runs(pq, table)
+        .into_iter()
+        .map(|run| pq.runs[run])
+        .collect()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1529
-/// The sources (`Subjects::sources`) of the first `count` hits of `pq`, under `-sorthits` or
+/// The runs (indices of `runs`) of the first `count` hits of `pq`, under `-sorthits` or
 /// `-sorthsps` (`sort`; whether the program is TBLASTX) those after the sort, in the order of
 /// `sorted_unread_refusal` (every hit where it does not reach its end here).
-fn first_sources(
+fn first_runs(
     pq: &PlannedQuery<'_>,
     (sort, tblastx, count): (ReportSort, bool, usize),
-) -> Vec<u32> {
-    let hits = &pq.runs[..pq.hits];
-    if !sort.sorts() || hits.len() <= count {
-        return hits[..hits.len().min(count)].to_vec();
+) -> Vec<usize> {
+    let hits = pq.hits;
+    if !sort.sorts() || hits <= count {
+        return (0..hits.min(count)).collect();
     }
     let sorted = sorted_table_scores(pq, (sort, tblastx))
         .ok()
@@ -2191,9 +2209,9 @@ fn first_sources(
             .iter()
             .take(count)
             .filter_map(|group| group.first())
-            .map(|&first| pq.runs[pq.align_s_idx[first] as usize])
+            .map(|&first| pq.align_s_idx[first] as usize)
             .collect(),
-        _ => hits.to_vec(),
+        _ => (0..hits).collect(),
     }
 }
 

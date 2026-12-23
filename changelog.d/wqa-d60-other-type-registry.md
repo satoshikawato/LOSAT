@@ -11,5 +11,6 @@
   from the PSSM that the results hold.
   A subject read builds that class for a sequence that the database holds, and for the query's own sequence or a
   `-subject` sequence only where the report reads binary definition lines that it holds (the description table, the
-  alignments, the tabular `sall*` id, title and taxonomy fields, the XML, JSON and organism reports; not the prefetch
-  nor SAM); a hit whose subject no sequence holds (a local or SRA id) builds none, as in NCBI BLAST+ 2.17.0.
+  alignments of `-outfmt 0`, those of `-outfmt` 1 to 4 only with `-html` for a hit with a local id, the tabular
+  `sall*` id, title and taxonomy fields, the XML, JSON and organism reports; not the prefetch nor SAM); a hit whose
+  subject no sequence holds (a local or SRA id) builds none, as in NCBI BLAST+ 2.17.0.

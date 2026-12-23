@@ -1403,10 +1403,11 @@ impl ReopenCerr<'_> {
 
     /// The lines in the two places where such a `CSeqDB` writes them, one of the two empty: at
     /// its open (where its constructor builds the list), and at its first use of the list (where
-    /// it does not, and it uses the list, `uses`). Its two users write the first, then what they
-    /// open after it, then the second: NCBI's RPS search of a batch
-    /// (`common::database::rps_batch_posts`) and deltablast's PSSM input (`delta_hooks`, the
-    /// profile files).
+    /// it does not, and it uses the list, `uses`). Its two users write the first where the
+    /// database opens again and the second at the list's first use: NCBI's RPS search of a
+    /// batch (`common::database::rps_batch_posts`, whose `start` and `read` are written
+    /// together) and deltablast's PSSM input (`delta_hooks`, with the profile files between
+    /// them).
     pub fn at_open_and_first_use(&self, uses: bool) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
         let lines = self.lines_if(uses);
         if self.at_open {

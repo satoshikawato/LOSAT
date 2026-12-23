@@ -16,10 +16,18 @@
 //   {id} is the ID that the results show; {from}-{to} the extracted interval (1-based, both ends included, from <= to,
 //   whatever the strand); {title} the record's definition line without its ID, empty for a record without one (NCBI's
 //   writer keeps the space before it then too). Two sequences of one interval have the same header. The records are
-//   those of the run's own FASTA inputs, and the subjects of a run of -db, which are read by OID from its database; where
-//   a database has several definition lines for one sequence, the title is that of the ID that the results show. A
-//   database made without -parse_seqids has no IDs of its own: blastdbcmd writes its line as the title alone, whose first
-//   word is the ID that the results show, so that nothing follows a title of one word (`>s3`, `>s3:39-120`).
+//   those of the run's own FASTA inputs, and the subjects of a run of -db, which are read by OID from its database
+//   (domain/database-letters.ts). Of a sequence of a database with IDs, {title} is that of its one definition line of the
+//   ID that the results show, as blastdbcmd 2.17.0 writes it with -entry {id} -target_only (and -range), also where the
+//   sequence has several lines; but where its first line has no ID of its own and the results show it under the ID of a
+//   later line, that of its first line (`>AAA00003.1 front`), unless a list restricted the search (-seqidlist, -taxids,
+//   ...). A PIR ID is shown and written without its prefix (`>A12345 pir one`, where blastdbcmd writes
+//   `>pir||A12345 pir one`). A database made without -parse_seqids has no IDs of its own: a whole
+//   sequence is `>` and its definition line as the database keeps it, whatever ID the results show (blastdbcmd -entry:
+//   `> s1 first subject`, `>`); an interval is `>{id}:{from}-{to} {title}` with as {title} the line after the spaces
+//   before that ID, the ID and the spaces after it, and no space after the interval where nothing follows the ID
+//   (`>s1:43-152 first subject`, `>BL_ORD_ID:1:21-105`, `>unnamed:21-105`; a line that does not begin with the ID, as
+//   `TPA: a third party` that the results show as `a`, is the title whole).
 //
 // Letters are wrapped at 80 per line, as in NCBI's files. `extractionFasta` writes the sequences as it reads the letters: each record is
 // read once for all its sequences, and a sequence longer than one read is written in parts, so what is held does not
@@ -155,11 +163,22 @@ export interface ResidueRequest {
  * Reads records: gives the letters of the requests' intervals, one after another, in the order of the requests and of
  * their intervals, in chunks of any size. It rejects where a record does not have the letters that its request says. The
  * requests on one input or database come one after another, by rising position, so that one pass over it gives them.
- * `onTitle` is given the title of the `k`th request before the first of its letters: the bytes of its definition line after the
- * ID, none for a record without a title; of a sequence of a database, what follows the ID on the line of blastdbcmd's FASTA,
- * the space before the title too (`databaseTitle`, domain/database-letters.ts).
+ * `onTitle` is given the title of the `k`th request before the first of its letters (`RecordTitle`).
  */
-export type ReadResidues = (requests: readonly ResidueRequest[], onTitle?: (k: number, title: Uint8Array) => void) => AsyncIterable<Uint8Array>;
+export type ReadResidues = (requests: readonly ResidueRequest[], onTitle?: (k: number, title: RecordTitle) => void) => AsyncIterable<Uint8Array>;
+
+/**
+ * The title of a record for its header lines: the bytes of its definition line after the ID, none for a record without a
+ * title; of a sequence of a database, what follows the ID on the line of blastdbcmd's FASTA, the space before the title too
+ * (`databaseTitle`, domain/database-letters.ts); of one of a database without IDs of its own, its definition line
+ * (`TitleAlone`).
+ */
+export type RecordTitle = Uint8Array | TitleAlone;
+
+/** The definition line of a sequence of a database made without -parse_seqids, as the database keeps it (blastdbcmd's `%t`): the whole line is its title. */
+export interface TitleAlone {
+  readonly alone: Uint8Array;
+}
 
 /**
  * The name of a record in extraction headers, on one line: its ID, or for a record without one the name of its place:
@@ -274,7 +293,7 @@ interface HeldResidues {
   readonly intervals: readonly Interval[];
   readonly starts: Float64Array;
   readonly letters: Uint8Array;
-  title?: Uint8Array;
+  title?: RecordTitle;
 }
 
 const lettersOf = (request: ResidueRequest): number => request.intervals.reduce((sum, each) => sum + intervalLength(each), 0);
@@ -332,7 +351,7 @@ export async function* extractionFasta(
 async function* streamed(piece: ExtractionPiece, request: ResidueRequest, read: ReadResidues): AsyncGenerator<Uint8Array, void, void> {
   const expected = intervalLength(piece.interval.actual);
   const lines = lineWriter();
-  let title: Uint8Array | undefined;
+  let title: RecordTitle | undefined;
   let count = 0;
   for await (const letters of read([request], (_, given) => (title = given))) {
     if (count === 0 && letters.length > 0) yield headerLine(piece, title);
@@ -454,14 +473,40 @@ export function firstWord(definition: Uint8Array): { readonly word: string; read
 }
 
 /**
- * The bytes of a header line: a title is written as its record has it, in whatever encoding, on this one line. The space
- * before it is there also without a title, as NCBI's writer has it (BLAST+ 2.17.0 blastdbcmd: `>rec2 `). Of a sequence of
- * a database, `title` is what follows its ID on blastdbcmd's line (`ReadResidues`), that space too where the line has it.
+ * The bytes of a header line (see the file comment): a title is written as its record has it, in whatever encoding, on this
+ * one line. The space before it is there also without a title, as NCBI's writer has it (BLAST+ 2.17.0 blastdbcmd: `>rec2 `).
+ * Of a sequence of a database, `title` is what follows its ID on blastdbcmd's line (`RecordTitle`), that space too where the
+ * line has it. Of one without an ID of its own (`TitleAlone`), the whole sequence is `>` and its line, and an interval its
+ * ID, the interval and the title after the ID (`titleAfterId`), with a space before it where there is one.
  */
-function headerLine(piece: ExtractionPiece, title?: Uint8Array): Uint8Array {
+function headerLine(piece: ExtractionPiece, title?: RecordTitle): Uint8Array {
+  if (title !== undefined && !(title instanceof Uint8Array)) {
+    if (piece.region === 'whole') return joined([encoder.encode('>'), oneLine(title.alone), Uint8Array.of(LF)]);
+    const after = oneLine(titleAfterId(title.alone, piece.recordId));
+    return joined([encoder.encode(`>${sequenceHeader(piece)}${after.length > 0 ? ' ' : ''}`), after, Uint8Array.of(LF)]);
+  }
   const space = piece.source === 'database' && title !== undefined ? '' : ' ';
-  const written = (title ?? new Uint8Array()).filter((byte) => byte !== DELETE).map((byte) => (byte < SPACE ? SPACE : byte));
-  return joined([encoder.encode(`>${sequenceHeader(piece)}${space}`), written, Uint8Array.of(LF)]);
+  return joined([encoder.encode(`>${sequenceHeader(piece)}${space}`), oneLine(title ?? new Uint8Array()), Uint8Array.of(LF)]);
+}
+
+/** A title on one line, without DEL and with a space for each other control byte, as outfmt 0 has it. */
+const oneLine = (title: Uint8Array): Uint8Array => title.filter((byte) => byte !== DELETE).map((byte) => (byte < SPACE ? SPACE : byte));
+
+/**
+ * The title after the ID of the definition line of a sequence of a database without IDs of its own (`TitleAlone`) that the
+ * results show as `id` (a view): the line after the spaces before its first word, that word and the spaces after it, where
+ * that word is the ID; the line after its first spaces where it does not begin with the ID: nothing of an empty line (BLASTN
+ * shows `BL_ORD_ID:1`, BLASTP `unnamed`) or of one of spaces (`gnl|BL_ORD_ID|1`), the whole of `TPA: a third party`, which
+ * NCBI BLAST+ 2.17.0 shows as `a`.
+ */
+function titleAfterId(line: Uint8Array, id: string): Uint8Array {
+  let from = 0;
+  while (from < line.length && line[from]! <= SPACE) from++;
+  let end = from;
+  while (end < line.length && line[end]! > SPACE) end++;
+  if (decoder.decode(line.subarray(from, end)) !== id) return line.subarray(from);
+  while (end < line.length && line[end]! <= SPACE) end++;
+  return line.subarray(end);
 }
 
 function joined(parts: readonly Uint8Array[]): Uint8Array {

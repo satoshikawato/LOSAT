@@ -4,7 +4,7 @@
 // titles come from the same places: the definition lines in the run's input, and those blastdbcmd gives with the letters.
 import { recordMismatch, recordReadings, type FastaReader, type InputRole, type RecordKey } from 'losat/domain';
 import { databaseRuns } from '../domain/database-letters';
-import { firstWord, type ReadResidues, type ResidueRequest } from '../domain/extraction';
+import { firstWord, type ReadResidues, type RecordTitle, type ResidueRequest } from '../domain/extraction';
 import type { RunRecord, RunSnapshot } from '../domain/run';
 import type { DataGateway, DatasetStore, InputIndex, ResidueRead } from '../ports/data';
 import type { LettersTurn } from './coordinator';
@@ -58,7 +58,7 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
         const { runId, source } = together[0]!;
         const first = next;
         next += together.length;
-        const titleOf = (k: number, title: Uint8Array): void => onTitle?.(first + k, title);
+        const titleOf = (k: number, title: RecordTitle): void => onTitle?.(first + k, title);
         if (source === 'database') {
           if (readings.length > 0) yield* given();
           let titled = 0;

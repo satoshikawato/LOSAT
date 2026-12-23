@@ -11,7 +11,7 @@ import { Coordinator, type SearchRequest, type SearchRunView } from '../../src/a
 import { openRunResidues, type RunResidues } from '../../src/application/residues';
 import { SequenceFiles } from '../../src/application/sequence-files';
 import { DATABASE_RUN_LETTERS, oidList } from '../../src/domain/database-letters';
-import { extractionFasta, extractionTarget, planExtraction, type ReadResidues, type ResidueRequest } from '../../src/domain/extraction';
+import { extractionFasta, extractionTarget, planExtraction, type ReadResidues, type RecordTitle, type ResidueRequest } from '../../src/domain/extraction';
 import type { DatabaseSnapshot, RunStatus } from '../../src/domain/run';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
@@ -79,6 +79,11 @@ class Engine extends FakeEngine {
 
 /** Which records a reading was asked for. */
 const recordsOf = ({ records }: LettersRequest) => records.map(({ record }) => record);
+/** The bytes of a title after an ID: the records here have IDs of their own, so none is a line alone (`TitleAlone`). */
+const bytesOf = (title: RecordTitle): Uint8Array => {
+  if (!(title instanceof Uint8Array)) throw new Error(`a line alone: ${new TextDecoder().decode(title.alone)}`);
+  return title;
+};
 
 /** The fake's letters, with what each reading was given. */
 class RecordingReader implements RecordLetterReader {
@@ -698,7 +703,7 @@ describe('the letters of the subjects of a -db run', () => {
     });
     const titles: (readonly [number, string])[] = [];
     let letters = '';
-    for await (const chunk of read()([long], (k, title) => titles.push([k, `${letters.length}: ${new TextDecoder().decode(title)}`]))) letters += new TextDecoder().decode(chunk);
+    for await (const chunk of read()([long], (k, title) => titles.push([k, `${letters.length}: ${new TextDecoder().decode(bytesOf(title))}`]))) letters += new TextDecoder().decode(chunk);
     expect(letters).toBe('M*-K');
     // Once, though the sequence has two ranges, and before its letters.
     expect(titles).toEqual([[0, '0:  a long']]);
@@ -764,10 +769,10 @@ describe('the titles of the records of a run', () => {
     const titles: string[] = [];
     const starts = requests.map((_, k) => requests.slice(0, k).flatMap(({ intervals }) => intervals).reduce((sum, { from, to }) => sum + to - from + 1, 0));
     let letters = 0;
-    const onTitle = (k: number, title: Uint8Array): void => {
+    const onTitle = (k: number, title: RecordTitle): void => {
       expect(titles).toHaveLength(k);
       expect(letters).toBeLessThanOrEqual(starts[k]!);
-      titles.push(new TextDecoder('latin1').decode(title));
+      titles.push(new TextDecoder('latin1').decode(bytesOf(title)));
     };
     for await (const chunk of file.read(requests, onTitle)) {
       letters += chunk.length;

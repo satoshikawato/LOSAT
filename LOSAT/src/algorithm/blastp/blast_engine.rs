@@ -14982,13 +14982,16 @@ fn prefetch_call<'a>(
 
 /// The caller's values of each subject of the call's final hits (`FormatObserver::subject_scores`),
 /// when it wants them: a table per query of `hits.0`, as the reports print them, or in psiblast's
-/// PHI-BLAST round a table per pattern occurrence, `hits.1` holding the occurrence of each HSP
-/// (`report::phi_round`). `queries`: the queries' searched lengths, their placements and scopes,
+/// PHI-BLAST round a table per pattern occurrence, `hits.1` holding the result of each HSP (its
+/// reported query and pattern occurrence, `report::phi_round`). `queries`: the queries' searched lengths, their placements and scopes,
 /// which give the length of each query's `Length=` line; `table`: the report's sort and the
 /// subjects with parsed Seq-ids.
 fn post_subject_scores(
     observer: &mut (dyn FormatObserver + Send),
-    hits: (&[PairwiseHit], Option<&[u32]>),
+    hits: (
+        &[PairwiseHit],
+        Option<&[crate::api::local_blast::PhiOccurrence]>,
+    ),
     queries: (&[usize], &BlastpRanges<'_>, &BlastpReports<'_>),
     table: (
         crate::report::hit_sort::ReportSort,

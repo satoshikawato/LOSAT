@@ -124,7 +124,8 @@ pub fn query_error(message: &str) -> anyhow::Error {
 /// when the search of a batch stops NCBI has printed the reports of the batches before, without
 /// the epilog. The one type of that concept (line RG item X-short-bat-2, X4's Q2): the error held
 /// is the run's error as it is, NCBI's own (`engine_error`, exit 3; a reader error of a header file
-/// that the batch's hit lists reach, `common::database::stored_title`, rpsblast's profile
+/// that the batch's hit lists reach, `common::database::stored_title`, or the failed rank of a `gi`
+/// of such a sequence's Seq-ids, `common::database::seq_align_failure`, rpsblast's profile
 /// sequences read by a batch's traceback, a lookup that fails on a file in a batch's prefetch, a
 /// `-use_sw_tback` redo whose batch's last redone match fails, `Traceback failed`) or LOSAT's
 /// refusal of a step where NCBI crashes, does not finish or stops (exit 1: a fetch of a header

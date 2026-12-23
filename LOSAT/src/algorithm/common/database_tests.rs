@@ -1264,6 +1264,50 @@ fn a_failed_header_read_keeps_the_posts_of_the_seq_aligns_before_it() {
     );
 }
 
+// Line DBID seqrank-env (B2): NCBI's search ranks a reported sequence's ids where it makes the
+// batch's Seq-aligns, so an unreadable `SEQ_ID_*` value ends the batch at the first `gi` there, as
+// a failed header read does: after the reports of the batches before (for the first batch, XML2's
+// and JSON's start; NCBI BLAST+ 2.17.0, rows `db.sre.bp.db.lcl.*` of `blastp.sre.tsv`), with the
+// post of NCBI's application name.
+#[test]
+fn a_failed_rank_at_the_load_fails_the_batch_of_its_query() {
+    use crate::blastinput::app::ErrorAfterBatchReports;
+    use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/sre/sp_mix");
+    let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+    let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let rank = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        exception,
+        GiRank::Default,
+    );
+    let GiRank::Unreadable(param) = rank else {
+        panic!("an unreadable rank");
+    };
+    let _run = enter(RunRank::new(rank));
+    // OID 0 is `gi|111|emb|CAA00001.1|`, reached by the hit list of query 3.
+    let error = match read_header(&HeaderReader::new(&db, false), 0, 3, "BLASTP") {
+        Err(error) => error,
+        Ok(_) => panic!("the rank of `gi|111` fails"),
+    };
+    let failure = error
+        .downcast::<ErrorAfterBatchReports>()
+        .expect("the batch's failure");
+    assert_eq!(failure.query, Some(3));
+    assert_eq!(failure.title_reads, [0]);
+    let ended = failure
+        .error
+        .downcast_ref::<crate::cli::NativeError>()
+        .expect("NCBI's end of the run");
+    let expected = crate::cli::NativeError::rank("blastp", &RankError(param));
+    assert_eq!(
+        (ended.exit, &ended.message),
+        (expected.exit, &expected.message)
+    );
+    assert!(ended.message.starts_with(b"Error: [blastp] "));
+}
+
 // Line RG-XT L2R-F1 (X7-2h PR 2): NCBI BLAST+ 2.17.0 makes all of a batch's Seq-aligns before its
 // prefetch, so a batch whose prefetch stops posts the titles of all of their reads before the stop
 // error (`tests/prefetch_stop_title_posts.rs`), and none of the loads after the stop; a load

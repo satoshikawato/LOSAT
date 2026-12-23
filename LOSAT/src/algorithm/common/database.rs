@@ -2060,16 +2060,30 @@ fn header_read_error(
     (utf8, read): (Option<&Utf8Read>, Option<u32>),
 ) -> anyhow::Error {
     if error.ncbi_message().is_some() || reported_exception(&error).is_some() {
-        anyhow::Error::new(ErrorAfterBatchReports {
-            query: Some(query),
-            error: database_error(error, program),
-            utf8: utf8.cloned(),
-            title_reads: read.into_iter().collect(),
-            prefetch_posts: Default::default(),
-        })
+        seq_align_failure(database_error(error, program), query, (utf8, read))
     } else {
         database_error(error, program)
     }
+}
+
+/// NCBI's `error` where it makes the Seq-aligns of the batch whose hit list of query `query`
+/// reaches the sequence `read` (`None`: no read of a sequence of theirs): the failed read of its
+/// header (`header_read_error`) or the failed rank of a `gi` among its Seq-ids
+/// (`reported_header`). An `ErrorAfterBatchReports` that names the query, so the batch fails after
+/// the reports of the batches before (for the first batch, the prologs that come with its report),
+/// with the posts of `utf8` and of the batch's reads up to `read`.
+fn seq_align_failure(
+    error: anyhow::Error,
+    query: usize,
+    (utf8, read): (Option<&Utf8Read>, Option<u32>),
+) -> anyhow::Error {
+    anyhow::Error::new(ErrorAfterBatchReports {
+        query: Some(query),
+        error,
+        utf8: utf8.cloned(),
+        title_reads: read.into_iter().collect(),
+        prefetch_posts: Default::default(),
+    })
 }
 
 /// The header of a reported database sequence (`read_header`).
@@ -4890,7 +4904,27 @@ fn reported_header(
     match header {
         Ok(crate::seqdb::SequenceHeader::Parsed(set)) => {
             crate::report::db_subject::ParsedSubject::of_seq_align_id(set, id)
-                .map_err(|refusal| subject_refusal(db.oid(ordinal), refusal, program))
+                .map_err(|refusal| match refusal {
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1579-1586
+                    // A search ranks the ids of a sequence where it makes the batch's Seq-aligns
+                    // (`SubjectRank::at_load`, only for the Seq-align id, `id` `None`), where a
+                    // failed read of the header ends the batch too: a failed rank of a `gi` ends
+                    // it there, after the reports of the batches before and, for the first batch,
+                    // the start of the XML2 and JSON documents (NCBI BLAST+ 2.17.0, rows
+                    // `db.sre.bp.db.lcl.*` of `blastp.sre.tsv`).
+                    crate::report::db_subject::SubjectRefusal::Rank(error) => seq_align_failure(
+                        NativeError::rank(program, &error).into(),
+                        query,
+                        (
+                            headers
+                                .first_utf8_before(Utf8Phase::Reported, query)
+                                .as_ref(),
+                            Some(ordinal),
+                        ),
+                    ),
+                    refusal => subject_refusal(db.oid(ordinal), refusal, program),
+                })
                 .and_then(|subject| {
                     let resolution = if mapped {
                         crate::report::db_subject::ScopeResolution::default()

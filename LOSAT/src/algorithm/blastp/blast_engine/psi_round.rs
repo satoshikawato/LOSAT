@@ -1488,7 +1488,8 @@ fn section_db_loads(
     let mut read: Option<ReportRead> = None;
     let mut loaded = Vec::new();
     for (_, searched, done) in sections {
-        if (super::database::ListedTitles::reported_ranks(&searched.hit_lists).next()).is_none() {
+        let mut ranks = super::database::ListedTitles::reported_ranks(&searched.hit_lists);
+        if ranks.next().is_none() {
             continue;
         }
         let own = done.prefetched.hit_loads().prefetch_of_report(0);

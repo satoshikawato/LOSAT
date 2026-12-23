@@ -560,6 +560,144 @@ fn the_calls_diagnostics_are_its_first_formats_posts_at_any_end() {
     assert_eq!(whole.posts, b"Warning: first\nWarning: alone 0\n");
 }
 
+/// A writer whose bytes a test reads while the writer is lent out (`strategy_call`).
+#[derive(Clone, Default)]
+struct SharedBytes(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl SharedBytes {
+    fn bytes(&self) -> Vec<u8> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl Write for SharedBytes {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A call of outfmt 6 (failing the call) and 7 (failing alone) whose shared search posts
+/// `Warning: start`, writes its strategy file (`strategy::PostsFirst::deliver`, as the run's
+/// export does before each write of the file) and posts `Warning: end`; its first format
+/// diverges before that write (`Some(true)`), after it (`Some(false)`) or not (`None`); a run
+/// alone posts `alone`. The call's result, the call's diagnostics at the write and after the call.
+fn strategy_call(
+    first_diverges: Option<bool>,
+    alone: &'static [u8],
+) -> (Result<(), String>, Vec<u8>, Vec<u8>) {
+    let diagnostics = SharedBytes::default();
+    let mut caller = diagnostics.clone();
+    let mut sinks = vec![Vec::new(); 2];
+    let mut seen = Vec::new();
+    let result = {
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: [("6", false), ("7", true)]
+                .iter()
+                .zip(sinks.iter_mut())
+                .map(|(&(outfmt, fails_alone), sink)| FormatOutput {
+                    outfmt: outfmt.as_bytes(),
+                    sink: OutputSink::Writer(sink),
+                    refusal: match fails_alone {
+                        true => FormatRefusal::FailsAlone,
+                        false => FormatRefusal::FailsCall,
+                    },
+                })
+                .collect(),
+            diagnostics: &mut caller,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+        };
+        outputs.search_formats_alone(&mut |place, outputs| {
+            let diverge = |outputs: &mut ReportOutputs<'_>| -> anyhow::Result<()> {
+                let model = anyhow::anyhow!("the call's model of format 0");
+                assert!(!outputs.formats[0].refusal.check(Err(model))?);
+                Ok(())
+            };
+            match place {
+                Some(_) => outputs.diagnostics.write_all(alone)?,
+                None => {
+                    outputs.diagnostics.write_all(b"Warning: start\n")?;
+                    if first_diverges == Some(true) {
+                        diverge(outputs)?;
+                    }
+                    let note = outputs.posts_first().expect("a shared search's note");
+                    note.deliver(&mut *outputs.diagnostics)?;
+                    seen = diagnostics.bytes();
+                    if first_diverges == Some(false) {
+                        diverge(outputs)?;
+                    }
+                    outputs.diagnostics.write_all(b"Warning: end\n")?;
+                }
+            }
+            for format in outputs.formats.iter_mut() {
+                if format.refusal.refused() {
+                    continue;
+                }
+                let OutputSink::Writer(writer) = &mut format.sink else {
+                    panic!("the call's writers")
+                };
+                writer.write_all(&alone_bytes(format.outfmt))?;
+            }
+            Ok(())
+        })
+    };
+    assert_eq!(sinks, [alone_bytes(b"6"), alone_bytes(b"7")]);
+    (
+        result.map_err(|error| error.to_string()),
+        seen,
+        diagnostics.bytes(),
+    )
+}
+
+// The posts that a call's shared search holds reach the call's diagnostics where the run writes
+// its strategy file (`strategy::PostsFirst`, which the run's export delivers before each write of
+// the file), while the call's first format has not diverged: the posts before a batch's start,
+// which its command line writes before the request, into a file that may be its `-logfile`'s too
+// (LOSAT Web's TBLASTX with `-logfile` and `-export_search_strategy` of one file, whose request
+// covers the log's warning as on the command line: the adapter's tests
+// `strategy_target_sees_runs_files_for_logfile` and
+// `a_strategy_file_that_another_run_file_names_is_the_command_lines_file`, which failed in ws run 7
+// of unit U1b with the warning after the request). A first format that diverged gives the call's
+// posts after those by its run alone, which begins with them; one that does not is LOSAT's internal
+// error, not other posts.
+#[test]
+fn the_posts_before_a_write_of_the_strategy_file_reach_the_calls_diagnostics_first() {
+    let whole = strategy_call(None, b"");
+    assert_eq!(
+        whole,
+        (
+            Ok(()),
+            b"Warning: start\n".to_vec(),
+            b"Warning: start\nWarning: end\n".to_vec()
+        )
+    );
+    let alone: &[u8] = b"Warning: start\nWarning: alone\n";
+    let before = strategy_call(Some(true), b"Warning: start\nWarning: alone\n");
+    assert_eq!(before, (Ok(()), Vec::new(), alone.to_vec()));
+    let after = strategy_call(Some(false), b"Warning: start\nWarning: alone\n");
+    assert_eq!(
+        after,
+        (Ok(()), b"Warning: start\n".to_vec(), alone.to_vec())
+    );
+    let unlike = strategy_call(Some(false), b"Warning: alone\n");
+    assert_eq!(
+        unlike.0,
+        Err(
+            "LOSAT internal error: the posts that a call's shared search wrote before a write of \
+             its strategy file are not those of its first format's run alone"
+                .to_owned()
+        )
+    );
+}
+
 // An error of a format's own writer, with which its run alone ends alike (`AloneExact`: R0's XML
 // header of a UTF-8 query title), fails the call or the format alone at once, without a run alone
 // of it: the call of a FailsCall format so fails with that error (its mark taken off), the error of

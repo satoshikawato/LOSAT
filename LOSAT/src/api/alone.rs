@@ -56,6 +56,7 @@ use super::local_blast::{
 };
 use crate::cli::Commands;
 use crate::record::FastaRecord;
+use crate::report::archive::strategy::PostsFirst;
 use crate::report::blast_xml::XmlStats;
 use crate::report::subject_scores::SubjectScores;
 
@@ -102,12 +103,22 @@ struct CallDiverging {
     /// which its run alone ends alike (`FormatRefusal::check` of an `AloneExact` error,
     /// `Diverging::fail_call`); `usize::MAX` where none did.
     failed_at: AtomicUsize,
+    /// Whether an error diverged the call's first format (`Diverging::diverge`): the posts that
+    /// the shared search holds from then on are not written through at a write of the run's
+    /// strategy file (`HeldPosts`), as that format's run alone gives the call's diagnostics.
+    first_diverged: AtomicBool,
+    /// The note of a write of the run's strategy file (`strategy::PostsFirst`), which the run's
+    /// export takes where the run starts (`ReportOutputs::run_records`) and delivers to the
+    /// shared search's posts (`HeldPosts`).
+    posts_first: Arc<PostsFirst>,
 }
 
 impl Default for CallDiverging {
     fn default() -> Self {
         CallDiverging {
             failed_at: AtomicUsize::new(usize::MAX),
+            first_diverged: AtomicBool::new(false),
+            posts_first: Arc::default(),
         }
     }
 }
@@ -162,6 +173,22 @@ impl Diverging {
     /// (`FormatRefusal::check`).
     pub(super) fn sink_failed(&self) -> bool {
         self.0.sink_failed.load(Ordering::SeqCst)
+    }
+
+    /// The mark of the format once an error diverged it (`FormatRefusal::Diverged`): where it is
+    /// the call's first format, the posts that the shared search holds from here on stay held
+    /// (`HeldPosts`).
+    pub(super) fn diverge(&self) -> Self {
+        if self.0.place == 0 {
+            self.0.call.first_diverged.store(true, Ordering::SeqCst);
+        }
+        self.clone()
+    }
+
+    /// The note of a write of the run's strategy file of the call's shared search
+    /// (`strategy::PostsFirst`, `ReportOutputs::run_records`).
+    pub(super) fn posts_first(&self) -> Arc<PostsFirst> {
+        Arc::clone(&self.0.call.posts_first)
     }
 
     /// Notes that an error of the format's own writer (`AloneExact`) fails the call at the
@@ -252,6 +279,105 @@ pub fn alone_command(command: Commands, first: bool) -> Commands {
         }
         other => other,
     }
+}
+
+/// The start of the FNV-1a hash of `Streamed`.
+const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// `hash` (FNV-1a, 64 bits) after `bytes`: the hash of a text written in pieces is that of the
+/// text (`Streamed`).
+fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// The posts that the call's shared search wrote through to the call's diagnostics (`HeldPosts`),
+/// by their count and hash, so that no copy of them is kept: the posts of the first format's run
+/// alone come after them where they begin with them (`rest`).
+#[derive(Clone, Copy, Debug)]
+struct Streamed {
+    len: usize,
+    hash: u64,
+}
+
+impl Default for Streamed {
+    fn default() -> Self {
+        Streamed {
+            len: 0,
+            hash: FNV_START,
+        }
+    }
+}
+
+impl Streamed {
+    /// Notes `written`, posts written through.
+    fn note(&mut self, written: &[u8]) {
+        self.len += written.len();
+        self.hash = fnv(self.hash, written);
+    }
+
+    /// The posts of `posts` (a run alone's whole diagnostics) after those written through, where
+    /// `posts` begin with them (their count and hash).
+    fn rest<'p>(&self, posts: &'p [u8]) -> Option<&'p [u8]> {
+        let prefix = posts.get(..self.len)?;
+        (fnv(FNV_START, prefix) == self.hash).then(|| &posts[self.len..])
+    }
+}
+
+/// The diagnostics of the call's shared search (`ReportOutputs::search_formats_alone`): its posts
+/// are held (`held`), as a run-level error late in the search, or the call's model in a batch
+/// where its first format then diverges, may make posts that the first format's run alone, which
+/// then gives the call's diagnostics, does not make. Where the run writes its strategy file
+/// (`strategy::PostsFirst`, delivered by an empty write), the posts held are written through
+/// (`streamed`) while the call's first format has not diverged: they are the posts before a
+/// batch's start, of the batches that the first format was written in and of the batch's
+/// reading, which its command line writes before the request, into a file that may be its
+/// `-logfile`'s too.
+struct HeldPosts<'d> {
+    inner: &'d mut (dyn Write + Send),
+    call: &'d CallDiverging,
+    streamed: Streamed,
+    held: Posted,
+}
+
+impl HeldPosts<'_> {
+    /// Writes the posts held through where the call's first format has not diverged.
+    fn posts_first(&mut self) -> io::Result<()> {
+        if self.call.first_diverged.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let held = std::mem::take(&mut self.held);
+        self.inner.write_all(&held.bytes)?;
+        self.streamed.note(&held.bytes);
+        Ok(())
+    }
+}
+
+impl Write for HeldPosts<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            if self.call.posts_first.take() {
+                self.posts_first()?;
+            }
+            return Ok(0);
+        }
+        self.held.note(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The posts of the call's shared search after it (`HeldPosts`): those written through
+/// (`streamed`) and those held after them (`held`).
+struct SharedPosts {
+    streamed: Streamed,
+    held: Posted,
 }
 
 /// The call's observer in its shared search (`ReportOutputs::search_formats_alone`): every event
@@ -602,13 +728,14 @@ enum Shared {
 }
 
 /// What the shared search of `ReportOutputs::search_formats_alone` left: its result, each
-/// format's place after it, its posts (held: `ReportOutputs::call_posts` decides whether they are
-/// the call's diagnostics), the place of the format whose own error failed the call
-/// (`Diverging::fail_call`), and what it gave of the search's own (`Given`).
+/// format's place after it, its posts (`SharedPosts`: those written through at the writes of its
+/// strategy file and those held after them, `ReportOutputs::call_posts`), the place of the format
+/// whose own error failed the call (`Diverging::fail_call`), and what it gave of the search's own
+/// (`Given`).
 struct SharedEnd {
     result: anyhow::Result<()>,
     shared: Vec<Shared>,
-    held: Posted,
+    posts: SharedPosts,
     failed_at: Option<usize>,
     given: Given,
 }
@@ -635,7 +762,8 @@ impl<'a> ReportOutputs<'a> {
     /// 1. The shared search: each format whose refusal is the caller's (`FailsCall`,
     ///    `FailsAlone`) diverges at an error (`FormatRefusal::Diverges`): it writes no more and the
     ///    search goes on for the others. Its bytes, side files and events are counted, and the
-    ///    search's posts are held (`SharedEnd::held`). An error of the format's own writer, with
+    ///    search's posts are held (`HeldPosts`), but those before a write of its strategy file
+    ///    while its first format has not diverged. An error of the format's own writer, with
     ///    which its run alone ends alike (`AloneExact`), does not diverge it: it fails the call at
     ///    the format's place, or the format alone, at once. An error of the shared search itself
     ///    (no format's check gives one back) diverges every format that it did not refuse.
@@ -652,7 +780,9 @@ impl<'a> ReportOutputs<'a> {
     /// U7b), else the shared search's, which wrote it. The shared search's posts are held until
     /// then, as a run-level error late in the search (a later batch's crash, after the reports of
     /// the batches before) diverges the first format after the search posted what its run alone,
-    /// stopped earlier, does not post.
+    /// stopped earlier, does not post; where the run writes its strategy file, those before are
+    /// written through first while the first format has not diverged (`HeldPosts`), and the first
+    /// format's run alone gives the posts after them.
     ///
     /// A run alone writes the format to its sink after the bytes that the shared search wrote
     /// (`SkippingWriter`; the side files of outfmt 13 and 14 after those given; a `File` sink's
@@ -671,7 +801,7 @@ impl<'a> ReportOutputs<'a> {
         let SharedEnd {
             result,
             mut shared,
-            held,
+            posts,
             failed_at,
             given,
         } = self.shared_search(run);
@@ -691,7 +821,7 @@ impl<'a> ReportOutputs<'a> {
                     any |= matches!(state, Shared::Diverged(_));
                 }
                 if !any {
-                    let written = self.call_posts(None, &held);
+                    let written = self.call_posts(None, &posts);
                     self.take_shared(shared);
                     written?;
                     return Err(error);
@@ -699,7 +829,22 @@ impl<'a> ReportOutputs<'a> {
                 None
             }
         };
-        self.end_alone(shared, run, (held, given), failed)
+        self.end_alone(shared, run, (posts, given), failed)
+    }
+
+    /// The note of a write of the run's strategy file where these outputs are a call's shared
+    /// search (a format marked `Diverges` or `Diverged`, `search_formats_alone`): its posts are
+    /// held (`HeldPosts`), and the run's export delivers the note before each write of the file
+    /// (`strategy::PostsFirst`, given in `run_records`).
+    pub(super) fn posts_first(&self) -> Option<Arc<PostsFirst>> {
+        self.formats
+            .iter()
+            .find_map(|format| match &format.refusal {
+                FormatRefusal::Diverges(diverging) | FormatRefusal::Diverged(diverging) => {
+                    Some(diverging.posts_first())
+                }
+                _ => None,
+            })
     }
 
     /// Whether the formats of these outputs diverge in their search
@@ -748,7 +893,7 @@ impl<'a> ReportOutputs<'a> {
         let ReportOutputs {
             other_outfmts,
             formats,
-            diagnostics: _,
+            diagnostics,
             later_warnings,
             hits,
             observer,
@@ -796,8 +941,13 @@ impl<'a> ReportOutputs<'a> {
                 refusal,
             });
         }
-        // The search's posts, held (`SharedEnd::held`).
-        let mut posts = Posted::default();
+        // The search's posts, held but before a write of its strategy file (`HeldPosts`).
+        let mut posts = HeldPosts {
+            inner: &mut **diagnostics,
+            call: &call_state,
+            streamed: Streamed::default(),
+            held: Posted::default(),
+        };
         let mut counted = observer.as_deref_mut().map(|observer| CountedObserver {
             observer,
             counts: vec![0; parts.len()],
@@ -877,10 +1027,11 @@ impl<'a> ReportOutputs<'a> {
                 }
             })
             .collect();
+        let HeldPosts { streamed, held, .. } = posts;
         SharedEnd {
             result,
             shared,
-            held: posts,
+            posts: SharedPosts { streamed, held },
             failed_at: call_state.failed_at(),
             given: Given {
                 lists,
@@ -911,7 +1062,7 @@ impl<'a> ReportOutputs<'a> {
         &mut self,
         shared: Vec<Shared>,
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
-        (held, mut given): (Posted, Given),
+        (held, mut given): (SharedPosts, Given),
         failed: Option<(usize, anyhow::Error)>,
     ) -> anyhow::Result<()> {
         let diverged = |shared: &[Shared], call: bool| -> Vec<usize> {
@@ -971,12 +1122,23 @@ impl<'a> ReportOutputs<'a> {
     }
 
     /// The call's diagnostics after its search (`search_formats_alone`): its first format's posts,
-    /// `first` (the posts of its run alone, where it diverged), else `held` (the shared search's,
-    /// which wrote it). A shared search's posts that its first format's run alone does not make
-    /// (another format's reads, a search that went on past where that run stopped) are not the
-    /// call's: each format's own posts are its receiver's (`later_warnings`).
-    fn call_posts(&mut self, first: Option<&Posted>, held: &Posted) -> io::Result<()> {
-        self.diagnostics.write_all(&first.unwrap_or(held).bytes)
+    /// `first` (the posts of its run alone, where it diverged), else `shared`'s (the shared
+    /// search's, which wrote it), after the posts that the shared search wrote through before a
+    /// write of its strategy file while the first format had not diverged (`HeldPosts`), with which
+    /// the first format's run alone begins. A shared search's posts that its first format's run
+    /// alone does not make (another format's reads, a search that went on past where that run
+    /// stopped) are not the call's: each format's own posts are its receiver's (`later_warnings`).
+    fn call_posts(&mut self, first: Option<&Posted>, shared: &SharedPosts) -> io::Result<()> {
+        let rest = match first {
+            Some(first) => shared.streamed.rest(&first.bytes).ok_or_else(|| {
+                io::Error::other(
+                    "LOSAT internal error: the posts that a call's shared search wrote before a \
+                     write of its strategy file are not those of its first format's run alone",
+                )
+            })?,
+            None => shared.held.bytes.as_slice(),
+        };
+        self.diagnostics.write_all(rest)
     }
 
     /// The posts of step 3 of `search_formats_alone`: the call's diagnostics (`call_posts`) and
@@ -985,7 +1147,7 @@ impl<'a> ReportOutputs<'a> {
     fn alone_posts(
         &mut self,
         mut posts: Vec<Option<AloneRun>>,
-        held: Posted,
+        held: SharedPosts,
     ) -> anyhow::Result<()> {
         let first = posts.first_mut().and_then(Option::take);
         self.call_posts(first.as_ref().map(|first| &first.posts), &held)?;

@@ -728,7 +728,7 @@ impl FormatRefusal {
                 self.check(Err(error))
             }
             (Err(_), FormatRefusal::Diverges(diverging)) => {
-                let diverged = diverging.clone();
+                let diverged = diverging.diverge();
                 *self = FormatRefusal::Diverged(diverged);
                 Ok(false)
             }
@@ -1781,6 +1781,11 @@ impl<'a> ReportOutputs<'a> {
         no_query: bool,
         run: impl FnOnce(A, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
+        // A call's shared search holds the run's posts (`api::alone::HeldPosts`): the posts before
+        // each write of the strategy file reach the diagnostics first (`strategy::PostsFirst`).
+        if let (Some(strategy), Some(note)) = (strategy, self.posts_first()) {
+            strategy.posts_first_with(note);
+        }
         let run = |outputs: &mut ReportOutputs<'_>| {
             crate::report::archive::read::import::before_database_of_records(
                 &args,

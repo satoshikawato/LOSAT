@@ -17,3 +17,7 @@
   `-db_hard_mask` name now comes before that error. An empty query also ends with `Query is Empty!`
   before LOSAT's refusal of report formats 0 to 4 for a database list whose sequence or letter
   totals are past what NCBI's counters hold.
+- `blastn` now makes its formatter before it reads its queries, as NCBI BLAST+ does: a search that
+  ends there (a format that needs a file name, the refusal of a `SEQ_ID_` variable, an error of the
+  database's masks or a refusal of the list's totals) no longer reads its whole query input first,
+  so a query on standard input is left unread. A search that goes on gives the same output.

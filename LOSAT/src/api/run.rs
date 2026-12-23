@@ -1098,11 +1098,12 @@ fn psiblast_args(
 /// refuses, which tells how far the command line's run has come when its reader refuses them
 /// (`refusal_end`): it reads the subjects before the database arguments, the queries after them.
 /// None for the call's own refusal (`Error::Argv`), which no run of the command line meets.
+/// Records that pass are searched as the query records it gives (`CallQueries`).
 pub(super) fn check_inputs(
     search: &Search,
     inputs: Inputs<'_>,
     numbers: &[i32],
-) -> Result<(), (Error, Option<Role>)> {
+) -> Result<CallQueries, (Error, Option<Role>)> {
     use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
     let records = || inputs.query.iter().chain(inputs.subject);
     // One parse of the command line (`Search::parse_deflines` parses it at each call).
@@ -1136,16 +1137,70 @@ pub(super) fn check_inputs(
     // `InputRecords`, or from the records of two readings, one of the queries and one of the
     // subjects): a query that the subjects find as a record with other contents cannot be
     // resolved without the ids of one reading, and is refused as `read_inputs` refuses it as it
-    // reads the query.
+    // reads the query; a query that is one record with a subject is marked as one reading of
+    // both marks it (`left_reading`).
+    let mut shared = Vec::new();
     if parse_deflines && !inputs.database && inputs.id_scope.is_none() && !inputs.subject.is_empty()
     {
-        if let Some(refusal) = subject_find_refusal(search, inputs) {
-            return Err((refusal, Some(Role::Query)));
-        }
+        shared = left_reading(search, inputs).map_err(|refusal| (refusal, Some(Role::Query)))?;
     }
     match archived {
         Some((refusal, role)) => Err((refusal, Some(role))),
-        None => Ok(()),
+        None => Ok(CallQueries::marked(inputs.query, &shared, numbers)),
+    }
+}
+
+/// The query records that a call searches (`check_inputs`): the caller's, or, where they left the
+/// ids of their reading and the call's reading of them (`left_reading`) finds a query that is one
+/// record with a subject which its own reading did not mark (one reading of the queries and
+/// another of the subjects: neither had records of the other role), copies of them with that mark
+/// (`BelievedIds::shared`), as one reading of both gives them (`reader::add_to_id_scope`). The
+/// mark changes only the reports of the query-anchored formats (outfmt 1 to 4, which stack the
+/// subject's rows on the query's or refuse the section that NCBI BLAST+ aborts on:
+/// `query_anchored::subject_is_query_record`, `query_anchored::subject_section_asked`; BLASTX's
+/// held records read it too, whose queries, of the other molecule type, are never one record
+/// with a subject), so the copies are made only for a call that asks one of them: one copy of the
+/// call's queries, dropped at the call's end; none, and no allocation, in every other call.
+#[derive(Debug, Default)]
+pub(super) struct CallQueries(Option<Vec<FastaRecord>>);
+
+impl CallQueries {
+    /// The query records of a call of the formats `numbers` whose queries `query` at `shared`
+    /// (ascending) are one record with a subject without the mark of one.
+    fn marked(query: &[FastaRecord], shared: &[usize], numbers: &[i32]) -> Self {
+        use crate::blastinput::app::output_format::{
+            FLAT_QUERY_ANCHORED_NO_IDENTITIES, QUERY_ANCHORED_IDENTITIES,
+        };
+        let anchored = QUERY_ANCHORED_IDENTITIES..=FLAT_QUERY_ANCHORED_NO_IDENTITIES;
+        if shared.is_empty() || !numbers.iter().any(|number| anchored.contains(number)) {
+            return Self::default();
+        }
+        Self(Some(Self::copies(query, shared)))
+    }
+
+    /// Copies of `query` whose records at `shared` carry the mark of one record with a subject.
+    #[cold]
+    #[inline(never)]
+    fn copies(query: &[FastaRecord], shared: &[usize]) -> Vec<FastaRecord> {
+        let mut records = query.to_vec();
+        for &index in shared {
+            let believed = records[index]
+                .source
+                .as_mut()
+                .and_then(|source| source.believed.as_mut());
+            if let Some(ids) = believed {
+                Arc::make_mut(ids).shared = Some(crate::seqid::id_scope::SharedRecord);
+            }
+        }
+        records
+    }
+
+    /// `inputs` with these query records in place of the caller's, where there are copies.
+    pub(super) fn of<'a>(&'a self, inputs: Inputs<'a>) -> Inputs<'a> {
+        match &self.0 {
+            Some(query) => Inputs { query, ..inputs },
+            None => inputs,
+        }
     }
 }
 
@@ -1181,45 +1236,70 @@ fn refusal_end(
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
 // `IdScope::add_record`: the scope finds a subject's id among the queries)
-/// `read_inputs`' refusal (`id_scope::subject_find_refusal`, the search's program's words) of the
-/// first query of `inputs`, searched without the ids of a reading (`check_inputs`), that the
-/// subjects of `inputs` find as a record with other contents (`subject_find`); none where the ids
-/// of the subjects find no query (`pssm_search::scope_of_subjects`): the ordinary call ends there.
+/// The call's reading of the records of `inputs`, searched without the ids of a reading
+/// (`check_inputs`), as one reading of both reads them (`call_reading`): `read_inputs`' refusal
+/// (`id_scope::subject_find_refusal`, the search's program's words) of the first query that the
+/// subjects find as a record with other contents, else the queries that it marks as one record
+/// with a subject and their own reading did not (`CallReading::shared`); none where the ids of
+/// the subjects find no query (`pssm_search::scope_of_subjects`): the ordinary call ends there.
 #[inline(never)]
-fn subject_find_refusal(search: &Search, inputs: Inputs<'_>) -> Option<Error> {
+fn left_reading(search: &Search, inputs: Inputs<'_>) -> Result<Vec<usize>, Error> {
     use crate::seqid::id_scope::Collision;
-    let scope = crate::algorithm::pssm_search::scope_of_subjects(true, inputs.subject)?;
+    let Some(scope) = crate::algorithm::pssm_search::scope_of_subjects(true, inputs.subject) else {
+        return Ok(Vec::new());
+    };
     let found = inputs
         .query
         .iter()
         .filter_map(FastaRecord::believed)
         .any(|believed| !matches!(scope.collision(&believed.ids, "query"), Collision::None));
     if !found {
-        return None;
+        return Ok(Vec::new());
     }
-    let id = subject_find(search.program(), inputs)?;
-    let refusal = crate::seqid::id_scope::subject_find_refusal(id, search.program().reader_name());
-    Some(Error::Input(refusal.to_string().into_bytes()))
+    let reading = call_reading(search.program(), inputs);
+    match reading.refused {
+        Some(id) => {
+            let program = search.program().reader_name();
+            let refusal = crate::seqid::id_scope::subject_find_refusal(id, program);
+            Err(Error::Input(refusal.to_string().into_bytes()))
+        }
+        None => Ok(reading.shared),
+    }
+}
+
+/// What one reading of the records of a call finds (`call_reading`).
+struct CallReading<'a> {
+    /// The Seq-id that LOSAT's refusal names (`id_scope::subject_find_refusal`) of the first query
+    /// that the subjects find as a record with other contents, as `read_inputs` finds it in one
+    /// reading of them (`refuse_subject_finds`): the scope's answer for the query's ids after the
+    /// reading (`IdScope::collision`), so a later query of the ids of a query that is one record
+    /// with a subject is not refused either.
+    refused: Option<&'a crate::seqid::ParsedSeqId>,
+    /// The indices (ascending) of the queries that the scope found as one record with a subject as
+    /// it read them (`IdScope::add_record`: `Collision::Shared`), the queries that the reader of
+    /// one reading marks (`BelievedIds::shared`, `reader::add_to_id_scope`), whose own reading did
+    /// not mark them.
+    shared: Vec<usize>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
-/// The Seq-id that LOSAT's refusal names (`subject_find_refusal`) of the first query of `inputs`
-/// that the subjects of `inputs` find as a record with other contents, as `read_inputs` finds it
-/// in one reading of them (`refuse_subject_finds`): the scope of the subjects' ids, then the
-/// queries', each record with its mark (`RecordMark`: the defline that `read_inputs` keeps, the
-/// record's whole letters in upper case; none for ids not written on the defline), so a query of a
-/// subject's defline and letters is one record with it (`Collision::Shared`), and so is a later
-/// query of that query's ids. Rare: a call comes here only where the subjects find a query.
+/// One reading of the records of `inputs` (`left_reading`), as `read_inputs` reads them: the scope
+/// of the subjects' ids, then the queries', each record with its mark (`RecordMark`: the defline
+/// that `read_inputs` keeps, the record's whole letters in upper case; none for ids not written on
+/// the defline), so a query of a subject's defline and letters is one record with it
+/// (`Collision::Shared`), and so is a later query of that query's ids. Rare: a call comes here only
+/// where the subjects find a query.
 #[cold]
 #[inline(never)]
-fn subject_find<'a>(program: Program, inputs: Inputs<'a>) -> Option<&'a crate::seqid::ParsedSeqId> {
+fn call_reading<'a>(program: Program, inputs: Inputs<'a>) -> CallReading<'a> {
     use crate::seqid::id_scope::{Collision, IdScope, RecordMark};
     let scope = IdScope::new();
+    let mut shared = Vec::new();
     for (role, records, name) in [
         (Role::Subject, inputs.subject, "subject"),
         (Role::Query, inputs.query, "query"),
     ] {
-        for record in records {
+        for (index, record) in records.iter().enumerate() {
             let Some(believed) = record.believed() else {
                 continue;
             };
@@ -1237,24 +1317,32 @@ fn subject_find<'a>(program: Program, inputs: Inputs<'a>) -> Option<&'a crate::s
                     std::iter::empty(),
                 )
             });
-            scope.add_record(&believed.ids, mark, name);
+            let collision = scope.add_record(&believed.ids, mark, name);
+            if role == Role::Query
+                && matches!(collision, Collision::Shared(_))
+                && believed.shared.is_none()
+            {
+                shared.push(index);
+            }
         }
     }
-    inputs.query.iter().find_map(|record| {
+    let refused = inputs.query.iter().find_map(|record| {
         let believed = record.believed()?;
         match scope.collision(&believed.ids, "query") {
             Collision::Differs { id } => believed.ids.get(id),
             Collision::None | Collision::Shared(_) => None,
         }
-    })
+    });
+    CallReading { refused, shared }
 }
 
 /// The searches of a call: `formats` grouped by hit list size and cut (`search_groups`), the
-/// threads of the pool they share, and the formats' `-outfmt` numbers. A `-outfmt` value that the
-/// command line rejects, and a call without formats (the engines refuse one), fail here, before
-/// any search; the command line's error of a value goes to tblastx's `-logfile` file, as there
-/// (`RunLog::post`). The records are checked for the formats after their values, as the command
-/// line reads its records after its arguments (`check_inputs`).
+/// threads of the pool they share, the formats' `-outfmt` numbers, and the query records that the
+/// searches read (`CallQueries::of`). A `-outfmt` value that the command line rejects, and a call
+/// without formats (the engines refuse one), fail here, before any search; the command line's
+/// error of a value goes to tblastx's `-logfile` file, as there (`RunLog::post`). The records are
+/// checked for the formats after their values, as the command line reads its records after its
+/// arguments (`check_inputs`).
 ///
 /// A search of an imported strategy that ends here writes first what the command line's run writes
 /// before its inputs (`strategy::before_inputs`): the import's warnings, to `diagnostics`, and the
@@ -1274,7 +1362,7 @@ fn searches(
     log: &mut RunLog,
     diagnostics: &mut (dyn Write + Send),
     open: impl FnOnce() -> anyhow::Result<()>,
-) -> Result<(Vec<Vec<usize>>, usize, Vec<i32>), Error> {
+) -> Result<(Vec<Vec<usize>>, usize, Vec<i32>, CallQueries), Error> {
     use super::error::chain_bytes;
     use crate::blastinput::app::parse_formatting_string;
     if formats.is_empty() {
@@ -1302,18 +1390,21 @@ fn searches(
             });
         }
     };
-    if let Err(refused) = check_inputs(search, inputs, &numbers) {
-        let mut lines = Vec::new();
-        let end = refusal_end(command, refused, &mut lines, before_inputs);
-        if end.is_some() && !lines.is_empty() {
-            let _ = log.sink(diagnostics, true).write_all(&lines);
+    let queries = match check_inputs(search, inputs, &numbers) {
+        Ok(queries) => queries,
+        Err(refused) => {
+            let mut lines = Vec::new();
+            let end = refusal_end(command, refused, &mut lines, before_inputs);
+            if end.is_some() && !lines.is_empty() {
+                let _ = log.sink(diagnostics, true).write_all(&lines);
+            }
+            match end {
+                Some(Ok(refusal)) => return Err(refusal),
+                Some(Err(error)) => return Err(log.failed(&error)),
+                None => CallQueries::default(),
+            }
         }
-        match end {
-            Some(Ok(refusal)) => return Err(refusal),
-            Some(Err(error)) => return Err(log.failed(&error)),
-            None => {}
-        }
-    }
+    };
     let groups = search_groups(command, &numbers);
     if groups.len() > 1 {
         if let Some(option) = pssm_file_option(command) {
@@ -1322,7 +1413,7 @@ fn searches(
             ).into()));
         }
     }
-    Ok((groups, num_threads(command), numbers))
+    Ok((groups, num_threads(command), numbers, queries))
 }
 
 // No NCBI counterpart: the command line writes one format per run, so one search writes its PSSM
@@ -1367,7 +1458,7 @@ pub fn run(
     }
     let mut log = start.take_log();
     let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
-    let (groups, threads, numbers) = searches(
+    let (groups, threads, numbers, queries) = searches(
         search,
         inputs,
         &formats,
@@ -1376,6 +1467,8 @@ pub fn run(
         &mut *diagnostics,
         || Ok(()),
     )?;
+    // The query records as the call reads them (`check_inputs`).
+    let inputs = queries.of(inputs);
     let mut writers: Vec<Option<&mut (dyn Write + Send)>> = reports
         .iter_mut()
         .map(|(_, writer)| Some(&mut **writer))
@@ -1586,7 +1679,7 @@ pub fn run_to_file(
     let mut log = start.take_log();
     let app = search.program().name();
     let mut file = OutFile::new(path, app, outfmt);
-    let (_, threads, _) = searches(
+    let (_, threads, _, queries) = searches(
         search,
         inputs,
         &[outfmt],
@@ -1595,6 +1688,8 @@ pub fn run_to_file(
         &mut *diagnostics,
         || file.make(),
     )?;
+    // The query records as the call reads them (`check_inputs`).
+    let inputs = queries.of(inputs);
     let command = start.command();
     let posts = file.posts();
     with_run_pool(threads, app, || -> Result<(), Error> {
@@ -1896,7 +1991,7 @@ pub fn run_collect(
         });
     }
     let mut log = start.take_log();
-    let (groups, threads, numbers) = searches(
+    let (groups, threads, numbers, queries) = searches(
         search,
         inputs,
         formats,
@@ -1905,6 +2000,8 @@ pub fn run_collect(
         &mut diagnostics,
         || Ok(()),
     )?;
+    // The query records as the call reads them (`check_inputs`).
+    let inputs = queries.of(inputs);
     let mut searched: Vec<Searched> = Vec::new();
     // The searches of one call share one thread pool (`with_run_pool`), as the command line's
     // one search has one.

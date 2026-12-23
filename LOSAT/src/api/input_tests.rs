@@ -206,6 +206,7 @@ fn two_readings_refuse_what_one_reading_refuses() {
             Inputs::new(&queries, &subjects),
             &[crate::blastinput::app::output_format::TABULAR],
         )
+        .map(drop)
         .map_err(|(refusal, _)| refusal);
         assert_eq!(one.is_err(), refused, "{context}: {one:?}");
         assert_eq!(
@@ -296,6 +297,7 @@ fn a_cut_record_is_marked_with_its_whole_letters() {
             Inputs::new(&cut, &subjects),
             &[crate::blastinput::app::output_format::TABULAR],
         )
+        .map(drop)
         .map_err(|(refusal, _)| refusal);
         assert_eq!(one.is_err(), refused, "{context}: {one:?}");
         assert_eq!(

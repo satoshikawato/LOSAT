@@ -292,7 +292,8 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
             pssm_versions: Default::default(),
         });
     }
-    // The batches' search writes the tabular format (`Batches::search_batch`), not the archive.
+    // The batches' search writes the tabular format (`Batches::search_batch`), not the archive,
+    // nor a query-anchored format, so it searches the caller's query records (`CallQueries`).
     check_inputs(
         search,
         inputs,

@@ -202,22 +202,7 @@ pub(crate) fn refuse_pairwise_reports(
             num_descriptions,
             q_idx,
             &rows,
-            (
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_in_hit(
-                        joined,
-                        previous as usize,
-                        s_idx as usize,
-                    )
-                },
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_rejoins_in_hit(
-                        joined,
-                        previous as usize,
-                        s_idx as usize,
-                    )
-                },
-            ),
+            crate::report::db_subject::rank_search_joins(joined),
         ))
     };
     // TBLASTX's subjects are nucleotide sequences; the refusals name the running application.

@@ -1164,7 +1164,7 @@ pub(crate) trait QuerySections: Sync {
     /// `previous` continue `previous`'s hit when the sorted hits are read again
     /// (`QueryGroup::sorted`, `hit_continues`) and the report gives no Seq-align ids
     /// (`seq_align_ids`): a search's subjects whose Seq-align ids match
-    /// (`report::db_subject::rank_rejoins_in_hit`); `joins` by default.
+    /// (`report::db_subject::rank_search_joins`); `joins` by default.
     fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
         self.joins(previous, s_idx)
     }

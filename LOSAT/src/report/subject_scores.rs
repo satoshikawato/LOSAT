@@ -89,7 +89,7 @@ pub(crate) struct TableReport<'a> {
     pub(crate) tblastx: bool,
     pub(crate) reads: RowReads,
     /// The subjects with parsed Seq-ids by subject index: which subjects one row shows
-    /// (`db_subject::rank_joins_in_hit`, and after a sort `rank_rejoins_in_hit`).
+    /// (`db_subject::rank_search_joins`: before the sort and in the reread after it).
     pub(crate) parsed: &'a [Option<std::sync::Arc<super::db_subject::ParsedSubject>>],
 }
 
@@ -104,13 +104,9 @@ impl SubjectScores {
         report: &TableReport<'_>,
         query_length: impl Fn(usize) -> usize,
     ) -> Vec<SubjectScores> {
-        let joins = |previous: u32, s_idx: u32| {
-            super::db_subject::rank_joins_in_hit(report.parsed, previous as usize, s_idx as usize)
-        };
-        // The reread after a sort, as the report's (`QuerySections::rejoins`).
-        let rejoins = |previous: u32, s_idx: u32| {
-            super::db_subject::rank_rejoins_in_hit(report.parsed, previous as usize, s_idx as usize)
-        };
+        // The joins before the sort and in the reread after it, as the report's
+        // (`QuerySections::joins`, `QuerySections::rejoins`).
+        let (joins, rejoins) = super::db_subject::rank_search_joins(report.parsed);
         let mut scores = Vec::new();
         for query in hits.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx) {
             let q_idx = query[0].hit.q_idx;

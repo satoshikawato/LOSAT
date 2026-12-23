@@ -2633,8 +2633,9 @@ fn pairwise_query_structs_stay_compact_without_archive_ancillary() {
 // `blastdb-ids-20261021/R/ad63/s7wk/p1/`): the reports show the hits of `-subject` records whose
 // Seq-align ids match (`emb||LOCUSY`, `gb||LOCUSY`) in the first one's hit, so `-num_alignments 1`
 // aligns both records' HSPs, each in its own row. The crash models join as the report does
-// (`section_joins`): an ungapped HSP of length 0 of the second record, which a model that did not
-// join cut away, is in the section whose merge frees its segment (`blastp_section_frees`), and
+// (`db_subject::rank_search_joins`): an ungapped HSP of length 0 of the second record, which a
+// model that did not join cut away, is in the section whose merge frees its segment
+// (`blastp_section_frees`), and
 // not where the cut falls before the family or the records do not join.
 #[test]
 fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
@@ -2700,7 +2701,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
             0,
             (&rows, &[], &[]),
             &titles,
-            section_joins(parsed),
+            crate::report::db_subject::rank_search_joins(parsed),
         )
         .expect("hits")
     };
@@ -2970,7 +2971,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
             0,
             (&rows, &[], &[]),
             &titles,
-            section_joins(&parsed),
+            crate::report::db_subject::rank_search_joins(&parsed),
         )
         .expect("hits");
         blastn_section_hsps(1, &group, (&parsed, found, None), is_query, |_| {

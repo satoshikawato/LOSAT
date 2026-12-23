@@ -665,14 +665,24 @@ test.describe('engine build', () => {
         expect(Math.abs(now.y - closed[i]!.y), `${now.id} y ${when}`).toBeLessThanOrEqual(1);
       }
     };
+    // Download on the row of Previous and Next (their tops within 1 px), also where the button of the candidates goes
+    // to a line of its own: Download and the button of the candidates went down together and then broke, so at 390 and
+    // 440 px Download stood alone on a row between them.
+    const expectWithNext = async (when: string) => {
+      const [next, download] = await Promise.all(
+        ['alignments-next-subject', 'alignments-download'].map(async (id) => (await page.getByTestId(id).boundingBox())!),
+      );
+      expect(Math.abs(download!.y - next!.y), `Download on the row of Next ${when}`).toBeLessThanOrEqual(1);
+    };
     // 1280 px: the row beside "Subject N of M" has room to spare; 690 px: it is nearest to going under the words (at
-    // 684 px it does, closed; at 686-692 px a list in the row took it there, 96-102 px left and 24.5 px down); 440 px:
-    // under the words, nearest to the button of the candidates going to a line of its own (at 420 px it does); 390 px:
-    // it has.
+    // 684 px it does, closed; at 686-692 px a list in the row took it there, 96-102 px left and 24.5 px down); 440 and
+    // 390 px: under the words, the button of the candidates on a line of its own and Download beside Next (in Chromium
+    // the button of the candidates goes down at 588 px, Download at 335 px).
     for (const width of [1280, 690, 440, 390]) {
       await page.setViewportSize({ width, height: 844 });
       await page.getByTestId('alignments-download').scrollIntoViewIfNeeded();
       const closed = await places();
+      await expectWithNext(`with the list closed at ${width} px`);
       for (const [item, name] of [
         ['complete', /\.sequences\.fa$/],
         ['aligned', /\.aligned\.fa$/],
@@ -680,6 +690,7 @@ test.describe('engine build', () => {
         await page.getByTestId('alignments-download').click();
         await expect(menu).toBeVisible();
         await expectAt(closed, `with the list open at ${width} px`);
+        await expectWithNext(`with the list open at ${width} px`);
         // Each item's words whole and on one line (its text's line boxes), none past its box.
         const items = await menu.getByRole('button').evaluateAll((list) =>
           list.map((el) => {

@@ -2540,6 +2540,13 @@ label.inline {
   gap: 6px;
 }
 
+/* In the row, "Download" and the button of the candidates (the span of FastaDownload.vue) wrap each on its own: as one
+   box they went down together where both did not fit after Next, and then broke, so "Download" stood alone on a row
+   between Previous and Next and the button of the candidates (390-440 px). The DOM and the Tab order stay. */
+.alignments-button-row > .band-buttons {
+  display: contents;
+}
+
 .alignments-buttons > .download-list {
   contain: inline-size;
 }

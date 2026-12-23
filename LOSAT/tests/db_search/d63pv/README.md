@@ -24,10 +24,11 @@ put them next to each other, and NCBI's description table and alignments join th
   `-sorthits 2` and `4` put JHT first and the two pdb records next to each other, which NCBI joins.
 
 - `pdb.faa` and `pdb.fna`: the two pdb records of `pv6.fa` and `nv6.fa` alone (`pdb|1ABC|` first), so that they are neighbours
-  in a `-subject` set, which NCBI joins into one hit; with `nv6.fa` they are the `-subject` sets of the rows of a PSSM query of the
-  molecule `other` (`db.d63pv.tblastn.oth_*`, `db.d63pv.psiblast.oth_pdb`; the query is
-  `../../fixtures/pssm/d63pv_q_other.asn.gz`), where NCBI writes its line in place of each alignment, naming the subject of
-  each HSP's own Seq-align.
+  in a `-subject` set, which NCBI joins into one hit. With `nv6.fa` they are the `-subject` sets of rows of a PSSM query of the
+  molecule `other` (the query is `../../fixtures/pssm/d63pv_q_other.asn.gz`): `pdb.fna` of `db.d63pv.tblastn.oth_pdb_s0`,
+  `pdb.faa` of `db.d63pv.psiblast.oth_pdb` and `nv6.fa` of `db.d63pv.tblastn.oth_subj_s2`; the rows `db.d63pv.tblastn.oth_s2`
+  and `oth_s4` search the database `nv6`. In each, NCBI writes its line in place of each alignment, naming the subject of each
+  HSP's own Seq-align.
 - `p81` (protein): `pv6.fa` with `pdb|1ABC|`'s title removed (`p81.fa`) and that sequence given the taxid 9606 (`p81.taxmap`), for
   the rows `db.d63pv.blastp.p81*` (`blastp.d63pv.tsv`): with `BLASTDB=tests/blast_formatter/in/6hd_tax81`, whose name for 9606
   NCBI cannot decode, NCBI cannot make that untitled sequence's heading and writes its line in place of each of its alignments;

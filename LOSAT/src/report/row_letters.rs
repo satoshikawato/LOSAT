@@ -259,7 +259,9 @@ impl RowSide {
 /// The columns (0-based, as runs) of the row `letters` where it shows the gap character `-` in
 /// a segment of `segments` (each one's first column and its columns, in the row's order) where
 /// the row has letters: residues that the row shows as `-` (`PairwiseHit::query_stored_gaps`,
-/// `subject_stored_gaps`). That is a PSSM query's gap residue, a database protein's stored gap,
+/// `subject_stored_gaps`; BLASTN's search keeps none there and asks for them only where a mask
+/// meets a `-`, `blastn::pairwise::Rows::list`).
+/// That is a PSSM query's gap residue, a database protein's stored gap,
 /// or a position that the Bioseq read for the row does not hold: `GetWholeAlnSeqString` fills
 /// the rest of a segment past the Bioseq's end with the gap character (a found record shorter
 /// than the Seq-align's row, a shorter holder, a BLASTN HSP past its query's end; on the minus

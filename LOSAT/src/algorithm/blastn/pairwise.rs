@@ -931,7 +931,7 @@ fn shown_rows_gaps(
 /// strand), as `x_FillLocList` places masks on it (`query_anchored::LocRow::of_ends`). Its range
 /// is the Seq-align's row's (`GetSeqStart`, `GetSeqStop`, from the Dense-seg's starts and
 /// lengths) whatever letters the row shows, and a `-` at a column that `stored` gives
-/// (`shown_rows_gaps`, asked at the first `-` that the residue test meets) is a residue
+/// (`shown_rows_gaps`, run once per HSP, at the first `-` that the residue test meets) is a residue
 /// (`query_anchored::shown_residue`): `x_FillLocList` places a mask past the end of a found
 /// query's letters on the row's `-` (line RG-KB item dbsm).
 fn loc_row<'a>(

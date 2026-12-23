@@ -978,14 +978,12 @@ fn psiblast_archive_beside_other_formats_of_several_queries_and_of_a_pattern() {
 // Line WUX's WUX-PHI-QIDX (decision D-78-Q1): a record without letters before a query joins its
 // PHI-BLAST batch, whose results NCBI's reports name by that record (rows `db.phi.e1.*`: `Query=
 // e1 empty`, `Length=0`, outfmt 6's `qseqid` e1). Each record names the query of its outfmt 6 row,
-// with that query's length, and counts its rank among that query's records.
+// with that query's length, and counts its rank among that query's records. At the default E value
+// the batch has HSPs (`db.phi.e1.10f`: 27 rows of e1); with `-evalue 1e-3` (`db.phi.e1.0`) it has
+// none.
 #[test]
 fn a_phi_batch_has_its_records_under_its_first_query() {
-    let search = validate(
-        Program::Psiblast,
-        &["-num_iterations", "1", "-evalue", "1e-3"],
-    )
-    .unwrap();
+    let search = validate(Program::Psiblast, &["-num_iterations", "1"]).unwrap();
     let query_name = "tests/fasta/psiblast/ps8_e1_q3.faa";
     let (queries, _) =
         crate::api::read_inputs(&search, &std::fs::read(query_name).unwrap(), b"").unwrap();

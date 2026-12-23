@@ -3638,14 +3638,15 @@ fn psiblast_phi_pattern_runs_as_the_cli_does() {
 // `db.phi.e1.*`: `Query= e1 empty`, `Length=0`, outfmt 6's `qseqid` e1). The HSP records (stream
 // 1) are under it as the library's records are (`HspRecord::q_idx`), with its length (0: null),
 // and so are the values of their subjects (stream 15), whose Query Cover has no value there: null,
-// with the text `N/A`, as NCBI's tabular writes `qcovs` of these subjects.
+// with the text `N/A`, as NCBI's tabular writes `qcovs` of these subjects. At the default E value
+// the batch has HSPs (`db.phi.e1.10f`: 27 rows of e1; with `-evalue 1e-3`, `db.phi.e1.0`, none).
 #[test]
 fn a_phi_batch_s_records_and_values_are_under_its_first_query() {
     use losat::api::{read_fasta, validate, Inputs, Program, Role};
     let query = "tests/fasta/psiblast/ps8_e1_q3.faa";
     let database = "tests/db_search/paja";
     let pattern = "tests/fixtures/phi/c2c.pat";
-    let options = ["-num_iterations", "1", "-evalue", "1e-3"];
+    let options = ["-num_iterations", "1"];
     let words = [
         &["psiblast", "-db", database, "-query", "q"][..],
         &["-phi_pattern", pattern],

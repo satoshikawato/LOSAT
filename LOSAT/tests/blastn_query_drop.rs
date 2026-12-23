@@ -313,14 +313,14 @@ fn the_reports_with_query_letters_keep_them() {
     }
 }
 
-// SAM's `SQ` against a database, whose parsed Seq-ids are read where NCBI makes its formatter, before
-// the reading of the queries and the store's decision (line D35-E1). Against a database without
-// parsed Seq-ids the records read before the search are packed as read, from a file under two
-// batches and from standard input, and the batch drops every record's letters after its encoding,
-// with or without `-parse_deflines`; against one with them the store does not act (no `x_bn_q_pack`
-// nor `x_bn_q_drop` line): every record keeps its letters for the SEQ of a sequence that NCBI finds
-// as a query (`x_query_drop::Rule::found_queries`). The reports and the messages are those of
-// `LOSAT_X_BNQPACK=0`.
+// SAM's `SQ` against a database, whose parsed Seq-ids are read where NCBI makes its formatter,
+// before the reading of the queries and the store's decision (line D35-E1). Against a database
+// without parsed Seq-ids the records read before the search are packed as read, from a file under
+// two batches and from standard input, and the batch drops every record's letters after its
+// encoding, with or without `-parse_deflines`; against one with them the store does not act (no
+// `x_bn_q_pack` nor `x_bn_q_drop` line): every record keeps its letters for the SEQ of a sequence
+// that NCBI finds as a query (`x_query_drop::Rule::found_queries`). The reports and the messages
+// are those of `LOSAT_X_BNQPACK=0`.
 #[test]
 fn sam_sequence_against_a_database_packs_its_queries_only_without_parsed_seq_ids() {
     use std::io::Write;

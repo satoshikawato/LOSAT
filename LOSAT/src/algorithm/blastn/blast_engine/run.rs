@@ -7968,8 +7968,8 @@ fn search_records(queries: SearchQueries<'_>) -> &[FastaRecord] {
 struct Formatter {
     /// The batch size of another running application (`app_query_batch_size`).
     app_batch_size: Option<u32>,
-    /// The database's MegaBLAST index that `-use_index true` asks for (`mb_index::megablast_index`),
-    /// checked with LOSAT's other limits (`search_after_formatter`).
+    /// The database's MegaBLAST index that `-use_index true` asks for
+    /// (`mb_index::megablast_index`), checked with LOSAT's other limits (`search_after_formatter`).
     megablast_index: mb_index::MegablastIndex,
 }
 

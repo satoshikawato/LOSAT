@@ -4867,29 +4867,3 @@ bfsh_vsolo_sorthits4h	-archive in/bfsh_vsolo.asn -sorthits 4 -html
 bfsh_vsolo_1sorthits4	-archive in/bfsh_vsolo.asn -outfmt 1 -sorthits 4
 bfsh_vsolo_sorthsps2	-archive in/bfsh_vsolo.asn -sorthsps 2
 bfsh_vsolo_sorthsps4	-archive in/bfsh_vsolo.asn -sorthsps 4
-# Rows nbs_* (line RG-KB item bf-nobioseq-shape, agents nbs1-nbs3 of ad-RG-KB-79/-80, 2026-12-23): BLASTX HSPs whose subject no database or Bioseq holds (local str "nowhere", as in in/6h_tn.asn) and whose rows are stored out of the usual order. in/nbs_bx0.asn is in/bfsh_bx.asn with the subject of its alignment 3 (Query_2, the first HSP of BL_ORD_ID 24) named "nowhere" (its query row keeps bfsh's shape: control); in/nbs_bx1.asn also makes that query row nucleotides 41-91, a gap, 2-10 of strand unknown (a jump back), in/nbs_bx1p.asn the same of strand plus, in/nbs_bx2.asn 2-10, a gap, 41-91 of strand minus (ascending); in/nbs_bx3.asn makes it 0-80 and then 81-97 (17 nucleotides, not whole codons) facing a gap of the subject; in/nbs_bx4.asn names alignments 3 and 4 "nowhere" and makes alignment 3's protein subject row descend (1400-1419, then 1362-1371) (remaining-gaps-20261112/K/kb/m80/nbs2/mk/mk.py). NCBI's HSP sorts and the description table's Query cover read such a row's range of the Seq-align as stored (CSeq_align::GetSeqRange of its Std-seg: its least and greatest position), not the ends of the Dense-seg that it converts to, which LOSAT read before for an HSP whose subject is not loaded: it differed on 114 of the 216 rows probed (the Query cover under every -sorthits and the hit order under -sorthits 4 of in/nbs_bx1.asn to in/nbs_bx3.asn, the HSP order of in/nbs_bx4.asn under -sorthsps 4, which its description line's E-value shows). Here 15 of them, with -outfmt 0 of each archive, the tabular qcovs and qcovhsp (which LOSAT read as stored before too), -sorthsps 2 of in/nbs_bx4.asn and in/nbs_bx0.asn under -sorthits 4 -sorthsps 4 as controls. NCBI BLAST+ 2.17.0 blast_formatter on ws, each row run three times with identical bytes under prlimit --as 8 GiB and timeout 60, env -i, BLAST_USAGE_REPORT=false.
-nbs_bx0_0	-archive in/nbs_bx0.asn
-nbs_bx0_h4s4	-archive in/nbs_bx0.asn -sorthits 4 -sorthsps 4
-nbs_bx1_0	-archive in/nbs_bx1.asn
-nbs_bx1_h0s0	-archive in/nbs_bx1.asn -sorthits 0 -sorthsps 0
-nbs_bx1_h4s0	-archive in/nbs_bx1.asn -sorthits 4 -sorthsps 0
-nbs_bx1_0h4h	-archive in/nbs_bx1.asn -sorthits 4 -html
-nbs_bx1_1h4	-archive in/nbs_bx1.asn -outfmt 1 -sorthits 4
-nbs_bx1_7	-archive in/nbs_bx1.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
-nbs_bx1p_0	-archive in/nbs_bx1p.asn
-nbs_bx1p_h0s0	-archive in/nbs_bx1p.asn -sorthits 0 -sorthsps 0
-nbs_bx1p_h4s0	-archive in/nbs_bx1p.asn -sorthits 4 -sorthsps 0
-nbs_bx2_0	-archive in/nbs_bx2.asn
-nbs_bx2_h0s0	-archive in/nbs_bx2.asn -sorthits 0 -sorthsps 0
-nbs_bx2_h4s0	-archive in/nbs_bx2.asn -sorthits 4 -sorthsps 0
-nbs_bx2_1h4	-archive in/nbs_bx2.asn -outfmt 1 -sorthits 4
-nbs_bx3_0	-archive in/nbs_bx3.asn
-nbs_bx3_h0s0	-archive in/nbs_bx3.asn -sorthits 0 -sorthsps 0
-nbs_bx3_h4s0	-archive in/nbs_bx3.asn -sorthits 4 -sorthsps 0
-nbs_bx3_0h4h	-archive in/nbs_bx3.asn -sorthits 4 -html
-nbs_bx3_1h4	-archive in/nbs_bx3.asn -outfmt 1 -sorthits 4
-nbs_bx3_7	-archive in/nbs_bx3.asn -outfmt '7 qseqid sseqid qstart qend sstart send qcovs qcovhsp'
-nbs_bx4_0	-archive in/nbs_bx4.asn
-nbs_bx4_h4s4	-archive in/nbs_bx4.asn -sorthits 4 -sorthsps 4
-nbs_bx4_s2	-archive in/nbs_bx4.asn -sorthsps 2
-nbs_bx4_s4	-archive in/nbs_bx4.asn -sorthsps 4

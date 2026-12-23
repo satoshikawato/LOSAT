@@ -2528,6 +2528,10 @@ enum LoaderShown {
     Bioseq(crate::report::shown_bioseq::ShownBioseq),
     /// The loader's sequence without parsed Seq-ids, for a subject without them.
     Ordinal(OrdinalShown),
+    /// The sequence that the loader keeps for the id, none of whose definition lines holds it or
+    /// its local form: the build of its Bioseq throws `crate::seqdb::NO_TARGET_IN_HEADERS`
+    /// (`shared::ScopeBioseq::throws`), which ends the scope's walk of its loaders there.
+    Throws,
 }
 
 /// Where a call, or the rounds' epilog, makes held reports (`BlastpDatabase::check_held_in`): the
@@ -2942,7 +2946,11 @@ impl ListedTitles<'_> {
     /// `db.dlz.pbo.*`). LOSAT refuses by name where
     /// the domain database's lookup does not answer as NCBI's (its files do not open, the lookup
     /// fails), where none of the definition lines of the sequence it serves holds the id or its
-    /// local form (`shared::kept_bioseq`: NCBI stops), where the subject has no parsed Seq-ids
+    /// local form (its build throws, `LoaderShown::Throws`, and the scope asks no further) and
+    /// the subject's own load by `-db`'s loader does not throw alike
+    /// (`ParsedSubject::bioseq_load_throws`: NCBI writes the catch, and its prefetch stops, where
+    /// LOSAT's model of the subject's load is `-db`'s; where it throws alike, the catch is that of
+    /// the own load, which the subject's record writes), where the subject has no parsed Seq-ids
     /// and that sequence has (`loader_shown`), where a stored title of
     /// the two holds a byte outside ' ' to '~' for a subject without them (`ordinal_shown`), where
     /// a header that the loader or its lookup's version check reads holds a UTF8String and the run
@@ -3046,6 +3054,20 @@ impl ListedTitles<'_> {
             match self.loader_shown(loader, shown_by, &refuse, &mut faults, Some(&mut *loads))? {
                 Some(LoaderShown::Bioseq(bioseq)) => shown.push((rank, bioseq)),
                 Some(LoaderShown::Ordinal(sequence)) => ordinals.push((rank, sequence)),
+                // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
+                // The domain loader's build throws, which ends the scope's walk there: where the
+                // subject's own load by `-db`'s loader throws alike (the same exception of the
+                // same build, `ParsedSubject::bioseq_load_throws`), every format's catch of the
+                // walk is that of the own load, which the subject's record writes (its length
+                // the domain database's first, `ParsedSubject::caught_length`).
+                Some(LoaderShown::Throws)
+                    if subject.is_some_and(|subject| subject.bioseq_load_throws()) => {}
+                Some(LoaderShown::Throws) => {
+                    return Err(refuse(
+                        rank,
+                        &Self::loader_throws_reason("the domain database"),
+                    ))
+                }
                 None => {}
             }
         }
@@ -3162,14 +3184,18 @@ impl ListedTitles<'_> {
             let id = subject.alignment_id();
             // A subject with parsed Seq-ids: never a sequence without them (`loader_shown`). The
             // loads of `-db`'s loader are not the domain loader's.
-            if let Some(LoaderShown::Bioseq(bioseq)) = self.loader_shown(
+            match self.loader_shown(
                 loader,
                 (rank, Some(subject), id),
                 &refuse,
                 &mut faults,
                 None,
             )? {
-                shown.push((rank, bioseq));
+                Some(LoaderShown::Bioseq(bioseq)) => shown.push((rank, bioseq)),
+                Some(LoaderShown::Throws) => {
+                    return Err(refuse(rank, &Self::loader_throws_reason("-db")))
+                }
+                Some(LoaderShown::Ordinal(_)) | None => {}
             }
         }
         if let Some((rank, error)) = faults.into_iter().next() {
@@ -3185,6 +3211,18 @@ impl ListedTitles<'_> {
         Ok(shown)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1352-1354
+    /// The reason of LOSAT's refusal where the loader of `place` keeps a sequence for a subject's
+    /// Seq-align id whose Bioseq's build throws (`LoaderShown::Throws`) and the catch is not that
+    /// of the subject's own load.
+    fn loader_throws_reason(place: &str) -> String {
+        format!(
+            "has a Seq-align id that {place} gives for a sequence none of whose definition lines \
+             holds it or its local form, whose load throws in NCBI BLAST+ (oid headers do not \
+             contain target gi/seq_id)"
+        )
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:380-424
     /// One ask of a BLAST database data loader of deltablast's scope (`-show_domain_hits`, the
     /// rules at `domain_shown`): `loader`'s (its lookup `lookup`, opened; `utf8_posted`: whether
@@ -3195,8 +3233,9 @@ impl ListedTitles<'_> {
     /// end of its rule that the dropped query's find shares (`ScopeDatabase::serves`). Returns
     /// what the loader serves for the id (`LoaderShown`): the
     /// record of its sequence, or for a subject without parsed Seq-ids a sequence without them
-    /// (`ordinal_shown`); `None` where the scope asks its next loader. A load that faults goes to
-    /// `faults`, with the rank; `refuse` makes LOSAT's refusals of the rank. The OID of the
+    /// (`ordinal_shown`), or the throw of the build of a kept sequence's Bioseq (each caller
+    /// decides whether it writes that catch); `None` where the scope asks its next loader. A
+    /// load that faults goes to `faults`, with the rank; `refuse` makes LOSAT's refusals of the rank. The OID of the
     /// sequence that the loader loads for a subject with parsed Seq-ids (whether the scope takes
     /// its Bioseq or not) goes to `loads` where given.
     fn loader_shown(
@@ -3300,15 +3339,9 @@ impl ListedTitles<'_> {
                 ));
             }
         };
+        // The build throws before the load registers the sequence's ids and looks its taxids up.
         if read.throws {
-            return Err(refuse(
-                rank,
-                &format!(
-                    "has a Seq-align id that {place} gives for a sequence none of whose \
-                     definition lines holds it or its local form, whose load throws in NCBI \
-                     BLAST+ (oid headers do not contain target gi/seq_id)"
-                ),
-            ));
+            return Ok(Some(LoaderShown::Throws));
         }
         // A `pir` or `prf` accession alone of up to 4 letters then digits, whose Bioseq's line
         // holds that name alone: whether the scope finds the Bioseq (or asks its next loader)

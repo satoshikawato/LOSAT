@@ -2603,6 +2603,68 @@ fn the_domain_loaders_take_the_answers_of_the_one_x_get_oid_front_end() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
+/// deltablast's `-show_domain_hits` asks the domain database's loader for a `-db` subject's
+/// Seq-align id first (`ListedTitles::domain_shown`): where that loader keeps a sequence whose
+/// Bioseq's build throws (`LoaderShown::Throws`; `pdbdualdom`'s dual record, OID 1, for
+/// `pdb|1AB1|A`), the walk ends there, and where the subject's own load by `-db`'s loader throws
+/// alike (`pdbdual`'s dual record, `ParsedSubject::bioseq_load_throws`), every format's catch is
+/// that of the own load: the subject stays `-db`'s, nothing shown and nothing loaded (NCBI BLAST+
+/// 2.17.0 writes the dual record's `Hit` as the catch, `PRE_FETCH_SEQS_LIMIT=0 deltablast -db
+/// pdbdual -rpsdb pdbdualdom -show_domain_hits -query q_norm0.faa -outfmt 15`, rc 0). Where its own
+/// load gives its Bioseq (`pdbdualnorm`'s normal record of `pdb|1AB1|A`), LOSAT still refuses.
+#[test]
+fn a_domain_load_that_throws_is_the_catch_of_a_subject_whose_own_load_throws_alike() {
+    let pdbchain =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/pdbchain");
+    let open_db = |name: &str| {
+        let path = pdbchain.join(name).to_str().unwrap().to_owned();
+        BlastpDatabase::open(&path, &ApplicationSettings::default(), "DELTABLAST")
+            .unwrap_or_else(|error| panic!("{path}: {error:#}"))
+    };
+    let domain = open_db("pdbdualdom");
+    // The query's hit list of the main database's OID 1 (the dual record of `pdbdual`, the
+    // normal record of `pdbdualnorm`), and that subject's own load and the domain walk's answer.
+    let shown = |main: &BlastpDatabase| -> (bool, Result<(usize, usize, Vec<u32>)>) {
+        let mut hit_list = BlastpHitList::new(10);
+        hit_list.update(BlastpHspList {
+            oid: 1,
+            query_index: 0,
+            hsps: vec![test_hsp(0, 60)],
+            best_evalue: 1e-5,
+        });
+        let mut hit_lists = vec![Some(hit_list)];
+        let listed = ListedSubjects::read(main, &mut hit_lists, &mut []).unwrap();
+        let titles = listed.read_titles(main, &hit_lists, &[0]).unwrap();
+        let subject = titles
+            .parsed
+            .get(0)
+            .and_then(Option::as_ref)
+            .expect("parsed");
+        assert_eq!(subject.alignment_fasta(), b"pdb|1AB1|A");
+        let throws = subject.bioseq_load_throws();
+        let mut loads = Vec::new();
+        let answer = titles
+            .domain_shown(&hit_lists, (&[], &[]), (&domain, main), &mut loads)
+            .map(|(shown, ordinals)| (shown.len(), ordinals.len(), loads));
+        (throws, answer)
+    };
+    let (throws, answer) = shown(&open_db("pdbdual"));
+    assert!(throws);
+    assert_eq!(answer.unwrap(), (0, 0, Vec::new()));
+    let (throws, answer) = shown(&open_db("pdbdualnorm"));
+    assert!(!throws);
+    let words = answer.unwrap_err().to_string();
+    assert!(
+        words.contains(
+            "has a Seq-align id that the domain database gives for a sequence none of whose \
+             definition lines holds it or its local form, whose load throws in NCBI BLAST+ (oid \
+             headers do not contain target gi/seq_id) (deltablast -show_domain_hits"
+        ),
+        "{words}"
+    );
+}
+
 #[test]
 fn a_domain_section_whose_carried_hit_throws_first_is_refused_by_the_program_named() {
     // deltablast's domain section (`others_made`: its report's `-db` `Hit`s were made before

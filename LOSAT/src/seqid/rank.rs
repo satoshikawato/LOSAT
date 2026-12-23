@@ -324,8 +324,6 @@ impl RunRank {
     /// The run's batch loop reads the batch that ends before query record `bound`
     /// (`usize::MAX`: the batch that reads the input's end): the noted reads of the reading of
     /// the queries before it are made.
-    // WIP (line DBID part 36c): the batch loops' calls come in part 36d.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn read_queries_before(&self, bound: usize) {
         if let Some(mut now) = self.progress() {
             now.batched = true;
@@ -648,8 +646,6 @@ pub(crate) fn defer_query_reads(counts: &[usize]) {
 /// query record `bound` (`usize::MAX`: the batch that reads the input's end), before that batch's
 /// loads of the database's subjects: NCBI's reading of the batch's queries makes its reads of the
 /// rank of a `gi` there (`defer_query_reads`), and the loads of later batches stay after them.
-// WIP (line DBID part 36c): the batch loops' calls come in part 36d.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn read_queries_before(bound: usize) {
     with_run(|rank| rank.read_queries_before(bound));
 }

@@ -3878,6 +3878,21 @@ impl QueryBatches {
         self.starts[after.saturating_sub(1)]
     }
 
+    /// `read_batch_ranks` of the batch of the searched query `query`, before its loads of the
+    /// database's subjects: the batch ends where the next one starts, the last one at `input_done`,
+    /// and reads what ends the input unless something stops the run after it (`stop`, a batch of
+    /// its own where the batch before reached its size). A call's loads make it for each query
+    /// whose hits they load (blastp's `ListedSubjects::read_titles`).
+    pub(crate) fn read_batch_ranks_of(&self, query: usize) {
+        let after = self
+            .starts
+            .partition_point(|&(_, searched)| searched <= query);
+        match self.starts.get(after) {
+            Some(&(input_end, _)) => read_batch_ranks(input_end, false),
+            None => read_batch_ranks(self.input_done, self.stop.is_none()),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
     /// The finds of the `-subject` records `parsed` (their reports' records, by subject index) in
     /// the scope `scope` of a run under `-parse_deflines` that reads its queries, the input
@@ -4237,6 +4252,17 @@ impl DroppedRun {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:378-380
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-652
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1013-1025
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
+/// NCBI's reading of a query batch of the input records before `input_end`, and of what ends the
+/// input after them where `reads_end` (`GetNextSeqBatch`), before the batch's search and its loads
+/// of the database's subjects (`seqid::rank::SubjectRank::at_load`): the run's reads of its rank
+/// that LOSAT's reading of the queries made ahead for those records are made here
+/// (`seqid::rank::read_queries_before`; line DBID item seqrank-batch-order). A batch loop calls it
+/// where NCBI reads the batch.
+pub(crate) fn read_batch_ranks(input_end: usize, reads_end: bool) {
+    crate::seqid::rank::read_queries_before(if reads_end { usize::MAX } else { input_end });
+}
+
 /// Reads the query batches as NCBI's loop reads them (`input` and `searched` are the
 /// records read and the queries searched, `seq_range::cut_queries`): a batch counts the
 /// whole records up to the batch size, and the reader's messages of its records come

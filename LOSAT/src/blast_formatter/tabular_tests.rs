@@ -2672,3 +2672,110 @@ fn display_asks_only_where_a_definition_line_id_asks_the_handles() {
     ])));
     assert!(!display_asks(&SubjectSource::Bioseq(0)));
 }
+
+/// The Seq-ids that a tabular row looks up, in order ([`RowLookups`], read by the object's replay
+/// and by the row's reads), one field list per class: the id blocks' (query, then subject), the
+/// letters' where both blocks found a Bioseq (query, then subject; not for `pident` under
+/// BLASTN's `SetNoFetch`; `nident` alone only with identities), then a Std-seg's frames'. A
+/// letters' lookup that finds no Bioseq ends the object, as a frame's of a row on the minus
+/// strand does (line RG-F3 item WKF-L3, review 7 M-1).
+#[test]
+fn a_tabular_row_looks_up_its_ids_then_its_letters_then_its_frames() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named, Value};
+    let value = |text: &str| {
+        let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.unwrap()
+    };
+    let scores = |num_ident: u32| {
+        format!(
+            "score {{ {{ id str \"score\", value int 8 }}, {{ id str \"e_value\", value real {{ \
+             2, 10, -3 }} }}, {{ id str \"bit_score\", value real {{ 165, 10, -1 }} }}, {{ id str \
+             \"num_ident\", value int {num_ident} }} }}"
+        )
+    };
+    let dense = |num_ident| {
+        value(&format!(
+            "Seq-align ::= {{ type partial, dim 2, {}, segs denseg {{ dim 2, numseg 1, ids {{ \
+             local str \"q1\", local str \"s1\" }}, starts {{ 0, 0 }}, lens {{ 4 }} }} }}",
+            scores(num_ident)
+        ))
+    };
+    // A blastx Std-seg: its query on the minus strand.
+    let std_seg = value(&format!(
+        "Seq-align ::= {{ type partial, dim 2, {}, segs std {{ {{ dim 2, loc {{ int {{ from 0, \
+         to 8, strand minus, id local str \"q1\" }}, int {{ from 0, to 2, id local str \"s1\" }} \
+         }} }} }} }}",
+        scores(3)
+    ));
+    // The rows looked up (0: query, 1: subject) where the n-th lookup finds a Bioseq as
+    // `found[n]` says (true past its end), and whether the object's lookups go on.
+    let walk = |fields: &str, blastn: bool, align: &Value, found: &[bool]| {
+        let spec = TabularSpec::of_formatter(&FormatChoice {
+            number: 6,
+            spec: fields.as_bytes().to_vec(),
+            delimiter: Vec::new(),
+        })
+        .expect("a tabular format");
+        let read = read_set(&[V::new(named::SEQ_ALIGN, align)], false);
+        let mut rows = Vec::new();
+        let on = RowLookups::of(&spec, blastn, false).walk(&read[0], |row, _| {
+            rows.push(row);
+            found.get(rows.len() - 1).copied().unwrap_or(true)
+        });
+        (rows, on)
+    };
+    let gapped = dense(7);
+    // The id blocks alone.
+    assert_eq!(
+        walk("qseqid sseqid", false, &gapped, &[]),
+        (vec![0, 1], true)
+    );
+    assert_eq!(walk("sseqid length", false, &gapped, &[]), (vec![1], true));
+    // The letters after the id blocks, where both found a Bioseq.
+    assert_eq!(
+        walk("qseqid qseq", false, &gapped, &[]),
+        (vec![0, 0, 1], true)
+    );
+    assert_eq!(
+        walk("qseqid sseqid sseq", false, &gapped, &[false]),
+        (vec![0, 1], true)
+    );
+    // `pident` reads the letters but under BLASTN's `SetNoFetch`.
+    assert_eq!(
+        walk("qseqid pident", false, &gapped, &[]),
+        (vec![0, 0, 1], true)
+    );
+    assert_eq!(walk("qseqid pident", true, &gapped, &[]), (vec![0], true));
+    assert_eq!(
+        walk("qseqid btop", true, &gapped, &[]),
+        (vec![0, 0, 1], true)
+    );
+    // `nident` alone opens the counts' block only with identities.
+    assert_eq!(walk("nident", false, &gapped, &[]), (vec![0, 1], true));
+    assert_eq!(walk("nident", false, &dense(0), &[]), (vec![], true));
+    assert_eq!(walk("nident", true, &gapped, &[]), (vec![], true));
+    // A letters' lookup that finds no Bioseq ends the object.
+    assert_eq!(
+        walk("sseq", false, &gapped, &[true, false]),
+        (vec![0, 1], false)
+    );
+    // A Std-seg's frames after its letters; `sframe` alone opens no counts' block.
+    assert_eq!(
+        walk("qseq qframe sframe", false, &std_seg, &[]),
+        (vec![0, 1, 0, 1], true)
+    );
+    assert_eq!(walk("qframe", false, &std_seg, &[]), (vec![0], true));
+    assert_eq!(walk("sframe", false, &std_seg, &[]), (vec![], true));
+    assert_eq!(walk("qframe sframe", false, &gapped, &[]), (vec![], true));
+    // A frame's lookup that finds no Bioseq ends the object on the minus strand only.
+    assert_eq!(
+        walk("qframe sframe", false, &std_seg, &[false]),
+        (vec![0], false)
+    );
+    assert_eq!(
+        walk("qframe sframe", false, &std_seg, &[true, false]),
+        (vec![0, 1], true)
+    );
+}

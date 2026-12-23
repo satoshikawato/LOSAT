@@ -4545,7 +4545,7 @@ pub(super) fn print_object(
     let program = super::search_program::program_type(options.program);
     let blastn = program.blastn;
     // `m_IsUngappedSearch`: the last `GappedMode` call of the options (ungapped for TBLASTX by
-    // default, gapped otherwise).
+    // default, gapped otherwise), whose rows are the Seq-aligns' segments (`RowLookups`).
     let ungapped = !inputs.formatter.gapped;
     let codes = genetic_codes(options);
     let matrix = formatter_matrix(inputs.matrix_name);
@@ -4617,7 +4617,7 @@ pub(super) fn print_object(
     let subject_headers =
         commented && inputs.database.is_none() && std::env::var_os("BL2SEQ_LEGACY").is_some();
     // The rows' lookups, which the object's replay makes and the rows' reads follow.
-    let row_lookups = RowLookups::of(&spec, blastn);
+    let row_lookups = RowLookups::of(&spec, blastn, ungapped);
     let aligns = PrefetchAligns {
         sets,
         alignments,
@@ -4704,7 +4704,7 @@ pub(super) fn print_object(
                 .block_query(&scope, q, &inputs.scope(), &mut subjects)?;
             let query = checks.lookups.entry(&queries, block);
             let query_length = query.found().then_some(query.length);
-            let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
+            let all = read_set(&alignments[set.clone()], row_lookups.ungapped);
             let mut plan = QueryPlan {
                 count: all.len(),
                 aligns: Vec::new(),
@@ -5593,6 +5593,13 @@ pub(super) enum RowIds<'s> {
 }
 
 impl RowIds<'_> {
+    /// Whether the rows are the segments of each Seq-align: the tabular rows of an ungapped search
+    /// ([`RowLookups`]). The other formats' lookups of a Seq-align's segments would look its own
+    /// Seq-ids up again, which changes nothing.
+    fn split(self) -> bool {
+        matches!(self, RowIds::Fields(lookups) if lookups.ungapped)
+    }
+
     /// The lookups of the Seq-ids of `align` that the rows make, in order, each by `look` of the
     /// row (0: query, 1: subject) and its Seq-id, which returns whether it found a Bioseq: the
     /// tabular rows' [`RowLookups::walk`], the others' the same rows of every Seq-align; `false`
@@ -5627,11 +5634,13 @@ impl RowIds<'_> {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:749-1096
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-130
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:791-792
-/// The one owner of the Seq-ids that a tabular row (`-outfmt 6`, `7`, `10`, `20`) of a field
-/// list looks up in NCBI's scope, in `CBlastTabularInfo::SetFields`' order; the object's replay
-/// makes them ([`Self::walk`], `SubjectScope::rows_of`), and the row's reads follow the same
-/// fields (`PrePass::row`), so each row reads the answer of its own lookups, which the scope
-/// keeps:
+/// The one owner of the tabular rows (`-outfmt 6`, `7`, `10`, `20`) of a field list and of the
+/// Seq-ids that each row looks up in NCBI's scope, in `CBlastTabularInfo::SetFields`' order; the
+/// object's replay makes them ([`Self::walk`], `SubjectScope::rows_of`), and the rows' reads
+/// follow the same rows and fields (`print_object`, `PrePass::row`), so each row reads the answer
+/// of its own lookups, which the scope keeps. The rows of an ungapped search are its Seq-aligns'
+/// segments (`ungapped`, `PrepareBlastUngappedSeqalign`, before `PruneSeqalign`, which keeps the
+/// same subjects), each with its own query coverage. A row looks up:
 /// 1. the query block's lookup of the query id (`query`: `qseqid`, `qgi`, `qacc`, `qaccver`,
 ///    `qcovhsp`, `TabularSpec::reads_query`), then the subject block's of the subject id
 ///    (`subject`, `TabularSpec::reads_subject_bioseq`); a block whose lookup finds no Bioseq,
@@ -5656,11 +5665,13 @@ pub(super) struct RowLookups<'s> {
     pub(super) subject: bool,
     pub(super) letters: bool,
     pub(super) frames: [bool; 2],
+    pub(super) ungapped: bool,
 }
 
 impl<'s> RowLookups<'s> {
-    /// The lookups of the rows of `spec` in a report of BLASTN (`blastn`, `SetNoFetch`) or not.
-    pub(super) fn of(spec: &'s TabularSpec, blastn: bool) -> Self {
+    /// The lookups of the rows of `spec` in a report of BLASTN (`blastn`, `SetNoFetch`) or not,
+    /// of an ungapped search (`ungapped`) or not.
+    pub(super) fn of(spec: &'s TabularSpec, blastn: bool, ungapped: bool) -> Self {
         RowLookups {
             spec,
             query: spec.reads_query(),
@@ -5670,6 +5681,7 @@ impl<'s> RowLookups<'s> {
                 spec.has_any(&[TabularField::QueryFrame, TabularField::Frames]),
                 spec.has_any(&[TabularField::SubjectFrame, TabularField::Frames]),
             ],
+            ungapped,
         }
     }
 
@@ -6087,10 +6099,10 @@ impl SubjectScope {
         Ok(answers)
     }
 
-    /// The lookups of the Seq-ids that the rows `rows` make of each Seq-align of the first `cut`
-    /// subjects of the result set `set` (`PruneSeqalign`, [`RowIds::walk`]), each answer saying
-    /// whether a Bioseq was found ([`Self::found_by`]); `false` where a read throws (the lookups
-    /// end there).
+    /// The lookups of the Seq-ids that the rows `rows` make of each Seq-align (each segment where
+    /// [`RowIds::split`]) of the first `cut` subjects of the result set `set` (`PruneSeqalign`,
+    /// [`RowIds::walk`]), each answer saying whether a Bioseq was found ([`Self::found_by`]);
+    /// `false` where a read throws (the lookups end there).
     fn rows_of(
         &mut self,
         held: ScopeHeld<'_, '_>,
@@ -6101,7 +6113,7 @@ impl SubjectScope {
         let Ok(kept) = super::archive::prune_seqalign_len(set, cut, |_, _| {}) else {
             return false;
         };
-        iter_set(&set[..kept], false)
+        iter_set(&set[..kept], rows.split())
             .all(|align| rows.walk(&align, |_, id| self.found_by(held, id)))
     }
 

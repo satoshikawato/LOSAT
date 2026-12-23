@@ -7405,9 +7405,19 @@ pub(super) fn prefetch_object<'db, 'r>(
     // of the request holds, before any null handle throws (design check C2, cells `Pa2_m2` and
     // `Pa3_m2`; [`PREFETCH_ELSEWHERE`]). An id whose holder the other handles decide is refused
     // at its turn below, not here.
+    // The first ids found held here are held at the null handles' pass below too (each by the
+    // reference read, which that pass takes): nothing between the two changes the scope.
+    let mut firsts_held: FxHashSet<*const ParsedSeqId> = FxHashSet::default();
     if inputs.database.is_none()
-        && (firsts.iter())
-            .any(|&id| !asks_no_server(id) && matches!(scope.holds_none(id, formats), Ok(true)))
+        && firsts.iter().any(|&id| {
+            !asks_no_server(id)
+                && scope.holds_none(id, formats).is_ok_and(|none| {
+                    if !none {
+                        firsts_held.insert(std::ptr::from_ref(id));
+                    }
+                    none
+                })
+        })
     {
         return Err(refused_in(formats, PREFETCH_ELSEWHERE));
     }
@@ -7432,7 +7442,13 @@ pub(super) fn prefetch_object<'db, 'r>(
         && !keep_held(
             &mut ids,
             aligns(),
-            |id| scope.holds_none(id, formats),
+            |id| {
+                if firsts_held.contains(&std::ptr::from_ref(id)) {
+                    Ok(false)
+                } else {
+                    scope.holds_none(id, formats)
+                }
+            },
             flipped,
         )?
     {

@@ -1,0 +1,171 @@
+// The focus on a button that leaves in its component's update (ui/useKeepFocus.ts): the component puts it where the page
+// goes on when it fell to the page's body, and only then; a focus elsewhere is left alone. `holdFocus` gives it to an
+// element that can take it only while it holds it.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent, getCurrentInstance, nextTick, onBeforeUpdate, shallowRef } from 'vue';
+import { holdFocus, useKeepFocus } from '../../src/ui/useKeepFocus';
+import { runSetup } from './support/component-setup';
+
+const body = { name: 'body' };
+const page = { activeElement: body as unknown, body };
+beforeEach(() => {
+  page.activeElement = body;
+  vi.stubGlobal('document', page);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+/** An element of the component that holds `inside`. */
+const element = (...inside: unknown[]) => ({ contains: (node: unknown) => inside.includes(node) });
+const button = { name: 'Cancel' };
+const other = { name: 'Download' };
+const elsewhere = { name: 'a control of another component' };
+
+/**
+ * A component that keeps its focus with `keep` (which calls useKeepFocus). `update(after)` updates it: the focus is
+ * where the test put it as the update starts, and `after` (a stand-in of the page's body, or of what the update did not
+ * remove) as it ends, as when the update removed the focused button.
+ */
+function component(keep: () => void) {
+  const Kept = defineComponent({
+    setup: () => {
+      keep();
+      let after: unknown;
+      // Registered after useKeepFocus's: it runs after the composable has seen where the focus was.
+      onBeforeUpdate(() => {
+        if (after !== undefined) page.activeElement = after;
+      });
+      const instance = getCurrentInstance();
+      return {
+        update: async (to: unknown) => {
+          after = to;
+          instance?.proxy?.$forceUpdate();
+          await nextTick();
+        },
+      };
+    },
+  });
+  const { state, stop } = runSetup<{ update: (after: unknown) => Promise<void> }>(Kept, () => ({}));
+  return { update: state.update, stop };
+}
+
+describe('useKeepFocus', () => {
+  it('calls `lost` when the focus was in the component as an update started and is on the body or nowhere after it', async () => {
+    const lost = vi.fn();
+    const { update } = component(() => useKeepFocus(shallowRef(element(button, other) as unknown as HTMLElement), lost));
+    page.activeElement = button;
+    await update(body);
+    expect(lost).toHaveBeenCalledTimes(1);
+    page.activeElement = other;
+    await update(null);
+    expect(lost).toHaveBeenCalledTimes(2);
+    // The body stays the body through the next update: nothing was in the component as it started.
+    await update(body);
+    expect(lost).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves a focus that was elsewhere, or that stayed on a control, alone', async () => {
+    const lost = vi.fn();
+    const { update } = component(() => useKeepFocus(shallowRef(element(button, other) as unknown as HTMLElement), lost));
+    page.activeElement = elsewhere;
+    await update(body);
+    page.activeElement = button;
+    await update(other);
+    page.activeElement = button;
+    await update(elsewhere);
+    expect(lost).not.toHaveBeenCalled();
+  });
+
+  it('gives `lost` where the focus was as the update started, when the component says it', async () => {
+    const lost = vi.fn();
+    const where = (focus: Element) => (focus === (button as unknown) ? 'made' : focus === (other as unknown) ? 'other' : undefined);
+    const { update } = component(() => useKeepFocus(where, lost));
+    page.activeElement = button;
+    await update(body);
+    page.activeElement = other;
+    await update(body);
+    page.activeElement = elsewhere;
+    await update(body);
+    expect(lost.mock.calls).toEqual([['made'], ['other']]);
+  });
+
+  it('calls `lost` as the component leaves the page with the focus in it, when asked', async () => {
+    const asked = vi.fn();
+    const notAsked = vi.fn();
+    const within = shallowRef(element(button) as unknown as HTMLElement);
+    const withUnmount = component(() => useKeepFocus(within, asked, { unmount: true }));
+    const without = component(() => useKeepFocus(within, notAsked));
+    page.activeElement = button;
+    without.stop();
+    withUnmount.stop();
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(notAsked).not.toHaveBeenCalled();
+    const outside = component(() => useKeepFocus(within, asked, { unmount: true }));
+    page.activeElement = elsewhere;
+    outside.stop();
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** An element with attributes and blur listeners; `focus` makes it the page's focus unless `focusable` is false. */
+function holder(focusable = true, tabindex?: string) {
+  const attributes = new Map<string, string>(tabindex === undefined ? [] : [['tabindex', tabindex]]);
+  const listeners = new Set<() => void>();
+  const self = {
+    hasAttribute: (name: string) => attributes.has(name),
+    getAttribute: (name: string) => attributes.get(name) ?? null,
+    setAttribute: (name: string, value: string) => attributes.set(name, value),
+    removeAttribute: (name: string) => attributes.delete(name),
+    addEventListener: (type: string, listener: () => void) => type === 'blur' && listeners.add(listener),
+    removeEventListener: (type: string, listener: () => void) => type === 'blur' && listeners.delete(listener),
+    focus: vi.fn(() => {
+      if (focusable || attributes.has('tabindex')) page.activeElement = self;
+    }),
+    /** The focus leaves it: to `to`, or, with the window, nowhere in the page (it stays the page's focus). */
+    blur: (to: unknown) => {
+      page.activeElement = to;
+      for (const listener of [...listeners]) listener();
+    },
+    listeners,
+  };
+  return self;
+}
+const asElement = (fake: ReturnType<typeof holder>) => fake as unknown as HTMLElement;
+
+describe('holdFocus', () => {
+  it('lets the element take the focus while it holds it, without scrolling, and makes it text again when the focus moves on', () => {
+    const made = holder(false);
+    holdFocus(asElement(made));
+    expect(made.getAttribute('tabindex')).toBe('-1');
+    expect(made.focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(page.activeElement).toBe(made);
+    made.blur(other);
+    expect(made.hasAttribute('tabindex')).toBe(false);
+    expect(made.listeners.size).toBe(0);
+  });
+
+  it('keeps it while the window has lost the focus: the element has it again on return', () => {
+    const made = holder(false);
+    holdFocus(asElement(made));
+    made.blur(made);
+    expect(made.getAttribute('tabindex')).toBe('-1');
+    made.blur(body);
+    expect(made.hasAttribute('tabindex')).toBe(false);
+  });
+
+  it('leaves no tabindex when the element could not take the focus', () => {
+    const hidden = holder(false);
+    hidden.focus.mockImplementation(() => {});
+    holdFocus(asElement(hidden));
+    expect(hidden.hasAttribute('tabindex')).toBe(false);
+    expect(hidden.listeners.size).toBe(0);
+  });
+
+  it("leaves an element's own tabindex as it is", () => {
+    const region = holder(true, '0');
+    holdFocus(asElement(region));
+    expect(page.activeElement).toBe(region);
+    region.blur(other);
+    expect(region.getAttribute('tabindex')).toBe('0');
+    expect(region.listeners.size).toBe(0);
+  });
+});

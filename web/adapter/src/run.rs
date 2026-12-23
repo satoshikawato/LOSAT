@@ -1013,8 +1013,9 @@ fn started_command(
 /// `-query_loc` was missing from TBLASTX's file). `None` for LOSAT's own errors, which the command
 /// line writes to its standard error whatever `-logfile` is; for the argument parser's errors,
 /// whose posts went there already (`try_parse_cli` in `parse_printing`); and for the other errors
-/// of `parse_printing` (a strategy file that is not registered, or that the engine cannot import),
-/// which come as their text alone (`From<String>`).
+/// of `parse_printing` (`-out`, a program that LOSAT Web does not run), which come as their text
+/// alone (`From<String>`). A search strategy file that fails to import is no `StartError` but the
+/// run's outcome (`Next::ImportFailed`).
 struct StartError {
     message: String,
     native: Option<Vec<u8>>,

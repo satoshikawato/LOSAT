@@ -264,6 +264,209 @@ fn a_null_matrix_name_stops_the_epilog_after_its_label() {
     assert!(crate::report::ostream::is_report_write_failure(&error));
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280 (cited at
+// `write_gap_penalties`)
+// The `Gap Penalties` line of the epilog of formats 0-4: the existence cost as an `int`, the
+// extension as the stream writes a double, which takes its exponent form from 1000000 on. NCBI
+// BLAST+ 2.17.0 (blastn -db tests/db_search/taxfilter/tfn, -task blastn, dc-megablast and
+// megablast -no_greedy, the same gap open and extension costs): 999999 writes `Extension:
+// 999999`, 1000000 `Extension: 1e+06`, 1234567 `Extension: 1.23457e+06`, 2147483647
+// `Extension: 2.14748e+09`, each with the existence cost whole (rows `db.gpx.*` for 1000000,
+// 1234567 and 2147483647, a probe for 999999). BLASTN's, BLASTP's and BLASTX's epilogs write the
+// line alike (the protein programs take only the costs of their matrix's table, all below
+// 1000000), and BLASTN's half number of a zero extension cost is written as `2.5`.
+#[test]
+fn the_gap_extension_is_written_as_the_stream_writes_a_double() {
+    let blastn_report = |gap_open: i32, gap_extend: i32| BlastnPairwiseReport {
+        intro: BlastnIntro {
+            megablast: false,
+            indexed_megablast: false,
+            matrix_only: false,
+        },
+        database_name: b"tfn".to_vec(),
+        database_num_sequences: 16,
+        database_total_letters: 10_937,
+        database: None,
+        reward: 1,
+        penalty: -2,
+        gap_open,
+        gap_extend,
+        zero_gap_extension_formula: true,
+        window_size: 0,
+        gapped: true,
+        num_descriptions: 500,
+        num_alignments: 250,
+        unsearched: Vec::new(),
+        epilog: true,
+        parsed_subjects: Vec::new(),
+        subject_sources: Vec::new(),
+        subject_oids: None,
+        ancillary: None,
+    };
+    let protein_report = |gap_open: i32, gap_extend: i32| BlastpPairwiseReport {
+        version: "2.17.0+".into(),
+        database_name: b"d".to_vec(),
+        database_num_sequences: 1,
+        database_total_letters: 10,
+        matrix_name: Some("BLOSUM62".into()),
+        gap_open,
+        gap_extend,
+        word_threshold: 11.0,
+        window_size: 40,
+        gapped_karlin: Default::default(),
+        gumbel: None,
+        gapped: true,
+        show_linked_set_size: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        ancillary: None,
+    };
+    let blastx_options = BlastxPairwiseOptions {
+        word_threshold: 12.0,
+        gapped: true,
+        sum_stats: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+    };
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    for (gap_open, gap_extend, line) in [
+        (11, 1, "Gap Penalties: Existence: 11, Extension: 1\n"),
+        (
+            999_999,
+            999_999,
+            "Gap Penalties: Existence: 999999, Extension: 999999\n",
+        ),
+        (
+            1_000_000,
+            1_000_000,
+            "Gap Penalties: Existence: 1000000, Extension: 1e+06\n",
+        ),
+        (
+            5,
+            1_000_000,
+            "Gap Penalties: Existence: 5, Extension: 1e+06\n",
+        ),
+        (
+            1_234_567,
+            1_234_567,
+            "Gap Penalties: Existence: 1234567, Extension: 1.23457e+06\n",
+        ),
+        (
+            i32::MAX,
+            i32::MAX,
+            "Gap Penalties: Existence: 2147483647, Extension: 2.14748e+09\n",
+        ),
+    ] {
+        let mut line_only = Vec::new();
+        write_gap_penalties(&mut line_only, gap_open, 2 * i64::from(gap_extend)).unwrap();
+        assert_eq!(text(line_only), line);
+
+        let mut blastn = Vec::new();
+        write_blastn_final_footer(&mut blastn, &blastn_report(gap_open, gap_extend), false)
+            .unwrap();
+        assert!(
+            text(blastn).ends_with(&format!("\nMatrix: blastn matrix 1 -2\n{line}")),
+            "blastn {gap_extend}"
+        );
+
+        let report = protein_report(gap_open, gap_extend);
+        let mut blastp = Vec::new();
+        write_blastp_final_footer(&mut blastp, &report, None, false).unwrap();
+        assert!(
+            text(blastp).ends_with(&format!(
+                "\nMatrix: BLOSUM62\n{line}Neighboring words threshold: 11\n\
+                 Window for multiple hits: 40\n"
+            )),
+            "blastp {gap_extend}"
+        );
+        let mut blastx = Vec::new();
+        write_blastx_epilog(&mut blastx, &report, &blastx_options, None, false).unwrap();
+        assert!(
+            text(blastx).ends_with(&format!(
+                "\nMatrix: BLOSUM62\n{line}Neighboring words threshold: 12\n\
+                 Window for multiple hits: 40\n"
+            )),
+            "blastx {gap_extend}"
+        );
+    }
+
+    // BLASTN's zero extension cost: the reward less twice the penalty, halved (NCBI BLAST+
+    // 2.17.0, -task megablast -gapopen 0 -gapextend 0: `Extension: 2.5`).
+    let mut zero = Vec::new();
+    write_blastn_final_footer(&mut zero, &blastn_report(0, 0), false).unwrap();
+    assert!(text(zero).ends_with("\nGap Penalties: Existence: 0, Extension: 2.5\n"));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280 (cited at
+// `write_gap_penalties`)
+// The extension of the `Gap Penalties` line, a whole or half number, is written from its exact
+// digits (`g_of_halves`) as the stream writes its double: below 1000000 a whole number is its
+// digits, from 1000000 on the exponent form of 6 significant digits, rounded to the nearest and
+// a tie to the even digit as glibc's `printf` rounds (the texts below are glibc 2.39's `%g`
+// of the same doubles; 999999, 1000000, 1234567, 2147483647 and 2.5 are also
+// NCBI BLAST+ 2.17.0's, `the_gap_extension_is_written_as_the_stream_writes_a_double`). A half
+// number up to 2^52 is exact as a double, whose `cpp_default_double` is the same text: every
+// half number up to 50000, the 2001 around each power of ten from 10^5 to 10^15 and pseudo-random
+// ones of every magnitude up to 2^52, with their negatives.
+#[test]
+fn a_half_number_is_written_from_its_digits_as_the_stream_writes_its_double() {
+    let text = |halves: i64| String::from_utf8(g_of_halves(halves).bytes().to_vec()).unwrap();
+    for (halves, line) in [
+        (0, "0"),
+        (1, "0.5"),
+        (2, "1"),
+        (5, "2.5"),
+        (-5, "-2.5"),
+        (199_999, "99999.5"),
+        (200_001, "100000"),
+        (246_913, "123456"),
+        (246_915, "123458"),
+        (1_999_997, "999998"),
+        (1_999_998, "999999"),
+        (1_999_999, "1e+06"),
+        (2_000_000, "1e+06"),
+        (2_000_010, "1e+06"),
+        (2_000_030, "1.00002e+06"),
+        (2_469_130, "1.23456e+06"),
+        (2_469_134, "1.23457e+06"),
+        (2_469_150, "1.23458e+06"),
+        (19_999_970, "9.99998e+06"),
+        (19_999_990, "1e+07"),
+        (4_294_967_294, "2.14748e+09"),
+        (-4_294_967_296, "-2.14748e+09"),
+        (i64::MAX, "4.61169e+18"),
+        (i64::MIN, "-4.61169e+18"),
+    ] {
+        assert_eq!(text(halves), line, "{halves}");
+    }
+
+    let check = |halves: i64| {
+        for halves in [halves, -halves] {
+            assert_eq!(
+                text(halves),
+                cpp_default_double(halves as f64 / 2.0),
+                "{halves}"
+            );
+        }
+    };
+    (0..=100_000).for_each(check);
+    for power in 5..=15 {
+        let halves = 2 * 10i64.pow(power);
+        (halves - 1_000..=halves + 1_000).for_each(check);
+    }
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..50_000 {
+        let shift = 11 + next() % 53;
+        check((next() >> shift) as i64);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:642-649 (`s_SetFlags`,
 // cited at `report::query_anchored`) and c++/src/algo/blast/blastinput/blast_args.cpp:2980-2987
 // (cited at `PairwiseView::report_sort`).
@@ -442,16 +645,19 @@ fn heading_of(title: &[u8]) -> String {
     });
     hit.subject_length = Some(142);
     let mut written = Vec::new();
-    write_database_subject_alignments_part(
+    write_subject_alignments_part(
         &mut written,
         None,
-        DatabaseHeading::Title(title, &crate::report::defline::UNNAMED_SOURCE),
+        &|_| {
+            SubjectHeading::Database(DatabaseHeading::Title(
+                title,
+                &crate::report::defline::UNNAMED_SOURCE,
+            ))
+        },
         true,
-        &[],
-        None,
+        (&[], None),
         AlignIds::NONE,
-        &[&hit],
-        &[0],
+        (&[&hit], &[0]),
         0..1,
         None,
         &mut crate::report::query_warnings::ReportHooks::new(
@@ -2012,16 +2218,14 @@ fn later_part_html_posts_wait_for_first_shown_hsp_with_class_n() {
                 Ok(())
             };
             let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
-            write_database_subject_alignments_part(
+            write_subject_alignments_part(
                 &mut out,
                 None,
-                DatabaseHeading::Title(&[], &bad_source),
+                &|_| SubjectHeading::Database(DatabaseHeading::Title(&[], &bad_source)),
                 false,
-                &[],
-                Some(&[0]),
+                (&[], Some(&[0])),
                 AlignIds::NONE,
-                &hits,
-                &indices,
+                (&hits, &indices),
                 part.clone(),
                 Some(html),
                 &mut hook,
@@ -2133,16 +2337,14 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
             };
             let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
             if is_db {
-                write_database_subject_alignments_part(
+                write_subject_alignments_part(
                     &mut out,
                     None,
-                    DatabaseHeading::Title(b"a0_r2", &source),
+                    &|_| SubjectHeading::Database(DatabaseHeading::Title(b"a0_r2", &source)),
                     false,
-                    &[],
-                    Some(&[0]),
+                    (&[], Some(&[0])),
                     AlignIds::NONE,
-                    &hits,
-                    &indices,
+                    (&hits, &indices),
                     part.clone(),
                     Some(html),
                     &mut hook,
@@ -2309,6 +2511,66 @@ fn a_skipped_hsp_of_a_joined_hit_names_its_own_subject() {
     )
     .unwrap();
     assert_eq!(String::from_utf8_lossy(&out), format!("<hsp 0>\n{skipped}"));
+}
+
+// NCBI BLAST+ 2.17.0 tblastn -in_pssm of the molecule `other` -db d63pv/nv6 -sorthits 2 and
+// psiblast -in_pssm of it -subject d63pv/pdb.faa (rows db.d63pv.tblastn.oth_s2,
+// db.d63pv.psiblast.oth_pdb): where the query cannot be read, the line in place of each HSP of
+// a hit of two sequences whose ids match names that HSP's own sequence (oth_s2: `1ABC` x 5, then
+// `1ABC_A` x 5; oth_pdb: `1ABC_A` x 5, then `1ABC` x 5), as the catch writes the subject id of
+// each Seq-align (showalign.cpp:1976-1981).
+#[test]
+fn an_unreadable_query_s_line_names_each_hsp_s_own_subject_in_a_joined_hit() {
+    let owned: Vec<PairwiseHit> = [0, 0, 1, 1]
+        .into_iter()
+        .map(|s_idx| {
+            let mut hit = PairwiseHit::from(make_hit());
+            hit.hit.s_idx = s_idx;
+            hit.subject_length = Some(59);
+            hit
+        })
+        .collect();
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let indices: Vec<HspIndex> = (0..hits.len()).collect();
+    let line = |id: &str| {
+        format!("Sequence with id {id} no longer exists in database...alignment skipped\n")
+    };
+    for (query, [first, second]) in [
+        (UnreadableQuery::default(), ["Subject_1", "Subject_2"]),
+        (
+            UnreadableQuery {
+                oids: Some(Arc::from([45_u32, 481])),
+            },
+            ["BL_ORD_ID:45", "BL_ORD_ID:481"],
+        ),
+    ] {
+        let expected = [first, first, second, second].map(line).concat();
+        for parts in [
+            vec![0..4],
+            vec![0..1, 1..4],
+            vec![0..2, 2..4],
+            vec![0..3, 3..4],
+        ] {
+            let mut out = Vec::new();
+            for part in parts {
+                query
+                    .write_part(
+                        &mut out,
+                        None,
+                        true,
+                        &[],
+                        (&hits, &indices),
+                        part,
+                        &mut crate::report::query_warnings::ReportHooks::new(
+                            &mut crate::report::query_warnings::no_places,
+                            false,
+                        ),
+                    )
+                    .unwrap();
+            }
+            assert_eq!(String::from_utf8_lossy(&out), expected);
+        }
+    }
 }
 
 #[test]
@@ -2574,8 +2836,9 @@ fn pairwise_query_structs_stay_compact_without_archive_ancillary() {
 // `blastdb-ids-20261021/R/ad63/s7wk/p1/`): the reports show the hits of `-subject` records whose
 // Seq-align ids match (`emb||LOCUSY`, `gb||LOCUSY`) in the first one's hit, so `-num_alignments 1`
 // aligns both records' HSPs, each in its own row. The crash models join as the report does
-// (`section_joins`): an ungapped HSP of length 0 of the second record, which a model that did not
-// join cut away, is in the section whose merge frees its segment (`blastp_section_frees`), and
+// (`db_subject::rank_search_joins`): an ungapped HSP of length 0 of the second record, which a
+// model that did not join cut away, is in the section whose merge frees its segment
+// (`blastp_section_frees`), and
 // not where the cut falls before the family or the records do not join.
 #[test]
 fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
@@ -2641,7 +2904,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
             0,
             (&rows, &[], &[]),
             &titles,
-            section_joins(parsed),
+            crate::report::db_subject::rank_search_joins(parsed),
         )
         .expect("hits")
     };
@@ -2911,7 +3174,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
             0,
             (&rows, &[], &[]),
             &titles,
-            section_joins(&parsed),
+            crate::report::db_subject::rank_search_joins(&parsed),
         )
         .expect("hits");
         blastn_section_hsps(1, &group, (&parsed, found, None), is_query, |_| {

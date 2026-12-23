@@ -28,7 +28,7 @@ pub(crate) struct DisplayAlignment {
     pub frame: i8,
     /// The columns (0-based) whose subject letter is a stored gap character (`-`): residues of
     /// the subject that the rows show as the letter of a gap (`PairwiseHit::subject_stored_gaps`).
-    pub subject_stored_gaps: Vec<u32>,
+    pub subject_stored_gaps: crate::report::row_letters::ColumnRuns,
 }
 
 /// The identities and positives of a display alignment's rows (`counted_alignment`): outfmt 0's hits
@@ -171,7 +171,7 @@ fn display_alignment(
     // The gaps of the Dense-seg (`GetAlignLengths`): the columns of a gap op, not the `-` letters
     // of the rows (a stored gap character of the subject is one).
     let mut gaps = 0;
-    let mut subject_stored_gaps = Vec::new();
+    let mut subject_stored_gaps = crate::report::row_letters::ColumnRuns::new();
     for op in display_script(hsp)? {
         let (count, consume_q, consume_s) = match op {
             GapEditOp::Sub(n) => (n, true, true),
@@ -474,7 +474,10 @@ impl RecordsParsed {
     /// one by one (`native::BatchPrefetch::loads_one_by_one`), of the records with hits in this
     /// batch, against those of the format's earlier batches (`RecordsParsed::hits`, to which this
     /// batch's are added; `db_subject::refuse_weak_batches`; the format's prefetch as its command
-    /// line's, `ResolvedOptions::prefetch_format`).
+    /// line's, `ResolvedOptions::prefetch_format`), read in the order of the reports' reads
+    /// (`db_subject::SeqAlignReads::of_batch`): a pairwise report that sorts its hits, in the
+    /// sorted order of the lists that it shows (`BatchResults::shown_lists`, by the model of the
+    /// `-db` reports' loads, `database::pairwise_read_order`), the others in the Seq-aligns'.
     pub(super) fn refuse_weak_records(
         &self,
         subjects: &[FastaRecord],
@@ -486,7 +489,6 @@ impl RecordsParsed {
         let Some(lookups) = crate::report::db_subject::RecordLookups::of(
             crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt)),
             options.tabular_report(),
-            options.report_sort(),
             crate::blastinput::app::Program::Blastx,
         ) else {
             return Ok(());
@@ -502,6 +504,28 @@ impl RecordsParsed {
                 .filter(|list| !list.hsps.is_empty())
                 .map(|list| list.oid)
         };
+        let one_by_one = prefetch.loads_one_by_one();
+        // The batch's queries, each with its batch's results.
+        let queries: Vec<(&BatchResults, usize)> = batches
+            .iter()
+            .flat_map(|batch| (0..batch.queries.len()).map(move |query| (batch, query)))
+            .collect();
+        let reads = crate::report::db_subject::SeqAlignReads::of_batch(
+            options.pairwise_reading(),
+            one_by_one,
+            0..queries.len(),
+            with_hits(),
+            |at, reading| {
+                let (batch, query) = queries[at];
+                super::database::pairwise_read_order(
+                    batch.shown_lists(query, options),
+                    batch.prepared.original_lengths[query],
+                    options.gapped,
+                    |oid| self.subjects.get(oid as usize).and_then(Option::as_deref),
+                    reading,
+                )
+            },
+        );
         let mut hits = self.hits.borrow_mut();
         let hits = hits.format(report);
         crate::report::db_subject::refuse_weak_batches(
@@ -509,10 +533,7 @@ impl RecordsParsed {
             lookups,
             &self.listing,
             hits,
-            [(
-                prefetch.loads_one_by_one(),
-                crate::report::db_subject::SeqAlignReads::of_report(with_hits()),
-            )],
+            [(one_by_one, reads)],
             options.app.name(),
         )?;
         hits.add(with_hits());
@@ -1132,22 +1153,7 @@ fn write_pairwise(
                     options.num_descriptions as usize,
                     q_idx,
                     hits,
-                    (
-                        |previous, s_idx| {
-                            crate::report::db_subject::rank_joins_in_hit(
-                                records_parsed,
-                                previous as usize,
-                                s_idx as usize,
-                            )
-                        },
-                        |previous, s_idx| {
-                            crate::report::db_subject::rank_rejoins_in_hit(
-                                records_parsed,
-                                previous as usize,
-                                s_idx as usize,
-                            )
-                        },
-                    ),
+                    crate::report::db_subject::rank_search_joins(records_parsed),
                 ))
             },
             records_parsed,
@@ -1164,22 +1170,7 @@ fn write_pairwise(
                 options.num_descriptions as usize,
                 q_idx,
                 hits,
-                (
-                    |previous, s_idx| {
-                        crate::report::db_subject::rank_joins_as_copy(
-                            parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    },
-                    |previous, s_idx| {
-                        crate::report::db_subject::rank_rejoins_in_hit(
-                            parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    },
-                ),
+                crate::report::db_subject::rank_search_joins(parsed),
             ))
         };
         // Asked only where a sequence has a description line that LOSAT refuses.
@@ -1438,7 +1429,7 @@ pub(super) fn pairwise_hits(
                         comp_adjust_method: Some(u8::try_from(hsp.composition_method)?),
                         sum_n: Some(SumN::Linked(hsp.num)),
                         subject_stored_gaps: a.subject_stored_gaps,
-                        query_stored_gaps: Vec::new(),
+                        query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
                         query_case: Default::default(),
                         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:530-531
                         // The Seq-align's `num_ident` (`seqalign::query_records`): the engine's
@@ -1591,9 +1582,7 @@ pub(crate) fn lower_row_masks(
         .map(|sseq| crate::report::query_anchored::LocRow {
             letters: sseq,
             // A stored `-` is a residue of the subject (in order).
-            residue: move |column: usize| {
-                sseq[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
-            },
+            residue: move |column: usize| sseq[column] != b'-' || stored.contains(column as u32),
             seq_range: (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
             plus: true,
             width: 1,

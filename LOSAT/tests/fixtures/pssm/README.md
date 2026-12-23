@@ -14,6 +14,12 @@ psiblast -query pn1.faa -db pn1db -num_iterations 1 -out_pssm pn1.asn -save_pssm
 gzip -9 -n pn1.asn
 ```
 
+`d63pv_q_other.asn.gz`: NCBI BLAST+ 2.17.0's `-out_pssm` of `psiblast -query ../../db_search/d63pv/psort_q.faa -db
+../../db_search/d63pv/pv6 -num_iterations 2 -outfmt 6` (`BLAST_USAGE_REPORT=false`) with its query's Seq-inst molecule `aa`
+changed to `other` (the one `mol aa,`; ncbistdaa letters), `gzip -9 -n`; the PSSM query of rows `db.d63pv.tblastn.oth_*` and
+`db.d63pv.psiblast.oth_pdb` (line WQA, D63-sh1 r5), whose report cannot read the query, so that NCBI writes its line in place of
+each alignment of a hit of the two pdb records of `../../db_search/d63pv/`.
+
 `ps6c_other_iupacaa.asn.gz`: NCBI BLAST+ 2.17.0's `-out_pssm` of `psiblast -in_msa tests/fixtures/msa/ps6b_fa_mol_other.aln -db tests/db_search/paja` (a query whose Seq-inst molecule is `other`, `iupacaa` letters), gzipped; the PSSM query of row `db.ps.inpssm.other.0` (line PS, PS6c).
 
 `ps9_<name>.asnb` (26 files; `ps9_<name>.asnb.gz`, `gzip -9 -n`, when the BER passes 20 KB: `tk_paja tkxbz_paja tk_ratios tk_zr
@@ -71,6 +77,16 @@ as `NULL` outside a skip (`docs/manual/src/refusals-edge-cases.md`).
 `ps15b2_tk_other_stdaa.asn.gz`: `ps4_tk_paja.asn.gz` with its query's Seq-inst molecule `aa` changed to `other` (the first `mol aa,`; ncbistdaa letters), gzipped; the PSSM query of rows `db.ps15b2.p.othr.crash.*`, `.open.*`, `.prow.*`, `.loop.*` and `.past.*` (line PS, PS15b-2 fix 1).
 
 `ps15b7_lk_q2.asn.gz`: NCBI's PSSM of `LOSAT/tests/db_search/multidb/lk_q2.faa` against `lkH lkS lkT` there (`-num_iterations 1 -save_pssm_after_last_round -out_pssm`, official NCBI BLAST+ 2.17.0 Linux build), gzipped; the PSSM query of row `db.ps15b7.lk.q2.pssm.it1.16` (line PS, PS15b-7).
+
+`fqb_pdb1ab1.asn.gz` and `fqb_gbpdb1ab1.asn.gz`: NCBI's PSSMs of `LOSAT/tests/db_search/pdbchain/q_pdb1ab1.faa` and `q_gbpdb1ab1.faa` there against `pdbdual` (`-parse_deflines -num_iterations 2 -out_pssm`: the PSSM of round 1, official NCBI BLAST+ 2.17.0 Linux build), gzipped (`gzip -9n`); the PSSM queries of rows `db.fqb.ip.*` and `db.fqb.gp.*` (line PS, PS-FQB): their query keeps the Seq-id `pdb|1AB1|A` (and `gb|AB999999.1|`) that `pdbdual`'s first record holds as its Seq-align id.
+
+`fqb_sp_src.asn.gz`, `fqb_sp_srcnt.asn.gz`, `fqb_sp_feat.asn.gz` and `fqb_sp_feat_src.asn.gz`: `q1b_sp.asn` (30 letters of human hemoglobin alpha, query Seq-id swissprot P69905.2, which `tests/db_search/taxfilter/tfp` holds) with a change of the query Bioseq made by hand, gzipped (`gzip -9n`): `fqb_sp_src` adds a BioSource descriptor (`Homo sapiens`, taxon 9606) to its title; `fqb_sp_srcnt` is that without the title; `fqb_sp_feat` has no descriptor at all, its prot feature (`hemoglobin feature protein`, whole location of the query) in `annot`; `fqb_sp_feat_src` is that with the BioSource descriptor. `fqb_q1_src.asn.gz` is `q1_tfp.asn.gz` with the same BioSource added to its title descriptor (query local id `Query_1`). They are the PSSM queries of rows `db.fqb.b1.*`, `db.fqb.b2.*` and `db.fqb.pf.*` (line PS, PS-FQB): a database sequence that holds the query's Seq-id is shown by NCBI as the query, with the query's taxonomy and title.
+
+`fqb_sp_src_tab.asn.gz`, `fqb_sp_src_tab_org.asn.gz`, `fqb_sp_src_tab_bsrc.asn.gz` and `fqb_sp_src_tab_cds.asn.gz`: `fqb_sp_src.asn.gz` with a Seq-table of features in the query Bioseq's `annot`, made by hand, gzipped (`gzip -9n`): `fqb_sp_src_tab` has one row of prot features (feat-type 4) on letters 1-30 of the query; `fqb_sp_src_tab_org` is that with the title `hemoglobin alpha [Homo sapiens]`, which ends in its organism; `fqb_sp_src_tab_bsrc` is `fqb_sp_src_tab_org` with one row of source features (feat-type 20) on letters 1-1000 of a local id `nuc1` instead, and no CDS; `fqb_sp_src_tab_cds` is `fqb_sp_src_tab_org` with one row of CDS features (feat-type 3) on letters 1-93 of `nuc1` whose product is the query instead. They are the PSSM queries of rows `db.fqb.st.*` (line PS, PS-FQB): NCBI BLAST+ 2.17.0 keeps the title of the first three (it reads a feature for none of them), and for `fqb_sp_src_tab_cds` writes `No definition line` and the query's whole FASTA id in its XML report.
+
+`fqb_sp_src_tab_bsrc_cds.asn.gz` and `fqb_sp_src_tab_bsrctax_cdso.asn.gz` (made by hand, gzipped with `gzip -9n`): `fqb_sp_src_tab_bsrc` with a regular CDS feature too on letters 1-93 of `nuc1`. In `fqb_sp_src_tab_bsrc_cds` that CDS's product is the query, and the Seq-table of source features names no organism. In `fqb_sp_src_tab_bsrctax_cdso` the table has a column of organism names (`Mus musculus`), and the CDS's product is another protein (P01942.1). NCBI BLAST+ 2.17.0 writes the query's title `hemoglobin alpha [Homo sapiens]` for both (rows `db.fqb.st.bsrc.cds.5` and `db.fqb.st.bsrctax.cdso.5`).
+
+`fqb_sp_src_tab_bsrcdottax_cds.asn.gz` (made by hand, gzipped with `gzip -9n`): `fqb_sp_src_tab_bsrctax_cdso` with the CDS's product the query (swissprot P69905.2), and the column of organism names named `data.biosrc.org.taxname.` (one trailing dot, which NCBI's column reader takes as the bare name). NCBI BLAST+ 2.17.0 writes `hemoglobin alpha [Mus musculus]`; LOSAT refuses it (row `db.fqb.st.bsrcdottax.cds.5.reject`).
 
 `d3c_r_<case>.asn.gz` (6 text files): the inputs of the rows `db.ptr.ps.o11.r_<case>*` (line RG item D3c-3c) in
 `tests/db_search_manifest/psiblast.ptr.tsv`: `../db_search/db.ps.asn.rnd.6.asn` with an element stated as `NULL` in a

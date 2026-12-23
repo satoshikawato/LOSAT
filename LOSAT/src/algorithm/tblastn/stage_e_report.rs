@@ -740,9 +740,8 @@ pub(super) fn render(
         };
         // The subjects whose description lines the reports of query `q_idx` show (`view`'s
         // `-sorthits` and `-sorthsps`), joined as the reports join them: a database's copies of
-        // one sequence (`rank_joins_as_copy`), or the `-subject` records of one hit
-        // (`rank_joins_in_hit`), and after a sort the subjects whose Seq-align ids match
-        // (`rank_rejoins_in_hit`).
+        // one sequence or the `-subject` records of one hit, and after a sort the subjects whose
+        // Seq-align ids match (`rank_search_joins`).
         let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
             crate::report::pairwise::blastp_described_subjects(
                 (view.report_sort(formatting.report_sort()), false),
@@ -750,35 +749,10 @@ pub(super) fn render(
                 report_counts.num_descriptions,
                 q_idx,
                 rows,
-                (
-                    |previous, s_idx| match shown {
-                        ShownSubjects::Database { reported, .. } => {
-                            crate::report::db_subject::rank_joins_as_copy(
-                                &reported.parsed,
-                                previous as usize,
-                                s_idx as usize,
-                            )
-                        }
-                        ShownSubjects::Fasta { parsed, .. } => {
-                            crate::report::db_subject::rank_joins_in_hit(
-                                parsed,
-                                previous as usize,
-                                s_idx as usize,
-                            )
-                        }
-                    },
-                    |previous, s_idx| {
-                        let parsed = match shown {
-                            ShownSubjects::Database { reported, .. } => &reported.parsed[..],
-                            ShownSubjects::Fasta { parsed, .. } => &parsed[..],
-                        };
-                        crate::report::db_subject::rank_rejoins_in_hit(
-                            parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    },
-                ),
+                crate::report::db_subject::rank_search_joins(match shown {
+                    ShownSubjects::Database { reported, .. } => &reported.parsed[..],
+                    ShownSubjects::Fasta { parsed, .. } => &parsed[..],
+                }),
             )
         };
         let oid_of = |rank: u32| {
@@ -1860,8 +1834,8 @@ fn pairwise_hits(
                     sum_n: Some(SumN::Linked(linked.num)),
                     // No reader of these rows needs their gap residues (a PSSM query's): their
                     // end gaps come from the edit script (`pairwise::row_spans`).
-                    subject_stored_gaps: Vec::new(),
-                    query_stored_gaps: Vec::new(),
+                    subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+                    query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
                     query_case: query_letters.case(),
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:519-531
                     // The Seq-align's `num_ident` (`tabular.rs`, the outfmt 8 / 11 / 12

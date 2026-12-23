@@ -1020,6 +1020,23 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     );
     assert_eq!(finds_with(&[0], "pir|AB12|", known(&blocked)), Ok(None));
     assert_eq!(finds_with(&[0, 1], "pir|AB12|", known(&blocked)), Ok(None));
+    // NCBI's own archive of `blastp -subject` with `-parse_deflines` (probe n_s1 of line DBID item
+    // s7dl: records `lcl|AB12|gb||AB12` and `pir|AB12|`) lists the Bioseq of the name twice, the
+    // second in the place of `pir|AB12|`; its Seq-aligns name `pir|AB12|` and `gb||AB12`. The run
+    // knows every handle there (line RG-KB item 12i-d, decision KB-12id-1): the equal copy is one
+    // Bioseq, which both ids find, as NCBI's blast_formatter writes both rows of it (rc 0); a
+    // query `gb|AB34|NAMEX` (probe c_s1q) blocks the name, and `pir|AB12|` finds none. Not known,
+    // the find is refused, as dev did before line RG-F3 item WKF.
+    assert_eq!(
+        finds_with(&[0, 0], "pir|AB12|", known(&open)),
+        Ok(Some(Finds::One(0)))
+    );
+    assert_eq!(
+        finds_with(&[0, 0], "gb||AB12", known(&open)),
+        Ok(Some(Finds::One(0)))
+    );
+    assert_eq!(finds_with(&[0, 0], "pir|AB12|", known(&blocked)), Ok(None));
+    assert_eq!(finds(&[0, 0], "pir|AB12|"), unsure);
 }
 
 /// Review 1 of line RG-KB item 12i-c, L2: an unresolved Seq-align id that the loads' keys find by
@@ -1777,6 +1794,90 @@ fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
         read(TitlesRead::Every),
         (vec![true, true, false, true, false, true], refused_ones)
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505,522-532
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:219-227
+// The subject id of a -subject Bioseq with `lcl|Subject_1` among other ids: `s_ReplaceLocalId`
+// keeps the local id of an untitled Bioseq, then `GetSeqIdList` puts the first word of the
+// Bioseq's generated title in the place of each `lcl|Subject_` or `gnl|BL_ORD_ID` id, which an
+// untitled Bioseq's BioSource names (NCBI BLAST+ 2.17.0, `-outfmt "6 sseqid stitle salltitles
+// sallseqid"` with and without `-parse_deflines`: `gi|123456|Homo`, `Homo`; a protein's
+// `unnamed`). Without a source the generated title is empty and the id stays.
+#[test]
+fn a_subject_local_id_among_other_ids_takes_the_generated_title_s_first_word() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let source = "descr { source { org { taxname \"Homo sapiens\", db { { db \"taxon\", \
+                  tag id 9606 } } } } }, ";
+    let ord_id = "general { db \"BL_ORD_ID\", tag id 7 }";
+    let cases = [
+        ("gi 123456", source, "dna", "gi|123456|Homo"),
+        (ord_id, source, "dna", "Homo"),
+        (
+            "general { db \"TESTDB\", tag str \"x1\" }",
+            source,
+            "dna",
+            "Homo",
+        ),
+        (ord_id, source, "aa", "unnamed"),
+        ("gi 123456", "", "dna", "gi|123456|Subject_1"),
+        (
+            "genbank { accession \"AB000001\", version 1 }",
+            source,
+            "dna",
+            "gb|AB000001.1|",
+        ),
+    ];
+    let values: Vec<_> = cases
+        .iter()
+        .map(|(other, descr, mol, _)| {
+            let text = format!(
+                "Bioseq ::= {{ id {{ local str \"Subject_1\", {other} }}, {descr}\
+                 inst {{ repr raw, mol {mol}, length 4 }} }}"
+            );
+            let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+            assert!(posts.is_empty(), "{posts:?}");
+            value.expect("a Bioseq")
+        })
+        .collect();
+    let subjects: Vec<Bioseq<'_>> = values
+        .iter()
+        .map(|value| Bioseq::of(V::new(named::BIOSEQ, value)))
+        .collect();
+    let scope = ScopeBioseqs::new(&[], &subjects, &LoaderRun::default());
+    let sources: Vec<SubjectSource> = (0..cases.len()).map(SubjectSource::Bioseq).collect();
+    let printed = vec![true; cases.len()];
+    for believe in [false, true] {
+        let records = BioseqRecords::of(
+            &sources,
+            &scope,
+            believe,
+            false,
+            false,
+            super::super::refusals::TABULAR_FORMATS,
+            TitlesRead::SubjectIds {
+                printed: &printed,
+                subject_ids: true,
+            },
+        )
+        .expect("records");
+        for (at, (other, _, mol, sseqid)) in cases.iter().enumerate() {
+            let subject = &records.replaced[at]
+                .as_ref()
+                .expect("a replaced local id")
+                .subject;
+            let [id, _, _] = subject
+                .tabular_ids(*mol == "aa")
+                .expect("ids")
+                .expect("found");
+            assert_eq!(
+                String::from_utf8(id).unwrap(),
+                *sseqid,
+                "{other} {mol}, -parse_deflines {believe}"
+            );
+        }
+    }
 }
 
 /// The handles that a later object starts with (`LoaderRun::earlier_unpacked`): the unpacked

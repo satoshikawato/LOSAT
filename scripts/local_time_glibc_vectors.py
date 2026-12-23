@@ -81,7 +81,7 @@ POSIX = [
     "JST-9 ", "JST-9:", "JST-9,", "JST-9junk", "EST5EDT,M3.2.0,M11.1.0 ", "EST5EDT,M3.2.0,M11.1.0,M12.1.0",
     "EST5EDT,M13.2.0,M11.1.0", "EST5EDT,M3.6.0,M11.1.0", "EST5EDT,M3.2.7,M11.1.0", "EST5EDT,J0,J300", "EST5EDT,366,300",
     "EST5EDT,m3.2.0,m11.1.0", "EST5EDT,M3.2.0/168,M11.1.0",
-    # Rules whose change falls in another year in UTC than in local time (jiff keeps it in its UTC year).
+    # Rules whose change falls in another year in UTC than in local time.
     "XXX-24YYY,0/0,J365/25", "AAA-9BBB,0,365", "AAA-9BBB,0/0,J365/25", "AAA-9BBB,J60,365", "AAA1BBB,J60,365/-3",
     # Forms that glibc reads as UTC too.
     "", ":", "::", " ", "AB", "ABC", "garbage", "Asia/Nonexistent", "日本-9", "Tokyo Standard Time", "<+09>", "JST",

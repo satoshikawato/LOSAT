@@ -248,13 +248,32 @@ fn the_run_s_errors_go_to_the_logfile() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+// The list is what a `-logfile` that names a file is compared with, so these words name one
+// (`run.log`; `read_files` does not open it). Without such a `-logfile` the list is none (line WQA
+// ARCH3): nothing reads a blast_formatter run's list then (`received_log_target` builds its view of
+// the list only for the name of a file; `strategy_target` is reached from a search's
+// `-export_search_strategy` alone), and the archive is not read for it
+// (`report::log_inputs_tests::blast_formatter_reads_the_archive_for_a_log_file_alone`).
 #[test]
 fn read_files_collects_archive_only_for_logfile() {
-    let words = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
+    let words = |items: &[&str]| {
+        items
+            .iter()
+            .chain(&["-logfile", "run.log"])
+            .map(OsString::from)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
         read_files(&words(&["-archive", "in/bn.asn", "-outfmt", "8"])),
         (vec![b"in/bn.asn".to_vec()], vec![])
     );
+    let logs: [&[&str]; 3] = [&[], &["-logfile", "-"], &["-logfile", "/dev/null"]];
+    for log in logs {
+        let mut alone = vec!["-archive", "in/bn.asn", "-outfmt", "8"];
+        alone.extend_from_slice(log);
+        let alone: Vec<OsString> = alone.into_iter().map(OsString::from).collect();
+        assert_eq!(read_files(&alone), (vec![], vec![]), "{log:?}");
+    }
     assert_eq!(
         read_files(&words(&["-archive", "-", "-outfmt", "8"])),
         (vec![], vec![])

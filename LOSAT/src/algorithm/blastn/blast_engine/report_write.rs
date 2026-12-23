@@ -80,22 +80,7 @@ pub(super) fn refuse_pairwise_reports(
             report.num_descriptions,
             q_idx,
             &rows,
-            (
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_in_hit(
-                        report.database_parsed,
-                        previous as usize,
-                        s_idx as usize,
-                    )
-                },
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_rejoins_in_hit(
-                        report.database_parsed,
-                        previous as usize,
-                        s_idx as usize,
-                    )
-                },
-            ),
+            crate::report::db_subject::rank_search_joins(report.database_parsed),
         ))
     };
     let database = report.database_ordinals.zip(report.database_reader);

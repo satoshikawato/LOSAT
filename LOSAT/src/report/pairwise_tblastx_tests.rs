@@ -12,9 +12,7 @@ fn own(key: HitKey) -> u32 {
     *std::borrow::Borrow::<u32>::borrow(&key)
 }
 
-fn by_key<V: Clone>(
-    map: &std::collections::HashMap<u32, V>,
-) -> std::collections::HashMap<HitKey, V> {
+fn by_key<V: Clone>(map: &std::collections::HashMap<u32, V>) -> rustc_hash::FxHashMap<HitKey, V> {
     map.iter()
         .map(|(&s_idx, value)| (HitKey::of_subject(s_idx), value.clone()))
         .collect()
@@ -265,8 +263,8 @@ fn tblastx_hit(sum_n: i32) -> PairwiseHit {
         subject_title: None,
         comp_adjust_method: None,
         sum_n: Some(SumN::Linked(sum_n)),
-        subject_stored_gaps: Vec::new(),
-        query_stored_gaps: Vec::new(),
+        subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+        query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
         query_case: Default::default(),
         seqalign_num_ident: 60,
         edge: crate::report::pairwise::PairwiseEdge::Normal,
@@ -1505,16 +1503,21 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     assert!(lines[3].contains("NM_100000.1"), "{text:?}");
     assert!(!text.contains("NM_100001"), "{text:?}");
     let mut out = Vec::new();
-    write_database_subject_alignments_part(
+    write_subject_alignments_part(
         &mut out,
         None,
-        DatabaseHeading::loaded(parsed[1].as_deref().unwrap(), false, 2, true),
+        &|_| {
+            SubjectHeading::Database(DatabaseHeading::loaded(
+                parsed[1].as_deref().unwrap(),
+                false,
+                2,
+                true,
+            ))
+        },
         false,
-        &parsed,
-        None,
+        (&parsed, None),
         AlignIds::NONE,
-        &hits[&1],
-        &[1, 2],
+        (&hits[&1], &[1, 2]),
         0..2,
         None,
         &mut crate::report::query_warnings::ReportHooks::new(
@@ -1623,6 +1626,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        strandless_query_rows: Vec::new(),
         seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };

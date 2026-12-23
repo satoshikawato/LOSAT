@@ -520,6 +520,22 @@ the CPU count at once; pass `-- --test-threads N` on a busy machine.
 A helper directory module (`run_local_support/`, `reach_support/`) is compiled once per file that
 declares it, so a `static` in it is per copy, and a name it makes needs `module_path!()`.
 
+The tables of rows frozen from NCBI BLAST+ 2.17.0 that `masker_fixtures.rs` runs from `cases.tsv`
+(dustmasker, segmasker, windowmasker, convert2blastmask and blast_formatter) are one per program:
+`<program>/cases.tsv`, then each file `<program>/cases.d/<name>.tsv` in the byte order of the names, all
+of one form (`<name>`, a tab, the arguments as shell words), with the outputs in
+`<program>/ncbi/<name>.{out,err,rc}` (blast_formatter's `streams.tsv` stays a table of its own, without
+a `cases.d/`);
+the table of the mask FASTA reader's unit test, `dustmasker/reader/`, is made of the same files (its rows
+name the program too). Add new rows in a file of your own,
+`<program>/cases.d/<item>.tsv` (one file name: a branch name has its `/` written `-`), not at the end of
+`cases.tsv`: rows that every pull request added at the end of `cases.tsv` made the other open ones
+conflict there whenever one merged. Give each
+row a name no other row has, the name of its outputs: a name that an earlier row has, in `cases.tsv` or in
+`cases.d/`, fails the tests and names both rows (a row whose name a later row took ran never). `cases.d/` holds only `.tsv` files; another file there fails the tests, so that no row is
+left out unread. `case_table_support/mod.rs` lists the files for both tests, and
+`windowmasker/make_fixtures.py` freezes the rows of the same files.
+
 Coverage: Nightly's `coverage (k/4)` jobs run the test set of ci.yml's `rust-tests`
 (`cargo llvm-cov nextest --all-features --partition count:k/4`), and `coverage report` adds the shards'
 lcov files (`coverage_summary.py`, tested by `test_coverage_summary.py`) into the line and function
@@ -534,6 +550,36 @@ component) ran the tests 6.3 times as long as `cargo nextest run` (2026-11-07, 8
 32-core machine); set `LLVM_PROFILE_FILE_NAME=LOSAT-%8m.profraw` as the jobs do, or its default writes
 one profile file per process (29 GB for the whole test set). Profile files of an earlier run stay in the
 target directory and are counted again; `cargo llvm-cov clean --profraw-only` removes them.
+
+## Conflict markers
+
+`check_conflict_markers.py` (tested by `test_check_conflict_markers.py`) fails `rust lint`, as its
+first check, and the dev quick check when a line of a file Git tracks is a conflict marker as Git's
+merge writes it: a line that starts with exactly seven `<`, `|` or `>` and then a space or nothing,
+or a line of exactly seven `=` inside such a conflict (a line end of CR LF counts as LF). Seven is
+Git's default marker size; in a file whose `conflict-marker-size` attribute is a decimal number from
+1 to 2147483647 (as Git 2.48 and later read it), that number takes its place. It prints
+`file:line:` and the kind of each marker, followed by `(marker size N)` when N is not 7. It reads
+the files `git ls-files` lists, except symlinks, files whose `merge` attribute is unset or `binary`
+(the `binary` attribute macro unsets it), and files with a NUL byte in their first 8000 bytes (Git's
+test for binary content, which Git's merge applies to each version it merges; the check applies it
+to the file as it is). Files with `merge=union` are read. A Markdown or reStructuredText underline
+of seven `=` outside a conflict passes. A fixture that must keep marker lines gets `-merge` or
+`binary` in a `.gitattributes`, which the check skips. A document that shows a conflict gets a
+`conflict-marker-size` other than the number of `<`, `|`, `=` or `>` its example lines start with
+(such as 10 for lines of seven), so that Git keeps merging it as text and those lines are no
+markers at that size. Resolve the conflict and commit; a script that runs
+`git merge-tree --write-tree` reads its exit status first (1 means conflicts, and the tree it wrote
+holds the markers).
+
+A file that `git ls-files` lists also fails, as
+`file: conflict-marker-size=<value> is read differently by Git versions; set it to a number from 1
+to 2147483647 (or remove it, for 7) in the .gitattributes line that sets it for this file`,
+when Git 2.47 and earlier can take its `conflict-marker-size` as another size than Git 2.48 does.
+Those versions read the value with C's atoi: the number at its start, whatever follows (`10x` is 10
+there and 7 since Git 2.48), and for a number outside C's int a result that C does not define
+(with glibc, `4294967306` is 10). Values that both read alike, such as `10`, `abc` or `0`, do
+not fail.
 
 ## Python tool tests
 

@@ -1,6 +1,6 @@
 # d63pv: two PDB records whose Seq-align ids match, apart before a sort (line WQA D63-sh1, DBID pv6)
 
-Rows `db.d63pv.*` (`tests/db_search_manifest/{blastp,blastx,tblastn,blastn,tblastx}.d63pv.tsv`). Each database holds three protein records, in OID order
+Rows `db.d63pv.*` (`tests/db_search_manifest/{blastp,blastx,tblastn,blastn,tblastx,psiblast}.d63pv.tsv`). Each database holds three protein records, in OID order
 `pdb|1ABC|` (a blank chain), `gb|JHT00002.1|` and `pdb|1ABC|A`; NCBI's `CPDB_seq_id::Match` takes a blank chain for any
 chain, so the first and third records' Seq-align ids match. They are not neighbours in the search's hit list (the gb record
 scores between them), so LOSAT does not refuse them (`common::database::refuse_joined_hits`), but `-sorthits 2` and `4`
@@ -22,5 +22,17 @@ put them next to each other, and NCBI's description table and alignments join th
   then scores above `pdb|1ABC|`'s, so the unsorted list is `pdb|1ABC|A`, JHT, `pdb|1ABC|` (apart; against `nv6` or a
   back-translated `pv7` the two pdb records are neighbours before the sort, where NCBI joins them and LOSAT refuses them), and
   `-sorthits 2` and `4` put JHT first and the two pdb records next to each other, which NCBI joins.
+
+- `pdb.faa` and `pdb.fna`: the two pdb records of `pv6.fa` and `nv6.fa` alone (`pdb|1ABC|` first), so that they are neighbours
+  in a `-subject` set, which NCBI joins into one hit. With `nv6.fa` they are the `-subject` sets of rows of a PSSM query of the
+  molecule `other` (the query is `../../fixtures/pssm/d63pv_q_other.asn.gz`): `pdb.fna` of `db.d63pv.tblastn.oth_pdb_s0`,
+  `pdb.faa` of `db.d63pv.psiblast.oth_pdb` and `nv6.fa` of `db.d63pv.tblastn.oth_subj_s2`; the rows `db.d63pv.tblastn.oth_s2`
+  and `oth_s4` search the database `nv6`. In each, NCBI writes its line in place of each alignment, naming the subject of each
+  HSP's own Seq-align.
+- `p81` (protein): `pv6.fa` with `pdb|1ABC|`'s title removed (`p81.fa`) and that sequence given the taxid 9606 (`p81.taxmap`), for
+  the rows `db.d63pv.blastp.p81*` (`blastp.d63pv.tsv`): with `BLASTDB=tests/blast_formatter/in/6hd_tax81`, whose name for 9606
+  NCBI cannot decode, NCBI cannot make that untitled sequence's heading and writes its line in place of each of its alignments;
+  after `-sorthits 2` the HSPs of `pdb|1ABC|A` in the joined hit try their own heading, which NCBI makes. Made with
+  `makeblastdb -in p81.fa -dbtype prot -parse_seqids -blastdb_version 5 -title p81 -out p81 -taxid_map p81.taxmap`.
 
 Made with NCBI BLAST+ 2.17.0: `makeblastdb -in pvN.fa -dbtype prot -parse_seqids -blastdb_version 5 -title pvN -out pvN` (`nv6`, `nv8`: `-dbtype nucl`).

@@ -91,6 +91,13 @@ pub struct PairwiseConfig {
     /// (`blast_formatter` under `-sorthits 3`, which compares the hits by those of their first
     /// HSPs: `hit_sort::HspScores::seq_evalue`); -1 for the others. Empty for every search.
     pub(crate) seq_scores: Vec<(u32, [f64; 2])>,
+    /// The query's HSPs, by index in the query's hits (`HspIndex`) in increasing order, whose
+    /// translated query row has a strand other than plus and minus in its archive's Seq-align
+    /// (unknown, both, both-rev, other or none: `blast_formatter` of a crafted archive of BLASTX
+    /// or TBLASTX): their rows show the plus frame of the row's low end (as a plus row's), and
+    /// the query-anchored formats group them under the minus frame of its high end
+    /// (`query_anchored::HspStrands::strandless_query`). Empty for every search.
+    pub(crate) strandless_query_rows: Vec<u32>,
     /// The Seq-align ids of the query's HSPs, by index in the query's hits (`HspIndex`): each
     /// entry the id of the HSPs from its index to the next entry's, in increasing order
     /// (`seq_align_ids_match`). NCBI's alignment display asks whether each alignment's id
@@ -151,6 +158,7 @@ impl Default for PairwiseConfig {
             global: false,
             table_values: Vec::new(),
             seq_scores: Vec::new(),
+            strandless_query_rows: Vec::new(),
             seq_align_ids: Vec::new(),
             rows_nucleotide: None,
         }
@@ -198,27 +206,6 @@ impl PairwiseConfig {
         self.rows_nucleotide
             .unwrap_or_else(|| self.nucleotide_display())
     }
-
-    /// The Seq-id text of NCBI's line in place of each alignment of the subject `s_idx` where the
-    /// query's sequence cannot be read (`UnreadableQuery`); `None` for a readable query.
-    fn unreadable_query_id(
-        &self,
-        parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-        s_idx: u32,
-    ) -> Option<Vec<u8>> {
-        self.unreadable_query
-            .as_ref()
-            .map(|query| query.skipped_id(parsed, s_idx))
-    }
-
-    /// The OIDs that the ids of an unreadable query's lines read (`UnreadableQuery::oids`), for
-    /// the line of each HSP skipped before the display (`write_hsp_skipped`), whose subject can be
-    /// another than the heading's.
-    fn unreadable_query_oids(&self) -> Option<&[u32]> {
-        self.unreadable_query
-            .as_ref()
-            .and_then(|query| query.oids.as_deref())
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:108-140
@@ -231,7 +218,8 @@ impl PairwiseConfig {
 /// `Sequence with id <id> no longer exists in database...alignment skipped` for each HSP, no
 /// heading and no score lines: the same line as where a heading's title cannot be made
 /// (`write_skipped_alignment`), for every subject, so the Seq-id text of each subject's
-/// Seq-align id is the one thing to know of it (`skipped_id`).
+/// Seq-align id is the one thing to know of it (`skipped_id`), each HSP's that of its own
+/// subject (`write_part`).
 #[derive(Clone, Debug, Default)]
 pub struct UnreadableQuery {
     /// The OIDs of a database's listed subjects by subject index (`ListedSubjects::ordinals` in
@@ -251,6 +239,47 @@ impl UnreadableQuery {
         s_idx: u32,
     ) -> Vec<u8> {
         subject_skipped_id(parsed, self.oids.as_deref(), s_idx)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+    /// The lines in place of the alignments of the HSPs `part` of a hit (`hits`, `hsp_indices`;
+    /// `protein`: BLASTP's and PSIBLAST's, not TBLASTN's): each HSP's line names the Seq-id text of
+    /// its own Seq-align (the catch writes the subject row's Seq-id of the alignment that threw),
+    /// the id of its own subject (`skipped_id` of `hit.s_idx`), so that in a hit of sequences
+    /// whose ids `Match` (`QuerySections::joins`, `rejoins`) the HSPs of each sequence name that
+    /// sequence.
+    /// Written by `write_subject_alignments_part` with each subject's `DatabaseHeading::Skipped`
+    /// (no heading started, `HeadingStarts::Never`), so the probe marks one empty heading for each
+    /// subject tried, as for a load that throws.
+    #[allow(clippy::too_many_arguments)]
+    fn write_part<W: Write>(
+        &self,
+        writer: &mut W,
+        probe: Option<&mut FormatProbe<'_>>,
+        protein: bool,
+        parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        (hits, hsp_indices): (&[&PairwiseHit], &[HspIndex]),
+        part: std::ops::Range<usize>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
+    ) -> io::Result<()> {
+        let mut ids = std::collections::BTreeMap::new();
+        for s_idx in hits.iter().map(|hit| hit.hit.s_idx) {
+            ids.entry(s_idx)
+                .or_insert_with(|| self.skipped_id(parsed, s_idx));
+        }
+        write_subject_alignments_part(
+            writer,
+            probe,
+            &|s_idx| SubjectHeading::Database(DatabaseHeading::Skipped(&ids[&s_idx])),
+            protein,
+            (parsed, self.oids.as_deref()),
+            AlignIds::NONE,
+            (hits, hsp_indices),
+            part,
+            None,
+            place,
+            |_, _, _| unreachable!("a skipped alignment is written by its line"),
+        )
     }
 }
 
@@ -499,15 +528,21 @@ pub struct PairwiseHit {
     pub sum_n: Option<SumN>,
     /// The columns (0-based) of `subject_seq` whose letter is a stored gap character (`-`,
     /// NCBIstdaa 0, which makeblastdb stores for a `-` of a protein FASTA): residues of the
-    /// subject that the row shows as the letter of a gap. Empty when the subject holds none.
+    /// subject that the row shows as the letter of a gap. In blast_formatter also a column that
+    /// the Seq-align gives the row past the end of the Bioseq read for it, which the row shows as
+    /// `-`: from the fills of `AlnMap::whole_aln_row` for a row of width 1 whose letters cannot
+    /// hold `-` (`RowSequence::gap_letters` unset), else from the scan of its letters
+    /// (`stored_gap_columns` there). Empty when the subject holds none.
     /// NCBI counts the coordinates of the rows by the Dense-seg, where these columns are
     /// residues (`write_hsp_rows`).
-    pub subject_stored_gaps: Vec<u32>,
+    pub subject_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// The columns (0-based) of `query_seq` whose letter is the gap residue of the query (`-` of
     /// ncbieaa, 0 of ncbistdaa, which a PSSM query of `-in_pssm` can hold): residues of the query
     /// that the row shows as the letter of a gap, as `subject_stored_gaps` are the subject's.
-    /// Empty when the query holds none.
-    pub query_stored_gaps: Vec<u32>,
+    /// In blast_formatter also a column that the Seq-align gives the row past the end of the
+    /// Bioseq read for it, as for `subject_stored_gaps` (the fills of `AlnMap::whole_aln_row`, or
+    /// `stored_gap_columns` there). Empty when the query holds none.
+    pub query_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// How the reports compare the letters of `query_seq` (`row_letters::QueryCase`): a record's
     /// row, whose lower case is a mask, or a PSSM query's Bioseq letters as they are.
     pub(crate) query_case: super::row_letters::QueryCase,
@@ -750,7 +785,7 @@ fn seen_row_range(
 fn read_row_range<'a>(
     remaps: bool,
     mut oids: impl Iterator<Item = &'a HitKey>,
-    grouped: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
+    grouped: &rustc_hash::FxHashMap<HitKey, Vec<&PairwiseHit>>,
     row: AlignRow,
 ) -> Option<RowRangeError> {
     oids.find_map(|oid| {
@@ -870,7 +905,7 @@ fn sort_stop(
     sort: super::hit_sort::ReportSort,
     remaps: bool,
     order: &[HitKey],
-    grouped: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
+    grouped: &rustc_hash::FxHashMap<HitKey, Vec<&PairwiseHit>>,
 ) -> Option<EmptyRowsStop> {
     // Whether the subject holds an HSP with empty rows that the mapper rewrote: its Dense-seg
     // throws.
@@ -936,8 +971,8 @@ impl From<Hit> for PairwiseHit {
             subject_title: None,
             comp_adjust_method: None,
             sum_n: None,
-            subject_stored_gaps: Vec::new(),
-            query_stored_gaps: Vec::new(),
+            subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+            query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
             query_case: Default::default(),
             seqalign_num_ident: seqalign_num_ident as i64,
             edge: PairwiseEdge::Normal,
@@ -1171,7 +1206,7 @@ pub fn write_subject_header<W: Write>(
 /// The alignments of the HSPs `part` of the hit's (`hits`, `hsp_indices`; the heading with the
 /// first); the parts of `0..hits.len()` in order write its bytes (`x_pairwise_par`'s pieces). The
 /// heading of each subject is `heading_of` of its index (a `-subject` record's, as above, or a
-/// database sequence's, `write_database_subject_alignments_part`). Each HSP shown tries the heading
+/// database sequence's, `write_database_subject_heading`). Each HSP shown tries the heading
 /// of its own subject until one is made (`x_pairwise_par::heading_state`, the one owner of the
 /// hit's headings): in a hit of subjects whose ids `Match` (`QuerySections::joins`), the HSPs of
 /// another subject after a heading that throws try that subject's heading, which may be made. A
@@ -1488,7 +1523,7 @@ fn group_heading<'g>(
 /// The alignments of the HSPs `part` of hit `key` of `group` (its heading with the first): the
 /// heading, that of the subject of the hit's first shown HSP (`QueryGroup::heading_subject`), is
 /// `heading_of(key, s_idx)` of that subject `s_idx` (a database heading or a `-subject` record's,
-/// `write_database_subject_alignments_part`, `write_subject_alignments_part`; `records`: the
+/// `write_database_subject_heading`, `write_subject_alignments_part`; `records`: the
 /// `-subject` records' parsed Seq-ids), or of another subject the hit shows whose HSP tries its
 /// own heading after one that throws (`x_pairwise_par::heading_state`), each HSP by `write_hsp`. With `-html` (`config.html`, the
 /// report's links) the heading's rank counts the headings of the subjects before it
@@ -1618,22 +1653,15 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
     place: super::query_warnings::ReportHook<'_, '_, W>,
     decoration: &D,
 ) -> io::Result<()> {
-    let s_idx = group.heading_subject(key);
-    if let Some(id) = config.unreadable_query_id(parsed_subjects, s_idx) {
-        return write_database_subject_alignments_part(
+    if let Some(query) = &config.unreadable_query {
+        return query.write_part(
             writer,
             probe,
-            DatabaseHeading::Skipped(&id),
             true,
             parsed_subjects,
-            config.unreadable_query_oids(),
-            AlignIds::NONE,
-            &group.subject_hits[&key],
-            &group.subject_hit_indices[&key],
+            (&group.subject_hits[&key], &group.subject_hit_indices[&key]),
             part,
-            None,
             place,
-            |_, _, _| unreachable!("a skipped alignment is written by its line"),
         );
     }
     write_subject_part(
@@ -1679,58 +1707,6 @@ fn write_heading_lines<W: Write>(
     writeln!(writer)
 }
 
-/// The alignments of one database subject (an `-db` search) in outfmt 0: each HSP by
-/// `write_hsp`, the first one after the subject's heading. The heading of a sequence that
-/// has a BLAST definition line with the id `gnl|BL_ORD_ID|n` is `>` and the stored title
-/// (no id and no space), or the title that `GenerateDefline` makes when the stored one is
-/// empty, wrapped as every heading, then `Length=`. `probe` marks the heading and each
-/// HSP without changing the written bytes.
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2249-2254
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2383-2386
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2421-2422
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2461-2479
-/// Nothing was written after `>` for a `BL_ORD_ID` id, so `tellp()` is 1 and no space
-/// follows it. A stored title is a VisibleString (bytes from ' ' to '~'); the title that
-/// `GenerateDefline` makes of an empty one from a name of the taxonomy database that NCBI
-/// cannot decode throws, and NCBI's line in place of each alignment is written instead
-/// (`DatabaseHeading::skipped_id`). `protein` is the database's molecule type (BLASTP and
-/// BLASTN share this heading).
-///
-/// The alignments of the HSPs `part` of the subject's (the heading `title` with the first) by
-/// `write_subject_alignments_part`, every HSP's heading `title` (one subject's hit, or every
-/// alignment's line where the query cannot be read, `DatabaseHeading::Skipped`).
-#[allow(clippy::too_many_arguments)]
-fn write_database_subject_alignments_part<W: Write>(
-    writer: &mut W,
-    probe: Option<&mut FormatProbe<'_>>,
-    title: DatabaseHeading<'_>,
-    protein: bool,
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    oids: Option<&[u32]>,
-    align_ids: AlignIds<'_>,
-    hits: &[&PairwiseHit],
-    hsp_indices: &[HspIndex],
-    part: std::ops::Range<usize>,
-    html: Option<HtmlHeading<'_>>,
-    place: super::query_warnings::ReportHook<'_, '_, W>,
-    write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
-) -> io::Result<()> {
-    write_subject_alignments_part(
-        writer,
-        probe,
-        &|_| SubjectHeading::Database(title),
-        protein,
-        (parsed, oids),
-        align_ids,
-        (hits, hsp_indices),
-        part,
-        html,
-        place,
-        write_hsp,
-    )
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
 /// The Seq-align ids of a query's HSPs that a report holds (`PairwiseConfig::seq_align_ids`):
 /// NCBI's line in place of an alignment (`write_skipped_alignment`) names the subject row of
@@ -1774,9 +1750,9 @@ fn write_hsp_skipped<W: Write>(
 /// NCBI names the subject row of that alignment's own Seq-align (`CAlnVec::GetSeqId` of row 1,
 /// `GetSeqIdString`), so the line names the Seq-align id where the report holds it
 /// (`align_ids`), else `id`, the Seq-id text of the HSP's own subject: for an HSP skipped before
-/// the display (`write_hsp_skipped`), or for one whose try of its own subject's heading throws
+/// the display (`write_hsp_skipped`), for one whose try of its own subject's heading throws
 /// (`write_subject_alignments_part`, `DatabaseHeading::skipped_id`, `Subject_N` of a `-subject`
-/// record).
+/// record), or for every HSP where the query cannot be read (`UnreadableQuery::write_part`).
 fn write_skipped_alignment<W: Write>(
     writer: &mut W,
     (align_ids, hsp): (AlignIds<'_>, HspIndex),
@@ -1995,10 +1971,25 @@ pub fn stored_source(
         .unwrap_or(&super::defline::UNNAMED_SOURCE)
 }
 
-/// The heading `heading` of database sequence `s_idx`'s alignments
-/// (`write_database_subject_alignments_part`): its definition-line lines (`DatabaseHeading::write_lines`), then `Length=` when the length (`length`) is
-/// known, and one blank line; or nothing, and the Seq-id text of NCBI's line in place of each
-/// alignment, where NCBI cannot make the heading's title.
+/// The heading `heading` of database sequence `s_idx`'s alignments (a `-db` search's subject,
+/// `SubjectHeading::Database`, written by `write_subject_alignments_part` before the first HSP
+/// shown): its definition-line lines (`DatabaseHeading::write_lines`), then `Length=` when the
+/// length (`length`) is known, and one blank line; or nothing, and the Seq-id text of NCBI's line
+/// in place of each alignment, where NCBI cannot make the heading's title. The heading of a
+/// sequence that has a BLAST definition line with the id `gnl|BL_ORD_ID|n` is `>` and the stored
+/// title (no id and no space), or the title that `GenerateDefline` makes when the stored one is
+/// empty, wrapped as every heading.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2249-2254
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2383-2386
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2421-2422
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2461-2479
+/// Nothing was written after `>` for a `BL_ORD_ID` id, so `tellp()` is 1 and no space
+/// follows it. A stored title is a VisibleString (bytes from ' ' to '~'); the title that
+/// `GenerateDefline` makes of an empty one from a name of the taxonomy database that NCBI
+/// cannot decode throws, and NCBI's line in place of each alignment is written instead
+/// (`DatabaseHeading::skipped_id`). `protein` is the database's molecule type (BLASTP and
+/// BLASTN share this heading).
 fn write_database_subject_heading<W: Write>(
     writer: &mut W,
     heading: DatabaseHeading<'_>,
@@ -2959,7 +2950,7 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
     writer: &mut W,
     subject_order: (&[HitKey], &dyn Fn(HitKey) -> u32),
     last_row_counted: bool,
-    subject_hits: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
+    subject_hits: &rustc_hash::FxHashMap<HitKey, Vec<&PairwiseHit>>,
     // The rows taken from their first Seq-align's scores (`GivenRows`).
     given: GivenRows<'_>,
     subject_labels: &[DescriptionLabel],
@@ -3675,14 +3666,8 @@ fn write_blastp_final_footer<W: ReportWrite>(
         )?,
     }
     write_matrix_line(writer, report.matrix_name.as_deref())?;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2288 (cited at
-    // `write_blastn_final_footer`): with `options.GetGappedMode()` true it writes "Gap Penalties: ".
     if report.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, report.gap_extend
-        )?;
+        write_gap_penalties(writer, report.gap_open, 2 * i64::from(report.gap_extend))?;
     }
     write_epilog_end(
         writer,
@@ -3690,6 +3675,31 @@ fn write_blastp_final_footer<W: ReportWrite>(
         report.window_size as i64,
         html,
     )
+}
+
+/// The `Gap Penalties` line of `CBlastFormat::PrintEpilog` of formats 0-4, the one place of it for
+/// every program, which writes it in a gapped search (`GetGappedMode()`): the existence cost, an
+/// `int`, then the extension, a double (the extension cost, or BLASTN's value for an extension
+/// cost of 0, `write_blastn_final_footer`) written with the stream's default format (`%g` with
+/// precision 6, `cpp_default_double`): an extension cost of 999999 is `999999`, one of 1000000
+/// `1e+06`, one of 1234567 `1.23457e+06` (NCBI BLAST+ 2.17.0: rows `db.gpx.*` for 1000000 and
+/// 1234567, a probe for 999999). The protein programs take only the costs of their matrix's table
+/// (`Blast_KarlinBlkGappedLoadFromTables`), all below 1000000, which both forms write alike.
+/// The extension is a whole or half number, given in halves (`extension_halves`, twice it) and
+/// written from its exact digits (`g_of_halves`), the same text without float formatting.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280
+/// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_options.hpp:415-418
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3576-3646
+fn write_gap_penalties<W: Write + ?Sized>(
+    writer: &mut W,
+    gap_open: i32,
+    extension_halves: i64,
+) -> io::Result<()> {
+    let extension = g_of_halves(extension_halves);
+    write!(writer, "Gap Penalties: Existence: {gap_open}, Extension: ")?;
+    writer.write_all(extension.bytes())?;
+    writer.write_all(b"\n")
 }
 
 /// The end of `CBlastFormat::PrintEpilog` of formats 0-4, the one place of the end of their output
@@ -3948,6 +3958,7 @@ fn section_hsps(
     ),
     is_query: impl Fn(u32) -> bool,
     segments_of: impl FnMut(
+        HspIndex,
         &PairwiseHit,
         &mut super::serial::seqalign::Segments,
     ) -> super::query_anchored::HspStrands,
@@ -3984,6 +3995,7 @@ fn section_hsps_of(
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     mut segments_of: impl FnMut(
+        HspIndex,
         &PairwiseHit,
         &mut super::serial::seqalign::Segments,
     ) -> super::query_anchored::HspStrands,
@@ -4023,7 +4035,7 @@ fn section_hsps_of(
             let strands = if hit.edge == PairwiseEdge::NoSegments {
                 super::serial::seqalign::no_segments(&mut segments)
             } else {
-                segments_of(hit, &mut segments)
+                segments_of(hsp, hit, &mut segments)
             };
             // A query row that is a subject's Bioseq has that subject's row (as a subject does).
             let query = match query_of(hsp) {
@@ -4131,7 +4143,7 @@ pub(crate) fn blastp_section_hsps(
         parsed,
         is_query,
         query_of,
-        |hit, segments| {
+        |_, hit, segments| {
             if nucleotide {
                 blastn_row_segments(hit, segments)
             } else {
@@ -4176,7 +4188,7 @@ pub(crate) fn blastn_section_hsps(
         parsed,
         is_query,
         query_of,
-        blastn_row_segments,
+        |_, hit, segments| blastn_row_segments(hit, segments),
     )
 }
 
@@ -4213,15 +4225,38 @@ pub(crate) fn blastx_section_hsps(
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
+    strandless: &[u32],
 ) -> super::query_anchored::Hsps {
+    // The query's record, in which `blastx_row_segments` makes each HSP's rows (the hits' own).
     section_hsps(
-        super::query_anchored::Hsps::of_translated_query(),
+        super::query_anchored::Hsps::of_translated_query(group_query_length(group)),
         num_alignments,
         group,
         parsed,
         is_query,
-        blastx_row_segments,
+        |hsp, hit, segments| {
+            let strands = blastx_row_segments(hit, segments);
+            query_row_strands(strandless, hsp, hit, hit.hit.query_length, strands)
+        },
     )
+}
+
+/// The strands of the HSP `hit` of a translated query (by index `hsp` in the query's hits), as
+/// its row segments give them (`strands`): `HspStrands::strandless_query` where its query row
+/// has a strand other than plus and minus (`strandless`: `PairwiseConfig::strandless_query_rows`),
+/// in the query's record of `query_length` nucleotides.
+fn query_row_strands(
+    strandless: &[u32],
+    hsp: HspIndex,
+    hit: &PairwiseHit,
+    query_length: usize,
+    strands: super::query_anchored::HspStrands,
+) -> super::query_anchored::HspStrands {
+    if u32::try_from(hsp).is_ok_and(|hsp| strandless.binary_search(&hsp).is_ok()) {
+        strands.strandless_query(hit.hit.q_start.max(hit.hit.q_end), query_length)
+    } else {
+        strands
+    }
 }
 
 /// The Dense-seg segments of a BLASTX HSP, for its rows in outfmt 0 (`write_blastx_alignment`)
@@ -4302,7 +4337,7 @@ fn tblastx_row_segments(
 fn described_row_range(
     remaps: bool,
     descriptions: &[HitKey],
-    grouped: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
+    grouped: &rustc_hash::FxHashMap<HitKey, Vec<&PairwiseHit>>,
 ) -> Option<RowRangeError> {
     descriptions.iter().find_map(|oid| {
         let hits = &grouped[oid];
@@ -4320,7 +4355,7 @@ fn described_row_range(
 pub(super) fn table_reads_throw(
     reads: super::subject_scores::RowReads,
     key: HitKey,
-    grouped: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
+    grouped: &rustc_hash::FxHashMap<HitKey, Vec<&PairwiseHit>>,
 ) -> bool {
     use super::subject_scores::RowReads;
     match reads {
@@ -4398,6 +4433,7 @@ fn blastx_anchored_stop(
             group,
             (&[], None),
             |_| false,
+            &config.strandless_query_rows,
         ))?;
     Ok(frees.then_some(EmptyRowsStop::MergeFreesSegment))
 }
@@ -4466,7 +4502,7 @@ pub(crate) fn tblastn_section_hsps(
         group,
         parsed,
         is_query,
-        tblastn_row_segments,
+        |_, hit, segments| tblastn_row_segments(hit, segments),
     )
 }
 
@@ -4485,14 +4521,18 @@ pub(crate) fn tblastx_section_hsps(
     ),
     is_query: impl Fn(u32) -> bool,
     query_length: usize,
+    strandless: &[u32],
 ) -> super::query_anchored::Hsps {
     section_hsps(
-        super::query_anchored::Hsps::of_translated_nucleotides(),
+        super::query_anchored::Hsps::of_translated_nucleotides(query_length),
         num_alignments,
         group,
         parsed,
         is_query,
-        |hit, segments| tblastx_row_segments(hit, query_length, segments),
+        |hsp, hit, segments| {
+            let strands = tblastx_row_segments(hit, query_length, segments);
+            query_row_strands(strandless, hsp, hit, query_length, strands)
+        },
     )
 }
 
@@ -4501,8 +4541,9 @@ pub(crate) fn tblastx_section_hsps(
 /// NCBI BLAST+ crashes on): an HSP of length 0 among the section's aligned subjects, `rows` the
 /// rows of the call's hits in the final order (with the `seq_` scores of an archive's, which
 /// `-sorthits 3` compares: `PairwiseConfig::seq_scores`), `parsed` the subjects with parsed Seq-ids
-/// by subject index, whose hits join as the report's (`section_joins`), and `found` the records that
-/// the query's report writes in its subjects' places (as `blastp_section_aborts`').
+/// by subject index, whose hits join as the report's (`db_subject::rank_search_joins`), and
+/// `found` the records that the query's report writes in its subjects' places (as
+/// `blastp_section_aborts`').
 pub(crate) fn blastp_section_frees(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
@@ -4523,7 +4564,7 @@ pub(crate) fn blastp_section_frees(
         q_idx,
         rows,
         subject_titles,
-        section_joins(parsed),
+        crate::report::db_subject::rank_search_joins(parsed),
     ) else {
         return Ok(false);
     };
@@ -4537,33 +4578,6 @@ pub(crate) fn blastp_section_frees(
     ))
 }
 
-/// The join of the hits of a query-anchored section that LOSAT models before its reports
-/// (`section_aborts`, `blastp_section_frees`), `parsed` the subjects with parsed Seq-ids by
-/// subject index: the report's own (`QuerySections::joins` of the writers,
-/// `db_subject::rank_joins_in_hit`), so that a `-num_alignments` cut falls where the report's does
-/// (`QueryGroup::aligned`): copies of one database record and `-subject` records whose Seq-align
-/// ids match each show in the first one's hit, and after a sort the subjects whose Seq-align ids
-/// match continue it (`QuerySections::rejoins`, `db_subject::rank_rejoins_in_hit`).
-fn section_joins(
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-) -> (
-    impl Fn(u32, u32) -> bool + '_,
-    impl Fn(u32, u32) -> bool + '_,
-) {
-    (
-        |previous: u32, s_idx: u32| {
-            crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
-        },
-        |previous: u32, s_idx: u32| {
-            crate::report::db_subject::rank_rejoins_in_hit(
-                parsed,
-                previous as usize,
-                s_idx as usize,
-            )
-        },
-    )
-}
-
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx`
 /// (`query_anchored::merge_stop`: `MergeStop::Aborts`), `rows` the rows of its hits in the final
 /// order: the section of the report (`QuerySections::alignments`), whose group is sorted by
@@ -4573,8 +4587,8 @@ fn section_joins(
 /// `-parse_deflines`: a `-subject` record, or a database sequence for which the scope of the query
 /// finds the query's own Bioseq, line RG item X7-3), so that the refusal comes before the first
 /// byte of the call's reports (in a block search, of the query's block). The hits
-/// join as the report's (`section_joins` of `parsed`, the subjects with parsed Seq-ids by subject
-/// index, which `hsps_of` passes on to the section's HSPs as the report does).
+/// join as the report's (`db_subject::rank_search_joins` of `parsed`, the subjects with parsed
+/// Seq-ids by subject index, which `hsps_of` passes on to the section's HSPs as the report does).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn section_aborts(
     view: PairwiseView,
@@ -4622,7 +4636,7 @@ pub(crate) fn section_merge_stop(
         q_idx,
         rows,
         subject_titles,
-        section_joins(parsed),
+        crate::report::db_subject::rank_search_joins(parsed),
     ) else {
         return Ok(None);
     };
@@ -4669,7 +4683,7 @@ pub(crate) fn refuse_other_row_section(
         q_idx,
         rows,
         subject_titles,
-        section_joins(parsed),
+        crate::report::db_subject::rank_search_joins(parsed),
     ) else {
         return Ok(());
     };
@@ -4924,20 +4938,14 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_joins_in_hit(
-            self.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        let (joins, _) = crate::report::db_subject::rank_search_joins(self.parsed_subjects);
+        joins(previous, s_idx)
     }
 
-    /// The subjects' Seq-align ids match (`db_subject::rank_rejoins_in_hit`).
+    /// After a sort, the subjects' Seq-align ids match (`db_subject::rank_search_joins`).
     fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_rejoins_in_hit(
-            self.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        let (_, rejoins) = crate::report::db_subject::rank_search_joins(self.parsed_subjects);
+        rejoins(previous, s_idx)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -5319,7 +5327,7 @@ fn write_description_table<W: Write>(
     writer: &mut W,
     (described, subject_of): (&[HitKey], &dyn Fn(HitKey) -> u32),
     last_row_counted: bool,
-    subject_hits: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
+    subject_hits: &rustc_hash::FxHashMap<HitKey, Vec<&PairwiseHit>>,
     given: GivenRows<'_>,
     show_sum_n: bool,
     columns: Option<SortColumns>,
@@ -5589,7 +5597,7 @@ pub(crate) fn is_sort_column_refusal(error: &anyhow::Error) -> bool {
 #[derive(Clone, Copy)]
 pub(crate) struct GivenRows<'a> {
     values: &'a [(u32, super::serial::seqalign_read::TableValues)],
-    first: Option<&'a std::collections::HashMap<HitKey, Vec<HspIndex>>>,
+    first: Option<&'a rustc_hash::FxHashMap<HitKey, Vec<HspIndex>>>,
 }
 
 impl<'a> GivenRows<'a> {
@@ -5603,7 +5611,7 @@ impl<'a> GivenRows<'a> {
 
     pub(crate) fn of(
         values: &'a [(u32, super::serial::seqalign_read::TableValues)],
-        first: &'a std::collections::HashMap<HitKey, Vec<HspIndex>>,
+        first: &'a rustc_hash::FxHashMap<HitKey, Vec<HspIndex>>,
     ) -> Self {
         Self {
             values,
@@ -5723,12 +5731,23 @@ fn finds_no_bioseq(
 /// hit (`QueryGroup::subject_hits`): which `FoundRecords` asks for where a writer has the group
 /// and not the query.
 pub(crate) fn group_query(group: &super::x_pairwise_par::QueryGroup<'_>) -> usize {
+    group_first_hit(group).map_or(0, |hit| hit.hit.q_idx as usize)
+}
+
+/// The length of the query's record that the hits of `group` give (`Hit::query_length`, one
+/// query's: BLASTX's, the Bioseq that NCBI's scope finds for the query), read as `group_query`
+/// reads the query.
+fn group_query_length(group: &super::x_pairwise_par::QueryGroup<'_>) -> usize {
+    group_first_hit(group).map_or(0, |hit| hit.hit.query_length)
+}
+
+/// The first hit of the first subject of `group` (`QueryGroup::subject_hits`).
+fn group_first_hit<'h>(group: &super::x_pairwise_par::QueryGroup<'h>) -> Option<&'h PairwiseHit> {
     group
         .subject_order
         .first()
         .and_then(|s_idx| group.subject_hits.get(s_idx))
-        .and_then(|hits| hits.first())
-        .map_or(0, |hit| hit.hit.q_idx as usize)
+        .and_then(|hits| hits.first().copied())
 }
 
 /// A record by (the call's query, subject index), ascending (`FoundRecords`).
@@ -6222,10 +6241,10 @@ fn write_blastn_description_table<W: Write>(
     writer: &mut W,
     described: (&[HitKey], &dyn Fn(HitKey) -> u32),
     last_row_counted: bool,
-    subject_hits: &std::collections::HashMap<HitKey, Vec<&PairwiseHit>>,
+    subject_hits: &rustc_hash::FxHashMap<HitKey, Vec<&PairwiseHit>>,
     // The rows taken from their first Seq-align's scores (`GivenRows`).
     given: GivenRows<'_>,
-    subject_titles: &std::collections::HashMap<HitKey, Vec<u8>>,
+    subject_titles: &rustc_hash::FxHashMap<HitKey, Vec<u8>>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     sources: &[super::defline::SourceTaxname],
     show_sum_n: bool,
@@ -6418,8 +6437,10 @@ fn write_query_footer<W: crate::report::ostream::ReportWrite>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2261-2279
 // The word threshold and the window size are 0 for blastn (blast_format.cpp:2281-2288),
-// so those lines are not printed. The extension is a whole or half number, which the
-// C++ stream and Rust print alike (`2`, `2.5`).
+// so those lines are not printed. The extension is the extension cost, or for a cost of 0
+// in the tasks megablast and blastn (`zero_gap_extension_formula`) the reward less twice the
+// penalty, halved; `write_gap_penalties` takes it in halves and writes it as the stream writes
+// a double (`2.5`, `1e+06`).
 fn write_blastn_final_footer<W: ReportWrite>(
     writer: &mut W,
     report: &BlastnPairwiseReport,
@@ -6440,17 +6461,13 @@ fn write_blastn_final_footer<W: ReportWrite>(
         report.reward, report.penalty
     )?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2288
-    let gap_extension = if report.zero_gap_extension_formula && report.gap_extend == 0 {
-        f64::from(-2 * report.penalty + report.reward) / 2.0
+    let extension_halves = if report.zero_gap_extension_formula && report.gap_extend == 0 {
+        i64::from(report.reward) - 2 * i64::from(report.penalty)
     } else {
-        f64::from(report.gap_extend)
+        2 * i64::from(report.gap_extend)
     };
     if report.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, gap_extension
-        )?;
+        write_gap_penalties(writer, report.gap_open, extension_halves)?;
     }
     write_epilog_end(writer, 0.0, report.window_size as i64, html)
 }
@@ -6619,20 +6636,15 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_joins_in_hit(
-            &self.report.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        let (joins, _) = crate::report::db_subject::rank_search_joins(&self.report.parsed_subjects);
+        joins(previous, s_idx)
     }
 
-    /// The subjects' Seq-align ids match (`db_subject::rank_rejoins_in_hit`).
+    /// After a sort, the subjects' Seq-align ids match (`db_subject::rank_search_joins`).
     fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_rejoins_in_hit(
-            &self.report.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        let (_, rejoins) =
+            crate::report::db_subject::rank_search_joins(&self.report.parsed_subjects);
+        rejoins(previous, s_idx)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -6762,7 +6774,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         // The HSP header: the raw score alone under matrix-only scoring (`write_score_line`).
         let raw_only = self.report.intro.matrix_only;
         // A database sequence's heading is its stored title after `>` (a `BL_ORD_ID`
-        // id is not shown), as BLASTP's (`write_database_subject_alignments_part`), or the lines
+        // id is not shown), as BLASTP's (`write_database_subject_heading`), or the lines
         // of the definition lines of one with parsed Seq-ids.
         let report = self.report;
         // A found query's record in its subject's place (line RG item X7-3, `FoundRecords`).
@@ -7217,25 +7229,85 @@ fn g_of_shortest(value: f64) -> Option<String> {
     }
     // 8 digits or more: up from a 7th digit of 5 or more (one of 5 has nonzero digits after it).
     if count > 7 && seventh >= 5 {
-        let mut i = 5;
-        loop {
-            if kept[i] < 9 {
-                kept[i] += 1;
-                break;
-            }
-            kept[i] = 0;
-            if i == 0 {
-                kept[0] = 1;
-                exponent += 1;
-                break;
-            }
-            i -= 1;
+        round_up_at_sixth_digit(&mut kept, &mut exponent);
+    }
+    let out = g_layout(value < 0.0, &kept, exponent);
+    std::str::from_utf8(out.bytes()).ok().map(String::from)
+}
+
+/// `%g` with precision 6 (`cpp_default_double`) of the double `halves / 2`, from its exact
+/// decimal, without float formatting: the digits of the whole part, then a 5 for an odd `halves`,
+/// rounded at the 6th significant digit to the nearest, a tie to an even 6th digit as glibc's
+/// `printf` rounds an exact decimal (1234565 is `1.23456e+06`, 999999.5 is `1e+06`), then laid
+/// out as `%g` lays out every double (`g_layout`): a whole value below 1000000 is its digits
+/// (`999999`), one of 1000000 `1e+06`. Every `halves` up to 2^53 in magnitude is exact as a
+/// double, whose `cpp_default_double` is the same text.
+fn g_of_halves(halves: i64) -> Bytes32 {
+    if halves == 0 {
+        // No significant digit: glibc's `%g` of 0 (a positive zero; `halves` has no sign of 0).
+        let mut out = Bytes32::default();
+        out.push(b'0');
+        return out;
+    }
+    let magnitude = halves.unsigned_abs();
+    // The exact decimal's digits, the first the most significant: the whole part's (at most 19),
+    // then the half's 5. `exponent` is the power of ten of the first.
+    let mut digits = [0u8; 20];
+    let mut count = 0;
+    let mut whole = magnitude / 2;
+    while whole > 0 {
+        digits[count] = (whole % 10) as u8;
+        whole /= 10;
+        count += 1;
+    }
+    digits[..count].reverse();
+    let mut exponent = count as i32 - 1;
+    if magnitude % 2 == 1 {
+        digits[count] = 5;
+        count += 1;
+    }
+    // The first 6 significant digits (0 past the last). Past them: up from a 7th digit above 5,
+    // or of 5 with a nonzero digit after it or an odd 6th digit (a tie goes to the even digit).
+    let mut kept = [0u8; 6];
+    kept.copy_from_slice(&digits[..6]);
+    if count > 6 {
+        let seventh = digits[6];
+        let after = digits[7..count].iter().any(|&d| d != 0);
+        if seventh > 5 || (seventh == 5 && (after || kept[5] % 2 == 1)) {
+            round_up_at_sixth_digit(&mut kept, &mut exponent);
         }
     }
+    g_layout(halves < 0, &kept, exponent)
+}
+
+/// Adds 1 at the 6th of the significant digits `kept`, the first of which is at the power of ten
+/// `exponent`: a carry out of the first (999999 up) makes them 100000 at the next power.
+fn round_up_at_sixth_digit(kept: &mut [u8; 6], exponent: &mut i32) {
+    let mut i = 5;
+    loop {
+        if kept[i] < 9 {
+            kept[i] += 1;
+            return;
+        }
+        kept[i] = 0;
+        if i == 0 {
+            kept[0] = 1;
+            *exponent += 1;
+            return;
+        }
+        i -= 1;
+    }
+}
+
+/// The text of `%g` with precision 6 of a double other than 0, an infinity or a NaN, from its
+/// sign and its 6 significant digits rounded (`kept`, the first not 0), the first at the power
+/// of ten `exponent`: the exponent form outside 10^-4 to 10^6, else the digits around a point,
+/// without trailing zeros in both forms.
+fn g_layout(negative: bool, kept: &[u8; 6], exponent: i32) -> Bytes32 {
     let digits = 6 - kept.iter().rev().take_while(|&&d| d == 0).count();
     let mut out = Bytes32::default();
     let digit = |i: usize| b'0' + kept[i];
-    if value < 0.0 {
+    if negative {
         out.push(b'-');
     }
     if !(-4..6).contains(&exponent) {
@@ -7267,10 +7339,11 @@ fn g_of_shortest(value: f64) -> Option<String> {
         (1..-exponent).for_each(|_| out.push(b'0'));
         (0..digits).for_each(|i| out.push(digit(i)));
     }
-    std::str::from_utf8(out.bytes()).ok().map(String::from)
+    out
 }
 
-/// Up to 32 bytes of text kept on the stack (`g_of_shortest`): a double in `{:e}` or in `%g`.
+/// Up to 32 bytes of text kept on the stack (`g_of_shortest`, `g_of_halves`, `g_layout`): a
+/// double in `{:e}` or in `%g`.
 #[derive(Default)]
 struct Bytes32 {
     bytes: [u8; 32],
@@ -7433,20 +7506,15 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_joins_in_hit(
-            &self.report.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        let (joins, _) = crate::report::db_subject::rank_search_joins(&self.report.parsed_subjects);
+        joins(previous, s_idx)
     }
 
-    /// The subjects' Seq-align ids match (`db_subject::rank_rejoins_in_hit`).
+    /// After a sort, the subjects' Seq-align ids match (`db_subject::rank_search_joins`).
     fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_rejoins_in_hit(
-            &self.report.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        let (_, rejoins) =
+            crate::report::db_subject::rank_search_joins(&self.report.parsed_subjects);
+        rejoins(previous, s_idx)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -7611,6 +7679,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
                 (&self.report.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
                 query_length,
+                &self.config.strandless_query_rows,
             )
         })
     }
@@ -7809,20 +7878,14 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
     // matches, that follows another is shown in its hit (`QueryGroup::new`,
     // `db_subject::joins_in_hit`).
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_joins_in_hit(
-            self.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        let (joins, _) = crate::report::db_subject::rank_search_joins(self.parsed_subjects);
+        joins(previous, s_idx)
     }
 
-    /// The subjects' Seq-align ids match (`db_subject::rank_rejoins_in_hit`).
+    /// After a sort, the subjects' Seq-align ids match (`db_subject::rank_search_joins`).
     fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_rejoins_in_hit(
-            self.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        let (_, rejoins) = crate::report::db_subject::rank_search_joins(self.parsed_subjects);
+        rejoins(previous, s_idx)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -7929,24 +7992,18 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         part: std::ops::Range<usize>,
         place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let (config, s_idx) = (self.config, group.heading_subject(key));
+        let config = self.config;
         // A PSSM query whose letters the display cannot read (`UnreadableQuery`): NCBI's line in
         // place of each alignment.
-        if let Some(id) = config.unreadable_query_id(self.parsed_subjects, s_idx) {
-            return write_database_subject_alignments_part(
+        if let Some(query) = &config.unreadable_query {
+            return query.write_part(
                 writer,
                 probe,
-                DatabaseHeading::Skipped(&id),
                 false,
                 self.parsed_subjects,
-                config.unreadable_query_oids(),
-                AlignIds::NONE,
-                &group.subject_hits[&key],
-                &group.subject_hit_indices[&key],
+                (&group.subject_hits[&key], &group.subject_hit_indices[&key]),
                 part,
-                None,
                 place,
-                |_, _, _| unreachable!("a skipped alignment is written by its line"),
             );
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3650-3668:
@@ -8390,7 +8447,7 @@ impl BlastxSections<'_> {
     /// BLASTP's, BLASTN's and TBLASTN's `-db` reports), or the lines of the definition lines of a
     /// sequence with parsed Seq-ids (also a `-subject` record's), or NCBI's line in place of each
     /// alignment where it cannot make the heading's title
-    /// (`write_database_subject_alignments_part`); a `-subject` record's is the title that
+    /// (`write_database_subject_heading`); a `-subject` record's is the title that
     /// `GenerateDefline` makes (flags 0, `write_subject_alignments_part`).
     fn write_part<W: Write>(
         &self,
@@ -8481,20 +8538,14 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
     // A copy of one record of the database, or a `-subject` record whose Seq-align id matches,
     // that follows another is shown in its hit (`QueryGroup::new`, `db_subject::joins_in_hit`).
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_joins_in_hit(
-            self.database_parsed(),
-            previous as usize,
-            s_idx as usize,
-        )
+        let (joins, _) = crate::report::db_subject::rank_search_joins(self.database_parsed());
+        joins(previous, s_idx)
     }
 
-    /// The subjects' Seq-align ids match (`db_subject::rank_rejoins_in_hit`).
+    /// After a sort, the subjects' Seq-align ids match (`db_subject::rank_search_joins`).
     fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_rejoins_in_hit(
-            self.database_parsed(),
-            previous as usize,
-            s_idx as usize,
-        )
+        let (_, rejoins) = crate::report::db_subject::rank_search_joins(self.database_parsed());
+        rejoins(previous, s_idx)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -8650,6 +8701,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
                     self.database.is_some().then_some(self.loads),
                 ),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                &self.config.strandless_query_rows,
             )
         })
     }
@@ -8727,11 +8779,7 @@ pub fn write_blastx_epilog(
     }
     write_matrix_line(writer, report.matrix_name.as_deref())?;
     if options.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, report.gap_extend
-        )?;
+        write_gap_penalties(writer, report.gap_open, 2 * i64::from(report.gap_extend))?;
     }
     write_epilog_end(
         writer,

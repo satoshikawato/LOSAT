@@ -8163,23 +8163,9 @@ fn search(
     let x_initial_lookup: std::sync::Mutex<Option<x_lookup_ahead::XAheadLookup>> =
         std::sync::Mutex::new(None);
     // The `-subject` records with hits in the run's calls so far (`BlastpReports::record_hits`),
-    // and the archive's listing of the records, made before the search. blastp's archives look
-    // the records up with the handles of the query records read by each batch
-    // (`db_subject::ArchiveQueries`: those of the first batch, `batches.starts`, at every
-    // archive); the other programs' runs (psiblast's and deltablast's lookups come in other
-    // loops) are not known (line RG-KB item 12i-d3).
-    let archive_queries = match args.app {
-        BlastpApp::Blastp => crate::report::db_subject::ArchiveQueries::Read {
-            records: query_records,
-            first_batch: batches
-                .starts
-                .get(1)
-                .map_or(batches.input_done, |&(input, _)| input),
-        },
-        BlastpApp::Psiblast | BlastpApp::Rpsblast | BlastpApp::Deltablast => {
-            crate::report::db_subject::ArchiveQueries::Unknown
-        }
-    };
+    // and the archive's listing of the records, made before the search
+    // (`RunRecords::archive_queries`: the query records whose handles its lookups know).
+    let archive_queries = RunRecords::archive_queries(args.app, query_records, &batches);
     let record_hits = RunRecords::of_run(&subjects.records, archive_queries, outputs);
     // The searches and reports of the batches up to the input record `input_done` and
     // the searched query `searched_done`; `stopped`: the PSSM files of a PSSM's stop at the last
@@ -11157,6 +11143,31 @@ impl RunRecords {
             hits: std::sync::Mutex::default(),
             refusable: crate::report::db_subject::reads_refusable(believed, &listing),
             listing,
+        }
+    }
+
+    /// The query records whose handles the archive's lookups of the run's records know
+    /// (`of_run`'s `queries`), of a run of `app` that reads `query_records` in the batches
+    /// `batches`: blastp's archives look the records up with the handles of the query records
+    /// read by each batch (`db_subject::ArchiveQueries`: those of the first batch,
+    /// `batches.starts`, at every archive); the other programs' runs (psiblast's and
+    /// deltablast's lookups come in other loops) are not known (line RG-KB item 12i-d3).
+    fn archive_queries<'q>(
+        app: BlastpApp,
+        query_records: &'q [FastaRecord],
+        batches: &crate::blastinput::query_batch::QueryBatches,
+    ) -> crate::report::db_subject::ArchiveQueries<'q> {
+        match app {
+            BlastpApp::Blastp => crate::report::db_subject::ArchiveQueries::Read {
+                records: query_records,
+                first_batch: batches
+                    .starts
+                    .get(1)
+                    .map_or(batches.input_done, |&(input, _)| input),
+            },
+            BlastpApp::Psiblast | BlastpApp::Rpsblast | BlastpApp::Deltablast => {
+                crate::report::db_subject::ArchiveQueries::Unknown
+            }
         }
     }
 }

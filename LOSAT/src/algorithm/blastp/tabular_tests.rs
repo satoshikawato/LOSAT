@@ -397,9 +397,7 @@ fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
         };
         let spec = custom_tabular_spec(fields, BlastpApp::Deltablast).unwrap();
         // A local, dropped before the subjects and the lookups that its values borrow.
-        let values = subjects
-            .values(0, 0, spec, BlastpApp::Deltablast, None)
-            .unwrap();
+        let values = subjects.values(0, 0, spec, "DELTABLAST", None).unwrap();
         values.length
     };
     for (name, loads) in [("unread", &unread), ("thrown", &thrown)] {

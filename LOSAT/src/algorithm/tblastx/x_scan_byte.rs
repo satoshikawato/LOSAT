@@ -215,9 +215,8 @@ pub(super) fn fits(lookup: &BlastAaLookupTable) -> bool {
 /// per index of the 15-bit space, each 0 or 1, and the backbone length of that table: the bytes
 /// at and past it are 0. Only `build_presence` makes them, so the scan may move its list of
 /// candidates on by a word's byte without a test (`list`), and reads the cell of a candidate
-/// unchecked in a table of at least `cells` cells (`scan` checks that once per call, and resumes
-/// the candidates of a stopped call only for presence bytes at the same address and of the same
-/// `cells`: `XScanHeld::at`).
+/// unchecked in a table of at least `cells` cells (`XByteTable::new` checks that once, and an
+/// `XScanHeld` scans that one checked pair for its life).
 #[derive(Clone)]
 pub(crate) struct XPresence {
     bytes: Arc<[u8; X_MASK + 1]>,
@@ -475,40 +474,34 @@ pub(crate) fn x_scan_one_range_byte(
 ) -> i32 {
     x_scan_one_range_held(
         mode,
-        lookup,
-        presence,
         subject,
         offset_pairs,
         array_size,
         s_range,
-        &mut XScanHeld::new(),
+        &mut XScanHeld::new(XByteTable::new(lookup, presence)),
     )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:75-127 (cited at `scan`).
-/// EXPERIMENT (LOSAT_X_TBNSCANRESUME): `x_scan_one_range_byte` that keeps in `held` the block of a
-/// call that stops on a full offset array, and copies the rest of it when the next call is that
-/// call's resumption (the same subject and `s_range[2]`, `s_range[1]` the word that did not fit).
-/// Same result and `s_range` as NCBI's scan. A new `held` holds nothing.
-#[allow(clippy::too_many_arguments)]
+/// EXPERIMENT (LOSAT_X_TBNSCANRESUME): `x_scan_one_range_byte` on the table and presence bytes of
+/// `held` that keeps in `held` the block of a call that stops on a full offset array, and copies
+/// the rest of it when the next call is that call's resumption (the same subject and
+/// `s_range[2]`, `s_range[1]` the word that did not fit). Same result and `s_range` as NCBI's
+/// scan. A new `held` holds nothing.
 #[inline(never)]
 pub(crate) fn x_scan_one_range_held(
     mode: XScanByte,
-    lookup: &BlastAaLookupTable,
-    presence: &XPresence,
     subject: &[u8],
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
-    held: &mut XScanHeld,
+    held: &mut XScanHeld<'_>,
 ) -> i32 {
     match mode {
         XScanByte::On { .. } | XScanByte::Sparse => scan(
             mode == XScanByte::On { avx2: true },
             x_chain_run(),
             x_list_step(),
-            lookup,
-            presence,
             subject,
             offset_pairs,
             array_size,
@@ -519,13 +512,51 @@ pub(crate) fn x_scan_one_range_held(
     }
 }
 
-/// EXPERIMENT (LOSAT_X_TBNSCANRESUME): the block of the scan call that stopped on a full offset
+// No NCBI counterpart: LOSAT's check that presence bytes belong to the table scanned; NCBI's
+// presence vector is part of its table.
+/// EXPERIMENT (LOSAT_X_TBNSCANBYTE): a table that `fits` and presence bytes made from a table of
+/// at most its backbone length, checked once (`new`, the only way to make one): every byte of 1
+/// is then the index of a cell of this table's backbone (`build_presence`), so `scan` reads the
+/// cell of a candidate unchecked. An `XScanHeld` keeps one for its life (`XScanHeld::new`), so the
+/// candidates of a held block are always those of the table and bytes it scans.
+#[derive(Clone, Copy)]
+pub(crate) struct XByteTable<'a> {
+    lookup: &'a BlastAaLookupTable,
+    presence: &'a XPresence,
+}
+
+impl<'a> XByteTable<'a> {
+    /// `lookup` and `presence`, after the checks (a broken pair is a LOSAT bug: the scan stops
+    /// before any read).
+    #[inline(always)]
+    pub(crate) fn new(lookup: &'a BlastAaLookupTable, presence: &'a XPresence) -> Self {
+        assert!(
+            fits(lookup),
+            "LOSAT_X_TBNSCANBYTE: table of word size {}",
+            lookup.word_length
+        );
+        // The presence bytes are 0 from the backbone length of the table they were made from, so
+        // every candidate's cell is in this table's backbone.
+        assert!(
+            presence.cells <= lookup.backbone.len(),
+            "LOSAT_X_TBNSCANBYTE: presence bytes of a table of {} cells for a table of {}",
+            presence.cells,
+            lookup.backbone.len()
+        );
+        XByteTable { lookup, presence }
+    }
+}
+
+/// EXPERIMENT (LOSAT_X_TBNSCANRESUME): the table and presence bytes a scan reads (`XByteTable`,
+/// fixed for the life of this one), and the block of the scan call that stopped on a full offset
 /// array, for its resumption (`x_scan_one_range_held`): the indexes and candidates of the block,
 /// the first candidate not copied, and the call that resumes it. Its indexes and candidates are
 /// scratch that the candidate stage writes before any read (a block's words, its first `n`
 /// candidates), so a new one leaves them unwritten: the scan of `x_scan_one_range_byte`, which
 /// makes one per call, writes no 512 bytes of zeros first.
-pub(crate) struct XScanHeld {
+pub(crate) struct XScanHeld<'a> {
+    /// The table and presence bytes of every call with this one.
+    table: XByteTable<'a>,
     /// The index of each word of the block (`index[k]` for word `k`), written for its words.
     index: [MaybeUninit<u16>; X_BLOCK],
     cand: [MaybeUninit<u16>; X_BLOCK],
@@ -535,21 +566,22 @@ pub(crate) struct XScanHeld {
     next: usize,
     /// The subject offset of the block's first word.
     block_first: usize,
-    /// The resuming call: the address and `cells` of the presence bytes the candidates were
-    /// listed from, the subject's address and length, `s_range[1]` and `s_range[2]`.
-    at: (usize, usize, usize, usize, i32, i32),
+    /// The resuming call: the subject's address and length, `s_range[1]` and `s_range[2]`
+    /// (`held_at`).
+    at: (usize, usize, i32, i32),
 }
 
-impl XScanHeld {
-    /// One that holds nothing.
-    pub(crate) fn new() -> Self {
+impl<'a> XScanHeld<'a> {
+    /// One that holds nothing, for the scans of `table`.
+    pub(crate) fn new(table: XByteTable<'a>) -> Self {
         XScanHeld {
+            table,
             index: [MaybeUninit::uninit(); X_BLOCK],
             cand: [MaybeUninit::uninit(); X_BLOCK],
             n: 0,
             next: 0,
             block_first: 0,
-            at: (0, 0, 0, 0, 0, 0),
+            at: (0, 0, 0, 0),
         }
     }
 }
@@ -581,29 +613,23 @@ fn x_list_step() -> bool {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83-127
 /// The scan of one call (module text), with the AVX2 forms when `avx2` (and their chain runs when
-/// `run`, LOSAT_X_CHAINRUN; their list in steps when `step`, LOSAT_X_LISTSTEP); the block where it
-/// stops is kept in `held`, and copied on from there when this call resumes it.
+/// `run`, LOSAT_X_CHAINRUN; their list in steps when `step`, LOSAT_X_LISTSTEP) on the table and
+/// presence bytes of `held` (`XByteTable`); the block where it stops is kept in `held`, and
+/// copied on from there when this call resumes it.
 #[allow(clippy::too_many_arguments)]
 fn scan(
     avx2: bool,
     run: bool,
     step: bool,
-    lookup: &BlastAaLookupTable,
-    presence: &XPresence,
     subject: &[u8],
     offset_pairs: &mut [BlastOffsetPair],
     array_size: i32,
     s_range: &mut [i32; 3],
-    held: &mut XScanHeld,
+    held: &mut XScanHeld<'_>,
 ) -> i32 {
     if s_range[1] > s_range[2] {
         return 0;
     }
-    assert!(
-        fits(lookup),
-        "LOSAT_X_TBNSCANBYTE: table of word size {}",
-        lookup.word_length
-    );
     assert!(
         array_size >= 0 && offset_pairs.len() >= array_size as usize + X_SCAN_BYTE_SLACK,
         "offset array of {} entries for array_size {array_size}",
@@ -614,16 +640,10 @@ fn scan(
     // NCBI's loop reads `subject[s + 2]` for every `s <= s_last`. The callers keep every word in
     // `subject`: TBLASTN's `x_scan_unit` does not scan a raised first-range word past it
     // (aa_ungapped.c:499-500), and BLASTX pads its subject (`x_scan_bytes`). The check is that
-    // of every amino-acid scan (word size 3: `fits`).
+    // of every amino-acid scan (word size 3: `XByteTable::new` checked that the table `fits`).
     let (s_first, s_last) = assert_scan_range_bounds(subject.len(), 3, s_range);
-    // The presence bytes are 0 from the backbone length of the table they were made from, so
-    // every candidate's cell is in this table's backbone.
-    assert!(
-        presence.cells <= lookup.backbone.len(),
-        "LOSAT_X_TBNSCANBYTE: presence bytes of a table of {} cells for a table of {}",
-        presence.cells,
-        lookup.backbone.len()
-    );
+    // The table and presence bytes of every call with `held`, checked once (`XByteTable::new`).
+    let XByteTable { lookup, presence } = held.table;
     let table = Table {
         backbone: lookup.backbone.as_ptr(),
         overflow: lookup.overflow.as_ptr(),
@@ -633,12 +653,11 @@ fn scan(
     let mut totalhits: i32 = 0;
     let mut block_first = s_first;
     // The held block, from its first candidate not copied, when this call resumes the one that
-    // stopped in it (its first candidate is the word at `s_range[1]`): the same presence bytes
-    // (address and `cells`), subject and range. Its candidates are then bytes of 1 of presence
-    // bytes of this `cells`, so their cells are in this backbone too (asserted above). The key
-    // is formed only when a block is held, and when one stops (`held_at`).
+    // stopped in it (its first candidate is the word at `s_range[1]`): the same subject and
+    // range. Its candidates were listed from the presence bytes of `held`, those of this call.
+    // The key is formed only when a block is held, and when one stops (`held_at`).
     let mut first = 0;
-    if held.next < held.n && held.at == held_at(presence, subject, s_range) {
+    if held.next < held.n && held.at == held_at(subject, s_range) {
         first = held.next;
         block_first = held.block_first;
     }
@@ -655,12 +674,12 @@ fn scan(
                 &mut held.cand,
             );
         }
-        // SAFETY: every candidate copied is an index whose byte is 1 in `presence` (listed here)
-        // or in presence bytes of the same `cells` (the held block of the call this one resumes:
-        // `held.at` above); the candidate stage of its block (this call's, or the resumed call's)
-        // wrote `held.cand[..held.n]` and the indexes of the block's words. Presence bytes are 1
-        // only below the backbone length of the table they were made from (`build_presence`),
-        // `cells`, at most this table's (asserted above), so every candidate's cell is inside
+        // SAFETY: every candidate copied is an index whose byte is 1 in `presence`, the presence
+        // bytes of `held` (listed here, or by the call this one resumes, which scanned the same
+        // `held`); the candidate stage of its block (this call's, or the resumed call's) wrote
+        // `held.cand[..held.n]` and the indexes of the block's words. Presence bytes are 1 only
+        // below the backbone length of the table they were made from (`build_presence`),
+        // `cells`, at most this table's (`XByteTable::new`), so every candidate's cell is inside
         // the backbone; `dest` has `array_size + X_SCAN_BYTE_SLACK` entries; AVX2 only when the
         // caller detected it.
         let (total, stop) = unsafe {
@@ -685,7 +704,7 @@ fn scan(
                 unsafe { &*(&held.cand[..held.n] as *const [MaybeUninit<u16>] as *const [u16]) };
             held.next = cand.partition_point(|&k| (k as usize) < s_off as usize - block_first);
             held.block_first = block_first;
-            held.at = held_at(presence, subject, s_range);
+            held.at = held_at(subject, s_range);
             return total;
         }
         totalhits = total;
@@ -699,17 +718,11 @@ fn scan(
 }
 
 // No NCBI counterpart: the key of LOSAT's resumption (`XScanHeld::at`).
-/// The call that a block held by `scan` resumes in: the address and `cells` of the presence
-/// bytes, the subject's address and length, `s_range[1]` and `s_range[2]`.
+/// The call that a block held by `scan` resumes in: the subject's address and length,
+/// `s_range[1]` and `s_range[2]` (the table and presence bytes are those of the `XScanHeld`).
 #[inline(always)]
-fn held_at(
-    presence: &XPresence,
-    subject: &[u8],
-    s_range: &[i32; 3],
-) -> (usize, usize, usize, usize, i32, i32) {
+fn held_at(subject: &[u8], s_range: &[i32; 3]) -> (usize, usize, i32, i32) {
     (
-        Arc::as_ptr(&presence.bytes) as usize,
-        presence.cells,
         subject.as_ptr() as usize,
         subject.len(),
         s_range[1],
@@ -751,7 +764,7 @@ unsafe fn copy_any(
     run: bool,
     table: &Table,
     dest: *mut BlastOffsetPair,
-    held: &XScanHeld,
+    held: &XScanHeld<'_>,
     first: usize,
     block_first: usize,
     totalhits: i32,

@@ -91,7 +91,8 @@ fn calls_held(
     form: Option<(bool, bool, bool)>,
     resume: bool,
 ) -> Vec<(Vec<(u32, u32)>, i32)> {
-    let mut held = XScanHeld::new();
+    let table = XByteTable::new(lookup, presence);
+    let mut held = XScanHeld::new(table);
     // Guard entries after the slack: no form may write past `array_size + X_SCAN_BYTE_SLACK`.
     let guard = BlastOffsetPair {
         q_off: 0xdead_beef,
@@ -105,25 +106,15 @@ fn calls_held(
     while scan_range[1] <= scan_range[2] {
         let hits = match form {
             Some((avx2, run, step)) => {
-                let at = (
-                    Arc::as_ptr(&presence.bytes) as usize,
-                    presence.cells,
-                    subject.as_ptr() as usize,
-                    subject.len(),
-                    scan_range[1],
-                    scan_range[2],
-                );
                 if !resume {
-                    held = XScanHeld::new();
-                } else if held.next < held.n && held.at == at {
+                    held = XScanHeld::new(table);
+                } else if held.next < held.n && held.at == held_at(subject, &scan_range) {
                     RESUMED.with(|r| r.set(r.get() + 1));
                 }
                 scan(
                     avx2,
                     run,
                     step,
-                    lookup,
-                    presence,
                     subject,
                     &mut pairs,
                     array_size as i32,
@@ -529,6 +520,11 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
     };
     let mut exits = [0usize; 4];
     let (mut stops, mut chains, mut past_run, mut near_end, mut full_blocks) = (0, 0, 0, 0, 0);
+    // The scratch of a scan (`XScanHeld`) for the blocks below. `copy_any` reads the cells from
+    // the `Table` of each case, never the table the scratch was made for.
+    let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
+    let presence = x_build_presence(&lookup);
+    let scratch = XByteTable::new(&lookup, &presence);
     for case in 0..3000 {
         // A table of 48 cells: 1-3 hits, or a chain of 4-40 hits in the overflow array (the
         // last one ends it in every other case).
@@ -562,7 +558,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
             1 + rng.below(X_BLOCK)
         };
         full_blocks += usize::from(words == X_BLOCK);
-        let mut held = XScanHeld::new();
+        let mut held = XScanHeld::new(scratch);
         for k in 0..words {
             held.index[k] = MaybeUninit::new(rng.below(backbone.len()) as u16);
         }
@@ -577,10 +573,12 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
         held.n = n;
         let cand: Vec<usize> = held.cand[..n]
             .iter()
+            // SAFETY: `cand[..n]` was written above.
             .map(|c| unsafe { c.assume_init() } as usize)
             .collect();
         let cells: Vec<&BackboneCell> = cand
             .iter()
+            // SAFETY: the index of every word of the block was written above.
             .map(|&k| &backbone[unsafe { held.index[k].assume_init() } as usize])
             .collect();
         let hits: Vec<i32> = cells.iter().map(|cell| cell.num_used).collect();
@@ -775,13 +773,11 @@ fn scan_once(
 ) -> i32 {
     let mut pairs = vec![BlastOffsetPair::default(); 8 + X_SCAN_BYTE_SLACK];
     let mut scan_range = [0, range.0, range.1];
-    let mut held = XScanHeld::new();
+    let mut held = XScanHeld::new(XByteTable::new(lookup, presence));
     scan(
         false,
         false,
         false,
-        lookup,
-        presence,
         subject,
         &mut pairs,
         8,
@@ -809,8 +805,9 @@ fn x_scan_byte_stops_on_a_range_past_the_subject() {
 }
 
 // No NCBI counterpart: presence bytes made from a table of more backbone cells than the scanned
-// one (here its compacted copy) could list a candidate past the scanned backbone; the scan stops
-// before any read. The subject's words have no hit, so the scan before this check returned 0.
+// one (here its compacted copy) could list a candidate past the scanned backbone; the pair is
+// refused before any scan (`XByteTable::new`, which every scan's table goes through). The
+// subject's words have no hit, so the scan before this check returned 0.
 #[test]
 #[should_panic(expected = "presence bytes of a table of")]
 fn x_scan_byte_stops_on_presence_bytes_of_a_larger_table() {
@@ -821,82 +818,4 @@ fn x_scan_byte_stops_on_presence_bytes_of_a_larger_table() {
     let _rank = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut compact);
     assert!(compact.backbone.len() < lookup.backbone.len());
     scan_once(&compact, &presence, &[0u8; 10], (0, 7));
-}
-
-/// The pairs of one call of the plain form of `scan` with `held` (as `x_scan_unit` keeps it).
-fn scan_held(
-    lookup: &BlastAaLookupTable,
-    presence: &XPresence,
-    subject: &[u8],
-    held: &mut XScanHeld,
-    array_size: i32,
-    s_range: &mut [i32; 3],
-) -> Vec<(u32, u32)> {
-    let mut pairs = vec![BlastOffsetPair::default(); array_size as usize + X_SCAN_BYTE_SLACK];
-    let hits = scan(
-        false, false, false, lookup, presence, subject, &mut pairs, array_size, s_range, held,
-    );
-    pairs[..hits as usize]
-        .iter()
-        .map(|pair| (pair.q_off, pair.s_off))
-        .collect()
-}
-
-// No NCBI counterpart: a call resumes the block held by the call that stopped (`XScanHeld`)
-// only when it scans with the presence bytes the block was listed from (`XScanHeld::at`). With
-// the bytes of another table of the same backbone length, on the same subject and range, it
-// lists the block anew, so its pairs are those of a call that holds nothing. Keyed on the subject
-// and range only, it copied the held candidates, listed from the first table's bytes, out of the
-// second table.
-#[test]
-fn a_held_block_is_resumed_only_with_the_presence_bytes_it_was_listed_from() {
-    let first = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
-    let second = lookup_for(&[b"WCPHYNDEGLWCPHYNDEGLWCPHY".to_vec()], 11);
-    assert_eq!(first.backbone.len(), second.backbone.len());
-    let (p1, p2) = (x_build_presence(&first), x_build_presence(&second));
-    let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
-    let subject: Vec<u8> = (0..600).map(|_| 1 + rng.below(25) as u8).collect();
-    let mut held = XScanHeld::new();
-    let mut s_range = [0, 0, subject.len() as i32 - 3];
-    let longest = first.longest_chain.max(1);
-    scan_held(&first, &p1, &subject, &mut held, longest, &mut s_range);
-    assert!(
-        s_range[1] <= s_range[2] && held.next < held.n,
-        "the first table's call stops inside a block"
-    );
-    // The candidates the held block has left (listed from `p1`) and those `p2` lists there.
-    let block_first = held.block_first;
-    let block_last = (s_range[2] as usize).min(block_first + X_BLOCK - 1);
-    let from = s_range[1] as usize - block_first;
-    let left: Vec<u16> = held.cand[held.next..held.n]
-        .iter()
-        // SAFETY: `cand[..n]` was written by the candidate stage.
-        .map(|k| unsafe { k.assume_init() })
-        .collect();
-    let mut index = [MaybeUninit::uninit(); X_BLOCK];
-    let mut cand = [MaybeUninit::uninit(); X_BLOCK];
-    let n = candidates(
-        &subject[block_first..block_last + 3],
-        &p2,
-        &mut index,
-        &mut cand,
-    );
-    let listed: Vec<u16> = cand[..n]
-        .iter()
-        // SAFETY: `candidates` wrote `cand[..n]`.
-        .map(|k| unsafe { k.assume_init() })
-        .filter(|&k| k as usize >= from)
-        .collect();
-    assert_ne!(left, listed, "the two tables list other candidates there");
-    let mut fresh_range = s_range;
-    let want = scan_held(
-        &second,
-        &p2,
-        &subject,
-        &mut XScanHeld::new(),
-        1 << 16,
-        &mut fresh_range,
-    );
-    let got = scan_held(&second, &p2, &subject, &mut held, 1 << 16, &mut s_range);
-    assert_eq!((got, s_range), (want, fresh_range));
 }

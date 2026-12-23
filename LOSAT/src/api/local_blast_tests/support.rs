@@ -1044,7 +1044,7 @@ pub(super) fn assert_all_failed_at_the_subject_finds_ends_there(
 }
 
 /// The letters of the FASTA file `path` (of the crate), its title lines left out.
-fn fixture_letters(path: &str) -> Vec<u8> {
+pub(super) fn fixture_letters(path: &str) -> Vec<u8> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(manifest.join(path)).expect(path);
     text.lines()

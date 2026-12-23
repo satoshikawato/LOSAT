@@ -838,13 +838,13 @@ fn other_formats<'f>(formats: &[&'f str], group: &[usize]) -> Vec<&'f str> {
 /// group `after` where it is handled (`archive_end_group`). A step of a search writes its formats
 /// as before, also where an earlier one failed (the call's failed reports are the caller's to
 /// drop); the call runs it only where a format of it or of a later step may come before that
-/// failure (`SpanCalls::after_step`). `None` where one step holds every format that fails the call: that
-/// search's own order decides. A search's order is its group's: under `-num_descriptions` or
+/// failure (`SpanCalls::after_step`). `None` where one step holds every format that fails the call:
+/// that search's own order decides. A search's order is its group's: under `-num_descriptions` or
 /// `-num_alignments` the formats above 4 come before 0 to 4, which share a group only where every
-/// format gets one hit list size (`-num_descriptions` alone at the tables' size, 500 by default;
-/// `-num_alignments` alone of 500 or more; both, with `-num_alignments` at least
-/// `-num_descriptions`), so a search of both then gives the error of the first of them, in that
-/// order, that fails (a known difference of the rule of 2026-12-14).
+/// format gets one hit list size (`-num_descriptions` alone where the larger of it and 250 is the
+/// tables' size, 500 by default; `-num_alignments` alone of 500 or more; both, with
+/// `-num_alignments` at least `-num_descriptions`), so a search of both then gives the error of the
+/// first of them, in that order, that fails (a known difference of the rule of 2026-12-14).
 fn call_steps(
     command: &Commands,
     formats: &[&str],

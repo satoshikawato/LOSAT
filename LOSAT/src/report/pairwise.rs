@@ -3855,14 +3855,8 @@ fn write_blastp_final_footer<W: ReportWrite>(
         )?,
     }
     write_matrix_line(writer, report.matrix_name.as_deref())?;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2288 (cited at
-    // `write_blastn_final_footer`): with `options.GetGappedMode()` true it writes "Gap Penalties: ".
     if report.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, report.gap_extend
-        )?;
+        write_gap_penalties(writer, report.gap_open, 2 * i64::from(report.gap_extend))?;
     }
     write_epilog_end(
         writer,
@@ -3870,6 +3864,31 @@ fn write_blastp_final_footer<W: ReportWrite>(
         report.window_size as i64,
         html,
     )
+}
+
+/// The `Gap Penalties` line of `CBlastFormat::PrintEpilog` of formats 0-4, the one place of it for
+/// every program, which writes it in a gapped search (`GetGappedMode()`): the existence cost, an
+/// `int`, then the extension, a double (the extension cost, or BLASTN's value for an extension
+/// cost of 0, `write_blastn_final_footer`) written with the stream's default format (`%g` with
+/// precision 6, `cpp_default_double`): an extension cost of 999999 is `999999`, one of 1000000
+/// `1e+06`, one of 1234567 `1.23457e+06` (NCBI BLAST+ 2.17.0: rows `db.gpx.*` for 1000000 and
+/// 1234567, a probe for 999999). The protein programs take only the costs of their matrix's table
+/// (`Blast_KarlinBlkGappedLoadFromTables`), all below 1000000, which both forms write alike.
+/// The extension is a whole or half number, given in halves (`extension_halves`, twice it) and
+/// written from its exact digits (`g_of_halves`), the same text without float formatting.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280
+/// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_options.hpp:415-418
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3576-3646
+fn write_gap_penalties<W: Write + ?Sized>(
+    writer: &mut W,
+    gap_open: i32,
+    extension_halves: i64,
+) -> io::Result<()> {
+    let extension = g_of_halves(extension_halves);
+    write!(writer, "Gap Penalties: Existence: {gap_open}, Extension: ")?;
+    writer.write_all(extension.bytes())?;
+    writer.write_all(b"\n")
 }
 
 /// The end of `CBlastFormat::PrintEpilog` of formats 0-4, the one place of the end of their output
@@ -6533,8 +6552,10 @@ fn write_query_footer<W: crate::report::ostream::ReportWrite>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2261-2279
 // The word threshold and the window size are 0 for blastn (blast_format.cpp:2281-2288),
-// so those lines are not printed. The extension is a whole or half number, which the
-// C++ stream and Rust print alike (`2`, `2.5`).
+// so those lines are not printed. The extension is the extension cost, or for a cost of 0
+// in the tasks megablast and blastn (`zero_gap_extension_formula`) the reward less twice the
+// penalty, halved; `write_gap_penalties` takes it in halves and writes it as the stream writes
+// a double (`2.5`, `1e+06`).
 fn write_blastn_final_footer<W: ReportWrite>(
     writer: &mut W,
     report: &BlastnPairwiseReport,
@@ -6555,17 +6576,13 @@ fn write_blastn_final_footer<W: ReportWrite>(
         report.reward, report.penalty
     )?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2288
-    let gap_extension = if report.zero_gap_extension_formula && report.gap_extend == 0 {
-        f64::from(-2 * report.penalty + report.reward) / 2.0
+    let extension_halves = if report.zero_gap_extension_formula && report.gap_extend == 0 {
+        i64::from(report.reward) - 2 * i64::from(report.penalty)
     } else {
-        f64::from(report.gap_extend)
+        2 * i64::from(report.gap_extend)
     };
     if report.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, gap_extension
-        )?;
+        write_gap_penalties(writer, report.gap_open, extension_halves)?;
     }
     write_epilog_end(writer, 0.0, report.window_size as i64, html)
 }
@@ -7319,25 +7336,85 @@ fn g_of_shortest(value: f64) -> Option<String> {
     }
     // 8 digits or more: up from a 7th digit of 5 or more (one of 5 has nonzero digits after it).
     if count > 7 && seventh >= 5 {
-        let mut i = 5;
-        loop {
-            if kept[i] < 9 {
-                kept[i] += 1;
-                break;
-            }
-            kept[i] = 0;
-            if i == 0 {
-                kept[0] = 1;
-                exponent += 1;
-                break;
-            }
-            i -= 1;
+        round_up_at_sixth_digit(&mut kept, &mut exponent);
+    }
+    let out = g_layout(value < 0.0, &kept, exponent);
+    std::str::from_utf8(out.bytes()).ok().map(String::from)
+}
+
+/// `%g` with precision 6 (`cpp_default_double`) of the double `halves / 2`, from its exact
+/// decimal, without float formatting: the digits of the whole part, then a 5 for an odd `halves`,
+/// rounded at the 6th significant digit to the nearest, a tie to an even 6th digit as glibc's
+/// `printf` rounds an exact decimal (1234565 is `1.23456e+06`, 999999.5 is `1e+06`), then laid
+/// out as `%g` lays out every double (`g_layout`): a whole value below 1000000 is its digits
+/// (`999999`), one of 1000000 `1e+06`. Every `halves` up to 2^53 in magnitude is exact as a
+/// double, whose `cpp_default_double` is the same text.
+fn g_of_halves(halves: i64) -> Bytes32 {
+    if halves == 0 {
+        // No significant digit: glibc's `%g` of 0 (a positive zero; `halves` has no sign of 0).
+        let mut out = Bytes32::default();
+        out.push(b'0');
+        return out;
+    }
+    let magnitude = halves.unsigned_abs();
+    // The exact decimal's digits, the first the most significant: the whole part's (at most 19),
+    // then the half's 5. `exponent` is the power of ten of the first.
+    let mut digits = [0u8; 20];
+    let mut count = 0;
+    let mut whole = magnitude / 2;
+    while whole > 0 {
+        digits[count] = (whole % 10) as u8;
+        whole /= 10;
+        count += 1;
+    }
+    digits[..count].reverse();
+    let mut exponent = count as i32 - 1;
+    if magnitude % 2 == 1 {
+        digits[count] = 5;
+        count += 1;
+    }
+    // The first 6 significant digits (0 past the last). Past them: up from a 7th digit above 5,
+    // or of 5 with a nonzero digit after it or an odd 6th digit (a tie goes to the even digit).
+    let mut kept = [0u8; 6];
+    kept.copy_from_slice(&digits[..6]);
+    if count > 6 {
+        let seventh = digits[6];
+        let after = digits[7..count].iter().any(|&d| d != 0);
+        if seventh > 5 || (seventh == 5 && (after || kept[5] % 2 == 1)) {
+            round_up_at_sixth_digit(&mut kept, &mut exponent);
         }
     }
+    g_layout(halves < 0, &kept, exponent)
+}
+
+/// Adds 1 at the 6th of the significant digits `kept`, the first of which is at the power of ten
+/// `exponent`: a carry out of the first (999999 up) makes them 100000 at the next power.
+fn round_up_at_sixth_digit(kept: &mut [u8; 6], exponent: &mut i32) {
+    let mut i = 5;
+    loop {
+        if kept[i] < 9 {
+            kept[i] += 1;
+            return;
+        }
+        kept[i] = 0;
+        if i == 0 {
+            kept[0] = 1;
+            *exponent += 1;
+            return;
+        }
+        i -= 1;
+    }
+}
+
+/// The text of `%g` with precision 6 of a double other than 0, an infinity or a NaN, from its
+/// sign and its 6 significant digits rounded (`kept`, the first not 0), the first at the power
+/// of ten `exponent`: the exponent form outside 10^-4 to 10^6, else the digits around a point,
+/// without trailing zeros in both forms.
+fn g_layout(negative: bool, kept: &[u8; 6], exponent: i32) -> Bytes32 {
     let digits = 6 - kept.iter().rev().take_while(|&&d| d == 0).count();
     let mut out = Bytes32::default();
     let digit = |i: usize| b'0' + kept[i];
-    if value < 0.0 {
+    if negative {
         out.push(b'-');
     }
     if !(-4..6).contains(&exponent) {
@@ -7369,10 +7446,11 @@ fn g_of_shortest(value: f64) -> Option<String> {
         (1..-exponent).for_each(|_| out.push(b'0'));
         (0..digits).for_each(|i| out.push(digit(i)));
     }
-    std::str::from_utf8(out.bytes()).ok().map(String::from)
+    out
 }
 
-/// Up to 32 bytes of text kept on the stack (`g_of_shortest`): a double in `{:e}` or in `%g`.
+/// Up to 32 bytes of text kept on the stack (`g_of_shortest`, `g_of_halves`, `g_layout`): a
+/// double in `{:e}` or in `%g`.
 #[derive(Default)]
 struct Bytes32 {
     bytes: [u8; 32],
@@ -8798,11 +8876,7 @@ pub fn write_blastx_epilog(
     }
     write_matrix_line(writer, report.matrix_name.as_deref())?;
     if options.gapped {
-        writeln!(
-            writer,
-            "Gap Penalties: Existence: {}, Extension: {}",
-            report.gap_open, report.gap_extend
-        )?;
+        write_gap_penalties(writer, report.gap_open, 2 * i64::from(report.gap_extend))?;
     }
     write_epilog_end(
         writer,

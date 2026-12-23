@@ -13,13 +13,32 @@
 //! `LOSAT_X_STATS` the counters show which form ran: per query at 4 threads, the owner loop where
 //! one query holds most of the HSPs. That the bytes equal NCBI's is the business of the blastn
 //! fixtures.
+//!
+//! `LOSAT_X_BNQGANY` (strict set) runs the same per-query stages for every subject: also the
+//! subjects that the pool searches in parallel and the chunks of a subject above 5 Mb searched as
+//! tasks, and a database's traceback claims its listed sequences most kept HSPs first. Its tests
+//! search `-subject` with four records of LC738868, a database of many sequences (LC738868,
+//! LC738874 in 20 records, random records with targets, copies of some targets so that weights
+//! tie), and databases with a random subject of 5,100,000 letters (two chunks), alone and with a
+//! short one: the report and standard error at 2, 4 and 16 threads, by default and with
+//! `LOSAT_X_BNQGANY=0` (at 4 threads also with `LOSAT_X_QGROUPPAR=0`), are those at one thread.
+//! `LOSAT_X_STATS` and `LOSAT_X_REACH` show that the new form ran by default and not with either
+//! switch `=0`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod reach_support;
+mod temp_support;
+use temp_support::{unique_dir, worker_log_if_unset, TempPath};
+
 const OFF: (&str, &str) = ("LOSAT_X_QGROUPPAR", "0");
 const STATS: (&str, &str) = ("LOSAT_X_STATS", "1");
+const QGANY_OFF: (&str, &str) = ("LOSAT_X_BNQGANY", "0");
+/// One query batch for every query of a proof (the mixer's batch sizes depend on the subjects'
+/// length).
+const ONE_BATCH: (&str, &str) = ("BATCH_SIZE", "1000000");
 
 fn fasta(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -54,21 +73,27 @@ fn temp_path(tag: &str) -> PathBuf {
 /// A query file removed when dropped.
 struct Queries(PathBuf);
 
-impl Queries {
-    fn write(records: &[(String, Vec<u8>)]) -> Self {
-        let mut text = Vec::new();
-        for (title, seq) in records {
-            text.extend_from_slice(format!(">{title}\n").as_bytes());
-            for line in seq.chunks(61) {
-                text.extend_from_slice(line);
-                text.push(b'\n');
-            }
-            if seq.is_empty() {
-                text.push(b'\n');
-            }
+/// The FASTA text of `records` (title, letters), 61 letters a line.
+fn fasta_text(records: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut text = Vec::new();
+    for (title, seq) in records {
+        text.extend_from_slice(format!(">{title}\n").as_bytes());
+        for line in seq.chunks(61) {
+            text.extend_from_slice(line);
+            text.push(b'\n');
         }
+        if seq.is_empty() {
+            text.push(b'\n');
+        }
+    }
+    text
+}
+
+impl Queries {
+    /// A FASTA file of `records` (queries, or the records of a `-subject`).
+    fn write(records: &[(String, Vec<u8>)]) -> Self {
         let path = temp_path("queries.fa");
-        std::fs::write(&path, text).expect("write the queries");
+        std::fs::write(&path, fasta_text(records)).expect("write the queries");
         Queries(path)
     }
 
@@ -87,33 +112,7 @@ impl Queries {
     }
 
     fn pieces_of(name: &str, shift: usize) -> Self {
-        let genome = letters(name);
-        let mut records = Vec::new();
-        for i in 0..24usize {
-            let start = i * 11_000 + 137 * i + shift;
-            let len = 900 + (i * 1_531) % 3_600;
-            let mut seq = genome[start..start + len].to_vec();
-            if i % 3 == 0 {
-                let at = len / 3;
-                let unit: &[u8] = [b"CA".as_slice(), b"GAA", b"T", b"ACGGT"][(i / 3) % 4];
-                let run: Vec<u8> = unit.iter().copied().cycle().take(180).collect();
-                seq.splice(at..at, run);
-            }
-            if i % 4 == 0 {
-                let at = len / 2;
-                seq.splice(at..at, std::iter::repeat_n(b'N', 25));
-                for byte in &mut seq[at + 40..at + 140] {
-                    *byte = byte.to_ascii_lowercase();
-                }
-            }
-            records.push((format!("piece{i}"), seq));
-        }
-        records.push(("polyA".into(), vec![b'A'; 700]));
-        records.push(("short".into(), b"ACGTACGTACGTTTGACAGT".to_vec()));
-        let mut mostly_n = vec![b'N'; 300];
-        mostly_n.extend_from_slice(&genome[5_000..5_400]);
-        records.push(("mostlyN".into(), mostly_n));
-        Self::write(&records)
+        Self::write(&piece_records(name, shift))
     }
 
     /// One query of 120,000 letters of LC738874 and two of 1,000: the long query holds most of the
@@ -128,20 +127,62 @@ impl Queries {
     }
 }
 
+/// The records of `Queries::pieces_of`: 24 pieces of the first record of `name` (from `shift` on)
+/// and three odd queries.
+fn piece_records(name: &str, shift: usize) -> Vec<(String, Vec<u8>)> {
+    let genome = letters(name);
+    let mut records = Vec::new();
+    for i in 0..24usize {
+        let start = i * 11_000 + 137 * i + shift;
+        let len = 900 + (i * 1_531) % 3_600;
+        let mut seq = genome[start..start + len].to_vec();
+        if i % 3 == 0 {
+            let at = len / 3;
+            let unit: &[u8] = [b"CA".as_slice(), b"GAA", b"T", b"ACGGT"][(i / 3) % 4];
+            let run: Vec<u8> = unit.iter().copied().cycle().take(180).collect();
+            seq.splice(at..at, run);
+        }
+        if i % 4 == 0 {
+            let at = len / 2;
+            seq.splice(at..at, std::iter::repeat_n(b'N', 25));
+            for byte in &mut seq[at + 40..at + 140] {
+                *byte = byte.to_ascii_lowercase();
+            }
+        }
+        records.push((format!("piece{i}"), seq));
+    }
+    records.push(("polyA".into(), vec![b'A'; 700]));
+    records.push(("short".into(), b"ACGTACGTACGTTTGACAGT".to_vec()));
+    let mut mostly_n = vec![b'N'; 300];
+    mostly_n.extend_from_slice(&genome[5_000..5_400]);
+    records.push(("mostlyN".into(), mostly_n));
+    records
+}
+
 impl Drop for Queries {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
     }
 }
 
-/// One search of the queries against LC738868, `-outfmt 6` on standard output, with the given
+/// What a search runs against: `-subject` with a FASTA file, or `-db` with a database's name.
+#[derive(Clone, Copy)]
+enum Target<'a> {
+    Subject(&'a Path),
+    Db(&'a Path),
+}
+
+/// One search of the queries against `target`, `-outfmt outfmt` on standard output, with the given
 /// variables as its only `LOSAT_*` variables (and `BATCH_SIZE` / `CHUNK_SIZE`) that choose a code
 /// path. `LOSAT_BLASTX_WORKER_LOG` stays: a binary built with the `blastx-worker-probe` feature
 /// (`cargo test --all-features`, as in CI) needs that file name as soon as a search has more than
-/// one thread, and it selects nothing. Returns the report and the standard error.
-fn blastn(
+/// one thread, and it selects nothing; without the caller's value a file of the test is named.
+/// Returns the report and the standard error.
+fn search(
     queries: &Queries,
+    target: Target<'_>,
     extra: &[&str],
+    outfmt: &str,
     threads: u32,
     switches: &[(&str, &str)],
 ) -> (Vec<u8>, String) {
@@ -154,14 +195,19 @@ fn blastn(
             command.env_remove(name);
         }
     }
+    let _log = worker_log_if_unset(&mut command, "blastn_qgroup_par_worker");
+    let (flag, path) = match target {
+        Target::Subject(path) => ("-subject", path),
+        Target::Db(path) => ("-db", path),
+    };
     let output = command
         .arg("blastn")
         .arg("-query")
         .arg(&queries.0)
-        .arg("-subject")
-        .arg(fasta("LC738868.fasta"))
+        .arg(flag)
+        .arg(path)
         .args(extra)
-        .args(["-outfmt", "6"])
+        .args(["-outfmt", outfmt])
         .args(["-num_threads", &threads.to_string()])
         .envs(switches.iter().copied())
         .output()
@@ -172,6 +218,24 @@ fn blastn(
         "{extra:?} {switches:?} threads {threads}: {stderr}"
     );
     (output.stdout, stderr)
+}
+
+/// One search of the queries against LC738868 (`-subject`), `-outfmt 6` (`search`).
+fn blastn(
+    queries: &Queries,
+    extra: &[&str],
+    threads: u32,
+    switches: &[(&str, &str)],
+) -> (Vec<u8>, String) {
+    let subject = fasta("LC738868.fasta");
+    search(
+        queries,
+        Target::Subject(subject.as_path()),
+        extra,
+        "6",
+        threads,
+        switches,
+    )
 }
 
 /// A number of the `[X_STATS] QGROUPPAR` line of `stderr`.
@@ -334,4 +398,321 @@ fn stats_show_which_form_ran() {
     // At one thread no stage is planned, so the line is not printed.
     let (_, stderr) = blastn(&pieces, &args, 1, &[STATS]);
     assert!(!stderr.contains(stats), "{stderr}");
+}
+
+/// `count` random letters (A, C, G, T) from `seed`: splitmix64, 32 letters a value. (The 31-bit
+/// generator of `blastn_few_subj.rs` repeats its bits 16-17 every 262,144 letters, which would
+/// give a long random subject repeats.)
+fn random_letters(seed: u64, count: usize) -> Vec<u8> {
+    let mut state = seed;
+    let mut letters = Vec::with_capacity(count);
+    while letters.len() < count {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut value = state;
+        value = (value ^ (value >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        value = (value ^ (value >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        value ^= value >> 31;
+        for _ in 0..32usize.min(count - letters.len()) {
+            letters.push(b"ACGT"[(value & 3) as usize]);
+            value >>= 2;
+        }
+    }
+    letters
+}
+
+/// A nucleotide database of `records` made with `LOSAT makeblastdb` in a directory of its own,
+/// which is removed when the value is dropped.
+struct Db {
+    dir: TempPath,
+}
+
+impl Db {
+    fn make(label: &str, records: &[(String, Vec<u8>)]) -> Db {
+        let dir = unique_dir(label);
+        let input = dir.path().join("subjects.fna");
+        std::fs::write(&input, fasta_text(records)).expect("write the subjects");
+        let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+            .arg("makeblastdb")
+            .arg("-in")
+            .arg(&input)
+            .args(["-dbtype", "nucl"])
+            .arg("-out")
+            .arg(dir.path().join("subjects"))
+            .output()
+            .expect("run LOSAT makeblastdb");
+        assert!(
+            output.status.success(),
+            "makeblastdb: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Db { dir }
+    }
+
+    /// The database's name (`-db`).
+    fn name(&self) -> PathBuf {
+        self.dir.path().join("subjects")
+    }
+}
+
+/// LC738868 in four records of 76,502 letters (a `-subject` file): near-equal lengths, so that at
+/// 4 threads the pool searches them in parallel (not one at a time under LOSAT_X_BNFEWSUBJ).
+fn four_records() -> Queries {
+    let genome = letters("LC738868.fasta");
+    let records: Vec<(String, Vec<u8>)> = genome
+        .chunks(genome.len().div_ceil(4))
+        .enumerate()
+        .map(|(k, part)| (format!("LC738868_{k}"), part.to_vec()))
+        .collect();
+    Queries::write(&records)
+}
+
+/// Four random records of 100,000 letters (`r0` to `r3`) and their 32 targets of 2,000 letters, 8
+/// in each record at 2,000 + 12,000 j: the targets as queries give one HSP each (megablast's words
+/// of 28 letters find nothing else in random letters), so a record has 8 queries of equal weight
+/// and its stages run per query.
+fn random_records() -> (Vec<(String, Vec<u8>)>, Vec<(String, Vec<u8>)>) {
+    let mut records = Vec::new();
+    let mut targets = Vec::new();
+    for r in 0..4u64 {
+        let letters = random_letters(0xD1B4_2078_0000_0000 + r, 100_000);
+        for j in 0..8usize {
+            let at = 2_000 + j * 12_000;
+            targets.push((format!("r{r}t{j}"), letters[at..at + 2_000].to_vec()));
+        }
+        records.push((format!("r{r}"), letters));
+    }
+    (records, targets)
+}
+
+/// A database of many sequences: LC738868 whole, LC738874 in 20 records, the `random` records and
+/// copies of 2,400 letters around the first 6 targets of `r0` (sequences of one kept HSP each, so
+/// that the traceback's weights tie).
+fn many_sequences(random: &[(String, Vec<u8>)]) -> Db {
+    let mut records = vec![("LC738868".to_string(), letters("LC738868.fasta"))];
+    let other = letters("LC738874.fasta");
+    for (k, part) in other.chunks(other.len().div_ceil(20)).enumerate() {
+        records.push((format!("LC738874_{k}"), part.to_vec()));
+    }
+    records.extend(random.iter().cloned());
+    for j in 0..6usize {
+        let at = 2_000 + j * 12_000;
+        records.push((
+            format!("copy{j}"),
+            random[0].1[at - 200..at + 2_200].to_vec(),
+        ));
+    }
+    Db::make("losat-qgany-many", &records)
+}
+
+/// A random subject of 5,100,000 letters, searched in two chunks (`MAX_DBSEQ_LEN` is 5,000,000,
+/// `src/core/subject_split.rs`), and its 16 targets of 2,000 letters, 8 in each chunk (at 100,000
+/// + 600,000 j and at 5,002,000 + 12,000 j).
+fn long_subject() -> (Vec<u8>, Vec<(String, Vec<u8>)>) {
+    let long = random_letters(0xD1B4_2078_1000_0000, 5_100_000);
+    let mut targets = Vec::new();
+    for j in 0..8usize {
+        for (chunk, at) in [(0, 100_000 + j * 600_000), (1, 5_002_000 + j * 12_000)] {
+            targets.push((format!("c{chunk}t{j}"), long[at..at + 2_000].to_vec()));
+        }
+    }
+    (long, targets)
+}
+
+/// The search of `queries` against `target` with `args` and `-outfmt outfmt` at one thread, then
+/// at each of `threads` by default and with `LOSAT_X_BNQGANY=0`, and at 4 threads also with
+/// `LOSAT_X_QGROUPPAR=0`: each run gives the report and the standard error of the run at one
+/// thread.
+fn same_reports(
+    queries: &Queries,
+    target: Target<'_>,
+    args: &[&str],
+    outfmt: &str,
+    threads: &[u32],
+) {
+    let (expected, expected_stderr) = search(queries, target, args, outfmt, 1, &[]);
+    assert!(!expected.is_empty(), "{args:?} outfmt {outfmt}: no report");
+    let arms: [&[(&str, &str)]; 3] = [&[], &[QGANY_OFF], &[OFF]];
+    for &count in threads {
+        let arms = if count == 4 { &arms[..] } else { &arms[..2] };
+        for arm in arms {
+            let (report, stderr) = search(queries, target, args, outfmt, count, arm);
+            let what = format!("{args:?} outfmt {outfmt} threads {count} {arm:?}");
+            assert!(
+                report == expected,
+                "{what}: the report differs from one thread's"
+            );
+            assert_eq!(stderr, expected_stderr, "{what}: standard error differs");
+        }
+    }
+}
+
+// EXPERIMENT (LOSAT_X_BNQGANY): `-subject` with four records of LC738868, which the pool searches
+// in parallel: megablast and dc-megablast with pieces of the subject at 2, 4 and 16 threads, and
+// megablast pairwise and commented tabular at 4 threads, give one thread's report; the switch's
+// new side runs at 4 threads.
+#[test]
+fn several_subject_records_megablast_and_dc_megablast() {
+    let subjects = four_records();
+    let target = Target::Subject(subjects.0.as_path());
+    let queries = Queries::subject_pieces();
+    for task in ["megablast", "dc-megablast"] {
+        same_reports(&queries, target, &["-task", task], "6", &[2, 4, 16]);
+    }
+    for outfmt in ["0", "7"] {
+        same_reports(&queries, target, &["-task", "megablast"], outfmt, &[4]);
+    }
+    let reach = reach_support::Reach::new("qgany-subject");
+    let _ = search(
+        &queries,
+        target,
+        &["-task", "megablast"],
+        "6",
+        4,
+        &[reach.var()],
+    );
+    let sides = reach.sides("LOSAT_X_BNQGANY");
+    assert!(sides.0, "sides {sides:?}");
+}
+
+// EXPERIMENT (LOSAT_X_BNQGANY): the four records of LC738868 with blastn and blastn-short (at
+// `-evalue 10`, as `blastn_short_stages_per_query`) and pieces of LC738874.
+#[test]
+fn several_subject_records_blastn_and_blastn_short() {
+    let subjects = four_records();
+    let target = Target::Subject(subjects.0.as_path());
+    let queries = Queries::pieces();
+    same_reports(&queries, target, &["-task", "blastn"], "6", &[2, 4, 16]);
+    same_reports(
+        &queries,
+        target,
+        &["-task", "blastn-short", "-evalue", "10"],
+        "6",
+        &[2, 4, 16],
+    );
+}
+
+// EXPERIMENT (LOSAT_X_BNQGANY): a database of many sequences (LC738868, LC738874 in 20 records,
+// random records and copies of their targets) with the pieces of a genome and the random targets
+// as queries: megablast and dc-megablast (and megablast pairwise and commented tabular at 4
+// threads) and blastn give one thread's report. With the random targets alone in one batch, at 4
+// threads both stages run per query by default (`LOSAT_X_STATS`) and the switch's new side runs;
+// with `LOSAT_X_BNQGANY=0` or `LOSAT_X_QGROUPPAR=0` no stage runs per query and the switch marks
+// no side.
+#[test]
+fn a_database_of_many_sequences() {
+    let (random, targets) = random_records();
+    let db = many_sequences(&random);
+    let name = db.name();
+    let target = Target::Db(name.as_path());
+    let mut mixed = piece_records("LC738868.fasta", 3_000);
+    mixed.extend(targets.iter().cloned());
+    let queries = Queries::write(&mixed);
+    for task in ["megablast", "dc-megablast"] {
+        same_reports(&queries, target, &["-task", task], "6", &[2, 4, 16]);
+    }
+    for outfmt in ["0", "7"] {
+        same_reports(&queries, target, &["-task", "megablast"], outfmt, &[4]);
+    }
+    let mut mixed = piece_records("LC738874.fasta", 0);
+    mixed.extend(targets.iter().cloned());
+    same_reports(
+        &Queries::write(&mixed),
+        target,
+        &["-task", "blastn"],
+        "6",
+        &[2, 4, 16],
+    );
+
+    let target_queries = Queries::write(&targets);
+    let args = ["-task", "megablast"];
+    let reach = reach_support::Reach::new("qgany-db");
+    let (expected, stderr) = search(
+        &target_queries,
+        target,
+        &args,
+        "6",
+        4,
+        &[ONE_BATCH, STATS, reach.var()],
+    );
+    let (prelim, traceback) = stats_counts(&stderr);
+    assert!(
+        prelim > 0 && traceback > 0,
+        "{prelim} {traceback}: {stderr}"
+    );
+    let sides = reach.sides("LOSAT_X_BNQGANY");
+    assert!(sides.0, "sides {sides:?}");
+    for off in [QGANY_OFF, OFF] {
+        let reach = reach_support::Reach::new("qgany-db-off");
+        let (report, stderr) = search(
+            &target_queries,
+            target,
+            &args,
+            "6",
+            4,
+            &[ONE_BATCH, STATS, off, reach.var()],
+        );
+        assert!(report == expected, "{off:?}: the report differs");
+        assert_eq!(stats_counts(&stderr), (0, 0), "{off:?}: {stderr}");
+        assert_eq!(reach.sides("LOSAT_X_BNQGANY"), (false, false), "{off:?}");
+    }
+}
+
+// EXPERIMENT (LOSAT_X_BNQGANY): a database of a short sequence and a random subject of 5,100,000
+// letters (two chunks, searched as tasks), the subject's targets as queries: megablast and blastn
+// give one thread's report.
+#[test]
+fn a_long_subject_in_chunks_with_a_short_one() {
+    let (long, targets) = long_subject();
+    let near = long[5_002_500..5_003_500].to_vec();
+    let db = Db::make(
+        "losat-qgany-two",
+        &[("near".to_string(), near), ("long".to_string(), long)],
+    );
+    let name = db.name();
+    let target = Target::Db(name.as_path());
+    let queries = Queries::write(&targets);
+    for task in ["megablast", "blastn"] {
+        same_reports(&queries, target, &["-task", task], "6", &[2, 4, 16]);
+    }
+}
+
+// EXPERIMENT (LOSAT_X_BNQGANY): a database of the random subject of 5,100,000 letters alone, the
+// subject's targets as queries: megablast and dc-megablast give one thread's report. In one batch
+// at 4 threads the chunk tasks' preliminary stages run per query by default (`prelim=`; the
+// switch's new side from the chunk tasks, its reference side from the one subject searched on the
+// owner) and not with `LOSAT_X_BNQGANY=0`, which marks no side.
+#[test]
+fn a_long_subject_alone_in_chunks() {
+    let (long, targets) = long_subject();
+    let db = Db::make("losat-qgany-long", &[("long".to_string(), long)]);
+    let name = db.name();
+    let target = Target::Db(name.as_path());
+    let queries = Queries::write(&targets);
+    for task in ["megablast", "dc-megablast"] {
+        same_reports(&queries, target, &["-task", task], "6", &[2, 4, 16]);
+    }
+    let args = ["-task", "megablast"];
+    let reach = reach_support::Reach::new("qgany-long");
+    let (expected, stderr) = search(
+        &queries,
+        target,
+        &args,
+        "6",
+        4,
+        &[ONE_BATCH, STATS, reach.var()],
+    );
+    assert!(stats_counts(&stderr).0 > 0, "{stderr}");
+    assert_eq!(reach.sides("LOSAT_X_BNQGANY"), (true, true));
+    let reach = reach_support::Reach::new("qgany-long-off");
+    let (report, stderr) = search(
+        &queries,
+        target,
+        &args,
+        "6",
+        4,
+        &[ONE_BATCH, STATS, QGANY_OFF, reach.var()],
+    );
+    assert!(report == expected, "the report differs with the switch off");
+    assert_eq!(stats_counts(&stderr).0, 0, "{stderr}");
+    assert_eq!(reach.sides("LOSAT_X_BNQGANY"), (false, false));
 }

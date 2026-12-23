@@ -278,9 +278,9 @@ fn an_unreadable_database_fails_the_same_batch_with_the_same_error() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// A sequence longer than a block of the check is a block of its own, which the check reads without
-// its 2-bit data (`common::database::x_check_nucleotide_stores`, `SeqDb::x_nucleotide_check`): only
-// the last 2-bit byte and the ambiguity data.
+// A sequence longer than a block of the check is a block of its own. The check takes the index and
+// the lengths of the sequence files (`common::database::x_check_nucleotide_stores`,
+// `SeqDb::check_nucleotide_search_block`), without a read of the sequences.
 #[test]
 fn a_damaged_sequence_of_its_own_block_fails_or_reports_the_same_at_every_thread_count() {
     let dir = temp_dir("damaged");

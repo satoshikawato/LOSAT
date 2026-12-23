@@ -240,14 +240,19 @@ pub(super) fn pool_threads() -> Option<usize> {
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1049-1051
 /// Dispatch test of `build_mb_lookup`: the number of workers when the search runs on a pool of
-/// two threads or more and the table is the plain one (`eligible`: no database word counts, no
-/// debug counters). `None` runs the original loops.
-pub(super) fn parts(eligible: bool) -> Option<usize> {
+/// two threads or more and the table is the plain one (`eligible`: no debug counters). With the
+/// database word counts of `limit_lookup` (`word_counts`) only the read-once fill
+/// (LOSAT_X_MBLUTONCE) applies them (`WordCounts`); with `LOSAT_X_MBLUTONCE=0` such a table is
+/// the loop's. `None` runs the original loops.
+pub(super) fn parts(eligible: bool, word_counts: bool) -> Option<usize> {
     let once = once();
-    if !eligible {
+    if !eligible || (word_counts && !once) {
         crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", false);
         if once {
             crate::utils::xreach::x_reach!("LOSAT_X_MBLUTONCE", false);
+            if super::x_mb_lookup_once::bar_on() {
+                crate::utils::xreach::x_reach!("LOSAT_X_MBONCEBAR", false);
+            }
         }
         return None;
     }
@@ -255,8 +260,32 @@ pub(super) fn parts(eligible: bool) -> Option<usize> {
     crate::utils::xreach::x_reach!("LOSAT_X_PAIRPAR", parts.is_some());
     if once {
         crate::utils::xreach::x_reach!("LOSAT_X_MBLUTONCE", parts.is_some());
+        // LOSAT_X_MBONCEBAR acts in the read-once fill on a pool only (where
+        // `x_mb_lookup_once::fill_chunked` marks its decision); without one the loop runs.
+        if parts.is_none() && super::x_mb_lookup_once::bar_on() {
+            crate::utils::xreach::x_reach!("LOSAT_X_MBONCEBAR", false);
+        }
     }
     parts
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1047-1059
+/// The database word counts of `limit_lookup` that `build_mb_lookup` takes (`db_word_counts`,
+/// two 4-bit counts to a byte) and their limit (`max_db_word_count`).
+#[derive(Clone, Copy)]
+pub(super) struct WordCounts<'a> {
+    pub(super) counts: &'a [u8],
+    pub(super) max: u8,
+}
+
+impl WordCounts<'_> {
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1047-1059
+    /// Whether the loop of `build_mb_lookup` leaves `word` out of the table (it counts the
+    /// position and adds no hit: `db_word_count_exceeds`).
+    #[inline(always)]
+    pub(super) fn skips(&self, word: u64) -> bool {
+        super::db_word_count_exceeds(self.counts, word, self.max)
+    }
 }
 
 /// The tables `build_mb_lookup` fills (NCBI `BlastMBLookupTable` fields and its local
@@ -747,27 +776,40 @@ pub(super) fn plan(table_size: usize, pv_array_bts: usize, parts: usize) -> (usi
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_nalookup.c:1032-1091
 /// Fills the tables as the word loop of `build_mb_lookup` does, with `parts` workers on the
 /// search pool (or one after another, `in_pool == false`, where the unit tests run it without a
-/// pool). Returns what the fill did (the read-once fill of LOSAT_X_MBLUTONCE or not). `resident`:
-/// `hashtable` is a kept table whose pages are mapped (LOSAT_X_MBLUTKEEP), on which the read-once
-/// fill skips its prefault round.
+/// pool). Returns what the fill did (the read-once fill of LOSAT_X_MBLUTONCE or not). `counts`:
+/// the database word counts of `limit_lookup`, which only the read-once fill takes (`parts`
+/// gives no workers for them without it). `resident`: `hashtable` is a kept table whose pages are
+/// mapped (LOSAT_X_MBLUTKEEP), on which the read-once fill skips its prefault round.
 pub(super) fn fill(
     parts: usize,
     words: &Words<'_>,
+    counts: Option<WordCounts<'_>>,
     tables: Tables<'_>,
     in_pool: bool,
     resident: bool,
 ) -> FillStats {
-    fill_mode(once(), true, parts, words, tables, in_pool, resident)
+    fill_mode(
+        once(),
+        true,
+        parts,
+        words,
+        counts,
+        tables,
+        in_pool,
+        resident,
+    )
 }
 
 /// No NCBI counterpart: `fill` with LOSAT_X_MBLUTONCE given as `once` (the tests take each).
 /// `timed`: a build of the search, whose read-once phases LOSAT_TIMING's `[TIMING]
-/// x_mb_lookup_once` line counts. `resident`: as `fill`'s.
+/// x_mb_lookup_once` line counts. `counts`, `resident`: as `fill`'s.
+#[allow(clippy::too_many_arguments)]
 fn fill_mode(
     once: bool,
     timed: bool,
     parts: usize,
     words: &Words<'_>,
+    counts: Option<WordCounts<'_>>,
     tables: Tables<'_>,
     in_pool: bool,
     resident: bool,
@@ -776,9 +818,16 @@ fn fill_mode(
     // handed to the owners of their cells (`x_mb_lookup_once.rs`, which counts into private
     // copies); off, the fill of this module.
     if once {
-        let _ = super::x_mb_lookup_once::fill(parts, words, tables, in_pool, timed, resident);
+        let _ =
+            super::x_mb_lookup_once::fill(parts, words, counts, tables, in_pool, timed, resident);
         return FillStats { once: true };
     }
+    // The fill of this module reads every word without the counts: `parts` sends a table with
+    // them here only with the read-once fill.
+    assert!(
+        counts.is_none(),
+        "PAIRPAR: database word counts reach only the read-once fill"
+    );
     // LOSAT_X_MB24: the instance for 3-byte elements.
     if tables.x_h24 {
         fill_with::<true>(parts, words, tables, in_pool)

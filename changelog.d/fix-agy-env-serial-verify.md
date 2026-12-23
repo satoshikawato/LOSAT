@@ -1,1 +1,0 @@
-- Ignore NCBI C++ Toolkit serial data-check environment variables (`SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET`, and `SERIAL_VERIFY_DATA_WRITE`) at any value and always apply NCBI's default checks instead of refusing runs when those variables are set (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 16).

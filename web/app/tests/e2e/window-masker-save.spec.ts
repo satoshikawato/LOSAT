@@ -1,7 +1,7 @@
 // End-to-end tests for saving browser-made WindowMasker counts under a taxonomy ID,
 // ReplaceCountsDialog, CountsLine "Made in this browser", cross-tab BroadcastChannel sync and
-// Web Lock busy refusal, -ustat/-in saved counts pickers, Supported / Not yet supported badges
-// on tool runs, Download output/warnings button labels, inflated .gz session-file ref-counting
+// Web Lock busy refusal, -ustat/-in saved counts pickers, the marks of tool
+// runs, Download output/warnings button labels, inflated .gz session-file ref-counting
 // when removed while queued or running, and the 64 MiB save page JS heap limit in Chromium.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -10,8 +10,10 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
-import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
+import { BUILD_HAS_ENGINE, ORIGIN, storageStarted } from './support/browser';
+import { lineSettled, madeCopySaved, savedCountsRead } from './support/download-line';
 import { REPOSITORY } from './support/harness-server';
+import { expectRunMarks } from './support/marks';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { reload } from './support/navigate';
 import { E2E_ORIGIN } from './support/origin';
@@ -190,6 +192,7 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
   await page.getByTestId(`param-${FLAG}`).check();
   await page.getByTestId(`param-${FLAG}-taxid`).fill(String(TAXID));
   await page.getByTestId('counts-download').click();
+  await lineSettled(page.getByTestId('counts-note'));
   await expect(page.getByTestId('counts-note')).toHaveText(/^(?:Saved in this browser|Kept in this tab only) \(2026-10-01, 568\.6[\s\u00a0]kB\)$/);
   expect(site.away).toEqual([COUNTS_URL]);
 
@@ -211,6 +214,7 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
   await page.getByTestId('tool-tab-file-0').click();
   await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
   await page.getByTestId('tool-save-taxid-button').click();
+  await madeCopySaved(page);
   const dialog = page.getByTestId('replace-counts-dialog');
   await expect(dialog).toBeVisible();
   await expect(page.getByTestId('replace-counts-message')).toHaveText(
@@ -222,10 +226,21 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
   await expect(dialog).not.toBeVisible();
   await expect(page.getByTestId('tool-save-taxid-button')).toBeFocused();
 
+  // The dialog opens on Cancel, the choice that keeps the saved counts: Enter cancels too.
+  await page.getByTestId('tool-save-taxid-button').click();
+  await madeCopySaved(page);
+  await expect(dialog).toBeVisible();
+  await expect(page.getByTestId('replace-counts-cancel')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByTestId('tool-save-taxid-button')).toBeFocused();
+
   // Save again and confirm Replace.
   await page.getByTestId('tool-save-taxid-button').click();
+  await madeCopySaved(page);
   await expect(dialog).toBeVisible();
   await page.getByTestId('replace-counts-confirm').click();
+  await madeCopySaved(page);
   await expect(dialog).not.toBeVisible();
   await expect(page.getByTestId('tool-save-status')).toHaveText(
     /^(?:Saved for taxonomy ID 562\.|Kept in this tab only for taxonomy ID 562\.)$/,
@@ -240,11 +255,13 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
   await page.getByTestId('tool-tab-file-0').click();
   await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
   await page.getByTestId('tool-save-taxid-button').click();
+  await madeCopySaved(page);
   await expect(dialog).toBeVisible();
   await expect(page.getByTestId('replace-counts-message')).toHaveText(
     /^Counts for 562 are saved \(made in this browser by run 1, \d{4}-\d{2}-\d{2}, .+\)\. Replace them with wmasker\.ascii of run 2\?$/,
   );
   await page.getByTestId('replace-counts-confirm').click();
+  await madeCopySaved(page);
   await expect(page.getByTestId('tool-save-status')).toHaveText(
     /^(?:Saved for taxonomy ID 562\.|Kept in this tab only for taxonomy ID 562\.)$/,
   );
@@ -255,6 +272,7 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
   await expect(page.getByTestId(`param-${FLAG}`)).toBeChecked();
   await expect(page.getByTestId(`param-${FLAG}-by`)).toHaveValue('taxid');
   await expect(page.getByTestId(`param-${FLAG}-taxid`)).toHaveValue(String(TAXID));
+  await lineSettled(page.getByTestId('counts-note'));
   await expect(page.getByTestId('counts-note')).toHaveText(
     /^(?:Made in this browser|Made in this tab only) \(\d{4}-\d{2}-\d{2}, .+\)$/,
   );
@@ -263,6 +281,7 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
 
   // 6) Delete removes the made copy and brings Download back.
   await page.getByTestId('counts-delete').click();
+  await lineSettled(page.getByTestId('counts-note'));
   await expect(page.getByTestId('counts-note')).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
   await expect(page.getByTestId('counts-download')).toBeVisible();
   expect(site.away).toEqual([COUNTS_URL]);
@@ -273,7 +292,7 @@ test('a made copy saved for 562 is read after a reload: CountsLine says Made in 
 }) => {
   const site = await stubCountsSite(page);
   await openSearch(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageStarted(page);
   test.skip(backend !== 'opfs', 'a copy kept across a reload needs OPFS');
 
   await showWmTab(page);
@@ -284,6 +303,7 @@ test('a made copy saved for 562 is read after a reload: CountsLine says Made in 
   await page.getByTestId('tool-tab-file-0').click();
   await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
   await page.getByTestId('tool-save-taxid-button').click();
+  await madeCopySaved(page);
   await expect(page.getByTestId('tool-save-status')).toHaveText('Saved for taxonomy ID 562.');
 
   await reload(page);
@@ -292,20 +312,92 @@ test('a made copy saved for 562 is read after a reload: CountsLine says Made in 
   await openParameters(page);
   await page.getByTestId(`param-${FLAG}`).check();
   await page.getByTestId(`param-${FLAG}-taxid`).fill(String(TAXID));
+  await lineSettled(page.getByTestId('counts-note'));
   await expect(page.getByTestId('counts-note')).toHaveText(/^Made in this browser \(\d{4}-\d{2}-\d{2}, .+\)$/);
   await expect(page.getByTestId('counts-download')).toHaveCount(0);
 
   await showWmTab(page);
   await page.getByTestId('wm-stage-mask').check();
+  await savedCountsRead(page, 'ustat');
+  // Once read, the row's note on the read goes.
+  await expect(page.getByTestId('wm-ustat-saved-note')).toHaveCount(0);
   const ustatOption = page.locator('[data-testid="wm-ustat-select"] option[value="saved:562"]');
   await expect(ustatOption).toHaveCount(1);
   await expect(ustatOption).toContainText('windowmasker/562/wmasker.obinary (made in this browser,');
 
   await page.getByTestId('wm-stage-convert').check();
+  await savedCountsRead(page, 'convert');
   const convertOption = page.locator('[data-testid="wm-convert-select"] option[value="saved:562"]');
   await expect(convertOption).toHaveCount(1);
   await expect(convertOption).toContainText('windowmasker/562/wmasker.obinary (made in this browser,');
+  // With counts to pick, "Counts file" names the select.
+  await expect(page.getByTestId('wm-convert-select')).toHaveAccessibleName(/^Counts file\s*-in$/);
   expect(site.away).toEqual([]);
+});
+
+/** The BroadcastChannel whose message ends the Data worker's held first read of the saved counts' list (failFirstListRead). */
+const LIST_GATE = 'losat-e2e-list-gate';
+const LIST_REFUSAL = 'the test refused to read the directory';
+
+/**
+ * Holds the Data worker's first read of the saved WindowMasker counts until a message on LIST_GATE, then fails it: the
+ * first iteration of the `windowmasker` directory (OpfsCountsStore.listCounts, its one reader) waits, then rejects with a
+ * NotReadableError; every later one is the browser's. The worker is served with that in front of it, as
+ * window-masker-taxid.spec.ts serves a held storage (holdStorage).
+ */
+async function failFirstListRead(page: Page): Promise<void> {
+  await page.context().route('**/assets/data-worker-*.js', async (route) => {
+    const response = await route.fetch();
+    const wrapper =
+      "{ if (typeof FileSystemDirectoryHandle === 'function') { " +
+      `const gate = new Promise((resolve) => { const channel = new BroadcastChannel('${LIST_GATE}'); ` +
+      'channel.onmessage = () => { channel.close(); resolve(); }; }); ' +
+      'const D = FileSystemDirectoryHandle.prototype; const tagged = new WeakSet(); const dir = D.getDirectoryHandle; ' +
+      'const entries = D.entries; let first = true; ' +
+      'D.getDirectoryHandle = function (name, ...rest) { const got = dir.call(this, name, ...rest); ' +
+      "return name === 'windowmasker' ? got.then((handle) => { tagged.add(handle); return handle; }) : got; }; " +
+      'D.entries = function (...args) { if (!first || !tagged.has(this)) return entries.apply(this, args); first = false; ' +
+      `const it = { next: () => gate.then(() => Promise.reject(new DOMException('${LIST_REFUSAL}', 'NotReadableError'))), ` +
+      '[Symbol.asyncIterator]() { return it; } }; return it; }; } }\n';
+    await route.fulfill({ response, body: wrapper + (await response.text()) });
+  });
+}
+
+// Review r1 M1, L5 and L6 of #2236 (line WUX, 2026-12-23): a failed read of the saved counts showed its reason in the row
+// but told a screen reader nothing, and nothing but leaving the tab and coming back read them again.
+test('a read of the saved counts that fails: the row looks, says why with Try again, tells it as an alert, and Try again reads them again', async ({
+  page,
+}) => {
+  await failFirstListRead(page);
+  await openSearch(page);
+  const backend = await storageStarted(page);
+  test.skip(backend !== 'opfs', "the read held and failed is the OPFS store's");
+
+  await showWmTab(page);
+  await page.getByTestId('wm-stage-mask').check();
+  const pick = page.getByTestId('wm-ustat-pick');
+  const note = page.getByTestId('wm-ustat-saved-note');
+  await expect(pick).toHaveAttribute('data-saved-counts', 'reading');
+  await expect(note).toHaveText('Looking for saved counts…');
+
+  await page.evaluate((name) => {
+    const channel = new BroadcastChannel(name);
+    channel.postMessage('fail');
+    channel.close();
+  }, LIST_GATE);
+  await savedCountsRead(page, 'ustat');
+  const failure = `The saved counts could not be read: ${LIST_REFUSAL}`;
+  await expect(pick).toHaveAttribute('data-saved-counts', 'failed');
+  await expect(note).toHaveText(`${failure} Try again`);
+  await expect(page.getByTestId('announce-alert')).toHaveText(failure);
+
+  // Pressed from the keyboard, the button goes as the read starts: the focus goes to the row's Choose file….
+  await page.getByTestId('wm-ustat-saved-retry').focus();
+  await page.keyboard.press('Enter');
+  await savedCountsRead(page, 'ustat');
+  await expect(pick).toHaveAttribute('data-saved-counts', 'ready');
+  await expect(note).toHaveCount(0);
+  await expect(page.getByTestId('wm-ustat-choose')).toBeFocused();
 });
 
 test('save is refused while another tab downloads the same ID, and cross-tab changes sync across pages', async ({
@@ -340,18 +432,19 @@ test('save is refused while another tab downloads the same ID, and cross-tab cha
 
   await stubCountsSite(page);
   await openSearch(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageStarted(page);
   test.skip(backend !== 'opfs', 'cross-tab Web Locks and OPFS persistence require OPFS');
 
-  // Page 1 starts downloading taxid 562, receives headers + first 100 KB, and holds the Web Lock open.
+  // Page 1 starts downloading taxid 562, receives headers + first 100 KB, and holds the Web Lock open. The line shows the
+  // held progress once the storage has begun the download, which is the line's own work.
   await program(page, 'blastn');
   await openParameters(page);
   await page.getByTestId(`param-${FLAG}`).check();
   await page.getByTestId(`param-${FLAG}-taxid`).fill(String(TAXID));
   await page.getByTestId('counts-download').click();
-  await expect(page.getByTestId('counts-note')).toHaveText(
-    /^Downloading 100\.0[\s\u00a0]kB of 568\.6[\s\u00a0]kB from ftp\.ncbi\.nlm\.nih\.gov…$/,
-  );
+  const held = /^Downloading 100\.0[\s\u00a0]kB of 568\.6[\s\u00a0]kB from ftp\.ncbi\.nlm\.nih\.gov…$/;
+  await lineSettled(page.getByTestId('counts-note'), held);
+  await expect(page.getByTestId('counts-note')).toHaveText(held);
 
   const page2 = await context.newPage();
   try {
@@ -363,6 +456,7 @@ test('save is refused while another tab downloads the same ID, and cross-tab cha
     await page2.getByTestId('tool-tab-file-0').click();
     await page2.getByTestId('tool-save-taxid-input').fill(String(TAXID));
     await page2.getByTestId('tool-save-taxid-button').click();
+    await madeCopySaved(page2);
 
     // Refused in place while page 1 holds the download lock.
     await expect(page2.getByTestId('tool-save-error')).toHaveText(
@@ -372,22 +466,28 @@ test('save is refused while another tab downloads the same ID, and cross-tab cha
 
     // Release page 1's download body -> page 1 finishes.
     await page.evaluate(() => (window as Window & { __releaseCountsBody?: () => void }).__releaseCountsBody?.());
+    await lineSettled(page.getByTestId('counts-note'));
     await expect(page.getByTestId('counts-note')).toHaveText(/^Saved in this browser \(2026-10-01, 568\.6[\s\u00a0]kB\)$/);
 
     // Page 2 saves and replaces the download -> page 1 updates via BroadcastChannel "changed".
     await page2.getByTestId('tool-save-taxid-button').click();
+    await madeCopySaved(page2);
     await expect(page2.getByTestId('replace-counts-dialog')).toBeVisible();
     await page2.getByTestId('replace-counts-confirm').click();
+    await madeCopySaved(page2);
     await expect(page2.getByTestId('tool-save-status')).toHaveText('Saved for taxonomy ID 562.');
     await expect(page.getByTestId('counts-note')).toHaveText(/^Made in this browser \(\d{4}-\d{2}-\d{2}, .+\)$/, {
       timeout: 30_000,
     });
 
-    // Page 1 deletes -> page 2's Mask saved-counts select drops saved:562.
+    // Page 1 deletes -> page 2's Mask saved-counts select drops saved:562. Page 2's list holds saved:562 already: its
+    // Replace read the list before the status above was set, and the read that showing the tab starts keeps the list
+    // `ready`, so savedCountsRead would wait for nothing here.
     await showWmTab(page2);
     await page2.getByTestId('wm-stage-mask').check();
     await expect(page2.locator('[data-testid="wm-ustat-select"] option[value="saved:562"]')).toHaveCount(1);
     await page.getByTestId('counts-delete').click();
+    await lineSettled(page.getByTestId('counts-note'));
     await expect(page.getByTestId('counts-download')).toBeVisible();
     await expect(page2.locator('[data-testid="wm-ustat-select"] option[value="saved:562"]')).toHaveCount(0, {
       timeout: 30_000,
@@ -449,9 +549,11 @@ test.describe('real reactors and native CLI parity', () => {
       // Save for taxonomy ID 562 (confirm Replace after first format).
       await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
       await page.getByTestId('tool-save-taxid-button').click();
+      await madeCopySaved(page);
       if (fmt !== 'ascii') {
         await expect(page.getByTestId('replace-counts-dialog')).toBeVisible();
         await page.getByTestId('replace-counts-confirm').click();
+        await madeCopySaved(page);
       }
       await expect(page.getByTestId('tool-save-status')).toHaveText(
         /^(?:Saved for taxonomy ID 562\.|Kept in this tab only for taxonomy ID 562\.)$/,
@@ -469,6 +571,7 @@ test.describe('real reactors and native CLI parity', () => {
       await page.getByTestId('tool-use-in-blastn').click();
       await expect(page.getByTestId(`param-${FLAG}-by`)).toHaveValue('taxid');
       await expect(page.getByTestId(`param-${FLAG}-taxid`)).toHaveValue(String(TAXID));
+      await lineSettled(page.getByTestId('counts-note'));
       await expect(page.getByTestId('counts-note')).toHaveText(
         /^(?:Made in this browser|Made in this tab only) \(\d{4}-\d{2}-\d{2}, .+\)$/,
       );
@@ -519,7 +622,7 @@ test.describe('real reactors and native CLI parity', () => {
     writeFileSync(join(nativeDir, 'subject.fa'), subjectBytes);
 
     await openWindowMasker(page);
-    const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+    const backend = await storageStarted(page);
     test.skip(backend !== 'opfs', 'a copy kept across a reload needs OPFS');
 
     // Make obinary counts and save them for 562.
@@ -532,6 +635,7 @@ test.describe('real reactors and native CLI parity', () => {
     const countsBytes = await downloadToolActiveTab(page);
     await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
     await page.getByTestId('tool-save-taxid-button').click();
+    await madeCopySaved(page);
     await expect(page.getByTestId('tool-save-status')).toHaveText(`Saved for taxonomy ID ${TAXID}.`);
     writeFileSync(join(wmDir, 'wmasker.obinary'), countsBytes);
     const nativeBn = nativeExpectation(
@@ -547,6 +651,7 @@ test.describe('real reactors and native CLI parity', () => {
     await openParameters(page);
     await page.getByTestId(`param-${FLAG}`).check();
     await page.getByTestId(`param-${FLAG}-taxid`).fill(String(TAXID));
+    await lineSettled(page.getByTestId('counts-note'));
     await expect(page.getByTestId('counts-note')).toHaveText(/^Made in this browser \(\d{4}-\d{2}-\d{2}, .+\)$/);
     await openFiles(page, 'query', [{ name: 'query.fa', text: queryBytes }]);
     await openFiles(page, 'subject', [{ name: 'subject.fa', text: subjectBytes }]);
@@ -563,6 +668,7 @@ test.describe('real reactors and native CLI parity', () => {
     // Mask using saved taxonomy-ID copy in WindowMasker -ustat picker.
     await showWmTab(page);
     await page.getByTestId('wm-stage-mask').check();
+    await savedCountsRead(page, 'ustat');
     await page.getByTestId('wm-ustat-select').selectOption(`saved:${TAXID}`);
     await expect(page.getByTestId('wm-ustat-chosen')).toContainText(`windowmasker/${TAXID}/wmasker.obinary`);
     await addWmFastaFile(page, 'query.fa', queryBytes);
@@ -588,29 +694,27 @@ test.describe('real reactors and native CLI parity', () => {
     expect(away, 'zero external network requests').toEqual([]);
   });
 
-  test('Supported / Not yet supported badge on tool runs, and .gz input removed while queued or running completes identically to native', async ({
+  test('no mark on tool runs of the engine whatever their options, and .gz input removed while queued or running completes identically to native', async ({
     page,
   }, testInfo) => {
     const away = trackExternalNet(page);
     await openWindowMasker(page);
 
-    // 1) Supported default -mk_counts (in cases.tsv): no badge and no "Support status" heading.
+    // 1) The default -mk_counts.
     await page.getByTestId('wm-fasta-input').fill('>t\nACGTACGTACGTACGTACGT\n');
     await submitWm(page);
     await waitStatus(page, 1, 'completed', 120_000);
     await pickRun(page, 1);
-    await expect(page.getByTestId('verification-badge')).toHaveCount(0);
-    await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('verification-details')).toHaveCount(0);
+    await expectRunMarks(page, 'windowmasker -mk_counts');
 
-    // 2) Not yet supported badge for an option set outside cases.tsv (-unit 11).
+    // 2) An option that no test record of the repository has (-unit 11).
     await showWmTab(page);
     await openWmOptions(page);
     await page.getByTestId('wm-param-unit').fill('11');
     await submitWm(page);
     await waitStatus(page, 2, 'completed', 120_000);
     await pickRun(page, 2);
-    await expect(page.getByTestId('verification-badge')).toHaveText('Not yet supported');
+    await expectRunMarks(page, 'windowmasker -unit 11');
 
     // 3) §4.7 ①: .gz input removed from form while its run is queued behind a running run.
     const nativeDir = testInfo.outputPath('native-gz');
@@ -717,7 +821,7 @@ test.describe('real reactors and native CLI parity', () => {
     writeFileSync(join(nativeDir, 'subject.fa'), subjectBytes);
 
     await openWindowMasker(page);
-    const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+    const backend = await storageStarted(page);
     test.skip(backend !== 'opfs', 'Web Lock protection of OPFS saved counts requires OPFS');
 
     // Run 1: build obinary counts for genome.fa and save for taxonomy ID 562.
@@ -730,6 +834,7 @@ test.describe('real reactors and native CLI parity', () => {
     const countsBytes = await downloadToolActiveTab(page);
     await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
     await page.getByTestId('tool-save-taxid-button').click();
+    await madeCopySaved(page);
     await expect(page.getByTestId('tool-save-status')).toHaveText(`Saved for taxonomy ID ${TAXID}.`);
 
     // Native expectation for BLASTN -window_masker_taxid 562 using run 1's counts.
@@ -769,6 +874,7 @@ test.describe('real reactors and native CLI parity', () => {
     await openParameters(page);
     await page.getByTestId(`param-${FLAG}`).check();
     await page.getByTestId(`param-${FLAG}-taxid`).fill(String(TAXID));
+    await lineSettled(page.getByTestId('counts-note'));
     await expect(page.getByTestId('counts-note')).toHaveText(/^Made in this browser \(\d{4}-\d{2}-\d{2}, .+\)$/);
     await openFiles(page, 'query', [{ name: 'query.fa', text: queryBytes }]);
     await openFiles(page, 'subject', [{ name: 'subject.fa', text: subjectBytes }]);
@@ -782,6 +888,7 @@ test.describe('real reactors and native CLI parity', () => {
     await page.getByTestId('tool-tab-file-0').click();
     await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
     await page.getByTestId('tool-save-taxid-button').click();
+    await madeCopySaved(page);
     const expectedReplaceRefusal = `Not replaced: a run that reads the counts for ${TAXID} was queued or running. Save again when it has ended.`;
     const expectedDeleteRefusal = `Not removed: a run that reads the counts for ${TAXID} was queued or running. Press Delete again when it has ended.`;
     await expect(page.getByTestId('tool-save-error')).toHaveText(expectedReplaceRefusal);
@@ -790,6 +897,7 @@ test.describe('real reactors and native CLI parity', () => {
     // Attempt Delete on Search tab while Run 4 is queued: must be refused in place.
     await page.getByTestId('tab-search').click();
     await page.getByTestId('counts-delete').click();
+    await lineSettled(page.getByTestId('counts-note'));
     await expect(page.getByTestId('counts-error')).toHaveText(expectedDeleteRefusal);
     await expect(page.getByTestId('counts-note')).toHaveText(/^Made in this browser \(\d{4}-\d{2}-\d{2}, .+\)$/);
     await expect(page.getByTestId('counts-delete')).toBeVisible();
@@ -809,12 +917,15 @@ test.describe('real reactors and native CLI parity', () => {
     await page.getByTestId('tool-tab-file-0').click();
     await page.getByTestId('tool-save-taxid-input').fill(String(TAXID));
     await page.getByTestId('tool-save-taxid-button').click();
+    await madeCopySaved(page);
     await expect(page.getByTestId('replace-counts-dialog')).toBeVisible();
     await page.getByTestId('replace-counts-confirm').click();
+    await madeCopySaved(page);
     await expect(page.getByTestId('tool-save-status')).toHaveText(`Saved for taxonomy ID ${TAXID}.`);
 
     await page.getByTestId('tab-search').click();
     await page.getByTestId('counts-delete').click();
+    await lineSettled(page.getByTestId('counts-note'));
     await expect(page.getByTestId('counts-note')).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
     await expect(page.getByTestId('counts-download')).toBeVisible();
 

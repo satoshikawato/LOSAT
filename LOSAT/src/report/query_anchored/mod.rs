@@ -612,9 +612,9 @@ impl HspAlnVec {
     /// positions clipped to the row's range and taken to the alignment's columns
     /// (`GetAlnPosFromSeqPos` without a direction, -1 outside the row's range), `None` where the
     /// last is before the first. A first column of -1 (the positions start right of the row's
-    /// range) is NCBI's write before the feature's string (`x_SetFeatureInfo`): the feature
-    /// covers the columns from the first, as the query-anchored rows' (`write_feature_line`). A
-    /// minus-strand row has none: PHI-BLAST's sequences are proteins.
+    /// range) is none too, as the query-anchored rows' (`query_feature_columns`): NCBI writes
+    /// there before its feature's string (`x_SetFeatureInfo`) and aborts. A minus-strand row has
+    /// none: PHI-BLAST's sequences are proteins.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4352-4389
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2961-2964
@@ -644,7 +644,7 @@ impl HspAlnVec {
         };
         let aln_from = aln_pos(from.max(seq_start));
         let aln_to = aln_pos(to.min(seq_stop));
-        (0 <= aln_to && aln_from <= aln_to).then_some((aln_from.max(0) as usize, aln_to as usize))
+        (0 <= aln_from && aln_from <= aln_to).then_some((aln_from as usize, aln_to as usize))
     }
 
     /// Row `row` on line `line` (0 for the first), of columns `from..=to`: its first and last
@@ -2377,11 +2377,18 @@ fn display_row_data_set<D: super::pairwise::RowDecoration>(
 /// one whose Seq-id matches the query's (`x_GetQueryFeatureList`: the query's own positions,
 /// also on a subject's row), `None` where the row has no feature: the positions clipped to the
 /// row's (`GetSeqStart`, `GetSeqStop`) and taken to the alignment's columns through the row
-/// (`GetAlnPosFromSeqPos`), a feature only where the last is not before the first. A minus-strand
-/// row has none here: PHI-BLAST's sequences are proteins. The one test of the feature's rows
+/// (`GetAlnPosFromSeqPos` with its default `eNone`: -1 for a position outside the row's letters
+/// or in an insertion of the anchored map), a feature only where the last is not before the
+/// first: positions left of the row's range (the last is -1) have none, also on a subject's row.
+/// A first column of -1 (positions right of the row's range, or a first letter in an insertion)
+/// is none too: NCBI writes there before its feature's string (`x_SetFeatureInfo`) and aborts,
+/// and none is its own result for the positions left of the row. A minus-strand row has none
+/// here: PHI-BLAST's sequences are proteins. The one test of the feature's rows
 /// (`write_feature_line`) and of its id's width (`prepare_rows`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4389
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2961-2964
+/// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:202-204
 fn query_feature_columns(
     map: &AlnMap<'_>,
     row: usize,
@@ -2391,9 +2398,10 @@ fn query_feature_columns(
         return None;
     }
     let aln_from =
-        i64::from(map.aln_pos_from_seq_pos(row, u64::from(from).max(map.seq_start(row))));
-    let aln_to = i64::from(map.aln_pos_from_seq_pos(row, u64::from(to).min(map.seq_stop(row))));
-    (aln_from <= aln_to).then_some((aln_from, aln_to))
+        i64::from(map.aln_pos_from_seq_pos_none(row, u64::from(from).max(map.seq_start(row))));
+    let aln_to =
+        i64::from(map.aln_pos_from_seq_pos_none(row, u64::from(to).min(map.seq_stop(row))));
+    (0 <= aln_from && aln_from <= aln_to).then_some((aln_from, aln_to))
 }
 
 /// The feature row of row `row` on the line of columns `line` (`x_PrintFeatures`), where the

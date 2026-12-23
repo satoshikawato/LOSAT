@@ -4,7 +4,8 @@
 //! ids shorter than 7 letters (`qxy`, `ABCD` under `-parse_deflines`) start where NCBI's do; and
 //! a subject's row whose Seq-id matches the query's (the query's record read as a subject too)
 //! has the pattern row below it (`x_GetQueryFeatureList` over every row, showalign.cpp:4349-4389;
-//! `x_PrintFeatures` after a subject's row, showalign.cpp:1535-1537). The expected bytes are
+//! `x_PrintFeatures` after a subject's row, showalign.cpp:1535-1537), but not a row that the
+//! pattern's positions do not reach (`GetAlnPosFromSeqPos` -1). The expected bytes are
 //! NCBI BLAST+ 2.17.0's `psiblast -parse_deflines -phi_pattern nglst.pat -num_iterations 1
 //! -outfmt 2`: of the query `qxy` against the subjects `ABCD`, and against its own record.
 
@@ -25,7 +26,8 @@ struct Rows {
 
 impl Sequences for Rows {
     fn letters(&self, _seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
-        out.extend_from_slice(&QUERY[from as usize..=to as usize]);
+        // A record of the query's letters twice from position 65 on.
+        out.extend((from..=to).map(|pos| QUERY[pos as usize % QUERY.len()]));
     }
 
     fn is_protein(&self, _seq: SeqKey) -> bool {
@@ -49,12 +51,21 @@ impl Sequences for Rows {
 /// The outfmt 2 rows (query-anchored, letters) of the whole-length HSP of the query with the
 /// subject of `rows`, with the pattern occurrence at 30..=34.
 fn outfmt_2_rows(rows: &Rows) -> String {
+    outfmt_2_section(rows, &[0])
+}
+
+/// The outfmt 2 rows of the HSPs of the query's 65 residues with the subject of `rows` at each of
+/// `subject_starts`, one row each, with the pattern occurrence at 30..=34.
+fn outfmt_2_section(rows: &Rows, subject_starts: &[u32]) -> String {
     let ds = Denseg {
-        ids: vec![SeqKey::Query, SeqKey::Subject(0)],
+        ids: [SeqKey::Query]
+            .into_iter()
+            .chain(subject_starts.iter().map(|_| SeqKey::Subject(0)))
+            .collect(),
         lens: vec![QUERY.len() as u32],
-        starts: vec![0, 0],
+        starts: [0].iter().chain(subject_starts).copied().collect(),
         wide: WidePositions::default(),
-        plus: vec![true, true],
+        plus: vec![true; 1 + subject_starts.len()],
         widths: vec![],
     };
     let mut buffers = MapBuffers::default();
@@ -115,6 +126,31 @@ fn a_subject_row_of_the_querys_seq_id_has_the_pattern_row_below_it() {
         "\n",
     );
     assert_eq!(outfmt_2_rows(&rows), expected);
+}
+
+#[test]
+fn a_subject_row_of_the_querys_seq_id_right_of_the_pattern_has_no_pattern_row() {
+    // NCBI's psiblast of the query's record of the 65 residues twice, `-query_loc 1-65`, against
+    // that record: the second HSP's subject row (66..130) lies right of the pattern's positions
+    // (30..=34), whose last has no column on it (`GetAlnPosFromSeqPos` is -1): no pattern row
+    // below it.
+    let rows = Rows {
+        subject_label: b"qxy",
+        same_id: true,
+    };
+    let expected = concat!(
+        "pattern                                     *****                         \n",
+        "qxy      1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60\n",
+        "qxy      1    SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60\n",
+        "pattern                                     *****                         \n",
+        "qxy      66   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  125\n",
+        "\n",
+        "qxy      61   SKYSG  65\n",
+        "qxy      61   SKYSG  65\n",
+        "qxy      126  SKYSG  130\n",
+        "\n",
+    );
+    assert_eq!(outfmt_2_section(&rows, &[0, 65]), expected);
 }
 
 #[test]

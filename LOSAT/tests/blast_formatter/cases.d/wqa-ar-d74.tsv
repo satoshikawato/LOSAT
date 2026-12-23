@@ -116,3 +116,11 @@ d74_xgbo_f6	-archive in/d74_xgbo.asn -outfmt '6 qseqid sseqid sallseqid stitle s
 d74_xgbo_f6p	-archive in/d74_xgbo.asn -outfmt '6 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi' -parse_deflines
 d74_xgbo_f7	-archive in/d74_xgbo.asn -outfmt '7 qseqid sseqid sallseqid stitle salltitles staxid sacc saccver sgi'
 d74_xgbo_f15	-archive in/d74_xgbo.asn -outfmt 15
+# Rows d74_xd1_f6 to d74_d1_f18 (2026-12-23): NCBI BLAST+ 2.17.0 blast_formatter on ws (vendor build, env -i, unshare -cn, BLAST_USAGE_REPORT=false), review probe of the request definition lines: tabular field lists that read no definition line of lines NCBI's reader throws on (d74_xd1), a set of no line (in/d74_r_empty.asn = in/d74_d1.asn with the octets 30 80 00 00), the organism report of readable lines without a taxonomy database.
+d74_xd1_f6	-archive in/d74_xd1.asn -outfmt 6
+d74_xd1_f6s	-archive in/d74_xd1.asn -outfmt '6 qseqid sseqid evalue'
+d74_xd1_f7s	-archive in/d74_xd1.asn -outfmt '7 qseqid sseqid evalue'
+d74_empty_f5	-archive in/d74_r_empty.asn -outfmt 5
+d74_empty_f15	-archive in/d74_r_empty.asn -outfmt 15
+d74_empty_f6s	-archive in/d74_r_empty.asn -outfmt '6 qseqid sallseqid stitle'
+d74_d1_f18	-archive in/d74_d1.asn -outfmt 18

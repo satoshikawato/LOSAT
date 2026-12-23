@@ -651,8 +651,8 @@ fn request_deflines_tells_a_throw_from_a_refusal() {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1233-1259
 // The lines that LOSAT does not read as NCBI does are refused, not read: a descriptor stated as
 // NULL before the object (NCBI's loop reads it through a null reference), octets that NCBI's
-// reader posts a message about at each read (a title byte that it replaces), a set without a
-// Seq-id in any line (an empty set).
+// reader posts a message about at each read (a title byte that it replaces). A set without a line
+// is read: the formatters write it as NCBI does for a Bioseq without definition lines.
 #[test]
 fn request_deflines_refuses_what_losat_does_not_read_as_ncbi() {
     let (_, encoded) = encoded_set(b"tX", b"x1");
@@ -686,8 +686,9 @@ fn request_deflines_refuses_what_losat_does_not_read_as_ncbi() {
         "posts a message",
     );
 
-    refused(
-        &request_bioseq(b"ASN1_BlastDefLine", Some(vec![vec![0x30, 0x80, 0x00, 0x00]])),
-        "no Seq-id",
+    let empty = request_bioseq(
+        b"ASN1_BlastDefLine",
+        Some(vec![vec![0x30, 0x80, 0x00, 0x00]]),
     );
+    assert!(matches!(request_deflines(&empty), Some(Ok(set)) if set.deflines.is_empty()));
 }

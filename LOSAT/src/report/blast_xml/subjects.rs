@@ -435,7 +435,7 @@ impl SubjectNames {
                 return Err(format!("a subject Bioseq {what}"));
             }
         };
-        let subject = ParsedSubject::new(set)
+        let subject = ParsedSubject::of_request(set)
             .map_err(|problem| format!("a subject Bioseq whose definition lines {problem}"))?;
         let mut names = Self::of_parsed_with(&subject, &[], || catch_fasta.clone());
         names.volume_taxids = Vec::new();

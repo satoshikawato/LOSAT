@@ -1701,7 +1701,9 @@ fn a_bioseq_whose_titles_the_report_does_not_read_has_none() {
         .expect("records")
     };
     let some = records_of(TitlesRead::Shown(&[true, false, true, false]));
-    let every = records_of(TitlesRead::Every);
+    let every = records_of(TitlesRead::Every {
+        taxdb_found: &|| false,
+    });
     assert!(some.title_refusal(0).is_some() && every.title_refusal(0).is_some());
     assert_eq!(some.title_refusal(1), None);
     assert!(every.title_refusal(1).is_some());
@@ -1774,6 +1776,7 @@ fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
             printed,
             subject_ids,
             deflines: true,
+            names_found: &|| false,
         })
     };
     let none = vec![false; 6];
@@ -1792,7 +1795,9 @@ fn the_rows_make_a_title_only_where_their_subject_id_reads_it() {
     assert_eq!(rows(&[false; 6], true), (none.clone(), none));
     // Where the report reads every title, each Bioseq has them or is refused.
     assert_eq!(
-        read(TitlesRead::Every),
+        read(TitlesRead::Every {
+            taxdb_found: &|| false
+        }),
         (vec![true, true, false, true, false, true], refused_ones)
     );
 }
@@ -1861,6 +1866,7 @@ fn a_subject_local_id_among_other_ids_takes_the_generated_title_s_first_word() {
                 printed: &printed,
                 subject_ids: true,
                 deflines: true,
+                names_found: &|| false,
             },
         )
         .expect("records");

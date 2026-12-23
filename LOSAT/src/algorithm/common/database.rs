@@ -10786,6 +10786,16 @@ impl TaxdbSetting {
     pub(crate) fn of(settings: &ApplicationSettings) -> Self {
         TaxdbSetting(settings.blastdb.clone())
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-220
+    /// Whether `taxdb.bti` is on the search path of this setting (the current directory,
+    /// `BLASTDB` and the registry's `[BLAST] BLASTDB`, `SeqDB_ResolveDbPath`), where NCBI's
+    /// lookups of a taxid without a database (`CSeqDB::GetTaxInfo`) open the taxonomy database.
+    pub(crate) fn taxdb_resolves(&self) -> bool {
+        SearchPath::from_environment(self.0.as_deref())
+            .resolve_file(b"taxdb.bti")
+            .is_some()
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-135

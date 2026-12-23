@@ -637,8 +637,9 @@ impl RequestDeflinesError {
 /// (`RequestDeflinesError::Throws`) and where LOSAT does not read them as NCBI does: a
 /// descriptor stated as `NULL` before the object (NCBI reads it through a null reference), a
 /// line or Seq-id stated as `NULL`, octets that NCBI's reader posts a message about (a title
-/// byte that it replaces, a `UTF8String` tag), a set without a Seq-id in any line; or NCBI
-/// crashes (an object without fields). Bytes after a whole set are not read
+/// byte that it replaces, a `UTF8String` tag), lines none of which holds a Seq-id; or NCBI
+/// crashes (an object without fields). A set without a line is `Ok`: each formatter writes it
+/// as NCBI does where a Bioseq has no definition lines, outfmt 5 with an empty `Hit_id`. Bytes after a whole set are not read
 /// (`CObjectIStreamAsnBinary` reads one object).
 pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, RequestDeflinesError>> {
     let descr = bioseq.member(member::bioseq::DESCR.index());
@@ -701,12 +702,15 @@ pub(crate) fn request_deflines(bioseq: &Value) -> Option<Result<DeflineSet, Requ
             Ok(_) if !posts.is_empty() => Err(RequestDeflinesError::Refused(
                 "whose definition lines NCBI BLAST+'s reader posts a message about",
             )),
+            // A set without a line is the writers' (`DeflineSet` of no line: NCBI's branch of a
+            // Bioseq without definition lines, outfmt 5's empty `Hit_id`).
             Ok(decoded)
-                if decoded
-                    .set
-                    .deflines
-                    .iter()
-                    .all(|defline| defline.ids.is_empty()) =>
+                if !decoded.set.deflines.is_empty()
+                    && decoded
+                        .set
+                        .deflines
+                        .iter()
+                        .all(|defline| defline.ids.is_empty()) =>
             {
                 Err(RequestDeflinesError::Refused(
                     "whose definition lines hold no Seq-id",

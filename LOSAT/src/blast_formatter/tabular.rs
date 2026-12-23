@@ -146,6 +146,18 @@ impl ObjectInputs<'_> {
     pub(super) fn formats(&self) -> FormatsName {
         super::refusals::formats_of(self.choice.number)
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:578-695
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:147-151
+    /// Whether NCBI's lookups of the names of a definition line's taxid (`CSeqDB::GetTaxInfo`,
+    /// whatever the database) find `taxdb.bti`: on the database's search path in a database
+    /// object, else on that of the run's settings (`TaxdbSetting::taxdb_resolves`).
+    pub(super) fn taxdb_found(&self) -> bool {
+        match self.database {
+            Some((_, db)) => self.taxdb.found(db),
+            None => TaxdbSetting::of(self.settings).taxdb_resolves(),
+        }
+    }
 }
 
 /// What NCBI's scope of an object's queries is made of (`QueryLookups`): the database of a
@@ -3440,6 +3452,12 @@ pub(super) struct BioseqRecords {
 /// LOSAT's reason where an outfmt 0 to 4 or organism report shows a subject Bioseq with
 /// definition lines of its own (an `ASN1_BlastDefLine` user object), which NCBI's formatters
 /// write in place of the Bioseq's ids and titles.
+/// The refusal of the definition lines of a request's Bioseq with a taxid whose names a report
+/// looks up in the taxonomy database that it finds.
+pub(super) const REQUEST_TAXIDS_LOOKED_UP: &str = "a subject Bioseq with definition lines of its \
+     own (an ASN1_BlastDefLine user object) that have a taxid, whose names NCBI BLAST+ looks up \
+     in the taxonomy database on the search path";
+
 pub(super) const UNREAD_DEFLINES: &str = "a subject Bioseq with definition lines of its own (an \
      ASN1_BlastDefLine user object), whose description and heading this report does not write \
      as NCBI BLAST+ does";
@@ -3459,8 +3477,10 @@ pub(super) struct TitleRefusal {
 /// where its report reads it.
 #[derive(Clone, Copy)]
 pub(super) enum TitlesRead<'a> {
-    /// Every Bioseq's (the organism report's).
-    Every,
+    /// Every Bioseq's (the organism report's), and whether the report's lookups find the
+    /// taxonomy database (`ObjectInputs::taxdb_found`; asked only of a Bioseq with definition
+    /// lines of its own).
+    Every { taxdb_found: &'a dyn Fn() -> bool },
     /// Those of the subjects that the report shows, by subject index (the pairwise formats',
     /// `pairwise::shown_subjects`).
     Shown(&'a [bool]),
@@ -3477,6 +3497,9 @@ pub(super) enum TitlesRead<'a> {
         /// Whether the rows print a field that reads a subject's definition lines
         /// (`CSeqDB::ExtractBlastDefline`): the `sall` ids, the taxonomy fields or the titles.
         deflines: bool,
+        /// Whether the rows print a taxonomy name field and its lookups find the taxonomy
+        /// database (`ObjectInputs::taxdb_found`; asked only of definition lines with a taxid).
+        names_found: &'a dyn Fn() -> bool,
     },
 }
 
@@ -3658,12 +3681,13 @@ impl BioseqRecords {
             // reads them (below; `TitlesRead::SubjectIds`).
             let index = records.titles.len();
             let (made, row, subject_ids, reads_deflines) = match read {
-                TitlesRead::Every => (true, false, false, true),
+                TitlesRead::Every { .. } => (true, false, false, true),
                 TitlesRead::Shown(shown) => (shown[index], false, false, true),
                 TitlesRead::SubjectIds {
                     printed,
                     subject_ids,
                     deflines,
+                    ..
                 } => (false, printed[index], subject_ids, deflines),
             };
             let title = bioseq.title().unwrap_or_default();
@@ -3681,15 +3705,34 @@ impl BioseqRecords {
             } else {
                 None
             };
-            let request = match request {
-                None => None,
-                Some(Err(why)) => {
+            let request = match (request, read) {
+                (None, _) => None,
+                (Some(Err(why)), _) => {
                     return Err(refused(&format!("a subject Bioseq {}", why.refusal())));
                 }
-                Some(Ok(_)) if !matches!(read, TitlesRead::SubjectIds { .. }) => {
-                    return Err(refused(UNREAD_DEFLINES));
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-548
+                // A set without a line takes the writers' branch of a Bioseq without definition
+                // lines: its own ids and title.
+                (Some(Ok(set)), TitlesRead::SubjectIds { .. }) if set.deflines.is_empty() => None,
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:578-695
+                // The names of a line's taxid are looked up in the taxonomy database where it is
+                // found, which LOSAT does not do for these lines.
+                (Some(Ok(set)), TitlesRead::SubjectIds { names_found, .. })
+                    if set
+                        .deflines
+                        .iter()
+                        .any(|defline| defline.taxid.unwrap_or(0) > 0)
+                        && names_found() =>
+                {
+                    return Err(refused(REQUEST_TAXIDS_LOOKED_UP));
                 }
-                Some(Ok(set)) => Some(set),
+                (Some(Ok(set)), TitlesRead::SubjectIds { .. }) => Some(set),
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1035
+                // The organism report looks each line's taxid up, which throws without the
+                // taxonomy database (`catch`: the next line): no line is listed, as LOSAT lists
+                // none of a Bioseq.
+                (Some(Ok(_)), TitlesRead::Every { taxdb_found }) if !taxdb_found() => None,
+                (Some(Ok(_)), _) => return Err(refused(UNREAD_DEFLINES)),
             };
             let request = match request {
                 None => None,
@@ -3704,7 +3747,7 @@ impl BioseqRecords {
                     if let (true, Some(&Err(what))) = (replaces, titles.as_ref()) {
                         return Err(refused(&format!("a subject Bioseq {what}")));
                     }
-                    let subject = ParsedSubject::new(set).map_err(|problem| {
+                    let subject = ParsedSubject::of_request(set).map_err(|problem| {
                         refused(&format!(
                             "a subject Bioseq whose definition lines {problem}"
                         ))
@@ -4301,6 +4344,7 @@ pub(super) fn print_object(
                 TabularField::SubjectTitle,
                 TabularField::SubjectAllTitles,
             ]),
+            names_found: &|| spec.needs().taxonomy_names && inputs.taxdb_found(),
         },
     )?;
     let db = inputs.database.map(|(_, db)| db);

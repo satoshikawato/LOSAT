@@ -4950,6 +4950,20 @@ impl ParsedSubject {
         Self::of_seq_align_id(set, None)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-396
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:534-548
+    /// [`ParsedSubject::new`] of the definition lines that a request's Bioseq carries (an
+    /// `ASN1_BlastDefLine` user object, `writedb::deflines::request_deflines`): NCBI's handle is
+    /// that Bioseq, found by its Seq-align id whatever the lines' ids, so no lookup of a
+    /// database's loader applies (the scope finds it, its load does not throw, it is fetched).
+    pub(crate) fn of_request(set: DeflineSet) -> Result<Self, String> {
+        let mut subject = Self::new(set)?;
+        subject.unfetchable = false;
+        subject.scope_finds_none = false;
+        subject.load_throws = false;
+        Ok(subject)
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:58
     /// [`ParsedSubject::new`] of a sequence that NCBI's data loader loads by the Seq-id `id`
     /// (`None`: the Seq-align id that NCBI's search programs give it, `DeflineSet::alignment_id`):

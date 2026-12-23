@@ -624,12 +624,13 @@ impl HspAlnVec {
     /// positions clipped to the row's range and taken to the alignment's columns
     /// (`GetAlnPosFromSeqPos` without a direction, -1 outside the row's range), `None` where the
     /// last is before the first. A first column of -1 (the positions start right of the row's
-    /// range) is none too, as the query-anchored rows' (`query_feature_columns`): NCBI writes
-    /// there before its feature's string (`x_SetFeatureInfo`) and aborts. A minus-strand row has
+    /// range) is none too, as the query-anchored rows' (`query_feature_columns`): there NCBI
+    /// writes one byte before its feature's string (`x_SetFeatureInfo`), undefined behaviour
+    /// (NCBI BLAST+ 2.17.0 aborted in our runs, on rows of 130 columns). A minus-strand row has
     /// none: PHI-BLAST's sequences are proteins.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4352-4389
-    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2961-2964
+    /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2962-2964
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:527-541
     pub(crate) fn feature_columns(&self, row: usize, from: u32, to: u32) -> Option<(usize, usize)> {
         let ds = &self.ds;
@@ -2398,13 +2399,14 @@ fn display_row_data_set<D: super::pairwise::RowDecoration>(
 /// or in an insertion of the anchored map), a feature only where the last is not before the
 /// first: positions left of the row's range (the last is -1) have none, also on a subject's row.
 /// A first column of -1 (positions right of the row's range, or a first letter in an insertion)
-/// is none too: NCBI writes there before its feature's string (`x_SetFeatureInfo`) and aborts,
-/// and none is its own result for the positions left of the row. A minus-strand row has none
+/// is none too: there NCBI writes one byte before its feature's string (`x_SetFeatureInfo`),
+/// undefined behaviour (NCBI BLAST+ 2.17.0 aborted in our runs, on rows of 130 columns), and
+/// none is its own result for the positions left of the row. A minus-strand row has none
 /// here: PHI-BLAST's sequences are proteins. The one test of the feature's rows
 /// (`write_feature_line`) and of its id's width (`prepare_rows`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4389
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2961-2964
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2962-2964
 /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:202-204
 fn query_feature_columns(
     map: &AlnMap<'_>,

@@ -10,7 +10,7 @@
 //! -outfmt 2`: of the query `qxy` against the subjects `ABCD`, and against its own record.
 
 use super::aln_vec::{AlnMap, MapBuffers};
-use super::{display_rows, prepare_rows, Denseg, Mask, SeqKey, Sequences, View};
+use super::{display_rows, prepare_rows, Denseg, Mask, SeqKey, Sequences, View, DENSEG_GAP};
 use crate::core::subject_pos::WidePositions;
 use crate::report::pairwise::psiblast_round::phi_round::PatternRow;
 
@@ -179,4 +179,33 @@ fn rows_without_a_feature_keep_the_width_of_their_ids() {
     )
     .expect("the rows");
     assert_eq!((data.max_id_len, data.features.len()), (4, 0));
+}
+
+#[test]
+fn a_letter_in_an_insertion_of_the_anchored_map_has_no_alignment_position() {
+    // `GetAlnPosFromSeqPos(row, seq_pos)` with its default `eNone`: -1 for a letter within an
+    // insert, a segment of the map anchored on the query where the query's row has no letters
+    // (alnmap.cpp:541-545, `seg.GetOffset()`), so a pattern whose first letter lies there has no
+    // feature on that row (`x_GetQueryFeatureList`, showalign.cpp:4383-4388). The query 0..=2,
+    // gap, 3..=5; the subject 0..=2, 3..=4 (the insert), 5..=7.
+    let ds = Denseg {
+        ids: vec![SeqKey::Query, SeqKey::Subject(0)],
+        lens: vec![3, 2, 3],
+        starts: vec![0, 0, DENSEG_GAP, 3, 3, 5],
+        wide: WidePositions::default(),
+        plus: vec![true, true],
+        widths: vec![],
+    };
+    let positions = |map: &AlnMap<'_>| -> Vec<i32> {
+        (0..8)
+            .map(|pos| map.aln_pos_from_seq_pos_none(1, pos))
+            .chain([map.aln_pos_from_seq_pos_none(0, 3)])
+            .collect()
+    };
+    let mut buffers = MapBuffers::default();
+    let mut map = AlnMap::new_in(&ds, &mut buffers).unwrap();
+    // Without an anchor the insert is an alignment segment of its own (columns 3..=4).
+    assert_eq!(positions(&map), [0, 1, 2, 3, 4, 5, 6, 7, 5]);
+    map.set_anchor(0).unwrap();
+    assert_eq!(positions(&map), [0, 1, 2, -1, -1, 3, 4, 5, 3]);
 }

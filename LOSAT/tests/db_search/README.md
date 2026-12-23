@@ -3943,7 +3943,8 @@ refuses it (row `db.x72h.bp.title.f5.reject`).
   row in outfmt 0.
 - `qxyd.faa` (`qxy`: `q65.faa`'s residues twice) with `-query_loc 1-65` against itself: the second HSP's subject
   row (66..130) of the query's Seq-id lies right of the pattern's positions (31..35), and NCBI writes no pattern
-  row below it (outfmt 1). Without `-query_loc` the second occurrence's HSPs make NCBI 2.17.0 abort (rc 134).
+  row below it (outfmt 1). Without `-query_loc` NCBI 2.17.0 writes one byte before the pattern line's string
+  for the second occurrence's off-diagonal HSP (undefined behaviour; it aborted in our runs, rc 134).
 - `fasta/psiblast/tk.faa` with `-query_loc 100-300 -phi_pattern tests/fixtures/phi/ploop.pat` against `paja`
   (row `db.hlb.px.qloc.3`): the occurrence's positions lie left of an HSP's query row, and NCBI writes no pattern
   row there (outfmt 3).

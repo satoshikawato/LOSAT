@@ -1977,3 +1977,32 @@ fn display_asks_only_where_a_definition_line_id_asks_the_handles() {
     ])));
     assert!(!display_asks(&SubjectSource::Bioseq(0)));
 }
+
+#[test]
+fn a_subject_whose_lookup_throws_on_the_id_throws_at_each_load() {
+    // gnl|PIG|abc over a database that makeblastdb made with it (line DBID pig-bf-throws): the
+    // lookup throws on the id, and the subject is one that no Bioseq holds, whose loads throw.
+    let id = ParsedSeqId::General(crate::seqid::model::Dbtag {
+        db: b"PIG".to_vec(),
+        tag: ObjectId::Str(b"abc".to_vec()),
+    });
+    let exception = crate::ncbi_exception::NcbiException::new(
+        crate::ncbi_exception::ThrowSite::generated("CInvalidChoiceSelection::eFail"),
+        "CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str",
+    );
+    let thrown = SubjectSource::thrown(&id, exception.clone());
+    assert_eq!(thrown.load_throws(), Some(exception));
+    let SubjectSource::NoBioseq(subject) = &thrown else {
+        panic!("a thrown subject is one that no Bioseq holds");
+    };
+    let refusal = failed_no_bioseq(subject);
+    assert!(
+        refusal.contains("gnl|PIG|abc") && refusal.contains("throws on the id itself"),
+        "{refusal}"
+    );
+    // A local id that the database lacks: no Bioseq, no throw.
+    let local = ParsedSeqId::Local(ObjectId::Str(b"gone".to_vec()));
+    let unheld = SubjectSource::no_bioseq(&local).expect("a local id asks no server");
+    assert_eq!(unheld.load_throws(), None);
+    assert!(!display_asks(&thrown));
+}

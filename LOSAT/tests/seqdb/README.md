@@ -143,7 +143,10 @@ number, and as the text " 3" with the table's as the text "9", which NCBI BLAST+
 `root_one_table`, `root_one_extra_table` and `root_one_extra_if_not_exists` are the taxfilter file with the root page
 of the table `TaxidInfo` in `sqlite_master` stored as the integer 1, and with an extra `sqlite_master` row on root page
 1 whose statement is `CREATE TABLE junk(x)` and `CREATE TABLE IF NOT EXISTS junk(x)`, on which the same command of
-NCBI BLAST+ 2.17.0 gave that standard error (the first two, exit status 1) and that standard output (the third));
+NCBI BLAST+ 2.17.0 gave that standard error (the first two, exit status 1) and that standard output (the third);
+`root_one_null_sql` is the taxfilter file with the row of the table renamed `tmaker` (its statement still makes
+`TaxidInfo` on page 2) and an extra row of type `table` named `TaxidInfo` on root page 1 with a NULL `sql`, on which
+that command gave that standard output (line RL4 review probe rvnull1));
 their `.ref` files list, for every node,
 the count and FNV-1a digest of the descendants that NCBI's recursive query gave when run by SQLite (`notdb.bin` and
 `empty.bin` are not databases). `LOSAT_TEST_TAX_SQLITE` names the real file for the `#[ignore]` comparison, `LOSAT_TEST_TAX_SQLITE_EXPECTED` the file that

@@ -48,9 +48,10 @@
 //!   (a NULL `rootpage`, as a real that is not a number reads, fails it) and takes the root page
 //!   as the integer that the text of `rootpage` starts with, whether it is stored as an integer,
 //!   a real, a text or a blob ([`RootColumn`]); a root page of 1 fails it on a row whose `sql`
-//!   makes a table, a view or a virtual table there ([`CreateWords`]) and on the row of the table
-//!   `TaxidInfo`, which SQLite then never makes; NCBI's sanity check then reads `type` of every
-//!   row, and `name` of the rows whose type is `index` or `table` ([`TaxonomySqlite::open`]);
+//!   makes a table, a view or a virtual table there ([`CreateWords`]), and on the row of the table
+//!   `TaxidInfo` when its `sql` says `IF NOT EXISTS`, which makes nothing on page 1, so that the
+//!   load of the index on the table fails; NCBI's sanity check then reads `type` of every row, and
+//!   `name` of the rows whose type is `index` or `table` ([`TaxonomySqlite::open`]);
 //! * the query of [`TaxonomySqlite::descendants`] seeks the index with SQLite's binary search and
 //!   steps through it entry by entry; the whole key of each entry is read (the end test and the
 //!   rowid, which is the taxid), then its first column. When the root page of the index is 0 or
@@ -83,6 +84,17 @@
 //!   root page 1 and says `IF NOT EXISTS` and the `sql` of the index is empty,
 //!   SQLite makes neither and NCBI's query fails when it is prepared ("\[1\] no
 //!   such table: TaxidInfo", line RL4 probe tine1_idxempty); here the open fails.
+//! * The table `TaxidInfo` is the `sqlite_master` row named so, and its root page that row's.
+//!   SQLite makes a table from the statement in a row's `sql`, whatever the row's name, and
+//!   nothing from a NULL or empty `sql`; the statements are not read here past the words
+//!   [`CreateWords`] reads, which do not include the name of the table (line RL4 item
+//!   tax-sqlite-schema-sql-parse, Owner question Q-TAXSQL-PARSE). Where the names and the
+//!   statements disagree, NCBI's result follows the statements: with the statement that makes
+//!   `TaxidInfo` in another row, and the row named `TaxidInfo` on root page 1 saying
+//!   `CREATE TABLE IF NOT EXISTS TaxidInfo`, NCBI reads the file and the open fails here (line RL4
+//!   review probe rvine1); with the row named `TaxidInfo` and no row whose statement makes the
+//!   table (a NULL `sql`, on root page 1 or 2), NCBI's load of the index fails, so it warns that
+//!   the taxonomy files are missing, and the file opens here (probes tnull1, tnull2).
 //! * When the root page of the index is 0 or below, the query of a taxid that is a
 //!   row of `TaxidInfo` finds that taxid as its own child again and again under
 //!   SQLite, so NCBI never finishes; LOSAT fails the query as a damaged file
@@ -415,31 +427,80 @@ fn corrupt(what: &str) -> String {
     format!("{CORRUPT}: {what}")
 }
 
+// SQLite 3.26.0: src/legacy.c:91 (sqlite3_exec hands the schema load each column as UTF-8 text),
+// src/utf.c:108-125 (READ_UTF16LE, READ_UTF16BE) and :248-310 (sqlite3VdbeMemTranslate)
+/// The characters of a text or blob column of a `sqlite_master` row as SQLite's schema load gets
+/// them, fed the bytes of the column in pieces; the one owner of that view for [`RootColumn`] and
+/// [`CreateWords`]. The load gets the text in UTF-8: a UTF-16 text is turned into UTF-8 first, a
+/// surrogate taking the code unit after it with it whatever that unit is (a NUL too), an odd last
+/// byte dropped. Each character comes out as its ASCII byte, or as 0x80 outside ASCII (its UTF-8
+/// bytes are all 0x80 or above); a NUL comes out as 0, which ends the text for its reader.
+struct SchemaText {
+    enc: Enc,
+    /// The first byte of a UTF-16 code unit whose second byte is still to come.
+    odd: Option<u8>,
+    /// A UTF-16 surrogate, which takes the next code unit with it.
+    surrogate: bool,
+}
+
+impl SchemaText {
+    fn new(enc: Enc) -> SchemaText {
+        SchemaText {
+            enc,
+            odd: None,
+            surrogate: false,
+        }
+    }
+
+    /// The character that the next byte `c` of the column completes, if any.
+    fn byte(&mut self, c: u8) -> Option<u8> {
+        let unit = match (self.enc, self.odd.take()) {
+            (Enc::Utf8, _) => return Some(c.min(0x80)),
+            (_, None) => {
+                self.odd = Some(c);
+                return None;
+            }
+            (Enc::Utf16Le, Some(first)) => u16::from_le_bytes([first, c]),
+            (Enc::Utf16Be, Some(first)) => u16::from_be_bytes([first, c]),
+        };
+        if std::mem::take(&mut self.surrogate) {
+            Some(0x80)
+        } else if (0xd800..0xe000).contains(&unit) {
+            self.surrogate = true;
+            None
+        } else {
+            Some(u8::try_from(unit).map_or(0x80, |c| c.min(0x80)))
+        }
+    }
+
+    /// The character still to come at the end of the column: a surrogate in the last code unit,
+    /// with no unit after it to take, is a character of its own.
+    fn finish(&mut self) -> Option<u8> {
+        std::mem::take(&mut self.surrogate).then_some(0x80)
+    }
+}
+
 // SQLite 3.26.0: src/prepare.c:74-90 (sqlite3InitCallback), src/legacy.c:91 (sqlite3_exec
 // hands the callback each column as text), src/util.c:738-801 (sqlite3GetInt32, sqlite3Atoi)
 /// The root page that SQLite's schema load takes from the `rootpage` column of a `sqlite_master`
 /// row. The schema load gets every column as text and takes the root page as the integer that
 /// text starts with ([`Int32Text`]): an integer is its decimal digits, a real the text SQLite
 /// writes for it ([`real_text`]), a text or a blob its characters in the database's encoding
-/// (UTF-16 turned into UTF-8 first, an odd last byte dropped). A NULL, which also covers the
-/// reserved serial types 10 and 11 and a real that is not a number (SQLite reads such a real as
-/// NULL, src/vdbeaux.c:3577), fails the schema load.
+/// ([`SchemaText`]). A NULL, which also covers the reserved serial types 10 and 11 and a real that
+/// is not a number (SQLite reads such a real as NULL, src/vdbeaux.c:3577), fails the schema load.
 struct RootColumn {
-    enc: Enc,
     /// The bytes of an integer or a real column.
     small: Small,
     text: Int32Text,
-    /// The first byte of a UTF-16 code unit whose second byte is still to come.
-    odd: Option<u8>,
+    chars: SchemaText,
 }
 
 impl RootColumn {
     fn new(enc: Enc) -> RootColumn {
         RootColumn {
-            enc,
             small: Small::new(),
             text: Int32Text::Start,
-            odd: None,
+            chars: SchemaText::new(enc),
         }
     }
 
@@ -450,24 +511,16 @@ impl RootColumn {
             if matches!(self.text, Int32Text::Done(_)) {
                 return;
             }
-            let unit = match (self.enc, self.odd.take()) {
-                (Enc::Utf8, _) => u16::from(c),
-                (_, None) => {
-                    self.odd = Some(c);
-                    continue;
-                }
-                (Enc::Utf16Le, Some(first)) => u16::from_le_bytes([first, c]),
-                (Enc::Utf16Be, Some(first)) => u16::from_be_bytes([first, c]),
-            };
-            // A character outside ASCII ends the integer as a character that is not part of it
-            // does: its UTF-8 bytes are all 0x80 or above.
-            self.text
-                .char(u8::try_from(unit).map_or(0x80, |c| c.min(0x80)));
+            // A character outside ASCII (0x80) ends the integer as a character that is not part
+            // of it does.
+            if let Some(c) = self.chars.byte(c) {
+                self.text.char(c);
+            }
         }
     }
 
     /// The root page of a column of serial type `t`: `None` for a NULL.
-    fn page(self, t: u32) -> Option<i32> {
+    fn page(mut self, t: u32) -> Option<i32> {
         match t {
             0 | 10 | 11 => None,
             7 => {
@@ -478,7 +531,12 @@ impl RootColumn {
                     text.value()
                 })
             }
-            12.. => Some(self.text.value()),
+            12.. => {
+                if let Some(c) = self.chars.finish() {
+                    self.text.char(c);
+                }
+                Some(self.text.value())
+            }
             // The text of an integer is its decimal digits, which give the integer itself in the
             // range of an `int` and 0 outside it.
             _ => Some(i32::try_from(self.small.int(t)?).unwrap_or(0)),
@@ -885,27 +943,22 @@ impl IndexDef {
 
 // SQLite 3.26.0: src/prepare.c:77-93 (sqlite3InitCallback), src/build.c:887-891 and :946-952
 // (sqlite3StartTable), src/build.c:2224 (sqlite3CreateView), src/vtab.c:334
-// (sqlite3VtabBeginParse), src/tokenize.c:276-325 and :501-511 (sqlite3GetToken), src/utf.c:108-125
-// (READ_UTF16LE, READ_UTF16BE)
+// (sqlite3VtabBeginParse), src/tokenize.c:276-325 and :501-511 (sqlite3GetToken)
 /// What SQLite's schema load does with the `sql` of a `sqlite_master` row whose root page is 1,
 /// fed the bytes of the column in pieces. The load parses a text that starts with `create ` (any
 /// case, then a space), the root page being the page of what the statement makes. A table, a view
 /// or a virtual table made on page 1 while the schema loads is taken for `sqlite_master` itself,
 /// which is already there, so the load fails ("table ... already exists"); with `IF NOT EXISTS` the
-/// statement makes nothing. An index or a trigger takes page 1 as it is. Any other word after
-/// `create` is a syntax error, which fails the load too. The text is read as SQLite's tokenizer
-/// reads it, up to the word that decides: white space (of which a vertical tab can continue a run
-/// but not start one), `--` and `/* */` comments between the words, keywords in any case, and a word
-/// followed by a digit, a `$` or a character outside ASCII being a name. SQLite gets the text in
-/// UTF-8: a UTF-16 text is turned into UTF-8 first, a surrogate taking the code unit after it with
-/// it whatever that unit is, an odd last byte dropped; a NUL ends the text. A text, or a blob in the
-/// database's encoding, can start with `create `; an integer, a real or a NULL cannot.
+/// statement makes nothing, where on any other page it makes what it names. An index or a trigger
+/// takes page 1 as it is. Any other word after `create` is a syntax error, which fails the load
+/// too. The text is read as SQLite's tokenizer reads it, up to the word that decides: white space
+/// (of which a vertical tab can continue a run but not start one), `--` and `/* */` comments between
+/// the words, keywords in any case, and a word followed by a digit, a `$` or a character outside
+/// ASCII being a name; its characters are those of [`SchemaText`], a NUL ending the text. A text,
+/// or a blob in the database's encoding, can start with `create `; an integer, a real or a NULL
+/// cannot.
 struct CreateWords {
-    enc: Enc,
-    /// The first byte of a UTF-16 code unit whose second byte is still to come.
-    odd: Option<u8>,
-    /// A UTF-16 surrogate, which takes the next code unit with it.
-    surrogate: bool,
+    chars: SchemaText,
     /// Characters of `create ` matched so far.
     prefix: usize,
     lex: Lex,
@@ -935,7 +988,7 @@ enum Lex {
 }
 
 /// The words of a [`CreateWords`] read so far, or what root page 1 does to the schema load.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     /// After `create`.
     Create,
@@ -951,17 +1004,18 @@ enum Step {
     Not,
     /// The load fails.
     Fails,
-    /// Root page 1 does not fail the load: the statement makes an index or a trigger, or nothing
-    /// (`IF NOT EXISTS`), or the text is not a `create ` statement.
+    /// The statement, a table, a view or a virtual table with `IF NOT EXISTS`, makes nothing on
+    /// page 1 (and what it names on any other page); the load goes on.
+    MakesNothing,
+    /// Root page 1 changes nothing: the statement makes an index or a trigger there, or the text
+    /// is not a `create ` statement.
     Keeps,
 }
 
 impl CreateWords {
     fn new(enc: Enc) -> CreateWords {
         CreateWords {
-            enc,
-            odd: None,
-            surrogate: false,
+            chars: SchemaText::new(enc),
             prefix: 0,
             lex: Lex::Space,
             word: [0; 9],
@@ -971,7 +1025,7 @@ impl CreateWords {
     }
 
     fn decided(&self) -> bool {
-        matches!(self.step, Step::Fails | Step::Keeps)
+        matches!(self.step, Step::Fails | Step::MakesNothing | Step::Keeps)
     }
 
     /// The next bytes of the column.
@@ -980,25 +1034,8 @@ impl CreateWords {
             if self.decided() {
                 return;
             }
-            let unit = match (self.enc, self.odd.take()) {
-                (Enc::Utf8, _) => {
-                    self.char(c);
-                    continue;
-                }
-                (_, None) => {
-                    self.odd = Some(c);
-                    continue;
-                }
-                (Enc::Utf16Le, Some(first)) => u16::from_le_bytes([first, c]),
-                (Enc::Utf16Be, Some(first)) => u16::from_be_bytes([first, c]),
-            };
-            if std::mem::take(&mut self.surrogate) {
-                self.char(0x80);
-            } else if (0xd800..0xe000).contains(&unit) {
-                self.surrogate = true;
-            } else {
-                // A character outside ASCII is UTF-8 bytes of 0x80 and above.
-                self.char(u8::try_from(unit).map_or(0x80, |c| c.min(0x80)));
+            if let Some(c) = self.chars.byte(c) {
+                self.char(c);
             }
         }
     }
@@ -1084,7 +1121,7 @@ impl CreateWords {
             }
             (Step::Table, b"if") => Step::If,
             (Step::If, b"not") => Step::Not,
-            (Step::Not, b"exists") => Step::Keeps,
+            (Step::Not, b"exists") => Step::MakesNothing,
             _ => Step::Fails,
         };
     }
@@ -1107,17 +1144,17 @@ impl CreateWords {
         }
     }
 
-    /// Whether the schema load fails on the row when its root page is 1, the column being of
-    /// serial type `t`.
-    fn fails_on_page_1(mut self, t: u32) -> bool {
+    /// What the statement does when the row's root page is 1, the column being of serial type
+    /// `t`: [`Step::Fails`], [`Step::MakesNothing`] or [`Step::Keeps`].
+    fn on_page_1(mut self, t: u32) -> Step {
         if t < 12 {
-            return false;
+            return Step::Keeps;
         }
-        if std::mem::take(&mut self.surrogate) && !self.decided() {
-            self.char(0x80);
+        if let Some(c) = self.chars.finish().filter(|_| !self.decided()) {
+            self.char(c);
         }
         self.end();
-        self.step == Step::Fails
+        self.step
     }
 }
 
@@ -1503,7 +1540,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 // 2.17.0 on extra rows of the taxfilter file: line RL4 probes xtab1, xtemp1, xview1,
                 // xvt1, xtabif1 warn and expand nothing, xtabine1, xviewine1, xvtine1, xidx1,
                 // xtrg1, u16swal expand as on the intact file).
-                if root_page == 1 && words.fails_on_page_1(t_sql) {
+                let page_1 = (root_page == 1).then(|| words.on_page_1(t_sql));
+                if page_1 == Some(Step::Fails) {
                     return Err(corrupt("a table of sqlite_master on page 1").into());
                 }
                 // the sanity check
@@ -1527,10 +1565,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                         });
                     }
                     if is_table && name.is_text(t_name, &table_name) {
-                        // The table of this row is then never made: its statement fails above,
-                        // or makes nothing with IF NOT EXISTS, after which SQLite's load of the
-                        // index on the table fails ("no such table"; probe tine1).
-                        if root_page == 1 {
+                        // The statement of this row says IF NOT EXISTS and makes nothing on page
+                        // 1, after which SQLite's load of the index on the table fails ("no such
+                        // table"; probe tine1). Only there is page 1 the cause: a statement that
+                        // makes nothing or something else on every page (a NULL `sql`, review
+                        // probe rvnull1) is read as on any other page. Whether another row's
+                        // statement makes the table is not read (module doc, "Not reproduced").
+                        if page_1 == Some(Step::MakesNothing) {
                             return Err(corrupt("the table TaxidInfo on page 1").into());
                         }
                         n_table += 1;

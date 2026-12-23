@@ -1255,13 +1255,13 @@ fn a_root_page_stored_as_a_text_or_a_blob_is_the_integer_its_text_starts_with() 
 // --- a root page of 1 in `sqlite_master` (line RL4, item tax-sqlite-table-root-one, 2026-12-23) ---
 
 /// What [`CreateWords`] gives for the bytes `b` of a text column, fed in pieces of each size.
-fn fails_on_page_1_bytes(enc: Enc, b: &[u8]) -> bool {
-    let all: Vec<bool> = [1, 2, 3, 7, b.len().max(1)]
+fn on_page_1_bytes(enc: Enc, b: &[u8]) -> Step {
+    let all: Vec<Step> = [1, 2, 3, 7, b.len().max(1)]
         .iter()
         .map(|&n| {
             let mut words = CreateWords::new(enc);
             b.chunks(n).for_each(|piece| words.push(piece));
-            words.fails_on_page_1(13)
+            words.on_page_1(13)
         })
         .collect();
     assert!(all.iter().all(|&x| x == all[0]), "{b:?}");
@@ -1269,20 +1269,20 @@ fn fails_on_page_1_bytes(enc: Enc, b: &[u8]) -> bool {
 }
 
 /// The same for UTF-16 code units, in both byte orders.
-fn fails_on_page_1_units(units: &[u16]) -> bool {
+fn on_page_1_units(units: &[u16]) -> Step {
     let le: Vec<u8> = units.iter().flat_map(|u| u.to_le_bytes()).collect();
     let be: Vec<u8> = units.iter().flat_map(|u| u.to_be_bytes()).collect();
-    let fails = fails_on_page_1_bytes(Enc::Utf16Le, &le);
-    assert_eq!(fails_on_page_1_bytes(Enc::Utf16Be, &be), fails, "{units:?}");
-    fails
+    let step = on_page_1_bytes(Enc::Utf16Le, &le);
+    assert_eq!(on_page_1_bytes(Enc::Utf16Be, &be), step, "{units:?}");
+    step
 }
 
 /// The same for a text, in UTF-8 and in UTF-16.
-fn fails_on_page_1(text: &str) -> bool {
-    let fails = fails_on_page_1_bytes(Enc::Utf8, text.as_bytes());
+fn on_page_1(text: &str) -> Step {
+    let step = on_page_1_bytes(Enc::Utf8, text.as_bytes());
     let units: Vec<u16> = text.encode_utf16().collect();
-    assert_eq!(fails_on_page_1_units(&units), fails, "{text:?}");
-    fails
+    assert_eq!(on_page_1_units(&units), step, "{text:?}");
+    step
 }
 
 /// SQLite's schema load, with root page 1, takes a table, a view or a virtual table for
@@ -1323,18 +1323,22 @@ fn a_table_view_or_virtual_table_on_page_1_fails_the_schema_load() {
         "CREATE TABLE\0 IF NOT EXISTS t(x)",
         "CREATE /* \u{4e00}*/ */ TABLE IF NOT EXISTS junk(x)",
     ] {
-        assert!(fails_on_page_1(text), "{text:?}");
+        assert_eq!(on_page_1(text), Step::Fails, "{text:?}");
     }
     for text in [
-        index,
         "CREATE TABLE IF NOT EXISTS junk(x)",
         "CREATE VIEW IF NOT EXISTS v AS SELECT 1",
         "CREATE VIRTUAL TABLE IF NOT EXISTS vt USING fts4(x)",
+        "create  temp\ttable /**/if/***/not -- c\nexists t(x)",
+    ] {
+        assert_eq!(on_page_1(text), Step::MakesNothing, "{text:?}");
+    }
+    for text in [
+        index,
         "CREATE INDEX junkidx ON TaxidInfo(taxid)",
         "CREATE TRIGGER trg AFTER INSERT ON TaxidInfo BEGIN SELECT 1; END",
         "cReAtE tEmPoRaRy TrIgGeR t AFTER INSERT ON TaxidInfo BEGIN SELECT 1; END",
         "CREATE UNIQUE INDEX i ON t(x)",
-        "create  temp\ttable /**/if/***/not -- c\nexists t(x)",
         "CREATE \u{b}INDEX i ON t(x)",
         "CREATE INDEX\0garbage",
         // no `create ` statement: not parsed for page 1
@@ -1344,35 +1348,32 @@ fn a_table_view_or_virtual_table_on_page_1_fails_the_schema_load() {
         "",
         "\0CREATE TABLE t(x)",
     ] {
-        assert!(!fails_on_page_1(text), "{text:?}");
+        assert_eq!(on_page_1(text), Step::Keeps, "{text:?}");
     }
     // A UTF-16 surrogate takes the next code unit with it: here the `*` that would end the comment
     // early (probe u16swal: the output of the intact file) and a NUL that would end the text.
     let units = |parts: &[&[u16]]| parts.concat();
     let head: Vec<u16> = "CREATE /* ".encode_utf16().collect();
     let tail: Vec<u16> = "*/ */ TABLE IF NOT EXISTS junk(x)".encode_utf16().collect();
-    assert!(!fails_on_page_1_units(&units(&[&head, &[0xd800], &tail])));
-    assert!(fails_on_page_1_units(&units(&[&head, &[0x4e00], &tail])));
+    let at = |parts: &[&[u16]]| on_page_1_units(&units(parts));
+    assert_eq!(at(&[&head, &[0xd800], &tail]), Step::MakesNothing);
+    assert_eq!(at(&[&head, &[0x4e00], &tail]), Step::Fails);
     let tail: Vec<u16> = "*/ TABLE IF NOT EXISTS junk(x)".encode_utf16().collect();
-    assert!(!fails_on_page_1_units(&units(&[
-        &head,
-        &[0xdc00, 0],
-        &tail
-    ])));
-    assert!(fails_on_page_1_units(&units(&[&head, &[0], &tail])));
+    assert_eq!(at(&[&head, &[0xdc00, 0], &tail]), Step::MakesNothing);
+    assert_eq!(at(&[&head, &[0], &tail]), Step::Fails);
     // a surrogate at the end makes the word before it a name; an odd last byte is dropped
     let index: Vec<u16> = "CREATE INDEX".encode_utf16().collect();
-    assert!(fails_on_page_1_units(&units(&[&index, &[0xd800]])));
+    assert_eq!(at(&[&index, &[0xd800]]), Step::Fails);
     let mut odd: Vec<u8> = index.iter().flat_map(|u| u.to_le_bytes()).collect();
     odd.push(b'(');
-    assert!(!fails_on_page_1_bytes(Enc::Utf16Le, &odd));
+    assert_eq!(on_page_1_bytes(Enc::Utf16Le, &odd), Step::Keeps);
     // a column that is not a text or a blob is never a statement
     let mut words = CreateWords::new(Enc::Utf8);
     words.push(b"CREATE TABLE t(x)");
-    assert!(!words.fails_on_page_1(1));
+    assert_eq!(words.on_page_1(1), Step::Keeps);
     let mut words = CreateWords::new(Enc::Utf8);
     words.push(b"CREATE TABLE t(x)");
-    assert!(words.fails_on_page_1(12));
+    assert_eq!(words.on_page_1(12), Step::Fails);
 }
 
 /// The row of the table `TaxidInfo` with root page 1, stored as an integer, a text or a blob (probes
@@ -1414,4 +1415,27 @@ fn a_root_page_of_1_on_a_table_fails_the_schema_load() {
     assert!(TaxonomySqlite::open(&data).is_ok());
     // the view's root page as 0 still opens
     assert!(TaxonomySqlite::open(&load("view.sqlite3")).is_ok());
+}
+
+/// Page 1 fails the open only where it changes what SQLite makes. In
+/// `tests/seqdb/taxsqlite/root_one_null_sql.sqlite3` (line RL4 review probe rvnull1, 2026-12-24),
+/// the row named `TaxidInfo` has root page 1 and a NULL `sql`, which makes nothing on any page, and
+/// row 1, named `tmaker`, holds the statement that makes the table `TaxidInfo` on page 2: NCBI
+/// BLAST+ 2.17.0 reads it as the intact file. The open succeeds and the index gives the descendants
+/// of the intact file.
+#[test]
+fn a_row_named_taxidinfo_on_page_1_without_a_statement_opens() {
+    let intact = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/taxfilter/taxonomy4blast.sqlite3"),
+    )
+    .unwrap();
+    let data = load("root_one_null_sql.sqlite3");
+    for taxid in [1, 2759, 7742, 7776, 8006, 9606, 123456] {
+        assert_eq!(
+            sorted_descendants(&data, taxid).expect("NCBI reads the file"),
+            sorted_descendants(&intact, taxid).unwrap(),
+            "{taxid}"
+        );
+    }
 }

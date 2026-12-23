@@ -207,8 +207,7 @@ fn a_nested_call_does_not_disturb_the_block_of_the_outer_one() {
 }
 
 /// A thread that searches a chunk of subjects lets its block go with the chunk, and so does an
-/// inner chunk and the end of a loop over the subjects (`x_plan_release`, also when the thread
-/// holds no block); the block is the grid's whole block wherever the chunk ends, and while another
+/// inner chunk; the block is the grid's whole block wherever the chunk ends, and while another
 /// thread holds it a chunk takes it again without a read.
 #[test]
 fn a_block_goes_with_the_chunk_of_its_thread() {
@@ -235,13 +234,11 @@ fn a_block_goes_with_the_chunk_of_its_thread() {
         seen
     };
     let reads = || stream.block_reads.load(Ordering::Relaxed);
-    // Outside a chunk the block stays until the thread lets it go (the end of its loop over the
-    // subjects).
+    // Outside a chunk the block stays.
     ask(first);
     assert!(held().is_some());
-    x_plan_release();
-    assert!(held().is_none(), "the end of a loop lets the block go");
-    x_plan_release();
+    X_PLAN_BLOCK.with(std::cell::Cell::take);
+    // TBLASTN's flow takes the chunk unless LOSAT_X_TBNLOOPFREE=0 (`x_oid_flow.rs`).
     let chunk = x_plan_chunk();
     let before = reads();
     ask(first);

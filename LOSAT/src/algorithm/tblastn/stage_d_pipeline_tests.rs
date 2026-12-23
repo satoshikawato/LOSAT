@@ -3701,34 +3701,16 @@ fn a_panicking_redo_match_propagates_and_the_pool_stays_usable() {
     }
 }
 
-// LOSAT_X_TBNLOOPFREE: the serial loop over the subjects (one thread, one subject, a query batch
-// beside others, a build without threads) frees what its thread kept between subjects when it
-// ends, as the flow's loops do (x_oid_flow_tests.rs); with `=0` the thread keeps it.
+// LOSAT_X_TBNLOOPFREE on whole searches, the rule as it stands: the owner of the flow (two
+// threads, several subjects: the thread that calls the search inside the pool reduces the chunks
+// and is the owner) frees what it kept between subjects when its loop ends, and the serial loop
+// (one thread) keeps it (#2083 measured freeing there and kept the rule). A frame kept before the
+// search stands for what the thread keeps: after the flow it is gone (kept with `=0`), after the
+// serial loop the thread keeps frames whatever the switch says. 40 subjects of 300 bases: a chunk
+// of the flow at two threads may hold 376 bases (one subject), so no subject runs its units on
+// the pool and each plan gives its frames back on the thread that made it.
 #[test]
-fn a_serial_loop_frees_its_kept_frames_when_it_ends() {
-    use crate::algorithm::tblastn::x_subject_translate::{x_kept_frames, x_reuse_frame};
-    std::thread::spawn(|| {
-        x_reuse_frame(vec![0; 64]);
-        assert_eq!(x_kept_frames(), 1);
-        x_loop_free();
-        assert_eq!(x_kept_frames(), usize::from(!x_loop_free_on()));
-        // A thread that kept nothing (and holds no block) frees nothing.
-        x_loop_free();
-        assert_eq!(x_kept_frames(), usize::from(!x_loop_free_on()));
-    })
-    .join()
-    .unwrap();
-}
-
-// LOSAT_X_TBNLOOPFREE on whole searches: the thread whose loop over the subjects ends frees what
-// it kept between subjects, in the serial loop (one thread) and as the owner of the flow (two
-// threads, several subjects: the thread that calls the search inside the pool reduces the
-// chunks and is the owner). A frame kept before the search stands for what the thread keeps: it
-// is gone when the search returns, and with `=0` the thread keeps frames. 40 subjects of 300
-// bases: a chunk of the flow at two threads may hold 376 bases (one subject), so no subject runs
-// its units on the pool and each plan gives its frames back on the thread that made it.
-#[test]
-fn a_search_frees_what_its_loop_kept_when_the_loop_ends() {
+fn the_flow_frees_what_its_loop_kept_and_the_serial_loop_keeps_it() {
     use crate::algorithm::tblastn::x_subject_translate::{x_kept_frames, x_reuse_frame};
     let queries = vec![b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ".to_vec()];
     let subjects: Vec<Vec<u8>> = (0..40usize)
@@ -3773,7 +3755,7 @@ fn a_search_frees_what_its_loop_kept_when_the_loop_ends() {
                 LocalStageDScoring::default(),
             )
             .unwrap();
-            assert_eq!(x_kept_frames() == 0, x_loop_free_on(), "the serial loop");
+            assert!(x_kept_frames() > 0, "the serial loop keeps its frames");
         });
     });
     // The owner of the flow: two threads.
@@ -3791,7 +3773,11 @@ fn a_search_frees_what_its_loop_kept_when_the_loop_ends() {
                 LocalStageDScoring::default(),
                 pool,
             )?;
-            assert_eq!(x_kept_frames() == 0, x_loop_free_on(), "the flow's owner");
+            assert_eq!(
+                x_kept_frames() == 0,
+                super::super::x_oid_flow::x_loop_free_on(),
+                "the flow's owner"
+            );
             Ok(())
         })
     })

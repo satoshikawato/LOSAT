@@ -37,12 +37,9 @@
 //!   (`XDbStream::with_block`): each thread keeps the last block it used, and a block that another
 //!   thread holds or reads is not read again. The threads that hand out the sequences one at a
 //!   time read each block about once, and the error of a failed read (the text of a damaged block
-//!   names the block's bytes) does not depend on the threads or their order. A TBLASTN thread
-//!   that searches a chunk of subjects (`x_plan_chunk`) lets its block go with the chunk, and a
-//!   TBLASTN thread whose loop over the subjects ends lets it go then (`x_plan_release`, called
-//!   by `tblastn::stage_d_pipeline::x_loop_free` only); the threads of the neighbouring chunks
-//!   share the block that the chunk's end cuts across. A TBLASTX thread keeps its block until its
-//!   next read of another block, its thread's end or the stream's drop (the calling thread's).
+//!   names the block's bytes) does not depend on the threads or their order. A thread that
+//!   searches a chunk of subjects (`x_plan_chunk`) lets its block go with the chunk; the threads
+//!   of the neighbouring chunks share the block that the chunk's end cuts across.
 //! - A long sequence (a block of its own) is read once while anything holds it: the stages and
 //!   the query batches that run at the same time share it, and a thread that asks for it while
 //!   another reads it waits for that read (`XDbStream::read_shared`). With more than one thread
@@ -1090,15 +1087,6 @@ thread_local! {
     static X_PLAN_BLOCK: std::cell::Cell<Option<XPlanBlock>> = const { std::cell::Cell::new(None) };
 }
 
-// No NCBI counterpart (memory only; every sequence is made from the same bytes).
-/// The calling thread lets go of the block it holds (none if it holds none): at the end of a chunk
-/// of subjects (`x_plan_chunk`) and at the end of a loop over the subjects (TBLASTN's
-/// `stage_d_pipeline::x_loop_free`, LOSAT_X_TBNLOOPFREE). A block another thread holds stays
-/// with that thread.
-pub(crate) fn x_plan_release() {
-    let _ = X_PLAN_BLOCK.try_with(std::cell::Cell::take);
-}
-
 /// A thread's search of a chunk of subjects (`x_plan_chunk`), until it is dropped.
 #[cfg(any(feature = "parallel", test))]
 pub(crate) struct XPlanChunk(());
@@ -1106,7 +1094,7 @@ pub(crate) struct XPlanChunk(());
 #[cfg(any(feature = "parallel", test))]
 impl Drop for XPlanChunk {
     fn drop(&mut self) {
-        x_plan_release();
+        let _ = X_PLAN_BLOCK.try_with(std::cell::Cell::take);
     }
 }
 

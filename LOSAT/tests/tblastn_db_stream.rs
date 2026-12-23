@@ -164,22 +164,19 @@ fn a_stage_lets_a_subject_go_after_its_last_match_with_the_same_reports() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// `LOSAT_X_TBNLOOPFREE`: a thread frees the buffers it kept between subjects and its block of the
-/// sequence file when its loop over the subjects ends, and makes new ones for the next query
-/// batch; in the flow its block goes with each chunk of subjects (was `LOSAT_X_TBNPLANCUT`). The
-/// reports are those of the buffers and blocks kept (`=0`), with
-/// composition-based statistics and without: one query batch on one thread (the serial loop,
-/// since #2083) and in the flow, and several batches (`BATCH_SIZE` 2000: 6 batches, 5000: 3)
-/// on one thread, at 2 to 8 threads, and at 4 and 8 threads with and without pools of their own.
+/// `LOSAT_X_TBNLOOPFREE`: a thread of the subject flow frees the buffers it kept between subjects
+/// when its loop over the chunks ends, and makes new ones for the next query batch, and its block
+/// of the sequence file goes with each chunk of subjects (was `LOSAT_X_TBNPLANCUT`). The reports
+/// are those of the buffers and blocks kept (`=0`), with composition-based statistics and without:
+/// one query batch and several (`BATCH_SIZE` 2000: 6 batches, 5000: 3) searched one after another
+/// on one pool at 2 to 8 threads, and at 4 and 8 threads with and without pools of their own.
 #[test]
 fn buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports() {
     let dir = temp_dir("loop-free");
     let (db, query) = inputs(&dir);
     let batches = [("BATCH_SIZE", "2000")];
     let own_pools_off = [("BATCH_SIZE", "2000"), ("LOSAT_X_TBNOWNPOOLS", "0")];
-    let cases: [(u32, &[(&str, &str)]); 11] = [
-        (1, &[]),
-        (1, &batches),
+    let cases: [(u32, &[(&str, &str)]); 9] = [
         (2, &[]),
         (2, &batches),
         (4, &batches),

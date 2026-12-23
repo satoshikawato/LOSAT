@@ -150,8 +150,7 @@ fn shapes() -> Vec<Shape> {
 
 /// The index keeps exactly the HSPs NCBI's loop keeps, on random lists (dense and sparse
 /// coordinates, score order and none, ties, nested HSPs, ends one past the edges, other frames
-/// and contexts, ends before starts) of short and long lengths (2 to 800, 31 to 33 the bound of
-/// the index before #2083).
+/// and contexts, ends before starts) of every length around `X_REAP_INDEX_FROM`.
 #[test]
 fn x_reap_keep_keeps_what_ncbi_keeps() {
     let mut random = Random(0x9E37_79B9_7F4A_7C15);
@@ -214,14 +213,14 @@ fn x_reap_keep_edges() {
     assert_eq!(x_reap_keep(&ends), expected);
 }
 
-/// `reap_contained_postredo_hsps` gives the same list and survivors with the switch on and off, for
-/// every length (2 and 3 HSPs, below the bound of 32 the index had before #2083, as well as 31,
-/// 32 and 200); with the switch on it takes the index (`x_reap_keep` runs) for every list of two
-/// HSPs or more, with `=0` never.
+/// `reap_contained_postredo_hsps` gives the same list and survivors with the switch on and off,
+/// below and from `X_REAP_INDEX_FROM`, and takes the index only from there: with the switch on a
+/// list of 32 or 200 HSPs runs `x_reap_keep` once, a list of 2 or 31 HSPs NCBI's loop (no reap
+/// that took the index); with `=0` no list takes it.
 #[test]
 fn the_reap_is_the_same_with_and_without_the_index() {
     let mut random = Random(0x2545_F491_4F6C_DD1D);
-    for len in [0, 1, 2, 3, 31, 32, 200] {
+    for len in [0, 1, 2, X_REAP_INDEX_FROM - 1, X_REAP_INDEX_FROM, 200] {
         let shape = Shape {
             len,
             contexts: 1,
@@ -237,12 +236,13 @@ fn the_reap_is_the_same_with_and_without_the_index() {
         let mut results = Vec::new();
         for on in [false, true] {
             X_ON.set(Some(on));
+            assert_eq!(x_indexed(len), on && len >= X_REAP_INDEX_FROM);
             let mut rows = list.clone();
             let indexed = X_INDEXED.get();
             let survivors = super::super::reap_contained_postredo_hsps(&mut rows);
             assert_eq!(
                 X_INDEXED.get() - indexed,
-                usize::from(on && len >= 2),
+                usize::from(on && len >= X_REAP_INDEX_FROM),
                 "len {len} on {on}: the reaps that took the index"
             );
             results.push((rows, survivors));

@@ -3741,44 +3741,6 @@ impl PreliminarySink for PrelimBestHit {
     }
 }
 
-// No NCBI counterpart (memory only; no value changes): reads the LOSAT_X_TBNLOOPFREE variable once.
-/// LOSAT_X_TBNLOOPFREE, in the strict set (on unless `=0`): whether a thread frees what it keeps
-/// between subjects when its loop over the subjects ends (`x_loop_free`), and whether a thread's
-/// search of a chunk of the flow lets its block of the database's subjects go with the chunk
-/// (`x_db_stream::x_plan_chunk`; was LOSAT_X_TBNPLANCUT).
-pub(super) fn x_loop_free_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNLOOPFREE"))
-}
-
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1412-1413,1604-1605,1693-1694
-/// NCBI's search thread frees its word-finder state (diagonal table, initial hits, offset pairs)
-/// when its loop over the subjects ends, and its caller then the gapped alignment memory; a
-/// subject's translation is freed after the subject (blast_engine.c:627-631). Here a thread's loop
-/// over the subjects ends (a thread's loop over the chunks of the flow, the owner's reduction, or
-/// the serial loop of one thread, one subject or a build without threads): the buffers the thread
-/// kept from one subject to the next go then (`search_gapped::XUnitBuffers`, the frames kept for
-/// the next plan of `x_subject_translate`, the letter buffer of `x_subject_store`), and the block
-/// of the database's subjects it holds (`x_db_stream::x_plan_release`). Kept, they stayed in the
-/// thread's heap through the query batch's redo or traceback, under its blocks, until the next
-/// batch's loop. A thread that searches a subject after it makes new ones, as for its first
-/// subject (a unit on the pool always starts so): a new diagonal table's entries all lie beyond
-/// the two-hit window, as a kept table's entries do after NCBI's offset step
-/// (blast_extend.c:166-171), so no reported value changes. The presence bytes of `x_scan_byte`
-/// (32 KiB a table, which every thread reads) stay: the chunks of a split query batch are searched
-/// in flows of their own with the same table, and building them again in each flow cost more than
-/// they hold (81 KB of subjects at 32 threads: 1.2 % more instructions and 1,600 more waits).
-/// `LOSAT_X_TBNLOOPFREE=0` keeps them all.
-pub(super) fn x_loop_free() {
-    if !x_loop_free_on() {
-        return;
-    }
-    super::search_gapped::x_free_unit_buffers();
-    super::x_subject_translate::x_free_kept_frames();
-    super::x_subject_store::x_free_letters();
-    crate::algorithm::common::x_db_stream::x_plan_release();
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1411-1414,1469-1475,1553-1555:
 // The preliminary hit list of each query context of the query set.
 fn run_preliminary_subjects(
@@ -4109,9 +4071,13 @@ fn run_preliminary_subjects_into(
     #[cfg(feature = "parallel")]
     crate::utils::xreach::x_reach!("LOSAT_X_TBNOIDNEXT", x_chunk_bases.is_some());
     // LOSAT_X_TBNFLOWHELP: every thread that waits in the flow runs the pool's jobs; without the
-    // flow nothing waits. LOSAT_X_TBNLOOPFREE: every loop over the subjects frees what its thread
-    // kept between subjects when it ends, the flow's loops (`x_oid_flow.rs`) and the serial one
-    // below (`x_loop_free`).
+    // flow nothing waits.
+    // LOSAT_X_TBNLOOPFREE: the threads of the flow free the buffers they kept between subjects when
+    // their loops end; no flow, nothing freed here.
+    #[cfg(feature = "parallel")]
+    if super::x_oid_flow::x_loop_free_on() {
+        crate::utils::xreach::x_reach!("LOSAT_X_TBNLOOPFREE", x_chunk_bases.is_some());
+    }
     #[cfg(feature = "parallel")]
     let x_flow = x_chunk_bases.map(|bases| {
         super::x_oid_flow::XOidFlow::new(
@@ -4186,24 +4152,13 @@ fn run_preliminary_subjects_into(
                 reduce_subjects()
             });
             // LOSAT_X_TBNLOOPFREE: the owner's loop has ended too.
-            x_loop_free();
+            super::x_oid_flow::x_loop_free();
             reduced
         })?,
-        _ => {
-            // LOSAT_X_TBNLOOPFREE: the serial loop (one thread, one subject, a query batch beside
-            // others) frees as the flow's loops do when it ends.
-            let reduced = reduce_subjects();
-            x_loop_free();
-            reduced?
-        }
+        _ => reduce_subjects()?,
     }
     #[cfg(not(feature = "parallel"))]
-    {
-        // LOSAT_X_TBNLOOPFREE: the loop of a build without threads frees when it ends.
-        let reduced = reduce_subjects();
-        x_loop_free();
-        reduced?
-    }
+    reduce_subjects()?;
     #[cfg(feature = "parallel")]
     if let Some(line) = x_flow.as_ref().and_then(|flow| flow.stats_line()) {
         crate::report::ostream::diag_line!("{line}");

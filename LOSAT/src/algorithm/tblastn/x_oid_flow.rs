@@ -48,8 +48,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 
-use super::stage_d_pipeline::{x_loop_free, x_loop_free_on};
-
 /// The chunks of one search, the window, and what the threads have done with them.
 pub(super) struct XOidFlow<T> {
     chunks: Vec<Range<usize>>,
@@ -73,6 +71,43 @@ struct XWaitStats {
     idle_ns: [AtomicU64; 2],
     help_ns: [AtomicU64; 2],
     jobs: [AtomicU64; 2],
+}
+
+// No NCBI counterpart (memory only; no value changes): reads the LOSAT_X_TBNLOOPFREE variable once.
+/// LOSAT_X_TBNLOOPFREE, in the strict set (on unless `=0`): whether a thread frees the buffers it
+/// keeps between subjects when its loop over the chunks ends (`x_loop_free`), and whether its
+/// block of the database's subjects goes with each chunk it searches (`search_chunk`; was
+/// LOSAT_X_TBNPLANCUT). The serial loop (one thread, one subject, a query batch beside others)
+/// keeps them: #2083 measured freeing there too and kept this rule, as it cost instructions for no
+/// measured memory gain (`docs/agents/diagnostics.md`).
+pub(super) fn x_loop_free_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNLOOPFREE"))
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1412-1413,1604-1605,1693-1694
+/// NCBI's search thread frees its word-finder state (diagonal table, initial hits, offset pairs)
+/// when its loop over the subjects ends, and its caller then the gapped alignment memory; a
+/// subject's translation is freed after the subject (blast_engine.c:627-631). Here a thread's loop
+/// over the chunks of the flow (or the owner's reduction) ends: the buffers the thread kept from
+/// one subject to the next go then (`search_gapped::XUnitBuffers`, the frames kept for the next
+/// plan of `x_subject_translate`, the letter buffer of `x_subject_store`). Kept, they stayed in
+/// the thread's heap through the query batch's redo or traceback, under its blocks, until the next
+/// batch's loop. A thread that searches a subject after it makes new ones, as for its first
+/// subject (a unit on the pool always starts so): a new diagonal table's entries all lie beyond
+/// the two-hit window, as a kept table's entries do after NCBI's offset step
+/// (blast_extend.c:166-171), so no reported value changes. The presence bytes of `x_scan_byte`
+/// (32 KiB a table, which every thread reads) stay: the chunks of a split query batch are searched
+/// in flows of their own with the same table, and building them again in each flow cost more than
+/// they hold (81 KB of subjects at 32 threads: 1.2 % more instructions and 1,600 more waits).
+/// `LOSAT_X_TBNLOOPFREE=0` keeps them all.
+pub(super) fn x_loop_free() {
+    if !x_loop_free_on() {
+        return;
+    }
+    super::search_gapped::x_free_unit_buffers();
+    super::x_subject_translate::x_free_kept_frames();
+    super::x_subject_store::x_free_letters();
 }
 
 /// No NCBI counterpart (scheduling only): how long a waiting thread of the flow that found no job

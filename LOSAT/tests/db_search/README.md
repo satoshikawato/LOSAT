@@ -3201,7 +3201,7 @@ back-translations), the aliases `tc_alias_p.pal` and `tc_alias_n.nal`
 `tc_h12_n.nal` (`tc_h1_*` and `tc_h2_*`), `tc_h31_p.pal` and `tc_h31_n.nal` (`tc_h3_*` and `tc_h1_*`), `tc_h3t_p.pal`
 and `tc_h3t_n.nal` (`tc_h3_*` and `tc_*`) and the queries
 `tc_q1`, `tc_q2`, `tc_qslot`, `tc_qu8`, `tc_qkeep`, `tc_q260`, `tc_q200`, `tc_q201`, `tc_qslotu`, `tc_qslotu1`,
-`tc_qabc`, `tc_qbac`, `tc_qacb`, `tc_qaba`, `tc_qdu`, `tc_qh1`, `tc_qh1r`, `tc_qh2`, `tc_qh3t`, `tc_qv5`, `tc_qcv5aba`,
+`tc_qabc`, `tc_qbac`, `tc_qacb`, `tc_qaba`, `tc_qdu`, `tc_qh1`, `tc_qh1r`, `tc_qh2`, `tc_qh3t`, `tc_qv5`, `tc_qv5aba`,
 `tc_qv5u2`, `tc_qv5du` and `tc_qv5z` (`.faa`,
 `.fna`;
 `make_tchar.write_queries()` writes them alone). makeblastdb stores each byte outside ' '..'~' of a FASTA
@@ -3218,8 +3218,8 @@ after the post of OID 0); `tc_ps_*` has parsed Seq-ids (`-parse_seqids`); `tc_v5
 `a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports`, after `multidb/`'s ldo_c with `BATCH_SIZE=1`);
 `tc_fam5_*`, `tc_u85_*` and `tc_du5_*` hold `tc_fam_*`'s, `tc_u8_*`'s and `tc_du_*`'s records as version 5 databases without
 parsed ids (no accession table: the lookup of `tc_v5_*`'s `lcl|` id in a list with one stops NCBI's prefetch), and
-`tc_v5z_*` (version 5, `-parse_seqids`) one clean title whose `lcl|` id holds 0xE9; the queries `tc_qcv5aba` (FAM's family C,
-`tc_qv5`'s w1, then A, B, A), `tc_qv5u2` (w1, then `tc_qu8`'s second query), `tc_qv5du` (w1, then `tc_qdu`'s) and `tc_qv5z`
+`tc_v5z_*` (version 5, `-parse_seqids`) one clean title whose `lcl|` id holds 0xE9; the queries `tc_qv5aba` (`tc_qv5`'s w1,
+then FAM's A, B, A), `tc_qv5u2` (w1, then `tc_qu8`'s second query), `tc_qv5du` (w1, then `tc_qdu`'s) and `tc_qv5z`
 (w1, then V5Z's letters), a batch each with `BATCH_SIZE=50`, read batches after the one that stops
 (`tests/prefetch_stop_title_posts.rs`, line RG-XT unit U10); `tc_u8_*` holds a UTF8String title,
 which `tc_qu8`'s first query reads (NCBI's warning 803.10), and titles with 0xE9 for the second query. `tc_tax_*`

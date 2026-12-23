@@ -31,7 +31,7 @@ range"):
   `tc_qabc`, `tc_qbac`, `tc_qacb`, `tc_qaba`, the batches' order of NCBI's cache of 10 released sequences);
 - `tc_fam5_p` / `tc_fam5_n` and `tc_u85_p` / `tc_u85_n`: FAM and U8 as version 5 databases (`-blastdb_version 5`, no
   parsed ids), which a list may hold beside `tc_v5` (line RG-XT unit U10: the lookup of V5's `lcl|` id in such a list
-  stops the prefetch; the queries `tc_qcv5aba` and `tc_qv5u2` read batches after it), `tc_du5_p` / `tc_du5_n` DU as
+  stops the prefetch; the queries `tc_qv5aba` and `tc_qv5u2` read batches after it), `tc_du5_p` / `tc_du5_n` DU as
   such a database (the query `tc_qv5du`: w1, then DU's titles in a batch after the stop), and `tc_v5z_p` / `tc_v5z_n`
   V5Z, version 5 with a parsed `lcl|` id that holds such a byte (0xE9; the query `tc_qv5z`: w1, then V5Z's record in a
   batch after the stop, in a list with `tc_fam5` and `tc_v5`);
@@ -194,8 +194,8 @@ TAXID_100246 = b"\x02\x03\x01\x87\x96"
 # rows that LOSAT writes before it refuses the second batch); the families in the orders A B C, B A C, A C B and
 # A B A; DU's v0 and v1 letters; BIG's OIDs 0 to 197 or 198 with OID 256 (with OIDs 1 and 257, whose letters OIDs 0
 # and 256 share, 200 or 201 Seq-align ids: one map or NCBI's pieces); H1's clean subject then the other, and the
-# reverse; H3's subject of taxid 100246 then `tc`'s a5 (one batch); FAM's family C, V5's w1, then A, B, A, and w1 then
-# U8's OID 1, w1 then DU's v0, v1 and v2 (`qdu`), and w1 then V5Z's z1 (a batch each with BATCH_SIZE: the batches after
+# reverse; H3's subject of taxid 100246 then `tc`'s a5 (one batch); V5's w1, then FAM's A, B, A, and w1 then U8's
+# OID 1, w1 then DU's v0, v1 and v2 (`qdu`), and w1 then V5Z's z1 (a batch each with BATCH_SIZE: the batches after
 # the one whose prefetch stops at w1's lookup in a list with `tc_fam5`, `tc_u85` or `tc_du5`, version 5 databases without
 # parsed ids, line RG-XT unit U10).
 MORE_QUERIES = {
@@ -214,7 +214,7 @@ MORE_QUERIES = {
     "tc_qaba": [FAM_QUERIES[c] for c in "ABA"],
     "tc_qdu": [(b"qdu utf8 then fam", EU + PROT)],
     "tc_qv5": [(b"qv5 w1", V5[0][2])],
-    "tc_qcv5aba": [FAM_QUERIES["C"], (b"qv5 w1", V5[0][2])] + [FAM_QUERIES[c] for c in "ABA"],
+    "tc_qv5aba": [(b"qv5 w1", V5[0][2])] + [FAM_QUERIES[c] for c in "ABA"],
     "tc_qv5u2": [(b"qv5 w1", V5[0][2]), U8_QUERIES[1]],
     "tc_qv5du": [(b"qv5 w1", V5[0][2]), (b"qdu utf8 then fam", EU + PROT)],
     "tc_qv5z": [(b"qv5 w1", V5[0][2]), (b"qz z1", V5Z[0][2])],

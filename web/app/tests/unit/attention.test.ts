@@ -174,6 +174,15 @@ describe('a form with options and no input', () => {
   });
 });
 
+it('the self-test on the engine is work open for a new version, without a leave guard and without the screen', () => {
+  const { page, runs, state } = setup();
+  runs.set({ runs: [], selfTest: 'preparing' });
+  expect(state()).toMatchObject({ selfTest: true, workOpen: true, busy: false, wakeLock: 'off' });
+  expect(page.guard).toBe(false);
+  runs.set({ runs: [], selfTest: undefined });
+  expect(state()).toMatchObject({ selfTest: false, workOpen: false });
+});
+
 describe('leave guard', () => {
   it('is off without runs', () => {
     const { page, state } = setup();

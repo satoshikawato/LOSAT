@@ -183,7 +183,7 @@
 pub(crate) mod archive_rerun;
 mod batches;
 mod describe;
-mod error;
+pub(crate) mod error;
 mod id;
 pub(crate) mod input;
 mod parts;

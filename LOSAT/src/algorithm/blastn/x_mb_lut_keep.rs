@@ -411,7 +411,11 @@ impl Keep {
 /// it uses before it reads one (module comment), so `kept` is not zeroed.
 pub(super) fn qs_buffer(kept: Option<Vec<u32>>, len: usize) -> Vec<u32> {
     if let Some(qs) = &kept {
-        let counter = if qs.capacity() > 0 { &QS_KEPT } else { &QS_FRESH };
+        let counter = if qs.capacity() > 0 {
+            &QS_KEPT
+        } else {
+            &QS_FRESH
+        };
         counter.fetch_add(1, Ordering::Relaxed);
     }
     let mut qs = kept.unwrap_or_default();

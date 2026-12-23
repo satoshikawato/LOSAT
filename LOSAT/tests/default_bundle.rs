@@ -320,7 +320,11 @@ fn blastn_gives_one_report_with_the_switches_on_and_off() {
         // The rows of the default run above: DIAGLV and QPREPPAR have no rule of their own (their
         // forms run for every search), so they are not recorded.
         for switch in ["LOSAT_X_DIAGLV", "LOSAT_X_QPREPPAR"] {
-            assert_eq!(reach.sides(switch), (false, false), "{task}: {switch} recorded");
+            assert_eq!(
+                reach.sides(switch),
+                (false, false),
+                "{task}: {switch} recorded"
+            );
         }
     }
 }

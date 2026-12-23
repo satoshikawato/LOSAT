@@ -178,7 +178,11 @@ fn check(dir: &Path, query: &Path, subject: &Path, task: &str, extra: &[(&str, &
             "{at}: the report differs with {SWITCH:?}"
         );
         assert_eq!(stderr, "", "{at}");
-        assert_eq!(reach.sides("LOSAT_X_DIAGLV"), (false, false), "{at}: recorded");
+        assert_eq!(
+            reach.sides("LOSAT_X_DIAGLV"),
+            (false, false),
+            "{at}: recorded"
+        );
     }
     let (report, stderr) = blastn(dir, query, subject, task, 4, extra);
     assert!(

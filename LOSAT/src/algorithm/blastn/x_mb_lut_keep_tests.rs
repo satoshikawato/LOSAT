@@ -74,7 +74,11 @@ fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
     assert_eq!((from_keep, dirty), (true, 4));
     keep.give_back(table, dirty);
     let (table, from_keep, dirty) = keep.take(16, false);
-    assert_eq!((from_keep, dirty), (true, 16), "a longer build grows the kept table");
+    assert_eq!(
+        (from_keep, dirty),
+        (true, 16),
+        "a longer build grows the kept table"
+    );
     assert_eq!(table, vec![0; 16]);
     assert!(table.capacity() >= 18, "room for a CSR's offsets");
     assert_eq!(kept(&keep), None);
@@ -171,7 +175,10 @@ fn a_kept_qs_goes_to_a_build_it_has_room_for() {
     );
     assert_eq!(kept_qs(&keep), 0, "the kept qs taken");
     let own = qs_buffer(None, 50);
-    assert!(own.is_empty() && own.capacity() >= 50, "no keep: its own qs");
+    assert!(
+        own.is_empty() && own.capacity() >= 50,
+        "no keep: its own qs"
+    );
 }
 
 // EXPERIMENT (LOSAT_X_CSRQSKEEP): a release frees the kept table alone. The loop closes the keep

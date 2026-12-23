@@ -328,8 +328,16 @@ fn a_longer_table_grows_the_kept_one() {
         assert!(!reference.is_empty(), "threads {threads}: no hits");
         let (report, stderr, _log_on) = blastn("megablast", &query, threads, &[BATCH, TIMING]);
         assert!(report == reference, "threads {threads}: the report differs");
-        assert_eq!(field(&stderr, KEEP, "kept="), 4, "threads {threads}:\n{stderr}");
-        assert_eq!(field(&stderr, KEEP, "fresh="), 1, "threads {threads}:\n{stderr}");
+        assert_eq!(
+            field(&stderr, KEEP, "kept="),
+            4,
+            "threads {threads}:\n{stderr}"
+        );
+        assert_eq!(
+            field(&stderr, KEEP, "fresh="),
+            1,
+            "threads {threads}:\n{stderr}"
+        );
     }
 }
 

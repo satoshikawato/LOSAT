@@ -203,7 +203,10 @@ fn the_word_extension_first_gives_the_same_report() {
                 let debug = ("LOSAT_DEBUG_BLASTN", "1");
                 let expected = search(&query, subjects, options, 1, &[(SWITCH, "0"), debug]);
                 let report = search(&query, subjects, options, 1, &[debug]);
-                assert!(report == expected, "{what} LOSAT_DEBUG_BLASTN: default differs");
+                assert!(
+                    report == expected,
+                    "{what} LOSAT_DEBUG_BLASTN: default differs"
+                );
             }
             // The pool's stages at more threads.
             let report = search(&query, subjects, options, 4, &[]);

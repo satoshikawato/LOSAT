@@ -233,10 +233,7 @@ fn a_csr_kept_without_its_qs_frees_it() {
         build(&w, cells, &mut pv, bts, &mut helper, x_offsets, None).x_kept(&keep, (length, dirty));
     assert!(csr.words() > 0);
     drop(csr);
-    assert!(
-        keep.take_buffer().0.capacity() > cells,
-        "offsets back"
-    );
+    assert!(keep.take_buffer().0.capacity() > cells, "offsets back");
     assert!(
         keep.take_qs().is_none_or(|qs| qs.capacity() == 0),
         "no qs kept"

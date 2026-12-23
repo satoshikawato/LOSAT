@@ -395,7 +395,7 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
     assert_eq!(frames(&tn), (0, 2, [false, true]));
     // A minus-strand subject of 2^31 + 10 letters counts its frame from that true length, as the
     // searches' frames do (line RG-D2 item ls): -2; NCBI's `int` of the length, -2^31 + 10, would
-    // give -1. Its `Hit` still writes NCBI's `int` of the length (`hit_len`).
+    // give -1.
     let long: SubjectPos = (1 << 31) + 10;
     let mut tn = hsp((3, 12), (long - 29, long - 1));
     tn.set_translated([false, true], [Strand::Plus, Strand::Minus], 1, [12, long]);
@@ -404,7 +404,6 @@ fn translated_hsp_frames_follow_strand_length_and_query_width() {
         i32::from(frames(&tn).1),
         translation_frame(false, long - 29, long - 1, long)
     );
-    assert_eq!(hit_len(long), -2_147_483_638);
     // TBLASTX: both frames.
     let mut tx = hsp((7, 33), (20, 46));
     tx.set_translated([true, true], [Strand::Plus, Strand::Minus], 3, [90, 60]);

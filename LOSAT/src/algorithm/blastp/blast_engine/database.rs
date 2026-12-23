@@ -3697,7 +3697,12 @@ impl ListedTitles<'_> {
     /// subjects of the section's hit lists `hit_lists`, by rank, with `-db`'s sequence's record
     /// (`domain`, the domain database; `main`, `-db`). A subject that the scope of every query
     /// reporting it finds as a query is the query's; LOSAT refuses by name where only some do,
-    /// and where `-db`'s lookup does not answer as NCBI's (`loader_shown`). Each hit that a loader
+    /// and where `-db`'s lookup does not answer as NCBI's (`loader_shown`). Where `-db`'s load of
+    /// the id throws (`LoaderShown::Throws`), the subject stays the domain database's, nothing
+    /// shown, where every format of the call writes NCBI's catch of it as the record's empty
+    /// handle and the batch's prefetch does not load the id (`throw_caught`: `prefetch_scope`
+    /// gives the query records of the batch's scope at its prefetch, asked once and only where the
+    /// prefetch runs); LOSAT refuses it otherwise (`loader_throws_reason`). Each hit that a loader
     /// answers is an ask of the run's `answers` (`LoaderAnswers`), refused where one of its handle
     /// shows another sequence (`joined_ask`), where the section's prefetch (`batch_prefetch`)
     /// runs a load of the batch (`LoaderAsk::batch_load`); `last_report`, whether the section is
@@ -3715,10 +3720,10 @@ impl ListedTitles<'_> {
     ) -> Result<Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>> {
         let mut answers = answers.lock().expect("deltablast's loader answers");
         let batch_load = prefetch_runs(batch_prefetch, hit_lists.len());
-        // The report is made after NCBI drops the batch from its scope, by XML2 and JSON alone
-        // (`LastReport::NextBatch`), whose catch of a `Hit` is the same for an empty Bioseq
-        // handle and a load that throws (`throw_caught`, below).
-        let after_drop = last_report && answers.last_report == LastReport::NextBatch;
+        // Every format of the call is XML2 or JSON (`LastReport::NextBatch`, `-outfmt` 13 to 16),
+        // whose writer's catch of a `Hit` is the same for an empty Bioseq handle and a load that
+        // throws (`throw_caught`, below).
+        let catches_alike = answers.last_report == LastReport::NextBatch;
         let held_at_prefetch = std::cell::OnceCell::new();
         let mut shown = Vec::new();
         let utf8_posted = domain.seqdb().utf8_posted() || main.seqdb().utf8_posted();
@@ -3849,7 +3854,7 @@ impl ListedTitles<'_> {
                 // nothing shown, as `domain_walk` keeps a `-db` subject whose own load throws
                 // alike.
                 Some(LoaderShown::Throws)
-                    if Self::throw_caught(subject, after_drop, batch_load, || {
+                    if Self::throw_caught(subject, catches_alike, batch_load, || {
                         held_at_prefetch.get_or_init(prefetch_scope)
                     }) => {}
                 Some(LoaderShown::Throws) => {
@@ -3874,29 +3879,35 @@ impl ListedTitles<'_> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:359-415
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
-    /// Whether the record of a domain section's subject `subject`, for whose Seq-align id the
-    /// domain loader serves no Bioseq, writes NCBI's catch of `-db`'s load of the id that throws
-    /// (`section_shown`, `LoaderShown::Throws`): the report is made after the batch's drop
-    /// (`after_drop`: XML2 and JSON, whose `Hit` gets its Bioseq handle in the `try` whose `catch`
-    /// writes the id alone and the length that `sequence::GetLength` reads, the same for the
-    /// record's empty handle, `blast_xml::SubjectNames::of_unloaded`), the domain database's
-    /// lookup gives the record itself (`ParsedSubject::found` is `None`), so that the length which
-    /// the scope's first loader reads is the record's own, which its `Hit` writes; and the
-    /// batch's prefetch does not load the id (`batch_load` false, or the query records of the
-    /// batch's scope at its prefetch, `scope`, surely find a query for it,
-    /// `QueryIndex::surely_finds`: the prefetch neither looks it up nor loads it,
-    /// `shared::PrefetchQueries::finds`), where the throw would stop the run. Probe
-    /// `domn.pdn.it1.15` of PS-FQBO3-L (NCBI BLAST+ 2.17.0, deltablast `-db pdbdual -rpsdb
-    /// pdbdualdomn -show_domain_hits -parse_deflines` of `pdb|1AB1|A` then `qdn`, `-outfmt 15`,
-    /// rc 0): `qdn`'s domain `Hit` of `pdb|1AB1|A` is `{"id": "pdb|1AB1|A"}`, `len` 200, the
-    /// domain record's.
+    /// Whether the record of a domain section's subject `subject` writes NCBI's catch of `-db`'s
+    /// load of its Seq-align id, which throws (`section_shown`, `LoaderShown::Throws`), where the
+    /// scope in which the report is made finds no query for the id (`queries_finding`) and the
+    /// domain loader serves no Bioseq for it, so that the scope asks `-db`'s loader: every format
+    /// of the call catches it as the record's empty handle (`catches_alike`: XML2 and JSON, whose
+    /// `Hit` gets its Bioseq handle in the `try` whose `catch` writes the id alone and the length
+    /// that `sequence::GetLength` reads, as for an empty handle,
+    /// `blast_xml::SubjectNames::of_unloaded`; NCBI's outfmt 0 and 6 do not catch it, outfmt 5
+    /// and a custom 6 write their own catch), the domain database's lookup gives the record
+    /// itself (`ParsedSubject::found` is `None`), so that the length which the scope's first
+    /// loader reads is the record's own, which its `Hit` writes, and the batch's prefetch does not
+    /// load the id (`batch_load` false, or the query records of the batch's scope at its prefetch,
+    /// `scope`, surely find a query for it, `QueryIndex::surely_finds`: the prefetch neither
+    /// looks it up nor loads it, `shared::PrefetchQueries::finds`), where the throw would stop the
+    /// run. Whether the report is the batch's last, made after NCBI drops the batch from its
+    /// scope, does not count: only whether its scope finds a query. Probes of PS-FQBO3-L (NCBI
+    /// BLAST+ 2.17.0, deltablast `-db pdbdual -rpsdb pdbdualdomn -show_domain_hits`, rc 0):
+    /// `-parse_deflines` with the query `pdb|1AB1|A` then `qdn`, `-outfmt 15`, where the batch's
+    /// prefetch skips the id that its scope finds as the first query, and `qdn`'s report, made
+    /// after the drop, does not find it; and `qdn` alone with `PRE_FETCH_SEQS_LIMIT=0`, `-outfmt`
+    /// 15 and 16: `qdn`'s domain `Hit` of `pdb|1AB1|A` has the id alone, `pdb|1AB1|A`, and the
+    /// length 200, the domain record's.
     fn throw_caught<'q>(
         subject: &ParsedSubject,
-        after_drop: bool,
+        catches_alike: bool,
         batch_load: bool,
         scope: impl FnOnce() -> &'q crate::seqid::relation::QueryIndex,
     ) -> bool {
-        after_drop
+        catches_alike
             && subject.found().is_none()
             && (!batch_load || scope().surely_finds(subject.reported_keys()))
     }

@@ -1291,6 +1291,16 @@ pub(super) fn prefetch_reported_subjects(
     let scope_next = reports
         .domain_results
         .and_then(|results| results.scope_next);
+    // A domain section's query records of the batch's scope at its prefetch, for a subject whose
+    // `-db` load throws (`ListedTitles::section_shown`): a section is one query's, of the round's
+    // batch, whose scope the call's reports give (`BlastpReports::scope_records`).
+    let section_scope = || {
+        let span = (batch_ranges.iter())
+            .find(|span| span.contains(&0))
+            .cloned()
+            .unwrap_or(0..1);
+        batch_scope(&span)
+    };
     // deltablast's `-show_domain_hits` with a domain database of its own: the subjects whose
     // Seq-align id NCBI's scope finds in the domain database (`ListedTitles::domain_shown`),
     // which the walk leaves out of `-db`'s loads as the found ones (one test per call otherwise).
@@ -1300,7 +1310,11 @@ pub(super) fn prefetch_reported_subjects(
         reported_lists,
         (pssm_made, pssm_reads),
         (database, scope_next),
-        (batch_prefetch, reports.made_after_drop(ranges)),
+        (
+            batch_prefetch,
+            reports.made_after_drop(ranges),
+            &section_scope,
+        ),
         &mut call_reads,
     )?;
     let domain_records = domain
@@ -3513,9 +3527,11 @@ pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
 /// The domain database's records of a call: the subjects whose Seq-align id NCBI's scope finds in
 /// it, and a domain section's subjects that the scope asks `-db`'s loader for; `last_report`,
 /// whether the call's report is in the batch's last report, made after NCBI drops the batch (a
-/// query of the batch's trailing joined run, `BlastpReports::made_after_drop`). The domain loader's
-/// loads of both go to the run's record (`DroppedQueries::note_domain_loads`), which the end of a
-/// run's one batch checks its dropped queries against.
+/// query of the batch's trailing joined run, `BlastpReports::made_after_drop`); `section_scope`,
+/// a domain section's query records of the batch's scope at its prefetch
+/// (`ListedTitles::section_shown`). The domain loader's loads of both go to the run's record
+/// (`DroppedQueries::note_domain_loads`), which the end of a run's one batch checks its dropped
+/// queries against.
 fn call_domain_records(
     args: &ResolvedBlastpArgs,
     listed_titles: &Option<database::ListedTitles<'_>>,
@@ -3528,7 +3544,11 @@ fn call_domain_records(
             &std::sync::Mutex<database::LoaderAnswers>,
         )>,
     ),
-    (batch_prefetch, last_report): (&BatchPrefetch, bool),
+    (batch_prefetch, last_report, section_scope): (
+        &BatchPrefetch,
+        bool,
+        &dyn Fn() -> crate::seqid::relation::QueryIndex,
+    ),
     call_reads: &mut crate::report::db_subject::CallReads,
 ) -> Result<Option<DomainRecords>> {
     Ok(
@@ -3573,7 +3593,7 @@ fn call_domain_records(
                         (database.expect("listed titles are a database's"), main),
                         &mut loads,
                         (answers, batch_prefetch),
-                        last_report,
+                        (last_report, section_scope),
                     )?;
                     args.dropped_queries.note_domain_loads(loads);
                     (!records.is_empty()).then_some(DomainRecords {

@@ -1641,10 +1641,12 @@ where
 /// every later one are traced on the whole sequence, as NCBI's traceback does. Each list then
 /// gives its own result.
 ///
-/// EXPERIMENT (LOSAT_X_BNTBRANGE): a sequence of at least `x_tb_range_min` bases is decoded in
-/// the ranges of its kept HSPs only (`spans`: `[from, to)` on the sequence; `x_partial_ranges`),
-/// with fences; when a traceback alignment meets one, the sequence is decoded whole and traced
-/// again from `kept`.
+/// EXPERIMENT (LOSAT_X_BNTBRANGE): a sequence whose ambiguity runs are stored in order and end
+/// within it (every sequence that the lists in turn above do not take) is decoded in the ranges
+/// of its kept HSPs only (`spans`: `[from, to)` on the sequence; `x_partial_ranges`), with fences;
+/// when a traceback alignment meets one, the sequence is decoded whole and traced again from
+/// `kept`. Its slices have the whole sequence's letters, so the alignments that meet no fence are
+/// those of the whole sequence, and the lists traced at once give what they give in turn.
 ///
 /// EXPERIMENT (LOSAT_X_BNQGANY): with `parallel` and `by_weight` (the batch's
 /// `x_qgroup_batch`, which with `parallel` holds only under LOSAT_X_BNQGANY and
@@ -1685,7 +1687,6 @@ where
     let (program, mt_threads) = (database.program, database.mt_threads);
     let read_error = |error| database_error(error, program);
     let x_ranged = super::x_bn_tb_range();
-    let x_min = super::x_tb_range_min();
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-353
     // The masks are read before the letters, and outside the handler of the preliminary
     // search's read errors, as the letters are.
@@ -1732,11 +1733,14 @@ where
             let result = traceback(scratch, ordinal, subject, list);
             (!fenced.into_inner()).then_some(result)
         };
-        let x_in_ranges = x_ranged && length >= x_min;
-        if x_ranged {
-            crate::utils::xreach::x_reach!("LOSAT_X_BNTBRANGE", x_in_ranges);
-        }
-        if x_in_ranges {
+        let (_, runs, reach) = stored.nucleotide_stored_reach(0).map_err(fetch_error)?;
+        // A fetch of the whole sequence whose ambiguity data NCBI's rebuild reads past.
+        let overrun = || Err(fetch_error(stored.overrun_error(0)));
+        // A slice of NCBI's partial fetch has the whole sequence's letters unless the runs'
+        // offsets decrease (`na8_runs_descend`) or its ambiguity data is read past (`reach`).
+        let damaged = crate::seqdb::na8_runs_descend(&runs) || reach.is_some();
+        // EXPERIMENT (LOSAT_X_BNTBRANGE): every sequence whose slices are the whole sequence's.
+        if x_ranged && !damaged {
             let ranges = shared::x_partial_ranges(spans(kept), length);
             let blastna = slices(&ranges)?;
             let traced = on_slices(scratch, &blastna, kept);
@@ -1747,17 +1751,14 @@ where
                 return Ok(result.map(Traced::One));
             }
         }
-        let (_, runs, reach) = stored.nucleotide_stored_reach(0).map_err(fetch_error)?;
-        // A fetch of the whole sequence whose ambiguity data NCBI's rebuild reads past.
-        let overrun = || Err(fetch_error(stored.overrun_error(0)));
-        // A slice of NCBI's partial fetch has the whole sequence's letters unless the runs'
-        // offsets decrease (`na8_runs_descend`): only then are the traceback's lists traced on
-        // the slices, whose alignments are those of the whole sequence when they meet no fence.
-        // NCBI's slices read ambiguity data that its rebuild of the whole sequence reads past up
-        // to their own end (`reach`), so the slices are traced where they end before the reach
-        // (`slices` fails where they do not, `x_nucleotide_blastna_ranges`), and the reports'
-        // reads of the subject are checked in turn (`BlastnDatabase::overruns`).
-        if partial && !x_in_ranges && (crate::seqdb::na8_runs_descend(&runs) || reach.is_some()) {
+        // Only where the slices may not be the whole sequence's (`damaged`) are the traceback's
+        // lists traced on the slices in turn, whose alignments are those of the whole sequence
+        // when they meet no fence. NCBI's slices read ambiguity data that its rebuild of the
+        // whole sequence reads past up to their own end (`reach`), so the slices are traced where
+        // they end before the reach (`slices` fails where they do not,
+        // `x_nucleotide_blastna_ranges`), and the reports' reads of the subject are checked in
+        // turn (`BlastnDatabase::overruns`).
+        if partial && damaged {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
             // NCBI's batch of the sequence, its lists in turn: on the slices until a list meets a
             // fence; NCBI then fetches the whole sequence once, for that list and the later ones.

@@ -3163,25 +3163,11 @@ pub(super) fn x_bn_ext_first() -> bool {
 }
 
 /// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNTBRANGE) the traceback of a database search decodes
-/// a sequence of at least `x_tb_range_min` bases in the ranges of its HSPs only, as NCBI's partial
-/// fetch does (`database::traceback_listed`).
+/// each sequence whose ambiguity runs are stored in order and end within it in the ranges of its
+/// HSPs only, as NCBI's partial fetch does (`database::traceback_listed`).
 pub(super) fn x_bn_tb_range() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNTBRANGE"))
-}
-
-/// No NCBI counterpart: the shortest sequence that LOSAT_X_BNTBRANGE decodes in ranges, 1 Mi
-/// bases (below it the whole BLASTNA is small, and an allocation below glibc's mmap threshold
-/// may come from an arena that writes it); `LOSAT_X_BNTBRANGEMIN=<bases>` sets it (0 = every
-/// sequence, for the tests: the fixtures' sequences are short).
-pub(super) fn x_tb_range_min() -> usize {
-    static MIN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *MIN.get_or_init(|| {
-        std::env::var("LOSAT_X_BNTBRANGEMIN")
-            .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(crate::utils::x_mapped::X_MAPPED_FROM)
-    })
 }
 
 /// No NCBI counterpart: records for `LOSAT_X_REACH` whether a buffer of `bytes` takes

@@ -1225,7 +1225,7 @@ Same values, faster computation:
   (megablast's 4^12 cells, 4 MiB of bits) keeps the presence vector in front. Evidence (ws, one core of node 0, eight rounds, against the
   previous `dev` in the same run): ABRicate's ncbi DB x its assembly x0.950, Sakai draft 200 contigs x the same DB x0.973,
   ECTyper x0.979, Easyfig ex2a x0.996; megablast instructions x1.00000; the same reports, the same memory.
-- BNRANKONCE (merged into `LOSAT_X_BNCSR` on 2026-12-13; no variable: a run ignores `LOSAT_X_BNRANKONCE`, and
+- BNRANKONCE (merged into `LOSAT_X_BNCSR` on 2026-12-24; no variable: a run ignores `LOSAT_X_BNRANKONCE`, and
   `LOSAT_X_BNCSR=0`, the chains, is the other side) (BLASTN, the serial scan and the strip scan of a contiguous table
   laid out as CSR, either head (`LOSAT_X_BNCSR`, `LOSAT_X_MBCSR`, `LOSAT_X_BNCSRPACK`), speed; in the strict set from
   the pull request that added it, 2026-11-16 (perf/dt13-rank), until the merge; its `=0` read each word's run again
@@ -1703,7 +1703,7 @@ Rebuilding less:
   hits extend to the same words; a hit whose word is not found does nothing more. The order before looked up the context,
   its cutoff and the diagonal of every hit first. A table whose width is the word size (`-task blastn`'s 11 of 11:
   nothing to extend, NCBI's `s_BlastNaExtendDirect`) and the small-query table (NCBI's `s_BlastSmallNaExtend`, whose
-  extension takes the context's bounds) are NCBI's own other functions, not a rule. Since 2026-12-13 the form also runs
+  extension takes the context's bounds) are NCBI's own other functions, not a rule. Since 2026-12-24 the form also runs
   with LOSAT_DEBUG_BLASTN, the debug window and blastn traces, which then count and print the hits in its order (the
   words that were found); it has no rule of its own and is not recorded (`LOSAT_X_REACH`).
   Evidence (workstation, Xeon 6338, one thread; the base = dev 9f630198e; every report identical): instructions
@@ -1878,9 +1878,9 @@ Rebuilding less:
   0.4 % in instructions on these rows).
 - `LOSAT_X_BNTBRANGE=1` (BLASTN `-db`, every task, memory and time; in the strict set from the pull request that added
   it (perf/bn-tb-range, evidence at the end of this entry): on unless it is `0`)
-  the traceback of a database search (`blastn/blast_engine/database.rs` `traceback_listed`) decodes a sequence of
-  1 Mi bases or more to BLASTNA only in the ranges of the HSPs the preliminary stage kept of it, as NCBI's partial fetch
-  does: each HSP widened by 1024 bases on both sides within the sequence, sorted by start, and merged into the range
+  the traceback of a database search (`blastn/blast_engine/database.rs` `traceback_listed`) decodes every sequence
+  whose ambiguity runs are stored in order and end within it to BLASTNA only in the ranges of the HSPs the preliminary
+  stage kept of it, as NCBI's partial fetch does: each HSP widened by 1024 bases on both sides within the sequence, sorted by start, and merged into the range
   before unless it starts more than 1024 bases after its end (`x_partial_ranges`; `BLAST_SetupPartialFetching`,
   blast_traceback.c:1320-1370, blast_seqsrc.c:467-519), with `FENCE_SENTRY` (201) before and after each range inside
   the sequence (`seqdb` `x_nucleotide_blastna_ranges`; `GetAmbigPartialSeq`, seqdbvol.cpp:1541-1600). The buffer has
@@ -1894,16 +1894,19 @@ Rebuilding less:
   blast_traceback.c:307-310, 516-520, 1651-1688). An alignment that met no fence read only decoded bytes, which are the
   whole decode's (the ambiguity runs applied in stored order, each to the ranges it overlaps), so values and order never
   change. NCBI turns partial fetching on per database (longest sequence at least 5000, mean length at least 2048,
-  seqsrc_seqdb.cpp:234-260); LOSAT decides per sequence (a shorter one is decoded whole: its BLASTNA is small). Test
-  variables (not in the strict set, read once): `LOSAT_X_BNTBRANGEMIN=<bases>` the shortest sequence decoded in ranges
-  (0 = every sequence; default 1,048,576), `LOSAT_X_BNTBRANGEPAD=<bases>` NCBI's 1024 (16 to 1,048,576: the start of a
+  seqsrc_seqdb.cpp:234-260). Since 2026-12-24 (SPD-S3, class `always`) every sequence takes the ranges, whatever its
+  length (the earlier minimum of 1 Mi bases and its test variable `LOSAT_X_BNTBRANGEMIN` are gone); a sequence whose
+  runs' offsets decrease or whose ambiguity data the whole rebuild reads past (`na8_runs_descend`, `reach`), where a
+  slice may not hold the whole sequence's letters, takes NCBI's lists in turn on the slices instead, as with the switch
+  `0` (the ambiguity runs are read before the choice, as the whole decode reads them). Test variables (not in the
+  strict set, read once): `LOSAT_X_BNTBRANGEPAD=<bases>` NCBI's 1024 (16 to 1,048,576: the start of a
   gapped alignment reads up to 11 bases on each side of the seed outside the kernels' fence tests), so that the tests
   meet fences; `LOSAT_X_BNTBRANGELOG=1` prints one line at exit (sequences in ranges, traced again whole, their bases,
   the bases of their ranges). Tests: the unit tests of `database.rs` (NCBI's ranges; the decode in ranges against the
   whole decode on the `nucl_mv` fixture) and `seqdb/volume.rs` (the runs over ranges against the whole decode with
   shuffled runs, offsets of 2^31 and more and runs past the end); the gate runs every BLASTN fixture, the `-db` fixtures
-  at 1 and 4 threads, `check_losat` and the capture with `LOSAT_X_BNTBRANGEMIN=0` (all sequences in ranges, no
-  sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures meet a
+  at 1 and 4 threads, `check_losat` and the capture with `LOSAT_X_BNTBRANGEMIN=0` (then a test variable: all
+  sequences in ranges, no sequence traced again) and with `LOSAT_X_BNTBRANGEPAD=16` too (279 of the 371 sequences of the `-db` fixtures meet a
   fence and are traced again), all equal to NCBI 2.17.0's bytes; the shadow found no difference.
   Measured on the workstation (v4-B session 14, `results/b16b/`; every output equal to NCBI 2.17.0's, the same with
   and without the switch). 1,500 D. melanogaster 2L cDNAs x the D. melanogaster genome `-db` (62 of its sequences of
@@ -4143,7 +4146,7 @@ Scheduling (each value computed by one thread with the original function; order 
   Evidence (ws, one core of node 0, four rounds, the same reports, max RSS equal): that case ×0.922, 235 contigs x
   1.5 Gnt of plasmids ×0.942, Meles x 129 Mb of nt ×0.945, Sakai x MG1655 ×0.982. Prefetching the hit's diagonal cell as
   well gave ×1.000 and was dropped. It has no rule of its own (it acts wherever that loop runs), so it is not recorded
-  (`LOSAT_X_REACH`; class `always` since 2026-12-13).
+  (`LOSAT_X_REACH`; class `always` since 2026-12-24).
 - `LOSAT_X_MBFILL=1` (BLASTN megablast and blastn, the one-thread fill of `build_mb_lookup`: the contiguous megablast
   table and the two-stage blastn table; speed; in the strict set from the pull request that added it, 2026-10-23; `=0`
   runs the queued loop `x_fill_mb_queued`) reads the words of the fill run by run
@@ -4190,7 +4193,7 @@ Scheduling (each value computed by one thread with the original function; order 
   cells of its table that earlier builds wrote (on the search pool when the build runs on a pool of two threads or more;
   the other cells are 0 already) and uses its first cells as its table. NCBI's `CBatchSizeMixer` alternates full batches
   with small probe batches (megablast of 31,168 cDNAs: 18 tables of 4^12 cells, 19 of 4^8 or 4^11), so a probe batch's
-  table is the start of the kept one, and no build allocates a second table beside it (since 2026-12-13 a longer build
+  table is the start of the kept one, and no build allocates a second table beside it (since 2026-12-24 a longer build
   grows the kept one, its new cells written with 0 as the others, on the search pool when there is one; before, it
   freed the kept one first and allocated a fresh one). The keep records the longest start of the table that builds wrote since it was last zeroed, so a
   probe batch zeroes its own cells only and the rest of a full batch's cells wait for the next build that uses them
@@ -4254,7 +4257,7 @@ Scheduling (each value computed by one thread with the original function; order 
   faults were in `x_dc_csr::build`) and unmapped it at the batch's end. Now a discontiguous CSR whose `offsets` goes back
   to the keep gives its `qs` back too when it is dropped (`x_dc_csr::Csr::x_kept_with_qs`; the keep holds the one with
   the most room, one with less is freed with its CSR), and the next such build takes it where it allocated `qs` before,
-  emptied and grown to the build's length when it has less room (`x_mb_lut_keep::qs_buffer`, one form since 2026-12-13:
+  emptied and grown to the build's length when it has less room (`x_mb_lut_keep::qs_buffer`, one form since 2026-12-24:
   `kept.unwrap_or_default()`, `clear`, `reserve_exact`; in `x_dc_csr::build`, `x_disc_lookup_par::csr_on_pool` and
   `csr_on_pool_steps`); a keep that holds none gives a fresh one. The query chunks of a split batch build their tables through the
   keep as batches do, so a chunk's CSR takes the `qs` of the chunk before, also in a search of one batch that NCBI
@@ -5055,7 +5058,7 @@ Scheduling (each value computed by one thread with the original function; order 
   two-stage table of `build_mb_lookup`, `-subject` and `-db`, any thread count, speed; in the strict set from the pull
   request that added it, 2026-10-25 (perf/bn-csr, evidence at the end of this entry): on unless it is `0`) lays out the
   chains of that table as CSR, as `LOSAT_X_DCCSR` does for a discontiguous table (`blastn/x_bn_csr.rs`, argument in
-  its header; since 2026-12-13 its scans also take each word's run from the head element their ring hands over, the
+  its header; since 2026-12-24 its scans also take each word's run from the head element their ring hands over, the
   form of BNRANKONCE, which merged into it): `offsets[cell] .. offsets[cell + 1]` of `qs` holds the cell's 1-based query offsets in the chain's
   order, newest first for the megablast-type table (word size 11's) and in reading order for the table that stands
   for NCBI's small table (`ascending_cells`, its count kept two elements later so that the place pass moves each
@@ -5284,7 +5287,7 @@ Scheduling (each value computed by one thread with the original function; order 
   bytes), and the block of a context is a function of its bytes and the reward and penalty (locals only; `compute_karlin_params_ungapped`
   has none); there is no cache, memo table, counter
   or random generator, results are collected in order, and no floating-point operation changes order (the sums are inside
-  one context). Since 2026-12-13 it has no rule of its own (class `always`, not recorded by `LOSAT_X_REACH`): before, it
+  one context). Since 2026-12-24 it has no rule of its own (class `always`, not recorded by `LOSAT_X_REACH`): before, it
   acted only with a pool of two or more threads and two or more queries (encoding) or contexts (blocks); now one thread,
   a build without the `parallel` feature and WebAssembly without `wasm-threads` run the maps on the caller, and a batch
   of one query or context is a map of one item. With the switch off the serial code runs. With `LOSAT_X_STATS` (any switch state) `main` prints
@@ -5293,7 +5296,7 @@ Scheduling (each value computed by one thread with the original function; order 
   function encoded; always 0 in the layout of `search_query_batch`).
   Since 2026-11-01 (line SF S3, family bn-query-read) the switch also makes the DUST masks of the batch on the pool
   (formerly `LOSAT_X_QDUSTPAR`, in the strict set from 2026-10-17, with the same rule then: a pool of two or more threads
-  and two or more queries; since 2026-12-13 on the caller without a pool, as above; `blastn/x_query_dust_par.rs`, called from `coordination.rs` `apply_dust_masking`, so by `query_masks`
+  and two or more queries; since 2026-12-24 on the caller without a pool, as above; `blastn/x_query_dust_par.rs`, called from `coordination.rs` `apply_dust_masking`, so by `query_masks`
   for every batch and by `chunk_query_masks` for the parts of a split query; the per-query map is
   `par_iter().map().collect()` in query order with `SearchPool::install`, exact because a mask is a function of the
   query's letters and the three DUST parameters only; `-dust no` has no map at all). With `LOSAT_TIMING` `main` prints
@@ -5442,7 +5445,7 @@ Scheduling (each value computed by one thread with the original function; order 
   print the values read) and in the strips folds of PAIRPAR and `LOSAT_X_PAIRPARDISC`; the off-diagonal
   retrieves (`scan_range`) stay walks. It has no rule of its own: the diagonal array (a query block of 8000
   letters or fewer) is NCBI's other structure, so it is not recorded (`LOSAT_X_REACH`; class `always` since
-  2026-12-13). With the switch off the table has no bounds, an insert tests the
+  2026-12-24). With the switch off the table has no bounds, an insert tests the
   length of an empty vector, and the retrieves walk as before (callgrind, release: +0.005 to +0.10 %
   instructions against the base).
   The unit tests of `x_diag_lv.rs` check the bound invariant (`the_bounds_hold_under_inserts_advances_and_clears`:

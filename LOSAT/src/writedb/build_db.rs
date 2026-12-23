@@ -447,12 +447,12 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   first, and so removes files of another database there, which do not
 //   belong to the database being replaced, and leaves the volume files
 //   (index, header, sequence, ISAM, mask, `.pog`) of those volumes of that
-//   one which the new build does not write over orphaned. LOSAT keeps those
-//   (PD-LOSAT-NCBI-DEFECTS exception #2199-2), and the run's later look-ups
-//   (of the name, and makeblastdb's open of an input database) take them for
-//   absent, as NCBI's run finds them gone (`OutputFolder::removal`); a volume
-//   that is there only is NCBI's, found, so the alias file that names it and
-//   the volumes beside it are removed.
+//   one which the new build does not write over orphaned. LOSAT keeps the other
+//   database's files there (PD-LOSAT-NCBI-DEFECTS exception #2199-2), and the
+//   run's later look-ups (of the name, and makeblastdb's open of an input
+//   database) take them for absent, as NCBI's run finds them gone
+//   (`OutputFolder::removal`); a volume that is there only is NCBI's, found, so
+//   the alias file that names it and the volumes beside it are removed.
 //
 // makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
 // database through the same look-up, with its name as typed; the first point

@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 208] = [
+static REFUSED_ROWS: [RefusedRow; 211] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1714,6 +1714,30 @@ static REFUSED_ROWS: [RefusedRow; 208] = [
         name: "kb12id2_al11_6",
         kind: "NotCovered",
         ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al9_nd0_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al12_nd1_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "Failed SOCK_gethostbyname",
+        losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12id2_al12_nd1_np0",
+        kind: "NotCovered",
+        ncbi_status: 255,
         ncbi_err: "Failed SOCK_gethostbyname",
         losat_err: "a database sequence that NCBI BLAST+'s lookup of its Seq-align id may not give as it is",
     },

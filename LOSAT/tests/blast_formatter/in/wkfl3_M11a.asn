@@ -10,18 +10,18 @@ Blast4-archive ::= {
           to 104,
           strand unknown,
           id other {
-          accession "XP_000001",
-          version 1
-        }
+            accession "XP_000001",
+            version 1
+          }
         },
         int {
           from 0,
           to 104,
           strand unknown,
           id genbank {
-          accession "AB000002",
-          version 1
-        }
+            accession "AB000002",
+            version 1
+          }
         }
       },
       subject sequences {

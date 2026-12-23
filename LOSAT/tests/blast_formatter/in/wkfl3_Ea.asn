@@ -5,78 +5,80 @@ Blast4-archive ::= {
       program "blastp",
       service "plain",
       queries seq-loc-list {
-int {
-  from 0,
-  to 104,
-  strand unknown,
-  id genbank {
-  accession "AB000001",
-  version 1
-}
-},
-int {
-  from 0,
-  to 104,
-  strand unknown,
-  id genbank {
-  accession "AB000002",
-  version 1
-}
-}
+        int {
+          from 0,
+          to 104,
+          strand unknown,
+          id genbank {
+            accession "AB000001",
+            version 1
+          }
+        },
+        int {
+          from 0,
+          to 104,
+          strand unknown,
+          id genbank {
+            accession "AB000002",
+            version 1
+          }
+        }
       },
       subject sequences {
-{
-  id {
-genbank {
-  accession "AB000001",
-  version 1
-}
-  },
-  descr {
-    user {
-      type str "CFastaReader",
-      data {
         {
-          label str "DefLine",
-          data str ">gb|AB000001.1| s0 title"
-        }
-      }
-    },
-    title "s0 title"
-  },
-  inst {
-    repr raw,
-    mol aa,
-    length 105,
-    seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
-  }
-},
-{
-  id {
-genbank {
-  accession "AB000002",
-  version 1
-}
-  },
-  descr {
-    user {
-      type str "CFastaReader",
-      data {
+          id {
+            genbank {
+              accession "AB000001",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|AB000001.1| s0 title"
+                }
+              }
+            },
+            title "s0 title"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        },
         {
-          label str "DefLine",
-          data str ">gb|AB000002.1| s1 title"
+          id {
+            genbank {
+              accession "AB000002",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|AB000002.1| s1 title"
+                }
+              }
+            },
+            title "s1 title"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRQISFVWSHFSRQLEERLGLIEVQAPILSRVGDGTQWNL
+SGAEKAVQVKVKALPDAQFEVVHSLAKYKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
         }
-      }
-    },
-    title "s1 title"
-  },
-  inst {
-    repr raw,
-    mol aa,
-    length 105,
-    seq-data ncbieaa "MKTAYIAKQRQISFVWSHFSRQLEERLGLIEVQAPILSRVGDGTQWNLSGAEKAVQVKVKALPDAQFEVVHSLAKYKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
-  }
-}
       },
       algorithm-options {
         {
@@ -165,14 +167,14 @@ genbank {
           dim 2,
           numseg 1,
           ids {
-genbank {
-  accession "AB000001",
-  version 1
-},
-genbank {
-  accession "AB000002",
-  version 1
-}
+            genbank {
+              accession "AB000001",
+              version 1
+            },
+            genbank {
+              accession "AB000002",
+              version 1
+            }
           },
           starts {
             0,
@@ -228,14 +230,14 @@ genbank {
           dim 2,
           numseg 1,
           ids {
-genbank {
-  accession "AB000002",
-  version 1
-},
-genbank {
-  accession "AB000001",
-  version 1
-}
+            genbank {
+              accession "AB000002",
+              version 1
+            },
+            genbank {
+              accession "AB000001",
+              version 1
+            }
           },
           starts {
             0,
@@ -281,69 +283,71 @@ Blast4-archive ::= {
       program "blastp",
       service "plain",
       queries seq-loc-list {
-int {
-  from 0,
-  to 104,
-  strand unknown,
-  id genbank {
-  accession "AB000002",
-  version 1
-}
-}
+        int {
+          from 0,
+          to 104,
+          strand unknown,
+          id genbank {
+            accession "AB000002",
+            version 1
+          }
+        }
       },
       subject sequences {
-{
-  id {
-genbank {
-  accession "AB000001",
-  version 1
-}
-  },
-  descr {
-    user {
-      type str "CFastaReader",
-      data {
         {
-          label str "DefLine",
-          data str ">gb|AB000001.1| s0 title"
-        }
-      }
-    },
-    title "s0 title"
-  },
-  inst {
-    repr raw,
-    mol aa,
-    length 105,
-    seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
-  }
-},
-{
-  id {
-genbank {
-  accession "AB000002",
-  version 1
-}
-  },
-  descr {
-    user {
-      type str "CFastaReader",
-      data {
+          id {
+            genbank {
+              accession "AB000001",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|AB000001.1| s0 title"
+                }
+              }
+            },
+            title "s0 title"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNL
+SGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
+        },
         {
-          label str "DefLine",
-          data str ">gb|AB000002.1| s1 title"
+          id {
+            genbank {
+              accession "AB000002",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|AB000002.1| s1 title"
+                }
+              }
+            },
+            title "s1 title"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 105,
+            seq-data ncbieaa "MKTAYIAKQRQISFVWSHFSRQLEERLGLIEVQAPILSRVGDGTQWNL
+SGAEKAVQVKVKALPDAQFEVVHSLAKYKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+          }
         }
-      }
-    },
-    title "s1 title"
-  },
-  inst {
-    repr raw,
-    mol aa,
-    length 105,
-    seq-data ncbieaa "MKTAYIAKQRQISFVWSHFSRQLEERLGLIEVQAPILSRVGDGTQWNLSGAEKAVQVKVKALPDAQFEVVHSLAKYKRQTLGQHDFSAGEGLYTHMKALRPDEDR"
-  }
-}
       },
       algorithm-options {
         {
@@ -432,14 +436,14 @@ genbank {
           dim 2,
           numseg 1,
           ids {
-genbank {
-  accession "AB000002",
-  version 1
-},
-genbank {
-  accession "AB000001",
-  version 1
-}
+            genbank {
+              accession "AB000002",
+              version 1
+            },
+            genbank {
+              accession "AB000001",
+              version 1
+            }
           },
           starts {
             0,

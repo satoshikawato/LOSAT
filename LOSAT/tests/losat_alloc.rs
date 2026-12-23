@@ -17,6 +17,8 @@ static ALLOC: losat::LosatAlloc = losat::LosatAlloc;
 
 const KIB: usize = 1 << 10;
 const MIB: usize = 1 << 20;
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+const GIB: usize = 1 << 30;
 
 /// One test at a time: the idle list and the resident counts are the process's, and the reuse
 /// and leak checks read them.
@@ -526,31 +528,67 @@ fn large_event(size: usize) {
     }
 }
 
+/// One large block of `size` bytes allocated and freed, untouched. Longer than every idle block, it
+/// is a new mapping (or the longest idle block grown by `mremap`): pages the block can make
+/// resident, so the allocator reads the process's resident bytes (`/proc/<pid>/statm`) for it. A
+/// block taken from the idle list adds no resident page and reads nothing.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+fn untouched_event(size: usize) {
+    let l = layout(size, 8);
+    // SAFETY: a nonzero size; the block is freed with its layout.
+    unsafe {
+        let p = std::hint::black_box(alloc(l));
+        assert!(!p.is_null());
+        dealloc(std::hint::black_box(p), l);
+    }
+}
+
+/// Whether this process holds a descriptor of its own `/proc/<pid>/statm`.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+fn holds_own_statm() -> bool {
+    // SAFETY: getpid cannot fail.
+    let me = unsafe { libc::getpid() };
+    let own = format!("/proc/{me}/statm");
+    std::fs::read_dir("/proc/self/fd").is_ok_and(|dir| {
+        dir.flatten()
+            .any(|e| std::fs::read_link(e.path()).is_ok_and(|t| t.as_os_str() == own.as_str()))
+    })
+}
+
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[test]
 fn forked_child_reads_its_own_statm() {
     let _one = serial();
-    // the parent's descriptor is open
-    large_event(MIB);
-    // SAFETY: the child only allocates, reads /proc and exits with `_exit`.
+    // A child (which inherits this process's idle list) and its own child, so that the descriptor
+    // the grandchild inherits names its parent's statm whatever the other tests left idle here.
+    // SAFETY: the child only allocates, forks, reads /proc and exits with `_exit`.
     let pid = unsafe { libc::fork() };
     assert!(pid >= 0, "fork");
     if pid == 0 {
-        large_event(2 * MIB);
-        // SAFETY: getpid cannot fail.
-        let me = unsafe { libc::getpid() };
-        let own = format!("/proc/{me}/statm");
-        let found = std::fs::read_dir("/proc/self/fd").is_ok_and(|dir| {
-            dir.flatten()
-                .any(|e| std::fs::read_link(e.path()).is_ok_and(|t| t.as_os_str() == own.as_str()))
-        });
+        // far longer than every block the tests leave idle: the child opens its statm
+        untouched_event(GIB);
+        let opened = holds_own_statm();
+        // SAFETY: as above.
+        let grandchild = unsafe { libc::fork() };
+        if grandchild == 0 {
+            // longer than the 1 GiB block idle now: grown by `mremap`, statm read again
+            untouched_event(2 * GIB);
+            // SAFETY: ends the grandchild without running the exit handlers.
+            unsafe { libc::_exit(if holds_own_statm() { 0 } else { 1 }) };
+        }
+        let code = match (opened, grandchild) {
+            (false, _) => 2,
+            (true, g) if g < 0 => 3,
+            (true, g) => wait_child(g).unwrap_or(4),
+        };
         // SAFETY: ends the child without running the parent's exit handlers.
-        unsafe { libc::_exit(if found { 0 } else { 1 }) };
+        unsafe { libc::_exit(code) };
     }
     assert_eq!(
         wait_child(pid),
         Some(0),
-        "the child opened its own /proc/<pid>/statm"
+        "a forked process opens its own /proc/<pid>/statm (1: the grandchild did not, 2: the \
+         child did not)"
     );
 }
 

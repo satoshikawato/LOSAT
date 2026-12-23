@@ -5749,7 +5749,7 @@ impl<'s> RowLookups<'s> {
 /// ([`RowIds::TaxSubjects`]). The report's own title of it: [`bioseq_titles`] of flags 0, whose
 /// `Err` the report makes `tax_report::TaxTitle::Throws`; a Bioseq whose titles LOSAT does not
 /// make throws nothing here (the report refuses a protein's).
-pub(super) fn tax_title_throws(bioseq: Bioseq<'_>) -> bool {
+fn tax_title_throws(bioseq: Bioseq<'_>) -> bool {
     let ids: Vec<ParsedSeqId> = bioseq.ids().cloned().collect();
     bioseq_titles(bioseq, &ids).is_ok_and(|titles| titles.title(false).is_err())
 }
@@ -5789,7 +5789,12 @@ impl<'a, T: Copy> PreviousTaxId<'a, T> {
     /// The step of the HSP of the subject id `id` (not skipped, holding `held`) ended, its lookup
     /// having found `found` (`None`: no Bioseq; `Some(None)`: several, which the report refuses):
     /// `id` becomes the previous id where the rule says.
-    pub(super) fn step_ended(&mut self, id: &'a ParsedSeqId, held: T, found: Option<Option<Bioseq<'_>>>) {
+    pub(super) fn step_ended(
+        &mut self,
+        id: &'a ParsedSeqId,
+        held: T,
+        found: Option<Option<Bioseq<'_>>>,
+    ) {
         if self.taken && found.is_some_and(|bioseq| !bioseq.is_some_and(tax_title_throws)) {
             self.previous = Some((id, held));
         }

@@ -15,9 +15,8 @@ use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_P
 use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
-    tax_title_throws, BioseqRecords, LoadsAt, ObjectInputs, PrefetchAligns, QueryLookups,
-    ReportSink, RowIds, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects, TitlesRead,
-    LOCAL_ELSEWHERE,
+    BioseqRecords, LoadsAt, ObjectInputs, PrefetchAligns, PreviousTaxId, QueryLookups, ReportSink,
+    RowIds, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -294,12 +293,11 @@ pub(super) fn print_object(
         let mut query_unread: Vec<usize> = Vec::new();
         let mut query_stops: Vec<Stop> = Vec::new();
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-997, 1030
-        // NCBI's previous id (`previousId`) and its subject: the last HSP whose lookup found a
-        // Bioseq whose title the report makes (`tax_title_throws`, cell `Ox1_t` of WKFL3-16i2)
-        // where the taxonomy database names taxid 0 (`taken`, `RowIds::TaxSubjects`). An id that
-        // matches it is skipped before its lookup: the HSP is that subject's, which the report's
-        // walk skips (cells `Ob2_t`, `Ob5_t` of WKFL3-16h, NCBI BLAST+ 2.17.0 rc 0).
-        let mut previous: Option<(&ParsedSeqId, usize)> = None;
+        // NCBI's previous id (`previousId`) and its subject ([`PreviousTaxId`], the one rule
+        // that the scope's replay reads too): an id that matches it is skipped before its
+        // lookup, and the HSP is that subject's, which the report's walk skips (cells `Ob2_t`,
+        // `Ob5_t` of WKFL3-16h, NCBI BLAST+ 2.17.0 rc 0).
+        let mut previous = PreviousTaxId::new(taken);
         for align in read_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if align.variant() == "disc" {
                 return Err(refused("discontinuous Seq-aligns"));
@@ -317,9 +315,9 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            let skipped = previous.filter(|&(before, _)| compare(id, before) == Sic::Yes);
+            let skipped = previous.skipped(id);
             let subject = match skipped {
-                Some((_, subject)) => subject,
+                Some(subject) => subject,
                 None => subjects.index_of(inputs, &scope, id)?,
             };
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-995
@@ -368,8 +366,8 @@ pub(super) fn print_object(
                 SubjectSource::Query(at) => scope.queries[at].bioseq(),
                 SubjectSource::Database { .. } | SubjectSource::NoBioseq(_) => None,
             };
-            if taken && skipped.is_none() && found.is_some_and(|found| !tax_title_throws(found)) {
-                previous = Some((id, subject));
+            if skipped.is_none() {
+                previous.step_ended(id, subject, found.map(Some));
             }
             distinct.insert((id, subject));
             hsps.push(TaxHsp {

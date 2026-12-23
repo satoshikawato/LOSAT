@@ -5937,7 +5937,12 @@ impl ReadHits {
             tblastx,
         } = order;
         let sorted = if sort.sorts() && !prefetched {
-            sorted_read_hits(iter_set(set, ungapped && !set.is_empty()), sort, tblastx, shown)
+            sorted_read_hits(
+                iter_set(set, ungapped && !set.is_empty()),
+                sort,
+                tblastx,
+                shown,
+            )
         } else {
             None
         };
@@ -5997,10 +6002,16 @@ impl ReportOrder {
     ) -> Option<Vec<ReadAlign<'a>>> {
         let ungapped = self.ungapped && !set.is_empty();
         if !self.sort.sorts() {
-            return Some(crate::report::serial::seqalign_read::read_set(set, ungapped));
+            return Some(crate::report::serial::seqalign_read::read_set(
+                set, ungapped,
+            ));
         }
         let sorted = sorted_hits(iter_set(set, ungapped), self.sort, self.tblastx)?;
-        Some((sorted.groups.iter().flatten()).map(|&at| sorted.aligns[at]).collect())
+        Some(
+            (sorted.groups.iter().flatten())
+                .map(|&at| sorted.aligns[at])
+                .collect(),
+        )
     }
 }
 

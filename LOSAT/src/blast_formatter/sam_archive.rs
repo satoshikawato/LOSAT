@@ -105,7 +105,11 @@ pub(super) fn record_order<'a>(
     let records = (aligns.iter())
         .map(|align| {
             let dense_seg = align.pair_dense_seg().ok()?;
-            Some(MasterStart::of_archive(&dense_seg, sort_evalue(align), &mut segments))
+            Some(MasterStart::of_archive(
+                &dense_seg,
+                sort_evalue(align),
+                &mut segments,
+            ))
         })
         .collect::<Option<Vec<_>>>()?;
     let order = MasterStart::order(&records)?;

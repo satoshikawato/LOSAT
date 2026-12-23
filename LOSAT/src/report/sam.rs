@@ -521,7 +521,11 @@ impl MasterStart {
         if records.len() < 2 {
             return Some(order);
         }
-        let keys = || records.iter().map(|record| (record.start, record.evalue.is_some()));
+        let keys = || {
+            records
+                .iter()
+                .map(|record| (record.start, record.evalue.is_some()))
+        };
         if sort_reads_unread_scores(keys) || records.iter().any(|record| record.start.is_none()) {
             return None;
         }
@@ -542,9 +546,8 @@ fn sort_reads_unread_scores<I>(records: impl Fn() -> I) -> bool
 where
     I: Iterator<Item = (Option<i32>, bool)>,
 {
-    records().any(|(start, read)| {
-        !read && records().filter(|&(other, _)| other == start).count() >= 2
-    })
+    records()
+        .any(|(start, read)| !read && records().filter(|&(other, _)| other == start).count() >= 2)
 }
 
 /// `SortHspByMasterStartAscending` of two records, each `(start, e-value)` ([`MasterStart`]; an

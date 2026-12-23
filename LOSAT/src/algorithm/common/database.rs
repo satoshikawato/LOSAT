@@ -4030,6 +4030,7 @@ impl<'a> HeaderReader<'a> {
     }
 
     /// The first query of the batch of the reader's query `query` (`batches`; 0 without them).
+    #[inline]
     pub(crate) fn batch_start(&self, query: usize) -> usize {
         self.batches.get().map_or(0, |starts| {
             starts[..starts.partition_point(|&start| start <= query)]

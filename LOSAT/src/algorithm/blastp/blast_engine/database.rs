@@ -2023,7 +2023,7 @@ impl ListedSubjects {
     /// after the redo and before anything is dropped from them), in NCBI's order. A reader
     /// error of NCBI's own is an `ErrorAfterBatchReports` that names the query whose hit list
     /// reached it; LOSAT's refusal of a read ends the reads and is held with its batch
-    /// (`ParsedSubjects::read_or_hold`, `ListedTitles::title_refusal`).
+    /// (`ParsedSubjects::hold`, `ListedTitles::title_refusal`).
     pub(super) fn read_titles<'a>(
         &'a self,
         database: &'a BlastpDatabase,
@@ -2044,18 +2044,20 @@ impl ListedSubjects {
                     continue;
                 }
                 let ordinal = self.ordinals[rank];
-                let Some(stored) = parsed.read_or_hold(
+                match parsed.read(
                     database,
                     &headers,
                     rank,
                     ordinal,
                     query,
                     self.ordinals.len(),
-                )?
-                else {
-                    break 'reads;
-                };
-                titles[rank] = Some(stored);
+                ) {
+                    Ok(stored) => titles[rank] = Some(stored),
+                    Err(error) => {
+                        parsed.hold(error, headers.batch_start(query))?;
+                        break 'reads;
+                    }
+                }
             }
         }
         let mut records = Vec::with_capacity(self.ordinals.len());
@@ -2365,7 +2367,7 @@ pub(super) struct ListedTitles<'a> {
     /// The subjects with parsed Seq-ids, by rank (empty when no reported subject has them;
     /// their entry of `shown` is the title of their first definition line).
     pub(super) parsed: Vec<Option<Arc<ParsedSubject>>>,
-    /// LOSAT's refusal of a read above, which ended the reads (`ParsedSubjects::read_or_hold`):
+    /// LOSAT's refusal of a read above, which ended the reads (`ParsedSubjects::hold`):
     /// raised where NCBI's run reaches its batch (`report_prep::prefetch_reported_subjects`);
     /// otherwise the run ends before that batch, whose reads and later ones no report makes
     /// (`read_taxids`).
@@ -2497,7 +2499,7 @@ impl HeldTitles {
     }
 }
 
-/// LOSAT's refusal of a read of a call's reported subjects' titles (`ParsedSubjects::read_or_hold`),
+/// LOSAT's refusal of a read of a call's reported subjects' titles (`ParsedSubjects::hold`),
 /// held with the first query of the batch whose Seq-aligns make the read (`batch`, in the call's
 /// numbering): raised once, where NCBI's run reaches that batch
 /// (`report_prep::prefetch_reported_subjects`); a run that ends before it never makes the read.
@@ -2543,7 +2545,7 @@ pub(super) fn report_pairs(
 }
 
 /// The reported subjects with parsed Seq-ids of `ListedSubjects::read_titles`, by rank, and
-/// LOSAT's refusal of a read that ended the reads (`read_or_hold`).
+/// LOSAT's refusal of a read that ended the reads (`hold`).
 #[derive(Default)]
 pub(super) struct ParsedSubjects {
     pub(super) by_rank: Vec<Option<Arc<ParsedSubject>>>,
@@ -2554,31 +2556,24 @@ impl ParsedSubjects {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
     // `db_subject::RunLoads`)
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-288
-    /// [`Self::read`] in the reads of a call's titles, which BLASTP makes for every batch of the
-    /// call at once (`ListedSubjects::read_titles`): NCBI makes a batch's reads where it makes the
-    /// batch's Seq-aligns, after the reports of the batches before, and its run ends where a batch
-    /// before stops at its prefetch or a report's load throws. So LOSAT's refusal of a read is held
-    /// with the first query of its batch (`HeaderReader::batch_start`) and ends the reads (`None`):
-    /// the run raises it where it reaches that batch (`report_prep::prefetch_reported_subjects`,
-    /// line RG-XT item X7-2h-U12, K-B). NCBI's reader error (`ErrorAfterBatchReports`) is
-    /// returned, as the failure of its batch.
-    pub(super) fn read_or_hold(
-        &mut self,
-        database: &BlastpDatabase,
-        headers: &shared::HeaderReader<'_>,
-        rank: usize,
-        ordinal: u32,
-        query: usize,
-        ranks: usize,
-    ) -> Result<Option<shared::StoredTitle>> {
-        match self.read(database, headers, rank, ordinal, query, ranks) {
-            Ok(stored) => Ok(Some(stored)),
-            Err(error) if error.is::<ErrorAfterBatchReports>() => Err(error),
-            Err(refusal) => {
-                self.refused = Some(HeldTitleRefusal::of(headers.batch_start(query), refusal));
-                Ok(None)
-            }
+    /// The error `error` of [`Self::read`] in the reads of a call's titles, which BLASTP makes for
+    /// every batch of the call at once (`ListedSubjects::read_titles`): NCBI makes a batch's reads
+    /// where it makes the batch's Seq-aligns, after the reports of the batches before, and its run
+    /// ends where a batch before stops at its prefetch or a report's load throws. So LOSAT's
+    /// refusal of a read is held with `batch`, the first query of its batch
+    /// (`HeaderReader::batch_start`), and ends the reads (`Ok`): the run raises it where it
+    /// reaches that batch (`report_prep::prefetch_reported_subjects`, line RG-XT item X7-2h-U12,
+    /// K-B). NCBI's reader error (`ErrorAfterBatchReports`) is returned, as the failure of its
+    /// batch. Off the reads' path: the reads match [`Self::read`]'s result as dev did (a wrapper
+    /// that returned and moved each title cost the reads time, p4ab of 61a8bb1dd6, row spbp).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn hold(&mut self, error: anyhow::Error, batch: usize) -> Result<()> {
+        if error.is::<ErrorAfterBatchReports>() {
+            return Err(error);
         }
+        self.refused = Some(HeldTitleRefusal::of(batch, error));
+        Ok(())
     }
 
     /// Reads the header of the subject `ordinal` of rank `rank` (of `ranks`) of `database` with

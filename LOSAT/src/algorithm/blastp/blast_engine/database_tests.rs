@@ -2056,7 +2056,7 @@ fn titles_are_read_for_the_final_hit_lists_in_ncbis_order() {
 
 // Line RG-XT item X7-2h-U12 (K-B): LOSAT's refusal of a read of the call's titles (z1 of
 // `tests/db_search/tchar/tc_v5z_p`, whose `lcl|` id holds the byte 0xE9) ends the reads and is held
-// with the first query of the read's batch (`ParsedSubjects::read_or_hold`), taken once: the
+// with the first query of the read's batch (`ParsedSubjects::hold`), taken once: the
 // reads of the batches before it are made, none after it; NCBI's run may end before that batch.
 // The lean reader (EXPERIMENT LOSAT_X_BPLISTEDLEAN) holds it alike.
 #[test]

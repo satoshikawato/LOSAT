@@ -70,7 +70,7 @@ impl ListedSubjects {
         let mut read = vec![false; ranks];
         let mut parsed = ParsedSubjects::default();
         let headers = self.header_reader(database, batch_starts);
-        // LOSAT's refusal of a read ends the reads, held with its batch (`read_or_hold`).
+        // LOSAT's refusal of a read ends the reads, held with its batch (`ParsedSubjects::hold`).
         'reads: for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
@@ -82,10 +82,12 @@ impl ListedSubjects {
                     continue;
                 }
                 let ordinal = self.ordinals[rank];
-                let Some(stored) =
-                    parsed.read_or_hold(database, &headers, rank, ordinal, query, ranks)?
-                else {
-                    break 'reads;
+                let stored = match parsed.read(database, &headers, rank, ordinal, query, ranks) {
+                    Ok(stored) => stored,
+                    Err(error) => {
+                        parsed.hold(error, headers.batch_start(query))?;
+                        break 'reads;
+                    }
                 };
                 titles[rank] = Arc::from(stored.title);
                 replaced_title_bytes[rank] = stored.replaced_bytes;

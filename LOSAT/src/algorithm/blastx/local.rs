@@ -22,7 +22,7 @@ use super::{
 };
 use crate::algorithm::common::database::library_subject;
 use crate::api::local_blast::{FormatProbe, FoundSubject, ReportOutputs, ReportedSubject};
-use crate::api::QueryEnd;
+use crate::api::ReadingEnd;
 use crate::blastinput::app::{self, Program};
 use crate::blastinput::fasta_reader;
 use crate::blastinput::seq_range::{parse_optional_range, record_cut, RangeRole, SequenceRange};
@@ -55,7 +55,7 @@ use std::io::{self, Write};
 pub fn run_local(
     mut args: BlastxArgs,
     query_records: &[fasta_reader::FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     subject_records: &[fasta_reader::FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -110,7 +110,7 @@ pub fn run_local(
 fn search_records(
     args: &BlastxArgs,
     query_records: &[fasta_reader::FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     subject_records: &[fasta_reader::FastaRecord],
     (choices, resolutions): ReadOptions,
     archive: Option<&crate::report::archive::ArchiveHandle>,
@@ -328,7 +328,7 @@ struct RunReports<'a> {
     lowercase: bool,
     query_records: &'a [fasta_reader::FastaRecord],
     /// How the reading of the records ended (`reader_batches`).
-    query_end: &'a QueryEnd,
+    query_end: ReadingEnd<'a>,
     query_range: Option<SequenceRange>,
     /// The letters of a reader batch.
     batch_size: usize,
@@ -407,7 +407,7 @@ fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args:
 fn scan_xml_titles(
     resolved: &[ResolvedOptions],
     query_records: &[fasta_reader::FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     lowercase: bool,
     query_range: Option<SequenceRange>,
     batch_size: usize,
@@ -543,7 +543,7 @@ fn batch_shown<'a>(
 /// CBlastQueryVector`).
 fn reader_batches(
     query_records: &[fasta_reader::FastaRecord],
-    end: &QueryEnd,
+    end: ReadingEnd<'_>,
     lowercase: bool,
     query_range: Option<SequenceRange>,
     batch_size: usize,
@@ -572,15 +572,15 @@ fn reader_batches(
         }
         cutter.add(query, deliver)?;
     }
-    if let QueryEnd::Error(error) = end {
+    if let ReadingEnd::Error(error) = end {
         if !error.warnings().is_empty() {
             warn(error.warnings())?;
         }
         return Err(error.app_error());
     }
     // An input without a line gives no batch; blank lines alone give one without a query, after
-    // the messages of the `eEOF` (`QueryEnd::BlankLines`).
-    if let QueryEnd::BlankLines { warnings } = end {
+    // the messages of the `eEOF` (`ReadingEnd::BlankLines`).
+    if let ReadingEnd::BlankLines { warnings } = end {
         if !warnings.is_empty() {
             warn(warnings)?;
         }
@@ -1482,7 +1482,7 @@ fn write_run(
 pub fn run_local_database(
     args: BlastxArgs,
     query_records: &[fasta_reader::FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -1518,7 +1518,7 @@ pub fn run_local_database(
 fn search_formats_database(
     mut args: BlastxArgs,
     query_records: &[fasta_reader::FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -1569,7 +1569,7 @@ fn search_formats_database(
 fn search_database(
     args: &BlastxArgs,
     query_records: &[fasta_reader::FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     (choices, resolutions): ReadOptions,
     archive: Option<&crate::report::archive::ArchiveHandle>,

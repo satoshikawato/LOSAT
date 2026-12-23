@@ -3972,3 +3972,10 @@ and the variable is never read. The rows `db.sre.rpt.*` (`../../db_search_manife
 of `../blast_formatter/cases.tsv` format a blastp archive of it with a damaged taxonomy database and
 `SEQ_ID_PREFER_ACCESSION_OVER_GI=junk`, where the text of the taxonomy database's opening, written at the subjects'
 load, comes before the failed read's post, written where the first `Hit` ranks its `gi`.
+`bn_skip_q.fa` and `bn_skip_s.fa` (review 3 B1 of 2026-12-23) are a blastn query file and subject: the query's first
+entry `gi|999|emb|CAA09998.1|` has no letters, then come `lcl|q1`, `lcl|q2`, `lcl|q3` and `lcl|q1` again (80 bases each),
+and the subject `s1` holds the three. The row `db.sre.bn.skip.pj.6` (`../../db_search_manifest/blastn.sre.tsv`) searches
+them with `-subject`, `-parse_deflines`, `BATCH_SIZE=50` (one query per batch) and `SEQ_ID_PREFER_ACCESSION_OVER_GI=junk`:
+the first entry's `gi` takes the failed read (the post) and the entry is skipped; the last query repeats the ids of the
+first local one, which LOSAT's blastn reads again from the query file in its later batch, with the same records as the
+first reading (exit 0, four rows).

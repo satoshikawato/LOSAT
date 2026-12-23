@@ -7500,7 +7500,7 @@ fn process_options(args: &mut BlastnArgs, outputs: &mut ReportOutputs<'_>) -> Re
 pub fn run_local(
     mut args: BlastnArgs,
     query_records: &[FastaRecord],
-    query_end: &crate::api::QueryEnd,
+    query_end: crate::api::ReadingEnd<'_>,
     subject_records: &[FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -7545,7 +7545,7 @@ pub fn run_local(
 fn run_local_formats(
     mut args: BlastnArgs,
     query_records: &[FastaRecord],
-    query_end: &crate::api::QueryEnd,
+    query_end: crate::api::ReadingEnd<'_>,
     subject_records: &[FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -7651,7 +7651,7 @@ fn run_local_formats(
 pub fn run_local_database(
     args: BlastnArgs,
     query_records: &[FastaRecord],
-    query_end: &crate::api::QueryEnd,
+    query_end: crate::api::ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -7695,7 +7695,7 @@ pub fn run_local_database(
 fn search_formats_database(
     mut args: BlastnArgs,
     query_records: &[FastaRecord],
-    query_end: &crate::api::QueryEnd,
+    query_end: crate::api::ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     opened: Option<database::OpenedDatabase>,
     outputs: &mut ReportOutputs<'_>,
@@ -7814,7 +7814,7 @@ pub(crate) fn repeat_search_hits(
                 args,
                 query_records,
                 // The repeat search's queries are the batch's records, read whole.
-                &crate::api::QueryEnd::Input,
+                crate::api::ReadingEnd::Input,
                 output_formats,
                 filter.settings().clone(),
                 &mut outputs,
@@ -7858,7 +7858,7 @@ pub(crate) fn repeat_search_hits(
 fn search_database(
     mut args: BlastnArgs,
     query_records: &[FastaRecord],
-    query_end: &crate::api::QueryEnd,
+    query_end: crate::api::ReadingEnd<'_>,
     output_formats: Vec<BlastnOutputFormat>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,

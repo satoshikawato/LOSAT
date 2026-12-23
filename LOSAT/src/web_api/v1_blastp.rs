@@ -103,7 +103,7 @@ pub(super) fn run_web_pair_bytes(
     run_local(
         args,
         &queries,
-        &crate::api::QueryEnd::Input,
+        crate::api::ReadingEnd::Input,
         &subjects,
         query_label,
         subject_label,

@@ -18,7 +18,7 @@ use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_tblastn, run_local_tblastx,
     OutputSink, ReportOutputs,
 };
-use crate::api::QueryEnd;
+use crate::api::ReadingEnd;
 use crate::cli::{try_parse_from, Cli, Commands};
 
 #[test]
@@ -32,19 +32,15 @@ fn every_program_refuses_db_in_run_local_with_one_text() {
             let result = {
                 let mut outputs =
                     ReportOutputs::single(outfmt, OutputSink::Writer(&mut sink), &mut diagnostics);
-                let end = QueryEnd::Input;
+                let end = ReadingEnd::Input;
                 match cli.command {
-                    Commands::Blastn(args) => run_local_blastn(args, &[], &end, &[], &mut outputs),
+                    Commands::Blastn(args) => run_local_blastn(args, &[], end, &[], &mut outputs),
                     Commands::Blastp(args) => {
-                        run_local_blastp(args, &[], &end, &[], "", "", &mut outputs)
+                        run_local_blastp(args, &[], end, &[], "", "", &mut outputs)
                     }
-                    Commands::Blastx(args) => run_local_blastx(args, &[], &end, &[], &mut outputs),
-                    Commands::Tblastn(args) => {
-                        run_local_tblastn(args, &[], &end, &[], &mut outputs)
-                    }
-                    Commands::Tblastx(args) => {
-                        run_local_tblastx(args, &[], &end, &[], &mut outputs)
-                    }
+                    Commands::Blastx(args) => run_local_blastx(args, &[], end, &[], &mut outputs),
+                    Commands::Tblastn(args) => run_local_tblastn(args, &[], end, &[], &mut outputs),
+                    Commands::Tblastx(args) => run_local_tblastx(args, &[], end, &[], &mut outputs),
                     _ => unreachable!("a search program"),
                 }
             };

@@ -1618,7 +1618,7 @@ fn search_cli(
 pub fn run_local(
     mut args: TblastxArgs,
     query_records: &[FastaRecord],
-    query_end: &crate::api::QueryEnd,
+    query_end: crate::api::ReadingEnd<'_>,
     subject_records: &[FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -1675,7 +1675,7 @@ pub fn run_local(
 fn run_local_formats(
     mut args: TblastxArgs,
     query_records: &[FastaRecord],
-    query_end: &crate::api::QueryEnd,
+    query_end: crate::api::ReadingEnd<'_>,
     subject_records: &[FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -1729,7 +1729,7 @@ fn run_local_formats(
 pub fn run_local_database(
     args: TblastxArgs,
     query_records: &[FastaRecord],
-    query_end: &crate::api::QueryEnd,
+    query_end: crate::api::ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -1772,7 +1772,7 @@ pub fn run_local_database(
 fn search_formats_database(
     mut args: TblastxArgs,
     query_records: &[FastaRecord],
-    query_end: &crate::api::QueryEnd,
+    query_end: crate::api::ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     opened: Option<crate::algorithm::common::database::OpenedDatabase>,
     outputs: &mut ReportOutputs<'_>,
@@ -1820,7 +1820,7 @@ fn search_formats_database(
 fn search_database(
     mut args: TblastxArgs,
     query_records: &[FastaRecord],
-    query_end: &crate::api::QueryEnd,
+    query_end: crate::api::ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     opened: Option<crate::algorithm::common::database::OpenedDatabase>,
     outputs: &mut ReportOutputs<'_>,

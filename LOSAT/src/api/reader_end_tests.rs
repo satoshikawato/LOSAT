@@ -957,13 +957,7 @@ fn a_query_of_comment_lines_only_is_a_batch_without_a_query() {
         let search = validate(case.program, &[]).unwrap();
         let read = read_input_records(&search, query, &case.subject).unwrap();
         assert!(read.query.is_empty());
-        assert_eq!(
-            read.query_end,
-            QueryEnd::BlankLines {
-                warnings: Vec::new()
-            },
-            "{name}"
-        );
+        assert_eq!(read.query_end, QueryEnd::BlankLines, "{name}");
         let (report, error) = library(case.program, query, &case.subject);
         assert_eq!(error.as_deref(), Some(cli_error.as_str()), "{name}");
         assert_eq!(report, cli_report, "{name}");

@@ -337,7 +337,7 @@ pub fn read_inputs(
     }
     match records.query_end {
         QueryEnd::Error(error) => Err(Error::Input(error.message)),
-        QueryEnd::Input | QueryEnd::BlankLines { .. } => Ok((records.query, records.subject)),
+        QueryEnd::Input | QueryEnd::BlankLines => Ok((records.query, records.subject)),
     }
 }
 
@@ -425,14 +425,9 @@ pub enum QueryEnd {
     #[default]
     Input,
     /// Blank and comment lines where the reader expected a record (`eEOF`): the batch being read
-    /// ends there, after `warnings`, the reader's messages after the last record (a query defline
-    /// whose rank of a `gi` failed, which the reader skips). An input that has nothing else gives
-    /// a first batch without a query, NCBI's `Empty CBlastQueryVector` (`LOSAT engine error:
-    /// Empty CBlastQueryVector`).
-    BlankLines {
-        /// The reader's messages after the last record (the posts of the skipped deflines).
-        warnings: Vec<u8>,
-    },
+    /// ends there. An input that has nothing else gives a first batch without a query, NCBI's
+    /// `Empty CBlastQueryVector` (`LOSAT engine error: Empty CBlastQueryVector`).
+    BlankLines,
     /// The reader's error on the record after the records read: the run ends with it in that
     /// record's batch.
     Error(QueryError),
@@ -559,25 +554,57 @@ impl std::fmt::Display for QueryError {
 }
 
 impl QueryEnd {
-    /// The end of the command line's reading of the queries (`fasta_reader::read_queries`).
+    /// The end of the library's reading of the queries (`read_query_source`). That reading is made
+    /// outside any run, whose rank of a `gi` (NCBI's default) never fails, and only a query
+    /// defline whose rank failed writes a message after the last record
+    /// (`fasta_reader::QueryEnd::EofError`): an `eEOF` here has none. The messages of the
+    /// records that a call's own rank skips come from the call's replay (`RankedInputs::of`,
+    /// `ReadingEnd::BlankLines`).
     fn of(end: crate::blastinput::fasta_reader::QueryEnd) -> Self {
         use crate::blastinput::fasta_reader::QueryEnd as Read;
         match end {
             Read::Input => QueryEnd::Input,
-            Read::EofError { warnings } => QueryEnd::BlankLines { warnings },
+            Read::EofError { .. } => QueryEnd::BlankLines,
             Read::Error { error, warnings } => QueryEnd::Error(QueryError::new(error, warnings)),
+        }
+    }
+}
+
+/// How a call's reading of its query records ended, as its search meets it (`Inputs::end`): the
+/// public end ([`QueryEnd`]) borrowed, with the messages that an `eEOF` carries where the call's
+/// replay of the reading with its own rank of a `gi` skipped query deflines after the last record
+/// (`RankedInputs::of`: the reader's posts of the failed reads, which the batch being read writes
+/// before it ends). The programs' searches of records take it (`run_local_*`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ReadingEnd<'a> {
+    /// [`QueryEnd::Input`].
+    Input,
+    /// [`QueryEnd::BlankLines`], after `warnings`, the reader's messages after the last record
+    /// (none for an end that a caller gave, [`Inputs::query_end`]).
+    BlankLines { warnings: &'a [u8] },
+    /// [`QueryEnd::Error`], the error with its messages before it.
+    Error(&'a QueryError),
+}
+
+impl<'a> ReadingEnd<'a> {
+    /// `end`, an `eEOF` of which comes after `warnings` (the messages after the last record).
+    fn of(end: &'a QueryEnd, warnings: &'a [u8]) -> Self {
+        match end {
+            QueryEnd::Input => ReadingEnd::Input,
+            QueryEnd::BlankLines => ReadingEnd::BlankLines { warnings },
+            QueryEnd::Error(error) => ReadingEnd::Error(error),
         }
     }
 
     /// The reading that a program's search meets after the records (`QueryReading`): the records
     /// of an input read to its end are `QueryReading::Records` (no record: `Query is Empty!`).
-    pub(crate) fn reading(&self) -> QueryReading {
+    pub(crate) fn reading(self) -> QueryReading {
         match self {
-            QueryEnd::Input => QueryReading::Records,
-            QueryEnd::BlankLines { warnings } => QueryReading::BlankLines {
-                warnings: warnings.clone(),
+            ReadingEnd::Input => QueryReading::Records,
+            ReadingEnd::BlankLines { warnings } => QueryReading::BlankLines {
+                warnings: warnings.to_vec(),
             },
-            QueryEnd::Error(error) => QueryReading::Error {
+            ReadingEnd::Error(error) => QueryReading::Error {
                 error: error.read_error(),
                 warnings: error.warnings.clone(),
             },
@@ -586,8 +613,15 @@ impl QueryEnd {
 
     /// Whether the end is the end of the input: records without one are NCBI's `Query is Empty!`
     /// where a program checks it before its batches (`run_local` of TBLASTN and BLASTX).
-    pub(crate) fn is_input(&self) -> bool {
-        matches!(self, QueryEnd::Input)
+    pub(crate) fn is_input(self) -> bool {
+        matches!(self, ReadingEnd::Input)
+    }
+}
+
+impl<'a> From<&'a QueryEnd> for ReadingEnd<'a> {
+    /// An end that a caller gave ([`Inputs::query_end`]): its `eEOF` has no messages.
+    fn from(end: &'a QueryEnd) -> Self {
+        ReadingEnd::of(end, &[])
     }
 }
 
@@ -785,9 +819,9 @@ pub struct Inputs<'a> {
     /// The search strategy whose queries and subject (or database) these are
     /// (`Inputs::strategy`).
     pub(crate) strategy: Option<&'a super::strategy::Strategy>,
-    /// How the reading of the query records ended (`Inputs::query_end`); `None`: at the end of
-    /// the input.
-    pub(crate) query_end: Option<&'a QueryEnd>,
+    /// How the reading of the query records ended (`Inputs::query_end`, `RankedInputs::inputs`);
+    /// `None`: at the end of the input.
+    pub(crate) query_end: Option<ReadingEnd<'a>>,
     /// psiblast's PHI-BLAST pattern file, its bytes (`Inputs::phi_pattern`).
     pub(crate) phi_pattern: Option<&'a [u8]>,
     /// The ids of the reading of the records under `-parse_deflines` (`InputRecords::id_scope`),
@@ -815,6 +849,10 @@ pub(super) struct RankedInputs {
     /// The end of the reading of the queries after a failed read of the rank, in place of the
     /// inputs' (`Inputs::query_end`).
     end: Option<QueryEnd>,
+    /// The messages of `end` where it is an `eEOF` (`QueryEnd::BlankLines`): the posts of the
+    /// query deflines skipped after the last record, and the messages of the inputs' `eEOF`
+    /// after them (`ReadingEnd::BlankLines`).
+    end_warnings: Vec<u8>,
 }
 
 impl RankedInputs {
@@ -845,8 +883,8 @@ impl RankedInputs {
         let gi = |records: &[FastaRecord]| records.iter().any(FastaRecord::has_gi);
         // The record that ended the reading with an error read the rank at its defline.
         let end_read_on = match inputs.end() {
-            QueryEnd::Error(_) => inputs.read_on.iter().find(|note| note.ids.is_none()),
-            QueryEnd::Input | QueryEnd::BlankLines { .. } => None,
+            ReadingEnd::Error(_) => inputs.read_on.iter().find(|note| note.ids.is_none()),
+            ReadingEnd::Input | ReadingEnd::BlankLines { .. } => None,
         };
         if !gi(inputs.query) && !gi(inputs.subject) && end_read_on.is_none() {
             return Ok(Self::default());
@@ -917,7 +955,8 @@ impl RankedInputs {
             }
         }
         let mut end = None;
-        if let (QueryEnd::Error(error), Some(note), None) = (inputs.end(), end_read_on, rank) {
+        let mut end_warnings = Vec::new();
+        if let (ReadingEnd::Error(error), Some(note), None) = (inputs.end(), end_read_on, rank) {
             if let Err(failed) = crate::seqid::rank::read() {
                 // The reader's errors after a defline come at the record's data and gap lines
                 // (`ReadOn::data_line`); a note without one is no error's, and the call ends at the
@@ -930,17 +969,23 @@ impl RankedInputs {
             }
         }
         if !posted.is_empty() {
-            end = Some(match inputs.end().clone() {
-                QueryEnd::Input => QueryEnd::BlankLines { warnings: posted },
-                QueryEnd::BlankLines { warnings } => {
-                    posted.extend_from_slice(&warnings);
-                    QueryEnd::BlankLines { warnings: posted }
+            end = Some(match inputs.end() {
+                // A skipped record after the last one leaves the reader at blank lines or at the
+                // end of the input: an `eEOF`, after the posts.
+                ReadingEnd::Input => {
+                    end_warnings = posted;
+                    QueryEnd::BlankLines
                 }
-                QueryEnd::Error(error) => {
+                ReadingEnd::BlankLines { warnings } => {
+                    posted.extend_from_slice(warnings);
+                    end_warnings = posted;
+                    QueryEnd::BlankLines
+                }
+                ReadingEnd::Error(error) => {
                     posted.extend_from_slice(&error.warnings);
                     QueryEnd::Error(QueryError {
                         warnings: posted,
-                        ..error
+                        ..error.clone()
                     })
                 }
             });
@@ -949,6 +994,7 @@ impl RankedInputs {
             query,
             subject,
             end,
+            end_warnings,
         })
     }
 
@@ -958,7 +1004,11 @@ impl RankedInputs {
         Inputs {
             query: self.query.as_deref().unwrap_or(inputs.query),
             subject: self.subject.as_deref().unwrap_or(inputs.subject),
-            query_end: self.end.as_ref().or(inputs.query_end),
+            query_end: self
+                .end
+                .as_ref()
+                .map(|end| ReadingEnd::of(end, &self.end_warnings))
+                .or(inputs.query_end),
             ..inputs
         }
     }
@@ -1081,7 +1131,7 @@ impl<'a> Inputs<'a> {
             database: strategy.database().is_some(),
             query_file: None,
             strategy: Some(strategy),
-            query_end: Some(strategy.query_end()),
+            query_end: Some(strategy.query_end().into()),
             phi_pattern: None,
             id_scope: strategy.id_scope(),
             read_on: strategy.read_on(),
@@ -1094,7 +1144,7 @@ impl<'a> Inputs<'a> {
     /// alignment query has no records and no end.
     pub fn query_end(self, end: &'a QueryEnd) -> Self {
         Self {
-            query_end: Some(end),
+            query_end: Some(end.into()),
             ..self
         }
     }
@@ -1114,9 +1164,8 @@ impl<'a> Inputs<'a> {
     }
 
     /// How the reading of the query records ended (`Inputs::query_end`).
-    pub(crate) fn end(&self) -> &'a QueryEnd {
-        static INPUT: QueryEnd = QueryEnd::Input;
-        self.query_end.unwrap_or(&INPUT)
+    pub(crate) fn end(&self) -> ReadingEnd<'a> {
+        self.query_end.unwrap_or(ReadingEnd::Input)
     }
 
     /// The number of queries: the records, or the one sequence of a PSSM or alignment file.

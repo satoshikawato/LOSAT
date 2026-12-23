@@ -37,7 +37,7 @@ use crate::algorithm::tblastx::lookup::{
 use crate::algorithm::tblastx::ncbi_cutoffs::{gap_trigger_raw_score, x_drop_raw_score};
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::api::local_blast::{FormatObserver, FormatProbe, HspIndex, OutputSink, ReportOutputs};
-use crate::api::QueryEnd;
+use crate::api::ReadingEnd;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range;
 use crate::common::{GapEditOp, Hit};
@@ -5829,7 +5829,7 @@ fn search_cli(
 pub fn run_local(
     mut args: BlastpArgs,
     query_records: &[FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     subject_records: &[FastaRecord],
     query_label: &str,
     subject_label: &str,
@@ -6097,7 +6097,7 @@ fn pssm_check_scope(args: &BlastpArgs) -> crate::algorithm::psiblast::pssm::Pssm
 fn run_local_formats(
     args: BlastpArgs,
     query_records: &[FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     subject_records: &[FastaRecord],
     _query_label: &str,
     subject_label: &str,
@@ -6194,7 +6194,7 @@ fn run_local_formats(
 pub fn run_local_database(
     args: BlastpArgs,
     query_records: &[FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -6258,7 +6258,7 @@ fn alone_stop_errors(
         BlastpArgs,
         crate::blastinput::ncbi_environment::ApplicationSettings,
     ),
-    (query_records, query_end): (&[FastaRecord], &QueryEnd),
+    (query_records, query_end): (&[FastaRecord], ReadingEnd<'_>),
 ) -> Result<()> {
     use crate::api::local_blast::{FormatOutput, FormatRefusal};
     let stops = |error: &anyhow::Error| error.downcast_ref::<report_prep::AloneStop>().is_some();
@@ -6341,7 +6341,7 @@ fn alone_stop_errors(
 fn run_local_database_call(
     mut args: BlastpArgs,
     query_records: &[FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     alone: Option<(
         BlastpArgs,
@@ -6419,7 +6419,7 @@ fn resolve_db_list(
 fn search_database(
     mut args: BlastpArgs,
     query_records: &[FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {

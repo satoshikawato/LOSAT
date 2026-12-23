@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::error::Error;
-use super::input::{Inputs, QueryEnd, RankedInputs};
+use super::input::{Inputs, RankedInputs, ReadingEnd};
 use super::local_blast::{
     FormatObserver, FormatOutput, FoundSubject, HspIndex, OutputSink, ReportOutputs,
     ReportedSubject,
@@ -534,7 +534,7 @@ impl Batches<'_> {
         let query_range = query_range_of(&command);
         // A batch that a reader error ends is never delivered to the scope: its reader error
         // comes first, as on the command line.
-        let batch_reader_error = matches!(batch_query_end, Some(QueryEnd::Error(_)));
+        let batch_reader_error = matches!(batch_query_end, Some(ReadingEnd::Error(_)));
         let first_searched = self.searched_before;
         let batch_searched = self.skipped[range.clone()]
             .iter()

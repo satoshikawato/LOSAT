@@ -334,12 +334,13 @@ fn read_records(records: &[FastaRecord]) -> Vec<ReadRecord> {
 /// The queries `query` of a `-parse_deflines` search of `program` as a library call whose run
 /// starts with the rank `rank` reads them (`RankedInputs`: read before the call, outside any run,
 /// then replayed with the call's rank), asserted equal to the command line's reading of them in a
-/// run of that rank (`fasta_reader::read_queries`, whose reader goes on after a failed rank).
+/// run of that rank (`fasta_reader::read_queries`, whose reader goes on after a failed rank): the
+/// records, the end, and the messages of an `eEOF` end (`ReadingEnd::BlankLines`).
 fn replayed_reading(
     program: Program,
     rank: crate::seqid::rank::GiRank,
     query: &[u8],
-) -> (Vec<ReadRecord>, QueryEnd) {
+) -> (Vec<ReadRecord>, QueryEnd, Vec<u8>) {
     use crate::seqid::rank::{enter, RunRank};
     let search = crate::api::validate(program, &["-parse_deflines"]).unwrap();
     let records = read_input_records(&search, query, b"").unwrap();
@@ -347,7 +348,12 @@ fn replayed_reading(
         let _run = enter(RunRank::new(rank));
         let ranked = RankedInputs::of(&records.inputs(), program).unwrap();
         let inputs = ranked.inputs(records.inputs());
-        (read_records(inputs.query), inputs.end().clone())
+        let (end, eof) = match inputs.end() {
+            ReadingEnd::Input => (QueryEnd::Input, Vec::new()),
+            ReadingEnd::BlankLines { warnings } => (QueryEnd::BlankLines, warnings.to_vec()),
+            ReadingEnd::Error(error) => (QueryEnd::Error(error.clone()), Vec::new()),
+        };
+        (read_records(inputs.query), end, eof)
     };
     let command = search.any_subject();
     let config = reader_config(program, Role::Query, None, true).with_parse_deflines(true);
@@ -359,7 +365,13 @@ fn replayed_reading(
         let _run = enter(RunRank::new(rank));
         let mut source = FastaInputSource::from_bytes(query, config);
         let read = crate::blastinput::fasta_reader::read_queries(&mut source);
-        (read_records(&read.records), QueryEnd::of(read.end))
+        let (end, eof) = match read.end {
+            crate::blastinput::fasta_reader::QueryEnd::EofError { warnings } => {
+                (QueryEnd::BlankLines, warnings)
+            }
+            end => (QueryEnd::of(end), Vec::new()),
+        };
+        (read_records(&read.records), end, eof)
     };
     assert_eq!(library, command_line);
     library
@@ -390,7 +402,7 @@ fn a_calls_failed_rank_goes_on_as_the_command_lines_reader() {
     let blastn = |query: &[u8]| replayed_reading(Program::Blastn, avoid, query);
     // (a) The data line after the defline: the reader's error there, after the defline's
     // messages and the post.
-    let (records, end) = blastn(
+    let (records, end, _) = blastn(
         &[
             b">lcl|q1 one\nACGT\n".as_slice(),
             warned,
@@ -411,7 +423,7 @@ fn a_calls_failed_rank_goes_on_as_the_command_lines_reader() {
         .starts_with(b"Fasta Reader: sequence id ends with 22"));
     assert!(error.warnings().ends_with(&post));
     // (b) A defline after it: the record is skipped, its messages the next record's.
-    let (records, end) = blastn(
+    let (records, end, _) = blastn(
         &[
             b">lcl|q1 one\nACGT\n".as_slice(),
             warned,
@@ -426,14 +438,9 @@ fn a_calls_failed_rank_goes_on_as_the_command_lines_reader() {
         .starts_with(b"Fasta Reader: sequence id ends with 22"));
     assert!(records[1].3.ends_with(&post));
     // (c) The end of the input after it: the post ends the reading.
-    let (records, end) = blastn(b">lcl|q1 one\nACGT\n>gi|111 two\n");
+    let (records, end, eof) = blastn(b">lcl|q1 one\nACGT\n>gi|111 two\n");
     assert_eq!(records.len(), 1);
-    assert_eq!(
-        end,
-        QueryEnd::BlankLines {
-            warnings: post.clone()
-        }
-    );
+    assert_eq!((end, eof), (QueryEnd::BlankLines, post.clone()));
     // (d) Both variables unreadable: two reads fail, two records are skipped.
     let prefer = GiRank::unreadable(
         "SEQ_ID_PREFER_ACCESSION_OVER_GI",
@@ -444,7 +451,7 @@ fn a_calls_failed_rank_goes_on_as_the_command_lines_reader() {
     let GiRank::Unreadable(prefer_param) = prefer else {
         panic!("an unreadable rank");
     };
-    let (records, end) = replayed_reading(
+    let (records, end, _) = replayed_reading(
         Program::Blastn,
         prefer,
         b">gi|111 one\n>gi|222 two\n>gi|333 three\nACGT\n",
@@ -456,7 +463,7 @@ fn a_calls_failed_rank_goes_on_as_the_command_lines_reader() {
         [RankError(prefer_param).post_line("BLASTN"), post.clone()].concat()
     );
     // (g) A data line that ends the reading with another error: `eNoDefline` there.
-    let (records, end) = blastn(b">lcl|q1 one\nACGT\n>gi|111 two\nACGTAC%%%%\n");
+    let (records, end, _) = blastn(b">lcl|q1 one\nACGT\n>gi|111 two\nACGTAC%%%%\n");
     assert_eq!(records.len(), 1);
     let QueryEnd::Error(error) = &end else {
         panic!("{end:?}");

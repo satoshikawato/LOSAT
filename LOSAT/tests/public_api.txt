@@ -61,7 +61,6 @@ impl core::panic::unwind_safe::RefUnwindSafe for losat::api::Program
 impl core::panic::unwind_safe::UnwindSafe for losat::api::Program
 pub enum losat::api::QueryEnd
 pub losat::api::QueryEnd::BlankLines
-pub losat::api::QueryEnd::BlankLines::warnings: alloc::vec::Vec<u8>
 pub losat::api::QueryEnd::Error(losat::api::QueryError)
 pub losat::api::QueryEnd::Input
 impl core::clone::Clone for losat::api::QueryEnd

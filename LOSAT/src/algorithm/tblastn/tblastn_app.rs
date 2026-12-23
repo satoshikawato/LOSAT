@@ -17,7 +17,7 @@ use crate::algorithm::blastn::blast_engine::QueryReading;
 use crate::algorithm::common::database::{prefetch_warning, PreliminaryReadError};
 use crate::algorithm::common::x_db_stream::XReadError;
 use crate::api::local_blast::{OutputSink, ReportOutputs};
-use crate::api::QueryEnd;
+use crate::api::ReadingEnd;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::query_batch::QueryBatches;
@@ -1234,7 +1234,7 @@ fn resolve_db_mask(
 pub fn run_local(
     mut args: TblastnArgs,
     query_records: &[FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     subject_records: &[FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -1345,7 +1345,7 @@ fn read_formats(
 pub fn run_local_database(
     args: TblastnArgs,
     query_records: &[FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -1381,7 +1381,7 @@ pub fn run_local_database(
 fn search_formats_database(
     mut args: TblastnArgs,
     query_records: &[FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -1425,7 +1425,7 @@ fn search_formats_database(
 fn search_database(
     mut args: TblastnArgs,
     query_records: &[FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
@@ -1506,7 +1506,7 @@ fn search_database(
 fn run_local_formats(
     mut args: TblastnArgs,
     query_records: &[FastaRecord],
-    query_end: &QueryEnd,
+    query_end: ReadingEnd<'_>,
     subject_records: &[FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {

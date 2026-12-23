@@ -78,7 +78,7 @@ impl Inputs {
             run_local_tblastx(
                 self.args(extra),
                 &queries,
-                &crate::api::QueryEnd::Input,
+                crate::api::ReadingEnd::Input,
                 &subjects,
                 outputs,
             )
@@ -152,7 +152,7 @@ fn unsupported_formats_fail_before_searching() {
         let result = run_local_tblastx(
             inputs.args(&[]),
             &queries,
-            &crate::api::QueryEnd::Input,
+            crate::api::ReadingEnd::Input,
             &subjects,
             &mut outputs,
         );
@@ -197,7 +197,7 @@ fn formats_needing_different_hit_list_sizes_are_refused() {
         let result = run_local_tblastx(
             inputs.args(extra),
             &queries,
-            &crate::api::QueryEnd::Input,
+            crate::api::ReadingEnd::Input,
             &subjects,
             &mut outputs,
         );
@@ -270,7 +270,7 @@ fn run_local_outputs(
         run_local_tblastx(
             inputs.args(extra),
             &queries,
-            &crate::api::QueryEnd::Input,
+            crate::api::ReadingEnd::Input,
             &subjects,
             &mut outputs,
         )
@@ -327,7 +327,7 @@ fn a_word_size_of_zero_is_ncbis_core_error() {
         run_local_tblastx(
             args,
             &queries(&query.0),
-            &crate::api::QueryEnd::Input,
+            crate::api::ReadingEnd::Input,
             &subjects(&subject.0),
             &mut outputs,
         )
@@ -391,7 +391,7 @@ fn a_word_size_of_one_searches() {
             run_local_tblastx(
                 args,
                 &queries(&query.0),
-                &crate::api::QueryEnd::Input,
+                crate::api::ReadingEnd::Input,
                 &subjects(&subject.0),
                 &mut outputs,
             )
@@ -446,7 +446,7 @@ fn outfmt0_titles_are_written_as_ncbi_makes_them() {
             let result = run_local_tblastx(
                 inputs.args(&[]),
                 &queries,
-                &crate::api::QueryEnd::Input,
+                crate::api::ReadingEnd::Input,
                 &subjects,
                 &mut outputs,
             );
@@ -615,7 +615,7 @@ fn residues_are_read_as_ncbis_reader_reads_them() {
         let result = run_local_tblastx(
             inputs.args(extra),
             queries,
-            &crate::api::QueryEnd::Input,
+            crate::api::ReadingEnd::Input,
             &subjects,
             &mut outputs,
         );
@@ -681,7 +681,7 @@ fn hit_records_keep_the_query_masks_in_lower_case() {
         run_local_tblastx(
             args,
             &queries,
-            &crate::api::QueryEnd::Input,
+            crate::api::ReadingEnd::Input,
             &subjects,
             outputs,
         )
@@ -771,7 +771,7 @@ fn run_local_reads_the_query_strand() {
         let result = run_local_tblastx(
             args,
             &queries,
-            &crate::api::QueryEnd::Input,
+            crate::api::ReadingEnd::Input,
             &subjects,
             &mut outputs,
         );
@@ -795,7 +795,7 @@ fn run_local_reads_the_query_strand() {
     let error = run_local_tblastx(
         args,
         &queries,
-        &crate::api::QueryEnd::Input,
+        crate::api::ReadingEnd::Input,
         &subjects,
         &mut outputs,
     )

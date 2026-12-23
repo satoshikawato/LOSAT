@@ -204,6 +204,7 @@ pub(crate) use describe::parameters as described_parameters;
 pub use describe::{describe, Description, Parameter, ValueKind};
 pub use error::Error;
 pub use id::Id;
+pub(crate) use input::ReadingEnd;
 pub use input::{
     read_fasta, read_input_file, read_input_records, read_inputs, InputRecords, Inputs, QueryEnd,
     QueryError, Role,

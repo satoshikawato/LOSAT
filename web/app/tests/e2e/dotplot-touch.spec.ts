@@ -484,18 +484,15 @@ for (const width of [1280, 375]) {
     await expect(single).toBeVisible();
     await expect(single.locator('[data-field="orientation"]')).toHaveText('Not in the record');
     if (BUILD_HAS_ENGINE) await expect(single.locator('[data-field="pident"]')).toHaveText('100.000');
-    // The cells of the two columns, and a copy of the row with BLAST's widest identity (the
-    // FakeEngine writes FAKE): no text is cut.
-    const cut = await single.evaluate((row) => {
-      const copy = row.cloneNode(true) as HTMLElement;
-      copy.removeAttribute('data-testid');
-      copy.querySelector('[data-field="pident"]')!.textContent = '100.000';
-      row.after(copy);
-      const cells = [row, copy].flatMap((r) => [...r.querySelectorAll<HTMLElement>('[data-field="pident"], [data-field="orientation"]')]);
-      const out = cells.filter((cell) => cell.scrollWidth > cell.clientWidth).map((cell) => `${cell.dataset['field']} "${cell.textContent}" ${cell.scrollWidth} > ${cell.clientWidth}`);
-      copy.remove();
-      return out;
-    });
+    // The cells of the two columns: no text is cut. Identity is as wide as the identities listed
+    // (useColumnWidths), so its widest text is checked where it is listed: here with the engine,
+    // and with the FakeEngine (which writes FAKE here) by results.spec.ts's test of NCBI's wide
+    // outfmt 6 values at 1280 and 390 px.
+    const cut = await single.evaluate((row) =>
+      [...row.querySelectorAll<HTMLElement>('[data-field="pident"], [data-field="orientation"]')]
+        .filter((cell) => cell.scrollWidth > cell.clientWidth)
+        .map((cell) => `${cell.dataset['field']} "${cell.textContent}" ${cell.scrollWidth} > ${cell.clientWidth}`),
+    );
     expect(cut).toEqual([]);
   });
 }

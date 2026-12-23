@@ -8547,3 +8547,52 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
         refused(checked(&own, &call, letters, true));
     }
 }
+
+// What the prefetch of a batch's domain results loaded holds for a `-db` row's Seq-align id
+// (`DomainLoads::held`) where the id gives no handle key (a Textseq-id with neither accession nor
+// name, a new handle on every lookup) or where the loads give the id two sequences: asked for two
+// `-db` sequences, or asked for one and another id of another loaded one. LOSAT cannot tell what
+// the scope finds by such an id after that prefetch loaded anything, so the row is refused; blastp's
+// tabular test `a_db_reports_light_row_takes_what_the_domain_prefetch_loaded` holds the others.
+#[test]
+fn the_domain_prefetch_holds_no_one_sequence_for_a_keyless_or_doubly_loaded_id() {
+    use crate::report::db_subject::ReportRead;
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let (gi777, gi778) = (id("gi|777"), id("gi|778"));
+    let keyless = ParsedSeqId::Genbank(TextseqId {
+        name: None,
+        accession: None,
+        release: Some(b"x".to_vec()),
+        version: Some(1),
+    });
+    assert!(crate::report::db_subject::handle_key(&keyless).is_none());
+    let (ran, off) = (Some(ReportRead::from(false)), Some(ReportRead::from(true)));
+    let lone: &[ParsedSeqId] = std::slice::from_ref(&gi777);
+    let both: &[ParsedSeqId] = &[gi778.clone(), gi777.clone()];
+    let nothing: [(&ParsedSeqId, u32, &[ParsedSeqId]); 0] = [];
+    let untold = |held: HeldBioseq| matches!(held, HeldBioseq::Untold(_));
+    // No handle key: refused where the prefetch ran and loaded something, else nothing held.
+    assert!(untold(
+        DomainLoads::of(ran, [(&gi777, 0_u32, lone)]).held(&keyless, 0)
+    ));
+    assert_eq!(
+        DomainLoads::of(ran, nothing).held(&keyless, 0),
+        HeldBioseq::Nothing
+    );
+    assert_eq!(
+        DomainLoads::of(off, [(&gi777, 0_u32, lone)]).held(&keyless, 0),
+        HeldBioseq::Nothing
+    );
+    // `gi|777` asked for sequence 0 alone: held.
+    assert_eq!(
+        DomainLoads::of(ran, [(&gi777, 0_u32, lone)]).held(&gi777, 0),
+        HeldBioseq::Loaded
+    );
+    // Also asked for sequence 3, or an id of sequence 3 (asked by `gi|778`): refused.
+    for loaded in [
+        [(&gi777, 0_u32, lone), (&gi777, 3_u32, lone)],
+        [(&gi777, 0_u32, lone), (&gi778, 3_u32, both)],
+    ] {
+        assert!(untold(DomainLoads::of(ran, loaded).held(&gi777, 0)));
+    }
+}

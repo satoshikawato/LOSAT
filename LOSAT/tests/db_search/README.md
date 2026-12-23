@@ -3953,3 +3953,26 @@ Owner-delegated, docs/decisions/OWNER_DECISIONS.d/2105.md; the criterion of Owne
 `self_p_title.faa` against `self_p` gives NCBI's XML with the database's title for v3p3's report (9,763 bytes, the
 bytes of `self_p.faa`'s run; one batch, without `BATCH_SIZE`, shows the query's own title, 9,781 bytes): LOSAT
 refuses it (row `db.x72h.bp.title.f5.reject`).
+
+## `x7n/`: two Seq-ids whose 64-bit keys are equal (line RG-XT item X7-2n)
+
+Inputs of the library tests of item X7-2n stage A (`two_ids_whose_scope_keys_collide_are_two_bioseqs` in
+`src/seqid/relation_tests.rs`; `ids_whose_scope_keys_collide_hold_and_find_no_id_of_each_other`,
+`ids_whose_kind_keys_collide_match_no_id_of_each_other_weakly` and `two_handles_whose_load_keys_collide_are_two_loads`
+in `src/algorithm/common/database_taxdb_prepass_tests.rs`) and of the rows of its later stages; NCBI BLAST+ 2.17.0,
+2026-12-24. Each pair is two legal ids that NCBI takes for two sequences and whose 64-bit SipHash key in LOSAT before
+the item was one: a real collision, found by a distinguished-point search of that key's expression (lead dirs
+`x7hc/lead115/X7N1/ws/collide_scope.rs` and `x7hc/lead116/X7NA/ws/collide2.rs` of line RG-XT).
+
+- `ab.fa`: `lcl|xa771b5cb1c74ca23 alpha record` (300 nt, R) and `lcl|x8ff1777548d9a7e4 beta record` (R with 6
+  substitutions and 10 more nt, 310 nt), whose scope keys (`defline_set::scope_keys`) are both 0x4f4314a76f44465c;
+  `b.fa`: the beta record alone. Queries: `q1.fa` (`q1` = R), `q2.fa` (`q2` = the beta record's letters) and `qa.fa`
+  (`lcl|xa771b5cb1c74ca23 query alpha` = R). Made by `mk_inputs.py` (seed 20261224) of `X7N1/ws/`.
+- `kv.fa`: `gb|XBC2465653C2A60A2.1| kind alpha` (the alpha record's letters) and `gb|X0C21BFAEBFCB2C9D| kind beta`
+  (the beta record's): the own kind key of the first (`relation::version_keys`) is the weak key that the second, an
+  accession without a version, asks (both 0x816d1ac47562b2de). `pair_version.txt`: the search's output for that pair.
+  Made by `mk_kv.py` of `X7NA/ws/`.
+- `pair_loadplace.txt`: `lcl|xb1cfbf7a95bdc02c` and `lcl|x0b178725dd4e8e89`, whose `mask_handle_key` bytes hash to
+  one key (0xde9b463b28d509d8), the key of a load in `load_places` before the item.
+- `ab.n*`, `b.n*`, `kv.n*`: `makeblastdb -in <name>.fa -dbtype nucl -parse_seqids -out <name> -title <name>`
+  (version 5).

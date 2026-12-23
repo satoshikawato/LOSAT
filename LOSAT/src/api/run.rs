@@ -22,8 +22,8 @@ use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutFile, OutputSink, PostsFirst,
-    ReportOutputs, ReportedSubject,
+    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutFile, OutputSink, PhiOccurrence,
+    PostsFirst, ReportOutputs, ReportedSubject,
 };
 use super::parts::Parts;
 use super::program::Program;
@@ -97,7 +97,11 @@ pub struct HspRecord {
     pub index: usize,
     /// 0-based index of the query record in the inputs (records without residues count; with
     /// `-query_loc`, a query record that NCBI skips because its interval starts past its end
-    /// keeps its place).
+    /// keeps its place). In psiblast's PHI-BLAST round (`occurrence`), the query whose result
+    /// holds the HSP, as NCBI's reports name it: the first record of the query's batch, where
+    /// records without residues before the query join its batch (NCBI's `Query=` of a record
+    /// without residues, `Length=0`, heads the results of the next query's search); `query_id`
+    /// and `query_length` are that record's, and `rank` counts its HSPs.
     pub q_idx: usize,
     /// 0-based index of the subject record in the inputs; for a database
     /// (`Inputs::database`), the sequence's OID (the `n` of `gnl|BL_ORD_ID|n`).
@@ -493,7 +497,7 @@ impl FormatObserver for RangeRecorder {
         self.parts.pssm_query(query);
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.parts.phi_occurrences(occurrences);
     }
 }
@@ -1739,6 +1743,9 @@ fn shared_id(ids: &mut [Option<Id>], index: usize, read: impl FnOnce() -> Vec<u8
 ///
 /// `query_base` is the searched query that the hit list numbers 0: a round of psiblast searches
 /// one query (`parts::Parts`), a search without rounds numbers the searched queries (0).
+/// `occurrences`: PHI-BLAST's result of each HSP by its index (`FormatObserver::phi_occurrences`),
+/// whose query is the record's (the query that NCBI's reports name, `PhiOccurrence::query`) and
+/// whose pattern occurrence is its `occurrence`; `None` in every other search.
 pub(super) fn records(
     program: Program,
     inputs: Inputs<'_>,
@@ -1746,7 +1753,7 @@ pub(super) fn records(
     query_range: Option<SequenceRange>,
     ordinals: Option<&[usize]>,
     (database_subjects, found_subjects): (Option<&[ReportedSubject]>, Option<&[FoundSubject]>),
-    query_base: usize,
+    (query_base, occurrences): (usize, Option<&[PhiOccurrence]>),
 ) -> Vec<HspRecord> {
     let query_protein = is_protein(program, Role::Query);
     let subject_protein = is_protein(program, Role::Subject);
@@ -1759,7 +1766,11 @@ pub(super) fn records(
         .enumerate()
         .map(|(index, record)| {
             let hit = &record.hit;
-            let q_idx = query_ordinal(ordinals, query_base + hit.q_idx as usize);
+            let occurrence = occurrences.and_then(|occurrences| occurrences.get(index));
+            // A PHI-BLAST HSP is the record of the query whose result reports it; the lookups of
+            // the search's own tables (`found_subjects`) keep the hit list's query.
+            let reported = occurrence.map_or(hit.q_idx, |occurrence| occurrence.query);
+            let q_idx = query_ordinal(ordinals, query_base + reported as usize);
             let s_idx = hit.s_idx as usize;
             let length = |records: &[FastaRecord], index: usize| {
                 records.get(index).map_or(0, |record| record.seq().len())
@@ -1801,7 +1812,7 @@ pub(super) fn records(
                 s_idx: subject_index,
                 rank: this_rank,
                 round: 1,
-                occurrence: None,
+                occurrence: occurrence.map(|occurrence| occurrence.number),
                 query_id: shared_id(&mut query_ids, q_idx, || {
                     inputs.query[q_idx].shown_id().to_vec()
                 }),

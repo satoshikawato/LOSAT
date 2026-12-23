@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use super::input::Inputs;
-use super::local_blast::{FoundSubject, ReportedSubject};
+use super::local_blast::{FoundSubject, PhiOccurrence, ReportedSubject};
 use super::program::Program;
 use super::run::{query_ordinal, records, HspRecord, QueryRounds, QueryStats};
 use crate::blastinput::seq_range::SequenceRange;
@@ -33,9 +33,9 @@ struct Part {
     /// The subjects of the call's hit list that the scope finds as queries
     /// (`FormatObserver::found_subjects`); `None` for a call without them.
     found_subjects: Option<Vec<FoundSubject>>,
-    /// PHI-BLAST's pattern occurrence of each HSP of the call's hit list
+    /// PHI-BLAST's result of each HSP of the call's hit list, its query and pattern occurrence
     /// (`FormatObserver::phi_occurrences`); `None` for a call without a pattern.
-    occurrences: Option<Vec<u32>>,
+    occurrences: Option<Vec<PhiOccurrence>>,
 }
 
 impl Part {
@@ -139,7 +139,7 @@ impl Parts {
     }
 
     /// `FormatObserver::phi_occurrences`.
-    pub(super) fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    pub(super) fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.parts
             .last_mut()
             .expect("a search has a part")
@@ -193,15 +193,11 @@ impl Parts {
                     part.database_subjects.as_deref(),
                     part.found_subjects.as_deref(),
                 ),
-                part.query,
+                (part.query, part.occurrences.as_deref()),
             );
-            for (at, record) in records.iter_mut().enumerate() {
+            for record in records.iter_mut() {
                 record.index += first_index + hsps.len();
                 record.round = part.round;
-                record.occurrence = part
-                    .occurrences
-                    .as_ref()
-                    .and_then(|occurrences| occurrences.get(at).copied());
             }
             lengths.push(records.len());
             hsps.append(&mut records);

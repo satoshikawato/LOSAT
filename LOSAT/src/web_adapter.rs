@@ -981,8 +981,8 @@ pub use crate::api::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, with_run_pool,
-    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, OutputSink, ReportOutputs,
-    ReportedSubject,
+    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HspIndex, OutputSink, PhiOccurrence,
+    ReportOutputs, ReportedSubject,
 };
 pub use crate::report::blast_xml2::SideFileSink;
 pub use crate::report::subject_scores::{SubjectScores, TableRow};

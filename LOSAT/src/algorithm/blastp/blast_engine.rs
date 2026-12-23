@@ -12833,7 +12833,7 @@ where
                         let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
                             row_inputs.build(lists, first, &set.engine_counts)
                         };
-                        phi.library_rows(&rows_of_lists, None)?.0
+                        phi.library_rows(&rows_of_lists)?
                     }
                     None => row_inputs.rows(
                         &set.hit_lists,
@@ -14112,13 +14112,14 @@ fn prefetch_call<'a>(
             && format_plans
                 .iter()
                 .any(|report| matches!(report, BlastpReport::Pairwise(_))));
-    // PHI-BLAST's rows by occurrence (`PhiCall::library_rows`), and the occurrence of each.
+    // PHI-BLAST's rows by occurrence (`PhiCall::library_rows`), and the result of each
+    // (`PhiCall::library_results`).
     let mut phi_occurrences = None;
     let pairwise_hits = match phi_call.as_ref().filter(|_| rows_up_front) {
         Some(phi) => {
-            let (rows, occurrences) =
-                phi.library_rows(&rows_of_lists, outputs.observer.as_deref_mut())?;
-            phi_occurrences = Some(occurrences);
+            let rows = phi.library_rows(&rows_of_lists)?;
+            phi_occurrences =
+                Some(phi.library_results(&query_lengths, outputs.observer.as_deref_mut()));
             Some(rows)
         }
         None if rows_up_front => Some(rows_of(0..hit_lists.len())?),
@@ -14463,7 +14464,7 @@ fn prefetch_call<'a>(
                 let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
                     row_inputs.build(lists, first, &engine_counts)
                 };
-                phi.library_rows(&rows_of_lists, None)?.0
+                phi.library_rows(&rows_of_lists)?
             }
             None => row_inputs.rows(&hit_lists, 0..hit_lists.len(), &engine_counts)?,
         })),

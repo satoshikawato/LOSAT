@@ -16,8 +16,8 @@ use std::sync::Arc;
 use super::error::Error;
 use super::input::{Inputs, QueryEnd};
 use super::local_blast::{
-    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutputSink, ReportOutputs,
-    ReportedSubject,
+    FormatObserver, FormatOutput, FoundSubject, HspIndex, OutputSink, PhiOccurrence,
+    ReportOutputs, ReportedSubject,
 };
 use super::parts::Parts;
 use super::run::{
@@ -184,7 +184,7 @@ impl FormatObserver for BatchObserver {
         self.parts.pssm_query(query);
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.parts.phi_occurrences(occurrences);
     }
 }

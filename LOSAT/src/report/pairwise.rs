@@ -5757,6 +5757,12 @@ impl SortColumnValues {
         use super::hit_sort::{percent_identity, query_coverage, HspScores};
         let scores: Vec<HspScores> = hits.iter().map(|hit| HspScores::of(hit)).collect();
         let covered = query_coverage(&scores);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4272-4275
+        // A query of length 0 (psiblast's PHI-BLAST results under a record without letters,
+        // whose report NCBI heads `Length=0`; LOSAT Web's table, `SubjectScores::of_occurrences`,
+        // which no NCBI output writes): NCBI's `(int)` of a division by 0 is undefined in C++;
+        // here the arithmetic carried out exactly, +inf, which the cast saturates and NCBI's own
+        // cap of a cover over 100 makes 99.
         let mut percent_coverage =
             (0.5 + (100 * covered) as f64 / columns.query_length as f64) as i64;
         if percent_coverage > 100 {

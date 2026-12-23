@@ -1052,6 +1052,27 @@ impl FoundSubject {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1652-1712
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2068-2084
+// NCBI makes every occurrence's result of a query batch with the batch's first query
+// (`PhiBlastResults2SeqAlign_OMF`), and `PrintPhiResult` heads the report with that query.
+/// psiblast's PHI-BLAST search (`-phi_pattern`; item PS8b): the result of NCBI's report that
+/// holds one HSP of the call's hit list (`FormatObserver::phi_occurrences`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PhiOccurrence {
+    /// The call's query (as `Hit::q_idx` counts) whose result reports the HSP: the first query of
+    /// the HSP's query batch, which NCBI's reports name (`Query=`, `qseqid`). A record without
+    /// letters before a query joins its batch, so the rows of that query (their `Hit::q_idx`) are
+    /// reported under the record without letters.
+    pub query: u32,
+    /// The length of `query` as the reports' `qlen` writes it for the result (0 for a record
+    /// without letters, whose report is headed `Length=0`).
+    pub query_length: usize,
+    /// The pattern occurrence (1-based) whose result holds the HSP (`Significant alignments for
+    /// pattern occurrence N`).
+    pub number: u32,
+}
+
 /// Reports which HSP a formatter is writing, so that a caller can relate each HSP to its
 /// bytes in every output, and the statistics of each query of the search. The written bytes do
 /// not change. The query-anchored reports (outfmt 1 to 4) write one section of all of a query's
@@ -1164,17 +1185,19 @@ pub trait FormatObserver {
     // NCBI's PHI-BLAST search gives one result set per pattern occurrence of a query
     // (`PHIBlast_HSPResultsSplit`); the call's hit list (`ReportOutputs::hits`) holds them one
     // after the other.
-    /// psiblast's PHI-BLAST search (`-phi_pattern`; item PS8b): the pattern occurrence (1-based)
-    /// of each HSP of the call's hit list (`ReportOutputs::hits`), by its index there. The call
-    /// comes before the hit list is handed over, only in a PHI-BLAST call.
-    fn phi_occurrences(&mut self, _occurrences: Vec<u32>) {}
+    /// psiblast's PHI-BLAST search (`-phi_pattern`; item PS8b): the result that reports each HSP
+    /// of the call's hit list (`ReportOutputs::hits`), by its index there: its query and pattern
+    /// occurrence (`PhiOccurrence`). The call comes before the hit list is handed over, only in a
+    /// PHI-BLAST call.
+    fn phi_occurrences(&mut self, _occurrences: Vec<PhiOccurrence>) {}
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2196
     /// psiblast's PHI-BLAST search (`-phi_pattern`): the 1-based positions of the pattern's
-    /// occurrences in the searched query `query` (the `q_idx` of its HSPs), every one of them,
-    /// those without HSPs included, as outfmt 0 writes them (`at position(s)` and `Significant
-    /// alignments for pattern occurrence N at position P`). It comes for each searched query of
-    /// a PHI-BLAST call, before `phi_occurrences`.
+    /// occurrences in a searched query batch, every one of them, those without HSPs included, as
+    /// outfmt 0 writes them under the query that heads the batch's report (`at position(s)` and
+    /// `Significant alignments for pattern occurrence N at position P`); `query` is that query
+    /// (`PhiOccurrence::query` of the batch's HSPs). It comes for each searched query batch of a
+    /// PHI-BLAST call, before `phi_occurrences`.
     fn phi_pattern_positions(&mut self, _query: usize, _positions: Vec<u64>) {}
 }
 
@@ -1479,7 +1502,7 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.rounds_converged(query);
     }
 
-    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+    fn phi_occurrences(&mut self, occurrences: Vec<PhiOccurrence>) {
         self.observer.phi_occurrences(occurrences);
     }
 

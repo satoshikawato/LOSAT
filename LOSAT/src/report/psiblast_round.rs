@@ -579,7 +579,7 @@ impl QuerySections for RoundSections<'_> {
     // In the scope of the query's batch (`HitLoads::thrown_in`).
     fn thrown(
         &self,
-        group: &super::x_pairwise_par::QueryGroup<'_>,
+        group: &QueryGroup<'_>,
         s_idx: u32,
     ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
         super::thrown_load(

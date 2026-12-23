@@ -581,6 +581,13 @@ impl Write for SharedBytes {
     }
 }
 
+/// Diverges the first format of `outputs` (an error of the call's model at its check).
+fn diverge_first(outputs: &mut ReportOutputs<'_>) -> anyhow::Result<()> {
+    let model = anyhow::anyhow!("the call's model of format 0");
+    assert!(!outputs.formats[0].refusal.check(Err(model))?);
+    Ok(())
+}
+
 /// A call of outfmt 6 (failing the call) and 7 (failing alone) whose shared search posts
 /// `Warning: start`, writes its strategy file (`strategy::PostsFirst::deliver`, as the run's
 /// export does before each write of the file) and posts `Warning: end`; its first format
@@ -616,23 +623,18 @@ fn strategy_call(
             observer: None,
         };
         outputs.search_formats_alone(&mut |place, outputs| {
-            let diverge = |outputs: &mut ReportOutputs<'_>| -> anyhow::Result<()> {
-                let model = anyhow::anyhow!("the call's model of format 0");
-                assert!(!outputs.formats[0].refusal.check(Err(model))?);
-                Ok(())
-            };
             match place {
                 Some(_) => outputs.diagnostics.write_all(alone)?,
                 None => {
                     outputs.diagnostics.write_all(b"Warning: start\n")?;
                     if first_diverges == Some(true) {
-                        diverge(outputs)?;
+                        diverge_first(outputs)?;
                     }
                     let note = outputs.posts_first().expect("a shared search's note");
                     note.deliver(&mut *outputs.diagnostics)?;
                     seen = diagnostics.bytes();
                     if first_diverges == Some(false) {
-                        diverge(outputs)?;
+                        diverge_first(outputs)?;
                     }
                     outputs.diagnostics.write_all(b"Warning: end\n")?;
                 }

@@ -345,7 +345,7 @@ impl PostsFirst {
         self.0.store(true, Ordering::SeqCst);
         let delivered = diagnostics.write(&[]);
         self.0.store(false, Ordering::SeqCst);
-        delivered.map(drop)
+        delivered.map(|_| ())
     }
 
     /// Whether the note is set (`deliver`), which this clears: the holder's empty write takes it.

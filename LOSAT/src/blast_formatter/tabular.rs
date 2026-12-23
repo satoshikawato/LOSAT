@@ -3338,10 +3338,10 @@ fn lookup_database_oid(
 /// `scope_finds_none`, or a Bioseq whose ids NCBI's scope may not find for `id`,
 /// `seqid::relation::loaded_find`, with the lookup's handles: those of the scope `scope` of the
 /// pair `loaders`, unknown where there is none yet), or that `x_GetOid` does not keep for `id`
-/// ([`database_sequence_of`]) are refused; an id that an earlier load registered gives that load's OID (`LoaderRun::resolve`,
-/// refused where the map may have dropped it). The scope's
-/// places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
-/// for the objects after it (`LoaderRun::note_source`), by the caller.
+/// ([`database_sequence_of`]) are refused; an id that an earlier load registered gives that
+/// load's OID (`LoaderRun::resolve`, refused where the map may have dropped it). The scope's
+/// places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept for the objects
+/// after it (`LoaderRun::note_source`), by the caller.
 fn database_sequence(
     (name, db): (&[u8], &SeqDb),
     lookup: &SeqidLookup<'_>,
@@ -3389,13 +3389,14 @@ fn asks_no_server(id: &ParsedSeqId) -> bool {
 /// before the scope exists: not known, `NameBlockers::Unknown`): the one place where a database
 /// load asks the run's handles. Refused too (`SCOPE_ELSEWHERE`) where `x_GetOid` does not keep
 /// the sequence that the database's lookup gives (`from_loader` false: the loader's map of ids,
-/// which it answers first, did not give it): none of its ids (`GetSeqIDs`, every definition line's)
-/// compares equal to the handle's Seq-id (`ParsedSubject::loader_id`;
-/// `algorithm::common::database::loader_keeps`, the one test of that rule). The loader then
-/// serves nothing for `id`, and NCBI's scope asks its next loader, which asks NCBI's servers
-/// (line RG-KB item 12i-d2: `pir|AB12|` of `tests/db_search/kb12ic/al8`, whose lookup gives `aAo`
-/// by the name `AB12` of its `lcl|AB12`; NCBI BLAST+ 2.17.0 writes the description line
-/// `pir|AB12| Unknown` and stops), not the other sequence that holds `id`.
+/// which it answers first, did not give it): none of its ids (`GetSeqIDs`, every definition
+/// line's) compares equal to the handle's Seq-id (`ParsedSubject::loader_id`;
+/// `algorithm::common::database::loader_keeps`, the test of `loader_oid` too, of a header with
+/// parsed Seq-ids). The loader then serves nothing for `id`, and NCBI's scope asks its next
+/// loader, GenBank's, which asks NCBI's servers but for an id of [`asks_no_server`] (line RG-KB
+/// item 12i-d2: `pir|AB12|` of `tests/db_search/kb12ic/al8`, whose lookup gives `aAo` by the name
+/// `AB12` of its `lcl|AB12`; NCBI BLAST+ 2.17.0 writes the description line `pir|AB12| Unknown`
+/// and stops), not the other sequence that holds `id`.
 fn database_sequence_of(
     db: &SeqDb,
     headers: &HeaderReader<'_>,
@@ -3444,8 +3445,8 @@ fn database_sequence_of(
 /// found_by_name_alone`: its line holds `id` only by its local form) is the one the formatters
 /// show: NCBI BLAST+ 2.17.0 writes its rows (probe P of 12i-d2: `pir|AB12|` of `tests/db_search/
 /// kb12ic/al1` gives `aA`'s Bioseq and letters in every format), where `x_GetOid` keeps the
-/// sequence, as it does there (`aA`'s second definition line is `pir|AB12`), which [`database_sequence_of`]
-/// tests before this.
+/// sequence, as it does there (`aA`'s second definition line is `pir|AB12`), which
+/// [`database_sequence_of`] tests before this.
 fn load_given_elsewhere(
     subject: &ParsedSubject,
     id: &ParsedSeqId,

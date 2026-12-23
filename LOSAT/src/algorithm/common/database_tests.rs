@@ -2405,3 +2405,71 @@ fn a_check_by_oid_answers_as_each_read_of_the_header() {
     std::fs::write(&header, &bytes).unwrap();
     assert_eq!(other.read(2).unwrap(), keeps[2]);
 }
+
+// Line RG-X BP-HDR-SERIAL (review R2 F-R2-1): the file-order reads before a batch's checks
+// (`LineCheck::read_in_file_order`) take ids that the hit lists name again and again (one item
+// per query and list): each id is read once, in ascending order, an id whose read fails once
+// too (its error is not kept), and the ids are those that sorting every item and dropping the
+// repeats gives (`ascending_distinct`, which holds each id once).
+#[cfg(unix)]
+#[test]
+fn file_order_reads_take_each_listed_id_once_in_ascending_order() {
+    thread_local! {
+        static READS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    fn noted_read(db: &SeqDb, oid: u32) -> Result<bool, SeqDbError> {
+        READS.with(|reads| reads.borrow_mut().push(oid));
+        db.keeps_line_of_oid(oid)
+    }
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/oidmask");
+    let dir = crate::utils::test_dir::TempDir::unique("line-check-file-order");
+    for entry in std::fs::read_dir(&source).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        if name.starts_with("omp.") || name == "ompx.pal" {
+            std::fs::copy(&path, dir.join(&name)).unwrap();
+        }
+    }
+    let db = SeqDb::open(dir.join("ompx").to_str().unwrap(), SeqType::Protein).unwrap();
+    let keeps: Vec<bool> = (0..8)
+        .map(|oid| db.keeps_line_of_oid(oid).unwrap())
+        .collect();
+    assert!(db.keeps_line_of_oid(1000).is_err());
+    // 300 "queries" of 7 items each over OIDs 0..8 and 1000 (past the volumes), in an order
+    // that is not the files'.
+    let mut items = Vec::new();
+    for query in 0..300u32 {
+        for k in 0..7u32 {
+            let pick = (query * 5 + k * 3) % 9;
+            items.push(if pick == 8 { 1000 } else { 7 - pick });
+        }
+    }
+    let check = LineCheck::reading(&db, noted_read);
+    check.read_in_file_order(items.iter().copied());
+    let reads = READS.with(|reads| reads.take());
+    assert_eq!(reads, [0, 1, 2, 3, 4, 5, 6, 7, 1000]);
+    // The checks then take the kept answers; the failed read is read again there.
+    for oid in (0..8).rev() {
+        assert_eq!(check.read(oid).unwrap(), keeps[oid as usize], "{oid}");
+    }
+    assert!(check.read(1000).is_err());
+    assert_eq!(READS.with(|reads| reads.take()), [1000]);
+    // Many items over many ids, the full range of u32 included: the ids of a sort of every
+    // item with its repeats dropped.
+    let mut state: u32 = 0x2545_f491;
+    let mut many: Vec<u32> = (0..200_000)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state % 30_011 * 143_107
+        })
+        .collect();
+    many.extend([u32::MAX, 0, u32::MAX, 0]);
+    let mut sorted = many.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert!(sorted.len() * 4 < many.len());
+    assert_eq!(super::ascending_distinct(many), sorted);
+    assert!(super::ascending_distinct(std::iter::empty()).is_empty());
+}

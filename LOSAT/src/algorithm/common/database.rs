@@ -2178,14 +2178,22 @@ impl<'a, A: Copy> LineCheck<'a, A> {
     /// decides there. What the checks keep, exclude and note is therefore the same as without
     /// these reads (`SeqAligned::read_in_file_order`, `FetchExcluded::read_in_file_order`).
     pub(crate) fn read_in_file_order(&self, ids: impl IntoIterator<Item = u32>) {
-        let mut ids: Vec<u32> = ids.into_iter().collect();
-        ids.sort_unstable();
-        ids.dedup();
-        for id in ids {
+        for id in ascending_distinct(ids) {
             // An error is read again (and decided) by the caller's check.
             let _ = self.read(id);
         }
     }
+}
+
+/// The ids of `ids` once each, in ascending order. A batch's hit lists name a subject once for
+/// each query that found it (the preliminary lists of a fetch check up to 1,050 per query in
+/// blastp), so the ids are gathered in a set, which holds each subject once: what this holds
+/// grows with the batch's distinct subjects, not with its items, and only those are sorted.
+fn ascending_distinct(ids: impl IntoIterator<Item = u32>) -> Vec<u32> {
+    let distinct: rustc_hash::FxHashSet<u32> = ids.into_iter().collect();
+    let mut ascending: Vec<u32> = distinct.into_iter().collect();
+    ascending.sort_unstable();
+    ascending
 }
 
 /// A subject of the items of `FetchExcluded::retain` whose header holds a UTF8String where a

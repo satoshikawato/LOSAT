@@ -214,6 +214,9 @@ for (const place of ['notice', 'alignments'] as const) {
     const within = place === 'notice' ? notice : page.getByTestId('alignments');
     const cancel = within.getByTestId(ids.cancel);
     const retry = within.getByTestId(ids.retry);
+    // The lines that carry the buttons, whose words and the button's are apart on the screen: "… Cancel", "… Try again".
+    const making = place === 'notice' ? notice : page.getByTestId('alignments-making');
+    const notShown = place === 'notice' ? notice : page.getByTestId('alignments-not-shown');
     if (place === 'alignments') {
       // The third subject in the Alignments: its text is the job's.
       const next = page.getByTestId('alignments-next-subject');
@@ -224,11 +227,13 @@ for (const place of ['notice', 'alignments'] as const) {
 
     // Cancel pressed: the job ends as cancelled, and Try again comes in its place.
     await expect(cancel).toBeVisible();
+    await expect.soft(making, 'the making line and its Cancel').toContainText(`(blast_formatter)${place === 'notice' ? '.' : '…'} Cancel`);
     await cancel.focus();
     await page.keyboard.press('Enter');
     await expect(notice).toHaveAttribute('data-made', 'failed');
     await expect(retry).toBeVisible();
     await expect(cancel).toHaveCount(0);
+    await expect.soft(notShown, 'the cancelled line and its Try again').toContainText("from the run's archive was cancelled. Try again");
     expect.soft(await focused(page), 'Cancel pressed').toBe(ids.holder);
     await page.keyboard.press('Tab');
     expect.soft(await focused(page), 'Tab after Cancel pressed').toBe(ids.retry);

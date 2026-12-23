@@ -5460,6 +5460,65 @@ fn scope_record_drops_earlier_batches_when_not_keeping_scope() {
     assert_eq!(kept.all_scope.as_ref().unwrap().places.loads.len(), 2);
 }
 
+// EXPERIMENT (LOSAT_X_BPQBLOCK): a query block's mark of the run's record and the return to it
+// (`ScopeRecord::mark`, `ScopeRecord::restore`; `common::database::TaxdbRun::mark`) give the
+// record that a copy taken at the mark holds, and later notes go on from it as from the copy.
+#[test]
+fn a_record_returns_to_its_mark_with_the_blob_ids_of_the_notes_before() {
+    let batch = |b: u32, n: u32| -> Vec<ParsedSubject> {
+        (0..n)
+            .map(|i| {
+                let ord = b * 1000 + i;
+                sequence(vec![gb(&format!("AAA{:06}", ord + 1), 1)], ord)
+            })
+            .collect()
+    };
+    let blob_ids = |record: &ScopeRecord| {
+        let mut ids: Vec<_> = record
+            .blob_ids
+            .iter()
+            .map(|(&id, &note)| (id, note))
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let same = |a: &ScopeRecord, b: &ScopeRecord| {
+        assert_eq!(a.now(), b.now());
+        assert_eq!(a.many_blobs, b.many_blobs);
+        assert_eq!(blob_ids(a), blob_ids(b));
+        assert!(std::sync::Arc::ptr_eq(&a.ids, &b.ids));
+        assert!(std::sync::Arc::ptr_eq(&a.loader_blobs, &b.loader_blobs));
+        assert_eq!(
+            a.current_batch.as_ref().map(std::sync::Arc::as_ptr),
+            b.current_batch.as_ref().map(std::sync::Arc::as_ptr)
+        );
+        assert_eq!(
+            a.all_scope.as_ref().map(|s| s.places.loads.len()),
+            b.all_scope.as_ref().map(|s| s.places.loads.len())
+        );
+    };
+    for keeps in [Some(false), Some(true)] {
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(keeps);
+        record.note(0, batch(0, 600).iter());
+        let copy = record.clone();
+        let mark = record.mark();
+        // The block's batches: more blob ids than BLOBS_KEPT and handles past LOADER_IDS.
+        record.note(1, batch(1, 700).iter());
+        record.note(2, batch(2, 700).iter());
+        assert!(record.blob_ids.len() > BLOBS_KEPT);
+        record.restore(mark);
+        same(&record, &copy);
+        let mut copy = copy;
+        let again = batch(1, 700);
+        record.note(1, again.iter());
+        copy.note(1, again.iter());
+        assert_eq!(record.now(), copy.now());
+        assert_eq!(blob_ids(&record), blob_ids(&copy));
+        assert_eq!(record.many_blobs, copy.many_blobs);
+    }
+}
+
 #[test]
 fn bulk_ties_resolves_unpacked_group_without_quadratic_clones_and_prunes_batches() {
     let pdb = |mol: &str, chain: &str| {

@@ -2792,7 +2792,41 @@ impl ScopeRecord {
     fn now(&self) -> (u32, u32) {
         (self.notes, self.total_loads)
     }
+
+    /// The record as it is now, for a return to it ([`ScopeRecord::restore`]): every part but the
+    /// blob ids, whose shared parts (`ids`, `loader_blobs`, `current_batch`) are `Arc`s; the blob
+    /// ids are not copied, as a note only adds blob ids, each with the note's number, and the
+    /// numbers only rise (`note_with`), so the mark's `notes` tells those of the notes after it.
+    /// The run-wide scope (`all_scope`, kept only where the run keeps one scope: outfmt 5) is
+    /// copied.
+    pub fn mark(&self) -> ScopeRecordMark {
+        ScopeRecordMark(ScopeRecord {
+            keeps_scope: self.keeps_scope,
+            single_round_scope: self.single_round_scope,
+            ids: self.ids.clone(),
+            loader_blobs: self.loader_blobs.clone(),
+            blob_ids: Default::default(),
+            many_blobs: self.many_blobs,
+            current_batch: self.current_batch.clone(),
+            all_scope: self.all_scope.clone(),
+            notes: self.notes,
+            total_loads: self.total_loads,
+        })
+    }
+
+    /// Back to the record of `mark` ([`ScopeRecord::mark`]): its parts, and the blob ids of the
+    /// notes before it.
+    pub fn restore(&mut self, mark: ScopeRecordMark) {
+        let ScopeRecordMark(mark) = mark;
+        let mut blob_ids = std::mem::take(&mut self.blob_ids);
+        blob_ids.retain(|_, &mut note| note < mark.notes);
+        *self = ScopeRecord { blob_ids, ..mark };
+    }
 }
+
+/// A [`ScopeRecord`] as it was at a mark ([`ScopeRecord::mark`]), without its blob ids.
+#[derive(Debug)]
+pub struct ScopeRecordMark(ScopeRecord);
 
 /// The run's [`ScopeRecord`], shared by the record (`common::database::TaxdbRun`) and the walks
 /// that read it as it was at their start.

@@ -93,12 +93,55 @@ const BLOCK_BYTES: u64 = 1 << 20;
 ))]
 const BLOCKS_PER_THREAD: usize = 8;
 
-/// The state of a `-db` run at a query block's start (`BlastpDatabase::run_mark`).
+/// The state of a `-db` run at a query block's start (`BlastpDatabase::run_mark`). The records of
+/// the block calls (`finds_before`, `shown_before`) are marked in place ([`BlockRecord::mark`]);
+/// `marks` is their number of marks then, the one mark that a return may go back to.
 pub(super) struct RunMark {
     taxdb: shared::TaxdbMark,
     reads: crate::seqdb::ReadsMark,
-    finds: rustc_hash::FxHashMap<u32, crate::report::query_bioseq::ScopeFinds>,
-    shown: rustc_hash::FxHashMap<u32, crate::report::db_subject::RunShown>,
+    marks: u64,
+}
+
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): a record of the block search's calls by ordinal id, in two
+/// layers: what the calls before the last query block's start wrote (`before`) and what the
+/// calls since wrote (`since`, read first). A block's start (`mark`) moves the second into the
+/// first, which costs the entries of one block, not of the run, and a return to that start
+/// (`restore`) drops the second (`BlastpDatabase::run_mark`, `restore_run`).
+#[derive(Default)]
+struct BlockRecord<V> {
+    before: rustc_hash::FxHashMap<u32, V>,
+    since: rustc_hash::FxHashMap<u32, V>,
+    /// The number of marks taken (`mark`).
+    marks: u64,
+}
+
+impl<V: Copy> BlockRecord<V> {
+    /// What the record holds for the ordinal id `ordinal`.
+    fn get(&self, ordinal: u32) -> Option<V> {
+        self.since
+            .get(&ordinal)
+            .or_else(|| self.before.get(&ordinal))
+            .copied()
+    }
+
+    /// Records `value` for the ordinal id `ordinal`.
+    fn insert(&mut self, ordinal: u32, value: V) {
+        self.since.insert(ordinal, value);
+    }
+
+    /// A query block's start: what the calls before it wrote is the record that a return to it
+    /// keeps. Returns the number of marks, which names this one.
+    fn mark(&mut self) -> u64 {
+        self.before.extend(self.since.drain());
+        self.marks += 1;
+        self.marks
+    }
+
+    /// Back to the record of the last mark (`mark`, which returned `marks`).
+    fn restore(&mut self, marks: u64) {
+        debug_assert_eq!(marks, self.marks, "a return to the last block's start only");
+        self.since.clear();
+    }
 }
 
 /// The database of a `-db` search: the opened database and its name as NCBI keeps it
@@ -126,14 +169,13 @@ pub(super) struct BlastpDatabase {
     /// (`report::query_bioseq::ScopeFinds`, by ordinal id; `finds_after_calls`), so that a later
     /// block's checks of the records that the reports write ask what the search of all queries'
     /// one call asks of all its reporting queries. Empty in every other run.
-    finds_before:
-        std::sync::Mutex<rustc_hash::FxHashMap<u32, crate::report::query_bioseq::ScopeFinds>>,
+    finds_before: std::sync::Mutex<BlockRecord<crate::report::query_bioseq::ScopeFinds>>,
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): what the loads of the block search's calls before gave
     /// each subject with parsed Seq-ids that they report (`report::db_subject::RunShown`, by
     /// ordinal id; `shown_after_calls`), which the search of all queries' one call merges in its
     /// record (a throw of one batch keeps the holder of another unwritten). Empty in every other
     /// run.
-    shown_before: std::sync::Mutex<rustc_hash::FxHashMap<u32, crate::report::db_subject::RunShown>>,
+    shown_before: std::sync::Mutex<BlockRecord<crate::report::db_subject::RunShown>>,
 }
 
 impl BlastpDatabase {
@@ -201,11 +243,13 @@ impl BlastpDatabase {
     /// `SeqDb::reads_mark`): the state that the block's search again of its batches before a
     /// failed one starts from (`restore_run`; `blast_engine.rs` `search`).
     pub(super) fn run_mark(&self) -> RunMark {
+        let marks = self.finds_before.lock().expect("the finds before").mark();
+        let shown_marks = self.shown_before.lock().expect("the loads before").mark();
+        debug_assert_eq!(marks, shown_marks, "the block records are marked together");
         RunMark {
             taxdb: self.taxdb.mark(),
             reads: self.db.reads_mark(),
-            finds: self.finds_before.lock().expect("the finds before").clone(),
-            shown: self.shown_before.lock().expect("the loads before").clone(),
+            marks,
         }
     }
 
@@ -214,8 +258,14 @@ impl BlastpDatabase {
     pub(super) fn restore_run(&self, mark: RunMark) {
         self.taxdb.restore(mark.taxdb);
         self.db.restore_reads(mark.reads);
-        *self.finds_before.lock().expect("the finds before") = mark.finds;
-        *self.shown_before.lock().expect("the loads before") = mark.shown;
+        self.finds_before
+            .lock()
+            .expect("the finds before")
+            .restore(mark.marks);
+        self.shown_before
+            .lock()
+            .expect("the loads before")
+            .restore(mark.marks);
     }
 
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): the finds `finds` of a block call's reporting queries for
@@ -231,8 +281,8 @@ impl BlastpDatabase {
     ) -> crate::report::query_bioseq::ScopeFinds {
         let mut before = self.finds_before.lock().expect("the finds before");
         let finds = before
-            .get(&ordinal)
-            .map_or(finds, |&before| finds.after(before));
+            .get(ordinal)
+            .map_or(finds, |before| finds.after(before));
         if !finds.every || finds.generated {
             before.insert(ordinal, finds);
         }
@@ -255,7 +305,7 @@ impl BlastpDatabase {
         crate::report::db_subject::RunShown,
     ) {
         let mut before = self.shown_before.lock().expect("the loads before");
-        let prior = before.get(&ordinal).copied();
+        let prior = before.get(ordinal);
         let merged = prior.map_or(now, |prior| now.after(prior, keeps_scope));
         if !merged.is_empty() {
             before.insert(ordinal, merged);

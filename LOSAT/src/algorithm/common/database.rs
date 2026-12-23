@@ -7722,24 +7722,28 @@ impl AnswerRecords {
         self.0.read().expect("the run's records").len()
     }
 
-    /// A copy of each answer's record as it is now ([`TaxdbRun::mark`]).
-    fn copies(&self) -> Vec<crate::report::db_subject::ScopeRecord> {
+    /// A mark of each answer's record as it is now ([`TaxdbRun::mark`],
+    /// `report::db_subject::ScopeRecord::mark`).
+    fn marks(&self) -> Vec<crate::report::db_subject::ScopeRecordMark> {
         self.0
             .read()
             .expect("the run's records")
             .iter()
-            .map(|record| record.read().expect("the run's record").clone())
+            .map(|record| record.read().expect("the run's record").mark())
             .collect()
     }
 
-    /// Back to the records `copies` ([`AnswerRecords::copies`], [`TaxdbRun::restore`]): the
-    /// answers that the run had records of then, each as it was. A reader that holds a record
-    /// (`LoadsBefore`) keeps the one it read.
-    fn restore(&self, copies: Vec<crate::report::db_subject::ScopeRecord>) {
-        *self.0.write().expect("the run's records") = copies
-            .into_iter()
-            .map(|record| std::sync::Arc::new(std::sync::RwLock::new(record)))
-            .collect();
+    /// Back to the records of `marks` ([`AnswerRecords::marks`], [`TaxdbRun::restore`]): the
+    /// answers that the run had records of then, each as it was. A record only grows after a
+    /// mark, so a reader that holds one (`LoadsBefore`, which reads the notes before its start)
+    /// and started before the mark reads what it read; the walks that started after it are
+    /// those of the calls that the return discards.
+    fn restore(&self, marks: Vec<crate::report::db_subject::ScopeRecordMark>) {
+        let mut records = self.0.write().expect("the run's records");
+        records.truncate(marks.len());
+        for (record, mark) in records.iter().zip(marks) {
+            record.write().expect("the run's record").restore(mark);
+        }
     }
 }
 
@@ -7882,9 +7886,9 @@ pub(crate) struct TaxdbMark {
     /// The rows' texts; `None`: none kept yet.
     rows_open: Option<Vec<String>>,
     load_texts: crate::report::query_warnings::LoadTextsMark,
-    /// A copy of the run's records of loads (`TaxdbRun::loaded`), which the calls of the block's
+    /// A mark of the run's records of loads (`TaxdbRun::loaded`), which the calls of the block's
     /// batches note (EXPERIMENT LOSAT_X_BPQBLOCK, `blastp::report_prep::record_block_loads`).
-    loaded: Vec<crate::report::db_subject::ScopeRecord>,
+    loaded: Vec<crate::report::db_subject::ScopeRecordMark>,
 }
 
 #[derive(Clone, Default)]
@@ -9164,7 +9168,7 @@ impl TaxdbRun {
                 .get()
                 .map(|rows| rows.lock().expect("the rows' texts").clone()),
             load_texts: self.load_texts.mark(),
-            loaded: self.loaded.copies(),
+            loaded: self.loaded.marks(),
         }
     }
 

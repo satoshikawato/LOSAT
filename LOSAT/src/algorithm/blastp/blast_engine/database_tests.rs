@@ -2528,3 +2528,34 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
     )
     .unwrap();
 }
+
+// EXPERIMENT (LOSAT_X_BPQBLOCK): the block calls' record (`BlockRecord`) reads what the calls since
+// the last block's start wrote over what those before wrote; a return to that start drops the
+// former and keeps the latter, as a copy taken at the start would hold.
+#[test]
+fn a_block_record_returns_to_its_last_mark() {
+    let mut record = BlockRecord::<u8>::default();
+    record.insert(1, 10);
+    record.insert(2, 20);
+    let first = record.mark();
+    record.insert(2, 21);
+    record.insert(3, 30);
+    assert_eq!(
+        (record.get(1), record.get(2), record.get(3)),
+        (Some(10), Some(21), Some(30))
+    );
+    record.restore(first);
+    assert_eq!(
+        (record.get(1), record.get(2), record.get(3)),
+        (Some(10), Some(20), None)
+    );
+    record.insert(3, 31);
+    let second = record.mark();
+    assert_eq!(second, first + 1);
+    record.insert(1, 11);
+    record.restore(second);
+    assert_eq!(
+        (record.get(1), record.get(2), record.get(3)),
+        (Some(10), Some(20), Some(31))
+    );
+}

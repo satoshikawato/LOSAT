@@ -5668,7 +5668,7 @@ impl RecordReads {
         self.pssm = (0..self.loads.len())
             .map(|query| match hit_lists[query].as_ref() {
                 Some(hit_list) => database::pssm_included(hit_list, inclusion_ethresh)
-                    .map(|(_, hsp_list)| hsp_list.oid as usize)
+                    .map(|hsp_list| hsp_list.oid as usize)
                     .collect(),
                 None => Vec::new(),
             })
@@ -6224,7 +6224,6 @@ pub(super) fn report_values<'a>(
         listed_titles.as_ref(),
         database,
     ) {
-        // The length of each query's hit list after the formatter's cut (`prune_by_size`, below).
         (true, Some(titles), Some(database)) => titles.pssm_reads(
             database,
             (hit_lists, setup.phi),

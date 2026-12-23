@@ -4890,7 +4890,7 @@ impl ListedTitles<'_> {
             // included Seq-aligns takes letters (`PssmAlignment::subject_end`), and the letters
             // that its reads take (`pssm_subject_end`).
             let mut order = Vec::new();
-            for (_, hsp_list) in pssm_included(hit_list, inclusion_ethresh) {
+            for hsp_list in pssm_included(hit_list, inclusion_ethresh) {
                 let parsed = self.parsed_subject(hsp_list.oid as usize).is_some();
                 if parsed || domain {
                     let reach = hsp_list
@@ -6703,19 +6703,17 @@ fn pssm_includes(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:296-316
-/// The subjects of `hit_list` that psiblast's PSSM includes (`pssm_includes`), each with its index
-/// in the list, in the Seq-aligns' order, in which the PSSM reads them by their Seq-align ids: the
-/// one producer of the PSSM's reads, of a database's subjects (`ListedTitles::pssm_reads`) and of
+/// The subjects of `hit_list` that psiblast's PSSM includes (`pssm_includes`), in the Seq-aligns'
+/// order, in which the PSSM reads them by their Seq-align ids: the one producer of the PSSM's reads, of a database's subjects (`ListedTitles::pssm_reads`) and of
 /// the `-subject` records (`report_prep::RecordReads`).
 pub(super) fn pssm_included(
     hit_list: &BlastpHitList,
     inclusion_ethresh: f64,
-) -> impl Iterator<Item = (usize, &crate::algorithm::blastp::hsp::BlastpHspList)> + '_ {
+) -> impl Iterator<Item = &crate::algorithm::blastp::hsp::BlastpHspList> + '_ {
     let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
     hit_list.hsplist_array[..count]
         .iter()
-        .enumerate()
-        .filter(move |(_, hsp_list)| pssm_includes(hsp_list, inclusion_ethresh))
+        .filter(move |hsp_list| pssm_includes(hsp_list, inclusion_ethresh))
 }
 
 impl PssmReads {

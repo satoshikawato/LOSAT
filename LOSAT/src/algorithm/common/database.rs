@@ -3424,9 +3424,9 @@ impl BatchPrefetch {
     /// hit lists of a range of the call ([`subject_seq_aligns`]), and `fails` tells whether the
     /// prefetch of a range (numbered as the hit lists) would fail at one of its reported subjects
     /// whose lookup throws on the id and that the range's scope does not find as a query
-    /// ([`BatchPrefetch::prefetch_fails_in`]; [`BatchPrefetch::prefetch_fails_among`] where the
-    /// program refuses such a find), asked of the ranges that prefetch. A query of no range is
-    /// taken both as prefetched and as read one by one.
+    /// ([`BatchPrefetch::prefetch_fails_in`]; [`BatchPrefetch::prefetch_fails_among`] for the
+    /// programs that pass no finds, with its open case), asked of the ranges that prefetch. A query
+    /// of no range is taken both as prefetched and as read one by one.
     pub(crate) fn of(
         format: PrefetchFormat,
         queries: usize,
@@ -3652,9 +3652,15 @@ impl BatchPrefetch {
     /// Whether the prefetch of a batch whose reported subjects are `subjects` fails at one whose
     /// lookup throws on the id ([`batch_prefetch`]'s warning; `ParsedSubject::prefetch_fails`),
     /// before the scope's finds ([`BatchPrefetch::prefetch_fails_in`] with none): the gate of
-    /// [`BatchPrefetch::may_warn_among`], and the `fails` of [`BatchPrefetch::of`] of the programs
-    /// that refuse a subject with the id of a query wherever a batch's prefetch would read it
-    /// (BLASTX, TBLASTN, RPSTBLASTN: [`refuse_id_of_a_query`]), so that no find changes it.
+    /// [`BatchPrefetch::may_warn_among`], and the `fails` of [`BatchPrefetch::of`] of BLASTX,
+    /// TBLASTN and RPSTBLASTN, which pass no finds (`PrefetchQueries::found`: their found
+    /// subjects are refused where the reports read the subjects' records, line RG item X7-4).
+    /// Open case (review 1 S2 of line DBID item dlz-thr-f0): where the reports do not read them
+    /// (outfmt 18 with the prefetch on), NCBI's scope finds the query, so its prefetch neither
+    /// throws nor warns, where these programs write `Error pre-fetching sequence data`. Its owner
+    /// is whichever of line RG-KB's X7-3 PR-D (which produces these programs' finds) and line
+    /// DBID's dlz-thr-f0 reaches dev second: it passes the finds here, to `CallReads::found` and
+    /// to [`PrefetchQueries::finding`], with rows.
     pub(crate) fn prefetch_fails_among<'s>(
         subjects: impl IntoIterator<Item = Option<&'s crate::report::db_subject::ParsedSubject>>,
     ) -> bool {

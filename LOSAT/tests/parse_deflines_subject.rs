@@ -328,7 +328,8 @@ fn a_subject_s_version_beside_the_query_without_one_is_its_own_record() {
 // no sequence of a database or of the subject set: its reports show the title's first word in its
 // place and keep the id among `sall*` (NCBI BLAST+ 2.17.0, probe of 2026-12-23; the rows
 // `pd.ord.*` of `tests/outfmt0_manifest.tsv`). A query so named is still refused, in every run:
-// with `-db` NCBI's database loader finds it as the database's sequence n.
+// with `-db` NCBI's database loader finds it as the database's sequence n; how NCBI reads one
+// beside `-subject`, as here, is not compared.
 #[test]
 fn a_subject_named_as_a_database_ordinal_is_its_own_record() {
     for (program, query_letters, subject_letters) in PROGRAMS {

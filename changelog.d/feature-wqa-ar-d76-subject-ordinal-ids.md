@@ -3,4 +3,4 @@
   names no database sequence and no other subject). Named so alone, it is shown by the first word of its title in the
   id's place (`s1` of `>gnl|BL_ORD_ID|7 s1 subject one` in `sseqid`, `sacc` and `saccver`) with `gnl|BL_ORD_ID|7` kept
   in `sallseqid`, and outfmt 0 shows its title without an id; beside an accession or a local id, that id is shown,
-  and beside a GI, `gi|5|s1`. A query so named is still refused.
+  and beside a GI, `sseqid` shows `gi|5|s1` and the rest is as alone. A query so named is still refused.

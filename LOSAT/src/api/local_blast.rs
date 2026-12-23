@@ -1329,12 +1329,15 @@ impl Write for Posted {
 /// formats are searched apart, where two steps have one: the two searches of
 /// `ReportOutputs::search_apart`, or `api::run`'s searches of its groups and its joined archives'
 /// ends. Each one's place in the call goes into its search (`FormatRefusal::FailsCallAt`), and the
-/// errors with which their checks fail the call are noted by place (`failed`), so that the call
-/// fails with the error of the lowest place, as one search's `query_bioseq::per_format` of the
-/// formats in the call's order would (a refusal before the round's reports before one after
-/// them): the error of the first format, in the call's order, that fails alone (`after_step`). `steps`: the step of each place whose format fails the call, else `None`. A
-/// call whose formats that fail the call are all in one step (one of LOSAT Web, whose own format
-/// fails the call) has no `SpanCalls`: its searches see their refusals as they are.
+/// errors with which their checks fail the call are noted by place (`failed`). Each step fails
+/// with its own error, the one that its formats alone give at its own first check that refuses
+/// one of them, and the call fails with the error of the lowest place of those, a refusal before
+/// the round's reports before one after them (`key`, `after_step`): the error of one search's
+/// `query_bioseq::per_format` of the formats in the call's order where they meet their refusals
+/// at the same check, not always where they meet them at different checks of their steps.
+/// `steps`: the step of each place whose format fails the call, else `None`. A call whose formats
+/// that fail the call are all in one step (one of LOSAT Web, whose own format fails the call) has
+/// no `SpanCalls`: its searches see their refusals as they are.
 pub(crate) struct SpanCalls {
     failed: CallFailures,
     steps: Vec<Option<usize>>,
@@ -2090,13 +2093,14 @@ impl<'a> ReportOutputs<'a> {
     /// then its `-html` posts. The hit list and the observer's events, each query's statistics
     /// among them (`FormatObserver::query_stats`), are those of the search of the formats of one
     /// batch's scope, whose rows they mark. Each format's refusal is its own search's. The search
-    /// of the call's first format runs first. The call fails with the error of the formats' lowest
-    /// place that fails it, as one search's (`query_bioseq::per_format`: a refusal before the
-    /// round's reports before one after them), of its two searches (`SpanCalls`): an error of the
-    /// first search where no format of the later one that fails the call comes before it (the
-    /// later search does not run then), else the later search runs too and its error is the
-    /// call's where it comes before; an error that no format's check gave (the run's) is that of
-    /// its search's first format that fails the call (`SpanCalls::after_step`).
+    /// of the call's first format runs first. Of the errors with which its two searches fail the
+    /// call, each at its own first check that refuses one of its formats, the call fails with the
+    /// one of the lowest place (a refusal before the round's reports before one after them,
+    /// `SpanCalls`): an error of the first search where no format of the later one that fails the
+    /// call comes before it (the later search does not run then), else the later search runs too
+    /// and its error is the call's where it comes before; an error that no format's check gave
+    /// (the run's) is that of its search's first format that fails the call
+    /// (`SpanCalls::after_step`).
     fn search_apart(
         &mut self,
         search: &mut dyn FnMut(usize, &mut ReportOutputs<'_>) -> anyhow::Result<()>,

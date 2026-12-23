@@ -4338,13 +4338,15 @@ const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";
 // `ref|NP_000900.1|`) then ldo_g on `lda ldp`: outfmt 6 alone reads its first batch's reported
 // sequences one by one, and the lookup of `ref|NP_000002.1|` beside lda, which has no accession
 // table, throws there, which LOSAT refuses (outfmt 0 alone fails too, at that batch's prefetch,
-// with another error). Each search answers that lookup as its own formats' runs alone, and the call
-// fails with the alone error of its first format, in its order, that fails alone, as one search of
-// both in that order would: [0, 6] with outfmt 0's, although with the count options the tabular formats' search
-// goes first (`api::run`'s `search_groups`), whose error the call holds while the later search's
-// format may come before it; [6, 0] with outfmt 6's. The child also runs the rows of the same
-// kind for psiblast (also with the archive at rounds after the table), for BLASTN, and the known
-// difference of one search of both formats (`-num_descriptions 500`, tables first).
+// with another error). Each search answers that lookup as its own formats' runs alone, and of the
+// errors with which its searches fail (each its format's alone error), the call fails with that of
+// its first format in list order: [0, 6] with outfmt 0's, although with the count options the
+// search of the formats above 4 goes first (`api::run`'s `search_groups`), whose error the call
+// holds while the later search's format may come before it; [6, 0] with outfmt 6's. The child also
+// runs the rows of the same kind for psiblast (also with the archive at rounds after the table),
+// for BLASTN (where outfmt 0 alone fails at the `-db` sums check before the search, so [6, 0]
+// gives outfmt 6's error where one search of both in that order would give outfmt 0's), and the
+// known difference of one search of both formats (`-num_descriptions 500`, formats above 4 first).
 #[test]
 fn a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone() {
     if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
@@ -4494,8 +4496,8 @@ fn blastp_split_call_whose_lookup_throws() {
     );
     // A known difference of the rule of 2026-12-14 (pull request #2221's records): with
     // `-num_descriptions 500` both formats' hit list sizes are 500, so the call is one search,
-    // whose formats `search_groups` orders tables first, and that search gives the error of its
-    // first format that fails, outfmt 6's, in both orders.
+    // whose formats `search_groups` orders above 4 before 0 to 4, and that search gives the error
+    // of its first format that fails, outfmt 6's, in both orders.
     for (name, search) in [
         (
             "blastp nd500",

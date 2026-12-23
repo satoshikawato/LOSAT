@@ -34,6 +34,7 @@ pub fn losat_command() -> Command {
 
 /// A row of a `db_search_manifest` TSV: its id, program, kind, `db` cell, query, extra arguments
 /// (the `NAME=VALUE` words are the run's environment), outfmt and exit status.
+#[derive(Clone)]
 pub struct ManifestRow {
     pub row_id: String,
     pub program: String,

@@ -164,6 +164,9 @@ describe('windowmasker domain helpers', () => {
     });
     expect(mkDefault).toEqual(['windowmasker', '-mk_counts', '-in', 'genome.fa', '-out', 'wmasker.ascii']);
     expect(toolCommandWords(mkDefault)).toEqual(['losat', ...mkDefault]);
+    // A run with a BLASTDB (Format Archive's archive of a -db search of this session) shows it before losat, as a search does.
+    expect(toolCommandWords(['blast_formatter', '-archive', 'a.asn'], { blastdb: 'mydb' })).toEqual(['BLASTDB=mydb', 'losat', 'blast_formatter', '-archive', 'a.asn']);
+    expect(toolCommandWords(mkDefault, { blastdb: '' })).toEqual(['losat', ...mkDefault]);
 
     const mkStdout = buildWindowMaskerArgv({
       stage: 'mk_counts',

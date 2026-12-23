@@ -2,7 +2,7 @@
 //! (`LOSAT_X_TBNREAPIDX`, `src/algorithm/tblastn/kappa/x_reap_index.rs`) on a whole search.
 //!
 //! The switch is in the strict set (`src/utils/xswitch.rs`): on unless it is `0`. Every redo list of
-//! two HSPs or more takes the index (until 2026-12-13 only lists of 32 or more did; shorter ones kept
+//! two HSPs or more takes the index (before #2083 only lists of 32 or more did; shorter ones kept
 //! NCBI's loop, `s_HitlistReapContained`, `blast_kappa.c` 224-273, which `=0` runs). The kept HSPs are
 //! the loop's (the unit tests of `x_reap_index.rs` compare them on random lists), so the property
 //! under test is that the report does not depend on the switch; that reports equal NCBI's is the

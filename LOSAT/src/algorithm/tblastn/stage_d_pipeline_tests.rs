@@ -3599,8 +3599,8 @@ fn the_redo_lpt_order_takes_the_wanted_matches_largest_first() {
 // same chunk (`Some(run(match))` where wanted, `None` elsewhere, by index), runs each wanted
 // match once, and gives each task one worker of its own; also when a match runs nested
 // parallel work, where a thread that waits in it may run another task's loop. The chunks
-// include those with no match and with one match to redo (which took the `par_iter` until
-// 2026-12-13).
+// include those with no match and with one match to redo (which took the `par_iter` before
+// #2083).
 #[cfg(feature = "parallel")]
 #[test]
 fn the_redo_lpt_scope_returns_the_par_iter_results_by_index() {
@@ -3717,5 +3717,83 @@ fn a_serial_loop_frees_its_kept_frames_when_it_ends() {
         assert_eq!(x_kept_frames(), usize::from(!x_loop_free_on()));
     })
     .join()
+    .unwrap();
+}
+
+// LOSAT_X_TBNLOOPFREE on whole searches: the thread whose loop over the subjects ends frees what
+// it kept between subjects, in the serial loop (one thread) and as the owner of the flow (two
+// threads, several subjects: the thread that calls the search inside the pool reduces the
+// chunks and is the owner). A frame kept before the search stands for what the thread keeps: it
+// is gone when the search returns, and with `=0` the thread keeps frames. 40 subjects of 300
+// bases: a chunk of the flow at two threads may hold 376 bases (one subject), so no subject runs
+// its units on the pool and each plan gives its frames back on the thread that made it.
+#[test]
+fn a_search_frees_what_its_loop_kept_when_the_loop_ends() {
+    use crate::algorithm::tblastn::x_subject_translate::{x_kept_frames, x_reuse_frame};
+    let queries = vec![b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ".to_vec()];
+    let subjects: Vec<Vec<u8>> = (0..40usize)
+        .map(|n| {
+            (0..300usize)
+                .map(|i| b"ACGT"[(i * 7 + i / 3 + i / 11 + n) % 4])
+                .collect()
+        })
+        .collect();
+    let seg = SegParams::default();
+    let profile = LocalStageDProfile {
+        max_intron_length: 0,
+        seg: Some(&seg),
+        soft_masking: false,
+        mask_lowercase: false,
+        genetic_code: 1,
+        expect_value: 10.0,
+        max_target_seqs: 500,
+        query_records: &[],
+        query_repeats: (None, 0),
+        subject_set: Default::default(),
+        engine_positives: false,
+        culling_limit: 0,
+        best_hit: None,
+        subject_besthit: false,
+        pssm: None,
+        fetch_excluded: None,
+        query_cov_hsp_perc: 0.0,
+    };
+    let slices = subject_slices(&subjects);
+    // The serial loop: one thread.
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            x_reuse_frame(vec![0; 64]);
+            assert_eq!(x_kept_frames(), 1);
+            run_local_for_report(
+                &queries,
+                &slices,
+                profile,
+                BlastCompoAdjustMode::CompositionMatrixAdjust,
+                true,
+                LocalStageDScoring::default(),
+            )
+            .unwrap();
+            assert_eq!(x_kept_frames() == 0, x_loop_free_on(), "the serial loop");
+        });
+    });
+    // The owner of the flow: two threads.
+    #[cfg(feature = "parallel")]
+    crate::utils::threading::with_search_pool(2, "tblastn", |pool| {
+        pool.install(|| {
+            x_reuse_frame(vec![0; 64]);
+            assert_eq!(x_kept_frames(), 1);
+            x_run_local_for_report_in_pool(
+                &queries,
+                SubjectLetters::Records(&slices),
+                profile,
+                BlastCompoAdjustMode::CompositionMatrixAdjust,
+                true,
+                LocalStageDScoring::default(),
+                pool,
+            )?;
+            assert_eq!(x_kept_frames() == 0, x_loop_free_on(), "the flow's owner");
+            Ok(())
+        })
+    })
     .unwrap();
 }

@@ -166,10 +166,10 @@ fn a_stage_lets_a_subject_go_after_its_last_match_with_the_same_reports() {
 
 /// `LOSAT_X_TBNLOOPFREE`: a thread frees the buffers it kept between subjects and its block of the
 /// sequence file when its loop over the subjects ends, and makes new ones for the next query
-/// batch; in the flow its block goes with each chunk of subjects (was `LOSAT_X_TBNPLANCUT`, merged
-/// 2026-12-13). The reports are those of the buffers and blocks kept (`=0`), with
+/// batch; in the flow its block goes with each chunk of subjects (was `LOSAT_X_TBNPLANCUT`). The
+/// reports are those of the buffers and blocks kept (`=0`), with
 /// composition-based statistics and without: one query batch on one thread (the serial loop,
-/// since 2026-12-13) and in the flow, and several batches (`BATCH_SIZE` 2000: 6 batches, 5000: 3)
+/// since #2083) and in the flow, and several batches (`BATCH_SIZE` 2000: 6 batches, 5000: 3)
 /// on one thread, at 2 to 8 threads, and at 4 and 8 threads with and without pools of their own.
 #[test]
 fn buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports() {

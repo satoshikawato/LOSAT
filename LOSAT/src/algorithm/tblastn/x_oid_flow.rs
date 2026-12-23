@@ -77,8 +77,8 @@ struct XWaitStats {
 
 /// No NCBI counterpart (scheduling only): how long a waiting thread of the flow that found no job
 /// of the pool waits for a change of the flow before it looks for a job again (`wait`). A
-/// constant since 2026-12-13 (the variable gave 2 to 1,000,000 us; 1,000 us gave the same times
-/// as 100 us, #421).
+/// constant (the variable `LOSAT_X_TBNFLOWHELP` gave 2 to 1,000,000 us before #2083; 1,000 us gave
+/// the same times as 100 us, #421).
 const X_FLOW_HELP_WAIT: Duration = Duration::from_micros(100);
 
 /// LOSAT_X_TBNFLOWHELP, in the strict set (on unless `=0`): a thread that waits in the flow runs

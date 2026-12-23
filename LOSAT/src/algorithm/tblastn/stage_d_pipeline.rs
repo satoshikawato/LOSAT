@@ -2674,7 +2674,7 @@ unsafe impl<S: Send> Send for XRedoWorker<S> {}
 /// EXPERIMENT (LOSAT_X_TBNREDOLPT): a switch of the strict set (`utils/xswitch.rs`), on unless
 /// it is `0`. It acts wherever the redo runs on the search pool (two or more threads, two or more
 /// matches), at any thread count, on every chunk (one with fewer than two matches to redo took the
-/// `par_iter` until 2026-12-13). (A limit of 16 threads, set while the reap of `kappa.rs` was
+/// `par_iter` before #2083). (A limit of 16 threads, set while the reap of `kappa.rs` was
 /// quadratic, came off with `LOSAT_X_TBNREAPIDX`: `docs/agents/diagnostics.md`.)
 #[cfg(feature = "parallel")]
 fn x_tbn_redo_lpt() -> bool {
@@ -3745,7 +3745,7 @@ impl PreliminarySink for PrelimBestHit {
 /// LOSAT_X_TBNLOOPFREE, in the strict set (on unless `=0`): whether a thread frees what it keeps
 /// between subjects when its loop over the subjects ends (`x_loop_free`), and whether a thread's
 /// search of a chunk of the flow lets its block of the database's subjects go with the chunk
-/// (`x_db_stream::x_plan_chunk`; was LOSAT_X_TBNPLANCUT until 2026-12-13).
+/// (`x_db_stream::x_plan_chunk`; was LOSAT_X_TBNPLANCUT).
 pub(super) fn x_loop_free_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNLOOPFREE"))

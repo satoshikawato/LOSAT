@@ -287,7 +287,7 @@ fn cases() -> Vec<Case> {
 /// - `LOSAT_X_TBNBATCHRULE`: new only where a batch is searched on its own (`batch1_sub`,
 ///   `warn_sub`).
 /// - `LOSAT_X_TBNOWNPOOLS`: new in the multi-batch cases below (ref only in `batch1_sub` and
-///   `warn_sub`). `LOSAT_X_TBNFLOWHELP` (class always since 2026-12-13): it acts in every wait of
+///   `warn_sub`). `LOSAT_X_TBNFLOWHELP` (class always): it acts in every wait of
 ///   the subject flow, which runs in the multi-batch cases below and not in `batch1_sub` and
 ///   `warn_sub`. `batches_sub_bin` is `batches_sub`'s search and is left out.
 /// - `LOSAT_X_TBNKEEPFEW` is not here: with `-subject` and these inputs the default run reaches

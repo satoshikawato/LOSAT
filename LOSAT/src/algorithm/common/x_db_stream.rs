@@ -37,10 +37,12 @@
 //!   (`XDbStream::with_block`): each thread keeps the last block it used, and a block that another
 //!   thread holds or reads is not read again. The threads that hand out the sequences one at a
 //!   time read each block about once, and the error of a failed read (the text of a damaged block
-//!   names the block's bytes) does not depend on the threads or their order. A thread that
-//!   searches a chunk of subjects (`x_plan_chunk`) lets its block go with the chunk, and a thread
-//!   whose loop over the subjects ends lets it go then (`x_plan_release`); the threads of the
-//!   neighbouring chunks share the block that the chunk's end cuts across.
+//!   names the block's bytes) does not depend on the threads or their order. A TBLASTN thread
+//!   that searches a chunk of subjects (`x_plan_chunk`) lets its block go with the chunk, and a
+//!   TBLASTN thread whose loop over the subjects ends lets it go then (`x_plan_release`, called
+//!   by `tblastn::stage_d_pipeline::x_loop_free` only); the threads of the neighbouring chunks
+//!   share the block that the chunk's end cuts across. A TBLASTX thread keeps its block until its
+//!   next read of another block, its thread's end or the stream's drop (the calling thread's).
 //! - A long sequence (a block of its own) is read once while anything holds it: the stages and
 //!   the query batches that run at the same time share it, and a thread that asks for it while
 //!   another reads it waits for that read (`XDbStream::read_shared`). With more than one thread
@@ -1118,8 +1120,8 @@ impl Drop for XPlanChunk {
 /// block cut at a chunk's end would be the thread's own read. Chunks nest when a thread that waits
 /// runs another flow's loop (query batches side by side): the inner one's end lets the outer block
 /// go, and the outer chunk takes the block of its next sequence again. TBLASTN's flow takes it
-/// unless `LOSAT_X_TBNLOOPFREE=0` (`x_oid_flow::XOidFlow::search_chunk`; until 2026-12-13 the
-/// switch `LOSAT_X_TBNPLANCUT`, merged into that one).
+/// unless `LOSAT_X_TBNLOOPFREE=0` (`x_oid_flow::XOidFlow::search_chunk`; was the switch
+/// `LOSAT_X_TBNPLANCUT`, merged into that one).
 #[cfg(any(feature = "parallel", test))]
 pub(crate) fn x_plan_chunk() -> XPlanChunk {
     XPlanChunk(())

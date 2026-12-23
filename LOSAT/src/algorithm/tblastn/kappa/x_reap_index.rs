@@ -10,7 +10,7 @@
 //! of the same context and frame, contains both of its end points (`CONTAINED_IN_HSP`,
 //! `blast_hits_priv.h` 65-70) and scores at least as much; it does not depend on the order the
 //! earlier HSPs are met in, so the index may meet them in any order. Every list of two HSPs or
-//! more takes the index (since 2026-12-13; until then lists shorter than 32 HSPs kept NCBI's loop);
+//! more takes the index (before #2083 lists shorter than 32 HSPs kept NCBI's loop);
 //! `LOSAT_X_TBNREAPIDX=0` runs NCBI's loop (`reap_keep` in `kappa.rs`).
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -54,6 +54,9 @@ fn contains(outer: &GappedHsp, inner: &GappedHsp) -> bool {
 /// Whether each HSP of `hsps` is kept by the reap (`reap_keep` in `kappa.rs`), from the index.
 #[inline(never)]
 pub(super) fn x_reap_keep(hsps: &[(usize, GappedHsp)]) -> Vec<bool> {
+    // A unit test counts the reaps of its thread that took the index.
+    #[cfg(test)]
+    tests::X_INDEXED.with(|count| count.set(count.get() + 1));
     let mut keep = vec![true; hsps.len()];
     // (context, frame, subject start, position in `hsps`) of each HSP kept so far.
     let mut by_start: BTreeSet<(usize, i8, i32, usize)> = BTreeSet::new();

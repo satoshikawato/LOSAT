@@ -1,0 +1,67 @@
+# Rows of6_loc_db_mixalt_e2_sseqid and of10_bl2_mixalt_s1_ids (line WQA-AR item D75, agent I-D75i of ad-WQA-AR-39, 2026-12-23): NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine, every run under unshare -cn, each run twice with identical bytes, rc 0, stderr empty. e2: a database subject's sseqid prints the decided type (EMBL), its sallseqid and saccver keep the definition line's; s1: every id field of the first -subject Bioseq's type.
+of6_loc_db_mixalt_e2_sseqid	-archive in/db_mixalt_e2.asn -outfmt "6 qseqid sseqid sallseqid saccver"
+of10_bl2_mixalt_s1_ids	-archive in/bl2_mixalt_s1.asn -outfmt "10 qseqid sseqid sacc saccver sallseqid sallacc"
+# Rows d75_* (line WQA-AR item D75, ad-WQA-AR-31, 2026-12-14): NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine, every run under unshare -rn, each run twice with identical bytes, rc 0 in every row. in/d75_jn.asn is NCBI's own archive of `blastn -subject -parse_deflines -outfmt 11` of gb||OTHER, gb||LOCUSY and emb||LOCUSY (its archive writer lists the joined emb record as a byte-identical second copy of gb||LOCUSY; the third Seq-align names emb||LOCUSY); the other inputs are that file with the second -subject Bioseq of gb||LOCUSY edited by hand (ttl: another title; let: one letter inside the alignment; r: the edited copy first; _gb: the third Seq-align names gb||LOCUSY; threet, threetm: a third copy), and acc_*: the same with the accession AB000011 in versions 2 and 3 (the Seq-aligns without a version) and with gb and emb of one version. The scope finds the first added of the Bioseqs that hold an id's handle, with its title and letters, whether the others are equal to it or not: every format shows the first copy's.
+d75_jn_0	-archive in/d75_jn.asn -outfmt 0
+d75_jn_1	-archive in/d75_jn.asn -outfmt 1
+d75_jn_5	-archive in/d75_jn.asn -outfmt 5
+d75_jn_6s	-archive in/d75_jn.asn -outfmt '6 qseqid sseqid stitle sallseqid'
+d75_jn_6l	-archive in/d75_jn.asn -outfmt '6 sseqid sseq'
+d75_jn_15	-archive in/d75_jn.asn -outfmt 15
+d75_ttl_0	-archive in/d75_ttl.asn -outfmt 0
+d75_ttl_5	-archive in/d75_ttl.asn -outfmt 5
+d75_ttl_6l	-archive in/d75_ttl.asn -outfmt '6 sseqid sseq'
+d75_ttl_gb_0	-archive in/d75_ttl_gb.asn -outfmt 0
+d75_ttl_gb_6l	-archive in/d75_ttl_gb.asn -outfmt '6 sseqid sseq'
+d75_ttlr_0	-archive in/d75_ttlr.asn -outfmt 0
+d75_ttlr_5	-archive in/d75_ttlr.asn -outfmt 5
+d75_ttlr_6l	-archive in/d75_ttlr.asn -outfmt '6 sseqid sseq'
+d75_let_0	-archive in/d75_let.asn -outfmt 0
+d75_let_5	-archive in/d75_let.asn -outfmt 5
+d75_let_6l	-archive in/d75_let.asn -outfmt '6 sseqid sseq'
+d75_let_gb_0	-archive in/d75_let_gb.asn -outfmt 0
+d75_let_gb_6l	-archive in/d75_let_gb.asn -outfmt '6 sseqid sseq'
+d75_letr_0	-archive in/d75_letr.asn -outfmt 0
+d75_letr_5	-archive in/d75_letr.asn -outfmt 5
+d75_letr_6l	-archive in/d75_letr.asn -outfmt '6 sseqid sseq'
+d75_threet_0	-archive in/d75_threet.asn -outfmt 0
+d75_threet_6l	-archive in/d75_threet.asn -outfmt '6 sseqid sseq'
+d75_threetm_0	-archive in/d75_threetm.asn -outfmt 0
+d75_threetm_6l	-archive in/d75_threetm.asn -outfmt '6 sseqid sseq'
+d75_acc_v3ne_0	-archive in/d75_acc_v3ne.asn -outfmt 0
+d75_acc_v3ne_6l	-archive in/d75_acc_v3ne.asn -outfmt '6 sseqid sseq'
+d75_acc_v3ner_0	-archive in/d75_acc_v3ner.asn -outfmt 0
+d75_acc_v3ner_6l	-archive in/d75_acc_v3ner.asn -outfmt '6 sseqid sseq'
+d75_acc_v23_0	-archive in/d75_acc_v23.asn -outfmt 0
+d75_acc_v23_6l	-archive in/d75_acc_v23.asn -outfmt '6 sseqid sseq'
+d75_acc_v3e3_0	-archive in/d75_acc_v3e3.asn -outfmt 0
+d75_acc_v3e3_6l	-archive in/d75_acc_v3e3.asn -outfmt '6 sseqid sseq'
+d75_acc_v3e3r_0	-archive in/d75_acc_v3e3r.asn -outfmt 0
+d75_acc_v3e3r_6l	-archive in/d75_acc_v3e3r.asn -outfmt '6 sseqid sseq'
+# Rows d75_lnum_0 to d75_xid2_11 (line WQA-AR item D75, review round 1 of ad-WQA-AR-36, 2026-12-22): NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine, every run under unshare -cn, each run twice with identical bytes, rc 0 in every row (the review's own NCBI runs of the same archives gave the same bytes). in/d75_lnum.asn, d75_lnumr.asn, d75_gnum.asn, d75_accn.asn and d75_accnr.asn are in/d75_ttl.asn whose two -subject Bioseqs after gb||OTHER have other titles, other letters and two ids that NCBI matches to each other, the second Seq-align naming one and the third the other (lnum: local id 5 and local str "5", the Seq-aligns of str "5" then id 5; lnumr: id 5 then str "5"; gnum: a general tag id 7 and str "7", the Seq-aligns of str then id; accn: gb|AB000011.3| and gb|AB000011.3|LOCUSY, the Seq-aligns in that order; accnr: the other order): every lookup of either form finds the Bioseq that the run's first lookup of the two found, which LOSAT does not model, and refuses (REFUSED_ROWS). in/d75_xid2.asn: the second copy of gb||LOCUSY with another title and other letters and the id lcl|two besides, which the third Seq-align names. The _11 rows: NCBI's archive writes each -subject place as the first added Bioseq of its best id.
+d75_lnum_0	-archive in/d75_lnum.asn -outfmt 0
+d75_lnum_6sl	-archive in/d75_lnum.asn -outfmt '6 qseqid sseqid stitle sallseqid slen sseq'
+d75_lnumr_0	-archive in/d75_lnumr.asn -outfmt 0
+d75_lnumr_6sl	-archive in/d75_lnumr.asn -outfmt '6 qseqid sseqid stitle sallseqid slen sseq'
+d75_gnum_0	-archive in/d75_gnum.asn -outfmt 0
+d75_gnum_6sl	-archive in/d75_gnum.asn -outfmt '6 qseqid sseqid stitle sallseqid slen sseq'
+d75_accn_0	-archive in/d75_accn.asn -outfmt 0
+d75_accn_6sl	-archive in/d75_accn.asn -outfmt '6 qseqid sseqid stitle sallseqid slen sseq'
+d75_accnr_0	-archive in/d75_accnr.asn -outfmt 0
+d75_accnr_6sl	-archive in/d75_accnr.asn -outfmt '6 qseqid sseqid stitle sallseqid slen sseq'
+d75_lnum_11	-archive in/d75_lnum.asn -outfmt 11
+d75_jn_11	-archive in/d75_jn.asn -outfmt 11
+d75_ttl_11	-archive in/d75_ttl.asn -outfmt 11
+d75_ttl_gb_11	-archive in/d75_ttl_gb.asn -outfmt 11
+d75_ttlr_11	-archive in/d75_ttlr.asn -outfmt 11
+d75_let_11	-archive in/d75_let.asn -outfmt 11
+d75_let_gb_11	-archive in/d75_let_gb.asn -outfmt 11
+d75_letr_11	-archive in/d75_letr.asn -outfmt 11
+d75_threet_11	-archive in/d75_threet.asn -outfmt 11
+d75_threetm_11	-archive in/d75_threetm.asn -outfmt 11
+d75_acc_v3ne_11	-archive in/d75_acc_v3ne.asn -outfmt 11
+d75_acc_v3ner_11	-archive in/d75_acc_v3ner.asn -outfmt 11
+d75_acc_v23_11	-archive in/d75_acc_v23.asn -outfmt 11
+d75_acc_v3e3_11	-archive in/d75_acc_v3e3.asn -outfmt 11
+d75_acc_v3e3r_11	-archive in/d75_acc_v3e3r.asn -outfmt 11
+d75_xid2_11	-archive in/d75_xid2.asn -outfmt 11

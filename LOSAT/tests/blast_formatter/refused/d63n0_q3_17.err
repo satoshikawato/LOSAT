@@ -1,0 +1,1 @@
+Error: a BLAST archive on which NCBI BLAST+ has no defined result (the position of a SAM record of an alignment without segments, a signed overflow) is not supported by LOSAT's BLAST_FORMATTER

@@ -1,0 +1,126 @@
+# Rows of line WQA item D63-n0 (blast_formatter: Seq-aligns without segments), in the row form of ../cases.tsv (wkf_mtl_nd1na1_np0, named below, is a row of ../cases.tsv).
+# Rows from wkf_r10_n0_nd1na1_sp1 on (line WQA item D63-n0, review r10 of the D63 line, ad-WQA-83, 2026-12-23): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -cn, BLAST_USAGE_REPORT=false), each run twice with identical bytes (web-qa-20261119/fix-d63/n0/probe.py). Inputs are in/wkf_mtl.asn with hit 2 (gb|ABXY|NAMEY) edited: in/wkf_r10_n0.asn = a Dense-seg of no segment (numseg 0, no starts, lens or strands); in/wkf_r10_dd.asn = a Dense-diags of none. Where the report never reads that hit (past max(-num_descriptions, -num_alignments) without a sort, or sorted by -sorthits 1 or 2, which compare scores, or by -sorthsps 1 to 4, which compare no HSP of a hit of one) NCBI writes the bytes of wkf_mtl_nd1na1_np0, the prefetch warning of the hit's range besides (_pf); where it reads the hit's range (the description table, -sorthits 4, the XML, XML2 and JSON reports) or the tabular row's columns, NCBI's exception ends the report or the hit, as for a row without letters; where it reads the last segment (the pairwise display of -outfmt 0, the length of -sorthits 3) NCBI's run crashes and LOSAT refuses (refused/); the rows of D63-n0's review r1 (below) add SAM, the query-anchored displays and a Disc-seg. The Dense-diags of none throws at the Seq-id of its row in every form. A tabular row reads first what its fields need: the lengths (the default fields, -outfmt 10) stop at row 0's end, a query start or end at row 0's start, a subject start, end or strand at row 1's start (np0_6qs, np0_6ss, np0_7qs), and fields that read no column of the alignment (np0_6ev) write the whole report; the JSON and XML2 files of -outfmt 13 and 14 do not catch the start of row 0 and end the run with both files empty.
+wkf_r10_n0_nd1na1_sp1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -sorthsps 1 -outfmt 0
+wkf_r10_n0_m1_sp1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -max_target_seqs 1 -sorthsps 1 -outfmt 0
+wkf_r10_n0_nd1na1_sh1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -sorthits 1 -outfmt 0
+wkf_r10_n0_nd1na1_sh2	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -sorthits 2 -outfmt 0
+wkf_r10_n0_nd1na1_sh3	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -sorthits 3 -outfmt 0
+wkf_r10_n0_nd1na1_sh4	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -sorthits 4 -outfmt 0
+wkf_r10_n0_nd1na1_sp2	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -sorthsps 2 -outfmt 0
+wkf_r10_n0_nd1na1_sp3	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -sorthsps 3 -outfmt 0
+wkf_r10_n0_nd1na1_sp4	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -sorthsps 4 -outfmt 0
+wkf_r10_n0_nd1na1_ns	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 0
+wkf_r10_n0_nd1na1_sp1_pf	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -sorthsps 1 -outfmt 0
+wkf_r10_n0_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 0
+wkf_r10_n0_pf	-archive in/wkf_r10_n0.asn -outfmt 0
+wkf_r10_n0_nd2na1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 2 -num_alignments 1 -outfmt 0
+wkf_r10_n0_nd1na2	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 2 -outfmt 0
+wkf_r10_n0_pf_0	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 0
+wkf_r10_n0_pf_1	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 1
+wkf_r10_n0_pf_2	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 2
+wkf_r10_n0_pf_3	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 3
+wkf_r10_n0_pf_4	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 4
+wkf_r10_n0_pf_5	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 5
+wkf_r10_n0_pf_6	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 6
+wkf_r10_n0_pf_7	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 7
+wkf_r10_n0_pf_8	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 8
+wkf_r10_n0_pf_9	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 9
+wkf_r10_n0_pf_10	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 10
+wkf_r10_n0_pf_11	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 11
+wkf_r10_n0_pf_12	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 12
+wkf_r10_n0_pf_13	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 13 -out @OUT@/o.json
+wkf_r10_n0_pf_14	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 14 -out @OUT@/o.xml
+wkf_r10_n0_pf_15	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 15
+wkf_r10_n0_pf_16	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 16
+wkf_r10_n0_pf_17	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 17
+wkf_r10_n0_pf_18	-archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 1 -outfmt 18
+wkf_r10_n0_np0_5	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 5
+wkf_r10_n0_np0_6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 6
+wkf_r10_n0_np0_7	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 7
+wkf_r10_n0_np0_8	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 8
+wkf_r10_n0_np0_11	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 11
+wkf_r10_n0_np0_12	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 12
+wkf_r10_n0_np0_15	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 15
+wkf_r10_n0_np0_16	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 16
+wkf_r10_n0_np0_17	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 17
+wkf_r10_n0_np0_18	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 18
+wkf_r10_n0_np0_10	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 10
+wkf_r10_n0_np0_13	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 13 -out @OUT@/n0.json
+wkf_r10_n0_np0_14	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt 14 -out @OUT@/n0.xml
+wkf_r10_n0_np0_6qs	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt '6 qseqid sseqid qstart'
+wkf_r10_n0_np0_6ss	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt '6 qseqid sseqid send sstrand'
+wkf_r10_n0_np0_6ev	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt '6 qseqid sseqid evalue bitscore qcovhsp'
+wkf_r10_n0_np0_7qs	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -outfmt '7 qseqid sseqid qend'
+wkf_r10_dd_nd1na1_sp1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -sorthsps 1 -outfmt 0
+wkf_r10_dd_m1_sp1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -max_target_seqs 1 -sorthsps 1 -outfmt 0
+wkf_r10_dd_nd1na1_sh1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -sorthits 1 -outfmt 0
+wkf_r10_dd_nd1na1_sh2	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -sorthits 2 -outfmt 0
+wkf_r10_dd_nd1na1_sh3	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -sorthits 3 -outfmt 0
+wkf_r10_dd_nd1na1_sh4	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -sorthits 4 -outfmt 0
+wkf_r10_dd_nd1na1_sp2	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -sorthsps 2 -outfmt 0
+wkf_r10_dd_nd1na1_sp3	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -sorthsps 3 -outfmt 0
+wkf_r10_dd_nd1na1_sp4	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -sorthsps 4 -outfmt 0
+wkf_r10_dd_nd1na1_ns	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 0
+wkf_r10_dd_nd1na1_sp1_pf	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -sorthsps 1 -outfmt 0
+wkf_r10_dd_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -outfmt 0
+wkf_r10_dd_pf	-archive in/wkf_r10_dd.asn -outfmt 0
+wkf_r10_dd_nd2na1	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -num_descriptions 2 -num_alignments 1 -outfmt 0
+wkf_r10_dd_nd1na2	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 2 -outfmt 0
+wkf_r10_dd_pf_0	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 0
+wkf_r10_dd_pf_1	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 1
+wkf_r10_dd_pf_2	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 2
+wkf_r10_dd_pf_3	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 3
+wkf_r10_dd_pf_4	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 4
+wkf_r10_dd_pf_5	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 5
+wkf_r10_dd_pf_6	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 6
+wkf_r10_dd_pf_7	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 7
+wkf_r10_dd_pf_8	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 8
+wkf_r10_dd_pf_9	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 9
+wkf_r10_dd_pf_10	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 10
+wkf_r10_dd_pf_11	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 11
+wkf_r10_dd_pf_12	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 12
+wkf_r10_dd_pf_13	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 13 -out @OUT@/o.json
+wkf_r10_dd_pf_14	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 14 -out @OUT@/o.xml
+wkf_r10_dd_pf_15	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 15
+wkf_r10_dd_pf_16	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 16
+wkf_r10_dd_pf_17	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 17
+wkf_r10_dd_pf_18	-archive in/wkf_r10_dd.asn -num_descriptions 1 -num_alignments 1 -outfmt 18
+wkf_r10_dd_np0_5	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -outfmt 5
+wkf_r10_dd_np0_6	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -outfmt 6
+wkf_r10_dd_np0_7	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -outfmt 7
+wkf_r10_dd_np0_8	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -outfmt 8
+wkf_r10_dd_np0_11	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -outfmt 11
+wkf_r10_dd_np0_12	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -outfmt 12
+wkf_r10_dd_np0_15	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -outfmt 15
+wkf_r10_dd_np0_16	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -outfmt 16
+wkf_r10_dd_np0_17	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -outfmt 17
+wkf_r10_dd_np0_18	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_dd.asn -outfmt 18
+# Rows of line WQA item D63-n0, review r1 (R-D63n0-1, ad-WQA-85; rows staged by I-D63n0n, ad-WQA-89, 2026-12-23): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -cn, BLAST_USAGE_REPORT=false), each run twice with identical bytes (web-qa-20261119/fix-d63/n0/rv1/probe_rv.py). Inputs: in/d63n0_mx_n0.asn = tests/fixtures/archive_read/blastn_subject_mixnh.asn (BLASTN, -subject) with Subject_7's Dense-seg made one of no segment (numseg 0, no starts or lens), as run_tests' mixnh_denseg(1) does; d63n0_mx_n0s.asn the same with a set but empty list of strands; d63n0_mx_n0h2.asn Subject_7 a hit of two HSPs, the one of no segment first; d63n0_mx_first.asn that Seq-align the first hit of Query_2; d63n0_mx_q3.asn the only Seq-align of Query_3; d63n0_mx_disc.asn and d63n0_mx_disc2.asn Subject_7 a Disc-seg of [no segment, normal] and [normal, no segment]. SAM (-outfmt 17): the sort of a query's records reads the query row's stop, NCBI's exception "Row is empty" (exit status 255, nothing written); a lone record's position is INT_MAX + 1 in int, a signed overflow, refused (d63n0_q3_17). The query-anchored displays (-outfmt 1 to 4) add the Seq-align of no segment to the mix without a row and write the section as without it (exit status 0); the one-line descriptions read its query range first ("Row is empty", 255, d63n0_mx_3_nd2na1, d63n0_f_0_nd1na1); a frame group of no other Seq-align is merged with no match, NCBI's null read (SIGSEGV), refused before the object's first byte (d63n0_q3_3_nd0). The XML report of the empty list of strands is refused after the queries before it (d63n0_s_5). A Disc-seg reads its sub-alignment of no segment as a Dense-seg of none: the rows where NCBI's result is defined. Review r2 (R-D63n0r2, ad-WQA-90, 2026-12-24): under SR nothing is sorted and NCBI writes the record of no segment at INT_MAX + 1, refused (d63n0_mx_17sr); d63n0_mx_two_n0_evint.asn = d63n0_mx_n0.asn with Subject_9's Dense-seg also of no segment and Subject_7's e_value an int, d63n0_mx_n0_evint_a.asn = d63n0_mx_n0.asn with Subject_9's e_value an int, d63n0_mx_n0_evint_b.asn that with the Seq-aligns of Subject_7 and Subject_1 swapped: the sort's first comparison that throws decides, the start of a record of no segment ("Row is empty", 255) or the scores of the record of the int e_value (the archive's error, exit status 1).
+d63n0_mx_17	-archive in/d63n0_mx_n0.asn -outfmt 17
+d63n0_mx_17_m1	-archive in/d63n0_mx_n0.asn -max_target_seqs 1 -outfmt 17
+d63n0_h2_17	-archive in/d63n0_mx_n0h2.asn -outfmt 17
+d63n0_f_17	-archive in/d63n0_mx_first.asn -outfmt 17
+d63n0_s_17	-archive in/d63n0_mx_n0s.asn -outfmt 17
+d63n0_q3_17	-archive in/d63n0_mx_q3.asn -outfmt 17
+d63n0_mx_1_nd1na2	-archive in/d63n0_mx_n0.asn -num_descriptions 1 -num_alignments 2 -outfmt 1
+d63n0_mx_2_nd1na2	-archive in/d63n0_mx_n0.asn -num_descriptions 1 -num_alignments 2 -outfmt 2
+d63n0_mx_3_nd1na2	-archive in/d63n0_mx_n0.asn -num_descriptions 1 -num_alignments 2 -outfmt 3
+d63n0_mx_4_nd1na2	-archive in/d63n0_mx_n0.asn -num_descriptions 1 -num_alignments 2 -outfmt 4
+d63n0_mx_3_nd0na2	-archive in/d63n0_mx_n0.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d63n0_mx_3_sh1_na2	-archive in/d63n0_mx_n0.asn -num_descriptions 1 -num_alignments 2 -sorthits 1 -outfmt 3
+d63n0_mx_3h_nd1na2	-archive in/d63n0_mx_n0.asn -html -num_descriptions 1 -num_alignments 2 -outfmt 3
+d63n0_s_3_nd1na2	-archive in/d63n0_mx_n0s.asn -num_descriptions 1 -num_alignments 2 -outfmt 3
+d63n0_p_1_nd1na2	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 2 -outfmt 1
+d63n0_p_3_nd1na2	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkf_r10_n0.asn -num_descriptions 1 -num_alignments 2 -outfmt 3
+d63n0_mx_3_nd2na1	-archive in/d63n0_mx_n0.asn -num_descriptions 2 -num_alignments 1 -outfmt 3
+d63n0_f_0_nd1na1	-archive in/d63n0_mx_first.asn -num_descriptions 1 -num_alignments 1 -outfmt 0
+d63n0_q3_3_nd0	-archive in/d63n0_mx_q3.asn -num_descriptions 0 -outfmt 3
+d63n0_s_5	-archive in/d63n0_mx_n0s.asn -outfmt 5
+d63n0_disc_6ev	-archive in/d63n0_mx_disc.asn -outfmt '6 sseqid evalue'
+d63n0_disc_6	-archive in/d63n0_mx_disc.asn -outfmt 6
+d63n0_disc_0_nd2na1	-archive in/d63n0_mx_disc.asn -num_descriptions 2 -num_alignments 1 -outfmt 0
+d63n0_disc2_0_nd2na1	-archive in/d63n0_mx_disc2.asn -num_descriptions 2 -num_alignments 1 -outfmt 0
+d63n0_mx_17sr	-archive in/d63n0_mx_n0.asn -outfmt '17 SR'
+d63n0_two_n0_evint_17	-archive in/d63n0_mx_two_n0_evint.asn -outfmt 17
+d63n0_evint_a_17	-archive in/d63n0_mx_n0_evint_a.asn -outfmt 17
+d63n0_evint_b_17	-archive in/d63n0_mx_n0_evint_b.asn -outfmt 17

@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 200] = [
+static REFUSED_ROWS: [RefusedRow; 204] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2702,6 +2702,47 @@ static REFUSED_ROWS: [RefusedRow; 200] = [
         ncbi_status: 139,
         ncbi_err: "Examining 5 or more matches",
         losat_err: "the last segment of an alignment without one",
+    },
+    // D63-n0's review r1 (cases.d/d63-n0.tsv): a query-anchored section whose frame group holds
+    // only a Dense-seg of no segment (in/d63n0_mx_q3.asn, Query_3), which NCBI's merge starts with
+    // no match and crashes on (alnmerger.cpp:157-181);
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d63n0_q3_3_nd0",
+        kind: "Undecided",
+        ncbi_status: 139,
+        ncbi_err: "Error pre-fetching sequence data",
+        losat_err: "whose merge starts with no match and crashes",
+    },
+    // the SAM record of that query's lone Seq-align, whose position NCBI writes as its empty
+    // range's start plus one in `int`, a signed overflow (NCBI writes the records before it;
+    // LOSAT refuses before any output);
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d63n0_q3_17",
+        kind: "Undecided",
+        ncbi_status: 0,
+        ncbi_err: "Error pre-fetching sequence data",
+        losat_err: "a SAM record of an alignment without segments, a signed overflow",
+    },
+    // the same record under `SR`, where nothing is sorted (in/d63n0_mx_n0.asn, Subject_7);
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d63n0_mx_17sr",
+        kind: "Undecided",
+        ncbi_status: 0,
+        ncbi_err: "Error pre-fetching sequence data",
+        losat_err: "a SAM record of an alignment without segments, a signed overflow",
+    },
+    // and the XML report of a Dense-seg of no segment with a set but empty list of strands, whose
+    // first strand NCBI reads (in/d63n0_mx_n0s.asn; the queries before it are written).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d63n0_s_5",
+        kind: "Undecided",
+        ncbi_status: 139,
+        ncbi_err: "Error pre-fetching sequence data",
+        losat_err: "the first strand of a Dense-seg's empty list of strands",
     },
 ];
 

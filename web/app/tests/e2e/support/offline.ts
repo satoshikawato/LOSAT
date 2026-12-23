@@ -2,8 +2,12 @@
 // page) read in the page: the footer's word on use without a network, the notice of a new version, the page's release and
 // the site's service workers in this browser.
 import { expect, type Page } from '@playwright/test';
+import { withStepTime } from './test';
 
-/** Keeping a release: with the engine, 18.5 MB are downloaded, checked and stored. */
+/**
+ * Keeping a release: with the engine, 18.5 MB are downloaded, checked and stored. Its time follows the machine's load: each
+ * wait within it adds it to the test's time limit (`withStepTime`, tests/unit/e2e-waits.test.ts).
+ */
 export const KEEP_MS = 90_000;
 
 /** What the page's footer says of use without a network, and the notice of a new version. */
@@ -15,7 +19,7 @@ export const releaseOf = (page: Page) => page.evaluate(() => document.querySelec
 
 /** Waits until this browser keeps the page's release for use without a network and the service worker answers the page. */
 export async function offlineReady(page: Page): Promise<void> {
-  await expect(offlineState(page)).toHaveText('Works offline', { timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(offlineState(page)).toHaveText('Works offline', { timeout: KEEP_MS }));
   await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated');
 }
 
@@ -31,12 +35,12 @@ export const workers = (page: Page, look = false) =>
 
 /** Waits for the notice of a new version. */
 export async function offered(page: Page): Promise<void> {
-  await expect(notice(page)).toContainText('A new version of LOSAT is available.', { timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(notice(page)).toContainText('A new version of LOSAT is available.', { timeout: KEEP_MS }));
 }
 
 export const update = (page: Page) => notice(page).getByRole('button', { name: 'Update' }).click();
 
 /** Waits until the page has reloaded with the release `id`. */
 export async function opened(page: Page, id: string): Promise<void> {
-  await expect.poll(() => releaseOf(page).catch(() => undefined), { timeout: KEEP_MS }).toBe(id);
+  await withStepTime(KEEP_MS, () => expect.poll(() => releaseOf(page).catch(() => undefined), { timeout: KEEP_MS }).toBe(id));
 }

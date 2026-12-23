@@ -19,7 +19,7 @@ import { downloaded, jobTitle, MARKER, nucleotides, record, test as base } from 
 import { openProfile } from './support/profile';
 import { chooseRun, described, openFiles, paste, program, showOutput, submit, waitStatus } from './support/search';
 import { buildNextRelease, releaseIn } from './support/site';
-import { standInWakeLock } from './support/test';
+import { standInWakeLock, withStepTime } from './support/test';
 
 /** Where the service worker that the site deploys in `leaky` sends the marker, when it installs. */
 const INSTALLED = '/leak/new-service-worker/';
@@ -130,7 +130,7 @@ test("an update: the site's new service worker installs and takes over, and Upda
   await search(tab, 1);
   await update(tab);
   const reloads = notice(tab).getByRole('button', { name: 'Reload' });
-  await expect(reloads).toBeVisible({ timeout: KEEP_MS });
+  await withStepTime(KEEP_MS, () => expect(reloads).toBeVisible({ timeout: KEEP_MS }));
   await reloads.click();
   await opened(tab, second.id);
   await described(tab, 'search-panel', 'ready');

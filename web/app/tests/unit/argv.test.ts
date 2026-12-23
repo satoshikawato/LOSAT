@@ -487,6 +487,21 @@ describe("LOSAT's commands: the names of the inputs", () => {
     const steps = madeCommandWords(files('results_2.json', '0'), archive, ['blast_formatter', '-archive', archive, '-outfmt', '13', '-out', 'results'], undefined, {});
     expect(shellWords(steps[0]!)).toBe(`losat blastn -query results_2_1.json -subject s.fa -outfmt 11 -out ${archive}`);
   });
+
+  // REV-NCBICMD4 R2: BLAST+ 2.17.0 and losat read `-outfmt 014` and `-outfmt=+014` as 14 and write results_1.xml, … there
+  // too; the first replaced the query results_1.xml, as the page read the number as written and saw no reports.
+  it('reads the number of -outfmt as the command does for the names of its reports', () => {
+    for (const outfmt of [['-outfmt', '014'], ['-outfmt=+014'], ['-outfmt', ' 14\t']]) {
+      const argv = ['blastn', '-query', 'results_1.xml', '-subject', 's.fa', ...outfmt];
+      expect(losat(argv, CUSTOM_OUTPUT, {})).toBe(`losat blastn -query results_1_1.xml -subject s.fa ${shellWords(outfmt)} -out results`);
+      expect(shellWords(ncbiCommandWords(argv, CUSTOM_OUTPUT, undefined, {}))).toBe(`blastn -query results_1_1.xml -subject s.fa ${shellWords(outfmt)} -out results`);
+    }
+    // blast_formatter's -outfmt 013 writes results_1.json, … after the search, in the same folder.
+    const archive = 'losat-run2-blastn-20251104T111640Z.outfmt11.asn';
+    const argv = ['blastn', '-query', 'results_1.json', '-subject', 's.fa', '-outfmt', '0'];
+    const steps = madeCommandWords(argv, archive, ['blast_formatter', '-archive', archive, '-outfmt', '013', '-out', 'results'], undefined, {});
+    expect(shellWords(steps[0]!)).toBe(`losat blastn -query results_1_1.json -subject s.fa -outfmt 11 -out ${archive}`);
+  });
 });
 
 // REV-NCBICMD3 SF1: `-export_search_strategy ./x_1.fa` names x_1.fa, the decompressed query, which BLAST+ 2.17.0 emptied
@@ -494,17 +509,25 @@ describe("LOSAT's commands: the names of the inputs", () => {
 describe('the names of the inputs: another spelling of a name of the command', () => {
   const plainQuery = { query: { plainName: 'x.fa' } };
   const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
-  it.each([['./x_1.fa'], ['sub/../x_1.fa'], ['.//x_1.fa'], ['./sub/./../X_1.FA']])('takes %s as x_1.fa', (spelling) => {
+  const takesAs = (spelling: string) => {
     for (const extra of [['-export_search_strategy', spelling], [`-export_search_strategy=${spelling}`]]) {
       const words = ['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa', ...extra];
-      expect(shellWords(ncbiCommandWords(words, 0, undefined, plainQuery))).toBe(`blastn -query x_2.fa -subject x.fa ${extra.join(' ')} -outfmt 0`);
+      expect(shellWords(ncbiCommandWords(words, 0, undefined, plainQuery))).toBe(`blastn -query x_2.fa -subject x.fa ${shellWords(extra)} -outfmt 0`);
       const copied = ['blastn', '-query', 'x.fa', '-subject', 'x.fa', ...extra];
-      expect(shellWords(commandWords(copied, 0, undefined, two))).toBe(`losat blastn -query x.fa -subject x_2.fa ${extra.join(' ')} -outfmt 0`);
+      expect(shellWords(commandWords(copied, 0, undefined, two))).toBe(`losat blastn -query x.fa -subject x_2.fa ${shellWords(extra)} -outfmt 0`);
     }
-  });
+  };
+  it.each([['./x_1.fa'], ['sub/../x_1.fa'], ['.//x_1.fa'], ['./sub/./../X_1.FA']])('takes %s as x_1.fa', takesAs);
+  // REV-NCBICMD4 R1: `-export_search_strategy /proc/self/cwd/x_1.fa` named x_1.fa of the command's folder, the decompressed
+  // query, which BLAST+ 2.17.0 emptied ("Query is Empty!", 0 lines). The page cannot know the user's folder (a path from /,
+  // a symbolic link, Windows' C:\), so the last part of each word's path is a name of the command.
+  it.each([['/proc/self/cwd/x_1.fa'], ['/home/me/work/X_1.fa'], ['../work/x_1.fa'], ['sub/x_1.fa'], ['C:\\work\\x_1.fa'], ['..\\work\\.\\x_1.fa']])(
+    'takes the path %s as x_1.fa',
+    takesAs,
+  );
   it('keeps a name that only looks like one of the command', () => {
-    // ../x_1.fa is in the folder above; x_1.fa.bak is another file.
-    for (const other of ['../x_1.fa', 'x_1.fa.bak', 'sub/x_1.fa']) {
+    // x_1.fa.bak, sub/x_1.fa.bak and x_1.fa/.. (the folder that holds x_1.fa) are no file x_1.fa in any folder.
+    for (const other of ['x_1.fa.bak', 'sub/x_1.fa.bak', 'x_1.fa/..']) {
       expect(shellWords(ncbiCommandWords(['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa', '-logfile', other], 0, undefined, plainQuery))).toBe(
         `blastn -query x_1.fa -subject x.fa -logfile ${other} -outfmt 0`,
       );

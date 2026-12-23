@@ -30,6 +30,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -67,6 +68,8 @@ FILES: dict[str, dict[str, str]] = {
     'blastn.flag_dot': {'x.fa.gz': MULTI[0], 'x.fa': MULTI[1]},
     'blastn.one_line': {'results.gz': MULTI[0], 'results': MULTI[1]},
     'blastn.report_name': {'results_1.json': MULTI[0], 's.fa': MULTI[1]},
+    'blastn.flag_path': {'x.fa.gz': MULTI[0], 'x.fa': MULTI[1]},
+    'blastn.report_zero': {'results_1.xml': MULTI[0], 's.fa': MULTI[1]},
     'blastn.sam': {'q.fa': MULTI[0], 's.fa': MULTI[1]},
     'blastn.window_masker_db': {**MASKED, 'my counts.obinary': 'winmask/counts/mg1655_u9.obinary'},
     'blastn.window_masker_taxid': {**MASKED, '562/wmasker.obinary': 'winmask/counts/mg1655_u9.obinary'},
@@ -139,10 +142,14 @@ def last_line(text: bytes) -> str:
 
 
 def first_file(command: str) -> str | None:
-    """The start of the name of the first file that an -outfmt 13 or 14 command writes (`<-out>_1.`); None for other outputs."""
+    """The start of the name of the first file that an -outfmt 13 or 14 command writes (`<-out>_1.`); None for other outputs.
+    The number is read as BLAST+ reads it: the first word of the value, `014` and `+14` as 14."""
     words = shlex.split(command)
     values = {word: words[i + 1] for i, word in enumerate(words[:-1]) if word in ('-outfmt', '-out')}
-    return f"{values['-out']}_1." if values.get('-outfmt') in ('13', '14') and '-out' in values else None
+    values.update((word.split('=', 1)[0], word.split('=', 1)[1]) for word in words if word.startswith(('-outfmt=', '-out=')))
+    head = values.get('-outfmt', '').strip().split(' ', 1)[0]
+    number = int(head) if re.fullmatch(r'\+?[0-9]+', head) else None
+    return f"{values['-out']}_1." if number in (13, 14) and '-out' in values else None
 
 
 def line_files(named: dict[str, list[dict]]) -> list[dict]:

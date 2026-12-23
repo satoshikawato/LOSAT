@@ -103,6 +103,20 @@ const FIXED_CASES: readonly FixedCase[] = [
     ncbi: 'blastn -query results_1_1.json -subject s.fa -outfmt 13 -out results',
   },
   {
+    // REV-NCBICMD4 R1: a path from / into the command's folder names x_1.fa there too.
+    id: 'blastn.flag_path',
+    input: { program: 'blastn', queryName: 'x.fa.gz', subjectName: 'x.fa', parameters: [], extra: ['-export_search_strategy', '/proc/self/cwd/x_1.fa'] },
+    inputs: { query: { plainName: 'x.fa' } },
+    ncbi: 'blastn -query x_2.fa -subject x.fa -export_search_strategy /proc/self/cwd/x_1.fa -outfmt 0',
+  },
+  {
+    // REV-NCBICMD4 R2: -outfmt 014 is 14, which writes results_1.xml, … too.
+    id: 'blastn.report_zero',
+    input: { program: 'blastn', queryName: 'results_1.xml', subjectName: 's.fa', parameters: [], extra: ['-outfmt', '014'] },
+    losat: 'losat blastn -query results_1_1.xml -subject s.fa -outfmt 014 -out results',
+    ncbi: 'blastn -query results_1_1.xml -subject s.fa -outfmt 014 -out results',
+  },
+  {
     id: 'blastn.sam',
     input: { program: 'blastn', queryName: 'q.fa', subjectName: 's.fa', parameters: [], extra: ['-outfmt=17 SQ'] },
     ncbi: "blastn -query q.fa -subject s.fa '-outfmt=17 SQ'",

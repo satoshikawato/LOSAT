@@ -2,7 +2,7 @@
 // is validated and run by the engine, shown as the CLI command, and stored in sessions.
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type ProgramId, type RunOutput, type StoredOutput } from 'losat/domain';
 import { seqdbNameList } from './list-flags';
-import { FILES_OUT, isFilesOutput, OUTFMT_FLAG, outfmtOption } from './output-format';
+import { FILES_OUT, formatNumber, isFilesOutput, OUTFMT_FLAG, outfmtOption } from './output-format';
 
 /**
  * Flags that the application manages itself; users cannot set them. A run writes outfmt 0, 6
@@ -294,7 +294,7 @@ export function renamedInputs(argv: readonly string[], output: StoredOutput, inp
  *   BLAST+ 2.17.0 opens -out first and empties the input, so it is copied.
  * A copy is the same file for both commands, unless BLAST+ reads the input decompressed. Each name is the first free one
  * with `_1`, `_2`, … before its extension (`x_1.fa`): one that no word of the commands has (the other input as given, a
- * -logfile, the value of a `-flag=value` word, each also as `commandNames` spells it), that no command writes, and that no
+ * -logfile, the value of a `-flag=value` word, each also as the last part of its path: `commandNames`), that no command writes, and that no
  * file named before it has. Names are compared as `fileNameKey` does. A query and a subject of one name and the same bytes
  * (or bytes not known) are one file, read under one name.
  */
@@ -355,50 +355,54 @@ export function twoFilesOfOneName(argv: readonly string[], inputs: CommandInputs
 
 /**
  * The names that words give: each word, and the value of each `-flag=value` word (`-export_search_strategy=x.fa`), each
- * also as the folder's file that it names where it is spelt another way (`./x.fa`, `sub/../x.fa`: `folderName`, REV-NCBICMD3
- * SF1).
+ * also as the last part of its path (`lastName`: `./x.fa`, `sub/../x.fa`, `/proc/self/cwd/x.fa`, REV-NCBICMD3 SF1,
+ * REV-NCBICMD4 R1).
  */
 function commandNames(words: readonly string[]): readonly string[] {
   return words
     .flatMap((word) => (/^-[^=]+=/.test(word) ? [word, word.slice(word.indexOf('=') + 1)] : [word]))
     .flatMap((word) => {
-      const inFolder = folderName(word);
-      return inFolder === undefined || inFolder === word ? [word] : [word, inFolder];
+      const last = lastName(word);
+      return last === undefined || last === word ? [word] : [word, last];
     });
 }
 
 /**
- * The name of the file of the command's folder that a word names as a path, read as written (`.` parts dropped, `dir/..`
- * folded; a symbolic link is not followed, so a name may be taken that is no file of the folder, which costs one more
- * rename at most); undefined where it names a file of another folder or none (`..`, `sub/x.fa`, `/`).
+ * The name of the file that a word names as a path: the last part of its path, read as written (`/` and Windows' `\`
+ * between the parts, `.` parts dropped, `dir/..` folded); undefined where none is left or it is `..` (`/`, `..`, `x/..`). Any path
+ * may name a file of the command's folder (a path from `/` or `C:\` into the user's folder, a symbolic link), and the page
+ * knows neither that folder nor the links, so each is taken as one: a name taken that is no file of the folder only moves
+ * the chosen name on to the next free one.
  */
-function folderName(word: string): string | undefined {
+function lastName(word: string): string | undefined {
   const parts: string[] = [];
-  for (const part of word.split('/')) {
+  for (const part of word.split(/[/\\]/)) {
     if (part === '' || part === '.') continue;
-    if (part !== '..') parts.push(part);
-    else if (parts.length === 0) return undefined;
-    else parts.pop();
+    if (part === '..' && parts.length > 0 && parts[parts.length - 1] !== '..') parts.pop();
+    else parts.push(part);
   }
-  return parts.length === 1 ? parts[0] : undefined;
+  const last = parts[parts.length - 1];
+  return last === '..' ? undefined : last;
 }
 
 /** The extension of the reports that -outfmt 13 and 14 write beside their -out (`writesName`). */
-const REPORT_EXTENSIONS: Readonly<Record<string, string | undefined>> = { '13': '.json', '14': '.xml' };
+const REPORT_EXTENSIONS: Readonly<Record<number, string | undefined>> = { 13: '.json', 14: '.xml' };
 
 /**
- * Whether one of `commands` writes a file of `name` (`fileNameKey`, `folderName`): the value of its `-out`, and with
+ * Whether one of `commands` writes a file of `name` (`fileNameKey`, `lastName`): the value of its `-out`, and with
  * -outfmt 13 or 14 the reports `<-out>_1.json`, `<-out>_2.json`, … or `.xml` (BLAST+ 2.17.0 writes one for each query,
- * REV-NCBICMD3 N1). The argv has no -out (RESERVED_FLAGS): those are the page's own.
+ * REV-NCBICMD3 N1). The number is read as the command reads it (`formatNumber`, as `isFilesOutput` does: `014`, `+14`,
+ * REV-NCBICMD4 R2). The argv has no -out (RESERVED_FLAGS): those are the page's own.
  */
 function writesName(commands: readonly (readonly string[])[]): (name: string) => boolean {
   const written = commands.flatMap((words) => {
     const outs = words.flatMap((word, index) => (word === '-out' && index + 1 < words.length ? [words[index + 1]!] : word.startsWith('-out=') ? [word.slice(5)] : []));
-    const reports = REPORT_EXTENSIONS[outfmtOption(words)?.value.trim().split(/\s+/)[0] ?? ''];
-    return outs.map((out) => ({ out: fileNameKey(folderName(out) ?? out), reports }));
+    const number = formatNumber(outfmtOption(words)?.value ?? '');
+    const reports = number === undefined ? undefined : REPORT_EXTENSIONS[number];
+    return outs.map((out) => ({ out: fileNameKey(lastName(out) ?? out), reports }));
   });
   return (name) => {
-    const key = fileNameKey(folderName(name) ?? name);
+    const key = fileNameKey(lastName(name) ?? name);
     return written.some(({ out, reports }) => {
       const number = reports !== undefined && key.startsWith(`${out}_`) && key.endsWith(reports) ? key.slice(out.length + 1, key.length - reports.length) : '';
       return key === out || /^[0-9]+$/.test(number);

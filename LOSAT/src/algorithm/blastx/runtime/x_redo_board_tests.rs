@@ -2,6 +2,7 @@
 //! owner cross-batch help in `Ahead::take_or`, and helper panic propagation.
 
 use super::XRedoBoard;
+use crate::utils::thread_wait_tests::wait_for;
 use crate::utils::xahead::Ahead;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
@@ -19,17 +20,6 @@ fn new_board() -> Arc<XRedoBoard> {
 
 fn new_ahead(cap: usize) -> Arc<Ahead<usize>> {
     Arc::new(Ahead::x_new_napping(cap))
-}
-
-fn wait_until(cond: impl Fn() -> bool, what: &str) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while !cond() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting for {what}"
-        );
-        std::thread::yield_now();
-    }
 }
 
 #[test]
@@ -105,7 +95,7 @@ fn starting_batches_suppresses_and_resumes_helpers() {
         assert_eq!(ahead.counts().0, 0);
         // Dropping the starting guard wakes helpers, which must drain all 16 items themselves.
         drop(starting);
-        wait_until(
+        wait_for(
             || ahead.counts().0 == 16,
             "resumed helpers to evaluate all 16 items",
         );
@@ -238,7 +228,7 @@ fn spawn_helper_wakes_multiple_helpers_in_parallel() {
     let g_par = board.register(Arc::clone(&ahead) as _, &step);
     pool.install(|| {
         board.spawn_helper();
-        wait_until(|| done.load(Ordering::Relaxed) == 3, "3 parallel helpers");
+        wait_for(|| done.load(Ordering::Relaxed) == 3, "3 parallel helpers");
     });
     assert!(g_par.finish().is_none());
     assert_eq!(ahead.counts().0, 3);
@@ -274,7 +264,7 @@ fn helper_loop_yields_mid_burst_when_batch_starts_and_resumes() {
         // item 0 without claiming items 1..8.
         let starting_guard = board.begin_starting_batch();
         release_first.wait();
-        wait_until(
+        wait_for(
             || {
                 board.helpers.running.load(Ordering::SeqCst) == 0
                     && board.helpers.queued.load(Ordering::SeqCst) == 0
@@ -283,7 +273,7 @@ fn helper_loop_yields_mid_burst_when_batch_starts_and_resumes() {
         );
         assert_eq!(ahead.counts().0, 1);
         drop(starting_guard);
-        wait_until(
+        wait_for(
             || ahead.counts().0 == 8,
             "resumed helper loop to drain remaining items",
         );

@@ -66,14 +66,14 @@
 // blocks under it. A read of bytes that the thread's own pieces keep takes no lock: they are its own arrays, which no
 // other thread changes (review of R3, nit 3); the first read that asks again for bytes of a piece takes it, as the
 // piece's charge moves among the run's pieces asked again, words that another thread changes too when it lets go of the
-// piece (`forget`); while the run's pieces asked again have no room for it (other threads hold the run's AGAIN_BYTES,
-// or the thread has no place in the run's store), each later read that asks again for it takes the lock again. The
-// lock is taken where another thread let go of the piece (`forget`), or where a shared piece made before it held some
-// of its bytes when it was made: a read takes them from the piece made first. Each use takes a stamp from the run's
-// clock: the uses that the table records (a shared piece's, a new or kept
-// piece's) and the uses of own pieces under the lock take it while they hold the lock, so that the stamps of shared
-// pieces grow in the order in which the threads hold it; the bytes of own pieces taken without the lock take their own
-// stamp (second review of R3b, nit B). A read of the Blob happens outside the lock: for a shared piece, on a piece that
+// piece (`forget`); while the run's pieces asked again have no room for it (other threads hold all of the run's
+// AGAIN_PIECES, or so much of its AGAIN_BYTES that the piece does not fit, or the thread has no place in the run's
+// store), each later read that asks again for it takes the lock again. The lock is taken where another thread let go
+// of the piece (`forget`), or where a shared piece made before it held some of its bytes when it was made: a read takes
+// them from the piece made first. Each use takes a stamp from the run's clock: the uses that the table records (a
+// shared piece's, a new or kept piece's) and the uses of own pieces under the lock take it while they hold the lock,
+// so that the stamps of shared pieces grow in the order in which the threads hold it; the bytes of own pieces taken
+// without the lock take their own stamp (second review of R3b, nit B). A read of the Blob happens outside the lock: for a shared piece, on a piece that
 // it reserved as being filled. A thread that needs bytes of a piece being filled waits on the piece's word (`Atomics.wait`), which the filler
 // changes and notifies once the bytes are in or its read failed, then looks again. The filler settles its piece however
 // its read ends (`finally`): after a failed read the piece is free, the first waiter to look again reserves it and

@@ -1418,6 +1418,45 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// database (`QueryEntry::subject_scope`) or of query Bioseqs ([`Self::replay_subjects`]),
     /// which answers its lookups of the `-subject` Bioseqs.
     subject_scope: Option<Arc<SubjectScope>>,
+    /// What XML2/JSON's one scope binds the query data sources' Seq-ids to across objects
+    /// ([`Self::bind_queries`]); empty elsewhere.
+    query_binds: QueryBinds,
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216, 1115-1126, 2117-2157
+/// The answers of an XML2/JSON object 2..N's query data sources (object 1's query Bioseqs and
+/// those that each object's `AddScope` added) that the document's one scope decides across
+/// objects (`structured.rs` `ScopeBindings`): the handles that an earlier lookup bound, each with
+/// the scope's query that holds the bound Bioseq (`bound`), and the Seq-ids that two objects'
+/// data sources hold and no lookup bound (`conflicts`), each with the scope's query whose length
+/// NCBI's `catch` gives (the first added holder): their lookup throws
+/// `CObjMgrException::eFindConflict` (line RG-F3 item WKF-L3, cells `H8`, `H10` of WKFL3-17c13
+/// and 17c14, NCBI BLAST+ 2.17.0 rc 0, each twice).
+#[derive(Default)]
+pub(super) struct QueryBinds {
+    pub(super) bound: Vec<(FoundKey, usize)>,
+    pub(super) conflicts: Vec<(ParsedSeqId, usize)>,
+}
+
+impl QueryBinds {
+    /// The query that holds the Bioseq bound to the handle of `id`, if bound.
+    fn bound_query(&self, id: &ParsedSeqId) -> Option<usize> {
+        if self.bound.is_empty() {
+            return None;
+        }
+        let key = FoundKey::of(id)?;
+        (self.bound.iter()).find_map(|(bound, at)| (*bound == key).then_some(*at))
+    }
+
+    /// The query whose length the `catch` of a conflicting lookup of `id` gives, if its lookup
+    /// conflicts.
+    fn conflict(&self, id: &ParsedSeqId) -> Option<usize> {
+        if self.bound_query(id).is_some() {
+            return None;
+        }
+        (self.conflicts.iter())
+            .find_map(|(held, at)| (compare(held, id) == Sic::Yes).then_some(*at))
+    }
 }
 
 /// [`ScopeBioseqs::bioseqs_found`] where the scope finds no one query Bioseq.
@@ -1565,6 +1604,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             untitled_ties: RefCell::new(Vec::new()),
             bioseqs_found: Vec::new(),
             subject_scope: queries.iter().find_map(|query| query.subject_scope.clone()),
+            query_binds: QueryBinds::default(),
         };
         // After every add: what the scope finds for each query Bioseq's two ids asked above (none
         // for a query location or a query without its Bioseq in the request). No handle blocks
@@ -1813,6 +1853,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let index = if located {
             &self.location_ids
         } else {
+            if let Some(at) = self.query_binds.bound_query(id) {
+                return Some(Finds::One(at));
+            }
             &self.query_ids
         };
         match index.finds_first_added_own(own, id, blockers) {
@@ -2250,6 +2293,26 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// its query locations or of its query Bioseqs ([`Self::replay_subjects`]); `None` without.
     pub(super) fn subject_scope(&self) -> Option<&SubjectScope> {
         self.subject_scope.as_deref()
+    }
+
+    /// Gives the scope what XML2/JSON's one scope binds its query data sources' Seq-ids to
+    /// ([`QueryBinds`]), before its replay ([`Self::replay_subjects`]) and its readers: a bound
+    /// handle finds the bound Bioseq's query (`bioseqs_holding`); a conflict finds none
+    /// ([`Self::query_conflict`]).
+    pub(super) fn bind_queries(&mut self, binds: QueryBinds) {
+        self.query_binds = binds;
+    }
+
+    /// The query (its index) whose length NCBI's `catch` gives the `Hit` of the Seq-align
+    /// subject id `id`, whose lookup in an XML2/JSON object 2..N throws
+    /// `CObjMgrException::eFindConflict` because two objects' query data sources hold it and no
+    /// lookup bound it ([`QueryBinds`]); `None` where the scope keeps an answer for its handle
+    /// (`queries_holding_own`) or for any other id.
+    pub(super) fn query_conflict(&self, id: &ParsedSeqId) -> Option<usize> {
+        if (self.subject_scope.as_ref()).is_some_and(|scope| scope.keeps(id)) {
+            return None;
+        }
+        self.query_binds.conflict(id)
     }
 
     /// The `-subject` Bioseq (position) whose length NCBI's catch gives the `Hit` of the
@@ -5679,6 +5742,11 @@ pub(super) struct SubjectScope {
     handles: Option<UnpackedAccessions>,
     ranks: std::sync::OnceLock<Arc<HandleRanks>>,
     headers: Vec<ScopeAnswer>,
+    /// Of an XML2/JSON object 2..N ([`Self::readded`]), the Seq-ids that its single lookups asked
+    /// the query data source for, by handle ([`Self::find_after_queries`]): the document's one
+    /// scope binds each that one object's data source alone holds (`structured.rs`
+    /// `ScopeBindings::single_binds`, [`Self::queried`]).
+    queried: FxHashMap<FoundKey, ParsedSeqId>,
 }
 
 /// The Seq-ids of each Seq-align that a format's rows look up, in order ([`PrefetchAligns`]).
@@ -5972,7 +6040,14 @@ impl SubjectScope {
             handles,
             ranks: ranks.map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from),
             headers: Vec::new(),
+            queried: FxHashMap::default(),
         }
+    }
+
+    /// The Seq-ids that the single lookups of an XML2/JSON object 2..N asked the query data
+    /// source for (`queried`).
+    pub(super) fn queried(&self) -> impl Iterator<Item = &ParsedSeqId> {
+        self.queried.values()
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
@@ -6133,6 +6208,9 @@ impl SubjectScope {
         let own = OwnKeys::of(id);
         let queries = (held.queries_hold).and_then(|holds| holds(&own, id, self.blockers()));
         if let Some(queries) = queries {
+            if let Some(key) = key.filter(|key| self.readded && !self.queried.contains_key(key)) {
+                self.queried.insert(key, id.clone());
+            }
             return Err(queries);
         }
         let answer = self.unresolved(held, &own, id, self.blockers());
@@ -6228,8 +6306,7 @@ impl SubjectScope {
             return Ok((locations.iter()).map(|id| self.find(held, id)).collect());
         };
         if plan.runs {
-            if let Ok(Some(ids)) = prefetch_reads(plan.sets, plan.alignments, format) {
-                let firsts = family_firsts(&ids);
+            if let Some(firsts) = prefetch_handles(plan.sets, plan.alignments, format) {
                 if let Some(handles) = &mut self.handles {
                     handles.add_ids(firsts.iter().copied());
                 }
@@ -6780,6 +6857,20 @@ fn prefetch_reads<'a>(
         }
     }
     Ok(Some(ids))
+}
+
+/// The Seq-ids that the prefetch's bulk lookup asks of the Seq-aligns of `sets` among
+/// `alignments` ([`family_firsts`] of [`prefetch_reads`]), in a format `format`; `None` where one
+/// of NCBI's exceptions ends the reads, or where LOSAT refuses a read (`prefetch_object` refuses
+/// it): the replay's prefetch and XML2/JSON's binding of the query data sources' Seq-ids
+/// (`structured.rs` `ScopeBindings::prefetch_binds`) read these.
+pub(super) fn prefetch_handles<'a>(
+    sets: &[std::ops::Range<usize>],
+    alignments: &[V<'a>],
+    format: FormatsName,
+) -> Option<Vec<&'a ParsedSeqId>> {
+    let ids = prefetch_reads(sets, alignments, format).ok()??;
+    Some(family_firsts(&ids))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:666-697

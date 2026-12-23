@@ -224,7 +224,7 @@ fn with_high_codes(text: &str, every: usize) -> String {
         } else {
             for c in line.chars() {
                 at += 1;
-                out.push(if at % every == 0 {
+                out.push(if at.is_multiple_of(every) {
                     ['U', '*', 'O', 'J'][at / every % 4]
                 } else {
                     c
@@ -288,6 +288,8 @@ fn blastp_fast_reports_do_not_depend_on_the_sentinel_extension() {
         "-task",
         "blastp-fast",
         "-ungapped",
+        "-comp_based_stats",
+        "F",
         "-outfmt",
         "6",
     ];

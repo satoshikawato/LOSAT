@@ -10869,6 +10869,12 @@ struct DomainResults<'a> {
     /// NCBI's prefetch of the batch's domain results, which the section's reports read
     /// (`BlastpReports::batch_seq_aligns`, `BlastpReports::prefetch_limit`).
     prefetch: DomainPrefetch,
+    /// With one round, how the `-db` call of the section's query that the run reports next reads
+    /// its subjects (`HitLoads::prefetch_of_report`): its batch's prefetch, which NCBI runs in the
+    /// scope before the section (`deltablast_app.cpp:363-368`), and which a row that reads a
+    /// subject's length alone takes (`query_bioseq::PrefetchBefore`). `None` where no such call
+    /// follows the section, with rounds (`before_prefetch`) and at the section's search.
+    db_read: Option<crate::report::db_subject::ReportRead>,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369

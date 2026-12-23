@@ -2286,21 +2286,39 @@ pub(super) fn write_custom_tabular(
             .as_ref()
             .map(|taxdb| taxdb.report_names(Some(args.formatter_app().name()))),
     };
-    // deltablast's `-show_domain_hits` domain database of the main calls (`args.delta`), whose
-    // loader NCBI's scope asks first for the length of a subject whose load throws, where a row
-    // prints that length (`TabularSpec::light_length`); its lookups open at the first such
-    // subject, once for the call.
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+    // deltablast's `-show_domain_hits` domain database, whose loader NCBI's scope asks first for
+    // the length of a subject by its Seq-align id where a row prints that length alone
+    // (`TabularSpec::light_length`): the main calls' (`args.delta`), with `-db`; and a domain
+    // section's own database, which NCBI formats with the main search's scope, with `-db` as its
+    // next loader (`DomainResults::scope_next`; none where `-rpsdb` names `-db`). Its lookups open
+    // at the first such subject, once for the call.
     let scope_domain = args
         .delta
         .as_deref()
         .filter(|_| spec.light_length())
         .and_then(super::DeltaRun::scope_domain);
+    let section_next = reports
+        .domain_results
+        .and_then(|results| results.scope_next)
+        .filter(|_| spec.light_length());
     let caught = crate::report::query_bioseq::CaughtLength::of(
-        scope_domain
-            .as_deref()
-            .zip(database)
-            .map(|(side, database)| (side.database().seqdb(), database.seqdb())),
+        match (scope_domain.as_deref(), section_next, database) {
+            (Some(side), _, Some(database)) => Some((side.database().seqdb(), database.seqdb())),
+            (None, Some((next, _)), Some(database)) => Some((database.seqdb(), next.seqdb())),
+            _ => None,
+        },
     );
+    // The prefetch of `-db` that runs in the batch's scope before a domain section with one
+    // round (`DomainResults::db_read`); none before a `-db` report or a section with rounds,
+    // formatted before its batch's `-db` prefetch (`DomainResults::before_prefetch`).
+    let before = match reports.domain_results {
+        Some(domain) if !domain.before_prefetch => domain.db_read.map_or(
+            crate::report::query_bioseq::PrefetchBefore::Unknown,
+            crate::report::query_bioseq::PrefetchBefore::Db,
+        ),
+        _ => crate::report::query_bioseq::PrefetchBefore::None,
+    };
     let tabular_subjects = match (listed_subjects.as_ref(), database) {
         (Some(listed), Some(database)) => tabular::TabularSubjects::Database {
             ids: subject_ids,
@@ -2314,6 +2332,11 @@ pub(super) fn write_custom_tabular(
             taxonomy: &taxonomy,
             loads: view.hit_loads,
             caught: &caught,
+            pssm_read: view
+                .psi_found_before
+                .as_ref()
+                .map_or(&[][..], |found| found.found.as_slice()),
+            before,
             seen: listed_titles
                 .as_ref()
                 .map_or_else(Default::default, database::ListedTitles::seen),

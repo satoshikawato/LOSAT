@@ -30,7 +30,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::config::ScoringMatrix;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseHit;
-use crate::report::query_bioseq::{CaughtLengthRead, HeldBioseq};
+use crate::report::query_bioseq::{CaughtLengthRead, HeldBioseq, PrefetchBefore};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
     coverage_percent, union_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup, TabularField,
@@ -140,6 +140,14 @@ pub(super) enum TabularSubjects<'a> {
         /// `-show_domain_hits` first), which the rows that read nothing else of that subject show
         /// as `slen` (`TabularSpec::light_length`).
         caught: &'a dyn CaughtLengthRead,
+        /// By subject index, whether the PSSM of the round before read the subject (psiblast's
+        /// and deltablast's rounds after the first: the previous round's inclusion set,
+        /// `psi_round::FoundBefore`; empty otherwise), which the query's scope then holds
+        /// (`HeldBioseq::of`).
+        pssm_read: &'a [bool],
+        /// The prefetch of `-db` that runs in the batch's scope before the report besides its own
+        /// (`PrefetchBefore`: a domain section's of deltablast's `-show_domain_hits`).
+        before: PrefetchBefore,
         /// The queries whose Bioseqs NCBI's scope finds for reported sequences, by the call's
         /// query and the ordinal id (`report::query_bioseq`): such a row shows the query's
         /// (`TabularSubjects::values_for`).
@@ -290,6 +298,8 @@ impl<'a> TabularSubjects<'a> {
                 taxonomy,
                 loads,
                 caught,
+                pssm_read,
+                before,
                 seen,
             } => {
                 *occurrences = seen.of_occurrences(query, results);
@@ -305,6 +315,8 @@ impl<'a> TabularSubjects<'a> {
                     taxonomy,
                     loads,
                     caught,
+                    pssm_read,
+                    before,
                     seen: occurrences.numbered_from(0),
                 }
             }
@@ -500,6 +512,8 @@ impl<'a> TabularSubjects<'a> {
                 taxonomy,
                 loads,
                 caught,
+                pssm_read,
+                before,
                 ..
             } => {
                 if let (Some(exception), Some(subject)) = (
@@ -529,6 +543,18 @@ impl<'a> TabularSubjects<'a> {
                     None => Cow::Owned(TabularTaxonomy::default()),
                 };
                 let length = if shows_length { length(s_idx) } else { 0 };
+                // What the scope of the report's batch holds of the subject where a row reads its
+                // length alone and the domain database gives another (`CaughtLengthRead::light`).
+                let held = || {
+                    HeldBioseq::of(
+                        loads.prefetch_of_report(q_idx),
+                        spec.subject_fetch(crate::blastinput::app::Program::Blastp),
+                        iteration.is_none_or(|round| round == 1),
+                        pssm_read.get(s_idx).copied().unwrap_or(false),
+                        before,
+                    )
+                };
+                let oid = || oids.oid(ordinals.get(s_idx).copied().unwrap_or_default());
                 match parsed.get(s_idx).and_then(Option::as_deref) {
                     // A sequence with parsed Seq-ids: the ids of each definition line and their
                     // titles.
@@ -536,7 +562,7 @@ impl<'a> TabularSubjects<'a> {
                         let all = if needs.all_deflines {
                             subject.all_tabular_ids(true).map_err(|problem| {
                                 crate::algorithm::common::database::parsed_refusal(
-                                    oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
+                                    oid(),
                                     &format!("has {problem}"),
                                     app.name(),
                                 )
@@ -568,15 +594,8 @@ impl<'a> TabularSubjects<'a> {
                             length: if spec.light_length() && subject.bioseq_load_throws() {
                                 caught.thrown(subject, length, app.name())?
                             } else if spec.light_length() {
-                                let held = || {
-                                    HeldBioseq::of(
-                                        loads.prefetch_of_report(q_idx),
-                                        spec.subject_fetch(crate::blastinput::app::Program::Blastp),
-                                        iteration.is_none_or(|round| round == 1),
-                                    )
-                                };
                                 caught.light(
-                                    subject,
+                                    subject.alignment_id(),
                                     subject.read_length(length),
                                     &held,
                                     app.name(),
@@ -600,13 +619,24 @@ impl<'a> TabularSubjects<'a> {
                         gi: 0,
                         all_ids: Vec::new(),
                         titles: Some(vec![titles.get(s_idx).map_or(&[][..], |title| title)]),
-                        length,
+                        // `GetSequenceLength`'s by the Seq-align id `gnl|BL_ORD_ID|<OID>` in a row
+                        // that reads nothing else of the subject: as for a sequence with parsed
+                        // Seq-ids (`CaughtLengthRead::light`), the domain database's loader
+                        // answering by its own OID of that number, kept or not.
+                        length: if spec.light_length() {
+                            caught.light(
+                                &crate::algorithm::common::database::bl_ord_id(oid().get()),
+                                length,
+                                &held,
+                                app.name(),
+                            )?
+                        } else {
+                            length
+                        },
                         taxonomy,
                         failed: found.is_none().then(|| {
                             let [full, accession] =
-                                crate::algorithm::common::database::failed_general_lookup(
-                                    oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
-                                );
+                                crate::algorithm::common::database::failed_general_lookup(oid());
                             FailedValues {
                                 align_id: [Cow::Owned(full), Cow::Owned(accession)],
                                 subject_id: true,

@@ -519,7 +519,7 @@ test.describe('engine build', () => {
     ['nucl', 'blastn', 'fna'],
     ['prot', 'blastp', 'faa'],
   ] as const) {
-    test(`${blast.toUpperCase()} of a database (-db) made with -parse_seqids and without it ("Make database"): the Download's files are blastdbcmd 2.17.0's, of -entry and of -range in the direction of the record${dbtype === 'nucl' ? ', also for a hit on the minus strand' : ''}`, async ({
+    test(`${blast.toUpperCase()} of a database (-db) made with -parse_seqids and without it ("Make database"): the complete file is blastdbcmd 2.17.0's -entry, the aligned one its -range -target_only with -parse_seqids and >{ID}:{from}-{to} {title} without it, in the direction of the record${dbtype === 'nucl' ? ', also for a hit on the minus strand' : ''}`, async ({
       page,
     }) => {
       const subjects = { name: `db-search.subjects.${end}`, text: dbData(`db-search.subjects.${end}`) };

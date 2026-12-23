@@ -140,10 +140,15 @@ function rangeAnchor(): Place {
   return () => topOf(cut);
 }
 
+/** The first Range that the last "Show earlier matches" or "Show later matches" brought (`useKeepFocus` below). */
+let brought: RangeEntry | undefined;
 function showEarlier(): void {
-  void keepRangesInPlace(() => (win.value = { start: Math.max(0, win.value.start - REACH), end: win.value.end }));
+  const start = Math.max(0, win.value.start - REACH);
+  brought = ranges.value[start];
+  void keepRangesInPlace(() => (win.value = { start, end: win.value.end }));
 }
 function showLater(): void {
+  brought = ranges.value[win.value.end];
   win.value = { start: win.value.start, end: Math.min(ranges.value.length, win.value.end + REACH) };
 }
 
@@ -161,10 +166,14 @@ async function reveal(id: HspId, focus = false): Promise<void> {
   if (winDirty) syncWin();
   flushArrived();
   await nextTick();
-  const label = root.value?.querySelector<HTMLElement>(`[data-testid="range-${key(id)}"] .range-label`);
-  if (label === null || label === undefined) return;
+  const label = labelOf(id);
+  if (label === undefined) return;
   label.scrollIntoView({ block: 'start' });
-  if (focus) label.focus({ preventScroll: true });
+  if (focus) holdFocus(label);
+}
+/** The label of a Range shown ("Range 2: 1 to 120"), which takes the focus moved to its Range (holdFocus). */
+function labelOf(id: HspId): HTMLElement | undefined {
+  return root.value?.querySelector<HTMLElement>(`[data-testid="range-${key(id)}"] .range-label`) ?? undefined;
 }
 defineExpose({ reveal });
 
@@ -341,6 +350,24 @@ const madePlace = ref<HTMLElement>();
 useKeepFocus(madePlace, () => {
   if (madePlace.value !== undefined) holdFocus(madePlace.value);
 });
+/**
+ * A Range's "Try again" leaves as it is pressed ("Reading the alignment…" comes in its place), and "Show earlier matches"
+ * or "Show later matches" as the press brings the first or the last Range. The focus on one of them goes to a Range's
+ * label, and not to the page's body (WA2-AX-04): Try again's own Range, or the first Range that the press brought, where
+ * the button's Tab would have gone on. Tab goes on from it to the Range's buttons.
+ */
+useKeepFocus(
+  (focus) => {
+    if (root.value?.contains(focus) !== true) return undefined;
+    if (focus.closest('.range-more') !== null) return () => (brought === undefined ? undefined : labelOf(brought.id));
+    const label = focus.closest('section.range-block')?.querySelector<HTMLElement>('.range-label') ?? undefined;
+    return label === undefined ? undefined : () => label;
+  },
+  (target: () => HTMLElement | undefined) => {
+    const label = target();
+    if (label?.isConnected === true) holdFocus(label);
+  },
+);
 /** The name of a Range's section for a screen reader: of the run's outfmt 0, or of the text made from its archive. */
 const sectionLabel = (range: RangeEntry) => (range.text === 'stored' ? `Range ${range.n} in outfmt 0` : `Range ${range.n} from the run's archive`);
 
@@ -418,7 +445,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
         :data-n="range.n"
       >
         <div class="range-head">
-          <h4 class="range-label" tabindex="-1" data-testid="range-label">Range {{ range.n }}: {{ range.from }} to {{ range.to }}</h4>
+          <h4 class="range-label" data-testid="range-label">Range {{ range.n }}: {{ range.from }} to {{ range.to }}</h4>
           <span class="range-buttons">
             <button
               type="button"

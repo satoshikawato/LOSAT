@@ -1829,6 +1829,9 @@ pub(super) fn reported_subjects(
     // each rank whose holder the reports read (`reported_letters`).
     let mut ranked_parts: Option<Vec<shared::LoadedParts>> = None;
     let mut holder_parts = Vec::with_capacity(ordinals.len());
+    // Whether a batch that NCBI's run reaches reports each rank (`reached_ranks`), made once where
+    // a stored title asks.
+    let mut reached = None;
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1840,13 +1843,14 @@ pub(super) fn reported_subjects(
         })?;
         let title = match header {
             ReportedHeader::Stored(stored) => {
-                shared::check_reported_title(
-                    &database.db,
-                    ordinal,
-                    stored.replaced_bytes,
-                    shown.titles,
-                    PROGRAM,
-                )?;
+                // NCBI reads no title of a subject that only the batches after the report whose
+                // load ended the run report (line RG-XT unit U10, K-N).
+                let read = stored.replaced_bytes
+                    && reached.get_or_insert_with(|| {
+                        let prefetches = |first: usize| loads.prefetches(first);
+                        reached_ranks(hitlists, batches, prefetches, ordinals.len())
+                    })[rank];
+                shared::check_reported_title(&database.db, ordinal, read, shown.titles, PROGRAM)?;
                 if shown.pairwise {
                     stored.check_shown_source(|| database.db.oid(ordinal), PROGRAM)?;
                 }
@@ -2006,6 +2010,47 @@ pub(super) fn reported_subjects(
         gapped,
         recounted,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203 (cited at
+// `db_subject::RunLoads`)
+/// Whether a batch that NCBI's run reaches reports each rank of `hitlists` (subjects named by rank,
+/// `ranks` of them; `batches`, the query ranges of their batches): a batch whose prefetch the run
+/// reaches (`prefetches` of its first query, `HitLoads::prefetches`; `tblastn_app::search`'s
+/// `batch_reached`, the one form of the stop point; a query in no range asks by itself). NCBI's
+/// application ends at the report whose load throws there, so no title of a subject that only
+/// the batches after it report is read, by a prefetch or a report (line RG-XT unit U10, K-N:
+/// `shared::check_reported_title` refused such a title with the prefetch off,
+/// `shared::TitleReads::Reports`). Asked only where a reported title holds a byte outside ' ' to
+/// '~'.
+#[cold]
+#[inline(never)]
+fn reached_ranks(
+    hitlists: &[KappaResultHitList],
+    batches: &[std::ops::Range<usize>],
+    prefetches: impl Fn(usize) -> bool,
+    ranks: usize,
+) -> Vec<bool> {
+    let mut reached = vec![false; ranks];
+    for (query, hitlist) in hitlists.iter().enumerate() {
+        // The batches are in query order: the first whose end is past the query holds it.
+        let first = batches
+            .get(batches.partition_point(|batch| batch.end <= query))
+            .filter(|batch| batch.contains(&query))
+            .map_or(query, |batch| batch.start);
+        if !prefetches(first) {
+            continue;
+        }
+        for list in hitlist.lists() {
+            if let Some(by_rank) = usize::try_from(list.oid)
+                .ok()
+                .and_then(|rank| reached.get_mut(rank))
+            {
+                *by_rank = true;
+            }
+        }
+    }
+    reached
 }
 
 /// How far the HSPs of a subject reach on its bases (`shared::ShownHolders::check_length`), in a

@@ -705,3 +705,25 @@ fn title_posts_and_held_refusals_are_those_of_the_batches_the_run_reaches() {
     let refusal = call.take_title_posts(|_| true).unwrap_err();
     assert_eq!(refusal.to_string(), "failed batch 4");
 }
+
+// Line RG-XT unit U10 (K-N, `reported_subjects`): the ranks that the batches the run reaches
+// report, each query asking by its batch's first query (`HitLoads::prefetches` there); a query in
+// no batch range asks by itself.
+#[test]
+fn the_reached_ranks_are_those_of_the_batches_whose_first_query_the_run_prefetches() {
+    // Queries 0 and 1 in one batch, 2 and 3 in the next, 4 in none; ranks 0 to 5.
+    let hitlists = [
+        hitlist(&[(0, 10)]),
+        hitlist(&[(1, 10)]),
+        hitlist(&[(2, 10), (0, 10)]),
+        hitlist(&[(3, 10)]),
+        hitlist(&[(4, 10)]),
+    ];
+    let batches = [0..2, 2..4];
+    // The run ends at query 1's report: the batch of query 2 is not reached; query 4 asks itself.
+    let reached = reached_ranks(&hitlists, &batches, |first| first < 2 || first == 4, 6);
+    assert_eq!(reached, [true, true, false, false, true, false]);
+    // Query 3 asks by its batch's first query, 2.
+    let reached = reached_ranks(&hitlists, &batches, |first| first == 2, 6);
+    assert_eq!(reached, [true, false, true, true, false, false]);
+}

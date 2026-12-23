@@ -12456,8 +12456,8 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
 /// later batch's one query is no holder, as decision XT-X7-2c-6 refuses it. Every round's call may
 /// write such a find (`written_finds`), a round that makes a PSSM too, whose PSSM reads the found
 /// query's letters (`WrittenFinds::pssm_reads_found`, #2022): one query a batch (psiblast, and
-/// deltablast above one round) shows the first batch's version in both rounds (rows `*.it2.f5`), a
-/// deltablast batch of `-num_iterations 0` its better one in each round (`*.dl.wver_12b.it0.f5`).
+/// deltablast with `-num_iterations` above 1) shows the first batch's version in both rounds
+/// (`*.it2.f5`), deltablast's `-num_iterations 0` batch its better one in each round (`*.it0.f5`).
 fn each_holders_span(
     reports: &BlastpReports<'_>,
     (first, count): (usize, usize),

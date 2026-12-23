@@ -144,14 +144,15 @@ impl BelievedIds {
     }
 
     /// Whether these are the ids of a `-subject` record that the reports show as a record without
-    /// `-parse_deflines` shows (a local id `Subject_N`, written or generated): the branch of
-    /// `CShowBlastDefline::GetSeqIdList` on `lcl|Subject_` puts the first word of the title in its
-    /// place. A `gnl|BL_ORD_ID|n` subject takes that branch too, and `duplicate_id` refuses it.
+    /// `-parse_deflines` shows (a local id `Subject_N`, written or generated, or a written
+    /// `gnl|BL_ORD_ID|n`): the branch of `CShowBlastDefline::GetSeqIdList` on `lcl|Subject_` and
+    /// `gnl|BL_ORD_ID` puts the first word of the title in its place (`seq_id_list`).
     pub(crate) fn subject_local(&self) -> bool {
-        matches!(
-            self.ids.as_slice(),
-            [ParsedSeqId::Local(ObjectId::Str(name))] if name.starts_with(b"Subject_")
-        )
+        match self.ids.as_slice() {
+            [ParsedSeqId::Local(ObjectId::Str(name))] => name.starts_with(b"Subject_"),
+            [ParsedSeqId::General(Dbtag { db, .. })] => db.as_slice() == b"BL_ORD_ID",
+            _ => false,
+        }
     }
 
     pub(crate) fn bare_id(&self) -> String {
@@ -226,9 +227,17 @@ pub(crate) fn parse_believed_defline(
     })
 }
 
-/// LOSAT's refusal of an id of a record, or `None`: a `gnl|BL_ORD_ID|n` id and a Geninfo import id.
-/// `origin` names where the id comes from (`-parse_deflines`, the PSSM of `-in_pssm`, or the
-/// master sequence of psiblast's `-in_msa` alignment).
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:220-246
+// `ReadSequencesToBlast` reads `-subject` into a scope of its own without a data loader, so a
+// subject record with letters is found as itself whatever its ids say; its formatters show a
+// `gnl|BL_ORD_ID|n` id as they show a local id `Subject_N` (`seq_id_list`), and n names no
+// sequence of the subject set (probe of 2026-12-23: NCBI BLAST+ 2.17.0 shows `s1` for the record
+// `gnl|BL_ORD_ID|1 s1` ahead of the record `s2`).
+/// LOSAT's refusal of an id of a record, or `None`: a `gnl|BL_ORD_ID|n` id of a query (with `-db`,
+/// NCBI's database loader finds it as the database's sequence n) and a Geninfo import id. A
+/// subject record keeps its `gnl|BL_ORD_ID|n` id (`BelievedIds::subject_local`). `origin` names
+/// where the id comes from (`-parse_deflines`, the PSSM of `-in_pssm`, or the master sequence of
+/// psiblast's `-in_msa` alignment).
 pub(crate) fn refused_id(
     ids: &[ParsedSeqId],
     role: &str,
@@ -240,7 +249,7 @@ pub(crate) fn refused_id(
         label::fasta(id, &mut out);
         String::from_utf8_lossy(&out).into_owned()
     };
-    for id in ids {
+    for id in ids.iter().filter(|_| role != "subject") {
         if matches!(id, ParsedSeqId::General(Dbtag { db, .. }) if db.as_slice() == b"BL_ORD_ID") {
             return Some(anyhow::anyhow!(
                 "the {role} Seq-id {} of {origin} names a database ordinal; this is not \

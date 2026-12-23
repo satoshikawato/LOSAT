@@ -36,7 +36,7 @@ fn scan(batches: &[Vec<FastaRecord>], stops: bool, holds_back: bool) -> Result<Q
         true,
         None,
         (None, None),
-        &mut |deliver| {
+        &mut |deliver, _| {
             for batch in batches {
                 deliver(batch, None)?;
             }
@@ -82,10 +82,17 @@ fn the_last_query_before_a_stop_is_checked_only_where_its_report_is_written() {
     // A run whose XML format fails for its matrix name writes no report and no title
     // (`xml_matrix_failure`, probe K4f of line RG): its batches are read, no title is checked.
     let options = super::super::stage_c_tests::options();
-    let found = scan_queries(&options, false, false, None, (None, None), &mut |deliver| {
-        deliver(&[bad(), plain()], None)?;
-        deliver(&[bad()], None)
-    })
+    let found = scan_queries(
+        &options,
+        false,
+        false,
+        None,
+        (None, None),
+        &mut |deliver, _| {
+            deliver(&[bad(), plain()], None)?;
+            deliver(&[bad()], None)
+        },
+    )
     .unwrap();
     assert_eq!(found.stops_after, None);
 }
@@ -140,7 +147,7 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
         true,
         Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
         (None, None),
-        &mut |deliver| {
+        &mut |deliver, _| {
             deliver(&first, None)?;
             deliver(&repeat, None)
         },
@@ -156,7 +163,7 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
         true,
         Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
         (None, None),
-        &mut |deliver| {
+        &mut |deliver, _| {
             deliver(&first, None)?;
             deliver(&second, None)
         },
@@ -188,7 +195,7 @@ fn a_refusal_of_two_queries_with_one_id_stops_the_read_at_its_batch() {
         true,
         Some(QueryScopes::new(QueryScopeSpan::Run, "BLASTX")),
         (None, None),
-        &mut |deliver| {
+        &mut |deliver, _| {
             deliver(&first, None)?;
             deliver(&empty, None)
         },
@@ -212,6 +219,7 @@ fn search_reads(
         .read_batches(
             false,
             batch_size,
+            None,
             None,
             &mut |batch, _| {
                 read.extend(

@@ -26,6 +26,7 @@ pub(crate) fn parse_fasta(data: &[u8], protein: bool, lowercase: bool) -> Result
         hold_skipped: false,
         batch_size: usize::MAX,
         count: None,
+        scopes: None,
         blank_batch: true,
     });
     while !source.end() {
@@ -91,6 +92,7 @@ fn read_all(
         false,
         batch_size,
         None,
+        None,
         &mut |records, _| {
             batches.push(records.to_vec());
             Ok(())
@@ -124,6 +126,7 @@ fn the_run_waits_before_each_read_of_the_input() {
             hold_skipped: false,
             batch_size: 1,
             count: None,
+            scopes: None,
             blank_batch: true,
         },
         &mut |records, _| {
@@ -165,6 +168,7 @@ fn a_batch_size_of_0_reads_no_record_after_the_wait() {
                 hold_skipped: false,
                 batch_size: 0,
                 count: None,
+                scopes: None,
                 blank_batch: true,
             },
             &mut |records, _| {
@@ -212,6 +216,7 @@ fn the_wait_before_each_read_ends_the_input_where_it_fails() {
                 hold_skipped: false,
                 batch_size: 1,
                 count: None,
+                scopes: None,
                 blank_batch: true,
             },
             &mut |records, _| {
@@ -284,6 +289,7 @@ fn batches_of(
             hold_skipped: false,
             batch_size,
             count: None,
+            scopes: None,
             blank_batch: true,
         },
         &mut |records, _| {
@@ -426,6 +432,7 @@ fn a_read_frees_each_batch_once_delivered() {
             hold_skipped: false,
             batch_size: 1,
             count: None,
+            scopes: None,
             blank_batch: true,
         },
         &mut |records, _| {

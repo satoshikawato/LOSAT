@@ -2110,6 +2110,21 @@ impl QueryIndex {
         self.shown.len()
     }
 
+    /// Adds the queries of `part`, numbered as they are (after these: a query scope's part of a
+    /// batch that its reader added, `query_batch::QueryScope::absorb`), as if each had been added
+    /// here ([`ScopeIndex::insert`]: a key that another query has holds several).
+    pub(crate) fn absorb(&mut self, part: &QueryIndex) {
+        debug_assert!(part.spellings.is_empty() && part.later.is_none());
+        self.shown.extend(&part.shown, 0);
+        self.len = self.len.max(part.len);
+    }
+
+    /// The name-kind presence mask of the queries' ids ([`name_kind_bit`]), by which a reader
+    /// skips the lookups of a name of the other kind ([`ScopeIndex::holds_other_name_kind`]).
+    pub(crate) fn name_kinds(&self) -> u8 {
+        self.shown.name_kinds
+    }
+
     /// Adds the queries of `other`, numbered after these.
     pub(crate) fn extend(&mut self, other: &QueryIndex) {
         self.shown.extend(&other.shown, self.len);
@@ -2228,7 +2243,10 @@ impl QueryIndex {
 /// as every record of distinct ids adds its handles), and in a table only the first record of each
 /// other handle (`others`: a record adds to it only where an earlier record holds its own key by
 /// another handle). The handles come made, once a record, by the records' one reader
-/// (`query_batch::BatchCount`), whose scope alone keeps this store. Kept apart from the scope's
+/// (`query_batch::BatchCount`), whose questions alone ask this store: of a scope of one batch,
+/// or of the run's scope of the queries while the run reads its records, where the reader adds a
+/// batch's records to a part of its own ([`HandlesBefore`]: the run's store of the records before
+/// them) that the run's store takes ([`QueryHandles::absorb`]). Kept apart from the scope's
 /// [`QueryIndex`], whose keys a scope of one batch keeps for the run ([`QueryIndex::finish`]):
 /// these go with the scope.
 ///
@@ -2248,15 +2266,63 @@ pub(crate) struct QueryHandles {
     others: FxHashMap<u64, usize>,
 }
 
+/// The handles of the records of a query scope before the records of a store ([`QueryHandles`])
+/// that a reader adds to: the scope's store `store` of the records numbered below `below` (it may
+/// hold later records too, a scope read before the search: those are not asked), `None` where the
+/// store's records are the scope's first.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HandlesBefore<'s> {
+    pub(crate) store: Option<&'s QueryHandles>,
+    pub(crate) below: usize,
+}
+
+#[cfg(test)]
+impl HandlesBefore<'static> {
+    /// No records before the store's.
+    pub(crate) const NONE: Self = HandlesBefore {
+        store: None,
+        below: 0,
+    };
+}
+
+impl<'s> HandlesBefore<'s> {
+    /// The store that holds the handles of the record `record`: the one before, or `own`.
+    fn of<'a>(&self, own: &'a QueryHandles, record: usize) -> Option<&'a QueryHandles>
+    where
+        's: 'a,
+    {
+        if record < self.below {
+            self.store
+        } else {
+            Some(own)
+        }
+    }
+
+    /// The first record before `below` added with the handle `handle` in `others`.
+    fn other(&self, handle: u64) -> Option<usize> {
+        self.store?
+            .others
+            .get(&handle)
+            .copied()
+            .filter(|&record| record < self.below)
+    }
+}
+
 impl QueryHandles {
     /// Adds `handle`, the handle of an id of the record `item` (not below a record added before;
     /// [`query_handle`] of the id): nothing for `None`, an id whose own key is its handle.
     /// `earlier`: the first record before `item` that holds the own key of the id
-    /// ([`QueryIndex::add_keys`] as it adds the id), `None` where none does. Whether such a record
-    /// does not hold the handle, nor any other record before `item`: a record of another handle,
-    /// whose id `CSeq_id::Match` may still take for the id
-    /// (`query_batch::QueryScope::add_version_form` notes the other forms so).
-    pub(crate) fn add(&mut self, item: usize, handle: Option<u64>, earlier: Option<usize>) -> bool {
+    /// ([`QueryIndex::add_keys`] as it adds the id, or the scope's records before this store's,
+    /// `before`), `None` where none does. Whether such a record does not hold the handle, nor any
+    /// other record before `item`: a record of another handle, whose id `CSeq_id::Match` may still
+    /// take for the id (`query_batch::QueryScope::add_version_form` notes the other forms so).
+    pub(crate) fn add(
+        &mut self,
+        before: HandlesBefore<'_>,
+        item: usize,
+        handle: Option<u64>,
+        earlier: Option<usize>,
+    ) -> bool {
         let Some(handle) = handle else {
             return false;
         };
@@ -2273,7 +2339,14 @@ impl QueryHandles {
                 }
                 false
             }
-            Some(first) if self.first_holds(first, handle) => false,
+            Some(first)
+                if before
+                    .of(self, first)
+                    .is_some_and(|store| store.first_holds(first, handle)) =>
+            {
+                false
+            }
+            Some(_) if before.other(handle).is_some() => false,
             Some(_) => match self.others.entry(handle) {
                 std::collections::hash_map::Entry::Occupied(_) => false,
                 std::collections::hash_map::Entry::Vacant(entry) => {
@@ -2300,15 +2373,41 @@ impl QueryHandles {
     /// The first record that holds an id itself whose handle is `handle` ([`query_handle`] of
     /// the id) and whose own key the record `first` holds first ([`QueryIndex::first_holder`]):
     /// `first` where the own key is the id's handle (`None`) or `first` holds the handle, else
-    /// the first record added with the handle, if any.
-    pub(crate) fn first_holder(&self, handle: Option<u64>, first: usize) -> Option<usize> {
+    /// the first record added with the handle, if any; of these records and the scope's before
+    /// them (`before`).
+    pub(crate) fn first_holder(
+        &self,
+        before: HandlesBefore<'_>,
+        handle: Option<u64>,
+        first: usize,
+    ) -> Option<usize> {
         let Some(handle) = handle else {
             return Some(first);
         };
-        if self.first_holds(first, handle) {
+        if before
+            .of(self, first)
+            .is_some_and(|store| store.first_holds(first, handle))
+        {
             return Some(first);
         }
-        self.others.get(&handle).copied()
+        before
+            .other(handle)
+            .or_else(|| self.others.get(&handle).copied())
+    }
+
+    /// Adds the handles of `part`, a store of the records after these
+    /// (`query_batch::QueryScope::absorb`).
+    pub(crate) fn absorb(&mut self, part: QueryHandles) {
+        debug_assert!(
+            self.first_records.last() <= part.first_records.first()
+                || part.first_records.is_empty(),
+            "the part's records come after these"
+        );
+        self.first_records.extend_from_slice(&part.first_records);
+        self.first_handles.extend_from_slice(&part.first_handles);
+        for (handle, record) in part.others {
+            self.others.entry(handle).or_insert(record);
+        }
     }
 }
 

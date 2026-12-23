@@ -8970,7 +8970,10 @@ fn next_loop_batch<'a>(
     query_input: &'a QueryInput,
     lengths: &'a [usize],
     query_offsets: &'a [usize],
-    batch_count: &mut Option<BatchCount>,
+    (batch_count, scopes): (
+        &mut Option<BatchCount>,
+        Option<&crate::blastinput::query_batch::QueryScopes>,
+    ),
     reading: &mut QueryReading,
     reading_ended: &mut bool,
     input_start: usize,
@@ -9009,6 +9012,7 @@ fn next_loop_batch<'a>(
         &query_input.skipped,
         input_start,
         batch_size,
+        scopes,
     );
     let std::ops::Range { start, end } = query_input.searched_in(input_start..input_end);
     let reading_ends_here = input_end == query_input.input_lengths.len()
@@ -10364,7 +10368,7 @@ fn run_in_pool(
             query_input,
             &lengths,
             &query_offsets,
-            &mut batch_count,
+            (&mut batch_count, query_scopes.as_ref()),
             &mut reading,
             &mut reading_ended,
             input_start,

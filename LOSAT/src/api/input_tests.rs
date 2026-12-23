@@ -382,3 +382,50 @@ fn two_readings_mark_what_one_reading_marks() {
     let refused = check(Inputs::new(&queries, &subjects), QUERY_ANCHORED_IDENTITIES);
     assert!(matches!(refused, Err(Error::Input(_))), "{refused:?}");
 }
+
+// Line RG-XT item lib-two-read-tx-anchored, fix round 1 (review RVLTR F1): a query with a gap line
+// (`>?5`) and a subject of its defline with the gap written as five `N`, or with its gap lines in
+// other places, are one record in one reading of both (`BelievedIds::shared`) and in two readings,
+// one of each (the call's copies, `run::CallQueries`), as NCBI BLAST+ shows them; a subject of
+// other letters is refused in both, in one text. Before: the reading's mark held where the gap
+// lines were, so one reading refused the query that the call of two readings marked.
+#[test]
+fn a_gap_line_is_one_record_with_its_letters_in_one_and_in_two_readings() {
+    use crate::blastinput::app::output_format::QUERY_ANCHORED_IDENTITIES;
+    let search = crate::api::validate(Program::Blastn, &["-parse_deflines"]).unwrap();
+    let gap: &[u8] = b">lcl|g1 s\nACGTACGTAC\n>?5\nGTACGTACGT\n";
+    let letters: &[u8] = b">lcl|g1 s\nACGTACGTACNNNNNGTACGTACGT\n";
+    let moved: &[u8] = b">lcl|g1 s\nACGTACGTACN\n>?4\nGTACGTACGT\n";
+    let other: &[u8] = b">lcl|g1 s\nACGTACGTAC\n>?5\nGTACGTACGA\n";
+    let marks = |records: &[FastaRecord]| -> Vec<bool> {
+        records
+            .iter()
+            .map(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
+            .collect()
+    };
+    for (query, subject, refused) in [
+        (gap, letters, false),
+        (letters, gap, false),
+        (gap, moved, false),
+        (gap, gap, false),
+        (gap, other, true),
+    ] {
+        let context = String::from_utf8_lossy(&[query, subject].concat()).into_owned();
+        let one = read_inputs(&search, query, subject).map(|(queries, _)| marks(&queries));
+        let (queries, _) = read_inputs(&search, query, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
+        let inputs = Inputs::new(&queries, &subjects);
+        let two = crate::api::run::check_inputs(&search, inputs, &[QUERY_ANCHORED_IDENTITIES])
+            .map(|call| marks(call.of(inputs).query))
+            .map_err(|(refusal, _)| refusal.to_string());
+        assert_eq!(one.is_err(), refused, "{context}: one reading {one:?}");
+        if !refused {
+            assert_eq!(
+                one.as_deref().ok(),
+                Some(&[true][..]),
+                "{context}: one reading"
+            );
+        }
+        assert_eq!(two, one.map_err(|error| error.to_string()), "{context}");
+    }
+}

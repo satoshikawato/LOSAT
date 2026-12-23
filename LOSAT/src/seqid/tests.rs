@@ -2807,3 +2807,39 @@ fn a_record_mark_takes_its_letters_in_upper_case() {
     let long: Vec<u8> = (0..10_000).map(|at| b"acgt"[at % 4]).collect();
     assert_eq!(mark(false, &long), mark(false, &long.to_ascii_uppercase()));
 }
+
+// Line RG-XT item lib-two-read-tx-anchored, fix round 1 (review RVLTR F1): a gap line (`>?N`) is
+// in a record's mark as the run of `N` (`X` in a protein record) that its letters hold, as NCBI's
+// reader without `fParseGaps` makes it a run of letters: a record with a gap line and one with the
+// run written as letters are one record (NCBI BLAST+ 2.17.0 writes the same bytes for both, the
+// archive's included; probe LTRC of 2026-12-23), and a record read again from its letters (the
+// library's records of two readings, `api::run::call_reading`) has its reading's mark.
+#[test]
+fn a_gap_line_is_marked_as_the_run_of_letters_it_makes() {
+    use super::id_scope::RecordMark;
+    let mark = |protein: bool, letters: &[u8], gaps: &[(u32, u32)]| {
+        RecordMark::new(b">lcl|g1 s", protein, letters, gaps.iter().copied())
+    };
+    assert_eq!(
+        mark(false, b"ACGTACGT", &[(4, 3)]),
+        mark(false, b"ACGTNNNACGT", &[])
+    );
+    assert_eq!(mark(false, b"acGU", &[(2, 2)]), mark(false, b"ACnnGT", &[]));
+    assert_eq!(mark(true, b"MKTA", &[(2, 2)]), mark(true, b"MKXXTA", &[]));
+    // Two gap lines at one place, a gap first and a gap last.
+    assert_eq!(
+        mark(false, b"ACGT", &[(2, 1), (2, 2)]),
+        mark(false, b"ACGT", &[(2, 3)])
+    );
+    assert_eq!(
+        mark(false, b"ACGT", &[(0, 2), (4, 1)]),
+        mark(false, b"NNACGTN", &[])
+    );
+    // A gap of more letters than one piece of the hash's stream.
+    let long = [b"A".as_slice(), &[b'N'; 5000], b"CGT"].concat();
+    assert_eq!(mark(false, b"ACGT", &[(1, 5000)]), mark(false, &long, &[]));
+    // Other letters, or the gap's letters of the other molecule, are another record.
+    assert_ne!(mark(false, b"ACGT", &[(2, 2)]), mark(false, b"ACGT", &[]));
+    assert_ne!(mark(false, b"ACGT", &[(2, 2)]), mark(false, b"ACXXGT", &[]));
+    assert_ne!(mark(true, b"MKTA", &[(2, 2)]), mark(true, b"MKNNTA", &[]));
+}

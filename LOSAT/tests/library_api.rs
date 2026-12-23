@@ -5712,8 +5712,10 @@ fn records_of_two_readings_are_refused_where_the_subjects_find_a_query() {
 /// The rows of NCBI BLAST+ 2.17.0 of one record as a query and as a subject under
 /// `-parse_deflines` in the query-anchored formats (`tests/db_search_manifest`:
 /// `db.of1.tx.self.f1` and `.f4`, `db.of1.tx.self.ql.f1`, `db.of1.tx.self.noseg.f1`,
-/// `db.of1.bn.selfrc.f1`, `db.of1.bn.selfrc.lc.f3`, `db.of1.bp.self1.f1` to `.f4`): the program,
-/// the query and the subject files of `tests/db_search/of1`, the options and the formats.
+/// `db.of1.bn.selfrc.f1`, `db.of1.bn.selfrc.lc.f3`, `db.of1.bp.self1.f1` to `.f4`, and a record
+/// with a gap line and its letters, `db.of1.tx.gap.f0`, `.f1`, `.f4`, `.sw.f1`, `.l2.f1`,
+/// `db.of1.bn.gap.f1`): the program, the query and the subject files of `tests/db_search/of1`, the
+/// options and the formats.
 type OneRecordRow = (
     Program,
     &'static str,
@@ -5771,6 +5773,36 @@ const ONE_RECORD_ROWS: &[OneRecordRow] = &[
             "0",
         ],
         &["1", "2", "3", "4"],
+    ),
+    // A query with a gap line (`>?5`) and a subject of its defline with the gap as five `N`, the
+    // other way round, and with its gap lines in other places: one record (fix round 1).
+    (
+        Program::Tblastx,
+        "txgapq.fa",
+        "txgapn.fa",
+        &["-parse_deflines"],
+        &["0", "1", "4"],
+    ),
+    (
+        Program::Tblastx,
+        "txgapn.fa",
+        "txgapq.fa",
+        &["-parse_deflines"],
+        &["1"],
+    ),
+    (
+        Program::Tblastx,
+        "txgapq.fa",
+        "txgapq2.fa",
+        &["-parse_deflines"],
+        &["1"],
+    ),
+    (
+        Program::Blastn,
+        "txgapq.fa",
+        "txgapn.fa",
+        &["-task", "blastn", "-parse_deflines"],
+        &["1"],
     ),
 ];
 

@@ -7,12 +7,13 @@
 // without letters has Query Cover N/A, as NCBI's tabular qcovs, and no number to sort by), its
 // length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
 // engine's order.
-import { computed, onMounted, ref, watch } from 'vue';
-import type { OccurrenceEntry, ResultsBrowser, ResultsState } from '../application/results';
+import { computed, ref, watch } from 'vue';
+import type { OccurrenceEntry, ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
 import { formatCount } from './format';
 import SortButton from './SortButton.vue';
+import { useColumnWidths, type MeasuredColumn } from './useColumnWidths';
 import { focusPressed } from './useSideScroll';
 import VirtualRows from './VirtualRows.vue';
 
@@ -28,6 +29,10 @@ const subjects = computed(() => props.occurrence?.subjects ?? props.state.subjec
 const selectedPosition = computed(() => subjects.value.findIndex((subject) => subject.sIdx === props.state.sIdx));
 const unit = computed(() => props.state.loaded?.units.subject ?? '');
 const scroller = ref<HTMLElement>();
+/** The band of the heading, which useColumnWidths watches: shown and hidden with the table, beside the scroller. */
+const band = ref<HTMLElement>();
+/** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
+const samples = ref<HTMLElement>();
 const gutter = ref(0);
 
 function sortBy(key: SubjectSortKey, descending: boolean): void {
@@ -44,36 +49,6 @@ function onScroll(position: number): void {
   props.results.requestHeadings(subjects.value.slice(position, position + 2 * MAX_ROWS).map((s) => s.sIdx));
 }
 
-/**
- * The Subject ID column is as wide as its longest value at the table's type (within 10ch and 24ch
- * in styles.css; a longer ID ends in an ellipsis and has its title), so that the Description has
- * the spare width (W4b screen review L8). Only the longest IDs by their count of letters are
- * measured.
- */
-const idWidth = ref<string>();
-let measurer: CanvasRenderingContext2D | null | undefined;
-function measureIds(): void {
-  const element = scroller.value;
-  if (element === undefined) return;
-  measurer ??= document.createElement('canvas').getContext('2d');
-  if (measurer === null) return;
-  const shown = subjects.value;
-  let longest = 0;
-  for (const subject of shown) longest = Math.max(longest, subject.first.sseqid.length);
-  const style = getComputedStyle(element);
-  measurer.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-  let width = 0;
-  let measured = 0;
-  for (const subject of shown) {
-    if (subject.first.sseqid.length < longest - 4) continue;
-    width = Math.max(width, measurer.measureText(subject.first.sseqid).width);
-    if (++measured === 64) break;
-  }
-  idWidth.value = `${Math.ceil(width) + 1}px`;
-}
-onMounted(measureIds);
-watch(subjects, measureIds, { flush: 'post' });
-
 /** The cells of the values of NCBI's table: the `data-field` of each and its value in `text`. */
 const SCORE_CELLS = [
   ['maxscore', 'max_score'],
@@ -85,6 +60,31 @@ const SCORE_CELLS = [
 /** The title of those cells, and their words for screen readers, where NCBI's table has no row for the subject (`text` null). */
 const NO_ROW = "No value: NCBI's table writes no row for this subject.";
 
+/**
+ * The columns of numbers and the Subject ID are as wide as the widest of their texts in the list
+ * (the subjects listed for the chosen query and round, after the filters, or in a PHI-BLAST round
+ * for the table's pattern occurrence; the Subject ID since W4b screen review L8) and of their
+ * headers' words (useColumnWidths). The Subject ID column is held
+ * within 10ch and 24ch in styles.css (a longer ID ends in an ellipsis and has its title); a number
+ * is never cut, so the table scrolls sideways where the numbers do not fit. On a wide screen the
+ * columns of numbers keep their former widths in ch as minimums (styles.css). The Description has
+ * the rest. The list is measured when its texts can change (a run opened, a query or round chosen,
+ * filters, a sort), not when a subject or an HSP is chosen in it.
+ */
+const MEASURED: readonly MeasuredColumn<SubjectEntry>[] = [
+  { field: 'order', text: (subject) => String(subject.order), num: true },
+  ...SCORE_CELLS.map(([field, key]) => ({ field, text: (subject: SubjectEntry) => subject.values?.text?.[key], num: true })),
+  { field: 'length', text: (subject) => formatCount(subject.length), num: true },
+  { field: 'sseqid', text: (subject) => subject.first.sseqid, num: false },
+];
+const widths = useColumnWidths(scroller, band, samples, () => subjects.value, MEASURED, [
+  () => props.state.loaded,
+  () => props.state.qIdx,
+  () => props.state.round,
+  () => props.state.filters,
+  () => props.state.subjectSort,
+]);
+
 function description(sIdx: number, inOutfmt0: boolean): string {
   if (!inOutfmt0) return 'not in outfmt 0';
   const heading = props.state.headings.get(sIdx);
@@ -94,7 +94,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
 
 <template>
   <div class="result-table subject-table" data-testid="subject-table" :data-occurrence="occurrence?.occurrence">
-    <div class="tool-band">
+    <div ref="band" class="tool-band">
       <h3>
         Sequences producing significant alignments
         <!-- The space after the caption is written out: Vue drops the whitespace between two elements on separate lines. -->
@@ -116,7 +116,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
       role="grid"
       :aria-label="occurrence === undefined ? 'Subjects' : `Subjects, pattern occurrence ${occurrence.occurrence}`"
       :aria-rowcount="subjects.length + 1"
-      :style="{ '--row-gutter': `${gutter}px`, '--id-width': idWidth }"
+      :style="{ '--row-gutter': `${gutter}px`, ...widths }"
     >
       <div class="table-head subject-grid" role="row" aria-rowindex="1">
         <SortButton class="num-head" data-col="order" label="#" sort-key="order" :sort="state.subjectSort" scope="subject" @sort="sortBy" />
@@ -223,6 +223,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
           </div>
         </template>
       </VirtualRows>
+      <div ref="samples" class="column-probe" aria-hidden="true"><span>0</span><span class="head-sample">0</span></div>
     </div>
   </div>
 </template>

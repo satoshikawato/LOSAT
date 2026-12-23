@@ -267,6 +267,100 @@ fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
     assert_eq!(role, Some(Role::Subject));
 }
 
+// Line RG-XT item X7-6e: a query with a `>?` gap and a subject of its defline whose letters hold
+// the gap's run (`X` in a protein record, `N` in a nucleotide one) are one record, as NCBI's reader
+// makes one raw Bioseq of both: one reading runs them (before: `read_inputs` refused the query, as
+// its reader marked the gap apart from its run), so do two readings, and its scope finds no other
+// record. A gap of another length is another record, refused by both in one text (two readings:
+// the end of the call's query records at that query, `call_refusal`).
+#[test]
+fn a_gap_and_its_run_are_one_record() {
+    use crate::blastinput::app::output_format::TABULAR;
+    let cases: [(Program, &[u8], &[u8], &[u8]); 2] = [
+        (
+            Program::Blastp,
+            b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFS\n>?3\nLEERLGLIEV\n",
+            b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSXXXLEERLGLIEV\n",
+            b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSXXLEERLGLIEV\n",
+        ),
+        (
+            Program::Blastn,
+            b">lcl|n1 s\nACGTTGCAACGGTTCCAAGT\n>?4\nTTGACCGGTA\n>?2\n",
+            b">lcl|n1 s\nACGTTGCAACGGTTCCAAGTNNNNTTGACCGGTANN\n",
+            b">lcl|n1 s\nACGTTGCAACGGTTCCAAGTNNNTTGACCGGTANN\n",
+        ),
+    ];
+    for (program, gapped, run, other) in cases {
+        let search = crate::api::validate(program, &["-parse_deflines"]).unwrap();
+        let two = |query: &[u8], subject: &[u8]| {
+            let (queries, _) = read_inputs(&search, query, b"").unwrap();
+            let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
+            call_refusal(&search, Inputs::new(&queries, &subjects), TABULAR)
+        };
+        for (query, subject) in [(gapped, run), (run, gapped), (gapped, gapped)] {
+            let context = format!("{program}: {}", String::from_utf8_lossy(query));
+            let records = read_input_records(&search, query, subject).unwrap();
+            assert!(
+                !records
+                    .id_scope
+                    .as_deref()
+                    .is_some_and(crate::seqid::id_scope::IdScope::differs),
+                "{context}"
+            );
+            assert!(read_inputs(&search, query, subject).is_ok(), "{context}");
+            assert_eq!(two(query, subject), Ok(()), "{context}");
+        }
+        let one = read_inputs(&search, gapped, other).map(|_| ());
+        let one = one.map_err(|error| (error.to_string(), Some(0)));
+        assert!(one.is_err(), "{program}");
+        assert_eq!(two(gapped, other), one, "{program}");
+    }
+}
+
+// Line RG-XT item X7-6e: the other finds of a gapped record are those of the record of its run
+// (`two_readings_refuse_what_one_reading_refuses`): of two queries of one id the first one's
+// record is theirs (the gapped record first is one record with the subject of its run, a record
+// of other letters first is refused), a weak find is refused whatever the letters, and records
+// of generated ids are never one record; one reading and two readings alike (two readings: the
+// end of the call's query records at the refused query, here the first, `call_refusal`).
+#[test]
+fn a_gapped_record_s_other_finds_are_those_of_its_run() {
+    use crate::blastinput::app::output_format::TABULAR;
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let gapped: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFS\n>?3\nLEERLGLIEV\n";
+    let run: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSXXXLEERLGLIEV\n";
+    let other: &[u8] = b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n";
+    let (gapped_first, other_first) = ([gapped, other].concat(), [other, gapped].concat());
+    let weak: [&[u8]; 2] = [
+        b">pir||KCWEAK q\nMKTAYIAKQRQISFVKSHFS\n>?3\nLEERLGLIEV\n",
+        b">pir|KCWEAK| s\nMKTAYIAKQRQISFVKSHFSXXXLEERLGLIEV\n",
+    ];
+    let generated: [&[u8]; 2] = [
+        b">\nMKTAYIAKQRQISFVKSHFS\n>?3\nLEERLGLIEV\n",
+        b">\nMKTAYIAKQRQISFVKSHFSXXXLEERLGLIEV\n",
+    ];
+    let cases: [(&[u8], &[u8], bool); 5] = [
+        (&gapped_first, run, false),
+        (&other_first, run, true),
+        (&other_first, gapped, true),
+        (weak[0], weak[1], true),
+        (generated[0], generated[1], false),
+    ];
+    for (query, subject, refused) in cases {
+        let context = String::from_utf8_lossy(query);
+        let one = read_inputs(&search, query, subject).map(|_| ());
+        let (queries, _) = read_inputs(&search, query, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
+        let two = call_refusal(&search, Inputs::new(&queries, &subjects), TABULAR);
+        assert_eq!(one.is_err(), refused, "{context}: {one:?}");
+        assert_eq!(
+            two,
+            one.map_err(|error| (error.to_string(), Some(0))),
+            "{context}"
+        );
+    }
+}
+
 // The archive's refusal of a record whose first word had a range (`archive_records_refusal`):
 // the library's reading keeps the mark (`BelievedIds::ranged`), and a search that writes the
 // archive refuses the record, as the command line's reader of `-outfmt 11` refuses it as it reads

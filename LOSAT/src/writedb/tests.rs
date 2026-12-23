@@ -768,9 +768,15 @@ fn an_output_name_with_a_space_is_refused() {
 
 /// The output path is one database name for LOSAT, also with a space or a
 /// double quote in a directory's name: the database that is there is found
-/// and removed, and the new one opens. (makeblastdb 2.17.0 run in a directory
-/// `my data` leaves the old volumes and the old alias file beside the new
-/// volume and ends with exit status 2.)
+/// and removed, and the new one opens (PD-LOSAT-NCBI-DEFECTS exception #2199;
+/// the command-line form of P-DELDB's cases is in
+/// `tests/makeblastdb_replaced_database.rs`). makeblastdb 2.17.0 (probe
+/// P-DELDB of 2026-12-22) splits the path at that character, so of the old
+/// database it removes only the LMDB files: run in a directory `my data` with
+/// `-out db` (case D1g), or with `-out 'my"data/db'` (case D1e), over an old
+/// database of three volumes, it leaves the old alias file and the volumes
+/// `db.01` and `db.02` beside the new volume and ends with exit status 2, and
+/// the database of the name no longer opens.
 #[test]
 fn a_database_in_a_directory_with_a_space_is_replaced() {
     let fixtures = seqdb_fixtures();

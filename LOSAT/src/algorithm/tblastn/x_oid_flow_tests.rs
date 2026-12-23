@@ -1,4 +1,5 @@
 use super::*;
+use crate::utils::thread_wait_tests::Signal;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The waits the tests run: the flow's condition only, and with the pool's jobs (100 us).
@@ -116,26 +117,21 @@ fn searches_with_parts_on_the_pool_keep_the_order() {
 fn the_waiting_owner_runs_the_parts_of_a_long_subject() {
     use rayon::prelude::*;
     let owner = AtomicUsize::new(usize::MAX);
-    let owner_parts = AtomicUsize::new(0);
+    let owner_parts = Signal::<usize>::default();
     let parts_run = AtomicUsize::new(0);
     let wait_for_owner = std::sync::atomic::AtomicBool::new(false);
     // Subject 0 is long (64 parts of 1 ms on the pool); the others are short. With the help
-    // the other thread's parts wait (10 s at most) until the owner has run one, so that a
-    // slow owner cannot find them all run.
+    // the other thread's parts wait until the owner has run one (`Signal`; a minute at most, and
+    // the test then fails), so that a slow owner cannot find them all run.
     let search = |subject: usize| {
         if subject == 0 {
             (0..64).into_par_iter().with_max_len(1).for_each(|_| {
                 std::thread::sleep(std::time::Duration::from_millis(1));
                 parts_run.fetch_add(1, Ordering::SeqCst);
                 if rayon::current_thread_index() == Some(owner.load(Ordering::SeqCst)) {
-                    owner_parts.fetch_add(1, Ordering::SeqCst);
+                    owner_parts.update(|parts| *parts += 1);
                 } else if wait_for_owner.load(Ordering::SeqCst) {
-                    let start = Instant::now();
-                    while owner_parts.load(Ordering::SeqCst) == 0
-                        && start.elapsed() < Duration::from_secs(10)
-                    {
-                        std::thread::sleep(std::time::Duration::from_millis(1));
-                    }
+                    owner_parts.wait_until(|&parts| parts > 0);
                 }
             });
         }
@@ -146,7 +142,7 @@ fn the_waiting_owner_runs_the_parts_of_a_long_subject() {
         .build()
         .unwrap();
     for help in HELPS {
-        owner_parts.store(0, Ordering::SeqCst);
+        owner_parts.update(|parts| *parts = 0);
         parts_run.store(0, Ordering::SeqCst);
         wait_for_owner.store(help.is_some(), Ordering::SeqCst);
         let flow = XOidFlow::new((0..12).map(|i| i..i + 1).collect(), 2, 1).x_with_help(help);
@@ -164,9 +160,12 @@ fn the_waiting_owner_runs_the_parts_of_a_long_subject() {
         });
         assert_eq!(received, (0..12).collect::<Vec<_>>(), "help {help:?}");
         assert_eq!(parts_run.load(Ordering::SeqCst), 64, "help {help:?}");
-        let by_owner = owner_parts.load(Ordering::SeqCst);
+        let by_owner = owner_parts.read(|&parts| parts);
         if help.is_some() {
-            assert!(by_owner > 0, "the owner ran no part");
+            assert!(
+                !owner_parts.gave_up() && by_owner > 0,
+                "the owner ran no part"
+            );
         } else {
             assert_eq!(by_owner, 0);
         }

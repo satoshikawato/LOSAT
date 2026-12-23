@@ -1,10 +1,11 @@
 //! `>>` of a number from a C++ input stream (`std::istream`) in the C locale with the default
 //! flags (decimal, white space skipped), by the rules of libstdc++, the C++ library of NCBI's
 //! Linux builds (the C++ standard's `num_get` stages 1 to 3, the field converted by `strtoll`,
-//! `strtoull` or glibc's `strtod`). Its readers: the `.aux` file of a profile database
-//! (`seqdb::rps`, which reads libstdc++'s value on every platform) and the counts and percentages
-//! of a windowmasker counts file (`utils::winmask`, which refuses a percentage that libc++, the
-//! C++ library of NCBI's macOS builds, reads otherwise: [`Double::libcxx_differs`]).
+//! `strtoull` or glibc's `strtod`). Its readers, the `.aux` file of a profile database
+//! (`seqdb::rps`) and the counts and percentages of a windowmasker counts file (`utils::winmask`),
+//! take its value on every platform, also for a number that libc++, the C++ library of NCBI's
+//! macOS builds, reads otherwise (`inf`, `nan`, `0x10`, `5x`, `1e999`, a subnormal number): the
+//! reference build is NCBI's Linux build (AGENTS.md `PD-NCBI-PLATFORM-VARIANCE`).
 //!
 //! Each function reads one field of `text` at `*at`, which moves past the bytes that the read
 //! takes, and returns `None` when the text ends at white space (nothing is stored, and the stream
@@ -95,14 +96,6 @@ pub(crate) struct Double {
     pub(crate) value: f64,
     /// Whether libstdc++'s stream has failed.
     pub(crate) failed: bool,
-    /// Whether libc++ (NCBI's macOS builds) reads the field otherwise: a field whose letters after
-    /// the sign start `inf` or `nan` (libc++ reads them as such); a number followed at once by a
-    /// letter that libc++ takes into its field (`a` to `f`, `i`, `n`, `p`, `x`, either case:
-    /// `0x10`, `5x`, `1e5e`; the field then does not convert whole and gives 0 there); and a
-    /// number whose value is not a normal double or an exact zero (the libraries flag overflow
-    /// and underflow differently). Where both fail with 0 (no digit, an exponent mark without
-    /// digits), libc++ does not read otherwise.
-    pub(crate) libcxx_differs: bool,
 }
 
 /// `>>` of a `double`. The field is an optional sign, digits with at most one `.` among them, then,
@@ -119,20 +112,10 @@ pub(crate) fn extract_double(text: &[u8], at: &mut usize) -> Option<Double> {
     if matches!(text.get(*at), Some(b'+' | b'-')) {
         *at += 1;
     }
-    let named = text
-        .get(*at..*at + 3)
-        .is_some_and(|word| word.eq_ignore_ascii_case(b"inf") || word.eq_ignore_ascii_case(b"nan"));
-    // Whether the digits before the exponent are all zeros, and whether the field has an
-    // exponent mark.
-    let (mut digit, mut zero, mut point, mut exponent) = (false, true, false, false);
+    let (mut digit, mut point, mut exponent) = (false, false, false);
     loop {
         match text.get(*at) {
-            Some(&byte @ b'0'..=b'9') => {
-                if !exponent {
-                    zero &= byte == b'0';
-                }
-                digit = true;
-            }
+            Some(b'0'..=b'9') => digit = true,
             Some(b'.') if !point && !exponent => point = true,
             Some(b'e' | b'E') if digit && !exponent => {
                 exponent = true;
@@ -152,20 +135,14 @@ pub(crate) fn extract_double(text: &[u8], at: &mut usize) -> Option<Double> {
         None => Double {
             value: 0.0,
             failed: true,
-            libcxx_differs: named,
         },
         Some(value) if value.is_infinite() => Double {
             value: f64::MAX.copysign(value),
             failed: true,
-            libcxx_differs: true,
         },
         Some(value) => Double {
             value,
             failed: false,
-            libcxx_differs: text
-                .get(*at)
-                .is_some_and(|byte| b"abcdefinpxABCDEFINPX".contains(byte))
-                || !(value.is_normal() || (value == 0.0 && zero)),
         },
     })
 }

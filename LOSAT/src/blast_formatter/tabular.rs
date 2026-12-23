@@ -5588,6 +5588,10 @@ pub(super) struct SubjectScope {
     queries_bound: FxHashMap<FoundKey, Finds>,
     /// The bytes of the last [`FoundKey`] made (`write_found_key`), reused by each lookup.
     key: Vec<u8>,
+    /// The binding (`resolved`, else `queries_bound`) of each Seq-id looked up whose handle has
+    /// one, by the Seq-id itself: an equal Seq-id has the same handle, and a handle's binding
+    /// does not change, so a later lookup of it reads this without making its key.
+    by_id: FxHashMap<ParsedSeqId, Bound>,
     /// Whether the object is an XML2/JSON object 2..N, before which NCBI added the `-subject`
     /// Bioseqs again ([`Self::seed`]).
     readded: bool,
@@ -5595,6 +5599,24 @@ pub(super) struct SubjectScope {
     handles: Option<UnpackedAccessions>,
     ranks: std::sync::OnceLock<Arc<HandleRanks>>,
     headers: Vec<ScopeAnswer>,
+}
+
+/// The binding of a handle in [`SubjectScope`]: the query Bioseqs that the query data source gave
+/// (`queries_bound`), or the `-subject` Bioseqs' answer kept (`resolved`).
+#[derive(Clone)]
+enum Bound {
+    Queries(Finds),
+    Subjects(ScopeAnswer),
+}
+
+impl Bound {
+    /// The answer of [`SubjectScope::find_after_queries`] that the binding gives.
+    fn answer(self) -> std::result::Result<ScopeAnswer, Finds> {
+        match self {
+            Bound::Queries(queries) => Err(queries),
+            Bound::Subjects(answer) => Ok(answer),
+        }
+    }
 }
 
 /// The Seq-ids of each Seq-align that a format's rows look up, in order ([`PrefetchAligns`]).
@@ -5885,6 +5907,7 @@ impl SubjectScope {
             resolved: FxHashMap::default(),
             queries_bound: FxHashMap::default(),
             key: Vec::new(),
+            by_id: FxHashMap::default(),
             readded: false,
             turn: 0,
             handles,
@@ -6041,13 +6064,18 @@ impl SubjectScope {
         held: ScopeHeld<'_, '_>,
         id: &ParsedSeqId,
     ) -> std::result::Result<ScopeAnswer, Finds> {
+        if let Some(bound) = self.by_id.get(id) {
+            return bound.clone().answer();
+        }
         let keyed = self.key_of(id);
         if keyed {
-            if let Some((answer, _)) = self.resolved.get(self.key.as_slice()) {
-                return Ok(answer.clone());
-            }
-            if let Some(&queries) = self.queries_bound.get(self.key.as_slice()) {
-                return Err(queries);
+            let bound = match self.resolved.get(self.key.as_slice()) {
+                Some((answer, _)) => Some(Bound::Subjects(answer.clone())),
+                None => (self.queries_bound.get(self.key.as_slice())).map(|&q| Bound::Queries(q)),
+            };
+            if let Some(bound) = bound {
+                self.by_id.insert(id.clone(), bound.clone());
+                return bound.answer();
             }
         }
         if let Some(handles) = &mut self.handles {
@@ -6055,9 +6083,16 @@ impl SubjectScope {
         }
         let own = OwnKeys::of(id);
         if let Some(queries) = self.queries_found(held, keyed, &own, id) {
+            if keyed {
+                self.by_id.insert(id.clone(), Bound::Queries(queries));
+            }
             return Err(queries);
         }
         let answer = self.unresolved(held, &own, id, self.blockers());
+        if keyed {
+            self.by_id
+                .insert(id.clone(), Bound::Subjects(answer.clone()));
+        }
         let key = keyed.then(|| FoundKey(self.key.clone()));
         self.keep(held.subjects, key, &answer);
         Ok(answer)
@@ -6130,6 +6165,9 @@ impl SubjectScope {
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> ScopeAnswer {
+        if let Some(Bound::Subjects(answer)) = self.by_id.get(id) {
+            return answer.clone();
+        }
         match FoundKey::of(id).and_then(|key| self.resolved.get(&key)) {
             Some((answer, _)) => answer.clone(),
             None => self.unresolved(held, own, id, blockers),

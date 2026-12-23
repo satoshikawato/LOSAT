@@ -146,14 +146,17 @@ function holder(focusable = true, tabindex?: string) {
 const asElement = (fake: ReturnType<typeof holder>) => fake as unknown as HTMLElement;
 
 describe('holdFocus', () => {
-  it('lets the element take the focus while it holds it, without scrolling, and makes it text again when the focus moves on', () => {
+  it('lets the element take the focus while it holds it, without scrolling, marked as held, and makes it text again when the focus moves on', () => {
     const made = holder(false);
     holdFocus(asElement(made));
     expect(made.getAttribute('tabindex')).toBe('-1');
     expect(made.focus).toHaveBeenCalledWith({ preventScroll: true });
     expect(page.activeElement).toBe(made);
+    // The mark by which its keyboard ring gets room from its letters (styles.css), only while it holds the focus.
+    expect(made.getAttribute('data-held-focus')).toBe('');
     made.blur(other);
     expect(made.hasAttribute('tabindex')).toBe(false);
+    expect(made.hasAttribute('data-held-focus')).toBe(false);
     expect(made.listeners).toBe(0);
   });
 
@@ -163,6 +166,7 @@ describe('holdFocus', () => {
     expect(made.listening).toEqual(new Set(['blur', 'pointerdown']));
     made.press();
     expect(made.hasAttribute('tabindex')).toBe(false);
+    expect(made.hasAttribute('data-held-focus')).toBe(false);
     expect(made.listeners).toBe(0);
   });
 
@@ -171,8 +175,10 @@ describe('holdFocus', () => {
     holdFocus(asElement(made));
     made.blur(made);
     expect(made.getAttribute('tabindex')).toBe('-1');
+    expect(made.hasAttribute('data-held-focus')).toBe(true);
     made.blur(body);
     expect(made.hasAttribute('tabindex')).toBe(false);
+    expect(made.hasAttribute('data-held-focus')).toBe(false);
   });
 
   it('leaves no tabindex when the element could not take the focus', () => {
@@ -180,13 +186,15 @@ describe('holdFocus', () => {
     hidden.focus.mockImplementation(() => {});
     holdFocus(asElement(hidden));
     expect(hidden.hasAttribute('tabindex')).toBe(false);
+    expect(hidden.hasAttribute('data-held-focus')).toBe(false);
     expect(hidden.listeners).toBe(0);
   });
 
-  it("leaves an element's own tabindex as it is", () => {
+  it("leaves an element's own tabindex as it is, and its own ring", () => {
     const region = holder(true, '0');
     holdFocus(asElement(region));
     expect(page.activeElement).toBe(region);
+    expect(region.hasAttribute('data-held-focus')).toBe(false);
     region.blur(other);
     expect(region.getAttribute('tabindex')).toBe('0');
     expect(region.listeners).toBe(0);

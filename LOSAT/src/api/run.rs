@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use super::alone;
+use super::alone::{self, SpanCalls};
 use super::error::Error;
 use super::id::Id;
 use super::input::{check_archive_inputs, check_subject_id_families, is_protein, Inputs, Role};
@@ -720,8 +720,8 @@ pub(super) fn grouped(command: &Commands, numbers: &[i32], may_join: bool) -> Ve
 
 /// The `-outfmt` values of `formats` that the search of the positions `group` (a group of
 /// `search_groups`) does not write, in the call's order: those of the call's other searches, over
-/// which, with its own, a search decides the call's refusals (`ReportOutputs::other_outfmts`).
-/// Empty where the call is one search.
+/// which, with its own, a search of the programs that decide them so decides the call's refusals
+/// (`ReportOutputs::other_outfmts`). Empty where the call is one search.
 fn other_formats<'f>(formats: &[&'f str], group: &[usize]) -> Vec<&'f str> {
     formats
         .iter()
@@ -729,6 +729,50 @@ fn other_formats<'f>(formats: &[&'f str], group: &[usize]) -> Vec<&'f str> {
         .filter(|(position, _)| !group.contains(position))
         .map(|(_, outfmt)| *outfmt)
         .collect()
+}
+
+/// The steps of a call (`SpanCalls`) whose formats `formats` (their `-outfmt` numbers `numbers`)
+/// fall into the searches `groups` (`search_groups`), by which the call fails with one of the
+/// errors with which its searches fail: each search's error is the one that its formats alone
+/// give, at that search's own first check that refuses one of them (the error that the first of
+/// the formats that check refuses, in the search's order, gives alone: the rule of 2026-12-14,
+/// docs/decisions/OWNER_DECISIONS.d/2098.md), and of those the call gives the error of the first
+/// format in the call's order, a refusal before the round's reports before one after them
+/// (`SpanCalls::key`). That is the error of one search of the formats in the call's order where
+/// they meet their refusals at the same check; where they meet them at different checks of their
+/// searches it can differ (BLASTN `[6, 0]` with `-num_descriptions 3`, where outfmt 0 alone fails
+/// at the check of the `-db` list's sums before the search and outfmt 6 alone at a batch's lookup,
+/// gives outfmt 6's error). The steps are the search of each group, step `2 * g`, and the end of
+/// the archives that join it (`alone::joined_archives`), step `2 * after + 1` after the search of
+/// the group `after` where it is handled (`alone::archive_end_group`). A step of a search writes
+/// its formats as before, also where an earlier one failed (the call's failed reports are the
+/// caller's to drop); the call runs it only where a format of it or of a later step may come before
+/// that failure (`SpanCalls::after_step`). `None` where one step holds every format that fails the
+/// call: that search's own order decides. A search's order is its group's: under
+/// `-num_descriptions` or `-num_alignments` the formats above 4 come before 0 to 4, which share a
+/// group only where every format gets one hit list size (`-num_descriptions` alone where the larger
+/// of it and 250 is the tables' size, 500 by default; `-num_alignments` alone of 500 or more; both,
+/// with `-num_alignments` at least `-num_descriptions`), so a search of both then gives the error
+/// of the first of them, in that order, that fails (a known difference of the rule of 2026-12-14).
+fn call_steps(
+    command: &Commands,
+    formats: &[&str],
+    numbers: &[i32],
+    groups: &[Vec<usize>],
+) -> Option<SpanCalls> {
+    let mut steps = vec![None; formats.len()];
+    for (ordinal, group) in groups.iter().enumerate() {
+        let joined = alone::joined_archives(command, formats, group);
+        for &position in group {
+            steps[position] = Some(match joined.contains(&position) {
+                true => {
+                    2 * alone::archive_end_group(command, numbers, groups, ordinal, position) + 1
+                }
+                false => 2 * ordinal,
+            });
+        }
+    }
+    SpanCalls::of_steps(steps)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
@@ -1289,11 +1333,15 @@ pub fn run(
         .iter_mut()
         .map(|(_, writer)| Some(&mut **writer))
         .collect();
+    // The call's error over its searches: that of its first format that fails alone.
+    let calls = call_steps(start.command_ref(), &formats, &numbers, &groups);
     with_run_pool(threads, search.program().name(), || -> Result<(), Error> {
         // The joined archives whose end waits for the searches that `LOSAT_X_PSIARCH=0` runs
         // before the archives' own search: the group after which it comes
         // (`alone::archive_end_group`), and the archives' counted writers and refusals.
         let mut waiting = None;
+        // The error of an earlier search that a format of a later one may come before.
+        let mut held = None;
         for (ordinal, group) in groups.iter().enumerate() {
             let command = start.command();
             // The warnings of the first search include the reader's and the queries' warnings
@@ -1301,8 +1349,8 @@ pub fn run(
             // `-html` posts are its reports' own (`later_html_posts`).
             let mut repeated = Vec::new();
             let mut later_posts = Vec::new();
-            // The formats of the other searches, of which the call's refusals are decided
-            // (`ReportOutputs::other_outfmts`).
+            // The formats of the other searches, of which the programs that decide them so decide
+            // the call's refusals (`ReportOutputs::other_outfmts`).
             let others = other_formats(&formats, group);
             // The archives that share the search of the formats before them, at rounds: the
             // writer of each counts its bytes, and each fails alone (`alone::joined_archives`).
@@ -1340,7 +1388,11 @@ pub fn run(
                             },
                             false => FormatOutput {
                                 outfmt: formats[position].as_bytes(),
-                                refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                                refusal: SpanCalls::refusal(
+                                    calls.as_ref(),
+                                    position,
+                                    crate::api::local_blast::FormatRefusal::FailsCall,
+                                ),
                                 sink: OutputSink::Writer(
                                     writers[position].take().expect("one group per format"),
                                 ),
@@ -1374,7 +1426,8 @@ pub fn run(
                 (result, refused)
             };
             let posted = later_html_posts(&mut log, &mut *diagnostics, &later_posts);
-            result.map_err(|error| log.failed(&error))?;
+            SpanCalls::after_step(calls.as_ref(), 2 * ordinal, &mut held, result.map(drop))
+                .map_err(|error| log.failed(&error))?;
             posted?;
             if let Some(&(archive, _)) = counted.first() {
                 let after = alone::archive_end_group(
@@ -1393,25 +1446,31 @@ pub fn run(
             // The archives' end, where their own search runs: whole, failed on its own (the call's
             // error, after the formats of the searches before it and their posts), or stopped where
             // its own run may differ (`alone::joined_ends`).
-            let diverged = alone::joined_ends(
+            let ends = alone::joined_ends(
                 counted
                     .iter()
                     .zip(refused)
                     .map(|((position, writer), refused)| (*position, refused, writer.written())),
-            )
-            .map_err(|error| log.failed(&error))?;
-            if diverged.is_empty() {
-                continue;
-            }
+            );
+            let diverged = match ends {
+                Ok(diverged) if !diverged.is_empty() => diverged,
+                ends => {
+                    let ended = ends.map(drop);
+                    SpanCalls::after_step(calls.as_ref(), 2 * ordinal + 1, &mut held, ended)
+                        .map_err(|error| log.failed(&error))?;
+                    continue;
+                }
+            };
             // The stopped archives' run alone (`alone::rerun_archives`), each written to its
-            // writer after the bytes that the shared search wrote there.
-            let archives: Vec<_> = counted
+            // writer after the bytes that the shared search wrote there, and its place in the call.
+            let (places, archives): (Vec<usize>, Vec<_>) = counted
                 .into_iter()
                 .filter_map(|(position, writer)| {
                     let &(_, written) = diverged.iter().find(|(at, _)| *at == position)?;
-                    Some((formats[position].as_bytes(), writer.into_inner(), written))
+                    let archive = (formats[position].as_bytes(), writer.into_inner(), written);
+                    Some((position, archive))
                 })
-                .collect();
+                .unzip();
             let mut repeated = Vec::new();
             let mut later_posts = Vec::new();
             let result = {
@@ -1421,14 +1480,26 @@ pub fn run(
                     archives,
                     &mut sink,
                     Some(&mut later_posts as &mut (dyn Write + Send)),
-                    |command, outputs| run_local(command, inputs, outputs, &mut start).map(drop),
+                    |command, outputs| {
+                        // Each archive fails the call at its place, by which the call orders the
+                        // errors of its steps (`call_steps`).
+                        for (format, &place) in outputs.formats.iter_mut().zip(&places) {
+                            format.refusal = SpanCalls::refusal(
+                                calls.as_ref(),
+                                place,
+                                std::mem::take(&mut format.refusal),
+                            );
+                        }
+                        run_local(command, inputs, outputs, &mut start).map(drop)
+                    },
                 )
             };
             let posted = later_html_posts(&mut log, &mut *diagnostics, &later_posts);
-            result.map_err(|error| log.failed(&error))?;
+            SpanCalls::after_step(calls.as_ref(), 2 * ordinal + 1, &mut held, result)
+                .map_err(|error| log.failed(&error))?;
             posted?;
         }
-        Ok(())
+        held.map_or(Ok(()), |(_, error)| Err(log.failed(&error)))
     })?;
     log.end()
 }
@@ -1549,7 +1620,10 @@ struct Searched {
 /// call's other searches write `others` (`ReportOutputs::other_outfmts`); `html_posts` receives the
 /// `-html` posts of a later search's reports (`ReportOutputs::html_posts`, `later_html_posts`).
 /// `joined`: the positions of the archives that share the search and fail alone
-/// (`alone::joined_archives`).
+/// (`alone::joined_archives`); the others fail the call, at their places where `calls` orders its
+/// searches' errors (`call_steps`). What the search gathered, with its result, whose error the
+/// caller takes (`SpanCalls::after_step`); `Err`, a fault of the output ranges of a search that
+/// ended.
 fn collect_one(
     command: Commands,
     inputs: Inputs<'_>,
@@ -1557,8 +1631,8 @@ fn collect_one(
     start: &mut CallStart,
     mut sink: RunSink<'_>,
     html_posts: Option<&mut Vec<u8>>,
-    joined: &[usize],
-) -> Result<Searched, Error> {
+    (joined, calls): (&[usize], Option<&SpanCalls>),
+) -> Result<(Searched, anyhow::Result<()>), Error> {
     let query_range = query_range_of(&command);
     let ordinals = searched_queries(query_range, inputs.query);
     let mut writers: Vec<CountingWriter> =
@@ -1579,7 +1653,11 @@ fn collect_one(
                     outfmt: formats[position].as_bytes(),
                     refusal: match joined.contains(&position) {
                         true => crate::api::local_blast::FormatRefusal::FailsAlone,
-                        false => crate::api::local_blast::FormatRefusal::FailsCall,
+                        false => SpanCalls::refusal(
+                            calls,
+                            position,
+                            crate::api::local_blast::FormatRefusal::FailsCall,
+                        ),
                     },
                     sink: OutputSink::Writer(writer),
                 })
@@ -1610,23 +1688,25 @@ fn collect_one(
         (result, refused)
     };
     let (result, refused) = result;
-    result.map_err(|error| sink.failed(&error))?;
-    if let Some((hsp, _)) = recorder.open.iter().flatten().next() {
-        recorder.fault(format!("HSP {hsp} started but did not end"));
+    if result.is_ok() {
+        if let Some((hsp, _)) = recorder.open.iter().flatten().next() {
+            recorder.fault(format!("HSP {hsp} started but did not end"));
+        }
+        if let Some(fault) = recorder.fault.take() {
+            return Err(Error::Search(
+                format!("internal error in the output ranges: {fault}").into(),
+            ));
+        }
     }
-    if let Some(fault) = recorder.fault.take() {
-        return Err(Error::Search(
-            format!("internal error in the output ranges: {fault}").into(),
-        ));
-    }
-    Ok(Searched {
+    let searched = Searched {
         writers,
         recorder,
         hits: collected,
         query_range,
         ordinals,
         refused,
-    })
+    };
+    Ok((searched, result.map(drop)))
 }
 
 /// The index in the inputs of the engine's query `q_idx` (`searched_queries`).
@@ -1767,21 +1847,26 @@ pub(super) fn records(
 /// are grouped by hit list size and by the cut of the hit lists (`search_groups`), one search per
 /// group, so a run with `-num_descriptions` or `-num_alignments`, and psiblast's outfmt 5 or 11
 /// (rpsblast's 11) with other formats, may search twice. The HSP records and the statistics
-/// are those of the first search (the tabular formats' when the hit list sizes split them, else
-/// the first requested format's), with their rows and sections in the reports of that search;
-/// the reports of another search give them no span. A search whose outfmt 5 and formats of one
-/// query batch's scope read a later batch's repeat of an earlier query apart
-/// (`ReportOutputs::search_spans_apart`) gives the records of the latter formats, whose rows
-/// they mark, with the statistics of that search. The diagnostics are the first search's: the
-/// command line's standard error for its first format (the first tabular format when the hit list
-/// sizes split the formats, the first requested format otherwise), which holds the warnings the
-/// command line writes once for the run; then the posts of the `-html` reports of the later
-/// searches (their reads of NCBI's formatter registries), which only their search writes. Each
-/// `-html` report posts what the command line's run of its format alone posts.
+/// are those of the first search (that of the first format above 4 where `-num_descriptions` or
+/// `-num_alignments` is given and the call has one, else the first requested format's), with their
+/// rows and sections in the reports of that search; the reports of another search give them no
+/// span. A search whose outfmt 5 and formats of one query batch's scope read a later batch's
+/// repeat of an earlier query apart (`ReportOutputs::search_spans_apart`) gives the records of the
+/// latter formats, whose rows they mark, with the statistics of that search. The diagnostics are
+/// the first search's: the command line's standard error for its first format (the first format
+/// above 4 where `-num_descriptions` or `-num_alignments` is given and the call has one, the first
+/// requested format otherwise), which holds the warnings the command line writes once for the
+/// run; then the posts of the `-html` reports of the later searches (their reads of NCBI's
+/// formatter registries), which only their search writes. Each `-html` report posts what the
+/// command line's run of its format alone posts.
 ///
-/// Any failure fails the call with the command line's message, for the format whose search
-/// failed. A `-outfmt` value that the command line rejects, and a call without formats, fail
-/// before any search (`Error::Argv`).
+/// Any failure fails the call with the command line's message of one format alone: where
+/// formats fail, of the errors with which the call's searches fail (each at that search's own
+/// first check that refuses one of its formats), that of the first format in the call's order, a
+/// refusal before the round's reports before one after them (`call_steps`, which names where
+/// this differs from one search of the formats and where a search's own order decides). A
+/// `-outfmt` value that the command line rejects, and a call without formats, fail before any
+/// search (`Error::Argv`).
 pub fn run_collect(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1824,6 +1909,8 @@ pub fn run_collect(
         || Ok(()),
     )?;
     let mut searched: Vec<Searched> = Vec::new();
+    // The call's error over its searches: that of its first format that fails alone.
+    let calls = call_steps(start.command_ref(), formats, &numbers, &groups);
     // The searches of one call share one thread pool (`with_run_pool`), as the command line's
     // one search has one.
     with_run_pool(threads, search.program().name(), || -> Result<(), Error> {
@@ -1831,6 +1918,8 @@ pub fn run_collect(
         // before the archives' own search: the group after which it comes
         // (`alone::archive_end_group`), the group whose search collected them, and their ends.
         let mut waiting = None;
+        // The error of an earlier search that a format of a later one may come before.
+        let mut held = None;
         // The slot in `groups[at]` of the format at `position`.
         let slot = |at: usize, position: usize| {
             groups[at]
@@ -1861,11 +1950,14 @@ pub fn run_collect(
                     &mut start,
                     sink,
                     posts,
-                    &joined,
+                    (&joined, calls.as_ref()),
                 )
             };
-            later_html_posts(&mut log, &mut diagnostics, &later_posts)?;
-            let mut collected = collected?;
+            let posted = later_html_posts(&mut log, &mut diagnostics, &later_posts);
+            let (mut collected, result) = collected?;
+            SpanCalls::after_step(calls.as_ref(), 2 * ordinal, &mut held, result)
+                .map_err(|error| log.failed(&error))?;
+            posted?;
             if let Some(&archive) = joined.first() {
                 let ends: Vec<(usize, Option<(u64, anyhow::Error)>, u64)> = joined
                     .iter()
@@ -1893,34 +1985,43 @@ pub fn run_collect(
             // archives are collected in one search of them alone, of the command of their rerun
             // (`alone::rerun_command`), and the bytes of each after those that the shared search
             // wrote are written after its partial bytes (`alone::SkippingWriter`).
-            let diverged = alone::joined_ends(ends).map_err(|error| log.failed(&error))?;
-            if !diverged.is_empty() {
-                let archives: Vec<usize> = diverged.iter().map(|(position, _)| *position).collect();
-                let mut repeated = Vec::new();
-                let mut later_posts = Vec::new();
-                let own = {
-                    let sink = log.sink(&mut repeated, false);
-                    collect_one(
-                        alone::rerun_command(start.command()),
-                        inputs,
-                        (formats, &archives, &[]),
-                        &mut start,
-                        sink,
-                        Some(&mut later_posts),
-                        &[],
-                    )
-                };
-                later_html_posts(&mut log, &mut diagnostics, &later_posts)?;
-                let own = own?;
-                for ((position, written), rest) in diverged.into_iter().zip(own.writers) {
-                    let partial = &mut searched[at].writers[slot(at, position)];
-                    alone::SkippingWriter::new(partial, written)
-                        .write_all(&rest.bytes)
-                        .map_err(|error| log.failed(&error.into()))?;
+            let diverged = match alone::joined_ends(ends) {
+                Ok(diverged) if !diverged.is_empty() => diverged,
+                ends => {
+                    let ended = ends.map(drop);
+                    SpanCalls::after_step(calls.as_ref(), 2 * ordinal + 1, &mut held, ended)
+                        .map_err(|error| log.failed(&error))?;
+                    continue;
                 }
+            };
+            let archives: Vec<usize> = diverged.iter().map(|(position, _)| *position).collect();
+            let mut repeated = Vec::new();
+            let mut later_posts = Vec::new();
+            let own = {
+                let sink = log.sink(&mut repeated, false);
+                collect_one(
+                    alone::rerun_command(start.command()),
+                    inputs,
+                    (formats, &archives, &[]),
+                    &mut start,
+                    sink,
+                    Some(&mut later_posts),
+                    (&[], calls.as_ref()),
+                )
+            };
+            let posted = later_html_posts(&mut log, &mut diagnostics, &later_posts);
+            let (own, result) = own?;
+            SpanCalls::after_step(calls.as_ref(), 2 * ordinal + 1, &mut held, result)
+                .map_err(|error| log.failed(&error))?;
+            posted?;
+            for ((position, written), rest) in diverged.into_iter().zip(own.writers) {
+                let partial = &mut searched[at].writers[slot(at, position)];
+                alone::SkippingWriter::new(partial, written)
+                    .write_all(&rest.bytes)
+                    .map_err(|error| log.failed(&error.into()))?;
             }
         }
-        Ok(())
+        held.map_or(Ok(()), |(_, error)| Err(log.failed(&error)))
     })?;
     // The records, statistics and rounds of the first search.
     let finished = match searched.first_mut() {

@@ -41,7 +41,13 @@ pub fn open_input(path: &std::path::Path, role: &str, program: &str) -> Result<I
 /// input's (`-query -` with `-subject -` reads what the subjects left, nothing). The standard
 /// input is not copied (`dup` on Unix, `DuplicateHandle` on Windows), which the WASI targets
 /// cannot do: on every target it is the process's own descriptor or handle, viewed as a file.
-pub struct InputFile(InputHandle);
+///
+/// The text of an imported strategy's subjects comes with the lines that its records keep
+/// (`with_kept_lines`, which `fasta_reader::FastaInputSource::from_file` takes).
+pub struct InputFile(
+    InputHandle,
+    Option<crate::blastinput::fasta_reader::KeptLines>,
+);
 
 /// The handle of an `InputFile`.
 enum InputHandle {
@@ -59,13 +65,13 @@ impl InputFile {
     /// `file` read in place and never closed: the standard input (`standard_input`).
     fn in_place(file: std::fs::File) -> Self {
         let file = std::mem::ManuallyDrop::new(file);
-        Self(InputHandle::StandardInput(file))
+        Self(InputHandle::StandardInput(file), None)
     }
 
     /// A `file` read as `-` reads the standard input (`is_standard_input`), but closed when
     /// dropped.
     pub(crate) fn as_standard_input(file: std::fs::File) -> Self {
-        Self(InputHandle::CopiedStandardInput(file))
+        Self(InputHandle::CopiedStandardInput(file), None)
     }
 
     /// The bytes of this input from its position to its end, copied into an unnamed temporary
@@ -91,11 +97,30 @@ impl InputFile {
         sink.flush().ok()?;
         drop(sink);
         copy.seek(std::io::SeekFrom::Start(0)).ok()?;
-        Some(if self.is_standard_input() {
-            Self::as_standard_input(copy)
-        } else {
-            Self::from(copy)
-        })
+        let lines = self.take_kept_lines();
+        Some(
+            if self.is_standard_input() {
+                Self::as_standard_input(copy)
+            } else {
+                Self::from(copy)
+            }
+            .with_kept_lines(lines),
+        )
+    }
+
+    /// This input, whose records keep `lines` in place of their deflines as read
+    /// (`fasta_reader::FastaInputSource::keep_lines`).
+    pub(crate) fn with_kept_lines(
+        mut self,
+        lines: Option<crate::blastinput::fasta_reader::KeptLines>,
+    ) -> Self {
+        self.1 = lines;
+        self
+    }
+
+    /// The lines of `with_kept_lines`, taken.
+    pub(crate) fn take_kept_lines(&mut self) -> Option<crate::blastinput::fasta_reader::KeptLines> {
+        self.1.take()
     }
 
     /// The file to read, seek and ask about.
@@ -122,7 +147,7 @@ impl InputFile {
 
 impl From<std::fs::File> for InputFile {
     fn from(file: std::fs::File) -> Self {
-        Self(InputHandle::Own(file))
+        Self(InputHandle::Own(file), None)
     }
 }
 

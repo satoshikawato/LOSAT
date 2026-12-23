@@ -19,7 +19,7 @@ const C_ROWS: usize = 51;
 const Y_ROWS: usize = 33;
 
 /// The rows `I.*.f11` and `B.*.f11` whose options give no input.
-const F11_ROWS: usize = 23;
+const F11_ROWS: usize = 30;
 
 /// The rows `O.*.only.*`: errors of the arguments of a command line that gives the strategy file
 /// and no input.
@@ -199,7 +199,9 @@ fn a_kept_hit_list_size_leaves_the_formatting_options_of_each_format() {
 /// saved strategy`, the one such warning of a library call (its queries and subjects are its
 /// [`Inputs`], not options of the argv). A strategy's query whose id has a range under
 /// `-parse_deflines` (`I.blastn.query_range_id.pd.f11`) is written with NCBI's Seq-hist alignment
-/// to the defline's id (line RG-XT unit U11).
+/// to the defline's id, and a strategy's subject Bioseqs as the strategy holds them, their
+/// `DefLine` the line that NCBI's reader read, also under `-parse_deflines`
+/// (`I.<program>.sub.pd.f11`, `I.blastn.sub_odd.*`; line RG-XT unit U11).
 #[test]
 fn the_archive_of_an_imported_run_holds_its_warnings() {
     let rows: Vec<Row> = rows_named(|name| name.starts_with("I.") || name.starts_with("B."))
@@ -214,6 +216,9 @@ fn the_archive_of_an_imported_run_holds_its_warnings() {
         "I.blastp.sub.f11",
         "B.blastn.db.useidx_name.f11",
         "I.blastn.query_range_id.pd.f11",
+        "I.tblastx.sub.pd.f11",
+        "I.blastn.sub_odd.f11",
+        "I.blastn.sub_odd.pd.f11",
     ] {
         assert!(rows.iter().any(|row| row.name == name), "{name}");
     }

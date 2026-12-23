@@ -197,7 +197,9 @@ pub fn after_database(
 }
 
 /// The import run state of the applied arguments (the files and the warnings of the strategy).
-fn import_run(command: &Commands) -> Option<&crate::report::archive::read::import::ImportRun> {
+pub(crate) fn import_run(
+    command: &Commands,
+) -> Option<&crate::report::archive::read::import::ImportRun> {
     match command {
         Commands::Blastp(args) => args.import.as_ref(),
         Commands::Tblastn(args) => args.import.as_ref(),

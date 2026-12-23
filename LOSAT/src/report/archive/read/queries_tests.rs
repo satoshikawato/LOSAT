@@ -426,3 +426,119 @@ fn the_setup_reads_a_subject_whole_and_a_row_its_letters() {
         (fill.clone(), fill)
     );
 }
+
+/// The subject Bioseqs of a strategy are read from the lines that NCBI's reader made them from
+/// (their `DefLine`, as NCBI's archive of the import writes them whole): a title with `>` keeps it,
+/// the line keeps its control byte and its spaces at the end, and with `-parse_deflines` the
+/// records keep those lines in place of the `lcl|Subject_N` lines that their ids are read from
+/// (NCBI BLAST+ 2.17.0, official build, probe U11C of line RG-XT 2026-12-23: a strategy exported
+/// from these deflines and imported with `-outfmt 11` and `-parse_deflines -outfmt 11`). A Bioseq
+/// without a `DefLine`, or whose `DefLine` does not give its title, is written as `CFastaOstream`
+/// writes it, and keeps the line read.
+#[test]
+fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
+    let user = |line: &str| {
+        format!(
+            "user {{ type str \"CFastaReader\", data {{ {{ label str \"DefLine\", data str \"{line}\" }} }} }}, "
+        )
+    };
+    let seq = |n: usize, descr: &str| {
+        format!(
+            "seq {{ id {{ local str \"Subject_{n}\" }}, descr {{ {descr} }}, inst {{ repr raw, mol na, length 4, seq-data iupacna \"ACGT\" }} }}"
+        )
+    };
+    let text = format!(
+        "Bioseq-set ::= {{ seq-set {{ {}, {}, {}, {} }} }}",
+        seq(
+            1,
+            &format!(
+                "{}title \"sn1 a->b, back\\slash and \"\"q\"\"\"",
+                user(r#">sn1 a->b, back\\slash and \""q\""  "#)
+            )
+        ),
+        seq(
+            2,
+            &format!("{}title \"sn2 tab\"", user(r">sn2 tab\there > beta"))
+        ),
+        seq(3, "title \"sn3 a>c\""),
+        seq(4, &format!("{}title \"sn4 its own\"", user(">other words"))),
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap_or_else(|error| panic!("{error:?}"));
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let bioseqs: Vec<V<'_>> = set
+        .field(member::bioseq_set::SEQ_SET)
+        .items()
+        .map(|entry| entry.choice().1)
+        .collect();
+    let lines = |parse_deflines: bool| {
+        let (rendered, kept) =
+            render_subjects(&bioseqs, parse_deflines, Text::held()).expect("the subjects");
+        let kept: Option<Vec<Vec<u8>>> =
+            kept.map(|kept| kept.iter().map(|line| line.to_vec()).collect());
+        (bytes(rendered), kept)
+    };
+    let own = [
+        &b">sn1 a->b, back\\slash and \"q\"  "[..],
+        b">sn2 tab\there > beta",
+    ];
+    let (text, kept) = lines(false);
+    assert_eq!(
+        String::from_utf8_lossy(&text),
+        format!(
+            "{}\nACGT\n{}\nACGT\n>sn3 a_c\nACGT\n>sn4 its own\nACGT\n",
+            String::from_utf8_lossy(own[0]),
+            String::from_utf8_lossy(own[1])
+        )
+    );
+    assert_eq!(kept, None);
+    let (text, kept) = lines(true);
+    assert_eq!(
+        String::from_utf8_lossy(&text),
+        ">lcl|Subject_1 sn1 a->b, back\\slash and \"q\"  \nACGT\n\
+         >lcl|Subject_2 sn2 tab\there > beta\nACGT\n\
+         >lcl|Subject_3 sn3 a_c\nACGT\n\
+         >lcl|Subject_4 sn4 its own\nACGT\n"
+    );
+    assert_eq!(
+        kept,
+        Some(vec![
+            own[0].to_vec(),
+            own[1].to_vec(),
+            b">lcl|Subject_3 sn3 a_c".to_vec(),
+            b">lcl|Subject_4 sn4 its own".to_vec(),
+        ])
+    );
+    // The reader gives each record the line it keeps, its id and title from the line read.
+    let mut source = crate::blastinput::fasta_reader::FastaInputSource::from_bytes(
+        &text,
+        crate::blastinput::fasta_reader::ReaderConfig::subject("BLASTN", false, false)
+            .with_defline(true)
+            .with_parse_deflines(true),
+    );
+    source.keep_lines(kept.map(|kept| {
+        kept.into_iter()
+            .map(Vec::into_boxed_slice)
+            .collect::<Vec<_>>()
+            .into()
+    }));
+    let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(()))
+        .expect("the records");
+    let read: Vec<(String, &[u8], &[u8])> = records
+        .iter()
+        .map(|record| {
+            (
+                format!("{:?}", record.believed().map(|ids| &ids.ids)),
+                &record.title[..],
+                record.archive_defline().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(read[0].1, b"sn1 a->b, back\\slash and \"q\"");
+    assert_eq!(read[0].2, own[0]);
+    assert_eq!(read[1].1, b"sn2 tab");
+    assert_eq!(read[1].2, own[1]);
+    assert_eq!(read[2].2, b">lcl|Subject_3 sn3 a_c");
+    assert!(read[3].0.contains("Subject_4"), "{:?}", read[3].0);
+}

@@ -21,6 +21,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Seek, Write};
 
+use crate::blastinput::fasta_reader::KeptLines;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::defline::bioseq_facts;
 use crate::report::defline::generate_bioseq_defline;
@@ -144,47 +145,97 @@ pub fn render_queries(set: V<'_>, mut text: Text) -> Result<Rendered, RenderErro
 const WIDTH: u32 = 70;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:354-367
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:661-679
 /// The subject Bioseqs of a strategy (`s_ImportSubjects`: each Bioseq searched whole under its
-/// own id and title) as the FASTA text from which the program's `-subject` reader makes the same
-/// records: the Bioseq `i` (from 0) must have the one local id `Subject_N`, N one more than `i`, that NCBI's
-/// reader gives a subject without `-parse_deflines` (NCBI's own exports); without
-/// `parse_deflines` its definition line is its title alone (the reader numbers it again), with
-/// it `lcl|Subject_<i + 1>` and its title (the reader parses the id). Other ids are not modelled.
-/// The text goes into `text`.
+/// own id and title, and the archive's request holds it as it is, `x_Process_Subject`) as the
+/// FASTA text from which the program's `-subject` reader makes the same records: the Bioseq `i`
+/// (from 0) must have the one local id `Subject_N`, N one more than `i`, that NCBI's reader gives
+/// a subject without `-parse_deflines` (NCBI's own exports). Its definition line is the line that
+/// NCBI's reader made the Bioseq from (`own_line`), else `>` and its title as `CFastaOstream`
+/// writes it; with `parse_deflines`, `lcl|Subject_<i + 1>` and the text after that line's `>` (the
+/// reader parses the id), and the records keep the Bioseqs' own lines in place of those (the
+/// [`KeptLines`] returned; the line read where a Bioseq has none). Other ids are not modelled. The
+/// text goes into `text`.
 pub fn render_subjects(
     bioseqs: &[V<'_>],
     parse_deflines: bool,
     mut text: Text,
-) -> Result<Rendered, RenderError> {
+) -> Result<(Rendered, Option<KeptLines>), RenderError> {
+    // The lines the records keep, and whether one of them is not the line read.
+    let mut kept: Vec<Box<[u8]>> = Vec::new();
+    let mut differs = false;
+    let mut line = Vec::new();
     for (index, value) in bioseqs.iter().enumerate() {
+        let bioseq = Bioseq::of(*value);
         let mut stream = FastaOstream::default();
-        let sequence = stream.write_title(Bioseq::of(*value))?;
+        let sequence = stream.write_title(bioseq)?;
         let id = format!(">lcl|Subject_{}", index + 1);
-        let line = stream
+        // The title as `CFastaOstream` writes it after the id, with the line end.
+        let written = stream
             .line
             .strip_prefix(id.as_bytes())
-            .filter(|rest| matches!(rest.first(), Some(b' ' | b'\n')))
-            .map(|rest| {
-                if parse_deflines {
-                    (&b""[..], &stream.line[..])
-                } else {
-                    (&b">"[..], rest.strip_prefix(b" ").unwrap_or(rest))
+            .filter(|rest| matches!(rest.first(), Some(b' ' | b'\n')));
+        if let Some(written) = written {
+            let own = own_line(bioseq);
+            line.clear();
+            match (&own, parse_deflines) {
+                (Some(own), false) => line.extend_from_slice(own),
+                (Some(own), true) => {
+                    line.extend_from_slice(id.as_bytes());
+                    if own.len() > 1 {
+                        line.push(b' ');
+                        line.extend_from_slice(&own[1..]);
+                    }
                 }
-            });
-        if let Some((start, rest)) = line {
-            text.extend(start)?;
-            text.extend(rest)?;
+                (None, false) => {
+                    line.push(b'>');
+                    line.extend_from_slice(written.strip_prefix(b" ").unwrap_or(written));
+                    line.pop();
+                }
+                (None, true) => {
+                    line.extend_from_slice(&stream.line);
+                    line.pop();
+                }
+            }
+            if parse_deflines {
+                differs |= own.is_some();
+                kept.push(own.unwrap_or_else(|| line.clone()).into_boxed_slice());
+            }
+            text.extend(&line)?;
+            text.extend(b"\n")?;
         }
         // The letters' errors come before the refusal of the id, as when the id was read from
         // the whole record.
         sequence.write(&mut text)?;
-        if line.is_none() {
+        if written.is_none() {
             return Err(RenderError::Unsupported(
                 "a subject Bioseq whose id is not the local id that NCBI's reader gives the subject in its place".into(),
             ));
         }
     }
-    text.finish()
+    let kept = differs.then(|| KeptLines::from(kept));
+    Ok((text.finish()?, kept))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:597-603
+/// The definition line that NCBI's FASTA reader made `bioseq` from: its `DefLine`, which the reader
+/// keeps as `NStr::PrintableString` writes it (`Bioseq::fasta_defline`), read back with
+/// `NStr::ParseEscapes`, where that gives the stored text again and the line's title is the
+/// Bioseq's (`reader::plain_title`, trimmed as the record's title is). `None` for a Bioseq without
+/// one, and for a line that LOSAT's reader would not read as one definition line (not `>` first,
+/// `>?` first, or a line end or NUL in it).
+fn own_line(bioseq: Bioseq<'_>) -> Option<Vec<u8>> {
+    let stored = bioseq.fasta_defline()?;
+    let line = crate::ncbi_str::parse_escapes(stored).ok()?;
+    let title = crate::blastinput::fasta_reader::reader::plain_title(&line)
+        .map(crate::ncbi_str::truncate_spaces)
+        .unwrap_or_default();
+    (line.first() == Some(&b'>')
+        && !line.starts_with(b">?")
+        && !line.iter().any(|&byte| matches!(byte, b'\n' | b'\r' | 0))
+        && *crate::ncbi_str::printable_string(&line) == *stored
+        && title == bioseq.title().unwrap_or_default())
+    .then_some(line)
 }
 
 /// `CFastaOstream` with the constructor's flags: the definition line being written, and

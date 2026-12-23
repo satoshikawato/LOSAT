@@ -379,6 +379,50 @@ fn a_registered_strategy_is_the_command_lines_import() {
     }
 }
 
+/// Under `-parse_deflines`, the archive of a run of a strategy's subject Bioseqs (stream 13, every
+/// run's) holds each Bioseq as the strategy does, its `DefLine` the line that NCBI's reader made
+/// it from, as NCBI BLAST+ 2.17.0's `-parse_deflines -outfmt 11` (the rows
+/// `I.<program>.sub.pd.f11` and `I.blastn.sub_odd.pd.f11`, line RG-XT unit U11): the subjects are
+/// read with the lines of the import's text (`read_search_inputs`), not `lcl|Subject_N` and the
+/// title.
+#[test]
+fn the_archive_of_a_strategys_subjects_under_parse_deflines_holds_their_own_lines() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let rows: Vec<Vec<&str>> = table
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<_>>())
+        .filter(|cells| {
+            cells[0].starts_with("I.")
+                && (cells[0].ends_with(".sub.pd.f11") || cells[0] == "I.blastn.sub_odd.pd.f11")
+        })
+        .collect();
+    assert_eq!(rows.len(), 6, "a row of each program and the odd deflines");
+    for cells in rows {
+        let (program, out) = (cells[1], cells[4]);
+        let file = cells[2]
+            .strip_prefix("-import_search_strategy {ss}/")
+            .and_then(|rest| rest.strip_suffix(" -parse_deflines -outfmt 11"))
+            .unwrap_or_else(|| panic!("{}: {}", cells[0], cells[2]));
+        let name = format!("ss/{file}");
+        let bytes = std::fs::read(format!("{}/ss/{file}", fixtures())).unwrap();
+        let handle = register_strategy(&name, &bytes);
+        let words = [
+            program,
+            "-import_search_strategy",
+            name.as_str(),
+            "-parse_deflines",
+        ];
+        let streams =
+            run_imported(&words, b"", b"").unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        assert!(
+            streams.get(&STREAM_ARCHIVE) == Some(&frozen(out)),
+            "{}: stream 13 is NCBI's -parse_deflines -outfmt 11",
+            cells[0]
+        );
+        files::release(handle).unwrap();
+    }
+}
+
 #[test]
 fn a_strategy_that_is_not_registered_is_a_file_that_is_not_accessible() {
     let words = ["blastp", "-import_search_strategy", "missing.ss"];

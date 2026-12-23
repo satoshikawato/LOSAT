@@ -213,6 +213,37 @@ const NUCLEOTIDE_MASKED: [u8; 256] = kind_table(&NUCLEOTIDE_CHAR_TYPES, CharType
 const PROTEIN_RESIDUES: [u8; 256] = kind_table(&PROTEIN_CHAR_TYPES, CharType::Residue);
 const PROTEIN_MASKED: [u8; 256] = kind_table(&PROTEIN_CHAR_TYPES, CharType::MaskedResidue);
 
+/// The title of a defline read without `-parse_deflines` (`ParseDefLine` with `fNoParseID`): from
+/// the first byte after the `>` that is not a space up to the first control byte, which the record's
+/// title is once `parse_title` trims it; `None` for a defline without such a byte.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta_reader_utils.cpp:146-226
+pub(crate) fn plain_title(defline: &[u8]) -> Option<&[u8]> {
+    let len = defline.len();
+    if len <= 1 || is_blank(&defline[1..]) {
+        return None;
+    }
+    let start = 1 + defline[1..]
+        .iter()
+        .position(|&byte| !is_space(byte))
+        .unwrap_or(len - 1);
+    let title_start = start
+        + defline[start..]
+            .iter()
+            .position(|&byte| !is_space(byte))
+            .unwrap_or(len - start);
+    if title_start >= len {
+        return None;
+    }
+    let end = title_start
+        + 1
+        + defline[title_start + 1..]
+            .iter()
+            .position(|&byte| byte < b' ')
+            .unwrap_or(len - title_start - 1);
+    Some(&defline[title_start..end])
+}
+
 /// The number of bytes at the start of `s` that `table` marks: first 32 at a time while
 /// `sure` (a subset of the table's bytes, tested without it) holds for them, then eight at
 /// a time with the table (LOSAT's speed only).
@@ -340,6 +371,11 @@ pub(crate) struct FastaReader<R: Read> {
     /// The defline line as read, kept when the configuration asks for it
     /// (`ReaderConfig::keep_defline`).
     defline: Vec<u8>,
+    /// The lines that the records keep in place of their deflines as read (`keep_lines`), the
+    /// one of index `deflines_read` for the record whose defline is read next.
+    kept_lines: Option<super::KeptLines>,
+    /// The deflines read so far (records begun).
+    deflines_read: usize,
     /// Bad positions of a data line, reused.
     bad_positions: Vec<u32>,
     /// EXPERIMENT (LOSAT_X_BNQPACK): a nucleotide record's letters are packed as it is assembled
@@ -374,6 +410,8 @@ impl<R: Read> FastaReader<R> {
             id_scope: None,
             believed_written: Vec::new(),
             defline: Vec::new(),
+            kept_lines: None,
+            deflines_read: 0,
             bad_positions: Vec::new(),
             x_pack: false,
             x_packed: None,
@@ -400,6 +438,21 @@ impl<R: Read> FastaReader<R> {
         id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     ) {
         self.id_scope = id_scope;
+    }
+
+    /// The lines that the records read from now on keep in place of their deflines as read, the
+    /// first for the next record (`FastaInputSource::keep_lines`).
+    pub(crate) fn keep_lines(&mut self, lines: Option<super::KeptLines>) {
+        self.kept_lines = lines;
+        self.deflines_read = 0;
+    }
+
+    /// The line that the record of the defline `read`, the `at`-th one read (from 0), keeps: its
+    /// line of `kept`, else `read`.
+    fn kept_line<'a>(kept: &'a Option<super::KeptLines>, at: usize, read: &'a [u8]) -> &'a [u8] {
+        kept.as_ref()
+            .and_then(|lines| lines.get(at))
+            .map_or(read, |line| &line[..])
     }
 
     /// EXPERIMENT (LOSAT_X_BNQPACK): pack the letters of the nucleotide records read from now on.
@@ -600,32 +653,17 @@ impl<R: Read> FastaReader<R> {
     /// The `CFastaReader` user object with the raw defline is not output.
     fn parse_def_line(&mut self, defline: &[u8]) {
         self.titles.clear();
+        let at = self.deflines_read;
+        self.deflines_read += 1;
         if self.config.keep_defline {
             self.defline.clear();
-            self.defline.extend_from_slice(defline);
+            self.defline
+                .extend_from_slice(Self::kept_line(&self.kept_lines, at, defline));
         }
-        let len = defline.len();
-        if len > 1 && !is_blank(&defline[1..]) {
-            let start = 1 + defline[1..]
-                .iter()
-                .position(|&byte| !is_space(byte))
-                .unwrap_or(len - 1);
-            let title_start = start
-                + defline[start..]
-                    .iter()
-                    .position(|&byte| !is_space(byte))
-                    .unwrap_or(len - start);
-            if title_start < len {
-                let end = title_start
-                    + 1
-                    + defline[title_start + 1..]
-                        .iter()
-                        .position(|&byte| byte < b' ')
-                        .unwrap_or(len - title_start - 1);
-                self.titles.push(LineText {
-                    text: defline[title_start..end].to_vec(),
-                });
-            }
+        if let Some(text) = plain_title(defline) {
+            self.titles.push(LineText {
+                text: text.to_vec(),
+            });
         }
         self.local_id = Some(self.generate_id());
     }
@@ -638,9 +676,12 @@ impl<R: Read> FastaReader<R> {
             BelievedIds,
         };
         self.titles.clear();
+        let at = self.deflines_read;
+        self.deflines_read += 1;
         if self.config.keep_defline {
             self.defline.clear();
-            self.defline.extend_from_slice(defline);
+            self.defline
+                .extend_from_slice(Self::kept_line(&self.kept_lines, at, defline));
         }
         let line_number = self.line_number();
         let mut written = Ok(());
@@ -684,7 +725,8 @@ impl<R: Read> FastaReader<R> {
         let written_ids = !parsed.ids.is_empty() && !ranged;
         self.believed_written.clear();
         if self.id_scope.is_some() && written_ids {
-            self.believed_written.extend_from_slice(defline);
+            self.believed_written
+                .extend_from_slice(Self::kept_line(&self.kept_lines, at, defline));
         }
         let ids = if !written_ids {
             generated_ids(&self.generate_id())

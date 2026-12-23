@@ -459,7 +459,6 @@ impl<'a> Bioseq<'a> {
 
     /// The `DefLine` field of the first `CFastaReader` user object, as stored (the raw defline
     /// line of the FASTA reader, `NStr::PrintableString` of it).
-    #[cfg(test)] // read by the formats of later pull requests (decision C3-3)
     pub(crate) fn fasta_defline(self) -> Option<&'a [u8]> {
         self.descriptors()
             .filter(|(variant, _)| *variant == "user")

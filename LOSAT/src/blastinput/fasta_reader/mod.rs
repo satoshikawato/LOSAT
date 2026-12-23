@@ -28,6 +28,11 @@ use stream::LineReader;
 // The record and its public methods: `crate::record` (documented as `api::FastaRecord`).
 pub use crate::record::FastaRecord;
 
+/// The lines that the records of an input keep in place of their deflines as read, one a record
+/// in their order (`FastaInputSource::keep_lines`): those of an imported strategy's subject
+/// Bioseqs (`report::archive::read::queries::render_subjects`).
+pub type KeptLines = std::sync::Arc<[Box<[u8]>]>;
+
 /// How an input is read: the molecule, the role's local ID prefix and whether the data
 /// loaders are configured (the Seq-id path of `CBlastInputReader`).
 #[derive(Clone, Copy, Debug)]
@@ -813,11 +818,17 @@ impl FastaInputSource<crate::blastinput::input_files::InputFile> {
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:291-300
     /// `GetConvertGapsToNs` is set only by the mapper (magicblast).
+    /// The records of an input that holds lines for them to keep (an imported strategy's subjects,
+    /// `InputFile::with_kept_lines`) keep those (`keep_lines`).
     pub fn from_file(
         file: impl Into<crate::blastinput::input_files::InputFile>,
         config: ReaderConfig,
     ) -> Self {
-        Self::from_stream(FastaStream::from_file(file), config)
+        let mut file = file.into();
+        let lines = file.take_kept_lines();
+        let mut source = Self::from_stream(FastaStream::from_file(file), config);
+        source.keep_lines(lines);
+        source
     }
 }
 
@@ -929,6 +940,17 @@ impl<R: Read> FastaInputSource<R> {
         id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     ) {
         self.reader.set_id_scope(id_scope);
+    }
+
+    // No NCBI counterpart: NCBI searches an imported strategy's subject Bioseqs as they are
+    // (`s_ImportSubjects`); LOSAT reads them from their FASTA text
+    // (`report::archive::read::queries::render_subjects`), whose deflines are not all the lines
+    // the Bioseqs hold.
+    /// The lines that the records keep in place of their deflines as read (`FastaRecord::source`,
+    /// the BLAST archive's `DefLine` and the mark of their ids), the first for the next record
+    /// read; a record past the last line keeps its own.
+    pub(crate) fn keep_lines(&mut self, lines: Option<KeptLines>) {
+        self.reader.keep_lines(lines);
     }
 
     /// The next record (`GetNextSequence`, without the range and strand of

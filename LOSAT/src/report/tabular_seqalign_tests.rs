@@ -320,8 +320,8 @@ fn a_query_row_without_letters_ends_the_row_at_the_query_block() {
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-754
 // A TBLASTX Seq-align of a gap's Std-seg (one row without letters) converts as NCBI's does; the
 // fields that read that row end the report at NCBI's `CAlnMap` exception (probe btx1 of
-// ad-RG-KB-80 on NCBI BLAST+ 2.17.0: rows btx_* of tests/blast_formatter/cases.tsv), the others
-// print the row.
+// ad-RG-KB-80 on NCBI BLAST+ 2.17.0: rows btx_* of tests/blast_formatter/cases.d/
+// bf-strandless-tx-rows.tsv), the others print the row.
 #[test]
 fn a_row_without_letters_throws_where_the_counts_block_reads_it() {
     let no_subject = std_seg(

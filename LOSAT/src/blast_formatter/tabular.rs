@@ -62,7 +62,7 @@ use crate::report::tabular::{
 use crate::report::tabular_seqalign::{
     caught_hsp, reads_letters, row_hsp, row_plan, row_reads, row_scores, subject_scores,
     CountsRead, GeneticCodes, RowBuffers, RowCodes, RowContext, RowLetters, RowPlan, RowSequence,
-    RowSource, SubjectScores,
+    RowSource, SubjectScores, QUERY_FIELDS,
 };
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
@@ -4332,7 +4332,7 @@ pub(super) fn print_object(
                 looked_up = true;
                 sink.lookup(&mut out)?;
             }
-            let hsp = if row.length_throws {
+            let hsp = if row.caught {
                 caught_hsp(&planned)
             } else {
                 let sequences = match letters.row(
@@ -5008,6 +5008,11 @@ struct PlannedRow {
     /// The subject block's catch: `GetBioseqLength` threw (`MapLengthLookup`), the row has the
     /// values of `x_ResetFields` but the scores, the query's and the subject's ids.
     length_throws: bool,
+    /// Whether the row ends at the subject block's catch (`return -1`, tabular.cpp:833-878): its
+    /// length throws (`length_throws`), or the subject's Bioseq handle is empty (a subject that
+    /// no Bioseq holds, `SubjectSource::NoBioseq`). Such a row reads nothing of the counts'
+    /// block: it is written with `caught_hsp`.
+    caught: bool,
 }
 
 /// The reads of the rows before any byte (`PrePass::row`).
@@ -5067,13 +5072,7 @@ impl<'p> PrePass<'p, '_, '_> {
         let query = self.lookups.entry(self.scope.queries, q_idx);
         // A query location's database sequence has no sequence map of the request.
         let [query_key, subject_key] = row_keys((q_idx, query), &subjects.sources[s_idx]);
-        let query_block = spec.has_any(&[
-            TabularField::QuerySeqId,
-            TabularField::QueryGi,
-            TabularField::QueryAccession,
-            TabularField::QueryAccessionVersion,
-            TabularField::QueryCovHsp,
-        ]);
+        let query_block = spec.has_any(&QUERY_FIELDS);
         let subject_block = spec.reads_subject_bioseq();
         // A subject that no Bioseq holds: an empty Bioseq handle (`FailedLookup::empty_handle`).
         let no_bioseq = matches!(subjects.sources[s_idx], SubjectSource::NoBioseq(_));
@@ -5102,6 +5101,7 @@ impl<'p> PrePass<'p, '_, '_> {
             subject_length: None,
             frame_lengths: [None, None],
             length_throws,
+            caught: length_throws || (no_bioseq && subject_block),
         };
         if let (true, Some(key)) = (query_block, query_key) {
             row.query_length = read_length(key)?;
@@ -5131,7 +5131,7 @@ impl<'p> PrePass<'p, '_, '_> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-882
         // The subject block's catch ends the row (`return -1`) where its load throws, and where
         // its Bioseq handle is empty (`SetSubjectId` of the handle throws).
-        if length_throws || (no_bioseq && subject_block) {
+        if row.caught {
             return Ok(row);
         }
         if subject_block {

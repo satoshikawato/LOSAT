@@ -352,21 +352,23 @@ impl<'a> RoundSections<'a> {
     ) -> io::Result<()> {
         // As the round's (`subject`): no mask spans; `phi_round` places the subject's load posts
         // itself (`x_pairwise_par::alignment_start`).
-        let s_idx = group.heading_subject(key);
-        let parsed =
-            self.found
-                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
+        let records = self
+            .found
+            .of_query(self.parsed_subjects, || super::group_query(group));
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            &parsed,
+            &records,
             self.subject_sources,
             self.loads,
             group,
-            key,
-            0..group.subject_hits[&key].len(),
+            (
+                key,
+                0..group.subject_hits[&key].len(),
+                self.num_alignments(),
+            ),
             HtmlRowMasks::new(None, 0),
             place,
             decoration,
@@ -551,21 +553,19 @@ impl QuerySections for RoundSections<'_> {
         part: std::ops::Range<usize>,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let s_idx = group.heading_subject(key);
-        let parsed =
-            self.found
-                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
+        let records = self
+            .found
+            .of_query(self.parsed_subjects, || super::group_query(group));
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            &parsed,
+            &records,
             self.subject_sources,
             self.loads,
             group,
-            key,
-            part,
+            (key, part, self.num_alignments()),
             HtmlRowMasks::new(None, 0),
             place,
             &super::PlainRows,

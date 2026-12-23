@@ -1347,6 +1347,7 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
         AlignIds::NONE,
         (&hits[&0], &[0, 1]),
         0..hits[&0].len(),
+        (None, &|_, _| true),
         None,
         &mut crate::report::query_warnings::ReportHooks::new(
             &mut crate::report::query_warnings::no_places,
@@ -1519,6 +1520,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         AlignIds::NONE,
         (&hits[&1], &[1, 2]),
         0..2,
+        (None, &|_, _| true),
         None,
         &mut crate::report::query_warnings::ReportHooks::new(
             &mut crate::report::query_warnings::no_places,

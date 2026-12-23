@@ -249,6 +249,9 @@ for (const place of ['notice', 'alignments'] as const) {
     await expect(cancel).toHaveCount(0);
     await expect.soft(notShown, 'the cancelled line and its Try again').toContainText("from the run's archive was cancelled. Try again");
     await expect.soft(holder, `Cancel pressed (${ids.cancelKey})`).toBeFocused();
+    // Its keyboard ring is the browser's own, 2 px off its letters.
+    const ring = await holder.evaluate((held) => `${getComputedStyle(held).outlineStyle} ${getComputedStyle(held).outlineOffset}`);
+    expect.soft(ring, `the ring of the ${place} that holds the focus`).toBe('auto 2px');
     await page.keyboard.press('Tab');
     expect.soft(await focused(page), 'Tab after Cancel pressed').toBe(ids.retry);
 

@@ -1866,10 +1866,13 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   await page.keyboard.press('Enter');
   await expect(section).toHaveAttribute('data-state', 'ready');
   expect.soft(await focusedInRange(page), 'Try again pressed').toBe(`range-label@2`);
+  // The label's keyboard ring is the browser's own, 2 px off its letters: with no room it touched the first and last.
+  const label = second.getByTestId('range-label');
+  const ring = (held: HTMLElement) => `${getComputedStyle(held).outlineStyle} ${getComputedStyle(held).outlineOffset}`;
+  expect.soft(await label.evaluate(ring), 'the ring of the label that holds the focus').toBe('auto 2px');
   await page.keyboard.press('Tab');
   // The second Range is the last: its Next Match is disabled.
   expect.soft(await focusedInRange(page), 'Tab after Try again pressed').toBe('range-previous@2');
-  const label = second.getByTestId('range-label');
   await expect.soft(label, 'the label once the focus moved on').not.toHaveAttribute('tabindex');
   const box = (await label.boundingBox())!;
   await page.mouse.click(box.x + 20, box.y + box.height / 2);

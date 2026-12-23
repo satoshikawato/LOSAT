@@ -384,7 +384,7 @@ fn lookups_answer_as_with_the_whole_guide() {
             }
         }
     }
-    for (letters, digits) in [(0, 0), (1, 1), (2, 3), (3, 11), (7, 2), (20, 20)] {
+    for (letters, digits) in [(0, 0), (1, 1), (2, 3), (3, 12), (7, 2), (20, 20)] {
         let fmt = format_key(letters, digits);
         assert!(!whole.rules.contains_key(&fmt));
         check(

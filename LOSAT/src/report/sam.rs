@@ -490,6 +490,11 @@ fn dense_seg_empty_row_stop() -> crate::ncbi_exception::NcbiException {
     crate::algorithm::blastn::left_of_query::dense_seg_empty_row_stop()
 }
 
+/// The position of a SAM record of an alignment without segments that NCBI's formatter writes:
+/// its empty range's start plus one, a signed overflow (`SamDocument::query_aligns`).
+const NO_SEGMENT_POSITION: &str =
+    "the position of a SAM record of an alignment without segments, a signed overflow";
+
 /// Buffers reused from HSP to HSP and from query to query.
 #[derive(Default)]
 struct Scratch {
@@ -621,6 +626,28 @@ impl SamDocument {
             // in that order, so a record that throws is kept in its place (`Rendered::stop`).
             let mut stops: Vec<anyhow::Error> = Vec::new();
             for align in aligns {
+                // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:196, 288
+                // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:216-218, 457-459
+                // NCBI reference (598d8ae6): c++/include/util/range.hpp:290-297
+                // A Seq-align without segments (`ReadAlign::sam_dense_seg`): the sort of two or
+                // more records reads its query row's stop, NCBI's exception "Row is empty"
+                // (`start` none, `add_rows`); a record that is not sorted (alone, or with `SR`) is
+                // made of the empty ranges, and `AddRow` writes its position as the reference
+                // range's start plus one in `int`, `INT_MAX + 1`: a signed overflow, no defined
+                // result, refused in the record's place (the records before it may throw first).
+                if align.dense_seg.numseg() == 0 {
+                    scratch.rows.push(Rendered {
+                        start: None,
+                        evalue: align.sort_evalue.unwrap_or(-1.0),
+                        bytes: stops.len()..stops.len(),
+                        subject: align.subject,
+                    });
+                    stops.push(
+                        crate::blast_formatter::refusals::Refusal::Undecided(NO_SEGMENT_POSITION)
+                            .into(),
+                    );
+                    continue;
+                }
                 scratch.segments.set_dense_seg(align.dense_seg);
                 let begin = scratch.buf.len();
                 match self.render_segments(

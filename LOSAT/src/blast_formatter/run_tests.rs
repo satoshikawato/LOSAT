@@ -451,6 +451,8 @@ fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:214-243, 747-760
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:948-1062
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:716-754
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-65
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2083
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-199
 // A Dense-seg Seq-align without segments (`numseg 0`, line WQA item D63-n0) as the second hit of
 // Query_2: each writer reads it as NCBI's code path does. Tabular: the first read of the counts'
@@ -460,7 +462,9 @@ fn a_std_seg_interval_that_runs_backwards_matches_ncbi_in_tabular_and_xml() {
 // output), `nident` alone (no read: the Seq-align's count of identities). BLAST XML and the JSON
 // stream: `GetSeqStart`'s exception ("Row is empty"), which the query's report catches (exit
 // status 0, the next query's report follows). A list of strands set but empty has no first
-// strand (no defined result), nor has the sort of `-sorthits` its columns: both refused.
+// strand (no defined result), nor has the sort of `-sorthits` its columns: both refused. SAM: the
+// sort of the query's records reads its query row's stop (`GetSeqStop`'s exception, exit status
+// 255). A query-anchored section (`CAlnMix::Add`) adds no row of it.
 #[test]
 fn a_dense_seg_without_segments_is_read_as_each_ncbi_writer_reads_it() {
     let (text, start, end) = mixnh_denseg(1);
@@ -487,6 +491,29 @@ fn a_dense_seg_without_segments_is_read_as_each_ncbi_writer_reads_it() {
         ("", &["-sorthits", "3", "-outfmt", "0"]),
         (",strands { }", &["-outfmt", "6 sseqid nident"]),
         (",strands { }", &["-outfmt", "5"]),
+        ("", &["-outfmt", "17"]),
+        (
+            "",
+            &[
+                "-num_descriptions",
+                "1",
+                "-num_alignments",
+                "2",
+                "-outfmt",
+                "3",
+            ],
+        ),
+        (
+            "",
+            &[
+                "-num_descriptions",
+                "1",
+                "-num_alignments",
+                "1",
+                "-outfmt",
+                "3",
+            ],
+        ),
     ]
     .into_iter()
     .map(|(more, words)| {
@@ -572,6 +599,10 @@ fn a_dense_seg_without_segments_is_read_as_each_ncbi_writer_reads_it() {
             "{at}"
         );
     }
+    // SAM: the sort of Query_2's records reads the query row's stop, NCBI's exception.
+    let (status, out, err) = run(10);
+    assert_eq!((*status, out.as_str()), (255, ""), "{err}");
+    assert!(err.contains("Row is empty"), "{err}");
 }
 
 // No NCBI counterpart (Owner 2026-11-30 Q-LS-OUT=A, PD-LOSAT-NCBI-DEFECTS exception 40):

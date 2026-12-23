@@ -204,7 +204,7 @@ pub(super) fn print_object(
             let slot = slots.slot_of(subject_id, source, &subjects, &scope, spec)?;
             records.push(ReadRecord {
                 slot,
-                dense_seg: align.pair_dense_seg().map_err(read_stop)?,
+                dense_seg: align.sam_dense_seg().map_err(read_stop)?,
                 scores: align.sam_tags().map_err(read_stop)?,
                 // `GetAlnScores` of the sort (`SortHspByMasterStartAscending`), which reads
                 // the scores of two records of the same start only.

@@ -853,6 +853,27 @@ impl<'a> ReadAlign<'a> {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:203-237
+    // NCBI reference (598d8ae6): c++/src/objtools/format/cigar_formatter.cpp:157-183, 386-388
+    /// The Dense-seg that the SAM formatter reads of this Seq-align: `pair_dense_seg`, or, of a
+    /// Dense-seg without segments (`segments_none`; its two rows checked), one of no segment and
+    /// plus rows. NCBI's SAM formatter reads no last segment of it: the sort of a query's records
+    /// reads its query row's stop (`GetSeqStop`, which reads the strands only where the list
+    /// holds one: its exception "Row is empty"), and `CAlnMap` of it is made without a read
+    /// (`report::sam::SamDocument::query_aligns` decides each).
+    pub(crate) fn sam_dense_seg(&self) -> Result<PairDenseg, ReadStop> {
+        if self.segs_variant != SegsVariant::Denseg || !self.segments_none() {
+            return self.pair_dense_seg();
+        }
+        self.none_rows()?;
+        Ok(PairDenseg::of_cells(
+            Vec::new(),
+            WidePositions::default(),
+            [Strand::Plus; 2],
+            [1, 1],
+        ))
+    }
+
     /// `pair_dense_seg` of a Dense-seg: its lists read as the reader keeps them (`IntList`), the
     /// starts and the lengths stored in cells made with their exact room (`Int4` starts copied
     /// as their bits, `subject_pos::int4_cells`), the first segment's strands read in place.

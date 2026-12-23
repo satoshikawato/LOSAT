@@ -916,22 +916,35 @@ const ZSTD_RESERVED_BIT: u8 = 0x08;
 /// zstd 1.5.2 (makeblastdb's libzstd): lib/decompress/zstd_decompress.c:450-462 (the magic number:
 /// a skippable frame, any other refused), 466-467 (the whole header first), 480-481 (the Reserved
 /// bit, before the window log at 483-489), 1979 (the streaming decoder's header)
-fn refuse_reserved_bit(header: &[u8]) -> io::Result<()> {
-    let zstd = header
-        .first_chunk::<4>()
-        .is_some_and(|magic| u32::from_le_bytes(*magic) == ZSTD_MAGIC);
+///
+/// The bit is tested first, so that a frame without it pays that one test, and the refusal is the
+/// zero-sized `ReservedBit`, so that the result of the frame header's read in `ZstdFrames::step`
+/// is no larger than without the check; the `io::Error` is made where the step returns it.
+fn refuse_reserved_bit(header: &[u8]) -> Result<(), ReservedBit> {
     match header.get(4) {
         Some(&descriptor)
-            if zstd
-                && descriptor & ZSTD_RESERVED_BIT != 0
+            if descriptor & ZSTD_RESERVED_BIT != 0
+                && header
+                    .first_chunk::<4>()
+                    .is_some_and(|magic| u32::from_le_bytes(*magic) == ZSTD_MAGIC)
                 && header.len() >= frame_header_len(header) =>
         {
-            Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "a zstd frame's header has the Reserved bit set",
-            ))
+            Err(ReservedBit)
         }
         _ => Ok(()),
+    }
+}
+
+/// A frame header that `refuse_reserved_bit` refuses, in LOSAT's words as an `io::Error`.
+struct ReservedBit;
+
+impl From<ReservedBit> for io::Error {
+    #[cold]
+    fn from(_: ReservedBit) -> Self {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a zstd frame's header has the Reserved bit set",
+        )
     }
 }
 
@@ -1201,7 +1214,7 @@ impl ZstdFrames {
                         &mut taken,
                         at_end,
                         frame_header_len,
-                        |decoder, bytes| -> io::Result<_> {
+                        |decoder, bytes| -> Result<_, ReservedBit> {
                             let descriptor = bytes.get(4).copied().unwrap_or(0);
                             let header = *bytes;
                             refuse_reserved_bit(header)?;

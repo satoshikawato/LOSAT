@@ -1416,8 +1416,8 @@ fn is_standard_stream(metadata: &std::fs::Metadata) -> bool {
 
 /// Whether `path` is the system's own name of the standard output or error: the entry `stdout` or
 /// `stderr` of the directory `/dev` (on Linux a symbolic link to `/proc/self/fd/1` or `2`, on
-/// macOS's devfs to `fd/1` or `fd/2`), by any spelling of the directory (`is_dev`: the directory
-/// is resolved, not the name). Any other name of the stream, as a user's own link to
+/// macOS's devfs to `fd/1` or `fd/2`), on Unix by any spelling of the directory (`is_dev`: on Unix
+/// the directory is resolved, not the name; elsewhere it is compared as written). Any other name of the stream, as a user's own link to
 /// `/proc/self/fd/1` or `/dev/fd/1`, is not one: NCBI's removal stays for it (PD-LOSAT-NCBI-DEFECTS
 /// #2262, Owner 2026-12-23 Q-ROOT-STDOUT=A).
 fn names_standard_stream(path: &std::path::Path) -> bool {

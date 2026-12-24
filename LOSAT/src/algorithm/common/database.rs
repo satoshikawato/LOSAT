@@ -5460,8 +5460,8 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
     Ok(())
 }
 
-/// LOSAT's refusal of a reported database sequence with parsed Seq-ids (`parsed_refusal`,
-/// `refuse_joined_hits`), or of `-subject` records with parsed Seq-ids that NCBI's scope takes
+/// LOSAT's refusal of a reported database sequence with parsed Seq-ids (`parsed_refusal`), or
+/// of `-subject` records with parsed Seq-ids that NCBI's scope takes
 /// for one (`parsed_records_refusal`). BLASTX finds one only when it reports a
 /// batch, after the start of its document: a run that holds its XML, XML2 or JSON document
 /// drops it on this error (`ReportedSubjects::for_batch`).
@@ -5547,44 +5547,12 @@ fn check_seqids(db: &SeqDb, settings: &ApplicationSettings, program: &str) -> Re
     Ok(parsed)
 }
 
-/// LOSAT's refusal of two parsed subjects that follow each other in the hit list of query
-/// `query`, whose Seq-align ids match (`report::db_subject::joined_in_reports`) and that are not
-/// copies of one record (`joins_as_copy`): NCBI's XML, XML2, JSON and outfmt 0 reports show
-/// their alignments as one hit, and its tabular `qcovs` and `qcovus` the coverage of both on the
-/// first row (`N/A` on the other), which LOSAT does only for copies. Where a sort of the hits
-/// (`-sorthits`; `-sorthsps` orders HSPs inside a hit and makes no new neighbours) makes two such
-/// sequences neighbours, the pairwise reports (outfmt 0 to 4) join
-/// them in the reread after it as NCBI does (`report::db_subject::rejoins_in_hit`), so only the
-/// order before the sort is refused here. `subjects` gives the ordinal id and the parsed subject
-/// of each HSP list of the hit list, in its order (`None` for a sequence without parsed
-/// Seq-ids); `oids` the OIDs, by which the refusal names them.
-pub(crate) fn refuse_joined_hits<'a>(
-    query: usize,
-    subjects: impl IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
-    oids: crate::seqdb::OidMap<'_>,
-    program: &str,
-) -> Result<()> {
-    let mut previous: Option<(u32, &crate::report::db_subject::ParsedSubject)> = None;
-    for subject in subjects {
-        if let Some((before, ordinal)) = joined_apart(previous, subject) {
-            return Err(anyhow::Error::new(ParsedRefusal::of(format!(
-                "database sequences {} and {} follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its XML and outfmt 0 reports show their alignments as one hit, its tabular qcovs and qcovus count them as one) but are not copies of one record; this is not supported by LOSAT's {program}",
-                oids.oid(before),
-                oids.oid(ordinal),
-                query + 1
-            ))));
-        }
-        previous = subject;
-    }
-    Ok(())
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
 /// NCBI's count of a cut to `cut` subjects (`PruneSeqalign`; `TrimSeqAlign` counts so too): the
 /// number of the entries at the start of `entries` (one for each HSP list of a hit list, in its
 /// order) that the cut keeps, where an entry that follows one of the same subject
 /// (`joined(previous, entry)`: their Seq-align ids match) is counted with it. An error of
-/// `entries` or `joined` (a caller's read, or its refusal of the pair) ends the count. The one
+/// `entries` or `joined` (a caller's read) ends the count. The one
 /// count of that cut, which the reports (`joined_cut`) and RPS-BLAST's check of the profiles that
 /// the reports show (`rps_search::volumes::formatter_kept`) take.
 pub(crate) fn pruned_kept<T, E>(
@@ -5613,54 +5581,32 @@ pub(crate) fn pruned_kept<T, E>(
     Ok(kept)
 }
 
-/// The number of HSP lists of a hit list (query `query`; `subjects` and `oids`, as
-/// `refuse_joined_hits` takes them) that its cut to `max_target_seqs` subjects keeps, as NCBI's
-/// formatter cuts it (`pruned_kept`): following Seq-aligns whose Seq-align ids match count as
-/// those of one subject. A copy of one record that follows another (`joins_as_copy`) is kept with
-/// it; two other parsed subjects that the count reaches with matching Seq-align ids are LOSAT's
-/// refusal. psiblast cuts its traceback hit lists so, which are longer than `-max_target_seqs`.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
+/// The number of HSP lists of a hit list that its cut to `max_target_seqs` subjects keeps, as
+/// NCBI's formatter cuts it (`pruned_kept`): following Seq-aligns whose Seq-align ids match count
+/// as those of one subject (`report::db_subject::joins_in_hit`, the reports' join: copies of one
+/// record and two sequences that are none alike, as NCBI's `PruneSeqalign` compares each
+/// Seq-align's id with the one before). `subjects` gives the parsed subject of each HSP list of
+/// the hit list, in its order (`None` for a sequence without parsed Seq-ids, which joins
+/// nothing). psiblast cuts its traceback hit lists so, which are longer than `-max_target_seqs`,
+/// and RPS-BLAST its lists merged from several volumes.
 pub(crate) fn joined_cut<'a>(
-    query: usize,
     max_target_seqs: usize,
-    subjects: impl IntoIterator<Item = Option<(u32, &'a crate::report::db_subject::ParsedSubject)>>,
-    oids: crate::seqdb::OidMap<'_>,
-    program: &str,
-) -> Result<usize> {
-    pruned_kept(
+    subjects: impl IntoIterator<Item = Option<&'a crate::report::db_subject::ParsedSubject>>,
+) -> usize {
+    let kept = pruned_kept(
         max_target_seqs,
-        subjects.into_iter().map(Ok),
+        subjects.into_iter().map(Ok::<_, std::convert::Infallible>),
         |&previous, &subject| {
-            if let Some((before, ordinal)) = joined_apart(previous, subject) {
-                return Err(anyhow::Error::new(ParsedRefusal::of(format!(
-                    "database sequences {} and {} follow each other in the hits of query {} that the cut to -max_target_seqs {max_target_seqs} counts and have Seq-align ids that NCBI BLAST+ takes for one sequence but are not copies of one record (it counts them as one sequence and keeps one more); this is not supported by LOSAT's {program}",
-                    oids.oid(before),
-                    oids.oid(ordinal),
-                    query + 1
-                ))));
-            }
             Ok(matches!(
                 (previous, subject),
-                (Some((_, a)), Some((_, b))) if crate::report::db_subject::joins_as_copy(a, b)
+                (Some(a), Some(b)) if crate::report::db_subject::joins_in_hit(a, b)
             ))
         },
-    )
-}
-
-/// The ordinal ids of `previous` and `subject`, parsed subjects that follow each other in a hit
-/// list, where their Seq-align ids match (`report::db_subject::joined_in_reports`) but they are
-/// not copies of one record (`joins_as_copy`).
-fn joined_apart(
-    previous: Option<(u32, &crate::report::db_subject::ParsedSubject)>,
-    subject: Option<(u32, &crate::report::db_subject::ParsedSubject)>,
-) -> Option<(u32, u32)> {
-    use crate::report::db_subject::{joined_in_reports, joins_as_copy};
-    match (previous, subject) {
-        (Some((before, a)), Some((ordinal, b)))
-            if joined_in_reports(a.alignment_id(), b.alignment_id()) && !joins_as_copy(a, b) =>
-        {
-            Some((before, ordinal))
-        }
-        _ => None,
+    );
+    match kept {
+        Ok(kept) => kept,
+        Err(never) => match never {},
     }
 }
 
@@ -5908,12 +5854,6 @@ pub(crate) struct ParsedShown {
     /// The structured documents, outfmt 5 and 13 to 16, which read the subject's Bioseq for its
     /// ids and title.
     pub(crate) structured: bool,
-    /// The formats that show the alignments of following hits whose Seq-align ids match as one
-    /// hit, outfmt 0, 5 and 13 to 16, and the tabular formats that count their coverage as one,
-    /// with `qcovs` or `qcovus` (`TabularNeeds::joins_subjects`; `refuse_joined_hits`). The
-    /// coverage groups the Seq-aligns by their ids without reading a Bioseq
-    /// (`CBlastFormatUtil::InsertSubjectScores`).
-    pub(crate) joined: bool,
     /// SAM (outfmt 17), which names a subject by an id of its Bioseq (`ParsedSubject::sam_id`).
     pub(crate) sam: bool,
     /// The formats that write the subjects' taxids or their names: outfmt 13 to 16, the

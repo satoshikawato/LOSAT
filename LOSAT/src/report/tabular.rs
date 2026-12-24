@@ -418,14 +418,6 @@ impl PrintedIds {
     }
 }
 
-impl TabularNeeds {
-    /// Whether the rows count following subjects whose Seq-align ids match as one subject:
-    /// `qcovs` and `qcovus` (`ParsedShown::joined`).
-    pub fn joins_subjects(&self) -> bool {
-        self.qcovs || self.qcovus
-    }
-}
-
 impl TabularSpec {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:245-249
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:501-505

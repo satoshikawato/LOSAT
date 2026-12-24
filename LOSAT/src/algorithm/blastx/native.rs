@@ -1152,7 +1152,6 @@ pub(super) struct ReportedAsks {
     pairwise: bool,
     structured: bool,
     taxids: bool,
-    joined: bool,
     taxonomy: bool,
     words: crate::report::tabular::PrintedIds,
     /// Whether the batches' prefetch reads the subjects where it is on: a subject whose lookup
@@ -1199,10 +1198,6 @@ impl ReportedAsks {
             pairwise: options.pairwise_view().is_some(),
             structured: matches!(options.outfmt, 5 | 13..=16),
             taxids: matches!(options.outfmt, 13..=16),
-            joined: matches!(options.outfmt, 0..=5 | 13..=16)
-                || options
-                    .tabular
-                    .is_some_and(|spec| spec.needs().joins_subjects()),
             taxonomy: matches!(options.outfmt, 13..=16)
                 || options.tabular.is_some_and(|spec| spec.needs().taxonomy),
             words: if tabular {
@@ -1316,7 +1311,6 @@ impl ReportedAsks {
             pairwise: self.pairwise || other.pairwise,
             structured: self.structured || other.structured,
             taxids: self.taxids || other.taxids,
-            joined: self.joined || other.joined,
             taxonomy: self.taxonomy || other.taxonomy,
             words: self.words.or(other.words),
             prefetched: self.prefetched || other.prefetched,
@@ -1837,7 +1831,6 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
         asks.pairwise,
         asks.structured,
         asks.taxids,
-        asks.joined,
         asks.taxonomy,
         asks.words,
         asks.prefetched && !unfetched,

@@ -7594,13 +7594,12 @@ pub fn joined_in_reports(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
     compare(a, b) == Sic::Yes
 }
 
-// No NCBI counterpart: before the sort, LOSAT joins the hits that NCBI joins only where they are
-// copies of one record; it refuses the others (`common::database::refuse_joined_hits`). Where a
-// sort makes two other database sequences neighbours, the reread after it joins them as NCBI
-// does (`rejoins_in_hit`).
-/// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
-/// reports that join following hits (`joined_in_reports`) as LOSAT writes them: the two are
-/// copies of one record (the same definition lines but for their taxids). NCBI shows that hit
+// No NCBI counterpart: NCBI joins any following hits whose Seq-align ids match
+// (`joins_in_hit`); copies are the pairs of them that are one Bioseq for its scope.
+/// Whether `later`, which follows `earlier` in a hit list, is a copy of `earlier`'s record: their
+/// Seq-align ids match (`joined_in_reports`) and they have the same definition lines but for
+/// their taxids, so the reports show them as one Bioseq (`rank_own_bioseq_in_hit`; the tabular
+/// coverage's copies, `rank_joins_as_copy`). NCBI shows that hit
 /// with the names of the copy its lookup gives first, and each alignment with the letters of the
 /// copy its scope holds for the Seq-align id; the reports that read the Bioseq refuse either
 /// subject where another sequence holding its Seq-align id is not shown as it (`fetched`: other
@@ -7622,23 +7621,21 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
 // `joined_in_reports`)
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
 /// Whether `later`, which follows `earlier` in a hit list, is shown in `earlier`'s hit by the
-/// reports that join following hits (`joined_in_reports`) as LOSAT writes them: two `-subject`
-/// records (`of_record`), or copies of one database record (`joins_as_copy`).
-/// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`) where
-/// they follow each other before the sort; where a sort makes them neighbours, the reread after
-/// it joins them (`rejoins_in_hit`). Only
-/// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
-/// record (`pairwise::section_hsps`). Two subjects of blast_formatter's hits
+/// reports that join following hits (`joined_in_reports`): their Seq-align ids match, before a
+/// sort and in the reread after it (`x_pairwise_par::hit_continues`), for two `-subject` records,
+/// copies of one database record (`joins_as_copy`) and two database sequences that are no copies
+/// (such as `pdb|1ABC|` and `pdb|1ABC|A`, a blank chain matching any chain; line WQA
+/// D63-presort-join). Only copies are one Bioseq for NCBI's scope: the others are each their own,
+/// each alignment showing its own sequence (`pairwise::section_hsps`,
+/// `rank_own_bioseq_in_hit`). Two subjects of blast_formatter's hits
 /// ([`ParsedSubject::in_hit`]): whether the hits are one.
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
     if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
         return earlier == later;
     }
-    (earlier.record
-        && later.record
-        && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
-        || joins_as_copy(earlier, later)
+    joined_in_reports(&earlier.alignment_id, &later.alignment_id)
 }
 
 /// `joins_in_hit` of the subjects of ranks (or subject indices) `earlier` and `later` of `parsed`
@@ -7657,71 +7654,33 @@ pub fn rank_joins_in_hit(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1750-1757
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1980
-/// Whether `later`, which a sort (`-sorthits`, `-sorthsps`) puts right after `earlier` in a
-/// search's hit list, continues `earlier`'s hit when the reports read the sorted Seq-aligns again
-/// as hits (`x_pairwise_par::hit_continues`): their Seq-align ids match (`joined_in_reports`),
-/// as NCBI's description table and alignments compare each Seq-align's subject id with the one
-/// before. Unlike the grouping before the sort (`joins_in_hit`), two database sequences that are
-/// not copies of one record join: the sort may make two such neighbours (such as `pdb|1ABC|` and
-/// `pdb|1ABC|A`, a blank chain matching any chain), which LOSAT refuses only before it
-/// (`common::database::refuse_joined_hits`); each is its own Bioseq for NCBI's scope (its own
-/// letters in its alignments, its own row in a query-anchored section,
-/// `pairwise::section_hsps`), as two `-subject` records of one hit are. Two subjects of
-/// blast_formatter's hits ([`ParsedSubject::in_hit`]), whose Bioseq's ids are not the
-/// Seq-aligns' own: `joins_in_hit` (blast_formatter reads its sorted hits again by its Seq-aligns'
-/// ids, `QuerySections::seq_align_ids`, and never asks this).
-pub fn rejoins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    match (earlier.hit, later.hit) {
-        (None, None) => joined_in_reports(&earlier.alignment_id, &later.alignment_id),
-        _ => joins_in_hit(earlier, later),
-    }
-}
-
 // No NCBI counterpart: NCBI reads its hits as it writes them; LOSAT models a pairwise report's
-// reads before the rows exist, and this is the one owner of the joins of a search's models and
+// reads before the rows exist, and this is the one owner of the join of a search's models and
 // writers.
-/// The two joins of a search's subjects that its pairwise report makes and that every model of
-/// the report's reads makes as it does (`QueryGroup::read_order`, `QueryGroup::sorted`,
+/// The join of a search's subjects that its pairwise report makes and that every model of the
+/// report's reads makes as it does (`QueryGroup::read_order`, `QueryGroup::sorted`,
 /// `writer_reads`; each program's `pairwise_read_order`, for the loads of a database's subjects
 /// and the reads of the `-subject` records, `SeqAlignReads::of_batch`; the described subjects;
-/// the writers' `QuerySections::joins` and `QuerySections::rejoins`), of the keys whose subjects
-/// with parsed Seq-ids `parsed` gives (a key without parsed Seq-ids joins nothing): before the
-/// sort, a subject joins the hit before as the writer shows it (`joins_in_hit`: two `-subject`
-/// records whose Seq-align ids match, line DBID item s7sort; copies of one database record); in
-/// the reread after it, a subject whose Seq-align id matches continues the hit before
-/// (`rejoins_in_hit`: for `-subject` records the same join, for database sequences also two that
-/// are no copies of one record, line WQA item D63-sh1).
-pub fn search_joins<'p, P>(
-    parsed: P,
-) -> (
-    impl Fn(u32, u32) -> bool + Copy + use<'p, P>,
-    impl Fn(u32, u32) -> bool + Copy + use<'p, P>,
-)
+/// the writers' `QuerySections::joins`), of the keys whose subjects with parsed Seq-ids `parsed`
+/// gives (a key without parsed Seq-ids joins nothing): a subject joins the hit before, before
+/// the sort and in the reread after it, where their Seq-align ids match (`joins_in_hit`: two
+/// `-subject` records, line DBID item s7sort; copies of one database record; two database
+/// sequences that are no copies, lines WQA D63-sh1 and D63-presort-join).
+pub fn search_joins<'p, P>(parsed: P) -> impl Fn(u32, u32) -> bool + Copy + use<'p, P>
 where
     P: Fn(u32) -> Option<&'p ParsedSubject> + Copy,
 {
-    (
-        move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
-            (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
-            _ => false,
-        },
-        move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
-            (Some(earlier), Some(later)) => rejoins_in_hit(earlier, later),
-            _ => false,
-        },
-    )
+    move |earlier: u32, later: u32| match (parsed(earlier), parsed(later)) {
+        (Some(earlier), Some(later)) => joins_in_hit(earlier, later),
+        _ => false,
+    }
 }
 
 /// `search_joins` of the subjects of ranks (or subject indices) of `parsed` (the subjects with
 /// parsed Seq-ids).
 pub fn rank_search_joins(
     parsed: &[Option<std::sync::Arc<ParsedSubject>>],
-) -> (
-    impl Fn(u32, u32) -> bool + Copy + '_,
-    impl Fn(u32, u32) -> bool + Copy + '_,
-) {
+) -> impl Fn(u32, u32) -> bool + Copy + '_ {
     search_joins(move |at: u32| parsed.get(at as usize).and_then(Option::as_deref))
 }
 
@@ -7731,8 +7690,8 @@ pub fn rank_search_joins(
 /// a query-anchored section gives its own row (`CAlnMix` tells its sequences apart by Bioseq
 /// handle; `pairwise::section_hsps`): a `-subject` record (`ParsedSubject::of_record`), or a
 /// database sequence (no `hit`: a search's, or blast_formatter's of an archive whose Seq-aligns
-/// name a database) that is no copy of `shown`'s record (`joins_as_copy`), which only the reread
-/// after a sort shows in that hit (`rejoins_in_hit` of a search; blast_formatter's reread by the
+/// name a database) that is no copy of `shown`'s record (`joins_as_copy`), which that hit shows
+/// where their Seq-align ids match (`joins_in_hit` of a search; blast_formatter's reread by the
 /// Seq-align ids: its Seq-id is another, whose Bioseq the scope gives). Copies of one record are
 /// one Bioseq; blast_formatter's subjects that a hit holds ([`ParsedSubject::in_hit`]) keep
 /// their hit's row, as do subjects without parsed Seq-ids.

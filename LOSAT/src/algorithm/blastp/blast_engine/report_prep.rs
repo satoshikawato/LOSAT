@@ -3401,9 +3401,8 @@ fn check_answer_reports(
     let domain_records = domain.map_or(&[][..], |domain| domain.records.as_slice());
     // The subjects with parsed Seq-ids that the reports asked for do not write as NCBI
     // (the formats that read a subject's Bioseq need its sequence found by its Seq-align
-    // id, which a table of fields that read nothing of the subject does not; outfmt 0, 5 and
-    // 13 to 16 join the hits of matching Seq-align ids, which LOSAT does for copies of one
-    // record; 13 to 16 and the tables of taxonomy fields write their taxids).
+    // id, which a table of fields that read nothing of the subject does not; 13 to 16 and the
+    // tables of taxonomy fields write their taxids).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-450
     // psiblast's PSSM (`-out_pssm`, `-out_ascii_pssm`, and each round's PSSM for the next
     // round) reads the letters of each included subject by its Seq-align id, as those formats
@@ -3415,11 +3414,6 @@ fn check_answer_reports(
         database,
         reported_lists,
         format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
-        format_plans.iter().any(|outfmt| match outfmt {
-            BlastpReport::Pairwise(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
-            BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
-            _ => false,
-        }),
         reads,
         (hit_loads, domain_records),
         (words, tables, writers),
@@ -4905,7 +4899,7 @@ pub(super) fn query_rows<'r>(
 /// `view`, by rank: `pairwise::blastp_described_subjects` of the rows `rows` that the reports read
 /// (`query_rows`), sorted by the view's `-sorthits` (none in psiblast and rpsblast), with the
 /// subjects shown in one hit joined (`parsed`, the subjects with parsed Seq-ids:
-/// `db_subject::joins_in_hit`, and in the reread after a sort `rejoins_in_hit`) and, in
+/// `db_subject::joins_in_hit`, before a sort and in the reread after it) and, in
 /// psiblast's round after the first, the lines of its two-part
 /// table (`psi_found_before`, `psiblast_round`).
 pub(super) fn described_subjects(

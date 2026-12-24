@@ -2960,7 +2960,7 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
     };
     let none = |_: u32, _: u32| false;
     let order = |seq: &[(u32, [f64; 2])]| {
-        blastp_report_group((sort, false), 0, (&rows, seq, &[]), &titles, (none, none))
+        blastp_report_group((sort, false), 0, (&rows, seq, &[]), &titles, none)
             .expect("hits")
             .aligned(3)
             .to_vec()
@@ -3007,12 +3007,12 @@ fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
     };
     let ids = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))];
     let none = |_: u32, _: u32| false;
-    let joined = blastp_report_group((sort, false), 0, (&rows, &[], &ids), &titles, (none, none))
-        .expect("hits");
+    let joined =
+        blastp_report_group((sort, false), 0, (&rows, &[], &ids), &titles, none).expect("hits");
     assert_eq!(joined.aligned(3), [0, 1]);
     assert_eq!(joined.subject_hits[&0].len(), 2);
-    let apart = blastp_report_group((sort, false), 0, (&rows, &[], &[]), &titles, (none, none))
-        .expect("hits");
+    let apart =
+        blastp_report_group((sort, false), 0, (&rows, &[], &[]), &titles, none).expect("hits");
     assert_eq!(apart.aligned(3), [0, 2, 1]);
 }
 

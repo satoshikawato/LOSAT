@@ -104,9 +104,9 @@ impl SubjectScores {
         report: &TableReport<'_>,
         query_length: impl Fn(usize) -> usize,
     ) -> Vec<SubjectScores> {
-        // The joins before the sort and in the reread after it, as the report's
-        // (`QuerySections::joins`, `QuerySections::rejoins`).
-        let (joins, rejoins) = super::db_subject::rank_search_joins(report.parsed);
+        // The join before the sort and in the reread after it, as the report's
+        // (`QuerySections::joins`).
+        let joins = super::db_subject::rank_search_joins(report.parsed);
         let mut scores = Vec::new();
         for query in hits.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx) {
             let q_idx = query[0].hit.q_idx;
@@ -114,7 +114,7 @@ impl SubjectScores {
             let Some(group) = QueryGroup::sorted(
                 &indexed,
                 &[],
-                (joins, rejoins),
+                joins,
                 report.sort,
                 (report.tblastx, &[], &[]),
             ) else {

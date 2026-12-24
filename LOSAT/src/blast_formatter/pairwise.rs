@@ -3493,12 +3493,9 @@ fn pairwise_reads(
     crate::report::x_pairwise_par::QueryGroup::read_order(
         (0..pq.aligns.len()).map(|i| (pq.subject_of(i), i)),
         |&i| scores(i),
-        // No reread by the subjects (`QuerySections::rejoins`): under a sort the hits are read
-        // again by the Seq-align ids `ids`.
-        (
-            |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
-            |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
-        ),
+        // Under a sort the hits are read again by the Seq-align ids `ids`, not by the subjects'
+        // join.
+        |previous, s_idx| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize),
         &ids,
         reading,
         false,

@@ -455,7 +455,7 @@ impl QuerySections for RoundSections<'_> {
 
     /// `BlastpSections::joins` (`db_subject::rank_search_joins`).
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        let (joins, _) = crate::report::db_subject::rank_search_joins(self.parsed_subjects);
+        let joins = crate::report::db_subject::rank_search_joins(self.parsed_subjects);
         joins(previous, s_idx)
     }
 

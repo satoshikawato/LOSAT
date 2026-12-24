@@ -477,7 +477,6 @@ impl ArchiveBatch<'_> {
                             false,
                             false,
                             false,
-                            false,
                             crate::report::tabular::PrintedIds::default(),
                             false,
                             crate::report::db_subject::ReportRead {

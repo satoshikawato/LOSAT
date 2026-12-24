@@ -232,7 +232,6 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             false,
             false,
             false,
-            false,
             crate::report::tabular::PrintedIds::default(),
             false,
             crate::report::db_subject::ReportRead {
@@ -314,7 +313,6 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             &mut batches,
             titles,
             true,
-            false,
             false,
             false,
             false,

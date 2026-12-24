@@ -836,9 +836,9 @@ impl ReportedSubjects {
     /// (`titles`, `read_titles`), before any report of the batch: a title LOSAT does not show as
     /// NCBI is its refusal (with `tabular`, `tabular_subject_id`; with `pairwise`,
     /// `check_shown_protein_title`). A sequence with parsed Seq-ids has LOSAT's refusals of `ParsedSubject::fetched`, of
-    /// `shared::check_shown_parsed_subject` (with `pairwise`), of `shared::refuse_joined_hits`
-    /// (with `joined`: outfmt 0, 5 and 13 to 16) and of `ParsedSubject::tabular_ids` (with
-    /// `tabular_reads`, and `ParsedSubject::check_printed_word` of the ids it prints, `words`).
+    /// `shared::check_shown_parsed_subject` (with `pairwise`) and of `ParsedSubject::tabular_ids`
+    /// (with `tabular_reads`, and `ParsedSubject::check_printed_word` of the ids it prints,
+    /// `words`).
     /// `tabular`: a tabular report, which takes every reported sequence's ids
     /// (`tabular_ids`); `tabular_reads`: one whose fields read the sequence found by the
     /// subject's Seq-align id (`report::tabular::reads_subject`), the only kind that refuses the
@@ -884,7 +884,6 @@ impl ReportedSubjects {
         pairwise: bool,
         structured: bool,
         taxids: bool,
-        joined: bool,
         taxonomy: bool,
         words: crate::report::tabular::PrintedIds,
         prefetched: bool,
@@ -924,52 +923,27 @@ impl ReportedSubjects {
                     }),
                 &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
             ));
-        if reports && joined && !parsed.is_empty() {
-            for batch in batches.iter() {
-                for (qidx, lists) in batch.queries.iter().enumerate() {
-                    shared::refuse_joined_hits(
-                        batch.query_ordinal + qidx,
-                        lists
-                            .iter()
-                            .filter(|list| super::report::reported(list, gapped))
-                            .map(|list| {
-                                let ordinal = u32::try_from(list.oid).ok()?;
-                                Some((ordinal, parsed.get(&list.oid)?.as_ref()))
-                            }),
-                        database.db.oid_map(),
-                        database.program,
-                    )?;
-                }
-            }
-        }
         // RPSTBLASTN's merged lists of several volumes, longer than the hit list size: NCBI's
         // formatter keeps the Seq-aligns of its first `cut` subjects, counting following ones
-        // whose Seq-ids match as one (`PruneSeqalign`, cited at `shared::joined_cut`): a copy of
-        // one record that follows another is kept with it, as RPSBLAST's lists are
-        // (`blastp::blast_engine::database::ListedTitles::joined_cut`); two other profiles that
-        // the count reaches with matching Seq-align ids are LOSAT's refusal.
+        // whose Seq-ids match as one (`PruneSeqalign`, cited at `shared::joined_cut`), as
+        // RPSBLAST's lists are (`blastp::blast_engine::database::ListedTitles::joined_cut`).
         if reports && cut != usize::MAX {
             for batch in batches.iter_mut() {
                 let shown = batch
                     .queries
                     .iter()
-                    .enumerate()
-                    .map(|(qidx, lists)| {
+                    .map(|lists| {
                         if parsed.is_empty() || lists.len() <= cut {
-                            return Ok(cut);
+                            return cut;
                         }
                         shared::joined_cut(
-                            batch.query_ordinal + qidx,
                             cut,
-                            lists.iter().map(|list| {
-                                let ordinal = u32::try_from(list.oid).ok()?;
-                                Some((ordinal, parsed.get(&list.oid)?.as_ref()))
-                            }),
-                            database.db.oid_map(),
-                            database.program,
+                            lists
+                                .iter()
+                                .map(|list| parsed.get(&list.oid).map(Arc::as_ref)),
                         )
                     })
-                    .collect::<Result<Vec<usize>>>()?;
+                    .collect::<Vec<usize>>();
                 batch.shown = shown;
             }
         }

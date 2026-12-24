@@ -3202,11 +3202,12 @@ fn pdb_ids_without_a_chain_match_any_chain_of_the_molecule() {
 }
 
 // Line DBID N3: the copies of one record in the databases of an alias (three of r1, two of
-// r3, the b ones with taxid 9606 in pjoin_abt) are joined; r6 (r1's letters under another id)
+// r3, the b ones with taxid 9606 in pjoin_abt) are copies; r6 (r1's letters under another id)
 // and a Seq-align id that matches another one's without being its copy (pfound_v5's
-// gb|DDD00004| and gb|DDD00004.1|, pdb|2XYZ| and pdb|2XYZ|AA) are not.
+// gb|DDD00004| and gb|DDD00004.1|, pdb|2XYZ| and pdb|2XYZ|AA) are not, and the latter join one
+// hit all the same (line WQA D63-presort-join).
 #[test]
-fn copies_of_one_record_are_joined_and_other_matching_ids_are_not() {
+fn copies_of_one_record_are_copies_and_other_matching_ids_join_as_well() {
     let open = |name: &str| {
         let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/db_search/ids")
@@ -3235,6 +3236,10 @@ fn copies_of_one_record_are_joined_and_other_matching_ids_are_not() {
                 !joins_as_copy(&s[earlier], &s[later]),
                 "{name} {earlier} {later}"
             );
+            assert!(
+                !joins_in_hit(&s[earlier], &s[later]),
+                "{name} {earlier} {later}"
+            );
         }
     }
     let s = open("pfound_v5");
@@ -3249,6 +3254,10 @@ fn copies_of_one_record_are_joined_and_other_matching_ids_are_not() {
             "{prefix}"
         );
         assert!(!joins_as_copy(pair[0], pair[1]), "{prefix}");
+        // No copies, yet one hit, as NCBI shows them (line WQA D63-presort-join): the join is
+        // the Seq-align ids' `Match`, the copy test only tells one Bioseq from two.
+        assert!(joins_in_hit(pair[0], pair[1]), "{prefix}");
+        assert!(joins_in_hit(pair[1], pair[0]), "{prefix}");
     }
     let parsed: Vec<Option<std::sync::Arc<ParsedSubject>>> = open("pjoin_abc")
         .into_iter()
@@ -3781,7 +3790,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
         let reads = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| crate::report::hit_sort::HspScores::of(row),
-            (|_, _| false, |_, _| false),
+            |_, _| false,
             &[],
             reading,
             false,
@@ -3794,7 +3803,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
             |key| parsed.get(key),
             |_, _| 0,
         );
-        let writer = writer_reads(&rows, (|_, _| false, |_, _| false), reading, false, None);
+        let writer = writer_reads(&rows, |_, _| false, reading, false, None);
         let aligned: Vec<u32> = (0..writer.aligned)
             .map(|hit| writer.hits[hit][0] as u32)
             .collect();
@@ -11893,12 +11902,12 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
                 alignments: 250,
             },
         };
-        let model = |joins: &dyn Fn(u32, u32) -> bool, rejoins: &dyn Fn(u32, u32) -> bool| {
+        let model = |joins: &dyn Fn(u32, u32) -> bool| {
             SeqAlignReads::of_batch(Some(reading), true, 0..1, [0, 1, 2], |_, reading| {
                 Ok(QueryGroup::read_order(
                     rows.iter().map(|row| (row.hit.s_idx, row)),
                     |row| HspScores::of(row),
-                    (joins, rejoins),
+                    joins,
                     &[],
                     reading,
                     false,
@@ -11909,7 +11918,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
             .iter()
             .collect::<Vec<_>>()
         };
-        let reads = model(&in_hit.0, &in_hit.1);
+        let reads = model(&in_hit);
         assert_eq!(
             reads,
             writer_reads(&rows, in_hit, reading, false, None).subjects(),
@@ -11919,7 +11928,7 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
         let at = reads.iter().position(|&s| s == 0).unwrap();
         assert_eq!(reads[at..at + 2], [0, 1], "-sorthits {hits}");
         if hits == 3 {
-            assert_eq!(model(&as_copy, &as_copy), [1, 2, 0]);
+            assert_eq!(model(&as_copy), [1, 2, 0]);
         }
     }
 }

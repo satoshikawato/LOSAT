@@ -1843,12 +1843,6 @@ impl TblastxOutputFormat {
         }
     }
 
-    /// Whether the format is a table that counts following subjects whose Seq-align ids match as
-    /// one (`TabularNeeds::joins_subjects`: `qcovs`, `qcovus`).
-    pub(crate) fn tabular_joins_subjects(self) -> bool {
-        matches!(self, Self::CustomTabular(spec) if spec.needs().joins_subjects())
-    }
-
     /// Whether NCBI prefetches the subjects that each query batch reports before the batch's
     /// reports (outfmt 0 to 7 and 13 to 18, 10 and 20 as 6 and 7; with
     /// `PRE_FETCH_SEQS_LIMIT=2147483647` also 8, 9 and 12, `database::prefetches_subjects`): as the

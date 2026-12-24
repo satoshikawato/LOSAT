@@ -5748,11 +5748,8 @@ impl ListedTitles<'_> {
     /// LOSAT's refusals of the subjects with parsed Seq-ids that the reports of the kinds asked
     /// for do not write as NCBI, before any format is written: a subject that NCBI's formatters
     /// cannot find by its Seq-align id where a format reads its Bioseq (`fetched`: outfmt 0, 5,
-    /// 6, 7, 13 to 16; `ParsedSubject::fetched`), two of them that follow each
-    /// other in a hit list with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written,
-    /// but for copies of one record, which those reports show in one hit (`joined`,
-    /// `shared::refuse_joined_hits`), and a word of a title made from the taxids that a table
-    /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
+    /// 6, 7, 13 to 16; `ParsedSubject::fetched`), and a word of a title made from the taxids that
+    /// a table prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
     /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or
     /// their names, 13 to 16, a table of taxonomy fields and the organism report; a subject whose
     /// handle is empty, every one but the organism report).
@@ -5773,7 +5770,6 @@ impl ListedTitles<'_> {
         database: Option<&BlastpDatabase>,
         hit_lists: &[Option<BlastpHitList>],
         fetched: bool,
-        joined: bool,
         reads: crate::report::db_subject::BioseqReads,
         (loads, domain): (
             &HitLoads,
@@ -5886,24 +5882,6 @@ impl ListedTitles<'_> {
                         loads,
                     )?;
                 }
-            }
-        }
-        if joined {
-            for (query, hit_list) in hit_lists.iter().enumerate() {
-                let Some(hit_list) = hit_list else {
-                    continue;
-                };
-                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                shared::refuse_joined_hits(
-                    query,
-                    hit_list.hsplist_array[..count].iter().map(|hsp_list| {
-                        let rank = hsp_list.oid as usize;
-                        self.parsed_subject(rank)
-                            .map(|subject| (self.listed.ordinals[rank], subject))
-                    }),
-                    self.oids,
-                    self.program,
-                )?;
             }
         }
         Ok(shown_records)
@@ -6072,29 +6050,23 @@ impl ListedTitles<'_> {
 
     /// The number of HSP lists of each of psiblast's traceback hit lists `hit_lists` (in the
     /// order of the reports) that its cut to `max_target_seqs` subjects keeps for every format,
-    /// as NCBI's formatter counts them (`shared::joined_cut`): a copy of one record that follows
-    /// another counts with it; two other parsed subjects that follow each other with matching
-    /// Seq-align ids where the count reaches them are LOSAT's refusal.
+    /// as NCBI's formatter counts them (`shared::joined_cut`): a subject that follows another
+    /// with a matching Seq-align id counts with it.
     pub(super) fn joined_cut(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         max_target_seqs: usize,
     ) -> Result<Vec<usize>> {
-        lists_kept(hit_lists, max_target_seqs, |query, hsp_lists| {
+        lists_kept(hit_lists, max_target_seqs, |_, hsp_lists| {
             if self.parsed.is_empty() {
                 return Ok(max_target_seqs);
             }
-            shared::joined_cut(
-                query,
+            Ok(shared::joined_cut(
                 max_target_seqs,
-                hsp_lists.iter().map(|hsp_list| {
-                    let rank = hsp_list.oid as usize;
-                    self.parsed_subject(rank)
-                        .map(|subject| (self.listed.ordinals[rank], subject))
-                }),
-                self.oids,
-                self.program,
-            )
+                hsp_lists
+                    .iter()
+                    .map(|hsp_list| self.parsed_subject(hsp_list.oid as usize)),
+            ))
         })
     }
 

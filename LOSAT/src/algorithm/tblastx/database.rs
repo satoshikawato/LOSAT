@@ -1307,10 +1307,6 @@ pub(crate) fn parsed_shown(
         tabular: formats.iter().any(|format| format.tabular_reads_subject()),
         pairwise,
         structured: formats.iter().any(|format| format.is_structured_xml()),
-        joined: pairwise
-            || formats
-                .iter()
-                .any(|format| format.is_structured_xml() || format.tabular_joins_subjects()),
         sam: formats
             .iter()
             .any(|format| matches!(format, super::report::TblastxOutputFormat::Sam(_))),
@@ -1429,8 +1425,8 @@ fn held_reaches(ordered: &[TblastxHsp], ranks: usize) -> Vec<usize> {
 /// `lengths`, `read_reported_lengths`; a holder that the call's batches do not report from
 /// `stream`, `written_letters`) are kept for the reports. A reported sequence whose stored title LOSAT does not
 /// report as NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the reports
-/// `shown` (with the first format `format`, whose prefetch the batches ask) do not write as NCBI (`common::database::check_reported_parsed`, and with
-/// `shown.joined` `refuse_joined_hits`; where only the prefetch reads a subject, a batch whose
+/// `shown` (with the first format `format`, whose prefetch the batches ask) do not write as NCBI
+/// (`common::database::check_reported_parsed`; where only the prefetch reads a subject, a batch whose
 /// prefetch is on reports it, `batches_prefetch` of the hits' `queries` queries and the queries of
 /// each batch `spans`; `after`: what the formats do after a subject whose lookup throws and how
 /// the pairwise reports read the subjects, for the one answer of what the reports load,
@@ -1677,34 +1673,6 @@ pub(crate) fn reported_subjects(
             warnings: Vec::new(),
             source: Default::default(),
         });
-    }
-    if shown.joined && !parsed.is_empty() {
-        // The subjects of each query's hit list in its order: the HSPs of a subject follow
-        // each other in report order.
-        let mut start = 0;
-        while start < ordered.len() {
-            let q_idx = ordered[start].hit.q_idx;
-            let end = start
-                + ordered[start..]
-                    .iter()
-                    .take_while(|hsp| hsp.hit.q_idx == q_idx)
-                    .count();
-            let mut ranks: Vec<u32> = ordered[start..end]
-                .iter()
-                .map(|hsp| hsp.hit.s_idx)
-                .collect();
-            ranks.dedup();
-            shared::refuse_joined_hits(
-                q_idx as usize,
-                ranks.iter().map(|&rank| {
-                    let subject = parsed[rank as usize].as_deref()?;
-                    Some((ordinals[rank as usize], subject))
-                }),
-                database.db.oid_map(),
-                database.program,
-            )?;
-            start = end;
-        }
     }
     let loads = loads.renamed(|ordinal| ordinals.binary_search(&u32::try_from(ordinal).ok()?).ok());
     // The query-anchored rows read a holder's letters at its HSPs and at the copies' of its

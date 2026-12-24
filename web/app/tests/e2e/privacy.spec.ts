@@ -16,9 +16,9 @@
 //    or body, plain, percent-encoded, in base64 or as the reverse complement, nor in the texts of a page that Google's tag
 //    reads: document.title, the address, history, a link's address, text, file name, id and classes, and a form's name, id,
 //    address and the text of its buttons (each button, and each input that sends the form, in it or tied to it, and the one
-//    that sends the form, as it sends it), also of one that the page sets for one task only (adds and removes, or changes
-//    and sets back, also in what makes it a link or a form's button, except a tie that the parser makes: that one only as
-//    the button sends the form).
+//    that sends the form, as its submit event starts), also of one that the page sets for one task only (adds and removes,
+//    or changes and sets back, also in what makes it a link or a form's button, except a tie that the parser makes: that
+//    one only as its submit event starts).
 // `control` sends each kind of request with a marker, and each check must report it; the test after it proves that a
 // problem that a test does not read fails that test.
 //
@@ -321,8 +321,8 @@ const LEAKS: Readonly<Record<string, Leak>> = {
       document.body.append(...parsed.body.childNodes);
     },
   },
-  // Such a button, pressed, and untied in the same task as its form is removed: no change marks the tie, and the tag reads
-  // the button as it sends the form.
+  // Such a button, pressed, and untied in the same task as its form is removed: no change marks the tie, and the button
+  // is read as its submit event starts.
   'pressed-parsed-button': {
     reports: ['marker page'],
     not: 'chromium',
@@ -337,7 +337,9 @@ const LEAKS: Readonly<Record<string, Leak>> = {
       form.remove();
     },
   },
-  // A link, a form and a form's button that are in the page for one task: the tag reads them when they are used.
+  // A link and a form that are in the page for one task: the tag reads them when they are used. A form's button that is in
+  // the page for one task, not pressed (the button that sends a form is read as its submit event starts): what made it a
+  // form's button is the form that held it.
   'gone-link': {
     reports: ['marker page'],
     send: ({ address, marker }) => {
@@ -360,15 +362,13 @@ const LEAKS: Readonly<Record<string, Leak>> = {
     reports: ['marker page'],
     send: ({ address, marker }) => {
       const form = document.body.appendChild(document.createElement('form'));
-      form.addEventListener('submit', (event) => event.preventDefault());
       setTimeout(() => {
-        const button = form.appendChild(Object.assign(document.createElement('button'), { textContent: `${address} ${marker}` }));
-        form.requestSubmit(button);
-        button.remove();
+        form.appendChild(Object.assign(document.createElement('button'), { textContent: `${address} ${marker}` })).remove();
       });
     },
   },
-  // Not pressed (the button that sends a form is read as it sends it): what ties this one to its form is its `form` attribute.
+  // Not pressed (the button that sends a form is read as its submit event starts): what ties this one to its form is its
+  // `form` attribute.
   'gone-owned-button': {
     reports: ['marker page'],
     send: ({ address, marker }) => {
@@ -408,7 +408,8 @@ const LEAKS: Readonly<Record<string, Leak>> = {
     },
   },
   // An input that sends its form for one task, and a button that a `form` attribute ties to a form for one task, neither
-  // pressed (the button that sends a form is read as it sends it): what made each a form's button is read from the change.
+  // pressed (the button that sends a form is read as its submit event starts): what made each a form's button is read
+  // from the change.
   'typed-button': {
     reports: ['marker page'],
     send: ({ address, marker }) => {

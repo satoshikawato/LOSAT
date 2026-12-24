@@ -416,11 +416,12 @@ export class NetworkLog {
  * out of). An element is read as what it is or was before a change: a link, if it has or had a link's address; a form's
  * button, if it is a button, or an input of a type that sends the form (submit, image) now or before a change, and a form
  * holds or held it, the browser ties it to one (`form`: also a form that the parser tied it to), or it has or had a `form`
- * attribute (the id of its form). The button that sends a form is also read as it sends it (`submitter`), as the tag reads it
- * then, whatever ties it to the form. So each value that such an attribute or piece of text has in the page is read, also one
- * that the page sets for one task only (a link or button added and removed, or changed and set back, also in what makes it a
- * link or a form's button), except a tie that the parser made: no change marks it, so it is read as it is when the changes are
- * read and as the button sends the form. A text that its pieces make only together for a moment is not read.
+ * attribute (the id of its form). The button that sends a form is also read when its submit event starts, before any
+ * listener of the page (`submitter`), whatever ties it to the form. So each value that such an attribute or piece of text has
+ * in the page is read, also one that the page sets for one task only (a link or button added and removed, or changed and set
+ * back, also in what makes it a link or a form's button), except a tie that the parser made: no change marks it, so it is read
+ * as it is when the changes are read and when the submit event starts. A text that its pieces make only together for a moment
+ * is not read.
  */
 function watchPlaces(): void {
   const tell = (globalThis as unknown as { __privacyPlace(text: string): Promise<void> }).__privacyPlace;
@@ -482,7 +483,7 @@ function watchPlaces(): void {
     }
   };
   read(document, false);
-  // Before any listener of the page: the button that sends a form, as the tag reads it while the form is sent.
+  // Before any listener of the page: the button that sends a form, as its submit event starts.
   addEventListener(
     'submit',
     (event) => {

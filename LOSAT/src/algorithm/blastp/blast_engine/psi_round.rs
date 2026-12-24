@@ -1705,7 +1705,7 @@ fn search_delta_batch(
     // files' id lists where it builds the OID list there (`search_start_posts`) come before the
     // first domain section of `-show_domain_hits` (taken here, before the rounds' calls take
     // them; NCBI 2.17.0 probes `dlsdb`, `dlsdt`, `dlsdq2` of item O-4 of line RG-F3).
-    let start_posts = domain_reports
+    let mut start_posts = domain_reports
         .as_ref()
         .and(subject_source.database())
         .map(|database| crate::algorithm::common::database::search_start_posts(database.seqdb()));
@@ -1806,11 +1806,24 @@ fn search_delta_batch(
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:425
         // `CPsiBlast::Run` meets an empty `-db` or unopenable `.psq` here, after the domain
         // search and CDD PSSM, and before `SavePssmToFile` or report formatting.
-        if let Some(failure) = call
-            .call_source
-            .database()
-            .and_then(|db| crate::algorithm::common::database::PsiSearchReadFailure::of(db.seqdb()))
-        {
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+        // The read of a sequence file that cannot be opened follows the search's first request
+        // of OIDs, which builds the OID list: the alias files' lines (`start_posts` where
+        // `-show_domain_hits` took them, else `search_start_posts`) come before the error; the
+        // setup's read of OID 0 comes before the request (NCBI 2.17.0, probes of line DBID
+        // dlz-alias-sl).
+        if let Some((database, failure)) = call.call_source.database().and_then(|database| {
+            crate::algorithm::common::database::PsiSearchReadFailure::of(database.seqdb())
+                .map(|failure| (database, failure))
+        }) {
+            if !failure.precedes_setup_checks() {
+                start_posts
+                    .take()
+                    .unwrap_or_else(|| {
+                        crate::algorithm::common::database::search_start_posts(database.seqdb())
+                    })
+                    .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+            }
             return Err(failure.error(args.app.name()));
         }
         let searched = search_call(

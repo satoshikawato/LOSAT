@@ -4653,16 +4653,26 @@ fn read_batch_titles(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
 /// The posts of the search start of a batch taken by `run_batch_loop` (`taken`): the search's
 /// first request of the database's OIDs, NCBI's lines of the alias files' id lists where it builds
 /// the OID list there (the run's first batch NCBI searches, `TblastxBatch::searched`, a failed one
-/// too; none after; `common::database::batch_search_start`). None without a database.
+/// too; none after; `common::database::batch_search_start`). A database whose sequences could not
+/// be read (`Subjects::Unreadable`) has them where its batch fails at the search's read
+/// (`SubjectsUnreadable`: a sequence file that cannot be opened, after the request), not where the
+/// setup's read of OID 0's length fails it (`first_oid_read_fails`, before the request), nor at
+/// a setup check before (NCBI 2.17.0, probes of line DBID dlz-alias-sl). None without a database.
 fn batch_search_start(subjects: &RunSubjects<'_>, taken: &Result<TblastxBatch>) -> Posts {
     let searched = taken.as_ref().map_or(true, |batch| batch.searched);
-    subjects
-        .subjects
-        .seqdb()
-        .map(|db| crate::algorithm::common::database::batch_search_start(db, searched))
+    let db = match (subjects.subjects, &subjects.shown) {
+        (Subjects::Unreadable, ShownSubjects::Database { database, .. }) => taken
+            .as_ref()
+            .err()
+            .filter(|error| error.is::<SubjectsUnreadable>() && !database.first_oid_read_fails())
+            .map(|_| &database.db),
+        (other, _) => other.seqdb(),
+    };
+    db.map(|db| crate::algorithm::common::database::batch_search_start(db, searched))
         .unwrap_or_default()
 }
 
@@ -5127,12 +5137,16 @@ fn run_batch_loop(
             Some(_) => search_records(batch_queries, false),
             None => take(start..end),
         };
-        // After the wait, before the search's errors: the search start's posts.
+        // After the wait, before the search's errors: the search start's posts; where they wait
+        // with the batch's messages, also with the batch's own (`batch_warnings`), which a
+        // failure of the batch writes before its error (the Seq-aligns' posts' rule,
+        // `read_batch_titles`).
         let search_start = batch_search_start(subjects, &taken);
         if written_before {
             search_start.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         } else {
             warnings[start].append(&search_start);
+            batch_warnings.append(&search_start);
         }
         let mut batch = match taken {
             Ok(batch) => {

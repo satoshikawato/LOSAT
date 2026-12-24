@@ -79,7 +79,10 @@ fn batch_failure(error: anyhow::Error) -> std::result::Result<anyhow::Error, any
 /// here): the setup's read of the length of OID 0 (`Setup`, before the chunk's Karlin-Altschul
 /// check), else the search's first read of a sequence (`Search`, after it; also the subject-length
 /// error, which the chunk's own setup checks meet first). One owner for the search and the set-up
-/// of a refused batch (`refused_batch_stop`).
+/// of a refused batch (`refused_batch_stop`). Last, whether the error is that of a read of the
+/// search, which follows its first request of OIDs (`SeqDb::set_up_search_oid_list`, where the
+/// search reaches it): not that of OID 0's length nor the subject-length error, which NCBI's
+/// setup meets before it.
 fn first_database_read<'d>(
     database: &'d TblastnDatabase,
     resolved: &ResolvedTblastnArgs,
@@ -89,6 +92,7 @@ fn first_database_read<'d>(
         crate::algorithm::common::x_db_stream::XDbStream<'d>,
         (anyhow::Error, ReadFails),
     >,
+    bool,
     bool,
 ) {
     // `-in_pssm` (PSI-TBLASTN): `CPsiBlast` reads the database without `CLocalBlast`'s
@@ -107,9 +111,9 @@ fn first_database_read<'d>(
             Some(failure) => failure.error("TBLASTN"),
             None => PreliminaryReadError::from_static("Database memory map file error").into(),
         };
-        return (Err((error, ReadFails::Setup)), before_setup);
+        return (Err((error, ReadFails::Setup)), before_setup, false);
     }
-    let read = if !subject_set.old_fsc
+    let (read, search_read) = if !subject_set.old_fsc
         && crate::stats::setup::setup_subject_length(
             0,
             1,
@@ -117,15 +121,25 @@ fn first_database_read<'d>(
         )
         .is_none()
     {
-        Err(PreliminaryReadError::from_static(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT).into())
+        (
+            Err(
+                PreliminaryReadError::from_static(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT)
+                    .into(),
+            ),
+            false,
+        )
     } else if let Some(failure) = pssm_failure {
-        Err(failure.error("TBLASTN"))
+        (Err(failure.error("TBLASTN")), true)
     } else {
-        database.x_stream(resolved.num_threads, resolved.db_mask.as_ref())
+        (
+            database.x_stream(resolved.num_threads, resolved.db_mask.as_ref()),
+            true,
+        )
     };
     (
         read.map_err(|error| (error, ReadFails::Search)),
         before_setup,
+        search_read,
     )
 }
 
@@ -2865,6 +2879,9 @@ fn search(
         // With `-in_pssm`, whether the read's failure comes before the batch's setup checks
         // (`PsiSearchReadFailure::precedes_setup_checks`: the empty database).
         let mut read_before_setup = false;
+        // Whether the read's failure is one of the search's reads, after its first request of
+        // OIDs (`first_database_read`).
+        let mut search_read = false;
         let mut read_fails = None;
         let (database_stores, mut stores_error) = match database {
             Some(database) => {
@@ -2872,8 +2889,10 @@ fn search(
                 // catch, so its first read gives SeqDB's own error (`OID not found`, a sequence file
                 // not found; `shared::PsiSearchReadFailure`, psiblast's rule), where a FASTA query
                 // gets `Database memory map file error`.
-                let (read, before_setup) = first_database_read(database, &resolved, &subject_set);
+                let (read, before_setup, of_search) =
+                    first_database_read(database, &resolved, &subject_set);
                 read_before_setup = before_setup;
+                search_read = of_search;
                 match read {
                     Ok(stream) => {
                         x_stream = Some(stream);
@@ -3145,7 +3164,16 @@ fn search(
                     // (`database::batch_read_error`, as TBLASTX's; before item tbn-unr-fold of line
                     // RG series D the refusal stopped the run before the batches' reports).
                     // (The search gives the marker only where the read fails: `stores_error`.)
+                    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+                    // A read of the search (a sequence file that cannot be opened) follows its
+                    // first request of OIDs, which builds the OID list: the alias files' lines
+                    // come before the error (`CallReads::write_failed`); OID 0's length and the
+                    // subject-length error come before the request (NCBI 2.17.0, probes of line
+                    // DBID dlz-alias-sl).
                     Err(error) if error.is::<super::stage_d_pipeline::DatabaseReadReached>() => {
+                        if let (true, Some(database)) = (search_read, database) {
+                            database.db.set_up_search_oid_list();
+                        }
                         let error = stores_error.take().expect("the database's read failure");
                         failed = Some((
                             range,

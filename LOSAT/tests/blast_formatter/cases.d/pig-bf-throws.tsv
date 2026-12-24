@@ -38,3 +38,15 @@ piglim_rps_1_0	PRE_FETCH_SEQS_LIMIT=1 -archive in/rpig.asn -outfmt 0
 piglim_aaa_qab_0_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qab.asn -outfmt 0
 piglim_aaa_qab_0_15	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qab.asn -outfmt 15
 piglim_aaa_qm_0_6	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qm.asn -outfmt 6
+# Rows pigf_* and piglimf_* (session ad-DBID-131, 2026-12-24): the tables' fields that read the throwing subject after the subject block end the run there as an invalid archive (exit status 1), after the rows before it: slen without the subject block (sequence::GetLength by the Seq-align id) and the letters of pident, nident, mismatch, positive, sseq and btop (CAlnVec's subject row); with the subject block (sgi sseqid, sacc, outfmt 10) the row after the first one shows the first row's ids, the zero counts and slen 0, exit status 0. Records frozen by R/ad131/pigb/f6/sh/freeze.py of the line's notes (ORACLE, as above).
+pigf_rps_pident	-archive in/rpig.asn -outfmt '6 qseqid pident nident mismatch positive gaps'
+pigf_rps_slen	-archive in/rpig.asn -outfmt '6 qseqid slen'
+pigf_aaa_qm_pident	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid pident nident mismatch positive gaps'
+pigf_aaa_qm_sseq	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid sseq'
+pigf_aaa_qm_btop	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid btop'
+pigf_aaa_qm_slen	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid slen'
+pigf_aaa_qm_sseqid	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid sgi sseqid'
+pigf_aaa_qm_lens	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid qlen slen sacc'
+pigf_aaa_qm_10	-archive in/pig_aaa_qm.asn -outfmt 10
+piglimf_aaa_qm_0_slen	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qm.asn -outfmt '6 qseqid slen'
+piglimf_aaa_qm_0_pident	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qm.asn -outfmt '6 qseqid pident nident mismatch positive gaps'

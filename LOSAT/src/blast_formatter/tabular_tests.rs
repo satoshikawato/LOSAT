@@ -1992,6 +1992,18 @@ fn a_subject_whose_lookup_throws_on_the_id_throws_at_each_load() {
     );
     let thrown = SubjectSource::thrown(&id, exception.clone());
     assert_eq!(thrown.load_throws(), Some(&exception));
+    // A row's read of it after the subject block (`PrePass::row`'s `thrown_end`) ends the run as
+    // the loop's catch of a serial exception: NCBI's invalid archive, exit status 1.
+    let end = super::super::archive::stop_error(Stop::Exception(exception.clone()));
+    let native = end
+        .downcast_ref::<crate::cli::NativeError>()
+        .expect("NCBI's error");
+    assert_eq!(native.exit, 1);
+    let text = String::from_utf8_lossy(&native.message);
+    assert!(
+        text.contains("Invalid input format for BLAST Archive."),
+        "{text}"
+    );
     let SubjectSource::NoBioseq(subject) = &thrown else {
         panic!("a thrown subject is one that no Bioseq holds");
     };

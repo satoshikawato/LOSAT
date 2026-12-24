@@ -5285,7 +5285,9 @@ impl<'p> PrePass<'p, '_, '_> {
         // (`archive::stop_error`), after the rows before it (probe of line DBID pig-bf-throws,
         // `R/ad131/pigb/f5/p1`).
         let thrown_end = |exception: &crate::ncbi_exception::NcbiException| {
-            at_row(super::archive::stop_error(Stop::Exception(exception.clone())))
+            at_row(super::archive::stop_error(Stop::Exception(
+                exception.clone(),
+            )))
         };
         let translated = align.variant() == "std";
         let mut plan = row_plan(align, scores, &ctx).map_err(|stop| match end_of(stop) {

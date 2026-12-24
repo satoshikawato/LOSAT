@@ -15,7 +15,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 
 - **Query.** `-query FILE` reads one or more protein FASTA queries (default `-` for stdin); `-query_loc START-STOP` searches a 1-based subrange.
 - **Database or subject.** `-db NAME` names a protein BLAST database ([BLAST databases](../databases.md)). `-subject FILE` searches a protein FASTA file (`-subject_loc START-STOP` restricts it); multiple subjects are searched together in round 1 and each printed in its own report.
-- **Domain database.** `-rpsdb NAME` (default `cdd_delta`, searched in `.` then `BLASTDB`): NCBI's `cdd_delta` (`blast/db/cdd_delta.tar.gz` on NCBI's FTP site) or one built by `makeprofiledb -dbtype delta`. Needs `.freq`, `.wcounts`, and `.obsr` besides RPS files (missing files give NCBI's error).
+- **Domain database.** `-rpsdb NAME` (default `cdd_delta`, searched in `.` then `BLASTDB`): NCBI's `cdd_delta` (`blast/db/cdd_delta.tar.gz` on NCBI's FTP site) or one built by `makeprofiledb -dbtype delta`. Needs `.freq`, `.wcounts`, and `.obsr` besides RPS files (missing or unreadable files give NCBI's error).
 - **Database filters.** `-taxids`, `-taxidlist`, `-negative_taxids`, `-negative_taxidlist`, `-no_taxid_expansion`, `-seqidlist`, `-negative_seqidlist`, `-gilist`, and `-negative_gilist` apply across all rounds.
 
 ## Rounds and PSSMs

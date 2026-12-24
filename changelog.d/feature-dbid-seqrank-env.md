@@ -6,8 +6,10 @@
   is reported where NCBI BLAST+ reports it, at the first rank of a gi (with several query batches, in NCBI BLAST+'s
   order: a gi query of a later batch is ranked after the reports of the batches before it), with a message that
   names the environment variable; the program stops there with NCBI BLAST+'s exit status, except
-  `blast_formatter` `-outfmt 0`, `1`, `3`, `5`, `13` to `16` and `18`, which go on as NCBI BLAST+ does and complete
-  the report with exit status 0.
+  `blast_formatter` `-outfmt 0` to `5`, `13` to `16` and `18` where the gi is a subject's, which go on as NCBI
+  BLAST+ does and complete the report with exit status 0. A `-parse_deflines` query with a gi is skipped as NCBI
+  BLAST+'s reader skips it: the reader then stops at the query's sequence line with exit status 1, and goes on
+  where the query has none.
   Runs that rank no gi complete as without the value. In the mask-information formats, `convert2blastmask`,
   `dustmasker`, `segmasker` and `windowmasker` write the message before the empty document that NCBI BLAST+
   still writes. With such a value, `blast_formatter`

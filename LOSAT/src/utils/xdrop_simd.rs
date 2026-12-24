@@ -39,7 +39,8 @@
 //! `s_BlastAlignPackedNucl` (preliminary score on the packed subject) and `ALIGN_EX` on
 //! one byte per base (traceback). The vector kernels below run for all of these.
 //! (The scalar ports stay for the calls the kernels decline. Where `2 * (gap_open + gap_extend) +
-//! gap_extend` is above 2^30 (`algorithm::blastn::alignment::gapped::dp_fits_int4` false),
+//! gap_extend` is above 2^30, or an X-drop or the scores could let NCBI's `MININT` pass its X-drop
+//! test or a sum leave `Int4` (`algorithm::blastn::alignment::gapped::dp_fits_int4` false),
 //! blastn's ports hold NCBI's `Int4` values in 64 bits and keep them unless a sum leaves `Int4`
 //! (or the traceback reads a byte that NCBI's loops did not write), and run the exact 64-bit loops
 //! where one does (PD-LOSAT-NCBI-DEFECTS exception #2251); NCBI's sums overflow from 2^31 on. The

@@ -635,7 +635,11 @@ impl TranslatedRpsSearch {
                         ));
                     }
                 } else {
-                    merge_volume(&mut state.hit_lists, lists);
+                    // A merge that compared a Seq-align without its E-value refuses the batch
+                    // after its searches of every volume (`merge_evalue_absent_refusal`).
+                    if merge_volume(&mut state.hit_lists, lists).is_some() {
+                        state.merge_evalue_absent = true;
+                    }
                 }
                 state.searched = true;
             }
@@ -647,9 +651,20 @@ impl TranslatedRpsSearch {
         // (the first `-max_target_seqs` of each query's merged list, `ResolvedOptions::
         // shown_lists`) ends the run at its batch; one past that cut leaves the list, its HSPs
         // counted (`BatchResults::unlisted`). Then each batch's `EffectiveSearchSpace` option that
-        // its search leaves in the options handle (`WindowBatch::request_space`).
+        // its search leaves in the options handle (`WindowBatch::request_space`). A batch whose
+        // merge compared a Seq-align without its E-value is refused before its reports
+        // (`merge_evalue_absent_refusal`).
         let db = database.x_seqdb();
         for batch in 0..states.len() {
+            if states[batch].merge_evalue_absent {
+                fail(
+                    &mut states,
+                    &mut outcome,
+                    batch,
+                    crate::algorithm::rps_search::volumes::merge_evalue_absent_refusal(PROGRAM),
+                );
+                break;
+            }
             let state = &mut states[batch];
             let checked = report_ordinal_ids(
                 db,
@@ -766,6 +781,8 @@ struct WindowBatch {
     unlisted: Option<crate::algorithm::rps_search::volumes::Unlisted>,
     /// The queries' footer K with composition-based statistics (`footer_gapped_k`).
     gapped_k: Option<Vec<f64>>,
+    /// Whether a merge of the volumes compared a Seq-align without its E-value (`merge_volume`).
+    merge_evalue_absent: bool,
 }
 
 impl WindowBatch {
@@ -780,6 +797,7 @@ impl WindowBatch {
             lengths: None,
             unlisted: None,
             gapped_k: None,
+            merge_evalue_absent: false,
         }
     }
 

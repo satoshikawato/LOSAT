@@ -1,0 +1,131 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: in.fa
+           5 sequences; 450 total letters
+
+
+
+Query= lcl|Query_1 q
+
+Length=200
+
+
+>AAA00009.1 a0
+ AAA00010.1 a1
+ AAA00011.1 a2
+Length=90
+
+ Score = 190 bits (483),  Expect = 1e-67, Method: Compositional matrix adjust.
+ Identities = 90/90 (100%), Positives = 90/90 (100%), Gaps = 0/90 (0%)
+
+Query  81   QGMFSQCDVWMMNYSWRDDKSDCLWRLPNARNGYESCHLFIPPSDGRPVKFQVKQNPIFD  140
+            QGMFSQCDVWMMNYSWRDDKSDCLWRLPNARNGYESCHLFIPPSDGRPVKFQVKQNPIFD
+Sbjct  1    QGMFSQCDVWMMNYSWRDDKSDCLWRLPNARNGYESCHLFIPPSDGRPVKFQVKQNPIFD  60
+
+Query  141  GFIIASWGKLAFQVNYWMFTYCRVPPPPES  170
+            GFIIASWGKLAFQVNYWMFTYCRVPPPPES
+Sbjct  61   GFIIASWGKLAFQVNYWMFTYCRVPPPPES  90
+
+
+>AAA00004.1 zero
+ AAA00005.1 one
+ AAA00006.1 two
+Length=90
+
+ Score = 189 bits (480),  Expect = 3e-67, Method: Compositional matrix adjust.
+ Identities = 90/90 (100%), Positives = 90/90 (100%), Gaps = 0/90 (0%)
+
+Query  41   WLVGEWWHNEVDWCYHSVQMRWRNLIGIDWLTSMRLYDETQGMFSQCDVWMMNYSWRDDK  100
+            WLVGEWWHNEVDWCYHSVQMRWRNLIGIDWLTSMRLYDETQGMFSQCDVWMMNYSWRDDK
+Sbjct  1    WLVGEWWHNEVDWCYHSVQMRWRNLIGIDWLTSMRLYDETQGMFSQCDVWMMNYSWRDDK  60
+
+Query  101  SDCLWRLPNARNGYESCHLFIPPSDGRPVK  130
+            SDCLWRLPNARNGYESCHLFIPPSDGRPVK
+Sbjct  61   SDCLWRLPNARNGYESCHLFIPPSDGRPVK  90
+
+
+>AAA00007.1 t0
+ AAA00008.1 t1
+Length=90
+
+ Score = 189 bits (479),  Expect = 4e-67, Method: Compositional matrix adjust.
+ Identities = 90/90 (100%), Positives = 90/90 (100%), Gaps = 0/90 (0%)
+
+Query  61   RWRNLIGIDWLTSMRLYDETQGMFSQCDVWMMNYSWRDDKSDCLWRLPNARNGYESCHLF  120
+            RWRNLIGIDWLTSMRLYDETQGMFSQCDVWMMNYSWRDDKSDCLWRLPNARNGYESCHLF
+Sbjct  1    RWRNLIGIDWLTSMRLYDETQGMFSQCDVWMMNYSWRDDKSDCLWRLPNARNGYESCHLF  60
+
+Query  121  IPPSDGRPVKFQVKQNPIFDGFIIASWGKL  150
+            IPPSDGRPVKFQVKQNPIFDGFIIASWGKL
+Sbjct  61   IPPSDGRPVKFQVKQNPIFDGFIIASWGKL  90
+
+
+>AAA00002.1 front
+ AAA00003.1 second
+Length=90
+
+ Score = 187 bits (475),  Expect = 2e-66, Method: Compositional matrix adjust.
+ Identities = 90/90 (100%), Positives = 90/90 (100%), Gaps = 0/90 (0%)
+
+Query  21   QCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQMRWRNLIGIDWLTSMRLYDET  80
+            QCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQMRWRNLIGIDWLTSMRLYDET
+Sbjct  1    QCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQMRWRNLIGIDWLTSMRLYDET  60
+
+Query  81   QGMFSQCDVWMMNYSWRDDKSDCLWRLPNA  110
+            QGMFSQCDVWMMNYSWRDDKSDCLWRLPNA
+Sbjct  61   QGMFSQCDVWMMNYSWRDDKSDCLWRLPNA  90
+
+
+>AAA00001.1 plain
+Length=90
+
+ Score = 187 bits (474),  Expect = 3e-66, Method: Compositional matrix adjust.
+ Identities = 90/90 (100%), Positives = 90/90 (100%), Gaps = 0/90 (0%)
+
+Query  1   MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+           MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM
+Sbjct  1   MFPCDVENWCTHCDQQDIDVQCWEIWCWWPCICVFLQFVEWLVGEWWHNEVDWCYHSVQM  60
+
+Query  61  RWRNLIGIDWLTSMRLYDETQGMFSQCDVW  90
+           RWRNLIGIDWLTSMRLYDETQGMFSQCDVW
+Sbjct  61  RWRNLIGIDWLTSMRLYDETQGMFSQCDVW  90
+
+
+
+Lambda      K        H
+   0.327    0.142    0.568 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 56875
+
+
+  Database: in.fa
+    Posted date:  Dec 22, 2026  1:29 PM
+  Number of letters in database: 450
+  Number of sequences in database:  5
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

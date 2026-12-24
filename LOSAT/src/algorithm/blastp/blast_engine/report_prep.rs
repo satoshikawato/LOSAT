@@ -872,19 +872,11 @@ pub(super) struct ReportedPrefetch {
     /// What NCBI's run reads of each reported subject, by rank, for the formats of each throw
     /// answer (`check_answer_reports`' `RunReads`; `rank_reads`): the pairwise reports' checks of
     /// their shown titles take it (line RG-XT item X7-2h-U12, U10G's KNOWN 1 in BLASTP and
-    /// psiblast). Empty where the call checks no listed titles.
-    rank_reads: AnswerRankReads,
+    /// psiblast; `AnswerRankReads::of`). Empty where the call checks no listed titles.
+    pub(super) rank_reads: AnswerRankReads,
 }
 
 impl ReportedPrefetch {
-    /// What NCBI's run reads of each reported subject of the formats of throw answer `answer`, by
-    /// rank (`common::database::RankReads`), for the pairwise reports' checks of their shown
-    /// titles (`blast_engine::check_pairwise_shown_titles`); `None` where every subject is
-    /// loaded (`common::database::RunReads::reads`).
-    pub(super) fn rank_reads(&self, answer: usize) -> Option<&[RankReads]> {
-        self.rank_reads.get(answer)?.as_deref()
-    }
-
     /// The records that the reports of the formats of throw answer `answer` write for subjects
     /// and those that the reports of some query batches only write (`shown_records`,
     /// `scoped_records`): the call's with one answer.
@@ -3300,7 +3292,7 @@ fn check_call_reports<'r>(
     let stays =
         format_plans.is_empty() || (0..refusals.len()).any(|format| !refusals.refused(format));
     // What the run reads of each rank, by answer (each check of an answer reads the same).
-    let mut rank_reads: AnswerRankReads = vec![None; answers.answers().len()];
+    let mut rank_reads: Vec<Option<Vec<RankReads>>> = vec![None; answers.answers().len()];
     let shown = if answers.answers().len() == 1 {
         // One answer's records are the call's (`ReportedPrefetch::answer_records` empty).
         let records = walked.into_iter().next().map(|(_, records, reads)| {
@@ -3325,14 +3317,25 @@ fn check_call_reports<'r>(
     // alone before it.
     match pssm_refusal {
         Some(refusal) if stays => Err(refusal),
-        _ => Ok((shown.0, shown.1, rank_reads)),
+        _ => Ok((shown.0, shown.1, AnswerRankReads(rank_reads))),
     }
 }
 
 /// What the run reads of each rank of a call, by throw answer (`RunReads::reads` of the answer's
 /// walk, `check_answer_reports`; `None` where every subject is loaded or no format of the call
 /// checks the pairwise reports' shown titles): `ReportedPrefetch::rank_reads`.
-type AnswerRankReads = Vec<Option<Vec<RankReads>>>;
+pub(super) struct AnswerRankReads(Vec<Option<Vec<RankReads>>>);
+
+impl AnswerRankReads {
+    /// What NCBI's run reads of each reported subject of the formats of throw answer `answer`, by
+    /// rank (`common::database::RankReads`), for the pairwise reports' checks of their shown
+    /// titles (`blast_engine::check_pairwise_shown_titles`); `None` where every subject is
+    /// loaded (`common::database::RunReads::reads`). A field of `ReportedPrefetch` of its own, so
+    /// that the reports' view borrows it after the call has moved the prefetch's posts out.
+    pub(super) fn of(&self, answer: usize) -> Option<&[RankReads]> {
+        self.0.get(answer)?.as_deref()
+    }
+}
 
 /// One check of a throw answer's reports (`check_call_reports`): the answer, the records of the
 /// holders that its reports write, and what its run reads of each rank.

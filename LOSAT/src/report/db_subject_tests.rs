@@ -1161,6 +1161,69 @@ fn each_hit_of_blast_xml_looks_its_own_subject_up() {
     assert!(parsed[1].fetched(false, HitLoad::Unread).is_ok());
 }
 
+// Line WQA D63-presort-join (checkpoint p5, open point (b)): a database sequence that joins the
+// `Hit` of an earlier one whose Seq-align id matches its own, no copy of its record (`pdb|1ABC|`
+// then `pdb|1ABC|A`), is looked up by its own id at its HSPs (NCBI blastxml2_format.cpp:131-153,
+// `HitLoads::load_joined`): a lookup that throws there is refused (`ThrowRefusal::Joined`) and
+// the report goes on. A table's row looks it up only where the row reads the subject
+// (`SubjectFetch`), whether or not a row of the first's record reads that one.
+#[test]
+fn a_joined_subjects_own_lookup_that_throws_is_refused_where_its_rows_read_it() {
+    let pdb =
+        |chain: Option<&str>| pdb_id("1ABC", chain.map(|c| i32::from(c.as_bytes()[0])), chain);
+    let throws = Some(FoundInstead::ThrowsOnId(
+        crate::ncbi_exception::NcbiException::new(
+            crate::seqdb::isam::OBJECT_ID_GET_ID,
+            "Invalid choice selection",
+        ),
+    ));
+    let parsed: Vec<ParsedSubject> = vec![
+        sequence(vec![pdb(None)], 0),
+        sequence(vec![pdb(Some("A"))], 1).found_instead(throws),
+        sequence(vec![gb("AAA00003", 1)], 2),
+    ];
+    assert!(joins_in_hit(&parsed[0], &parsed[1]));
+    assert!(!joins_as_copy(&parsed[0], &parsed[1]));
+    let subject = |key: usize| parsed.get(key);
+    let xml = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::WritesHit)),
+        [(true, vec![Some(0), Some(1)]), (true, vec![Some(2)])],
+        subject,
+        |_, _| 0,
+    );
+    assert!(xml.loaded(0));
+    assert_eq!(xml.load(1), HitLoad::Refused(ThrowRefusal::Joined));
+    assert!(xml.loaded(2) && xml.reaches(1));
+    // A table whose rows with identities alone read the subject (`nident` after its block).
+    let nident = Some(RunThrow {
+        after: AfterThrow::EndsRun,
+        rows: super::super::tabular::SubjectFetch::WithIdentities,
+        bioseq_after: AfterThrow::EndsRun,
+        bioseq_rows: super::super::tabular::SubjectFetch::WithIdentities,
+        first_row_ends: false,
+        keeps_scope: false,
+        bioseq_mixed: false,
+    });
+    let table = |identities: [usize; 2]| {
+        HitLoads::of(
+            LoadsBefore::none(),
+            nident,
+            [(true, vec![Some(0), Some(1)])],
+            subject,
+            move |_, entry| identities[entry],
+        )
+    };
+    // The joined subject's row reads nothing of it: no lookup, nothing thrown.
+    let unread = table([5, 0]);
+    assert!(unread.loaded(0));
+    assert_eq!(unread.load(1), HitLoad::Unread);
+    assert!(unread.thrown(1).is_none());
+    // Its row reads it where the first's reads nothing: its own lookup throws, refused.
+    let read = table([0, 5]);
+    assert_eq!(read.load(1), HitLoad::Refused(ThrowRefusal::Joined));
+}
+
 // Review 2 of line DBID pfoff-2, M1 and L1 (probe `R/pfoff/p2/review2`, `zP`): where `nident`
 // alone reads the subject (`SubjectFetch::WithIdentities`), a throwing subject whose rows have
 // no identities reads nothing (its rows print the 0 of `x_ResetFields` and the run goes on);

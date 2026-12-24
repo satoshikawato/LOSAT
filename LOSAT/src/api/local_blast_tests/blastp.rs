@@ -2043,15 +2043,14 @@ fn a_format_whose_batches_stop_after_a_failed_prefetch_fails_as_its_run_alone() 
 // run of every format writes, the texts of its reads of the subjects too: the diagnostics without
 // the first format's receiver, with a later format's receiver, are the lines of that format's run
 // alone, as LOSAT Web counts them (stream 3; line WQA's walk F2, open point (ii), 2026-12-24).
-// blastp, q0 (`t5/hd_q0.faa`) on `pdo4_same pds4`: q0 hits pds4's `gb|DUP00001.1|`, whose lookup
-// reads pdo4_same's copy, of a UTF8String title (the warning, at the batch's prefetch, which
-// outfmt 6, 7, 0 and 5 make alike; the fixtures' NCBI runs: tests/db_search/README.md, item T5d
-// fix 3).
+// blastp, q0 (`t5/hd_q0.faa`) hits pds's `gb|DUP00001.1|`, whose lookup reads pdo_same's copy, of a
+// UTF8String title (the warning, at the batch's prefetch, which outfmt 6, 7, 0 and 5 make alike
+// and the archive does not; rows `db.t5d.blastp.dup.same.6`, `.0`, `.11` and `.15`, NCBI BLAST+
+// 2.17.0; tests/db_search/README.md, item T5d fixes 3 and 4).
 #[test]
 fn a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone() {
-    let (query, database) = utf8_title_search("later_reads_q0.faa");
-    let query = query.0.display().to_string();
-    let argv = later_reads_argv(&query, &database);
+    let database = db_search_volumes(&["t5/pdo_same", "t5/pds"]);
+    let argv = later_reads_argv(&database);
     for formats in [["6", "0"], ["0", "6"], ["0", "7"], ["5", "6"]] {
         assert_later_receivers_as_alone(&argv, &formats);
     }
@@ -2064,25 +2063,27 @@ fn a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone() {
 #[test]
 #[ignore = "piece d"]
 fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_without_one() {
-    let (query, database) = utf8_title_search("later_prefetch_q0.faa");
-    let query = query.0.display().to_string();
-    let argv = later_reads_argv(&query, &database);
+    let database = db_search_volumes(&["t5/pdo_same", "t5/pds"]);
+    let argv = later_reads_argv(&database);
     for formats in [["8", "6"], ["8", "0"]] {
         assert_later_receivers_as_alone(&argv, &formats);
     }
 }
 
-/// The query q0 (`t5/hd_q0.faa`, in the file `name`) and the volumes `t5/pdo4_same t5/pds4` of
-/// `a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone`.
-fn utf8_title_search(name: &str) -> (TempFasta, String) {
-    let query = TempFasta::new(name, &[("q0", &db_search_letters("t5/hd_q0.faa", "q0"))]);
-    (query, db_search_volumes(&["t5/pdo4_same", "t5/pds4"]))
-}
-
-/// blastp's command line of `query` on `database` with `-evalue 1e-10`.
-fn later_reads_argv<'a>(query: &'a str, database: &'a str) -> [&'a str; 8] {
+/// blastp's command line of q0 (`t5/hd_q0.faa`) on `database` with NCBI's rows' `-evalue 1e-5
+/// -max_target_seqs 1` (`a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone`).
+fn later_reads_argv(database: &str) -> [&str; 10] {
     [
-        "losat", "blastp", "-query", query, "-db", database, "-evalue", "1e-10",
+        "losat",
+        "blastp",
+        "-query",
+        "tests/db_search/t5/hd_q0.faa",
+        "-db",
+        database,
+        "-evalue",
+        "1e-5",
+        "-max_target_seqs",
+        "1",
     ]
 }
 

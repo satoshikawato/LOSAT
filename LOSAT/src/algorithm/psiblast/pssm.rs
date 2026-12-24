@@ -1315,14 +1315,14 @@ impl PssmFile {
     /// `Remove` (the name itself, the C library's `remove`; a failure is neither checked nor, by
     /// default, logged), then `ofstream` (made or truncated, through symbolic links). The system's
     /// own name of the standard output or error (`names_standard_stream`: the entry `stdout` or
-    /// `stderr` of `/dev` while it is a symbolic link that leads to the run's standard output or
-    /// error) is not removed, where NCBI removes it when it may (as root, which replaces the
+    /// `stderr` of `/dev` while it is the system's symbolic link to the run's descriptor 1 or 2) is
+    /// not removed, where NCBI removes it when it may (as root, which on Linux replaces the
     /// system's `/dev/stdout` with a regular file): the file is opened through the name, as NCBI
     /// and LOSAT do for a user who may not remove it (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23
     /// Q-ROOT-STDOUT=A; psiblast's and deltablast's PSSM files alike). Every other name is removed
     /// as NCBI does: a user's own link to `/proc/self/fd/1`, a regular file left in place of
-    /// `/dev/stdout` (as NCBI leaves one after such a run), and, on Unix, a link at `/dev/stdout`
-    /// that leads to another file.
+    /// `/dev/stdout` (as NCBI leaves one after such a run), and a link at `/dev/stdout` of another
+    /// text, such as one placed by hand that leads to another file.
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:50-66
     // NCBI reference (598d8ae6): c++/include/corelib/ncbifile.hpp:4039-4042
     // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:2595-2610
@@ -1330,8 +1330,9 @@ impl PssmFile {
         self.open_keeping(|path| names_standard_stream(path, std::path::Path::new("/dev")))
     }
 
-    /// `open` with `kept` in the place of `names_standard_stream` of `/dev` (a test's predicate
-    /// stands for it): a name that `kept` finds is not removed.
+    /// `open` with `kept` in the place of `names_standard_stream` of `/dev` (a test's
+    /// `names_standard_stream` of a directory that stands for `/dev`): a name that `kept` finds is
+    /// not removed.
     fn open_keeping(
         &self,
         kept: impl Fn(&std::path::Path) -> bool,
@@ -1408,9 +1409,11 @@ fn special_target_kind(metadata: &std::fs::Metadata) -> TargetKind {
 /// inode of the file open as descriptor 1 or 2 (a closed descriptor matches nothing). Such a pipe
 /// (`/dev/stdout`, `/dev/fd/2`, `/proc/self/fd/1` and the like into a pipe) is open already, so
 /// NCBI's `ofstream` opens it at once and its saves land among the report's writes (`pssm_save`),
-/// as in a file or a character device (on macOS a pipe reached through `/dev/fd` gives another
-/// inode, so it does not match there: `leads_to_standard_stream`); a link of `/dev` that leads to
-/// either file is the run's own name of the stream (`leads_to_standard_stream`).
+/// as in a file or a character device. The file is compared, not the name, since any name that
+/// reaches the run's pipe opens at once. On macOS a pipe reached through `/dev/fd` gives devfs's
+/// device and a 32-bit inode, not those of its descriptor, so it does not match there.
+// XNU xnu-12377.121.6: bsd/vfs/kpi_vfs.c:3060-3063
+// XNU xnu-12377.121.6: bsd/kern/sys_pipe.c:456-565
 #[cfg(unix)]
 fn is_standard_stream(metadata: &std::fs::Metadata) -> bool {
     use std::os::fd::AsFd;
@@ -1429,50 +1432,47 @@ fn is_standard_stream(metadata: &std::fs::Metadata) -> bool {
     .any(|stream| (stream.dev(), stream.ino()) == (metadata.dev(), metadata.ino()))
 }
 
+/// The entries of `/dev` that are the system's own names of the run's standard output and error,
+/// each with the texts of the system's symbolic link from it to the run's descriptor: `stdout` to
+/// descriptor 1 and `stderr` to 2, written `/proc/self/fd/N` (Linux, Docker, bubblewrap; procfs's
+/// `self` is the process that follows the link) or `fd/N` (macOS's devfs, whose `fd` is the
+/// descriptor table of the process that follows the link).
+// XNU xnu-12377.121.6: bsd/miscfs/devfs/devfs_fdesc_support.c:165-181
+const STREAM_ENTRIES: [(&str, [&str; 2]); 2] = [
+    ("stdout", ["/proc/self/fd/1", "fd/1"]),
+    ("stderr", ["/proc/self/fd/2", "fd/2"]),
+];
+
 /// Whether `path` is the system's own name of the run's standard output or error: the entry
-/// `stdout` or `stderr` of the directory `dev` (`/dev`; `stream_entry_of`) while that entry is a
-/// symbolic link that leads to the run's standard output or error (`leads_to_standard_stream`),
-/// as the system's link does (on Linux, in Docker and under bubblewrap to `/proc/self/fd/1` or
-/// `2`, on macOS's devfs to `fd/1` or `fd/2`). A regular file in its place, as NCBI leaves one
-/// after a run that removed the link (as root), and, on Unix, a link there that leads to another
-/// file are not the stream's names: they are removed and made again as NCBI does, as is any other
-/// name of the stream, such as a user's own link to `/proc/self/fd/1` or `/dev/fd/1`
-/// (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23 Q-ROOT-STDOUT=A).
-/// On WASI too, `symlink_metadata` does not follow the last link (`path_filestat_get` without
-/// `SYMLINK_FOLLOW`), so a host's `/dev/stdout` reads as a link there.
+/// `stdout` or `stderr` of the directory `dev` (`/dev`; `stream_entry_of`) while that entry is the
+/// system's symbolic link to the run's descriptor 1 or 2, which the link's text tells
+/// (`is_system_stream_link`). Such a link leads to the running process's own descriptor by its
+/// making, whatever the descriptor holds, so the file it reaches is not compared. Every other name
+/// is removed and made again as NCBI does (PD-LOSAT-NCBI-DEFECTS #2262, Owner 2026-12-23
+/// Q-ROOT-STDOUT=A): a regular file in the entry's place (`read_link` fails on it), as NCBI leaves
+/// one after a run that removed the link as root; a link there of another text, one placed by hand
+/// that leads to another file or to the stream under another name (`/dev/fd/1`); a user's own link
+/// to `/proc/self/fd/1`. One form on every target: on WASI `read_link` is `path_readlink`, which
+/// gives the host's link as written.
+/// Descriptor 1 or 2 closed at the start: on Unix, Rust's start opens `/dev/null` on it before
+/// `main`, so the system's `/dev/stdout` leads to `/dev/null`, which `PssmFile::open` does not
+/// remove (not a regular file), and the PSSM goes into `/dev/null` with the report; a link of
+/// another text there that leads to a regular file is removed and made a regular file holding the
+/// PSSM, as with the descriptor open. NCBI 2.17.0 aborts then (exit status 134) and removes
+/// nothing: its crash, which LOSAT does not reproduce.
 fn names_standard_stream(path: &std::path::Path, dev: &std::path::Path) -> bool {
     stream_entry_of(path, dev)
-        && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
-        && leads_to_standard_stream(path)
+        && std::fs::read_link(path).is_ok_and(|target| is_system_stream_link(path, &target))
 }
 
-/// Whether the file that `path` leads to (`metadata` follows the links) is the run's standard
-/// output or error (`is_standard_stream`), whoever made the link:
-/// - Linux, Docker, bubblewrap: the system's link leads to `/proc/self/fd/1` or `2`, which procfs
-///   leads to the open file itself, not to a name, so a terminal, a pipe and a regular file (a
-///   removed one too) each give the device and inode that the descriptor gives.
-/// - macOS: devfs's link leads to `fd/1` or `fd/2`, whose attributes XNU's fdesc takes from the
-///   descriptor's vnode for a file or a terminal, so they match; for a pipe or a socket it gives
-///   the inode cut to the kernel's 32-bit form, where the descriptor's own `fstat` gives all 64
-///   bits, so a pipe does not match there. `PssmFile::open` asks only for a regular file, as NCBI
-///   removes only a regular file. Read from the XNU source; not run on a Mac.
-/// - A closed descriptor matches nothing: with descriptor 1 closed, the system's `/dev/stdout`
-///   leads to no file, so neither program removes it, and a link there that leads to a regular
-///   file other than the standard error's is removed as NCBI does.
-// XNU xnu-12377.121.6: bsd/miscfs/devfs/devfs_fdesc_support.c:474-565
-// XNU xnu-12377.121.6: bsd/kern/sys_pipe.c:456-565
-// XNU xnu-12377.121.6: bsd/sys/cdefs.h:831-834
-#[cfg(unix)]
-fn leads_to_standard_stream(path: &std::path::Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|metadata| is_standard_stream(&metadata))
-}
-
-/// Outside Unix (WASI; Windows has no `/dev`) the file that the link leads to is not compared:
-/// `std` has no stable inode numbers there (WASI's and Windows' are unstable API), so the entry's
-/// being a symbolic link is the test, as the host's `/dev/stdout` is one.
-#[cfg(not(unix))]
-fn leads_to_standard_stream(_path: &std::path::Path) -> bool {
-    true
+/// Whether `target`, the text of the symbolic link `path`, is the system's own text for that entry
+/// of `/dev` (`STREAM_ENTRIES`), byte for byte: `/proc/self/fd/1` or `fd/1` for `stdout`,
+/// `/proc/self/fd/2` or `fd/2` for `stderr`; not descriptor 0's, a crossed one or another spelling.
+fn is_system_stream_link(path: &std::path::Path, target: &std::path::Path) -> bool {
+    STREAM_ENTRIES.iter().any(|(entry, texts)| {
+        path.file_name() == Some(std::ffi::OsStr::new(entry))
+            && texts.iter().any(|text| target.as_os_str() == *text)
+    })
 }
 
 /// Whether `path` names the entry `stdout` or `stderr` of the directory `dev`: on Unix by any
@@ -1487,7 +1487,7 @@ fn stream_entry_of(path: &std::path::Path, dev: &std::path::Path) -> bool {
     } else {
         dir
     };
-    (name == "stdout" || name == "stderr") && is_dev(dir, dev)
+    STREAM_ENTRIES.iter().any(|(entry, _)| name == *entry) && is_dev(dir, dev)
 }
 
 /// Whether the directory `dir` is `dev`: the same directory, through symbolic links, `.` and `..`.

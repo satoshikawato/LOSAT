@@ -1786,69 +1786,112 @@ fn a_regular_file_or_a_link_elsewhere_in_place_of_dev_stdout_is_made_again() {
     assert_eq!(inode(&elsewhere), elsewhere_inode);
 }
 
-/// A name that `PssmFile::open` keeps (`names_standard_stream`; PD-LOSAT-NCBI-DEFECTS #2262, Owner
-/// 2026-12-23 Q-ROOT-STDOUT=A) is not removed: the PSSM goes through the link into the file it
-/// leads to, which is emptied and keeps its inode, as through the system's `/dev/stdout` into the
-/// standard output's file. A predicate of the test stands for `names_standard_stream` and a file
-/// of the test for the stream (the run's own streams would take the test's output). It fails if
-/// the guard of `open` is dropped (the link would be removed and made a regular file).
+/// The system's symbolic links of `/dev`'s entries to the run's descriptors 1 and 2, by their text
+/// (`is_system_stream_link`): Linux's (Docker's, bubblewrap's) and macOS's devfs's.
+const SYSTEMS_LINKS: [(&str, &str); 4] = [
+    ("stdout", "/proc/self/fd/1"),
+    ("stderr", "/proc/self/fd/2"),
+    ("stdout", "fd/1"),
+    ("stderr", "fd/2"),
+];
+
+/// Links at `/dev`'s entries that are not the system's, most of them leading to the run's own
+/// streams: to descriptor 0 (the standard input is not in the exception), crossed, the stream
+/// under another name, the system's text spelled otherwise, another file.
+const OTHER_LINKS: [(&str, &str); 8] = [
+    ("stdout", "/proc/self/fd/0"),
+    ("stdout", "fd/0"),
+    ("stdout", "/proc/self/fd/2"),
+    ("stderr", "fd/1"),
+    ("stdout", "/dev/fd/1"),
+    ("stderr", "/dev/stderr"),
+    ("stdout", "/proc/self/fd/./1"),
+    ("stdout", "/tmp/elsewhere"),
+];
+
+/// `/dev`'s entries `stdout` and `stderr` are kept while they are the system's links to the run's
+/// descriptors 1 and 2, by the link's text (`names_standard_stream`; PD-LOSAT-NCBI-DEFECTS #2262,
+/// 2026-12-24), on every Unix job and whatever the streams are: Linux's `/proc/self/fd/1` and `2`
+/// and macOS's `fd/1` and `fd/2`. A directory of the test stands for `/dev`. Then `PssmFile::open`
+/// keeps the macOS form, whose `fd/1` is a regular file of the test standing for the file that
+/// macOS's fdesc shows there when the standard output goes to a file (with devfs's device, not
+/// the descriptor's), and the PSSM goes through the link into that file, which is emptied and
+/// keeps its inode. The Linux links are not opened (that would write into the test's own output).
+/// It fails if the file the link reaches is compared with the descriptors' (the first assert of
+/// the macOS form; the open would remove the link and make a regular file) or if the guard of
+/// `open` is dropped.
 #[cfg(unix)]
 #[test]
-fn a_kept_name_is_written_through_into_the_file_it_leads_to() {
+fn the_systems_links_of_dev_are_kept_by_their_text() {
     use std::io::Write;
     use std::os::unix::fs::MetadataExt;
-    let dir = crate::utils::test_dir::TempDir::unique("std-stream-kept");
-    let (link, stream) = (dir.join("stdout"), dir.join("stream"));
+    let dir = crate::utils::test_dir::TempDir::unique("std-stream-own");
+    for (n, (name, text)) in SYSTEMS_LINKS.into_iter().enumerate() {
+        let dev = dir.join(n.to_string());
+        std::fs::create_dir(&dev).unwrap();
+        std::os::unix::fs::symlink(text, dev.join(name)).unwrap();
+        assert!(
+            names_standard_stream(&dev.join(name), &dev),
+            "{name} -> {text}"
+        );
+    }
+    let macos = SYSTEMS_LINKS
+        .iter()
+        .position(|link| *link == ("stdout", "fd/1"));
+    let dev = dir.join(macos.unwrap().to_string());
+    let stream = dev.join("fd/1");
+    std::fs::create_dir(dev.join("fd")).unwrap();
     std::fs::write(&stream, b"report").unwrap();
-    std::os::unix::fs::symlink(&stream, &link).unwrap();
     let stream_inode = std::fs::metadata(&stream).unwrap().ino();
     let file = PssmFile {
-        path: link.clone(),
+        path: dev.join("stdout"),
         replaced: true,
     };
-    file.open_keeping(|path| path == link.as_path())
+    file.open_keeping(|path| names_standard_stream(path, &dev))
         .unwrap()
         .write_all(b"pssm")
         .unwrap();
-    let kept = std::fs::symlink_metadata(&link).unwrap();
+    let kept = std::fs::symlink_metadata(dev.join("stdout")).unwrap();
     assert!(kept.file_type().is_symlink());
     assert_eq!(std::fs::read(&stream).unwrap(), b"pssm");
     assert_eq!(std::fs::metadata(&stream).unwrap().ino(), stream_inode);
 }
 
-/// A link of `/dev` that leads to the run's own standard output or error is kept
-/// (`names_standard_stream`; PD-LOSAT-NCBI-DEFECTS #2262, 2026-12-24), as the system's links are:
-/// on Linux links to `/proc/self/fd/1` and `2`, elsewhere to `/dev/fd/1` and `2` (macOS's devfs
-/// links to `fd/1` and `fd/2`). A directory of the test stands for `/dev`; the streams are not
-/// opened, which would write into the test's own output. Outside Linux a descriptor that is a pipe
-/// or a socket (as under nextest) is not asserted: macOS's `/dev/fd` gives such a file another
-/// inode than its descriptor does (`leads_to_standard_stream`), and `PssmFile::open` asks only for
-/// a regular file.
+/// `/dev`'s entries are not kept while their links have any other text (`OTHER_LINKS`;
+/// PD-LOSAT-NCBI-DEFECTS #2262, 2026-12-24), though most of them lead to the run's own streams: a
+/// directory of the test per link stands for `/dev`, and the links are not opened. On Linux it
+/// fails if the file the link reaches is compared with the descriptors' (the crossed link,
+/// `/dev/fd/1`, `/dev/stderr` and `/proc/self/fd/./1` reach the run's streams and were kept so).
 #[cfg(unix)]
 #[test]
-fn a_link_of_dev_to_the_runs_own_stream_is_kept() {
-    use std::os::fd::AsFd;
-    use std::os::unix::fs::FileTypeExt;
-    let dir = crate::utils::test_dir::TempDir::unique("std-stream-own");
-    let dev = dir.join("dev");
-    std::fs::create_dir(&dev).unwrap();
-    let fd_dir = if cfg!(target_os = "linux") {
-        "/proc/self/fd"
-    } else {
-        "/dev/fd"
+fn a_link_of_dev_of_another_text_is_not_kept() {
+    let dir = crate::utils::test_dir::TempDir::unique("std-stream-other");
+    for (n, (name, text)) in OTHER_LINKS.into_iter().enumerate() {
+        let dev = dir.join(n.to_string());
+        std::fs::create_dir(&dev).unwrap();
+        std::os::unix::fs::symlink(text, dev.join(name)).unwrap();
+        assert!(
+            !names_standard_stream(&dev.join(name), &dev),
+            "{name} -> {text}"
+        );
+    }
+}
+
+/// The text test of `/dev`'s links on every target (`is_system_stream_link`; PD-LOSAT-NCBI-DEFECTS
+/// #2262): the system's texts of `stdout` and `stderr` and nothing else, also for `stdin`. WASI's
+/// `read_link` (`path_readlink`) gives the host's link as written, so the same texts decide there;
+/// the Windows lib job runs it as it is.
+#[test]
+fn only_the_systems_link_texts_name_a_standard_stream() {
+    use std::path::Path;
+    let kept = |name: &str, link: &str| {
+        is_system_stream_link(&Path::new("/dev").join(name), Path::new(link))
     };
-    for (name, fd, stream) in [
-        ("stdout", 1, std::io::stdout().as_fd().try_clone_to_owned()),
-        ("stderr", 2, std::io::stderr().as_fd().try_clone_to_owned()),
-    ] {
-        let file_type = std::fs::File::from(stream.unwrap())
-            .metadata()
-            .unwrap()
-            .file_type();
-        std::os::unix::fs::symlink(format!("{fd_dir}/{fd}"), dev.join(name)).unwrap();
-        if cfg!(target_os = "linux") || !(file_type.is_fifo() || file_type.is_socket()) {
-            assert!(names_standard_stream(&dev.join(name), &dev), "{name}");
-        }
+    for (name, link) in SYSTEMS_LINKS {
+        assert!(kept(name, link), "{name} -> {link}");
+    }
+    for (name, link) in OTHER_LINKS.into_iter().chain([("stdin", "fd/0")]) {
+        assert!(!kept(name, link), "{name} -> {link}");
     }
 }
 

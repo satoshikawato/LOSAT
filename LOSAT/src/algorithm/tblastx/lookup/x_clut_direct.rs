@@ -159,6 +159,10 @@ mod x_clut_par;
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 pub(crate) use x_clut_par::{x_take_on_board, XBuildBoard};
+// EXPERIMENT (LOSAT_X_CLUTBLOCK): the scan of tblastn's and blastx's flat tables of word sizes 5 to 7
+// by blocks, `XFlatCompressedLookup::x_scan_by_blocks` (module text).
+#[path = "x_clut_scan.rs"]
+mod x_clut_scan;
 
 // No NCBI counterpart: scheduling only. Without the pool's threads there is no board to post on: the
 // build runs on its thread as it would without one (`x_clut_par.rs`, build board). Its one user,

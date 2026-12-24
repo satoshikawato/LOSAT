@@ -47,6 +47,8 @@ mod cleanup_blastdb_volumes_fixtures;
 mod cli_smoke;
 #[path = "../closed_pipe.rs"]
 mod closed_pipe;
+#[path = "../compressed_clut_block.rs"]
+mod compressed_clut_block;
 #[path = "../compressed_clut_pairs.rs"]
 mod compressed_clut_pairs;
 #[path = "../database_sequence_without_letters.rs"]

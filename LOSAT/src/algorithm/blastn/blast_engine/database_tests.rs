@@ -74,7 +74,8 @@ fn soft_ranges_are_the_complement_of_the_masks_in_stored_order() {
 // NCBI4na 14 before `SeqDB_ncbina8_to_blastna8`, on the whole sequence and on each slice of
 // the partial decode; the other letters (and the fences, the sentinel bytes) stay. Against a
 // model of the C loop per slice, for random sorted masks and slices, then on a5's s1 (masks
-// 1000-1100 and 2000-2024) through `traceback_listed` (whole) and the ranged decode.
+// 1000-1100 and 2000-2024) through `traceback_listed` (on the ranges of a span over the whole
+// sequence, and whole after a fence) and the ranged decode.
 #[test]
 fn hard_masked_letters_are_b_in_each_decoded_part() {
     let model = |letters: &[u8], masks: &[(u32, u32)], slices: &[(usize, usize)]| {
@@ -138,34 +139,43 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     let whole = stored.nucleotide_blastna(0).unwrap();
     let masked =
         |position: usize| (1000..1100).contains(&position) || (2000..2024).contains(&position);
-    let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
-        traceback_listed(
-            &database,
-            true,
-            Some(11),
-            pool,
-            false,
-            &[(0u32, ())],
-            &|| (),
-            &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, _: &()| {
-                Some(subject.blastna.expect("the traceback's letters").to_vec())
-            },
-            &|_: &()| Vec::new(),
-            &|kept: &()| vec![*kept],
-            &|_: &()| 1,
-            false,
-        )
-    })
-    .unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].len(), length);
-    for (position, &code) in found[0].iter().enumerate() {
-        let want = if masked(position) {
-            10
-        } else {
-            whole[1 + position]
-        };
-        assert_eq!(code, want, "position {position}");
+    // The traceback's letters (EXPERIMENT LOSAT_X_BNTBRANGE: every sequence is decoded in the
+    // ranges of its kept HSPs first): on the ranges of a span over the whole sequence, and on the
+    // whole sequence decoded again after the traceback on the ranges of no span met a fence.
+    for fence in [false, true] {
+        let found = crate::utils::threading::with_search_pool(1, "blastn", |pool| {
+            traceback_listed(
+                &database,
+                true,
+                Some(11),
+                pool,
+                false,
+                &[(0u32, ())],
+                &|| (),
+                &|_: &mut (), _: u32, subject: BlastnSubjectRef<'_>, _: &()| {
+                    if let (true, Some(fenced)) = (fence, subject.x_fenced) {
+                        fenced.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return None;
+                    }
+                    Some(subject.blastna.expect("the traceback's letters").to_vec())
+                },
+                &|_: &()| if fence { Vec::new() } else { vec![(0, length)] },
+                &|kept: &()| vec![*kept],
+                &|_: &()| 1,
+                false,
+            )
+        })
+        .unwrap();
+        assert_eq!(found.len(), 1, "fence {fence}");
+        assert_eq!(found[0].len(), length, "fence {fence}");
+        for (position, &code) in found[0].iter().enumerate() {
+            let want = if masked(position) {
+                10
+            } else {
+                whole[1 + position]
+            };
+            assert_eq!(code, want, "fence {fence}, position {position}");
+        }
     }
     // The ranged decode: slices across both masks and between them, fences kept.
     let ranges = [(900usize, 1050usize), (1080, 1500), (1990, 2010)];
@@ -782,8 +792,8 @@ fn blocks_give_every_sequence_once_and_merge_in_ordinal_order() {
 }
 
 // blast_traceback.c:819-828 and 1567-1573: the traceback reads each listed sequence
-// again by ordinal id, in BLASTNA with its ambiguity codes; the results come in the
-// order of the listed ordinal ids at every thread count.
+// again by ordinal id, in BLASTNA with its ambiguity codes (on its ranges and whole after a
+// fence); the results come in the order of the listed ordinal ids at every thread count.
 #[test]
 #[cfg_attr(
     not(feature = "parallel"),
@@ -794,7 +804,14 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
     let entries = entries();
     // n02, n06 (every ambiguity code), n08 (all N), n12 (ambiguity at both ends).
     let listed: Vec<(u32, u32)> = vec![(1, 10), (5, 50), (7, 70), (11, 110)];
-    for threads in [1usize, 2, 4] {
+    // EXPERIMENT LOSAT_X_BNTBRANGE (every sequence is decoded in the ranges of its kept HSPs
+    // first): on the ranges of a span over the whole sequence, and on the whole sequence decoded
+    // again after the traceback on the ranges of no span met a fence.
+    let span = |kept: &u32| vec![(0, entries[(*kept / 10) as usize].1.len())];
+    for (threads, fence) in [1usize, 2, 4]
+        .into_iter()
+        .flat_map(|t| [(t, false), (t, true)])
+    {
         let found = crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
             traceback_listed(
                 &database,
@@ -806,6 +823,10 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                 &|| (),
                 &|_: &mut (), ordinal: u32, subject: BlastnSubjectRef<'_>, kept: &u32| {
                     assert_eq!(*kept, ordinal * 10);
+                    if let (true, Some(fenced)) = (fence, subject.x_fenced) {
+                        fenced.store(true, std::sync::atomic::Ordering::Relaxed);
+                        return None;
+                    }
                     let blastna = subject.blastna.expect("the traceback's letters");
                     assert_eq!(blastna.len(), subject.length);
                     assert_eq!(subject.packed.len(), subject.length / 4 + 1);
@@ -815,7 +836,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                         .collect();
                     (ordinal != 7).then_some((ordinal, letters))
                 },
-                &|_: &u32| Vec::new(),
+                &|kept: &u32| if fence { Vec::new() } else { span(kept) },
                 &|kept: &u32| vec![*kept],
                 &|kept: &u32| *kept as usize,
                 true,
@@ -826,7 +847,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
             .iter()
             .map(|&ordinal| (ordinal, entries[ordinal as usize].1.clone()))
             .collect();
-        assert_eq!(found, expected, "{threads} threads");
+        assert_eq!(found, expected, "{threads} threads, fence {fence}");
     }
 }
 

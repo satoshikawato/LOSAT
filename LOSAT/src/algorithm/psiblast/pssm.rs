@@ -1453,13 +1453,16 @@ const STREAM_ENTRIES: [(&str, [&str; 2]); 2] = [
 /// one after a run that removed the link as root; a link there of another text, one placed by hand
 /// that leads to another file or to the stream under another name (`/dev/fd/1`); a user's own link
 /// to `/proc/self/fd/1`. One form on every target: on WASI `read_link` is `path_readlink`, which
-/// gives the host's link as written.
+/// under Node's WASI gives the host's link as written.
 /// Descriptor 1 or 2 closed at the start: on Unix, Rust's start opens `/dev/null` on it before
 /// `main`, so the system's `/dev/stdout` leads to `/dev/null`, which `PssmFile::open` does not
 /// remove (not a regular file), and the PSSM goes into `/dev/null` with the report; a link of
-/// another text there that leads to a regular file is removed and made a regular file holding the
-/// PSSM, as with the descriptor open. NCBI 2.17.0 aborts then (exit status 134) and removes
-/// nothing: its crash, which LOSAT does not reproduce.
+/// another text there that leads to a regular file is removed and made again, as with the
+/// descriptor open (on macOS the file cannot be made). With descriptor 1 closed NCBI 2.17.0 aborts
+/// (exit status 134) and removes nothing: its crash, which LOSAT does not reproduce. With
+/// descriptor 2 closed it runs on (exit status 0): the first file it opens takes descriptor 2, so
+/// `/dev/stderr` leads to that file, and a link of another text there is removed and made a regular
+/// file as with the descriptor open (review probe of 2026-12-25).
 fn names_standard_stream(path: &std::path::Path, dev: &std::path::Path) -> bool {
     stream_entry_of(path, dev)
         && std::fs::read_link(path).is_ok_and(|target| is_system_stream_link(path, &target))

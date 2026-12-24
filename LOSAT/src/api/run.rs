@@ -1862,14 +1862,93 @@ pub(super) fn records(
 /// refusal before the round's reports before one after them (`call_steps`, which names where
 /// this differs from one search of the formats and where a search's own order decides). A
 /// `-outfmt` value that the command line rejects, and a call without formats, fail before any
-/// search (`Error::Argv`).
+/// search (`Error::Argv`). [`run_collect_written`] gives, with the error, what the call wrote
+/// before it.
 pub fn run_collect(
     search: &Search,
     inputs: Inputs<'_>,
     formats: &[&str],
 ) -> Result<Outcome, Error> {
-    let mut diagnostics: Vec<u8> = Vec::new();
-    let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
+    run_collect_written(search, inputs, formats).map_err(|failed| failed.error)
+}
+
+/// A call that failed, and what it wrote before its error: what the writers of [`run`] hold when
+/// it returns the error. The command line writes the same, as its run of one `-outfmt` without
+/// `-out` writes the report to its standard output, and then writes the error to its standard
+/// error, after the diagnostics.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Failed {
+    /// The call's error.
+    pub error: Error,
+    /// One per requested format, in the requested order: the `-outfmt` value and the bytes that
+    /// the call wrote to its report before the error, without spans and headings (no HSP record
+    /// comes with a failure). A format whose search did not start has none.
+    pub reports: Vec<Report>,
+    /// What the call wrote to its standard error before the error, as `Outcome::diagnostics`;
+    /// the error's own text is not in it.
+    pub diagnostics: Vec<u8>,
+}
+
+impl From<Failed> for Error {
+    fn from(failed: Failed) -> Self {
+        failed.error
+    }
+}
+
+/// [`run_collect`], whose failure ([`Failed`]) holds what the call wrote before its error: its
+/// diagnostics and the bytes of each report, those of `run`'s writers for the same call.
+pub fn run_collect_written(
+    search: &Search,
+    inputs: Inputs<'_>,
+    formats: &[&str],
+) -> Result<Outcome, Failed> {
+    let mut diagnostics = Vec::new();
+    let mut groups = Vec::new();
+    let mut searched = Vec::new();
+    collect(
+        search,
+        inputs,
+        formats,
+        (&mut diagnostics, &mut groups, &mut searched),
+    )
+    .map_err(|error| {
+        let mut reports: Vec<Report> = formats
+            .iter()
+            .map(|outfmt| Report {
+                outfmt: outfmt.to_string(),
+                bytes: Vec::new(),
+                spans: Vec::new(),
+                subject_headings: Vec::new(),
+            })
+            .collect();
+        for (group, done) in groups.iter().zip(searched) {
+            for (&position, writer) in group.iter().zip(done.writers) {
+                reports[position].bytes = writer.bytes;
+            }
+        }
+        Failed {
+            error,
+            reports,
+            diagnostics,
+        }
+    })
+}
+
+/// `run_collect`, writing to `diagnostics`, `groups` (the call's searches, `search_groups`) and
+/// `searched` (what each search that started gathered, its writers too) as it goes, which hold
+/// what the call wrote where it fails (`run_collect_written`).
+fn collect(
+    search: &Search,
+    inputs: Inputs<'_>,
+    formats: &[&str],
+    (diagnostics, groups, searched): (
+        &mut Vec<u8>,
+        &mut Vec<Vec<usize>>,
+        &mut Vec<Searched>,
+    ),
+) -> Result<Outcome, Error> {
+    let mut start = CallStart::new(search, inputs, &mut *diagnostics)?;
     if start.dry_run() {
         start.take_log().end()?;
         return Ok(Outcome {
@@ -1891,22 +1970,23 @@ pub fn run_collect(
                 };
                 inputs.query_count()
             ],
-            diagnostics,
+            diagnostics: std::mem::take(diagnostics),
         });
     }
     let mut log = start.take_log();
-    let (groups, threads, numbers, queries) = searches(
+    let (found, threads, numbers, queries) = searches(
         search,
         inputs,
         formats,
         &start,
         &mut log,
-        &mut diagnostics,
+        &mut *diagnostics,
         || Ok(()),
     )?;
+    *groups = found;
+    let groups: &[Vec<usize>] = groups;
     // The query records as the call reads them (`check_inputs`).
     let inputs = queries.of(inputs);
-    let mut searched: Vec<Searched> = Vec::new();
     // The call's error over its searches: that of its first format that fails alone.
     let calls = call_steps(start.command_ref(), formats, &numbers, &groups);
     // The searches of one call share one thread pool (`with_run_pool`), as the command line's
@@ -1934,7 +2014,7 @@ pub fn run_collect(
             let joined = alone::joined_archives(start.command_ref(), formats, group);
             let collected = {
                 let sink = if ordinal == 0 {
-                    log.sink(&mut diagnostics, true)
+                    log.sink(&mut *diagnostics, true)
                 } else {
                     log.sink(&mut repeated, false)
                 };
@@ -1951,8 +2031,12 @@ pub fn run_collect(
                     (&joined, calls.as_ref()),
                 )
             };
-            let posted = later_html_posts(&mut log, &mut diagnostics, &later_posts);
-            let (mut collected, result) = collected?;
+            let posted = later_html_posts(&mut log, &mut *diagnostics, &later_posts);
+            // What the search wrote stays in `searched`, also where it failed
+            // (`run_collect_written`).
+            let (collected, result) = collected?;
+            searched.push(collected);
+            let collected = searched.last_mut().expect("the search was pushed");
             SpanCalls::after_step(calls.as_ref(), 2 * ordinal, &mut held, result)
                 .map_err(|error| log.failed(&error))?;
             posted?;
@@ -1974,7 +2058,6 @@ pub fn run_collect(
                 );
                 waiting = Some((after, ordinal, ends));
             }
-            searched.push(collected);
             let Some((_, at, ends)) = waiting.take_if(|(after, ..)| *after == ordinal) else {
                 continue;
             };
@@ -2007,17 +2090,20 @@ pub fn run_collect(
                     (&[], calls.as_ref()),
                 )
             };
-            let posted = later_html_posts(&mut log, &mut diagnostics, &later_posts);
+            let posted = later_html_posts(&mut log, &mut *diagnostics, &later_posts);
             let (own, result) = own?;
-            SpanCalls::after_step(calls.as_ref(), 2 * ordinal + 1, &mut held, result)
-                .map_err(|error| log.failed(&error))?;
-            posted?;
+            // The archives' own bytes after those of the shared search, also those written before
+            // the archives' own search failed, as `run` writes them (`run_collect_written`). A
+            // writer into memory does not fail.
             for ((position, written), rest) in diverged.into_iter().zip(own.writers) {
                 let partial = &mut searched[at].writers[slot(at, position)];
                 alone::SkippingWriter::new(partial, written)
                     .write_all(&rest.bytes)
                     .map_err(|error| log.failed(&error.into()))?;
             }
+            SpanCalls::after_step(calls.as_ref(), 2 * ordinal + 1, &mut held, result)
+                .map_err(|error| log.failed(&error))?;
+            posted?;
         }
         held.map_or(Ok(()), |(_, error)| Err(log.failed(&error)))
     })?;
@@ -2041,7 +2127,7 @@ pub fn run_collect(
     };
     let hsps = finished.hsps;
     let mut reports: Vec<Option<Report>> = (0..formats.len()).map(|_| None).collect();
-    for (ordinal, (group, done)) in groups.iter().zip(&mut searched).enumerate() {
+    for (ordinal, (group, done)) in groups.iter().zip(searched.iter_mut()).enumerate() {
         for (slot, (&position, writer)) in group.iter().zip(done.writers.drain(..)).enumerate() {
             // The places of the records' HSPs: those of the records' search, by part and HSP.
             let places = |recorded: &mut Vec<Vec<Vec<Option<Range<usize>>>>>| {
@@ -2071,7 +2157,7 @@ pub fn run_collect(
         hsps,
         query_stats: finished.query_stats,
         rounds: finished.rounds,
-        diagnostics,
+        diagnostics: std::mem::take(diagnostics),
     })
 }
 

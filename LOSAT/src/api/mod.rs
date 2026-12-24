@@ -199,7 +199,7 @@ pub(crate) mod tools;
 mod view;
 
 pub use crate::record::FastaRecord;
-pub use batches::{run_batches, Batch, Batches};
+pub use batches::{run_batches, run_batches_written, Batch, Batches};
 pub(crate) use describe::parameters as described_parameters;
 pub use describe::{describe, Description, Parameter, ValueKind};
 pub use error::Error;
@@ -211,7 +211,8 @@ pub use input::{
 pub use program::Program;
 pub(crate) use run::{report_counts_of, search_cuts};
 pub use run::{
-    run, run_collect, run_to_file, HspRecord, Outcome, QueryRounds, QueryStats, Report, Strand,
+    run, run_collect, run_collect_written, run_to_file, Failed, HspRecord, Outcome, QueryRounds,
+    QueryStats, Report, Strand,
 };
 pub use search::{validate, Search, API_OWNED};
 pub use strategy::Strategy;

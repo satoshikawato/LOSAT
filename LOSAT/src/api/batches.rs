@@ -21,8 +21,8 @@ use super::local_blast::{
 };
 use super::parts::Parts;
 use super::run::{
-    check_inputs, query_range_of, run_end, run_local, searched_queries, CountingWriter, HspRecord,
-    QueryRounds, QueryStats, RunEnd,
+    check_inputs, query_range_of, run_end, run_local, searched_queries, CountingWriter, Failed,
+    HspRecord, QueryRounds, QueryStats, RunEnd,
 };
 use super::search::Search;
 use super::start::{CallStart, RunLog};
@@ -234,6 +234,8 @@ pub struct Batches<'a> {
     /// The run's numbers of psiblast's `-save_each_pssm` files, which go on over the batches as
     /// over the command line's (`PsiblastArgs::pssm_versions`).
     pssm_versions: crate::algorithm::psiblast::pssm::PssmVersions,
+    /// What the step that failed wrote before its error (`Batches::failed_diagnostics`).
+    failed_diagnostics: Vec<u8>,
 }
 
 /// Searches the queries one of NCBI's query batches at a time and returns the batches as an
@@ -257,9 +259,29 @@ pub struct Batches<'a> {
 /// batch, the run's own), what the command line writes to its standard error up to that end. A batch is searched by one `run_local` call, each with its own thread pool of
 /// `-num_threads` threads; of a database, each opens the database again, so what NCBI writes once
 /// per run about a taxonomy database comes with every batch that reads one.
+///
+/// What a batch that fails wrote before its error is [`Batches::failed_diagnostics`];
+/// [`run_batches_written`] gives what the call wrote before an error of its start.
 pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches<'a>, Error> {
+    run_batches_written(search, inputs).map_err(Error::from)
+}
+
+/// [`run_batches`], whose failure ([`Failed`]) holds what the call wrote to its standard error
+/// before its error (the start's messages), and no report: the batches write none.
+pub fn run_batches_written<'a>(
+    search: &'a Search,
+    inputs: Inputs<'a>,
+) -> Result<Batches<'a>, Failed> {
     let mut start_messages = Vec::new();
-    let mut start = CallStart::new(search, inputs, &mut start_messages)?;
+    let failed = |error: Error, start_messages: Vec<u8>| Failed {
+        error,
+        reports: Vec::new(),
+        diagnostics: start_messages,
+    };
+    let mut start = match CallStart::new(search, inputs, &mut start_messages) {
+        Ok(start) => start,
+        Err(error) => return Err(failed(error, start_messages)),
+    };
     if start.dry_run() {
         let log = start.take_log();
         let lengths = query_lengths(inputs);
@@ -284,16 +306,19 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
             start_messages,
             dry_run: true,
             pssm_versions: Default::default(),
+            failed_diagnostics: Vec::new(),
         });
     }
     // The batches' search writes the tabular format (`Batches::search_batch`), not the archive;
     // the batches hold the end that the call gives the query records (`CallQueries`).
-    let queries = check_inputs(
+    let queries = match check_inputs(
         search,
         inputs,
         &[crate::blastinput::app::output_format::TABULAR],
-    )
-    .map_err(|(refusal, _)| refusal)?;
+    ) {
+        Ok(queries) => queries,
+        Err((refusal, _)) => return Err(failed(refusal, start_messages)),
+    };
     let (inputs, call_end) = queries.into_parts(inputs);
     let lengths = query_lengths(inputs);
     let command = start.command_ref();
@@ -301,7 +326,10 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
     // 208-221 reads it for a FASTA query only).
     let sizes = match inputs.query_file {
         Some(_) => BatchSizes::Fixed(1),
-        None => batch_sizes(command, inputs, &start).map_err(|error| Error::search(&error))?,
+        None => match batch_sizes(command, inputs, &start) {
+            Ok(sizes) => sizes,
+            Err(error) => return Err(failed(Error::search(&error), start_messages)),
+        },
     };
     let query_range = query_range_of(command);
     let skipped = lengths
@@ -335,6 +363,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
         start_messages,
         dry_run: false,
         pssm_versions: Default::default(),
+        failed_diagnostics: Vec::new(),
     })
 }
 
@@ -686,7 +715,15 @@ impl Batches<'_> {
         if !self.searched_one {
             bytes.splice(0..0, std::mem::take(&mut self.start_messages));
         }
-        if result.map_err(|error| self.log.failed(&error))? == RunEnd::WithoutPost {
+        let ended = match result {
+            Ok(ended) => ended,
+            Err(error) => {
+                // What the batch wrote before its error (`Batches::failed_diagnostics`).
+                self.failed_diagnostics = bytes;
+                return Err(self.log.failed(&error));
+            }
+        };
+        if ended == RunEnd::WithoutPost {
             return Ok((Batch::ended(range, bytes), true));
         }
         let finished = observer
@@ -733,6 +770,16 @@ impl Batches<'_> {
 }
 
 impl Batches<'_> {
+    /// What the command line writes to its standard error for the batch whose step failed, before
+    /// its error: the batch's messages, with the first batch the run's own before them, as
+    /// `Batch::diagnostics` holds them for a batch that ends; empty while no step failed, and for
+    /// the error after the last batch (a PSSM save's, a post's to the file of `-logfile`), which
+    /// writes nothing before it. With the `diagnostics` of the batches before, it is what `run`
+    /// writes to its diagnostics before the same error.
+    pub fn failed_diagnostics(&self) -> &[u8] {
+        &self.failed_diagnostics
+    }
+
     /// The end of the run after its last batch, as a call's (`run::run_end`): NCBI's application
     /// object deletes the run's PSSM streams, which the batches share (`pssm_versions`), and a
     /// save of the run that failed is the run's error, `BLAST failed to write output` (exit status
@@ -782,6 +829,12 @@ impl Iterator for Batches<'_> {
         let (range, reached) = self.next_range();
         self.next_query = range.end;
         let batch = self.search_batch(range, !reached);
+        if batch.is_err() {
+            // The run's own messages of a first batch that failed before its search
+            // (`failed_diagnostics`); a batch that searched has taken them.
+            let start = std::mem::take(&mut self.start_messages);
+            self.failed_diagnostics.splice(0..0, start);
+        }
         self.searched_one = true;
         // A run that ends with an error keeps it (`RunLog::end`).
         self.log_end_due &= batch.is_ok();

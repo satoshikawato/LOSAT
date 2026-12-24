@@ -1,3 +1,4 @@
+use super::alone::{archive_end_group, joined_archives};
 use super::*;
 use crate::api::{validate, Program};
 
@@ -558,7 +559,7 @@ fn each_report_is_its_formats_alone(
 // outfmt 6 it joins their search at one round and saves that warning as alone
 // (`HandlerLines`, Q-PSIARCH-H=A); at two rounds it shares the search while its own run would make
 // the same PSSMs and runs alone from the first round boundary where it may not
-// (`api::archive_rerun`). Each report is the one of its format alone.
+// (`api::alone`). Each report is the one of its format alone.
 #[test]
 fn psiblast_archive_joins_where_the_rule_allows_and_each_report_stays_its_formats() {
     let joined = if crate::utils::xswitch::on("LOSAT_X_PSIARCH") {
@@ -674,7 +675,7 @@ fn psiblast_archive_of_a_line_of_rounds_apart_is_its_formats_alone() {
 
 // review rvP1a H2: a psiblast archive of a PSSM round without a database (`-subject`, rounds after
 // the first) is an error; the archive shares the search of the other formats (Q-PSIARCH-ROUNDS=A)
-// and fails alone at round 2 (`FormatRefusal::FailsAlone`, `archive_rerun`), so the other formats
+// and fails alone at round 2 (`FormatRefusal::FailsAlone`, `api::alone`), so the other formats
 // of the call run to their end and write the bytes of their format alone, the archive holds the
 // bytes of its round 1 that its own run writes before the error, and the call fails with the
 // archive's error. The case of the rows `ps.subj.it.it3.tk.*`.
@@ -1617,7 +1618,7 @@ fn one_search_refusing(
 // not (`archive_reads`).
 #[test]
 fn the_archives_that_share_a_search_at_rounds_are_checked_whatever_their_refusal() {
-    use crate::api::archive_rerun::ArchiveDiverged;
+    use crate::api::alone::ArchiveDiverged;
     use crate::api::local_blast::FormatRefusal::{FailsAlone, FailsCall};
     let joins = crate::utils::xswitch::on("LOSAT_X_PSIARCH");
     let search = validate(

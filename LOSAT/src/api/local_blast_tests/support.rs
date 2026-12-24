@@ -466,6 +466,72 @@ pub(super) fn search_refusing_posts_with(
 
 /// What a call of [`search_called`] gave: its result, each format's bytes, the error of each
 /// format that failed alone, the call's posts, the hit lists it handed over and their hits.
+/// The library call of `argv` with `formats` (the first one the argv's, each later one failing
+/// alone, as LOSAT Web's calls are), whose receivers take each format's lines
+/// (`ReportOutputs::later_warnings`): the first format's receiver holds lines of the call's
+/// diagnostics; those without them are the lines that the run of every format writes, and those
+/// with a format's receiver are the lines of that format's run alone (multisets of lines). The
+/// second format's run alone writes a line beside the first format's (the case is pinned).
+pub(super) fn assert_later_receivers_as_alone(argv: &[&str], formats: &[&str]) {
+    let marked: Vec<(&str, bool)> = formats
+        .iter()
+        .enumerate()
+        .map(|(at, &outfmt)| (outfmt, at > 0))
+        .collect();
+    let mut later = vec![Vec::new(); formats.len()];
+    let called = search_called(argv, &marked, false, Some(&mut later), None);
+    let what = format!("outfmt {formats:?}");
+    assert_eq!(called.result, Ok(()), "{what}: the call");
+    assert_eq!(
+        called.refused,
+        vec![None; formats.len()],
+        "{what}: the call refuses nothing"
+    );
+    let lines = |bytes: &[u8]| -> Vec<String> {
+        let mut lines: Vec<String> = bytes
+            .split_inclusive(|&byte| byte == b'\n')
+            .map(|line| String::from_utf8_lossy(line).into_owned())
+            .collect();
+        lines.sort();
+        lines
+    };
+    let mut shared = lines(&called.posts);
+    for line in lines(&later[0]) {
+        let at = shared
+            .iter()
+            .position(|held| *held == line)
+            .unwrap_or_else(|| panic!("{what}: the first format's line {line:?} in the posts"));
+        shared.remove(at);
+    }
+    assert!(
+        formats.len() < 2 || !later[1].is_empty(),
+        "{what}: outfmt {} gives a line of its own",
+        formats[1]
+    );
+    for (at, &outfmt) in formats.iter().enumerate() {
+        let (result, _, _, alone) = search_refusing_posts(argv, &[(outfmt, false)]);
+        assert_eq!(result, Ok(()), "{what}: outfmt {outfmt} alone");
+        let mut expected = shared.clone();
+        expected.extend(lines(&later[at]));
+        expected.sort();
+        assert_eq!(
+            lines(&alone),
+            expected,
+            "{what}: outfmt {outfmt} alone as the search's lines with its receiver"
+        );
+    }
+}
+
+/// The volumes `names` (paths under `tests/db_search`) as one `-db` value.
+pub(super) fn db_search_volumes(names: &[&str]) -> String {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let volumes: Vec<String> = names
+        .iter()
+        .map(|name| directory.join(name).display().to_string())
+        .collect();
+    volumes.join(" ")
+}
+
 pub(super) struct Called {
     pub(super) result: Result<(), String>,
     pub(super) sinks: Vec<Vec<u8>>,

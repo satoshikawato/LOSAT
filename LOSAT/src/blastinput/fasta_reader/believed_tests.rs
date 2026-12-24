@@ -667,13 +667,20 @@ fn the_ids_of_a_search_do_not_reach_the_next_search() {
 }
 
 // NCBI BLAST+ 2.17.0 (probe `DI7/ws/pd_sub.py` `subjname`, `noid`): a `-subject` record with a
-// local id `Subject_N`, written or generated, is shown as one read without the option.
+// local id `Subject_N`, written or generated, is shown as one read without the option. One whose
+// only id is `gnl|BL_ORD_ID|n` shows the title's first word in its id lists (probe of 2026-12-23:
+// `s1` for `gnl|BL_ORD_ID|7 s1`) but its own ids in XML (`7` as its accession), so it is not.
 #[test]
 fn subject_local_ids_are_shown_as_records() {
     for (defline, local) in [
         (&b">lcl|Subject_1 x"[..], true),
         (b">Subject_x x", true),
         (b">", true),
+        (b">gnl|BL_ORD_ID|7 x", false),
+        (b">gnl|BL_ORD_ID|1000000", false),
+        (b">gb|AB000001.1|gnl|BL_ORD_ID|7 x", false),
+        (b">gnl|BL_ORD_ID|7|gb|AB000001.1| x", false),
+        (b">gnl|BL_ORD_IDX|7 x", false),
         (b">Subjectx x", false),
         (b">plain1 x", false),
         (b">NM_000003.1 x", false),

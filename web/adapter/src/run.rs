@@ -3959,7 +3959,8 @@ pub(crate) mod tests {
 
     // A run with `-parse_deflines` writes NCBI's bytes (line WQA's sweep, D7, 2026-11-19): every row
     // of NCBI's frozen outputs of the five programs with the option (LOSAT/tests/outfmt0_manifest.tsv,
-    // rows pd.* and the others), in its format, its inputs registered together for its argv
+    // rows pd.* and the others), in its format (a SAM row without the command line of its `@PG`
+    // line, `as_the_rows_compare`), its inputs registered together for its argv
     // (`registered_streams`), and stream 3 NCBI's standard error. The IDs that the *inputs*
     // response shows for the records are the first two columns of outfmt 6 (`qaccver`, `saccver`),
     // which the application's results show. Stream 0 of a row of another format is NCBI's outfmt 0
@@ -4016,9 +4017,12 @@ pub(crate) mod tests {
                 "7" => 7,
                 _ => STREAM_CUSTOM,
             };
-            let ncbi =
-                ncbi_output_in_losat_words(&read(&format!("tests/fixtures/outfmt0/{id}.out")));
-            let ours = streams.get(&stream).cloned().unwrap_or_default();
+            let (ncbi, ours) = as_the_rows_compare(
+                id,
+                &words,
+                ncbi_output_in_losat_words(&read(&format!("tests/fixtures/outfmt0/{id}.out"))),
+                streams.get(&stream).cloned().unwrap_or_default(),
+            );
             assert!(ours == ncbi, "{id}: stream {stream}\n{}", text(&ours));
             let mut stderr = ncbi_output_in_losat_words(
                 &std::fs::read(format!("{root}/tests/fixtures/outfmt0/{id}.err"))
@@ -6431,6 +6435,28 @@ pub(crate) mod tests {
         format!("{}{}", &text[..start], &text[end..]).into_bytes()
     }
 
+    /// NCBI's output `ncbi` and the run's `ours` of the argv `words` as the rows compare them: a
+    /// SAM document (`-outfmt 17`) holds in the CL tag of its `@PG` line the command line of the
+    /// program that ran, NCBI's argv there and the CLI's own here, `losat` and the argv
+    /// (`cli::command_line_bytes`), so both hold the tag, ours that line, and both are compared
+    /// without it (`without_cl`); another format comes back as it is.
+    fn as_the_rows_compare(
+        id: &str,
+        words: &[&str],
+        ncbi: Vec<u8>,
+        ours: Vec<u8>,
+    ) -> (Vec<u8>, Vec<u8>) {
+        let outfmt = words[words.iter().position(|w| *w == "-outfmt").unwrap() + 1];
+        if !outfmt.starts_with("17") {
+            return (ncbi, ours);
+        }
+        let cl = format!("\tCL:losat {} \tPN:blastn\n", words.join(" "));
+        assert!(text(&ours).contains(&cl), "{id}: {cl:?}");
+        let (ncbi_without, ours_without) = (without_cl(&ncbi), without_cl(&ours));
+        assert!(ncbi_without != ncbi, "{id}: NCBI's CL tag");
+        (ncbi_without, ours_without)
+    }
+
     /// The run's archive (stream 13) of the argv without -outfmt (`plain`) is that of the argv with one (`with`), or,
     /// where that is 11, the argv's own output (`own`, stream 4), with no stream 13 beside it.
     fn assert_the_archive_is(
@@ -6465,14 +6491,12 @@ pub(crate) mod tests {
             let (query, subject) = (read(at("-query")), read(at("-subject")));
             let with = registered_streams(words, &query, &subject);
             let plain = registered_streams(&words[..words.len() - 2], &query, &subject);
-            let mut ncbi =
-                ncbi_output_in_losat_words(&read(&format!("tests/fixtures/outfmt0/{id}.out")));
-            let mut ours = with.get(&STREAM_CUSTOM).cloned().unwrap_or_default();
-            if at("-outfmt").starts_with("17") {
-                let cl = format!("\tCL:losat {} \tPN:blastn\n", words.join(" "));
-                assert!(text(&ours).contains(&cl), "{id}: {cl:?}");
-                (ncbi, ours) = (without_cl(&ncbi), without_cl(&ours));
-            }
+            let (ncbi, ours) = as_the_rows_compare(
+                id,
+                words,
+                ncbi_output_in_losat_words(&read(&format!("tests/fixtures/outfmt0/{id}.out"))),
+                with.get(&STREAM_CUSTOM).cloned().unwrap_or_default(),
+            );
             assert!(ours == ncbi, "{id}: stream 4");
             let stderr = ncbi_output_in_losat_words(
                 &std::fs::read(format!("{root}/tests/fixtures/outfmt0/{id}.err"))
@@ -6565,14 +6589,15 @@ pub(crate) mod tests {
     // for `-out results`, and NCBI's master file (`results.json` / `results.xml`), which lists them by
     // those names; stream 3 is NCBI's standard error, then the lines that the run's outfmt 0, 6
     // and 7 add (`and_the_lines_of`), and the other streams are those of the run without -outfmt
-    // (the 23 rows of the manifest with side files; `ungapped.blastp.sc4a.13` is BLASTP's ungapped
-    // search, line NP item O4b).
+    // (the 24 rows of the manifest with side files; `ungapped.blastp.sc4a.13` is BLASTP's ungapped
+    // search, line NP item O4b; `pd.ord.blastn.o7.13` a -subject record named gnl|BL_ORD_ID|7
+    // under -parse_deflines).
     #[test]
     fn outfmt_13_and_14_are_an_archive_of_ncbis_files() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
         let read = |path: &str| std::fs::read(format!("{root}/{path}")).unwrap();
         let rows = manifest_rows(|_, _, files| files == "xinclude");
-        assert_eq!(rows.len(), 23);
+        assert_eq!(rows.len(), 24);
         let programs: std::collections::BTreeSet<&str> =
             rows.iter().map(|(_, argv)| argv[0].as_str()).collect();
         assert_eq!(programs.len(), 5);

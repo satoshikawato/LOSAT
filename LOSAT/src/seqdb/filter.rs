@@ -1625,6 +1625,7 @@ impl OidMap<'_> {
     /// list leaves out (`OidFilter::outside_oid`, `SeqDb::outside_ordinal`).
     pub(crate) fn oid(self, ordinal: u32) -> Oid {
         Oid(match self.0 {
+            Some(filter) if ordinal < filter.count() => filter.select(ordinal),
             Some(filter) => filter
                 .outside_oid(ordinal)
                 .unwrap_or_else(|| filter.select(ordinal)),

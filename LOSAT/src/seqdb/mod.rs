@@ -3934,6 +3934,20 @@ impl SeqDb {
         Ok(SeqLocation { id: ordinal, ..at })
     }
 
+    /// The place of the ordinal id `ordinal` where a block starts ([`SeqDb::next_block`],
+    /// `x_next_blocks`, [`SeqDb::x_block_range`]): an included one only (below `num_seqs`), so
+    /// that the blocks hold the sequences the search reads and end at the last of them. An
+    /// ordinal id past the included ones that names a profile the filter leaves out
+    /// ([`SeqDb::outside_ordinal`], which [`SeqDb::find_volume`] finds for the reports' reads of
+    /// one sequence) starts none: its block would end where it starts, at its excluded OID
+    /// (`included_end`), and the loops that read blocks until there is none would never end.
+    fn find_block_start(&self, ordinal: u32) -> Option<SeqLocation> {
+        if ordinal >= self.num_seqs {
+            return None;
+        }
+        self.find_volume(ordinal).ok()
+    }
+
     /// The ordinal id of the OID `oid` (`SeqDb::locate_oid`), `None` where the alias files' ranges
     /// or a list leave it out (NCBI's `x_CheckOrFindOID` of a lookup by Seq-id, which then finds
     /// nothing: seqdbimpl.cpp:1414-1418) or past the volumes. RPS-BLAST searches every profile of
@@ -3998,7 +4012,7 @@ impl SeqDb {
             volume,
             vol_oid: first,
             ..
-        } = self.find_volume(first_ordinal).ok()?;
+        } = self.find_block_start(first_ordinal)?;
         let end = self.volumes[volume]
             .block_end(first, max_bytes)
             .unwrap_or(first + 1)
@@ -4051,11 +4065,11 @@ impl SeqDb {
         let mut window_volume = usize::MAX;
         let mut next_ordinal = first_ordinal;
         while blocks.len() < max {
-            let Ok(SeqLocation {
+            let Some(SeqLocation {
                 volume,
                 vol_oid: first,
                 ..
-            }) = self.find_volume(next_ordinal)
+            }) = self.find_block_start(next_ordinal)
             else {
                 break;
             };
@@ -4092,7 +4106,7 @@ impl SeqDb {
             volume,
             vol_oid: first,
             ..
-        } = self.find_volume(first_ordinal).ok()?;
+        } = self.find_block_start(first_ordinal)?;
         let end = self.volume_ranges[volume]
             .locals()
             .end

@@ -307,6 +307,13 @@ fn restricted_oids_are_ncbis_on_the_tx_fixture() {
             lengths += filtered.protein(0).len() as u64;
         }
         assert_eq!(db.total_length(), lengths, "{line}");
+        // No block starts past the included sequences, also where the ordinal id there names an
+        // OID the list leaves out (`SeqDb::outside_ordinal`; such a block ended where it started
+        // and the loops below never ended).
+        let past = db.num_seqs();
+        assert!(db.next_block(past, 1 << 20).is_none(), "{line}");
+        assert!(db.x_block_range(past, past + 1).is_none(), "{line}");
+        assert!(db.x_next_blocks(past, 1 << 20, 2).is_empty(), "{line}");
         let mut first = 0;
         let mut seen = Vec::new();
         let mut listed = Vec::new();

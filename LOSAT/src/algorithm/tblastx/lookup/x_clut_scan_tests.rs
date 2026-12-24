@@ -39,7 +39,8 @@ fn random_letters(rng: &mut Rng, length: usize, other_one_in: usize) -> Vec<u8> 
 }
 
 // The tables of word sizes 5 to 7 of a random query: `i32` (tblastn's builder) and `u16`
-// (BLASTX's), at dense and default thresholds.
+// (BLASTX's), at dense and default thresholds, and sparse ones (threshold 30: under 1 % of the
+// cells hold hits, so the presence bits are made at a larger shift).
 fn tables(
     rng: &mut Rng,
 ) -> (
@@ -51,7 +52,14 @@ fn tables(
     let segments = [(2, 700), (702, 1_499)];
     let mut wide = Vec::new();
     let mut narrow = Vec::new();
-    for (word, threshold) in [(5, 11.0), (5, 20.0), (6, 21.0), (7, 20.25)] {
+    for (word, threshold) in [
+        (5, 11.0),
+        (5, 20.0),
+        (5, 30.0),
+        (6, 21.0),
+        (6, 30.0),
+        (7, 20.25),
+    ] {
         let scaled = x_compressed_scaled_threshold(threshold);
         match x_tbn_build_compressed_lookup(word, scaled, &query, &segments) {
             Some(Ok(XCompressedLookup::Flat(table))) => wide.push(table),

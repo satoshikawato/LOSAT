@@ -152,7 +152,7 @@ mod x_clut_block;
 // and blastx-fast as a drop-in for `XFlatCompressedLookup::scan_subject` (module text).
 #[path = "x_clut_scan.rs"]
 mod x_clut_scan;
-pub(crate) use x_clut_scan::{X_C6_ARM, X_C6_GATHER, X_C6_LOADS, X_C6_PORTABLE};
+pub(crate) use x_clut_scan::X_C6_ARM;
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")

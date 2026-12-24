@@ -131,6 +131,26 @@ test.describe('ParameterField', () => {
       expect(await focusedName(page), key).toBe('param-window_masker_db-help-toggle');
     }
   });
+
+  test('-no_taxid_expansion, unchecked while the Taxonomy ID is set, gives its focus to the note that says it is unavailable', async ({
+    page,
+  }) => {
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', '>q\nACGTACGTACGTACGTACGTACGTACGT\n');
+    await page.getByTestId('subject-source-database').check();
+    await page.getByTestId('subject-db-files-input').setInputFiles(database('a5'));
+    await taxidConflict(page);
+    const box = page.getByTestId('db-filter-no_taxid_expansion');
+    // A check box: Space presses it.
+    await press(page, box, 'Space');
+    await expect(box).not.toBeChecked();
+    await expect(box).toBeDisabled();
+    await expect.poll(() => focusedName(page)).toBe('db-filter-no_taxid_expansion-disabled-note');
+    // Tab goes on from the note, to the next filter's Choose file….
+    await tabForward(page);
+    expect(await focusedName(page)).toBe('db-filter-seqidlist-choose');
+  });
 });
 
 test.describe('SourceCard', () => {

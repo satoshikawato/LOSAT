@@ -8,6 +8,7 @@
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { tabForward } from './support/keyboard';
 import { E2E_ORIGIN } from './support/origin';
 import { openSearch, paste, program, settled, submit } from './support/search';
 
@@ -379,5 +380,116 @@ test("a first line that NCBI BLAST+ would fetch as a Seq-id gets '>' before it b
     await expect(page.getByTestId(`${role}-source-0-summary`)).toContainText(`1 record · ${length}`);
     await expect(page.getByTestId(`${role}-source-0-put-defline-mark`)).toHaveCount(0);
     await expect(page.getByTestId(`${role}-source-0-add-defline`)).toHaveCount(0);
+  }
+});
+
+// Review FOCUSDEV (line WPUB-COLTITLE, step CLEAR4A, 2026-12-25): Fetch and a group's Fetch were made disabled as they
+// were pressed, and the browser took the focus from them to the page's body (WA2-AX-04); a screen reader said nothing.
+// While they fetch they now stay, unavailable (aria-disabled), with the focus, and a press does nothing; a group's
+// "Fetched" gives it to the Fetch of a group that is left, and the records that fill the box give it to the box.
+const PRESS_KEYS = ['Enter', 'Space'] as const;
+const NCBI_NUCLEOTIDE = (accession: string) =>
+  `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=${accession}&rettype=fasta&retmode=text`;
+const NCBI_PROTEIN = (accession: string) =>
+  `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=protein&id=${accession}&rettype=fasta&retmode=text`;
+const CNCB = (accession: string) => `https://ngdc.cncb.ac.cn/genbase/api/file/fasta?acc=${accession}`;
+
+/** Presses `key` on `button` while it fetches: it keeps the focus, is said to be unavailable, and the press does nothing. */
+async function pressedWhileFetching(page: Page, button: ReturnType<Page['getByTestId']>, key: string): Promise<void> {
+  // A button made disabled loses the focus to the page's body within 100 ms (CLEAR3's probe): it is still on it after 300.
+  await page.waitForTimeout(300);
+  await expect(button, key).toBeFocused();
+  await expect(button, key).toHaveAttribute('aria-disabled', 'true');
+  await expect(button, key).toBeDisabled();
+  await page.keyboard.press(key);
+  await expect(button, key).toBeFocused();
+}
+
+test('Fetch keeps the focus while it fetches and does nothing when pressed again; the box takes it as the records come, Fetch keeps it when they fail (WA2-AX-04)', async ({
+  page,
+}) => {
+  const away = await stubSources(page, { 'eutils.ncbi.nlm.nih.gov': 3000 });
+  await openSearch(page);
+  const box = page.getByTestId('query-input');
+  const fetch = page.getByTestId('query-fetch');
+  for (const key of PRESS_KEYS) {
+    await box.fill('NR_074540.1');
+    await page.getByTestId('query-fetch-source').selectOption('ncbi');
+    const asked = away.length;
+    await fetch.focus();
+    await page.keyboard.press(key);
+    await expect(page.getByTestId('query-fetch-status'), key).toHaveText('Fetching 1 of 1 from NCBI…');
+    await pressedWhileFetching(page, fetch, key);
+    await expect(box, key).toHaveValue(RECORDS['NR_074540.1']!);
+    await expect(page.getByTestId('query-fetch-row'), key).toHaveCount(0);
+    expect(away.slice(asked), key).toEqual([NCBI_NUCLEOTIDE('NR_074540.1')]);
+    await expect(box, key).toBeFocused();
+    // Once the record is read, its Range is next.
+    await settled(page, 'query');
+    await expect(box, key).toBeFocused();
+    await tabForward(page);
+    await expect(page.getByTestId('query-region-start'), key).toBeFocused();
+
+    // A fetch that fails keeps its Fetch, pressable again, with the focus.
+    await box.fill('NR_999999.1');
+    await fetch.focus();
+    await page.keyboard.press(key);
+    await expect(page.getByTestId('query-fetch-error'), key).toContainText('NR_999999.1');
+    await expect(fetch, key).not.toHaveAttribute('aria-disabled');
+    await expect(fetch, key).toBeFocused();
+    await tabForward(page);
+    await expect(page.getByTestId('query-fetch-source'), key).toBeFocused();
+  }
+});
+
+test("a group's Fetch keeps the focus while it fetches; Fetched gives it to the Fetch of a group left, the last group's records to the box (WA2-AX-04)", async ({
+  page,
+}) => {
+  const away = await stubSources(page, { 'eutils.ncbi.nlm.nih.gov': 1500, 'ngdc.cncb.ac.cn': 3000 });
+  await openSearch(page);
+  await program(page, 'blastp');
+  const box = page.getByTestId('subject-input');
+  const first = page.getByTestId('subject-fetch-group-0-button');
+  const second = page.getByTestId('subject-fetch-group-1-button');
+  for (const key of PRESS_KEYS) {
+    // NCBI has no P99999: the group fails, and keeps its Fetch, pressable again, with the focus.
+    await box.fill('C_AA004835.1\nP12345\nP99999');
+    let asked = away.length;
+    await second.focus();
+    await page.keyboard.press(key);
+    await expect(page.getByTestId('subject-fetch-status'), key).toHaveText(/^Fetching [12] of 2 from NCBI…\s*$/);
+    await pressedWhileFetching(page, second, key);
+    // The other group's Fetch cannot be pressed meanwhile either.
+    await expect(first, key).toHaveAttribute('aria-disabled', 'true');
+    await expect(page.getByTestId('subject-fetch-error'), key).toHaveText('NCBI has no protein record P99999.');
+    expect(away.slice(asked), key).toEqual([NCBI_PROTEIN('P12345'), NCBI_PROTEIN('P99999')]);
+    await expect(second, key).not.toHaveAttribute('aria-disabled');
+    await expect(second, key).toBeFocused();
+    await tabForward(page);
+    await expect(page.getByTestId('subject-fetch-group-1-source'), key).toBeFocused();
+
+    // Fetched cannot be pressed again: the focus goes to the Fetch of the group that is left.
+    await box.fill('C_AA004835.1\nP12345');
+    asked = away.length;
+    await first.focus();
+    await page.keyboard.press(key);
+    await expect(page.getByTestId('subject-fetch-status'), key).toHaveText('Fetching 1 of 1 from CNCB…');
+    await pressedWhileFetching(page, first, key);
+    await expect(first, key).toHaveText('Fetched C_AA004835.1');
+    await expect(first, key).toBeDisabled();
+    expect(away.slice(asked), key).toEqual([CNCB('C_AA004835.1')]);
+    await expect(second, key).toBeFocused();
+    await tabForward(page);
+    await expect(page.getByTestId('subject-fetch-group-1-source'), key).toBeFocused();
+
+    // The last group's records fill the box and the groups go: the box takes the focus.
+    await second.focus();
+    await page.keyboard.press(key);
+    await expect(box, key).toHaveValue(RECORDS['C_AA004835.1']! + RECORDS['P12345']!);
+    await expect(page.getByTestId('subject-fetch-groups'), key).toHaveCount(0);
+    await expect(box, key).toBeFocused();
+    await tabForward(page);
+    // Two records: no Range; Open FASTA files… is next.
+    await expect(page.getByTestId('subject-open'), key).toBeFocused();
   }
 });

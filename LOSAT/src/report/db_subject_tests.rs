@@ -1534,6 +1534,31 @@ fn a_held_report_that_throws_ends_the_run_at_the_next_arrival() {
     assert!(early.made()[0].made_first && !loads.made()[0].made_first);
     assert!(!early.reaches(0) && !early.prefetches(0));
     assert_eq!(early.load(2), HitLoad::Unread);
+    // deltablast_app.cpp:405-423,489-490 (NCBI BLAST+ 2.17.0, rows `db.fqb.o3.dl.dom.pn.*` and
+    // `db.fqb.o3.dl.dom.pg.*`): where that batch's prefetch stops the run before any report
+    // (`CallReads::stop`, no report given), the walk still makes it as it enters the batch, before
+    // the stop's prefetch, which a load that ends the run there keeps from being reached.
+    let stopped = CallReads {
+        stop: Some((Some(1), vec![2])),
+        ..first.clone()
+    };
+    assert!(stopped.makes_carried(0) && !first.makes_carried(0));
+    let early = walk(Vec::new(), &stopped);
+    assert_eq!(early.made().len(), 1);
+    assert!(early.made()[0].made_first && early.made()[0].at == 0);
+    assert_eq!(early.carried(0), HitLoad::Throws);
+    assert!(!early.prefetches(0) && early.run_ended());
+    assert_eq!(early.load(2), HitLoad::Unread);
+    // Without a throw there the stop's prefetch follows the making.
+    let quiet = CallReads {
+        held_in: vec![carried(1)],
+        ..stopped.clone()
+    };
+    let calm = walk(Vec::new(), &quiet);
+    assert_eq!(calm.made().len(), 1);
+    assert!(calm.made()[0].made_first && calm.made()[0].thrown.is_none());
+    assert_eq!(calm.carried(0), HitLoad::Loaded);
+    assert!(calm.prefetches(0) && !calm.run_ended());
     // The query whose arrival threw makes no PSSM.
     assert!(loads.run_ended() && !loads.passes(0));
     // A report whose results join it (the query's next round) makes nothing; the epilog makes the

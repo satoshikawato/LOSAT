@@ -862,6 +862,7 @@ fn round_io(
         follows_query: false,
         follows_section: false,
         domain_loads: None,
+        stop_walk: std::sync::Mutex::new(None),
         archive_keys: false,
     }
 }
@@ -1509,22 +1510,34 @@ type SectionDbWalk<'w> = (
 /// walk's report there (at the arrival, after the batch's prefetch, with one round; before that
 /// prefetch with rounds, `HeldCarry::made_first`) is the one that the section's writer makes.
 /// `None` where the next call is another query's (a section of a batch of several queries with
-/// rounds, whose report holds no `-db` `Hit`s) or none follows.
+/// rounds, whose report holds no `-db` `Hit`s) or none follows. `next`: that call's query and walk
+/// (`call_db_walk`), or, with rounds where round 1's first call stops at its batch's prefetch, the
+/// stopped call's (`PsiRoundIo::stop_walk`): its walk makes the report before that prefetch.
 fn section_db_walk<'p>(
     section: &DomainCall<'_>,
-    next: Option<&'p (
+    next: Option<(usize, SectionDbWalk<'p>)>,
+) -> Option<SectionDbWalk<'p>> {
+    next.filter(|(query, _)| *query == section.query)
+        .map(|(_, walk)| walk)
+}
+
+/// The query of a prefetched `-db` call `next` and its walk's made reports with their records
+/// (`section_db_walk`).
+fn call_db_walk<'p>(
+    next: &'p (
         DeltaCall<'_>,
         super::SearchedCall<'_>,
         super::CallPrefetch<'_>,
-    )>,
-) -> Option<SectionDbWalk<'p>> {
-    next.filter(|(call, _, _)| call.query == section.query)
-        .map(|(_, _, done)| {
-            (
-                done.prefetched.hit_loads().made(),
-                done.prefetched.made_records.as_slice(),
-            )
-        })
+    ),
+) -> (usize, SectionDbWalk<'p>) {
+    let (call, _, done) = next;
+    (
+        call.query,
+        (
+            done.prefetched.hit_loads().made(),
+            done.prefetched.made_records.as_slice(),
+        ),
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-368
@@ -2205,9 +2218,10 @@ fn search_delta_batch(
     // phases: with one round it comes before every report of the batch (its prefetch is the
     // batch's first step after `SavePssmToFile`); with rounds NCBI has formatted the batch's
     // domain sections before `DoPsiBlastIterations` prefetches round 1's results, so the sections'
-    // reports (made from what round 1's prefetch made before it stopped, `section_db_walk`) come
-    // first and the error after them, with its posts (`round_call_error`).
-    let mut round_stop = None;
+    // reports (made from what round 1's prefetch made before it stopped, `section_db_walk`: the
+    // stopped call is kept for its walk) come first and the error after them, with its posts
+    // (`round_call_error`).
+    let mut round_stop: Option<(anyhow::Error, Option<DeltaCall<'_>>)> = None;
     'phases: for domain_phase in phases {
         if domain_phase {
             let Some(domain) = domain_reports.as_ref() else {
@@ -2274,7 +2288,7 @@ fn search_delta_batch(
             match batch_pass(run, scope_records, &mut held, (xml, &outputs.formats)) {
                 Ok(pass) => pass,
                 Err(error) => {
-                    round_stop = Some(error);
+                    round_stop = Some((error, None));
                     break 'phases;
                 }
             };
@@ -2346,7 +2360,7 @@ fn search_delta_batch(
                 Ok(Some((searched, done))) => prefetched.push((call, searched, done)),
                 Ok(None) => {}
                 Err(error) => {
-                    round_stop = Some(error);
+                    round_stop = Some((error, Some(call)));
                     break 'phases;
                 }
             }
@@ -2371,12 +2385,31 @@ fn search_delta_batch(
     // The query of the result reported last, and whether it was a domain section
     // (`PsiRoundIo::follows_query`, `PsiRoundIo::follows_section`).
     let mut reported_query = None;
+    // The walk of round 1's call that stopped at its batch's prefetch, where no call of the round
+    // was prefetched before it (`PsiRoundIo::stop_walk`), for the sections' held reports.
+    let stop_walk = round_stop
+        .as_ref()
+        .and_then(|(_, call)| call.as_ref())
+        .filter(|_| prefetched.is_empty())
+        .and_then(|call| {
+            let walk = call
+                .io
+                .stop_walk
+                .lock()
+                .expect("the stopped call's walk")
+                .take();
+            Some((call.query, walk?))
+        });
     if !one_round {
         for (call, searched, done) in domain_sections.by_ref() {
             reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             // The batch's round 1 follows its sections, which NCBI formats before its prefetch.
-            let db_walk = section_db_walk(&call, prefetched.first());
+            let next = prefetched.first().map(call_db_walk).or_else(|| {
+                (stop_walk.as_ref())
+                    .map(|(query, (made, records))| (*query, (made.as_slice(), records.as_slice())))
+            });
+            let db_walk = section_db_walk(&call, next);
             let reported = report_call(
                 searched,
                 done,
@@ -2395,7 +2428,7 @@ fn search_delta_batch(
     // The stop of round 1's prefetch, after the sections that rounds format before it (one round
     // has none before it); `round_call_error` passes on an error that is not
     // `ErrorAfterBatchReports` (`batch_pass`'s) as it is.
-    if let Some(error) = round_stop {
+    if let Some((error, _)) = round_stop {
         return Err(round_call_error(
             error,
             args,
@@ -2433,7 +2466,7 @@ fn search_delta_batch(
             reported_query = Some((call.query, true));
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let next = rounds.peek();
-            let db_walk = section_db_walk(&call, next);
+            let db_walk = section_db_walk(&call, next.map(call_db_walk));
             let db_read = section_db_read(&call, next);
             let reported = report_call(
                 searched,

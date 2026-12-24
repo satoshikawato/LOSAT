@@ -83,6 +83,11 @@ so the prefetch of `qn0`'s batch loads the dual record without the query that ho
 `db.fqb.o3.*`). `q_pdb1ab1_x.faa` is the query `pdb|1AB1|A` of `pdbdualx`'s X letters: read with `-parse_deflines`, X's
 `Hit` is tied to the query, and its load throws as the lookup of `pdb|1AB1|A` gives the dual record, so its catch writes
 the dual record's length (rows `db.fqb.o3.ps.qx.*`).
+`q_pdb1ab1_gbn0.faa` (line PS, PS-FQB-O3) is `q_pdb1ab1_n0.faa` with `qn0` named `gb|AB600001.1|`, the Seq-align id of
+`-db` `Hit`s of the first query: with DELTABLAST's rounds and `-show_domain_hits` (`pdbdualdom`), the second query's
+domain section makes the first query's held report before its round 1's prefetch stops the run (exit 2), and the scope
+of that batch finds the second query for those `Hit`s, so the XML2 and JSON reports write its title there (rows
+`db.fqb.o3.dl.dom.pg.*`; `db.fqb.o3.dl.dom.pn.*` are `q_pdb1ab1_n0.faa`'s).
 
 `q_pdbonly_two.faa` (line RG-KB item 12-exc, review L1) holds two queries: `qd4`, the letters of `pdbonly`'s `1AB4` record
 (chain 65, which loads), whose best hit is that record, then `pdq`, the duplicated record's letters, whose best hit is
@@ -651,6 +656,9 @@ def main(ncbi_bin, names):
                                     (f"q_{name}_pdb1ab1.faa", other + pdb_query)):
             with open(os.path.join(HERE, query_file), "w") as f:
                 f.write(records)
+    with open(os.path.join(HERE, "q_pdb1ab1_gbn0.faa"), "w") as f:
+        f.write(pdb_query + ">gb|AB600001.1| the letters of pdbnorm's first record, named by a -db Hit of the first"
+                " query\n" + record_letters(seq, 0) + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1.fna"), "w") as f:
         f.write(">pdb|1AB1|A query title\n" + back(seq) + "\n")
     with open(os.path.join(HERE, "q_pdbn_minus.faa"), "w") as f:

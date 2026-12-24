@@ -1435,6 +1435,17 @@ pub(super) fn prefetch_reported_subjects(
     // (`HitLoads::reaches`; review 3 of line DBID pfoff-3, N1). The writer ends the run at that
     // report with its error.
     let prefetch_stop = prefetch_stop.filter(|span| hit_loads.prefetches(span.start));
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-423,489-490
+    // The reports that the walk made before the stop of a batch's prefetch, with their records, go
+    // to the round driver ahead of the stop's error (`PsiRoundIo::stop_walk`): a domain section of
+    // deltablast's rounds, which NCBI formats before round 1's prefetch, makes its held report's
+    // `-db` `Hit`s from them as from a call that returns (`psi_round::section_db_walk`).
+    // The walk's made reports, also for the makings that the batch loop leaves (below).
+    let walk_made = hit_loads.made();
+    if let Some(io) = reports.psi_round.filter(|_| prefetch_stop.is_some()) {
+        *io.stop_walk.lock().expect("the stopped call's walk") =
+            Some((walk_made.to_vec(), made_records.clone()));
+    }
     let title_reads = call_title_reads(args, live, batch_prefetch.limit());
     // The walks' `m_Ids` (`HitLoads::of_noted`), kept only for the records of psiblast's and
     // deltablast's call, below.
@@ -1979,7 +1990,7 @@ pub(super) fn prefetch_reported_subjects(
     }
     // The held reports that the batch loop did not make: at the call's epilog (after the last
     // PSSM's reads), and those of a call without listed subjects or whose loads write no text.
-    for made in hit_loads.made() {
+    for made in walk_made {
         arrive(made, made.at >= reported_lists.len())?;
     }
     // The run's records of the call's loads, on psiblast's and deltablast's calls, each answer's

@@ -10824,17 +10824,30 @@ impl CallReads {
     /// ([`CallReads::arrival_makes_held`]), in order: the first makes the held report of the
     /// `Hit`s that the calls before handed on (`held_in`; none: its epilog or a later call makes
     /// it), and each the report of the call's own reports before it that no earlier one made.
+    /// With no report given, arrival 0 where the walk makes that report as it enters the call's
+    /// first batch, whose prefetch stops the run ([`CallReads::stop_makes_first`]).
     pub fn held_arrivals(&self, reports: usize) -> impl Iterator<Item = usize> + '_ {
-        (0..reports).filter(|&report| self.arrival_makes_held(report))
+        (self.stop_makes_first(reports).then_some(0).into_iter())
+            .chain((0..reports).filter(|&report| self.arrival_makes_held(report)))
     }
 
     /// Whether a making of the call's walk of its `reports` takes the `Hit`s that the calls
     /// before handed on (`held_in`): the first arrival that makes the held report
     /// ([`CallReads::held_arrivals`]), or the making as the walk enters the call's first batch
-    /// ([`CallReads::held_made_first`]). Else they are still held where the call hands the
+    /// ([`CallReads::held_made_first`]; also where that batch's prefetch stops the run before any
+    /// report, [`CallReads::stop_makes_first`]). Else they are still held where the call hands the
     /// report on (`HitLoads::hand_held_on`, [`CallReads::later_found`]).
     pub fn makes_carried(&self, reports: usize) -> bool {
-        reports > 0 && (self.held_made_first || self.held_arrivals(reports).next().is_some())
+        (reports > 0 && self.held_made_first) || self.held_arrivals(reports).next().is_some()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-423,489-490
+    /// Whether the walk makes the held report that a result of another database made before this
+    /// call's prefetch ([`CallReads::held_made_first`]) where the prefetch of the call's first
+    /// batch stops the run before any of its `reports` (`stop`): as the walk enters that batch,
+    /// before the stop, at arrival 0 and in that batch's scope, as it does with a report there.
+    pub fn stop_makes_first(&self, reports: usize) -> bool {
+        reports == 0 && self.held && self.held_made_first && self.stop.is_some()
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
@@ -11562,9 +11575,26 @@ impl HitLoads {
         } else if let Some((batch, keys)) = &call.stop {
             // The stopping batch's prefetch, after the reports (`CallReads::stop`).
             walk.enter(*batch);
-            let answers = walk.bulk(keys.iter().filter_map(|&key| Some((key, parsed(key)?))));
-            for (key, answer) in answers {
-                loads.note_prefetched(*batch, key, answer);
+            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-423,489-490
+            // Where it is the call's first batch (no report given), a held report that a result
+            // of another database made before this call's prefetch (`CallReads::held_made_first`)
+            // still loads the `Hit`s handed on as the walk enters that batch, before its prefetch,
+            // as at the call's first report; a load there that ends the run comes before the stop.
+            if call.stop_makes_first(given) {
+                loads.make_held(
+                    (0, false),
+                    &mut pending,
+                    (run, call),
+                    (ended, &mut *walk),
+                    &parsed,
+                    (&mut loaded, &mut passed),
+                );
+            }
+            if !ended.get() {
+                let answers = walk.bulk(keys.iter().filter_map(|&key| Some((key, parsed(key)?))));
+                for (key, answer) in answers {
+                    loads.note_prefetched(*batch, key, answer);
+                }
             }
         } else if call.held {
             match call.held_end() {

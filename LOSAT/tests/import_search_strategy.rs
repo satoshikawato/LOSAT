@@ -16,7 +16,9 @@
 //! blastn runs are compared without the CL tag of their `@PG` line, which holds the program's
 //! own command line (NCBI's is removed from the frozen bytes, `F/f2/tools/freeze_b3.py`).
 //! A row with `{out}` (`O.*.out*`) writes its report to a file of `-out` and compares that file:
-//! whether an error leaves it, and what it holds.
+//! whether an error leaves it, and what it holds. A row with `{log}` (`E.*.log`) writes the run's
+//! messages to a file of `-logfile` and compares that file in place of the standard error, which
+//! stays empty.
 //!
 //! A strategy's subjects are searched once whatever `-num_threads` says (Owner 2026-11-20 F2-Q1
 //! "Q1=C"; NCBI prints every alignment once per thread or aborts): the runs at 2, 4 and 8 threads
@@ -87,8 +89,18 @@ fn run(case: &Case, threads: Option<&str>) -> Output {
 
 /// The file of `-out` of a row that names it (`{out}`), one per row and test process.
 fn out_file(case: &Case) -> Option<PathBuf> {
-    case.args.iter().any(|arg| arg == "{out}").then(|| {
-        let name = format!("losat_import_{}_{}", std::process::id(), case.name);
+    row_file(case, "{out}", "out")
+}
+
+/// The file of `-logfile` of a row that names it (`{log}`), one per row and test process.
+fn log_file(case: &Case) -> Option<PathBuf> {
+    row_file(case, "{log}", "log")
+}
+
+/// The file that the word `word` of a row stands for, named with `kind`.
+fn row_file(case: &Case, word: &str, kind: &str) -> Option<PathBuf> {
+    case.args.iter().any(|arg| arg == word).then(|| {
+        let name = format!("losat_import_{}_{}.{kind}", std::process::id(), case.name);
         std::env::temp_dir().join(name)
     })
 }
@@ -103,6 +115,7 @@ fn command(case: &Case, threads: Option<&str>) -> Command {
         .arg(&case.program)
         .args(case.args.iter().map(|arg| match arg.as_str() {
             "{out}" => out_file(case).expect("the file of {out}").into(),
+            "{log}" => log_file(case).expect("the file of {log}").into(),
             _ => std::ffi::OsString::from(arg.replace("{ss}", ss)),
         }))
         .stdin(Stdio::null());
@@ -159,6 +172,11 @@ fn check(case: &Case, threads: Option<&str>) {
             case.name
         );
         output.stdout = written.unwrap_or_default();
+    }
+    if let Some(path) = log_file(case) {
+        assert!(output.stderr.is_empty(), "{}: standard error", case.name);
+        output.stderr = std::fs::read(&path).expect("the file of -logfile");
+        let _ = std::fs::remove_file(&path);
     }
     let sam = case
         .args

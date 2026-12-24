@@ -2,7 +2,9 @@
 
 NCBI BLAST+ 2.17.0's unit-test domain databases (public domain, `c++/src/algo/blast/unit_tests/api/data`): `deltatest`
 (three serpin domains, with `.freq`, `.wcounts`, `.obsr`) and `deltatest_nocbs` (the same without `.freq`); `prof_rps` is
-an RPS-only database (no `.wcounts`, `.obsr`); `dbs` is a protein database of 380 kB (`dbs.faa`) that the queries search;
+an RPS-only database (no `.wcounts`, `.obsr`; NCBI's error of the missing `.wcounts` comes also where a query of X only
+is read with others, row `db.dl.rpsonly.xs.6` of line RL4 item deltablast-rpsdb-nomatrix-row, 2026-12-23); `dbs` is a
+protein database of 380 kB (`dbs.faa`) that the queries search;
 `q_*.faa`, `serpin3.faa`, `multi.faa` are queries and `subj_*.faa` subject sets. The rows `db.dl.*` of
 `../../db_search_manifest/deltablast.tsv` run `deltablast -db tests/db_search/delta/dbs -rpsdb tests/db_search/delta/deltatest`.
 
@@ -67,3 +69,7 @@ Line RL4 item rps-later-batch-search-refusal-reports (2026-12-24) adds `dl0.pal`
 `LENGTH 0` (as `../rps/l0rps.pal` of `rps_mini`): the domain search reads the volume as 3 concatenated positions,
 below its 1095 rows, where NCBI BLAST+ 2.17.0's interval tree splits a node without end and LOSAT refuses the query
 batch (rows `db.dl.rps.*` of `../../db_search_manifest/deltablast.tsv`, with `-db tests/db_search/paja`).
+
+`pd_ord_sp_o7.faa` (2026-12-24): the first record of `subj_serpin.faa` (`s1 serpin variant a`, 369 letters) named
+`gnl|BL_ORD_ID|7 s1 serpin variant a`, a `-subject` record that `-parse_deflines` reads as its own sequence (rows
+`db.pd.ord.dl.*` of `tests/db_search_manifest/deltablast.tsv`).

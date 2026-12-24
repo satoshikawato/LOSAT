@@ -4920,7 +4920,14 @@ pub(super) fn located_loads(
     queries: &[QueryEntry<'_>],
     subjects: &[Bioseq<'_>],
 ) -> Result<(Vec<usize>, Vec<u8>)> {
-    let load_names = load_names(inputs.database.is_some(), queries, &[], &[], inputs.seq_ids);
+    // No Seq-align is walked here: the reader's fact decides nothing.
+    let load_names = load_names(
+        inputs.database.is_some(),
+        queries,
+        &[],
+        &[],
+        SeqIdsRead::ANY,
+    );
     let scope = ScopeBioseqs::new(queries, subjects, inputs.loaders, load_names);
     let mut lookups = QueryLookups::new();
     let mut found = Subjects::default();

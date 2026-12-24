@@ -311,10 +311,6 @@ struct PlannedQuery<'a> {
     /// Without a sort, the Seq-aligns that NCBI's alignment display takes under `-num_alignments`
     /// (`aligns[..shown_end]`, `PruneSeqalign`, `prune_end`): the runs before `-num_alignments`,
     /// and a Disc-seg that the count reaches past them.
-    #[expect(
-        dead_code,
-        reason = "the query-anchored cut (D43-discqa steps 6 and 8) reads it"
-    )]
     shown_end: usize,
     runs: Vec<u32>,
     /// The query of each Seq-align (`ScopeBioseqs::row_query`, an index of `QueryLookups::entry`),
@@ -536,6 +532,15 @@ impl PlannedQuery<'_> {
     /// those, else up to the Disc-segs that the count passes.
     fn shown_runs(&self) -> usize {
         shown_runs(&self.align_s_idx, self.shown_end)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1561
+    /// The `-num_alignments` `num_alignments` of the query's writer (`QueryGroup::aligned`): the
+    /// hits of NCBI's alignment display (`shown_runs`), which shows every Seq-align of its pruned
+    /// set (no count of its own), so also the Disc-segs past `num_alignments` that the prune
+    /// keeps. Without them, `num_alignments`.
+    fn num_alignments(&self, num_alignments: usize) -> usize {
+        num_alignments.max(self.shown_runs())
     }
 
     /// Whether the report never converts the Seq-align `i` of the query (`placeholders`, else
@@ -1437,6 +1442,8 @@ pub(super) fn print_object(
             &mut end,
         );
         let anchored_unsorted = view != PairwiseView::Pairwise && !sort.sorts();
+        // The hits of the Seq-aligns that NCBI's display shows (`PlannedQuery::shown_runs`).
+        let display_runs = shown_runs(&align_s_idx, shown_end);
         let parts = parts.and_then(|parts| {
             if anchored_unsorted {
                 refuse_split_run(&align_s_idx, shown_end)?;
@@ -1455,7 +1462,7 @@ pub(super) fn print_object(
         // NCBI's query-anchored rows mix only the Seq-aligns that its display shows (without a
         // sort, those of the runs before `shown_runs`).
         let mixed_runs = if anchored_unsorted {
-            shown_runs(&align_s_idx, shown_end)
+            display_runs
         } else {
             usize::MAX
         };

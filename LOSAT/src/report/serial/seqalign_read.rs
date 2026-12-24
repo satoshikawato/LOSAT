@@ -1544,13 +1544,6 @@ impl<'a> ReadAlign<'a> {
     /// the Seq-align (`ExtractSeqalignSetFromDiscSegs`): each Seq-align of the `disc` set, one
     /// level, in order (a part that is itself discontinuous stays one Seq-align of variant
     /// `disc`); none for every other variant.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the plan of the parts (D43-discqa step 4) reads them"
-        )
-    )]
     pub(crate) fn disc_parts(&self) -> impl Iterator<Item = ReadAlign<'a>> + 'a {
         let segs = (self.segs_variant == SegsVariant::Disc).then(|| self.segs_view());
         segs.into_iter().flat_map(V::items).map(ReadAlign::of)

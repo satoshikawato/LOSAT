@@ -5976,7 +5976,12 @@ pub(crate) fn description_line_refusal(
 /// LOSAT does not write as NCBI, the sequences whose description lines its report shows
 /// (`described`, by rank: `pairwise::blastp_described_subjects`, the first `-num_descriptions`); a
 /// sequence below `-num_descriptions` prints no line and is not refused (review 1 of line RG-KB
-/// item 12, R1). Nothing is asked where no sequence has such a line. The `-subject` records go
+/// item 12, R1). Nothing is asked where no sequence has such a line. Nor of a sequence that no
+/// report of the run loads (`load_of` gives `HitLoad::Unread`): the reports that the run makes
+/// load each sequence whose description line they print (`HitLoads`, `PairwiseReads::subjects`),
+/// and NCBI's application ends at a report's load that throws, so a sequence that only the reports
+/// after it describe has no line (line RG-XT item X7-2h-U12, a twin of U10G's KNOWN 1; row
+/// `db.runend.bp.lng.0`). The `-subject` records go
 /// through the same refusals (`refuse_described_records`). `protein`: whether the lines are those
 /// of a protein program's subjects (`description_line_refusal`); `program`: the name in the
 /// refusal (the running application's, also where it runs another program's strategy).
@@ -6041,7 +6046,9 @@ fn described_refusal(
         .enumerate()
         .filter_map(|(rank, subject)| {
             let rank = u32::try_from(rank).ok()?;
-            description_line_refusal(subject.as_deref()?, load_of(rank), protein)
+            let load = Some(load_of(rank))
+                .filter(|&load| load != crate::report::db_subject::HitLoad::Unread)?;
+            description_line_refusal(subject.as_deref()?, load, protein)
                 .map(|reason| (rank, reason))
         })
         .collect();

@@ -4546,7 +4546,9 @@ fn a_load_whose_bioseq_build_throws_adds_its_handle() {
 // The description line of a sequence whose Bioseq the scope does not get prints, with
 // `-show_gis`, a GI that NCBI never sets; a description id longer than 65 bytes pads the line
 // without end. Both are refused only for a sequence whose line a report prints (the first
-// `-num_descriptions`; review 1 of line RG-KB item 12, R1).
+// `-num_descriptions`; review 1 of line RG-KB item 12, R1), and that a report of the run loads:
+// NCBI's run never makes the reports after the one whose load ended it, which alone describe a
+// sequence that no load reads (line RG-XT item X7-2h-U12, row `db.runend.bp.lng.0`).
 #[test]
 fn a_description_line_is_refused_only_where_a_report_prints_it() {
     use crate::algorithm::common::database::{
@@ -4572,22 +4574,29 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
         Some(std::sync::Arc::new(served)),
         Some(std::sync::Arc::new(unserved)),
     ];
-    let refuse = |described: Vec<u32>| {
+    let refuse_after = |described: Vec<u32>, load: HitLoad| {
         refuse_described_lines(
             1,
             |_| vec![0, 1],
             |_| Ok(described.clone()),
             &parsed,
-            |_| HitLoad::Loaded,
+            |_| load,
             crate::seqdb::Oid::of_unrestricted,
             true,
             "BLASTP",
         )
     };
+    let refuse = |described: Vec<u32>| refuse_after(described, HitLoad::Loaded);
     // `-num_descriptions 1`: rank 1 prints no line.
     assert!(refuse(vec![0]).is_ok());
     assert!(refuse(vec![]).is_ok());
     let error = refuse(vec![0, 1]).unwrap_err().to_string();
+    assert!(error.contains("never sets"), "{error}");
+    // No report of the run loads them: no line is printed.
+    assert!(refuse_after(vec![0, 1], HitLoad::Unread).is_ok());
+    let error = refuse_after(vec![0, 1], HitLoad::Throws)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("never sets"), "{error}");
     // The `-subject` records whose ids `-parse_deflines` read, by subject index: the same rule
     // (review 2 of line RG-KB item 12, N2; `-num_descriptions 0` prints no line).

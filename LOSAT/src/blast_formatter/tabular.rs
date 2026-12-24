@@ -5322,9 +5322,12 @@ impl<'p> PrePass<'p, '_, '_> {
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
         // `slen` of a row without the subject block (a row with it has left above):
-        // `sequence::GetLength` by the Seq-align id loads the subject, outside any `catch`.
-        if let (Some(exception), true) = (thrown, spec.has(TabularField::SubjectLength)) {
-            return Err(thrown_end(exception));
+        // `sequence::GetLength` by the Seq-align id loads the subject, outside any `catch`. The
+        // fields are read only for such a subject: a row of any other subject pays one test.
+        if let Some(exception) = thrown {
+            if spec.has(TabularField::SubjectLength) {
+                return Err(thrown_end(exception));
+            }
         }
         // `GetDenseg` of discontinuous segments throws where the counts' block opens
         // (`tabular.cpp:932-933`), before `CAlnVec` reads the query row's letters.

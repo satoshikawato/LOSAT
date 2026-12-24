@@ -177,8 +177,8 @@ pub(crate) struct ErrorAfterBatchReports {
     pub(crate) prefetch_posts: crate::report::diag_log::Posts,
     /// deltablast's walk of `-db` that the failing call made before it failed, where it makes the
     /// report that a domain section formatted before the failure made
-    /// (`blastp::held_report::MadeFirstWalk`, `with_made_first_walk`); `None` elsewhere.
-    pub(crate) made_first_walk: Option<crate::algorithm::blastp::held_report::MadeFirstWalk>,
+    /// (`blastp::MadeFirstWalk`, `with_made_first_walk`); `None` elsewhere.
+    pub(crate) made_first_walk: Option<crate::algorithm::blastp::MadeFirstWalk>,
 }
 
 impl ErrorAfterBatchReports {
@@ -317,7 +317,7 @@ impl ErrorAfterBatchReports {
     #[inline(never)]
     pub(crate) fn with_made_first_walk(
         error: anyhow::Error,
-        walk: Option<crate::algorithm::blastp::held_report::MadeFirstWalk>,
+        walk: Option<crate::algorithm::blastp::MadeFirstWalk>,
     ) -> anyhow::Error {
         let Some(walk) = walk else {
             return error;

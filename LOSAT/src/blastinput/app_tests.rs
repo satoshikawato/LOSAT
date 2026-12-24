@@ -650,7 +650,7 @@ fn html_links_names_registry_posts_and_refusals_by_application() {
 /// with it).
 #[test]
 fn a_failure_keeps_the_walk_that_its_call_made() {
-    use crate::algorithm::blastp::held_report::MadeFirstWalk;
+    use crate::algorithm::blastp::MadeFirstWalk;
     let walk = || {
         Some(MadeFirstWalk {
             made: vec![crate::report::db_subject::HeldMade {

@@ -1,8 +1,9 @@
 // The focus on a button that leaves in its component's own update (WA2-AX-04): a Cancel that goes as its job ends, a
 // button that another comes in place of. The focus was in the component as the update started and is on the page's body
 // (or nowhere) after it: the button took it away, and the component's `lost` puts it where the page goes on (a button,
-// the parent's `focus-lost`, or `holdFocus` on what stays). A handler that changes the page itself waits for nextTick
-// instead (MakeDatabase's make, SourceCard's rewrite).
+// the parent's `focus-lost`, or `holdFocus` on what stays; in a list whose row leaves with its Remove, `inListRow`). A
+// handler that changes the page itself waits for nextTick instead (MakeDatabase's make, SourceCard's rewrite,
+// InputPanel's removeSource).
 import { onBeforeUnmount, onBeforeUpdate, onUpdated, type Ref } from 'vue';
 
 interface KeepOptions {
@@ -42,6 +43,34 @@ export function useKeepFocus<Held>(
       const now = held();
       if (now !== undefined) lost(now);
     });
+}
+
+/**
+ * The control that takes the place of a list row's own as the row leaves with its press (an input's or a file's
+ * Remove): `control` (a selector) of the row now at the row's index `at`, else of the last row; undefined when no row
+ * is left, and the button that opens the list's files takes it. InputPanel's removeSource and the lists' useKeepFocus
+ * (`inListRow`) go by this one rule.
+ */
+export function rowControl(list: Element | null | undefined, at: number, control: string): HTMLElement | undefined {
+  const rows = list?.isConnected === true ? list.children : undefined;
+  if (rows === undefined || rows.length === 0) return undefined;
+  return rows[Math.min(at, rows.length - 1)]?.querySelector<HTMLElement>(control) ?? undefined;
+}
+
+/**
+ * useKeepFocus's `within` for the list of `list` (a template ref) whose rows leave with their own Remove: undefined
+ * when the focus is in no row; else, as the update starts, the row's index, and after it the target: `rowControl`,
+ * else `after` (the button that opens the list's files).
+ */
+export function inListRow(
+  list: Readonly<Ref<HTMLElement | null | undefined>>,
+  control: string,
+  after: () => HTMLElement | null | undefined,
+): (focus: Element) => (() => HTMLElement | null | undefined) | undefined {
+  return (focus) => {
+    const at = Array.from(list.value?.children ?? []).findIndex((row) => row.contains(focus));
+    return at < 0 ? undefined : () => rowControl(list.value, at, control) ?? after();
+  };
 }
 
 /**

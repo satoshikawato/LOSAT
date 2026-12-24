@@ -52,6 +52,7 @@ import ParameterField from './ParameterField.vue';
 import { REFUSAL_ID, refusedMark } from './refusal';
 import RegionPicker from './RegionPicker.vue';
 import SourceCard from './SourceCard.vue';
+import { rowControl, useKeepFocus } from './useKeepFocus';
 
 const props = defineProps<{ draft: SearchDraft; state: DraftState; role: InputRole; subjectDatabase: SubjectDatabase }>();
 const formModel = computed(() => searchFormModel(props.draft, props.state));
@@ -65,6 +66,8 @@ const openButton = ref<HTMLButtonElement>();
 const sourceItems = ref<HTMLElement>();
 const fetchButton = ref<HTMLButtonElement>();
 const fetchGroupList = ref<HTMLElement>();
+const queryFilePick = ref<HTMLElement>();
+const dbFilters = ref<HTMLElement>();
 
 /**
  * Removes an input; the focus goes to the input that takes its place in the list, or to "Open FASTA
@@ -74,9 +77,21 @@ async function removeSource(key: string): Promise<void> {
   const at = roleState.value.sources.findIndex((source) => source.key === key);
   props.draft.removeSource(props.role, key);
   await nextTick();
-  const buttons = sourceItems.value?.querySelectorAll<HTMLButtonElement>('.source-remove');
-  (buttons?.[Math.min(at, buttons.length - 1)] ?? openButton.value)?.focus();
+  (rowControl(sourceItems.value, at, '.source-remove') ?? openButton.value)?.focus();
 }
+
+/**
+ * The query file's Remove (-in_msa, -in_pssm) and a database filter file's Remove go as they are pressed: the focus on
+ * one of them goes to the first button of its row, which chooses a file again (Choose MSA file…, Choose PSSM file…,
+ * Choose file…), and not to the page's body (WA2-AX-04).
+ */
+useKeepFocus(
+  (focus) => {
+    if (queryFilePick.value?.contains(focus) === true) return queryFilePick.value;
+    return dbFilters.value?.contains(focus) === true ? (focus.closest<HTMLElement>('.file-pick') ?? undefined) : undefined;
+  },
+  (row) => row.querySelector<HTMLElement>('button')?.focus(),
+);
 
 /**
  * Puts each accession of the box on its own line (WA2-OP-04): the pasted input's card goes, and the
@@ -457,7 +472,7 @@ function onDrop(event: DragEvent): void {
           />
         </div>
         <div class="db-picker" data-testid="query-file-picker">
-          <div class="db-picker-actions">
+          <div ref="queryFilePick" class="db-picker-actions">
             <button type="button" data-testid="query-file-choose" @click="queryFileInput?.click()">
               {{ state.queryFile.file ? 'Change file…' : state.querySource === 'msa' ? 'Choose MSA file…' : 'Choose PSSM file…' }}
             </button>
@@ -571,7 +586,7 @@ function onDrop(event: DragEvent): void {
 
       <ParameterField v-for="field in codeFields" :key="field.flag" :model="formModel" :field="field" />
 
-      <details class="db-filters" :open="dbFiltersOpen" data-testid="subject-db-filters" @toggle="onDbFiltersToggle">
+      <details ref="dbFilters" class="db-filters" :open="dbFiltersOpen" data-testid="subject-db-filters" @toggle="onDbFiltersToggle">
         <summary data-testid="subject-db-filters-toggle">
           Database masking and filters
           <span v-if="activeDbFilterCount > 0" class="muted" data-testid="subject-db-filters-count">({{ activeDbFilterCount }} set)</span>

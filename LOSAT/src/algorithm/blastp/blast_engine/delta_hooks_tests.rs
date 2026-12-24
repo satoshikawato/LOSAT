@@ -205,7 +205,10 @@ fn a_failed_domain_search_ends_with_its_own_exception_after_the_lists_lines() {
     assert_eq!((native.exit, native.message), (255, get_id().message));
     assert!(diagnostics.is_empty());
     // The failed read of a header built the list: its lines, then the exception.
-    assert!(seqdb.deflines(0).is_err());
+    assert!(matches!(
+        seqdb.read_header(0),
+        Err(crate::seqdb::SeqDbError::Ncbi(_))
+    ));
     let error = super::domain_search_error(batch_error(), &seqdb, &mut diagnostics, None).unwrap();
     assert_eq!(
         NativeError::caught(&error).map(|native| native.exit),

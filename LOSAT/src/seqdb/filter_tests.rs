@@ -1341,7 +1341,7 @@ fn a_failed_filtered_header_read_marks_the_oid_list_built() {
         db.take_cerr().is_empty(),
         "no line before the list's first use"
     );
-    let error = db.deflines(0).unwrap_err();
+    let error = db.read_header(0).unwrap_err();
     assert!(
         matches!(error, crate::seqdb::SeqDbError::Ncbi(_)),
         "{error:?}"

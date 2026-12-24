@@ -57,6 +57,8 @@ not-a-site	FoundShown::walk_again	a reset of the read position of FoundShown's s
 not-a-site	FoundFrom::in_scope	a builder of the view (FoundFrom) of one report's scope: outfmt 5 reads the run's notes where a call keeps the two scopes apart (decision KB-65-PERFMT); asks nothing (the lookups made through the view count where they are made)	#2011
 not-a-site	FoundShown::keeps_scopes_apart	a getter: whether the call keeps the run's scope's notes apart from one batch's (decision KB-65-PERFMT, review rv2011b H1); asks no scope and decides no holder	#2011
 not-a-site	FoundShown::views_read	a builder of the views (FoundFrom) of the notes that the reports of a walk read, one per scope that they keep (review rv2011b M1); asks nothing (the lookups made through the views count where they are made)	#2011
+not-a-site	FoundShown::first_reports	a getter of the run's first reports noted so far (FirstReports, decision KB-84-2011-B1), which a caller whose calls each hold a FoundShown of their own carries to the next call; asks no scope and decides no holder (the walks' lookups count where they are made)	#2011
+not-a-site	FoundShown::with_first_reports	a setter that gives a call's FoundShown the run's first reports noted by the calls before (FirstReports, decision KB-84-2011-B1); asks no scope and decides no holder (the walks' lookups count where they are made)	#2011
 not-a-site	GeneratedQueries::with_records	a builder attaching batch records for found queries; asks nothing	feature/rg-xt-x72b
 not-a-site	BatchQueries::with_records	a builder attaching batch records for found queries; asks nothing	feature/rg-xt-x72b
 not-a-site	QueryScope::add	a builder of an owner's keys; std's name (about 940 calls of other types)	-

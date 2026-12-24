@@ -904,6 +904,50 @@ impl FoundShown {
         FirstReports::held_span(first, span, batch_span_of)
     }
 
+    /// Whether a query that NCBI's scope holds at the first lookup of a reported sequence (from
+    /// `span`'s first to the end of the batch of `first`, the run's first searched query that
+    /// reports it: [`FirstReports::held_span`]) finds it by the reported keys `keys`, where the
+    /// run's scope (`scopes`) of the searched query `query` finds a later batch's query by the
+    /// Seq-align id itself ([`check`]): NCBI then searches the Bioseq that the lookup took in that
+    /// later query's place. The walk reads the held queries that the caller gives (`known`,
+    /// `record`, as [`Self::span_find`]'s); of an earlier batch than those, the scope's weak find
+    /// of an earlier batch or of several queries, whose batches it does not tell
+    /// (`QueryFinds::found_weakly`). A first lookup in an earlier call was taken apart by that
+    /// call's check, for the same later query: `false` here.
+    fn held_at_first_lookup<'r>(
+        &mut self,
+        (query, first): (usize, usize),
+        (span, known): (std::ops::Range<usize>, std::ops::Range<usize>),
+        (record, skipped): (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            &SkippedOf<'_, 'r>,
+        ),
+        scopes: &crate::blastinput::query_batch::QueryScopes,
+        keys: &crate::seqid::relation::ReportedKeys,
+    ) -> bool {
+        let held = FirstReports::held_span(first, span, |query| scopes.batch_span_of(query));
+        if held.end <= known.start {
+            return false;
+        }
+        let walked = held.start.max(known.start)..held.end;
+        let unwalked = held.start < walked.start
+            && scopes
+                .of_query(query)
+                .found_weakly(keys)
+                .is_some_and(|weak| {
+                    matches!(
+                        scopes.batch_of_find(query, weak),
+                        BatchOfFind::Earlier | BatchOfFind::Untold
+                    )
+                });
+        unwalked
+            || !matches!(
+                self.span_find(walked, known, (record, skipped), |holders| holders
+                    .found(keys)),
+                Ok(None)
+            )
+    }
+
     /// Notes that the searched query `query` reports the sequence `ordinal`
     /// ([`FirstReports::noted`]); returns the run's first searched query that reports it.
     fn first_report(&mut self, ordinal: u32, query: usize) -> usize {
@@ -3748,13 +3792,13 @@ pub(crate) fn check(
     // `x_ClearCacheOnNewData` resolves again only the handles without a Bioseq; the lookup is the
     // batch's prefetch, blast_aux.cpp:1111 `LoadSequencesToScope`; blast_format.cpp:2296-2313
     // keeps the scope for outfmt 5 alone) and searches the Bioseq that it took then in the later
-    // query's place: a query that it held then (`first_held`; probe `pir_blastp_b1_f5` of
-    // `m87/fx2011x`, blastp, blastn, tblastx and psiblast with `BATCH_SIZE=1`: the later query
-    // `pir|KCPIR7| later` is written as `pir||KCPIR7 reporting`), which LOSAT refuses, else the
-    // sequence itself, which passes only as that query's own record (`own_record_of_another_batch`).
+    // query's place: a query that it held then (`FoundShown::held_at_first_lookup`; probe
+    // `pir_blastp_b1_f5` of `m87/fx2011x`, blastp, blastn, tblastx and psiblast with
+    // `BATCH_SIZE=1`: the later query `pir|KCPIR7| later` is written as `pir||KCPIR7 reporting`),
+    // which LOSAT refuses, else the sequence itself, which passes only as that query's own record
+    // (`own_record_of_another_batch`).
     let later_own_id = batch == BatchOfFind::Later && !found.weak();
-    let first_held = later_own_id
-        .then(|| FirstReports::held_span(first, span.clone(), |query| scopes.batch_span_of(query)));
+    let later_span = later_own_id.then(|| span.clone());
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
     let kept = several_kept_refused(named, run, batch);
     let noted = (run.shows() && found_load_effect(run, subject).is_none() && !kept).then(|| {
@@ -3818,35 +3862,16 @@ pub(crate) fn check(
     // of one query of another batch that is the sequence's own record, which every report shows
     // as the sequence itself (`own_record_of_another_batch`). A later batch's query found by the
     // Seq-align id itself is that only where no query that NCBI's scope holds at the sequence's
-    // first lookup finds it (`first_held`), else NCBI searches that held query in its place, also
-    // where LOSAT notes the held find (`later_own_id`). The walk reads the held queries that the
-    // caller gives (`run.known`); a held query of an earlier batch than those, the scope's weak
-    // find of an earlier batch or of several queries (`QueryFinds::found_weakly`, which tells no
-    // holders' batches). A first lookup of an earlier call was taken apart by that call's check,
-    // for the same later query: nothing held finds it here.
-    let held_takes_later = first_held.is_some_and(|held| {
-        let known = run.known.clone();
-        if held.end <= known.start {
-            return false;
-        }
-        let walked = held.start.max(known.start)..held.end;
-        let unwalked = held.start < walked.start
-            && scopes
-                .of_query(query)
-                .found_weakly(keys)
-                .is_some_and(|weak| {
-                    matches!(
-                        scopes.batch_of_find(query, weak),
-                        BatchOfFind::Earlier | BatchOfFind::Untold
-                    )
-                });
-        unwalked
-            || !matches!(
-                seen.span_find(walked, known, (&record, run.skipped), |holders| {
-                    holders.found(keys)
-                }),
-                Ok(None)
-            )
+    // first lookup finds it (`FoundShown::held_at_first_lookup`), else NCBI searches that held
+    // query in its place, also where LOSAT notes the held find (`later_own_id`).
+    let held_takes_later = later_span.is_some_and(|span| {
+        seen.held_at_first_lookup(
+            (query, first),
+            (span, run.known.clone()),
+            (&record, run.skipped),
+            scopes,
+            keys,
+        )
     });
     if !held_takes_later
         && own_record_of_another_batch(named, (subject, ordinal), (found, batch), run.other_batches)

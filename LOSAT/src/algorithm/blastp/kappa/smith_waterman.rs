@@ -1,5 +1,5 @@
 //! BLASTP's Smith-Waterman redo of one match (`-use_sw_tback`; series RG, item X4): core's match
-//! body with a square matrix (`core::composition_adjustment::smith_waterman_match`, NCBI's
+//! body with a square matrix (`algorithm::pssm_search::smith_waterman_match`, NCBI's
 //! `Blast_RedoOneMatchSmithWaterman`), called with BLASTP's protein windows, its scaled block and its
 //! heaps. The steps after it (`s_HSPListFromDistinctAlignments`, the reap,
 //! `s_HitlistEvaluateAndPurge`, the normalization and the identities) are the X-drop redo's
@@ -15,9 +15,9 @@ use crate::core::composition_adjustment::redo_alignment::{
     BlastRedoAlignParams, BlastRedoOneMatchResult,
 };
 // The match body, its memory and its two ends are core's, one owner for BLASTP's and TBLASTN's
-// redo (`core::composition_adjustment::smith_waterman_match`), as are the answers of its heap test
+// redo (`algorithm::pssm_search::smith_waterman_match`), as are the answers of its heap test
 // and the state from which a match whose test was left open resumes.
-pub(crate) use crate::core::composition_adjustment::smith_waterman_match::{
+pub(crate) use crate::algorithm::pssm_search::smith_waterman_match::{
     SwHeapAnswer, SwMatchResume, SwMatchScratch,
 };
 
@@ -49,7 +49,7 @@ pub(crate) fn redo_one_match_smith_waterman<'seq>(
     kept: &mut Option<Box<SwMatchResume>>,
     scratch: &mut SwMatchScratch,
 ) -> Result<BlastRedoOneMatchResult> {
-    crate::core::composition_adjustment::smith_waterman_match::redo_one_match_smith_waterman_from(
+    crate::algorithm::pssm_search::smith_waterman_match::redo_one_match_smith_waterman_from(
         incoming_aligns,
         params,
         lambda,

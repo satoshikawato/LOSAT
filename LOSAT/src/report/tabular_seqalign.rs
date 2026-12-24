@@ -17,7 +17,6 @@
 //! (`query_anchored::aln_vec::AlnMap`: the lengths, the rows' letters translated on a row of width
 //! 3 with the formatter's genetic codes, and the coordinates and frames).
 
-use crate::algorithm::tblastx::report::DisplayCode;
 use crate::core::subject_pos::AlignRow;
 use crate::ncbi_exception::NcbiException;
 use crate::report::archive::read::queries::seq_vector::SeqMap;
@@ -25,6 +24,7 @@ use crate::report::archive::read::Stop;
 use crate::report::query_anchored::aln_vec::{
     AlnMap, MapBuffers, TranslateNaToAa, UnknownGeneticCode, WideRows,
 };
+use crate::report::query_anchored::DisplayCode;
 use crate::report::query_anchored::{pair_plus, Denseg, SeqKey, Sequences};
 use crate::report::serial::seqalign::{
     translate_na_to_aa_exception, unknown_genetic_code_exception, Strand,
@@ -916,7 +916,7 @@ const QCOVUS_AFTER_DENDIAG: &str = "qcovus of a subject whose first Seq-align is
 /// first's ranges are read in every form, discontinuous segments too). The ranges are BLASTN's
 /// (`algorithm::blastn::tabular`).
 pub(crate) fn uniq_seq_coverage(group: &[ReadAlign<'_>]) -> Result<u32, ReadStop> {
-    use crate::algorithm::blastn::tabular::{RangeCollection, SeqRange};
+    use crate::utils::range_coll::{RangeCollection, SeqRange};
     let Some((first, rest)) = group.split_first() else {
         return Ok(0);
     };

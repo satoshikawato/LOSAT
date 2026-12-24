@@ -124,10 +124,6 @@ pub(crate) fn check_in(
 }
 
 pub(crate) use archive::{archive_databases, ArchiveDatabases};
-pub(crate) use formatting::{
-    formats_before_database, reads_subject_sequences, DatabaseReads, SubjectReads,
-};
-pub(crate) use search_program::ProgramType;
 
 // No NCBI counterpart: the `-logfile` check (`report::log_inputs::db_use`, line WQA D35, WQA
 // DECISIONS 62) reads what the run's formats look up in the taxonomy name database, as the native
@@ -137,7 +133,7 @@ pub(crate) use search_program::ProgramType;
 /// the same number in `archive`, `organism.rs` looks each subject's taxids up) and the tabular
 /// reports with the plural names (`TabularSpec::looks_up_every_taxid`). The reports that read a
 /// database's subjects look their names up as they read them (`seqdb::DbUse` of
-/// [`reads_subject_sequences`]).
+/// [`reads_subject_sequences`](crate::seqdb::db_use::reads_subject_sequences)).
 pub(crate) fn outfmt_looks_up_every_taxid(value: &[u8]) -> bool {
     crate::blastinput::app::parse_formatting_string(value).is_ok_and(|choice| {
         choice.number == crate::blastinput::app::output_format::TAX_FORMAT

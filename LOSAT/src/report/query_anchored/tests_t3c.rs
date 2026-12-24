@@ -9,7 +9,7 @@
 
 use super::tests_t3b::{hit, ops_of_btop};
 use super::*;
-use crate::algorithm::tblastx::report::DisplayCode;
+use crate::report::query_anchored::DisplayCode;
 use crate::report::serial::seqalign::Segments;
 
 /// The probes' sequences by name.

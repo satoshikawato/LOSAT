@@ -4856,11 +4856,11 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
     fn subject_masks(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<Mask>) {}
 
-    fn query_genetic_code(&self) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
+    fn query_genetic_code(&self) -> Option<crate::report::query_anchored::DisplayCode> {
         self.codes.display(0)
     }
 
-    fn subject_genetic_code(&self) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
+    fn subject_genetic_code(&self) -> Option<crate::report::query_anchored::DisplayCode> {
         self.codes.display(1)
     }
 

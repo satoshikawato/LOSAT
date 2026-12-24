@@ -4,6 +4,7 @@
 //! score of 0; and random matches for the redo resumed at a heap test left open.
 
 use super::*;
+use crate::algorithm::pssm_search::smith_waterman_match::{SwRedoEndless, SwRedoFailed};
 use crate::config::ScoringMatrix;
 use crate::core::composition_adjustment::adjust_scores::{build_matrix_info, read_aa_composition};
 use crate::core::composition_adjustment::redo_alignment::{
@@ -11,7 +12,6 @@ use crate::core::composition_adjustment::redo_alignment::{
     BlastCompoAlignmentContext, BlastCompoGappingParams, BlastCompoSequenceData,
     BlastCompoSequenceRange, BlastRedoRangeResult, EMatrixAdjustRule,
 };
-use crate::core::composition_adjustment::smith_waterman_match::{SwRedoEndless, SwRedoFailed};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::utils::matrix::aa_char_to_ncbistdaa;
 
@@ -184,7 +184,7 @@ fn run_from(
     let mut scratch = SwMatchScratch::new();
     let mut kept = None;
     let unadjusted = (!params.uses_composition_based_stats()).then(|| {
-        crate::core::composition_adjustment::smith_waterman_match::unadjusted_square_matrix(
+        crate::algorithm::pssm_search::smith_waterman_match::unadjusted_square_matrix(
             ScoringMatrix::Blosum62,
         )
     });

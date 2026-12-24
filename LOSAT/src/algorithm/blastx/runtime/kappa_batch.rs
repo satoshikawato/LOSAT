@@ -22,8 +22,8 @@ use super::{x_bx_par_rule, x_inner_serial, x_kappa_workers, x_speculate_match, X
 use crate::algorithm::blastx::kappa::{sw_batch_failed, sw_endless};
 use crate::algorithm::blastx::x_timing::{self, End as XEnd};
 use crate::algorithm::common::database::{FetchMarks, FetchedUtf8, Utf8Read};
+use crate::algorithm::pssm_search::smith_waterman_match::SwBatchStatus;
 use crate::blastinput::app::ErrorAfterBatchReports;
-use crate::core::composition_adjustment::smith_waterman_match::SwBatchStatus;
 
 /// No NCBI counterpart (scheduling only): EXPERIMENT (LOSAT_X_BXREDOFLOW, in the strict set: on
 /// unless `=0`), the matches redone ahead as a flow instead of in fork-join batches (see

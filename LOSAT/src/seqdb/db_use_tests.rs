@@ -182,7 +182,7 @@ fn an_entry_batch_file_is_not_read_by_the_use() {
         reads(&id_reads(read.resolved(), false, &complete), Yes),
         ["ni", "nd"]
     );
-    let none = batch.with_entry_batch(crate::blastdbcmd::EntryKinds::default());
+    let none = batch.with_entry_batch(super::EntryKinds::default());
     assert_eq!(
         reads(&id_reads(none.resolved(), false, &complete), Yes),
         Vec::<&str>::new()

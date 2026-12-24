@@ -1685,7 +1685,7 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
                       masks: QueryMasks,
                       batches: &[&[u8]]|
      -> anyhow::Result<Vec<(usize, super::RepeatQuery)>> {
-        use crate::algorithm::blastn::args::QueryStrand;
+        use crate::blastinput::query_batch::QueryStrand;
         let mut scopes = QueryScopes::new(QueryScopeSpan::Run, program)
             .with_query_range(range)
             .with_strand(if minus {

@@ -21,10 +21,11 @@
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1244-1251
 //! (`x_FillSeqid`, the labels: showalign.cpp:4545-4572, cited at `query_anchored::fill_seqid`.)
 
-use super::report::{DisplayCode, SubjectLetters};
+use super::report::SubjectLetters;
 use super::seqalign::SeqalignSubjects;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
+use crate::report::query_anchored::DisplayCode;
 use crate::report::query_anchored::{
     database_label, query_record_letters, record_label, subject_is_query_record, Mask,
     ReportSequences,

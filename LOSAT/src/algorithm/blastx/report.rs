@@ -3,8 +3,8 @@ use super::{
     args::ResolvedOptions, database::ReportedSubjects, input::FastaRecord, results::Hsp,
     runtime::BatchResults,
 };
-use crate::algorithm::tblastx::report::display_codon;
 use crate::common::GapEditOp;
+use crate::report::query_anchored::display_code::display_codon;
 use crate::report::query_warnings::{messages_of, QueryRead, INVALID_QUERY_MESSAGE};
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3563-3581
 use super::empty_rows::SubjectLoc;
@@ -1263,7 +1263,7 @@ fn write_pairwise(
                 }
                 None => Default::default(),
             },
-            code: crate::algorithm::tblastx::report::DisplayCode::new(
+            code: crate::report::query_anchored::DisplayCode::new(
                 &crate::utils::genetic_code::GeneticCode::from_id(options.query_gencode),
             ),
         }

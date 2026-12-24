@@ -97,15 +97,15 @@ use crate::algorithm::blastp::x_redo_par::{
     self, x_compute_window_lpt, x_lpt_order, x_sw_heap_test, x_window_jobs_per_thread,
     X_JOB_MATCHES,
 };
+use crate::algorithm::pssm_search::smith_waterman_match::{
+    unadjusted_square_matrix, SwBatchStatus,
+};
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 use crate::core::composition_adjustment::adjust_scores::AdjustedProteinMatrix;
 use crate::core::composition_adjustment::adjust_scores::BlastCompositionWorkspace;
-use crate::core::composition_adjustment::smith_waterman_match::{
-    unadjusted_square_matrix, SwBatchStatus,
-};
 
 /// One item in a batch's OID-ordered stream for `-comp_based_stats 0 -use_sw_tback`.
 #[derive(Clone, Copy, Debug, PartialEq)]

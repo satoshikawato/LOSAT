@@ -12,8 +12,8 @@
 
 use super::aln_vec::{AlnMap, MapBuffers};
 use super::{prepare_rows, Denseg, Mask, SeqKey, Sequences};
-use crate::algorithm::tblastx::report::DisplayCode;
 use crate::core::subject_pos::WidePositions;
+use crate::report::query_anchored::DisplayCode;
 
 /// A nucleotide query of 12 letters with a mask of frame +2 on its first 6, and a subject (the
 /// query's own Bioseq, or a protein of 4 residues).

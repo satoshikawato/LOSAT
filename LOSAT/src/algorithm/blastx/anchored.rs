@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use super::input::FastaRecord;
 use super::runtime::BatchResults;
 use super::seqalign::SeqalignSubjects;
-use crate::algorithm::tblastx::report::DisplayCode;
+use crate::report::query_anchored::DisplayCode;
 use crate::report::query_anchored::{database_label, seq_id_label, Mask, ReportSequences};
 
 /// What the sections of a BLASTX report read (module doc).

@@ -2765,7 +2765,7 @@ impl<'a> TargetTranslation<'a> {
         // minus strand (`DisplayCode::residue` of offset 0 in a frame of the same sign).
         let start = if frame > 0 { first } else { n - first - 3 };
         let codon = self.subject.fetch(start, start + 3, buffer);
-        let display = crate::algorithm::tblastx::report::DisplayCode::new(self.code);
+        let display = crate::report::query_anchored::DisplayCode::new(self.code);
         let letter = display.residue(codon, frame.signum(), 0);
         Ok(crate::utils::matrix::aa_char_to_ncbistdaa(letter))
     }

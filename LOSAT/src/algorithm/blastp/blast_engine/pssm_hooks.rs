@@ -875,7 +875,7 @@ fn pssm_redo_sw(
     };
     let on_query_done = |status_position: Option<usize>,
                          heaps: &[crate::algorithm::blastp::hsp::BlastCompoHeap],
-                         sw_status: &mut crate::core::composition_adjustment::smith_waterman_match::SwBatchStatus| {
+                         sw_status: &mut crate::algorithm::pssm_search::smith_waterman_match::SwBatchStatus| {
         super::redo_run::query_fetch_excluded_reached(
             fetch_excluded,
             status_position,

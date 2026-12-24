@@ -2701,7 +2701,7 @@ impl SeqDb {
             // What the run reads where its batch asks every kind and not where it asks none
             // waits for the batch (`PendingRead::EntryBatch`), and so does whether it reaches a
             // sequence where those two answers differ (`EntryReach::Batch`).
-            let floor = db_use.with_entry_batch(crate::blastdbcmd::EntryKinds::default());
+            let floor = db_use.with_entry_batch(db_use::EntryKinds::default());
             let (floor, _, floor_yields_no_entry) =
                 Self::found_files(&tree, &volumes, seqtype, path, floor);
             if floor_yields_no_entry != yields_no_entry {

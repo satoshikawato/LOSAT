@@ -4,17 +4,7 @@ use crate::cli::NativeError;
 use crate::report::archive::read::options::{program_name_to_enum, EProgram};
 
 use super::refusals::Refusal;
-
-/// The program type of a search's options handle (the factory handle of the program that the
-/// option builder computes and adjusts), as the formatter reads it: its name
-/// (`Blast_ProgramNameFromType`), whether its subjects are nucleotide (`Blast_SubjectIsNucleotide`)
-/// and whether it is `eBlastTypeBlastn` (the check of SAM).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ProgramType {
-    pub(crate) name: &'static str,
-    pub(crate) subject_nucleotide: bool,
-    pub(crate) blastn: bool,
-}
+use crate::seqdb::db_use::ProgramType;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_handle.cpp:124-200
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:707-751

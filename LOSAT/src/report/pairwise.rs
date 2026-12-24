@@ -3074,7 +3074,7 @@ fn write_buffered<W: Write, L: RowLetter>(
 /// (showalign.cpp:2495-2521), so the residues are compared in upper case: the query row's (its
 /// masks), and the subject row's where `upper_subject` (BLASTX's row of letters: a `-subject`'s
 /// lower case with `-lcase_masking`, `blastx/x_soft_subject.rs`). TBLASTN's and TBLASTX's
-/// subject rows are translations (`tblastx::report::DisplayCode`), in upper case.
+/// subject rows are translations (`report::query_anchored::DisplayCode`), in upper case.
 #[inline(always)]
 fn write_protein_middle<W: Write>(
     writer: &mut W,

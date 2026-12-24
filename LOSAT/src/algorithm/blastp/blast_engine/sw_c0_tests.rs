@@ -126,7 +126,7 @@ mod par_tests {
     use super::*;
     use crate::algorithm::blastp::hsp::fill_results_from_compo_heaps;
     use crate::algorithm::blastp::x_redo_par::x_sw_heap_test;
-    use crate::core::composition_adjustment::smith_waterman_match::{SwRedoEndless, SwRedoFailed};
+    use crate::algorithm::pssm_search::smith_waterman_match::{SwRedoEndless, SwRedoFailed};
 
     const ECUTOFF: f64 = 0.002;
 

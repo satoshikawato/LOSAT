@@ -198,10 +198,10 @@ use std::time::Instant;
 use anyhow::Result;
 use rayon::prelude::*;
 
+use crate::algorithm::pssm_search::smith_waterman_match::{SwBatchStatus, SwRedoFailed};
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::config::ScoringMatrix;
 use crate::core::composition_adjustment::adjust_scores::BlastCompositionWorkspace;
-use crate::core::composition_adjustment::smith_waterman_match::{SwBatchStatus, SwRedoFailed};
 use crate::stats::search_space::SearchSpace;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
 use crate::utils::threading::SearchPool;

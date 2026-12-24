@@ -46,7 +46,7 @@ struct Probe {
     subjects: Vec<(&'static [u8], String)>,
     query_masks: Vec<(u32, u32)>,
     subject_masks: Vec<Vec<(u32, u32)>>,
-    code: Option<crate::algorithm::tblastx::report::DisplayCode>,
+    code: Option<crate::report::query_anchored::DisplayCode>,
 }
 
 impl Sequences for Probe {
@@ -84,7 +84,7 @@ impl Sequences for Probe {
         out.extend(masks.iter().map(|&(from, to)| (from, to, 0)));
     }
 
-    fn genetic_code(&self, master: bool) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
+    fn genetic_code(&self, master: bool) -> Option<crate::report::query_anchored::DisplayCode> {
         if master {
             None
         } else {
@@ -1263,7 +1263,7 @@ fn tblastn_frames_and_strands() {
             .collect(),
         query_masks: vec![(70, 87)],
         subject_masks: vec![Vec::new(); subjects.len()],
-        code: Some(crate::algorithm::tblastx::report::DisplayCode::new(
+        code: Some(crate::report::query_anchored::DisplayCode::new(
             &crate::utils::genetic_code::GeneticCode::try_from_id(1).expect("a genetic code"),
         )),
     };
@@ -1334,7 +1334,7 @@ fn tblastn_frames_flat_no_identities() {
             .collect(),
         query_masks: vec![(70, 87)],
         subject_masks: vec![Vec::new(); subjects.len()],
-        code: Some(crate::algorithm::tblastx::report::DisplayCode::new(
+        code: Some(crate::report::query_anchored::DisplayCode::new(
             &crate::utils::genetic_code::GeneticCode::try_from_id(1).expect("a genetic code"),
         )),
     };
@@ -1402,7 +1402,7 @@ fn tblastn_seg_mask_only_on_the_query_row() {
             .collect(),
         query_masks: vec![(70, 87)],
         subject_masks: vec![Vec::new(); subjects.len()],
-        code: Some(crate::algorithm::tblastx::report::DisplayCode::new(
+        code: Some(crate::report::query_anchored::DisplayCode::new(
             &crate::utils::genetic_code::GeneticCode::try_from_id(1).expect("a genetic code"),
         )),
     };
@@ -1473,7 +1473,7 @@ fn tblastn_screen_width_wraps() {
             .collect(),
         query_masks: vec![(70, 87)],
         subject_masks: vec![Vec::new(); subjects.len()],
-        code: Some(crate::algorithm::tblastx::report::DisplayCode::new(
+        code: Some(crate::report::query_anchored::DisplayCode::new(
             &crate::utils::genetic_code::GeneticCode::try_from_id(1).expect("a genetic code"),
         )),
     };
@@ -1531,7 +1531,7 @@ fn tblastn_database_genetic_code_2() {
             .collect(),
         query_masks: vec![(70, 87)],
         subject_masks: vec![Vec::new(); subjects.len()],
-        code: Some(crate::algorithm::tblastx::report::DisplayCode::new(
+        code: Some(crate::report::query_anchored::DisplayCode::new(
             &crate::utils::genetic_code::GeneticCode::try_from_id(2).expect("a genetic code"),
         )),
     };

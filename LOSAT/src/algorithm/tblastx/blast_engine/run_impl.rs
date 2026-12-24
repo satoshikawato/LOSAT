@@ -2818,8 +2818,8 @@ fn write_tblastx_outputs(
                     )
                 })
                 .collect(),
-            query_code: report::DisplayCode::new(&query_code),
-            db_code: report::DisplayCode::new(&db_code),
+            query_code: crate::report::query_anchored::DisplayCode::new(&query_code),
+            db_code: crate::report::query_anchored::DisplayCode::new(&db_code),
         });
     let database: Vec<u8> = match &run.database {
         Some(database) => database.name.to_vec(),

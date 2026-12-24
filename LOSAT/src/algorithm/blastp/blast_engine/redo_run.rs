@@ -41,6 +41,7 @@ use crate::algorithm::blastp::x_prelim_compact::{
 };
 use crate::algorithm::blastp::x_query_blocks;
 use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
+use crate::algorithm::pssm_search::smith_waterman_match::{SwBatchStatus, SwSearchUnit};
 use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::blastinput::seq_range::RangedBatch;
 use crate::config::ScoringMatrix;
@@ -48,7 +49,6 @@ use crate::core::composition_adjustment::adjust_scores::{
     build_matrix_info, BlastCompositionWorkspace, BlastMatrixInfo,
 };
 use crate::core::composition_adjustment::redo_alignment::BlastCompoGappingParams;
-use crate::core::composition_adjustment::smith_waterman_match::{SwBatchStatus, SwSearchUnit};
 use crate::report::record::ReportNeeds;
 use crate::stats::search_space::SearchSpace;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
@@ -1214,7 +1214,7 @@ pub(super) fn sw_matrix_check(
 fn sw_matrix_failed(program: &str, batch_start: usize) -> anyhow::Error {
     crate::blastinput::app::ErrorAfterBatchReports::of_batch(
         batch_start,
-        crate::core::composition_adjustment::smith_waterman_match::sw_batch_failed_error(
+        crate::algorithm::pssm_search::smith_waterman_match::sw_batch_failed_error(
             program,
             SwSearchUnit::Batch,
             false,
@@ -1353,7 +1353,7 @@ pub(in crate::algorithm::blastp) fn sw_batch_failed(
     first_query: &BlastCompoHeap,
     utf8: Option<super::database::Utf8Read>,
 ) -> anyhow::Error {
-    let error = crate::core::composition_adjustment::smith_waterman_match::sw_batch_failed_error(
+    let error = crate::algorithm::pssm_search::smith_waterman_match::sw_batch_failed_error(
         text.program,
         text.unit,
         first_query.n > 0,
@@ -1385,11 +1385,10 @@ pub(in crate::algorithm::blastp) fn sw_list_without_hsps(
 ) -> anyhow::Error {
     crate::blastinput::app::ErrorAfterBatchReports {
         query: Some(batch_start),
-        error:
-            crate::core::composition_adjustment::smith_waterman_match::sw_list_without_hsps_error(
-                text.program,
-                evalue,
-            ),
+        error: crate::algorithm::pssm_search::smith_waterman_match::sw_list_without_hsps_error(
+            text.program,
+            evalue,
+        ),
         utf8,
         title_reads: Vec::new(),
         prefetch_posts: Default::default(),
@@ -1425,7 +1424,7 @@ pub(in crate::algorithm::blastp) fn sw_endless(
     crate::blastinput::app::ErrorAfterBatchReports {
         query: Some(batch_start),
         utf8,
-        error: crate::core::composition_adjustment::smith_waterman_match::sw_endless_error(
+        error: crate::algorithm::pssm_search::smith_waterman_match::sw_endless_error(
             text.program,
             why,
         ),
@@ -1470,7 +1469,7 @@ fn sw_ungapped_refusal(batch_start: usize) -> anyhow::Error {
     // NCBI crashes at the redo's set-up, before its fetches read a header of the batch.
     crate::blastinput::app::ErrorAfterBatchReports::of_batch(
         batch_start,
-        crate::core::composition_adjustment::smith_waterman_match::sw_ungapped_error("blastp"),
+        crate::algorithm::pssm_search::smith_waterman_match::sw_ungapped_error("blastp"),
     )
     .into()
 }

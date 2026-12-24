@@ -29,6 +29,9 @@ use crate::algorithm::blastp::hsp::{
 };
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::pssm_search::gapalign::pssm_sw_xdrop_traceback;
+use crate::algorithm::pssm_search::smith_waterman_match::{
+    SwBatchStatus, SwRedoEndless, SwRedoFailed,
+};
 use crate::algorithm::pssm_search::traceback0::final_hsp;
 use crate::core::composition_adjustment::adjust_scores::read_aa_composition;
 use crate::core::composition_adjustment::compo_scale::{
@@ -37,9 +40,6 @@ use crate::core::composition_adjustment::compo_scale::{
 use crate::core::composition_adjustment::redo_alignment::EMatrixAdjustRule;
 use crate::core::composition_adjustment::smith_waterman::{
     smith_waterman_redo_window, SwRedoScratch, SwSignificance, SwWindow, SwWindowRedo,
-};
-use crate::core::composition_adjustment::smith_waterman_match::{
-    SwBatchStatus, SwRedoEndless, SwRedoFailed,
 };
 use crate::utils::x_mapped::X_BYTES;
 
@@ -57,7 +57,7 @@ pub(crate) struct PssmSwOptions<'a> {
     pub(crate) on_query_done: &'a dyn Fn(
         Option<usize>,
         &[BlastCompoHeap],
-        &mut crate::core::composition_adjustment::smith_waterman_match::SwBatchStatus,
+        &mut crate::algorithm::pssm_search::smith_waterman_match::SwBatchStatus,
     ),
     /// The error of a batch whose last redone match failed (`Traceback failed`, or the refusal
     /// where NCBI's clean-up crashes).

@@ -20,6 +20,53 @@ pub(crate) fn get_query_batch_size(
     }
 }
 
+/// The strand(s) of the query that a search covers (`-strand`): the strand of the query's
+/// Seq-loc. A strand that is not searched has a context of length 0 and, in a split search, a
+/// chunk context of `None` (`kInvalidContext`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:394-410
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryStrand {
+    Both,
+    Plus,
+    Minus,
+}
+
+impl QueryStrand {
+    /// The value of `-strand`: `both`, `plus` or `minus`, anything else is NCBI's argument
+    /// error (the command line checks it at parsing, `run_local` with this function).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1953-1955
+    pub fn parse(value: &str) -> anyhow::Result<Self> {
+        match value {
+            "both" => Ok(Self::Both),
+            "plus" => Ok(Self::Plus),
+            "minus" => Ok(Self::Minus),
+            _ => anyhow::bail!(
+                "Argument \"strand\". Illegal value, expected `both', `minus', `plus':  `{value}'"
+            ),
+        }
+    }
+
+    /// The value of `-strand` of arguments that have passed `parse` (NCBI's argument reader, or
+    /// `run_local`'s check): a value that is none of the three would be a bug of the caller.
+    pub fn from_option(value: &str) -> Self {
+        Self::parse(value).expect("-strand was checked when the arguments were read")
+    }
+
+    /// The first valid context of a query (1 for the minus strand).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:146-149
+    pub fn first_context(self) -> usize {
+        usize::from(self == Self::Minus)
+    }
+
+    /// Whether the plus (context 0) and minus (context 1) strand of a query is searched.
+    pub fn searched(self) -> (bool, bool) {
+        (self != Self::Minus, self != Self::Plus)
+    }
+}
+
 /// NCBI's adaptive query batch size of blastn: the first batch aims at 1/200 of the target
 /// hits, and each later batch at the target over the (mixed) ratio of successful ungapped
 /// extensions per residue of the batches before.
@@ -2022,7 +2069,7 @@ struct SetUpReading {
     query_range: Option<crate::blastinput::seq_range::SequenceRange>,
     /// The strand of a nucleotide query that the search reads (`QueryScopes::with_strand`): on
     /// `-strand minus` NCBI's `CSeqMap_CI::x_Push` reads from the interval's upper end.
-    strand: crate::algorithm::blastn::args::QueryStrand,
+    strand: QueryStrand,
     /// One letter, or one codon in the programs that translate the query (`s_QueryInfo_SetContext`
     /// gives a shorter frame no letters).
     min_context_len: usize,
@@ -2033,7 +2080,7 @@ impl SetUpReading {
     fn of_program(program: &str) -> Self {
         Self {
             query_range: None,
-            strand: crate::algorithm::blastn::args::QueryStrand::Both,
+            strand: QueryStrand::Both,
             min_context_len: if matches!(program, "BLASTX" | "TBLASTX" | "RPSTBLASTN") {
                 3
             } else {
@@ -2077,7 +2124,7 @@ impl SetUpReading {
             }
             Meets::Repeat { first: Some(first) } => Some(SetUpRead::PastFirst {
                 pos: match self.strand {
-                    crate::algorithm::blastn::args::QueryStrand::Minus => 0,
+                    QueryStrand::Minus => 0,
                     _ => first.1.saturating_sub(from),
                 },
                 first,
@@ -2764,10 +2811,7 @@ impl QueryScopes {
 
     /// With `strand` (`-strand` of a nucleotide query): on the minus strand NCBI's
     /// `CSeqMap_CI::x_Push` reads from the upper end of the interval first.
-    pub(crate) fn with_strand(
-        mut self,
-        strand: crate::algorithm::blastn::args::QueryStrand,
-    ) -> Self {
+    pub(crate) fn with_strand(mut self, strand: QueryStrand) -> Self {
         self.reading.strand = strand;
         self
     }

@@ -845,7 +845,7 @@ pub(super) fn render(
                         .collect()
                 })
                 .collect(),
-            code: crate::algorithm::tblastx::report::DisplayCode::new(&code),
+            code: crate::report::query_anchored::DisplayCode::new(&code),
         })
     } else {
         None
@@ -2308,7 +2308,7 @@ fn aligned_sequences(
             (subject.fetch(start, start + length, window_buffer), first)
         }
     };
-    let display = crate::algorithm::tblastx::report::DisplayCode::new(code);
+    let display = crate::report::query_anchored::DisplayCode::new(code);
     let displayed_subject = |s: usize| -> u8 {
         display.residue(nucleotides, frame, (base + s as isize) as usize - first)
     };

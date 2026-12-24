@@ -1,7 +1,7 @@
 use super::*;
 use crate::algorithm::blastp::blast_engine::{sw_batch_failed, sw_endless, SwErrorText};
 use crate::algorithm::blastp::encoding::EncodedProtein;
-use crate::core::composition_adjustment::smith_waterman_match::SwRedoEndless;
+use crate::algorithm::pssm_search::smith_waterman_match::SwRedoEndless;
 use crate::utils::glibc_fma_libm::GlibcLibm;
 
 const ECUTOFF: f64 = 0.002;

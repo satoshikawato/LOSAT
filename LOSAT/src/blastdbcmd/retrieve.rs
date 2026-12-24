@@ -16,6 +16,7 @@ use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::{input_lines, read_input_file, Cin, LineEnds, OutputFile};
 use crate::ncbi_str::string_to_non_negative_int;
 use crate::report::ostream::{with_stream_inserter, CutBuffer, ReportWrite, StreamInserter};
+use crate::seqdb::db_use::EntryKinds;
 use crate::seqdb::isam::{seqdb_simplify_accession, SeqDbIdType, SimplifyError};
 use crate::seqdb::lookup::{IdLookup, ID_OVERFLOWS};
 use crate::seqdb::tax_files::NO_ACCESSION_INFO;
@@ -1321,57 +1322,6 @@ fn read_batch(
 ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, Stop> {
     let bytes = read_input_file(argument, file, stdin).map_err(Stop::NcbiBytes)?;
     Ok(split_batch_lines(&bytes))
-}
-
-/// The id kinds that a `blastdbcmd` `-entry` or `-entry_batch` request looks up in volume ISAMs
-/// (`get_oids_v4`, `get_oids_v5`, `batch_entry_no_dup`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct EntryKinds {
-    /// String ISAM (`.nsi`/`.nsd`, `.psi`/`.psd`) on version 4 volumes.
-    pub(crate) string: bool,
-    /// GI ISAM (`.nni`/`.nnd`, `.pni`/`.pnd`) on version 4 and 5 volumes.
-    pub(crate) gi: bool,
-    /// Trace-id ISAM (`.nti`/`.ntd`, `.pti`/`.ptd`) on version 4 volumes.
-    pub(crate) ti: bool,
-    /// PIG ISAM (`.npi`/`.npd`, `.ppi`/`.ppd`).
-    pub(crate) pig: bool,
-    /// Direct ordinal id (`gnl|BL_ORD_ID|n`), which reads no ISAM.
-    pub(crate) oid: bool,
-    /// A bare numeric id (`numeric_target`), which tries GI first and falls back to the version 4
-    /// string ISAM when no GI lookup succeeds (or before GI in `-entry_batch` without `-get_dups`).
-    pub(crate) numeric: bool,
-    /// An id that is no bare number but whose version 5 key (`preprocess_accession_for_v5`) is one
-    /// (`gi|N`): a version 5 volume looks it up as a GI and, where that finds no OID, as an
-    /// accession of its LMDB file (`get_oids_v5`).
-    pub(crate) numeric_label: bool,
-    /// A trace id (`SeqDbIdType::Ti`), which falls back to the version 4 string ISAM when no TI
-    /// ISAM exists on the volume.
-    pub(crate) ti_string_fallback: bool,
-}
-
-impl EntryKinds {
-    /// Conservative set for a batch input that cannot be pre-read (stdin or non-regular file).
-    pub(crate) const ALL: Self = Self {
-        string: true,
-        gi: true,
-        ti: true,
-        pig: true,
-        oid: true,
-        numeric: true,
-        numeric_label: true,
-        ti_string_fallback: true,
-    };
-
-    pub(crate) fn merge(&mut self, other: Self) {
-        self.string |= other.string;
-        self.gi |= other.gi;
-        self.ti |= other.ti;
-        self.pig |= other.pig;
-        self.oid |= other.oid;
-        self.numeric |= other.numeric;
-        self.numeric_label |= other.numeric_label;
-        self.ti_string_fallback |= other.ti_string_fallback;
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:183-210

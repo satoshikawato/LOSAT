@@ -1,7 +1,7 @@
 //! The redo of one TBLASTN match in stage D: NCBI's `Blast_RedoOneMatch` (the X-drop redo of
 //! composition-based statistics, `kappa::redo_preliminary_match`) or, with `-use_sw_tback`,
 //! `Blast_RedoOneMatchSmithWaterman` (core's match body,
-//! `core::composition_adjustment::smith_waterman_match`; series RG, item X4b-1). The search
+//! `algorithm::pssm_search::smith_waterman_match`; series RG, item X4b-1). The search
 //! chooses one of them once per query batch (`stage_d_pipeline::run_local_search_with_pool`), and
 //! the steps around the redo (early termination, the reap, the linking or the e-values, the heaps)
 //! are the same for both (`stage_d_pipeline::run_local_search_with_redo`).
@@ -18,6 +18,10 @@ use super::kappa::{incoming_alignments, redo_preliminary_match, TBLASTN_REDO_CAL
 use super::kappa_heap::{CompoHeap, CompoHeapRecord};
 use super::search_gapped::GappedHsp;
 use crate::algorithm::blastp::gapalign::GapAlignScratch;
+use crate::algorithm::pssm_search::smith_waterman_match::{
+    redo_one_match_smith_waterman, sw_batch_failed_error, sw_endless_error, sw_ungapped_error,
+    unadjusted_square_matrix, SwBatchStatus, SwMatchScratch, SwSearchUnit,
+};
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::config::ScoringMatrix;
 use crate::core::composition_adjustment::adjust_scores::{
@@ -26,10 +30,6 @@ use crate::core::composition_adjustment::adjust_scores::{
 use crate::core::composition_adjustment::redo_alignment::{
     BlastCompoAdjustMode, BlastCompoMatchingSequence, BlastCompoQueryInfo, BlastRedoAlignParams,
     BlastRedoOneMatchResult,
-};
-use crate::core::composition_adjustment::smith_waterman_match::{
-    redo_one_match_smith_waterman, sw_batch_failed_error, sw_endless_error, sw_ungapped_error,
-    unadjusted_square_matrix, SwBatchStatus, SwMatchScratch, SwSearchUnit,
 };
 use crate::sequence::packed_subject::SubjectNt;
 

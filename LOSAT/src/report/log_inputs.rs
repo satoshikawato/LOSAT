@@ -1769,7 +1769,7 @@ impl EntryArgs<'_> {
     /// where the run names no batch file.
     fn batch_use(self, db_use: DbUse) -> DbUse {
         let kinds = self.batch.map_or(
-            crate::blastdbcmd::EntryKinds::ALL,
+            crate::seqdb::db_use::EntryKinds::ALL,
             crate::blastdbcmd::entry_batch_kinds,
         );
         db_use.with_entry_batch(kinds)

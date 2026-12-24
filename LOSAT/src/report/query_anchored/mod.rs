@@ -25,10 +25,12 @@
 
 mod aln_mix;
 pub(crate) mod aln_vec;
+pub(crate) mod display_code;
 
 use std::io::{self, Write};
 
 use aln_vec::AlnMap;
+pub(crate) use display_code::DisplayCode;
 use rustc_hash::FxHashMap;
 
 use crate::core::subject_pos::{AlignRow, StoredStarts, SubjectPos, WidePositions, NARROW_NONE};
@@ -874,10 +876,7 @@ pub(crate) trait Sequences {
     /// `None`: a code NCBI's table does not have, BLASTX's database code 0
     /// (`CBlastOptionsLocal::SetProgram` clears it for a protein database), on which a
     /// translation throws (`aln_vec::UnknownGeneticCode`).
-    fn genetic_code(
-        &self,
-        _master: bool,
-    ) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
+    fn genetic_code(&self, _master: bool) -> Option<DisplayCode> {
         None
     }
 
@@ -994,13 +993,13 @@ pub(crate) trait ReportSequences: Sync {
     fn subject_seq_id(&self, s_idx: u32) -> crate::report::seqid::SeqId<'_>;
 
     /// The genetic code of the query's translated row 0 (`Sequences::genetic_code`).
-    fn query_genetic_code(&self) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
+    fn query_genetic_code(&self) -> Option<DisplayCode> {
         None
     }
 
     /// The genetic code of the translated rows after row 0, the database's
     /// (`Sequences::genetic_code`); `None` for BLASTX's code 0.
-    fn subject_genetic_code(&self) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
+    fn subject_genetic_code(&self) -> Option<DisplayCode> {
         None
     }
 }
@@ -1076,7 +1075,7 @@ impl Sequences for OfQuery<'_> {
         }
     }
 
-    fn genetic_code(&self, master: bool) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
+    fn genetic_code(&self, master: bool) -> Option<DisplayCode> {
         if master {
             self.sequences.query_genetic_code()
         } else {

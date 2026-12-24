@@ -1394,7 +1394,7 @@ fn each_tool_reads_what_its_options_ask_for() {
     let of_program = |outfmt: &str, name: &'static str, nucleotide: bool| {
         let (mut db_use, _) =
             crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", outfmt]);
-        let program = crate::blast_formatter::ProgramType {
+        let program = crate::seqdb::db_use::ProgramType {
             name,
             subject_nucleotide: nucleotide,
             blastn: name == "blastn",

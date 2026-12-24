@@ -17,9 +17,9 @@
 
 use super::stage_e_report::ShownSubjects;
 use super::x_subject_store::SubjectLetters;
-use crate::algorithm::tblastx::report::DisplayCode;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
+use crate::report::query_anchored::DisplayCode;
 use crate::report::query_anchored::{
     database_label, query_record_letters, record_label, Mask, ReportSequences,
 };

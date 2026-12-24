@@ -49,6 +49,7 @@ use crate::algorithm::blastp::protein_query_split::{
     UnmetChecks,
 };
 use crate::algorithm::common::database::{FetchExcluded, FetchMarks};
+use crate::algorithm::pssm_search::smith_waterman_match::SwBatchStatus;
 use crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile;
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
 use crate::core::composition_adjustment::adjust_scores::{
@@ -58,7 +59,6 @@ use crate::core::composition_adjustment::redo_alignment::{
     build_query_word_hashes, BlastCompoAdjustMode, BlastCompoQueryInfo, BlastCompoSequenceData,
     BlastRedoAlignParams, EMatrixAdjustRule,
 };
-use crate::core::composition_adjustment::smith_waterman_match::SwBatchStatus;
 use crate::sequence::packed_subject::{PackedNucleotide, SubjectNt};
 use crate::stats::karlin::evalue_from_raw_score;
 use crate::stats::spouge::{blast_spouge_stoe, lookup_protein_gumbel_params, BlastGumbelBlk};

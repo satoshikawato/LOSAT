@@ -20,6 +20,7 @@ pub(crate) mod lookup;
 pub(crate) mod prelim;
 pub(crate) mod redo1;
 pub(crate) mod rows;
+pub(crate) mod smith_waterman_match;
 pub(crate) mod traceback0;
 pub(crate) mod ungapped;
 

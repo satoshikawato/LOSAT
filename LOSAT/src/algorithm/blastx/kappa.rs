@@ -3,6 +3,10 @@ use super::{
     args::ResolvedOptions, linking::link_parameters, parameters::ContextParameters,
     preliminary::PreliminaryHsp, query_setup::PreparedQueryBatch,
 };
+use crate::algorithm::pssm_search::smith_waterman_match::{
+    redo_one_match_smith_waterman, sw_batch_failed_error, sw_endless_error,
+    unadjusted_square_matrix, SwMatchScratch, SwSearchUnit,
+};
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::{
     algorithm::blastp::gapalign::{
@@ -15,10 +19,6 @@ use crate::{
             BlastCompositionWorkspace,
         },
         redo_alignment::*,
-        smith_waterman_match::{
-            redo_one_match_smith_waterman, sw_batch_failed_error, sw_endless_error,
-            unadjusted_square_matrix, SwMatchScratch, SwSearchUnit,
-        },
     },
     stats::{compute_blosum62_ideal_karlin_params, lookup_protein_params},
     utils::{
@@ -421,7 +421,7 @@ pub(crate) fn sw_endless(do_link_hsps: bool) -> anyhow::Error {
 #[inline(never)]
 pub(crate) fn sw_ungapped_refusal() -> anyhow::Error {
     ErrorAfterBatchReports::new(
-        crate::core::composition_adjustment::smith_waterman_match::sw_ungapped_error("blastx"),
+        crate::algorithm::pssm_search::smith_waterman_match::sw_ungapped_error("blastx"),
     )
     .into()
 }

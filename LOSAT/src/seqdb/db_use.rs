@@ -29,7 +29,7 @@
 //! read by its own reader `blastdbcmd::OutputReads`; `blastdb_aliastool`: its id lists;
 //! `blastdbcheck`: the sequences and the lookups of their ids; `blast_formatter`: the sequences
 //! for every report that shows them (all but `-outfmt` 8, 9, 11 and 12, and 13 and 14 on the
-//! standard output, `blast_formatter::reads_subject_sequences`), by the archive's program for
+//! standard output, `reads_subject_sequences`), by the archive's program for
 //! SAM (17, blastn's alone) and the organism report (18, the letters of nucleotide subjects
 //! alone), and what the archive's options ask, `blast_formatter::ArchiveDatabases`); any other
 //! tool may open every file. A run that opens no database (`blastdbcmd`'s discovery options, a
@@ -69,8 +69,9 @@ use std::ffi::OsStr;
 use super::id_list::IdListKind;
 use super::rps::CddFreqsKind;
 use super::SeqType;
-use crate::blast_formatter::{DatabaseReads, ProgramType, SubjectReads};
-use crate::blastinput::app::FormatChoice;
+use crate::blastinput::app::{
+    ends_at_xinclude, formatting_handler_check_with, output_format, FormatChoice,
+};
 
 /// How much of a database's masks a run reads (traced, line WQA D26). The masks of a database
 /// whose alias files name GI masks are those (`SeqDb::open_search_in`): its GI-mask files, and the
@@ -129,6 +130,112 @@ enum IdLookups {
     Asked,
 }
 
+/// The program type of a search's options handle (the factory handle of the program that the
+/// option builder computes and adjusts), as the formatter reads it: its name
+/// (`Blast_ProgramNameFromType`), whether its subjects are nucleotide (`Blast_SubjectIsNucleotide`)
+/// and whether it is `eBlastTypeBlastn` (the check of SAM).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ProgramType {
+    pub(crate) name: &'static str,
+    pub(crate) subject_nucleotide: bool,
+    pub(crate) blastn: bool,
+}
+
+/// What a run of the `-outfmt` format `choice` (`None`: a value that reads as no format,
+/// `parse_formatting_string`), with an `-out` that names a file
+/// (`out_names_a_file`) or the standard output (`-`, its default), reads of the subjects of the
+/// archive's databases (no NCBI counterpart: line WQA D26 and D35, WQA DECISIONS 186 and 187, the
+/// files of `-logfile` that the run reads, `seqdb::DbUse`; traced): every report that shows the
+/// subjects reads their definition lines and letters (0-7, 10, 13-16 and 20), and SAM (17) and the
+/// organism report (18) what the archive's program lets them ([`SubjectReads::of`]); the Seq-align
+/// reports (8, 9, 12) and the archive (11) open the database without them, and so does JSON or
+/// XML2 (13, 14) on the standard output, which ends with NCBI's error after the database opens
+/// (`ends_at_xinclude`); the formats of other programs (19, 21) end the run before it opens the
+/// database (`formats_before_database`), and so does a value that reads as no format.
+pub(crate) fn reads_subject_sequences(
+    choice: Option<&FormatChoice>,
+    out_names_a_file: bool,
+) -> SubjectReads {
+    use output_format::{
+        ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, COMMA_SEPARATED_VALUES_WITH_HEADER, JSON_SEQALIGN,
+        PAIRWISE, SAM, TAX_FORMAT,
+    };
+    let Some(choice) = choice else {
+        return SubjectReads::NoSubjects;
+    };
+    let shows = matches!(
+        choice.number,
+        PAIRWISE..=TAX_FORMAT | COMMA_SEPARATED_VALUES_WITH_HEADER
+    ) && !matches!(
+        choice.number,
+        ASN_TEXT | ASN_BINARY | ARCHIVE_FORMAT | JSON_SEQALIGN
+    ) && !ends_at_xinclude(choice, out_names_a_file);
+    match choice.number {
+        _ if !shows => SubjectReads::NoSubjects,
+        SAM => SubjectReads::Sam,
+        TAX_FORMAT => SubjectReads::Organism,
+        _ => SubjectReads::Sequences,
+    }
+}
+
+/// What a blast_formatter report reads of the subjects of the archive's databases
+/// ([`reads_subject_sequences`]), as far as its `-outfmt` and `-out` decide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SubjectReads {
+    /// None of the subjects: the database opens without them.
+    NoSubjects,
+    /// Their definition lines and letters.
+    Sequences,
+    /// SAM (17): those of a blastn archive; the archive of another program ends the run before it
+    /// opens the database (`sam_check` in `blast_formatter`).
+    Sam,
+    /// The organism report (18): their definition lines, and their letters where the program's
+    /// subjects are nucleotide (traced: the report of a protein search reads no letter).
+    Organism,
+}
+
+/// What a blast_formatter run reads of its archive's databases ([`SubjectReads::of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DatabaseReads {
+    /// The run reaches the opening of the databases (no `sam_check` of `blast_formatter` ends it
+    /// before).
+    pub(crate) opens: bool,
+    /// It reads the subjects' definition lines (and looks their names up).
+    pub(crate) definition_lines: bool,
+    /// It reads the subjects' letters.
+    pub(crate) letters: bool,
+}
+
+impl SubjectReads {
+    /// What the run reads of the databases of an archive whose first search object's program is
+    /// `program` (`ArchiveDatabases`; the program of `Run::search_options`), or, where the
+    /// archive is not read (`None`), the most that the archive of any program reads.
+    pub(crate) fn of(self, program: Option<ProgramType>) -> DatabaseReads {
+        let blastn = program.is_none_or(|program| program.blastn);
+        let nucleotide = program.is_none_or(|program| program.subject_nucleotide);
+        let (opens, definition_lines, letters) = match self {
+            Self::NoSubjects => (true, false, false),
+            Self::Sequences => (true, true, true),
+            Self::Sam => (blastn, blastn, blastn),
+            Self::Organism => (true, true, nucleotide),
+        };
+        DatabaseReads {
+            opens,
+            definition_lines,
+            letters,
+        }
+    }
+}
+
+/// Whether a run of the `-outfmt` format `choice` opens the archive's databases (no NCBI
+/// counterpart: line WQA D26, `seqdb::DbUse`; traced): blast_formatter reads the formatting
+/// (`extract_formatting`) before it opens them, so a format that the formatter refuses
+/// (`formatting_handler_check_with`: the formats of other programs, a delimiter that conflicts)
+/// ends the run first, as a value that reads as no format (`parse_formatting_string`) does.
+pub(crate) fn formats_before_database(choice: &FormatChoice) -> bool {
+    formatting_handler_check_with(choice, true).is_ok()
+}
+
 /// The program whose options a [`DbUse`] reads, for the options whose meaning differs between
 /// programs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,7 +258,7 @@ enum Reader {
 }
 
 /// What the run's report reads of the subjects (blast_formatter's
-/// `blast_formatter::reads_subject_sequences` of its `-outfmt`, with its `-out`) or whether it
+/// `reads_subject_sequences` of its `-outfmt`, with its `-out`) or whether it
 /// reaches them (a search's that does not end at NCBI's XInclude error,
 /// `blastinput::app::ends_at_xinclude`): the answers for an `-out` that names a file and for the
 /// standard output (its default), and which one the run has, as its last `-outfmt` and `-out` say.
@@ -266,6 +373,57 @@ pub(super) enum IndexRead {
     IfGiMisses,
 }
 
+/// The id kinds that a `blastdbcmd` `-entry` or `-entry_batch` request looks up in volume ISAMs
+/// (`get_oids_v4`, `get_oids_v5`, `batch_entry_no_dup`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EntryKinds {
+    /// String ISAM (`.nsi`/`.nsd`, `.psi`/`.psd`) on version 4 volumes.
+    pub(crate) string: bool,
+    /// GI ISAM (`.nni`/`.nnd`, `.pni`/`.pnd`) on version 4 and 5 volumes.
+    pub(crate) gi: bool,
+    /// Trace-id ISAM (`.nti`/`.ntd`, `.pti`/`.ptd`) on version 4 volumes.
+    pub(crate) ti: bool,
+    /// PIG ISAM (`.npi`/`.npd`, `.ppi`/`.ppd`).
+    pub(crate) pig: bool,
+    /// Direct ordinal id (`gnl|BL_ORD_ID|n`), which reads no ISAM.
+    pub(crate) oid: bool,
+    /// A bare numeric id (`numeric_target`), which tries GI first and falls back to the version 4
+    /// string ISAM when no GI lookup succeeds (or before GI in `-entry_batch` without `-get_dups`).
+    pub(crate) numeric: bool,
+    /// An id that is no bare number but whose version 5 key (`preprocess_accession_for_v5`) is one
+    /// (`gi|N`): a version 5 volume looks it up as a GI and, where that finds no OID, as an
+    /// accession of its LMDB file (`get_oids_v5`).
+    pub(crate) numeric_label: bool,
+    /// A trace id (`SeqDbIdType::Ti`), which falls back to the version 4 string ISAM when no TI
+    /// ISAM exists on the volume.
+    pub(crate) ti_string_fallback: bool,
+}
+
+impl EntryKinds {
+    /// Conservative set for a batch input that cannot be pre-read (stdin or non-regular file).
+    pub(crate) const ALL: Self = Self {
+        string: true,
+        gi: true,
+        ti: true,
+        pig: true,
+        oid: true,
+        numeric: true,
+        numeric_label: true,
+        ti_string_fallback: true,
+    };
+
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.string |= other.string;
+        self.gi |= other.gi;
+        self.ti |= other.ti;
+        self.pig |= other.pig;
+        self.oid |= other.oid;
+        self.numeric |= other.numeric;
+        self.numeric_label |= other.numeric_label;
+        self.ti_string_fallback |= other.ti_string_fallback;
+    }
+}
+
 /// What the options of a `blastdbcmd` run ask for, of which its mode decides
 /// ([`DbUse::resolved`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,12 +434,12 @@ struct CmdRequest {
     all_entries: bool,
     /// The id kinds named by `-entry` (other than `all`) and by an `-entry_batch` that was read
     /// ([`DbUse::with_entry_batch`]).
-    entries: crate::blastdbcmd::EntryKinds,
+    entries: EntryKinds,
     /// A bare numeric id appeared in `-entry_batch` (which looks up the string ISAM before the GI
     /// ISAM on version 4 volumes unless `-get_dups` is set).
     batch_numeric: bool,
     /// An `-entry_batch` file whose ids are not read: the run asks every kind
-    /// ([`crate::blastdbcmd::EntryKinds::ALL`]). The check reads the file only where `-logfile`
+    /// ([`EntryKinds::ALL`]). The check reads the file only where `-logfile`
     /// names a file that its kinds decide ([`super::PendingRead::EntryBatch`]), or a taxonomy file
     /// that the run looks for where they reach a sequence ([`super::EntryReach::Batch`]), so that
     /// a run reads it once otherwise.
@@ -314,7 +472,7 @@ impl CmdRequest {
     const NONE: Self = Self {
         output: crate::blastdbcmd::OutputReads::FASTA,
         all_entries: false,
-        entries: crate::blastdbcmd::EntryKinds {
+        entries: EntryKinds {
             string: false,
             gi: false,
             ti: false,
@@ -360,7 +518,7 @@ impl CmdRequest {
                 match value {
                     Some(b"-") | Some(b"") | None => {
                         self.batch_numeric = true;
-                        self.entries.merge(crate::blastdbcmd::EntryKinds::ALL);
+                        self.entries.merge(EntryKinds::ALL);
                     }
                     Some(_) => self.batch = true,
                 }
@@ -508,7 +666,7 @@ pub(crate) struct DbUse {
     /// `deltablast`'s domain database, makeblastdb's copy, `blastdb_aliastool` nor a
     /// `blast_formatter` report that does not read the subjects' definition lines (the formats 8,
     /// 9, 11 and 12, 13 and 14 on the standard output, and SAM of an archive that is not
-    /// blastn's, `blast_formatter::reads_subject_sequences`). Each reads the names
+    /// blastn's, `reads_subject_sequences`). Each reads the names
     /// ([`TaxonomyRead::Names`]), but LOSAT's opening of BLASTN's `-filtering_db`, which looks for
     /// the index alone ([`DbUse::REPEATS`]).
     taxonomy: TaxonomyRead,
@@ -719,15 +877,11 @@ impl DbUse {
                 _ => {}
             },
             Reader::BlastFormatter(report) => {
-                let Some(choice) =
-                    report.note(name, value, crate::blast_formatter::reads_subject_sequences)
-                else {
+                let Some(choice) = report.note(name, value, reads_subject_sequences) else {
                     return;
                 };
                 if name == "outfmt" {
-                    self.opens = choice
-                        .as_ref()
-                        .is_some_and(crate::blast_formatter::formats_before_database);
+                    self.opens = choice.as_ref().is_some_and(formats_before_database);
                 }
                 // The archive's program is read with its options (`note_archive_options`).
                 let reads = report.reads().of(None);
@@ -797,7 +951,7 @@ impl DbUse {
     /// (`blast_formatter::ArchiveDatabases`): a taxid list, to which each database is restricted
     /// (the taxids of the database and the OIDs of each, traced), a filtering algorithm, whose
     /// description each database's names read, and their `program`, which decides what the
-    /// run's report reads of the databases (`blast_formatter::SubjectReads::of`; none where the
+    /// run's report reads of the databases (`SubjectReads::of`; none where the
     /// archive was not read).
     pub(crate) fn note_archive_options(
         &mut self,
@@ -911,7 +1065,7 @@ impl DbUse {
         }
         let mut request = request;
         if request.batch {
-            request.entries.merge(crate::blastdbcmd::EntryKinds::ALL);
+            request.entries.merge(EntryKinds::ALL);
             request.batch_numeric = true;
         }
         let output = request.output;
@@ -1040,7 +1194,7 @@ impl DbUse {
     /// This use with the ids of the run's `-entry_batch` read: their kinds `kinds`
     /// (`blastdbcmd::entry_batch_kinds`), in place of every kind; this use where the run has
     /// none.
-    pub(crate) fn with_entry_batch(self, kinds: crate::blastdbcmd::EntryKinds) -> Self {
+    pub(crate) fn with_entry_batch(self, kinds: EntryKinds) -> Self {
         let Reader::BlastDbCmd(mut request) = self.reader else {
             return self;
         };
@@ -1102,7 +1256,7 @@ impl DbUse {
 
     /// Whether the run opens the database at all ([`DbUse::resolved`]): not with `blastdbcmd`'s
     /// discovery options, a blast_formatter `-outfmt` that the formatter refuses first or SAM of
-    /// an archive that is not blastn's (`blast_formatter::SubjectReads::of`).
+    /// an archive that is not blastn's (`SubjectReads::of`).
     pub(crate) fn opens_database(self) -> bool {
         self.resolved().opens
     }

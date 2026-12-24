@@ -150,8 +150,9 @@ pub struct GeneticCode {
 }
 
 // No NCBI counterpart: one slot per row of `TABLES` for the display's translation table of that
-// code (`tblastx::report::display_table`; graduated `LOSAT_X_DISPTABLE`), made at its first use and
-// kept for the process, so a code is tabulated once however many `GeneticCode` values name it.
+// code (`report::query_anchored::display_code::display_table`; graduated `LOSAT_X_DISPTABLE`),
+// made at its first use and kept for the process, so a code is tabulated once however many
+// `GeneticCode` values name it.
 static DISPLAY_TABLES: [OnceLock<Box<[u8; 4096]>>; TABLES.len()] =
     [const { OnceLock::new() }; TABLES.len()];
 
@@ -170,7 +171,7 @@ impl GeneticCode {
     }
 
     /// No NCBI counterpart: the slot that holds this code's display translation table
-    /// (`tblastx::report::display_table`).
+    /// (`report::query_anchored::display_code::display_table`).
     pub(crate) fn display_slot(&self) -> &'static OnceLock<Box<[u8; 4096]>> {
         self.display
     }

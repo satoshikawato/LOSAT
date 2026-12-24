@@ -13440,9 +13440,11 @@ impl HitLoads {
     /// query's record and no load ([`HitLoads::thrown_in`]), though another query's load of it
     /// throws.
     pub fn describes_thrown_in(&self, report: usize, key: usize) -> bool {
-        !self.found(report, key)
-            && (self.thrown(key).is_some()
-                || self.described_line_in(report, key) == Some(Some(Described::Thrown)))
+        // The two answers of a throw first, as at `thrown_in`: a description line whose load
+        // throws nowhere asks no search of the found ones.
+        (self.thrown(key).is_some()
+            || self.described_line_in(report, key) == Some(Some(Described::Thrown)))
+            && !self.found(report, key)
     }
 
     /// [`HitLoads::anchored_row`] in the scope of report `report`.

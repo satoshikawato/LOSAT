@@ -1735,7 +1735,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
                 subject_sources,
                 database,
                 true,
-                thrown_load(loads, parsed_subjects, group_query(group), subject).is_some(),
+                group_thrown_load(loads, parsed_subjects, group, subject).is_some(),
                 subject,
             )
         },
@@ -2201,10 +2201,10 @@ impl<'a> DatabaseHeading<'a> {
     }
 }
 
-/// `x_pairwise_par::QuerySections::thrown` of a report whose subjects' loads are `loads` and whose
-/// subjects with parsed Seq-ids are `parsed`, by subject index: the exception of subject `s_idx`'s
-/// load where it throws in the report of the call's query `q_idx` (`HitLoads::thrown_in`: none
-/// where that query's scope finds the subject as a query), and whether its Seq-align id is local
+/// The load of a report whose subjects' loads are `loads` and whose subjects with parsed Seq-ids
+/// are `parsed`, by subject index (`group_thrown_load`): the exception of subject `s_idx`'s load
+/// where it throws in the report of the call's query `q_idx` (`HitLoads::thrown_in`: none where
+/// that query's scope finds the subject as a query), and whether its Seq-align id is local
 /// (`ParsedSubject::alignment_id_is_local`).
 fn thrown_load<'l>(
     loads: &'l crate::report::db_subject::HitLoads,
@@ -2214,6 +2214,20 @@ fn thrown_load<'l>(
 ) -> Option<(&'l crate::ncbi_exception::NcbiException, bool)> {
     let exception = loads.thrown_in(q_idx, s_idx as usize)?;
     Some((exception, alignment_id_local(parsed, s_idx)))
+}
+
+/// `x_pairwise_par::QuerySections::thrown`, and the heading's: [`thrown_load`] in the report of
+/// `group`'s query (`group_query`), which is read only for a subject whose load throws in some
+/// report (`HitLoads::thrown`), so a report in which no load throws reads no query at its
+/// headings and the end of its alignments.
+fn group_thrown_load<'l>(
+    loads: &'l crate::report::db_subject::HitLoads,
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    group: &super::x_pairwise_par::QueryGroup<'_>,
+    s_idx: u32,
+) -> Option<(&'l crate::ncbi_exception::NcbiException, bool)> {
+    loads.thrown(s_idx as usize)?;
+    thrown_load(loads, parsed, group_query(group), s_idx)
 }
 
 /// Whether subject `s_idx` of a report whose subjects with parsed Seq-ids are `parsed` (by subject
@@ -5392,10 +5406,10 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
 
     fn thrown(
         &self,
-        q_idx: usize,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
     ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads, self.parsed_subjects, q_idx, s_idx)
+        group_thrown_load(self.loads, self.parsed_subjects, group, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -7100,7 +7114,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
                     sources,
                     database,
                     gapped,
-                    self.thrown(group_query(group), subject).is_some(),
+                    self.thrown(group, subject).is_some(),
                     subject,
                 )
             },
@@ -7114,10 +7128,10 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
 
     fn thrown(
         &self,
-        q_idx: usize,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
     ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads, &self.report.parsed_subjects, q_idx, s_idx)
+        group_thrown_load(self.loads, &self.report.parsed_subjects, group, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -7921,7 +7935,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
                     sources,
                     database,
                     false,
-                    self.thrown(group_query(group), subject).is_some(),
+                    self.thrown(group, subject).is_some(),
                     subject,
                 )
             },
@@ -7932,10 +7946,10 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
 
     fn thrown(
         &self,
-        q_idx: usize,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
     ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads, &self.report.parsed_subjects, q_idx, s_idx)
+        group_thrown_load(self.loads, &self.report.parsed_subjects, group, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -8339,7 +8353,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 sources,
                 database,
                 self.report.gapped,
-                self.thrown(group_query(group), subject).is_some(),
+                self.thrown(group, subject).is_some(),
                 subject,
             )
         };
@@ -8368,10 +8382,10 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
 
     fn thrown(
         &self,
-        q_idx: usize,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
     ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads, self.parsed_subjects, q_idx, s_idx)
+        group_thrown_load(self.loads, self.parsed_subjects, group, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -8801,8 +8815,7 @@ impl BlastxSections<'_> {
                     subject,
                     self.options.gapped,
                     group.own_hsps(s_idx),
-                    super::x_pairwise_par::QuerySections::thrown(self, group_query(group), s_idx)
-                        .is_some(),
+                    super::x_pairwise_par::QuerySections::thrown(self, group, s_idx).is_some(),
                 )),
                 (None, Some((_, titles, _, sources, _))) => SubjectHeading::Database(
                     DatabaseHeading::Title(&titles[s_idx as usize], stored_source(sources, s_idx)),
@@ -8972,11 +8985,11 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
 
     fn thrown(
         &self,
-        q_idx: usize,
+        group: &super::x_pairwise_par::QueryGroup<'_>,
         s_idx: u32,
     ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
         let parsed = self.database.map_or(&[][..], |(_, _, parsed, _, _)| parsed);
-        thrown_load(self.loads, parsed, q_idx, s_idx)
+        group_thrown_load(self.loads, parsed, group, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {

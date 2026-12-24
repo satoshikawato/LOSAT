@@ -5039,8 +5039,9 @@ impl<'p> PrePass<'p, '_, '_> {
     /// The reads of the row of `align` in `SetFields`' order: its scores, its query (`GetSeq_id`
     /// of row 0, among the request's queries), its subject (row 1, `Subjects::index_of`), the
     /// coverage and Dense-seg that it reads (`row_plan`; a Std-seg's Dense-seg is made after its
-    /// subject's values are read, the exception of discontinuous segments', `RowPlan::counts_stop`,
-    /// is raised after the lengths), and where it reads letters (`reads_letters`) the reads of its
+    /// subject's values are read; `RowPlan::counts_stop`, the exception of discontinuous segments
+    /// or a Std-seg's conversion that throws or whose form LOSAT refuses, is raised after the
+    /// lengths), and where it reads letters (`reads_letters`) the reads of its
     /// query and of a subject that is a Bioseq of the request (`row_reads`: each row's vector,
     /// `RowVector`, whose throw is NCBI's at the row; a database subject's letters, and a query
     /// location's, are read at the row), each row's translation after its reads
@@ -5154,8 +5155,9 @@ impl<'p> PrePass<'p, '_, '_> {
                 row.subject_length = read_length(key)?;
             }
         }
-        // `GetDenseg` of discontinuous segments throws where the counts' block opens
-        // (`tabular.cpp:932-933`), before `CAlnVec` reads the query row's letters.
+        // Where the counts' block opens, before `CAlnVec` reads the query row's letters: a
+        // Std-seg's conversion throws or LOSAT refuses its form (`tabular.cpp:913-921`), or
+        // `GetDenseg` of discontinuous segments throws (`tabular.cpp:932-933`).
         if let Some(stop) = plan.counts_stop.take() {
             return Err(match end_of(stop) {
                 End::Ncbi(error) => at_row(error),

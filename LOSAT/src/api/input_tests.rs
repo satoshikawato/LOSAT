@@ -242,8 +242,10 @@ fn two_readings_refuse_what_one_reading_refuses() {
 // refusal of the subjects for the search's format (a subject whose first word had a range, which
 // the reader of `-outfmt 11` refuses) comes before the refusal of a query that the subjects find
 // as a record with other contents; a search that writes another format reads the subjects (three
-// records of one weak id family, `x7s7/s_v3.fa`, and the ranged one), and refuses the query as
-// `read_inputs` does. NCBI BLAST+ 2.17.0 runs both (`-parse_deflines`, `-outfmt 6` and `11`).
+// records of one weak id family, `x7s7/s_v3.fa`, and the ranged one), and ends its query records at
+// that query with the text `read_inputs` refuses it with (`call_refusal`: no query before it; line
+// RG-XT item lib-refusal-order-fmt). NCBI BLAST+ 2.17.0 runs both (`-parse_deflines`, `-outfmt 6`
+// and `11`).
 #[test]
 fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
     use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TABULAR};
@@ -266,17 +268,17 @@ fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
          supported by LOSAT's BLASTP"
     );
     assert_eq!(role, Some(Role::Subject));
-    let (error, role) = crate::api::run::check_inputs(&search, inputs, &[TABULAR]).unwrap_err();
+    let refusal = "a query and a subject record have the Seq-id gb|LOCUSV.1| under \
+                   -parse_deflines (NCBI BLAST+ shows them as one sequence); this is not \
+                   supported by LOSAT's BLASTP";
     let one = read_inputs(&search, query, &subject)
         .map(|_| ())
         .unwrap_err();
-    assert_eq!(error.to_string(), one.to_string());
+    assert_eq!(one.to_string(), refusal);
     assert_eq!(
-        error.to_string(),
-        "a query and a subject record have the Seq-id gb|LOCUSV.1| under -parse_deflines (NCBI \
-         BLAST+ shows them as one sequence); this is not supported by LOSAT's BLASTP"
+        call_refusal(&search, inputs, TABULAR),
+        Err((refusal.to_string(), Some(0)))
     );
-    assert_eq!(role, Some(Role::Query));
 }
 
 // Line RG-XT item X7-6e: a query with a `>?` gap and a subject of its defline whose letters hold

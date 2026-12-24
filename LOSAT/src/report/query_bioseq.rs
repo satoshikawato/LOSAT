@@ -893,14 +893,15 @@ impl FoundShown {
     /// KB-84-2011-B1 of line RG-KB). Where none of those finds the sequence, NCBI keeps the
     /// sequence itself, which [`check`] refuses (nothing is noted there). outfmt 5 of psiblast
     /// (one query a batch) and of deltablast with `-num_iterations` above 1 (one query a batch,
-    /// `deltablast_app.cpp:236-240`) writes
-    /// `gb|KCW91004.1|` at both queries of a file with `.1` then `.2`, and `.2` at both of one with
-    /// `.2` then `.1`; deltablast's `-num_iterations` 1 of one batch of both writes `.2` (probes p1, p4, d1
-    /// and d3 of `m83/fx2011o/probe_n`). A find of several by the id itself (`weak: false`, a file
-    /// that repeats an id) keeps the whole span: NCBI's reader takes such a file and reads the
-    /// repeat as an interval of the earlier record; where the repeat is longer than that record the
-    /// search fails (deltablast's probe d2 exits with status 3, and so does LOSAT; psiblast's p5 to p7 crash, where LOSAT refuses). A single find keeps the span too: the first lookup's rule for a single find
-    /// of a later batch than the first report's is line RG-XT's (item X7-2h).
+    /// `deltablast_app.cpp:236-240`) writes `gb|KCW91004.1|` at both queries of a file with `.1`
+    /// then `.2`, and `.2` at both of one with `.2` then `.1`; deltablast's `-num_iterations` 1 of
+    /// one batch of both writes `.2` (probes p1, p4, d1 and d3 of `m83/fx2011o/probe_n`). A find of
+    /// several by the id itself (`weak: false`, a file that repeats an id) keeps the whole span:
+    /// NCBI's reader takes such a file and reads the repeat as an interval of the earlier record;
+    /// where the repeat is longer than that record the search fails (deltablast's probe d2 exits
+    /// with status 3, and so does LOSAT; psiblast's p5 to p7 crash, where LOSAT refuses). A single
+    /// find keeps the span too: the first lookup's rule for a single find of a later batch than the
+    /// first report's is line RG-XT's (item X7-2h).
     fn several_span<'r>(
         &mut self,
         (span, first): (std::ops::Range<usize>, usize),

@@ -51,6 +51,7 @@ import MAKEBLASTDB_XMLHELP_DOC from './makeblastdb-xmlhelp.json';
 import SEGMASKER_XMLHELP_DOC from './segmasker-xmlhelp.json';
 import WINDOWMASKER_XMLHELP_DOC from './windowmasker-xmlhelp.json';
 import { fakeReaderError, fakeRecordKeys } from './fake-fasta';
+import { WIDE, WIDE_QUERY } from './fake-wide';
 
 /**
  * Each tool's `-xmlhelp`, as the engine prints it (file snapshots of tests/unit/engine-runtime.test.ts:
@@ -547,7 +548,8 @@ export class FakeEngine implements EngineGateway, ToolEngine {
    * and tested without the engine: up to 200 queries, each but every fourth with HSPs on
    * up to three subjects (the third subject is left out of outfmt 0, as subjects past
    * -num_alignments are), a reverse HSP on a nucleotide subject and, for BLASTN, a one-letter HSP. Every text
-   * says that it is not a search result, and the values are marked FAKE.
+   * says that it is not a search result, and the values are marked FAKE, apart from those of the query
+   * WIDE_QUERY, which are wide values that NCBI's outfmt 6 can write (fake-wide.ts).
    */
   private writeOutputs(request: EngineRunRequest, writer: RunOutputWriter): void {
     const encoder = new TextEncoder();
@@ -608,14 +610,18 @@ export class FakeEngine implements EngineGateway, ToolEngine {
           scores += `${JSON.stringify(subjectScores)}\n`;
           for (let j = 0; j < count; j++) {
             const single = program === 'blastn' && qIdx === 2 && sIdx === 0 && j === 0;
+            const wide = query.id === WIDE_QUERY;
             const span = (total: number) => (single ? 1 : Math.max(1, Math.floor(total / 2)));
-            const qStart = 1 + j;
-            const qEnd = Math.min(query.length, qStart + span(query.length) - 1);
+            const qStart = wide ? WIDE.from : 1 + j;
+            const qEnd = wide ? WIDE.to : Math.min(query.length, qStart + span(query.length) - 1);
             const reverse = nucleotide.subject && j === 1;
-            const sFrom = 1 + j;
-            const sTo = Math.min(subject.length, sFrom + span(subject.length) - 1);
+            const sFrom = wide ? WIDE.from : 1 + j;
+            const sTo = wide ? WIDE.to : Math.min(subject.length, sFrom + span(subject.length) - 1);
             const [sStart, sEnd] = reverse ? [sTo, sFrom] : [sFrom, sTo];
-            const row = [query.id, subject.id, 'FAKE', String(qEnd - qStart + 1), '0', '0', qStart, qEnd, sStart, sEnd, 'FAKE', 'FAKE'].join('\t') + '\n';
+            const [pident, mismatch, gapopen, evalue, bitscore] = wide
+              ? [WIDE.pident, WIDE.mismatch, WIDE.gapopen, WIDE.evalue, WIDE.bitscore]
+              : ['FAKE', '0', '0', 'FAKE', 'FAKE'];
+            const row = [query.id, subject.id, pident, String(qEnd - qStart + 1), mismatch, gapopen, qStart, qEnd, sStart, sEnd, evalue, bitscore].join('\t') + '\n';
             const out6Start = length(out6);
             out6 += row;
             out7 += row;
@@ -627,16 +633,16 @@ export class FakeEngine implements EngineGateway, ToolEngine {
               s_idx: sIdx,
               rank,
               raw_score: 100 - index,
-              bit_score: 50 - index / 2,
-              e_value: index * 1e-5,
+              bit_score: wide ? 1.213e6 : 50 - index / 2,
+              e_value: wide ? 1.02e-129 : index * 1e-5,
               q_start: qStart,
               q_end: qEnd,
               s_start: sStart,
               s_end: sEnd,
               query_frame: translated.query ? 1 : null,
               subject_frame: translated.subject ? (reverse ? -1 : 1) : null,
-              query_length: query.length,
-              subject_length: subject.length,
+              query_length: Math.max(query.length, qEnd),
+              subject_length: Math.max(subject.length, sFrom, sTo),
               query_aligned: null,
               subject_aligned: null,
               out6: [out6Start, length(out6)],

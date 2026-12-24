@@ -3,6 +3,8 @@
 //! Windows; other targets (wasm32) read the file into a 4-byte-aligned buffer.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:252-262
+//! A path that is not a regular file is refused before it is opened, as NCBI's `CMemoryFile`
+//! refuses it ([`open_regular_file`]).
 //! A file changed while it is mapped can end the process (SIGBUS), as it can end NCBI's.
 
 use std::io;
@@ -40,10 +42,31 @@ unsafe impl Send for MappedFile {}
 // SAFETY: as for `Send`: the bytes are never written while the value lives.
 unsafe impl Sync for MappedFile {}
 
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5748-5756
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5874-5890
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
+/// The file at `path`, opened for reading as NCBI's `CMemoryFile` opens a file that it maps: its
+/// constructor first asks for the file's size (`GetFileSize`, which before the file is open is
+/// `CFile::GetLength`), whose `stat` follows symbolic links and gives -1 for anything that is not
+/// a regular file, and then refuses to map it before it opens anything. So a directory, whatever
+/// its size (an empty one has 0 bytes on btrfs), and a FIFO, whose `open` would wait for a
+/// writer, are errors here as they are for NCBI. The one rule of the files that NCBI maps and
+/// LOSAT maps ([`MappedFile::open`]) or reads at offsets (`seqdb::rps::FreqSource`).
+pub(crate) fn open_regular_file(path: &Path) -> io::Result<std::fs::File> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    std::fs::File::open(path)
+}
+
 impl MappedFile {
-    /// Maps the file at `path` read-only (its length at the time of the call).
+    /// Maps the file at `path` read-only (its length at the time of the call). A path that is not
+    /// a regular file is an error before the file is opened ([`open_regular_file`]).
     pub(crate) fn open(path: &Path) -> io::Result<Self> {
-        let file = std::fs::File::open(path)?;
+        let file = open_regular_file(path)?;
         let len = usize::try_from(file.metadata()?.len())
             .map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "file too large to map"))?;
         if len == 0 {

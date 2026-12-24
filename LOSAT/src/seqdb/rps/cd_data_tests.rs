@@ -181,6 +181,48 @@ fn a_missing_file_is_ncbis_error() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-262
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
+/// Line RL4 item rps-files-not-regular (review 1 of docs-refusals-unreadable-rps-files, F2): a
+/// `.wcounts` or `.obsr` that is not a regular file is NCBI's error of a file its map refuses: a
+/// directory of 0 bytes (an empty one on btrfs), which was refused as an empty file, and a FIFO,
+/// whose `open` waited for a writer. Probe of the review (NCBI BLAST+ 2.17.0, deltablast): rc 3,
+/// "Cannot memory map RPS-BLAST database file: ..." for both kinds of both files.
+#[cfg(unix)]
+#[test]
+fn a_file_that_is_not_a_regular_file_is_ncbis_error_of_its_map() {
+    let dir = scratch("not-regular");
+    let base = write_files(&dir);
+    for name in ["cd.wcounts", "cd.obsr"] {
+        let path = dir.join(name);
+        let kept = dir.join(format!("{name}.kept"));
+        std::fs::rename(&path, &kept).unwrap();
+        let expected = format!(
+            "Cannot memory map RPS-BLAST database file: {}",
+            shown(&dir, name)
+        );
+        let error = || match CdProfileFiles::open(&base, "DELTABLAST") {
+            Err(RpsOpenError::Ncbi(text)) => String::from_utf8_lossy(&text).into_owned(),
+            Err(RpsOpenError::Refused(text)) => format!("refused: {text}"),
+            Ok(_) => "opened".to_string(),
+        };
+        if crate::utils::test_dir::link_a_directory_of_0_bytes(&path) {
+            assert_eq!(error(), expected, "{name} of 0 bytes");
+            std::fs::remove_file(&path).unwrap();
+        }
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            &path,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        )
+        .unwrap();
+        assert_eq!(error(), expected, "FIFO {name}");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&kept, &path).unwrap();
+    }
+    assert!(CdProfileFiles::open(&base, "DELTABLAST").is_ok());
+}
+
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:509-535
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-261
 #[test]

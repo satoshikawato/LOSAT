@@ -347,14 +347,23 @@ enum FreqSource {
 }
 
 impl FreqSource {
+    /// Opens the file at `path`, which NCBI maps (`CRpsMmappedFile`): a path that is not a
+    /// regular file (a directory, a FIFO) is an error before the file is opened, as NCBI's map
+    /// refuses it (`utils::mapped_file::open_regular_file`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-262
     fn open(path: &Path) -> std::io::Result<Self> {
+        let file = crate::utils::mapped_file::open_regular_file(path)?;
         #[cfg(any(unix, windows))]
         {
-            std::fs::File::open(path).map(FreqSource::File)
+            Ok(FreqSource::File(file))
         }
         #[cfg(not(any(unix, windows)))]
         {
-            std::fs::read(path).map(FreqSource::Heap)
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            (&file).read_to_end(&mut bytes)?;
+            Ok(FreqSource::Heap(bytes))
         }
     }
 
@@ -919,10 +928,11 @@ impl RpsVolumeFiles {
     }
 
     /// Opens the volume's `.freq` file (the frequency ratios of the composition-based
-    /// statistics), after the other files as NCBI does. A missing file, an empty one or a wrong
-    /// magic number is NCBI's error (the file's own text is replaced by the message below, which
-    /// names `rps_dbname`: `database_name`, the `-db` value of a database of one volume, else the
-    /// volume's path; `RpsVolumeSetup::with_database`);
+    /// statistics), after the other files as NCBI does. A missing file, one that is not a regular
+    /// file (`FreqSource::open`), an empty one or a wrong magic number is NCBI's error (the
+    /// file's own text is replaced by the message below, which names `rps_dbname`:
+    /// `database_name`, the `-db` value of a database of one volume, else the volume's path;
+    /// `RpsVolumeSetup::with_database`);
     /// a file shorter than the rows that the `.rps` offsets name (NCBI reads past it) is
     /// LOSAT's refusal.
     ///

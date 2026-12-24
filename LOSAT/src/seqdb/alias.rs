@@ -153,7 +153,7 @@ const GROUP_ALIAS_FILE: &[u8] = b"index.alx";
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
 /// `CSeqDBAtlas::DoesFileExist`: `path` is a regular file, or a symbolic link
 /// to one.
-pub(super) fn exists(path: &Path) -> bool {
+pub(crate) fn exists(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
 }
 

@@ -35,8 +35,9 @@ struct CdFile {
 }
 
 impl CdFile {
-    /// Opens `<base><extension>`: NCBI's errors for a file that cannot be mapped and for a wrong
-    /// magic number; an empty (0-byte) file (NCBI dereferences a null mapping and crashes) is
+    /// Opens `<base><extension>`: NCBI's errors for a file that cannot be mapped (a path that is
+    /// not a regular file among them, `FreqSource::open`) and for a wrong magic number; an empty
+    /// (0-byte) file (NCBI dereferences a null mapping and crashes) is
     /// LOSAT's refusal. For a 1-to-3-byte file, POSIX mmap zero-fills the remainder of the last
     /// page so NCBI's 4-byte `magic_number` read is defined; LOSAT zero-pads the available bytes
     /// to 4 and applies the same magic check. The profile count and offset table are read only

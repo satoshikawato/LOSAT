@@ -499,6 +499,75 @@ fn ncbis_errors_come_in_ncbis_file_order() {
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:255-262
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:594-601
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
+/// Line RL4 item rps-files-not-regular (review 1 of docs-refusals-unreadable-rps-files, F2): a
+/// `.loo`, `.rps` or `.freq` that is not a regular file is NCBI's error of a file its map refuses
+/// (`CFile::GetLength`): a directory of 0 bytes (an empty one on btrfs), which was refused as a
+/// file shorter than its header, and a FIFO, whose `open` waited for a writer. Probe of the review
+/// (NCBI BLAST+ 2.17.0, rpsblast): rc 3, "Cannot memory map RPS-BLAST database file: ...loo" for
+/// both kinds of `.loo`, the same for a `.rps` of 0 bytes.
+#[cfg(unix)]
+#[test]
+fn a_profile_file_that_is_not_a_regular_file_is_ncbis_error_of_its_map() {
+    let dir = scratch("not-regular");
+    let base = write_volume(&dir, 28, AUX);
+    write_freq(&base, 28);
+    let shown = base.display().to_string();
+    let open = || RpsVolumeFiles::open(&base, &[3, 2]).err();
+    let mmap_error = |extension: &str| {
+        Some(RpsOpenError::Ncbi(
+            format!("Cannot memory map RPS-BLAST database file: {shown}{extension}").into_bytes(),
+        ))
+    };
+    let fifo = |path: &Path| {
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            path,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
+        )
+        .unwrap();
+    };
+    let moved = |path: &Path| {
+        let mut aside = path.as_os_str().to_os_string();
+        aside.push(".kept");
+        std::fs::rename(path, &aside).unwrap();
+        PathBuf::from(aside)
+    };
+    for extension in [".loo", ".rps"] {
+        let path = base.with_extension(&extension[1..]);
+        let kept = moved(&path);
+        if crate::utils::test_dir::link_a_directory_of_0_bytes(&path) {
+            assert_eq!(open(), mmap_error(extension), "{extension} of 0 bytes");
+            std::fs::remove_file(&path).unwrap();
+        }
+        fifo(&path);
+        assert_eq!(open(), mmap_error(extension), "FIFO {extension}");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&kept, &path).unwrap();
+    }
+    let freq_error = Some(RpsOpenError::Ncbi(
+        format!(
+            "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
+        )
+        .into_bytes(),
+    ));
+    let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), None);
+    let path = base.with_extension("freq");
+    let kept = moved(&path);
+    if crate::utils::test_dir::link_a_directory_of_0_bytes(&path) {
+        assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+        std::fs::remove_file(&path).unwrap();
+    }
+    fifo(&path);
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), freq_error);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::rename(&kept, &path).unwrap();
+    assert_eq!(files.open_freq(&base, "RPSBLAST", None).err(), None);
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184-188
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-215
 /// An `.aux` that is a directory: off Windows its stream opens and its first read fails, so it is

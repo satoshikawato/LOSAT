@@ -5719,9 +5719,12 @@ impl HspScratch {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4306
-    /// The columns of the `AlnMap` of `ds` and the 1-based ends of its rows (query, subject):
+    /// The columns of the `AlnMap` of `ds` and the 1-based ranges of its rows (query, subject):
     /// what NCBI's sorts and `-sorthits` columns read of a Seq-align (`GetAlignmentLength`,
-    /// `GetSeqRange`), without its sequences.
+    /// `GetSeqRange`), without its sequences. A row's range is `seqalign::row_seq_range` of its
+    /// `AlnMap` ends, as `HspScores::of` reads the ends of its `Hit`: the Std-seg's least and
+    /// greatest nucleotide for a translated row (width 3) of a strand other than minus that runs
+    /// from its high end, which `hsp_core` shows from its first segment's start.
     fn columns(
         &mut self,
         ds: &PairDenseg,
@@ -5734,11 +5737,21 @@ impl HspScratch {
             ds.first_minus,
         );
         let aln = AlnMap::new_in(&self.denseg, &mut self.map)?;
-        Ok((
-            alignment_length(&aln),
-            one_based_ends(&aln, 0),
-            one_based_ends(&aln, 1),
-        ))
+        let range = |row: usize| {
+            let residues = ds.lens().iter().enumerate().map(move |(seg, &n)| {
+                if ds.has_letters(2 * seg + row) {
+                    n as usize
+                } else {
+                    0
+                }
+            });
+            crate::report::serial::seqalign::row_seq_range(
+                one_based_ends(&aln, row),
+                ds.widths[row] == 3 && ds.strands[row] != Strand::Minus,
+                residues,
+            )
+        };
+        Ok((alignment_length(&aln), range(0), range(1)))
     }
 }
 
@@ -6215,9 +6228,10 @@ fn hsp_core<'s>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:813-848
 /// The values of a Seq-align that the sorts of `-sorthits` and `-sorthsps` read
 /// (`hit_sort::HspScores::of_values`): those of its row (`pairwise_hit`: the bit score, the
-/// E-value, the Seq-align's identities, the columns and the 1-based ends of the rows of its
-/// `AlnMap`), or, for a Std-seg that does not convert (`unconverted`), the ends of its rows'
-/// `GetSeqRange`, which its placeholder carries (`unconverted_hit`).
+/// E-value, the Seq-align's identities, the columns and the 1-based ranges of the rows of its
+/// `AlnMap`, `HspScratch::columns`, which `HspScores::of` reads of the row's `Hit`), or, for a
+/// Std-seg that does not convert (`unconverted`), the ends of its rows' `GetSeqRange`, which its
+/// placeholder carries (`unconverted_hit`).
 #[derive(Clone, Copy, Debug, Default)]
 struct SortValues {
     bits: f64,
@@ -6864,9 +6878,10 @@ fn unconverted_hit(
 /// (`report::pairwise::DatabaseHeading::loaded`) and its query-anchored display leaves them out
 /// (`report::pairwise::finds_no_bioseq`), so the report reads its Seq-align scores alone (the
 /// description line), not its rows. Its length and the ends of its rows are the Seq-align's
-/// (`HspScratch::columns`), which NCBI's `-sorthits` columns and its HSP sorts read
-/// (`GetAlignmentLength`, `GetSeqRange` need no Bioseq); a Seq-align that does not convert keeps
-/// 0 there: without a sort NCBI never converts it, and under one `sorted_conversions` stops at it.
+/// columns and its rows' ranges (`HspScratch::columns`), which NCBI's `-sorthits` columns and its
+/// HSP sorts read (`GetAlignmentLength`, `GetSeqRange` need no Bioseq); a Seq-align that does not
+/// convert keeps 0 there: without a sort NCBI never converts it, and under one
+/// `sorted_conversions` stops at it.
 fn no_bioseq_hit(
     align: &ReadAlign<'_>,
     q_idx: u32,

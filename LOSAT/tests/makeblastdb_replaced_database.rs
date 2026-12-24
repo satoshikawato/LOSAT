@@ -49,6 +49,18 @@ fn fasta(tag: char, count: usize, length: usize) -> String {
     text
 }
 
+/// The nucleotide sequences that probe P-D41OA-O1's script writes: `count` of `length` bases,
+/// named `N<i>`.
+fn nucleotides(count: usize, length: usize) -> String {
+    let mut text = String::new();
+    for i in 0..count {
+        text.push_str(&format!(">N{i} N\n"));
+        text.extend((0..length).map(|j| b"ACGT"[(j * (i + 3) + j / 5) % 4] as char));
+        text.push('\n');
+    }
+    text
+}
+
 /// `text` with the time of the log head and the seconds of "Adding sequences" masked.
 fn masked(text: &str) -> String {
     let mut out = String::new();
@@ -158,9 +170,17 @@ impl Layout {
         command.current_dir(dir).args(args).output().unwrap()
     }
 
-    /// `losat makeblastdb -in <tag>.fa -dbtype prot -out <out> -title <title>` (and `extra`) run
-    /// in `dir`, which it makes when it is not there.
-    fn build(&self, dir: &Path, tag: char, out: &str, title: &str, extra: &[&str]) -> Output {
+    /// `losat makeblastdb -in <tag>.fa -dbtype <dbtype> -out <out> -title <title>` (and `extra`)
+    /// run in `dir`, which it makes when it is not there.
+    fn build(
+        &self,
+        dir: &Path,
+        tag: char,
+        dbtype: &str,
+        out: &str,
+        title: &str,
+        extra: &[&str],
+    ) -> Output {
         std::fs::create_dir_all(dir).unwrap();
         let input = self.input(tag);
         let mut args = vec![
@@ -168,7 +188,7 @@ impl Layout {
             "-in",
             input.to_str().unwrap(),
             "-dbtype",
-            "prot",
+            dbtype,
             "-out",
             out,
             "-title",
@@ -178,12 +198,12 @@ impl Layout {
         self.losat(dir, &args)
     }
 
-    /// The standard output of `losat blastdbcmd -db db -dbtype prot -info` run in `dir`, which
-    /// must succeed with no message.
-    fn info(&self, dir: &Path, case: &str) -> String {
+    /// The standard output of `losat blastdbcmd -db db -dbtype <dbtype> -info` run in `dir`,
+    /// which must succeed with no message.
+    fn info(&self, dir: &Path, dbtype: &str, case: &str) -> String {
         let output = self.losat(
             dir,
-            &["blastdbcmd", "-db", "db", "-dbtype", "prot", "-info"],
+            &["blastdbcmd", "-db", "db", "-dbtype", dbtype, "-info"],
         );
         assert_eq!(
             (
@@ -204,7 +224,7 @@ fn old_database(layout: &Layout, dir: &Path, volumes: usize) {
     } else {
         &["-max_file_sz", "1KB"]
     };
-    let output = layout.build(dir, 'A', "db", "oldA", extra);
+    let output = layout.build(dir, 'A', "prot", "db", "oldA", extra);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let mut made: Vec<String> = Vec::new();
     if volumes == 1 {
@@ -295,7 +315,7 @@ fn a_database_in_a_folder_with_a_space_or_a_double_quote_is_replaced_whole() {
                 1,
                 "{case}: a file beside the folder"
             );
-            let info = layout.info(&dir, &case);
+            let info = layout.info(&dir, "prot", &case);
             assert!(
                 info.starts_with("Database: newB\n\t2 sequences; 200 total residues\n"),
                 "{case}: {info:?}"
@@ -308,19 +328,37 @@ fn a_database_in_a_folder_with_a_space_or_a_double_quote_is_replaced_whole() {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
 // PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-24 09:3x JST: Q-DELDB-FRESH=A)
 /// makeblastdb with no old database of the output's name, where the absolute output name has a
-/// space or a double quote: run in the folder `my data` with `-out db`, of one volume, of three
-/// (`-max_file_sz 1KB`) and of version 4 (probe P-D41OA-O1 of 2026-12-23, cases p1, p3 and p1v4),
-/// run in the folder `my"data` with `-out db`, and in the folder above `q"d` with `-out 'q"d/db'`
-/// (probe P-D41OA-O1b, cases qf and qo; line WQA-LOG item D41OA-B4-O1). makeblastdb 2.17.0 writes
-/// the database files, then opens the new database by its name for its metadata, splits the name
-/// at that character (`SeqDB_SplitQuoted`) and ends with "BLAST Database error: No alias or index
-/// file found for protein database [<the path cut there>] ..." and exit status 2, without
-/// `db.pjs`. LOSAT ends with exit status 0 and no message and writes `db.pjs` beside the same files
-/// (PD-LOSAT-NCBI-DEFECTS exception #2199); the new database opens in its folder. NCBI's result
-/// fails the exit status, the message and the list of files.
+/// space or a double quote: run in the folder `my data` with `-out db`, a protein database of one
+/// volume, of three (`-max_file_sz 1KB`) and of version 4, and a nucleotide one of one volume
+/// (probe P-D41OA-O1 of 2026-12-23, cases p1, p3, p1v4 and n1), run in the folder `my"data` with
+/// `-out db`, and in the folder above `q"d` with `-out 'q"d/db'` (probe P-D41OA-O1b, cases qf and
+/// qo; line WQA-LOG item D41OA-B4-O1). makeblastdb 2.17.0 writes the database files, then opens
+/// the new database by its name for its metadata, splits the name at that character
+/// (`SeqDB_SplitQuoted`) and ends with "BLAST Database error: No alias or index file found for
+/// protein database [<the path cut there>] ..." ("nucleotide database" in case n1) and exit
+/// status 2, without `db.pjs` (`db.njs`). LOSAT ends with exit status 0, no message and the log
+/// of a build, and writes `db.pjs` (`db.njs`) beside the same files (PD-LOSAT-NCBI-DEFECTS
+/// exception #2199); the new database opens in its folder. NCBI's result fails the exit status,
+/// the message and the list of files.
 #[test]
 fn a_fresh_build_in_a_folder_with_a_space_or_a_double_quote_ends_with_its_metadata() {
+    /// One build: the probe's case, the folder, whether the build runs in it (`-out db`) or in
+    /// the folder above (`-out <folder>/db`), the input and its `-dbtype`, the other options, the
+    /// files of the database, its totals in `blastdbcmd -info`, and the lines of its log that
+    /// differ from those of a protein build of 2 sequences (`log_of_build`).
+    struct Fresh<'a> {
+        case: &'a str,
+        folder: &'a str,
+        in_folder: bool,
+        tag: char,
+        dbtype: &'a str,
+        extra: &'a [&'a str],
+        files: Vec<String>,
+        totals: &'a str,
+        log: &'a [(&'a str, &'a str)],
+    }
     let layout = Layout::new("mkdb-fresh-split", &[('A', 3, 600), ('B', 2, 100)]);
+    std::fs::write(layout.input('N'), nucleotides(3, 900)).unwrap();
     let one: Vec<String> = NEW_FILES.map(String::from).to_vec();
     let mut three: Vec<String> = (0..3)
         .flat_map(|volume| {
@@ -328,69 +366,104 @@ fn a_fresh_build_in_a_folder_with_a_space_or_a_double_quote_ends_with_its_metada
         })
         .collect();
     three.extend(["db.pal", "db.pdb", "db.pjs", "db.pot", "db.ptf", "db.pto"].map(String::from));
+    let nucleotide: Vec<String> = [
+        "db.ndb", "db.nhr", "db.nin", "db.njs", "db.not", "db.nsq", "db.ntf", "db.nto",
+    ]
+    .map(String::from)
+    .to_vec();
     let version4: Vec<String> = ["db.phr", "db.pin", "db.pjs", "db.psq"]
         .map(String::from)
         .to_vec();
-    let no_option: &[&str] = &[];
-    let cases: [(&str, &str, bool, char, &[&str], &Vec<String>, &str); 5] = [
-        (
-            "p1",
-            "my data",
-            true,
-            'B',
-            no_option,
-            &one,
-            "2 sequences; 200 total residues",
-        ),
-        (
-            "p3",
-            "my data",
-            true,
-            'A',
-            &["-max_file_sz", "1KB"],
-            &three,
-            "3 sequences; 1,800 total residues",
-        ),
-        (
-            "p1v4",
-            "my data",
-            true,
-            'B',
-            &["-blastdb_version", "4"],
-            &version4,
-            "2 sequences; 200 total residues",
-        ),
-        (
-            "qf",
-            "my\"data",
-            true,
-            'B',
-            no_option,
-            &one,
-            "2 sequences; 200 total residues",
-        ),
-        (
-            "qo",
-            "q\"d",
-            false,
-            'B',
-            no_option,
-            &one,
-            "2 sequences; 200 total residues",
-        ),
+    let builds = [
+        Fresh {
+            case: "p1",
+            folder: "my data",
+            in_folder: true,
+            tag: 'B',
+            dbtype: "prot",
+            extra: &[],
+            files: one.clone(),
+            totals: "2 sequences; 200 total residues",
+            log: &[],
+        },
+        Fresh {
+            case: "p3",
+            folder: "my data",
+            in_folder: true,
+            tag: 'A',
+            dbtype: "prot",
+            extra: &["-max_file_sz", "1KB"],
+            files: three,
+            totals: "3 sequences; 1,800 total residues",
+            log: &[
+                (
+                    "Maximum file size: 3000000000B\n",
+                    "Maximum file size: 0B\n",
+                ),
+                ("added 2 sequences", "added 3 sequences"),
+            ],
+        },
+        Fresh {
+            case: "n1",
+            folder: "my data",
+            in_folder: true,
+            tag: 'N',
+            dbtype: "nucl",
+            extra: &[],
+            files: nucleotide,
+            totals: "3 sequences; 2,700 total bases",
+            log: &[
+                ("Sequence type: Protein\n", "Sequence type: Nucleotide\n"),
+                ("added 2 sequences", "added 3 sequences"),
+            ],
+        },
+        Fresh {
+            case: "p1v4",
+            folder: "my data",
+            in_folder: true,
+            tag: 'B',
+            dbtype: "prot",
+            extra: &["-blastdb_version", "4"],
+            files: version4,
+            totals: "2 sequences; 200 total residues",
+            log: &[],
+        },
+        Fresh {
+            case: "qf",
+            folder: "my\"data",
+            in_folder: true,
+            tag: 'B',
+            dbtype: "prot",
+            extra: &[],
+            files: one.clone(),
+            totals: "2 sequences; 200 total residues",
+            log: &[],
+        },
+        Fresh {
+            case: "qo",
+            folder: "q\"d",
+            in_folder: false,
+            tag: 'B',
+            dbtype: "prot",
+            extra: &[],
+            files: one,
+            totals: "2 sequences; 200 total residues",
+            log: &[],
+        },
     ];
-    for (case, name, in_folder, tag, extra, files, totals) in cases {
+    for build in builds {
+        let case = build.case;
         let top = layout.root.join(case);
-        let dir = top.join(name);
+        let dir = top.join(build.folder);
         std::fs::create_dir_all(&dir).unwrap();
-        let out = format!("{name}/db");
-        let (cwd, out) = if in_folder {
+        let out = format!("{}/db", build.folder);
+        let (cwd, out) = if build.in_folder {
             (&dir, "db")
         } else {
             (&top, out.as_str())
         };
-        let title = format!("new{tag}");
-        let output = layout.build(cwd, tag, out, &title, extra);
+        let title = format!("new{}", build.tag);
+        let output = layout.build(cwd, build.tag, build.dbtype, out, &title, build.extra);
         let stdout = masked(&String::from_utf8_lossy(&output.stdout));
         assert_eq!(
             (
@@ -400,24 +473,21 @@ fn a_fresh_build_in_a_folder_with_a_space_or_a_double_quote_ends_with_its_metada
             (Some(0), String::new()),
             "{case}: {stdout}"
         );
-        if extra.is_empty() {
-            assert_eq!(stdout, log_of_build(&dir.join("db"), &title), "{case}");
-        } else {
-            let named = format!("\nNew DB name:   {}\n", dir.join("db").display());
-            assert!(
-                stdout.contains(&named) && !stdout.contains("Deleted existing"),
-                "{case}: {stdout:?}"
-            );
+        let mut log = log_of_build(&dir.join("db"), &title);
+        for &(from, to) in build.log {
+            assert!(log.contains(from), "{case}: {from:?}");
+            log = log.replace(from, to);
         }
-        assert_eq!(&db_files(&dir), files, "{case}");
+        assert_eq!(stdout, log, "{case}");
+        assert_eq!(db_files(&dir), build.files, "{case}");
         assert_eq!(
             std::fs::read_dir(&top).unwrap().count(),
             1,
             "{case}: a file beside the folder"
         );
-        let info = layout.info(&dir, case);
+        let info = layout.info(&dir, build.dbtype, case);
         assert!(
-            info.starts_with(&format!("Database: {title}\n\t{totals}\n")),
+            info.starts_with(&format!("Database: {title}\n\t{}\n", build.totals)),
             "{case}: {info:?}"
         );
     }
@@ -444,7 +514,7 @@ fn the_volumes_removed_are_those_beside_the_alias_file() {
     old_database(&layout, &b, 3);
     let pal = std::fs::read_to_string(b.join("db.pal")).unwrap();
     assert!(pal.ends_with("\nDBLIST db.00 db.01 db.02\n"), "{pal:?}");
-    let other = layout.build(&cwd, 'O', "db", "otherO", &["-max_file_sz", "1KB"]);
+    let other = layout.build(&cwd, 'O', "prot", "db", "otherO", &["-max_file_sz", "1KB"]);
     assert_eq!(other.status.code(), Some(0), "{other:?}");
     std::fs::remove_file(cwd.join("db.pal")).unwrap();
     let kept = file_bytes(&cwd);
@@ -469,7 +539,7 @@ fn the_volumes_removed_are_those_beside_the_alias_file() {
         ]
     );
 
-    let output = layout.build(&cwd, 'C', "b/db", "newC", &[]);
+    let output = layout.build(&cwd, 'C', "prot", "b/db", "newC", &[]);
     assert_eq!(
         (
             output.status.code(),
@@ -487,7 +557,7 @@ fn the_volumes_removed_are_those_beside_the_alias_file() {
         "the files of the working directory changed"
     );
     assert_eq!(db_files(&b), NEW_FILES);
-    let info = layout.info(&b, "D2");
+    let info = layout.info(&b, "prot", "D2");
     assert!(
         info.starts_with("Database: newC\n\t2 sequences; 120 total residues\n"),
         "{info:?}"

@@ -12090,11 +12090,17 @@ fn a_lead_reads_alike_only_where_the_writer_shows_both_records_with_the_same_byt
         nucleotide: false,
         ncbirc: Default::default(),
     });
-    let html = html_ids::HtmlReport::new(&links, []);
-    // Plain and `-html`, at the first and a later rank.
+    // An outfmt 0 report that shows the hit's line and heading: plain and `-html`, at the first
+    // and a later rank.
+    let shown = |html| ShownParts {
+        view: crate::report::pairwise::PairwiseView::Pairwise,
+        num_descriptions: 500,
+        num_alignments: 250,
+        html,
+    };
     let alike = |earlier: &ParsedSubject, later: &ParsedSubject| {
-        [(None, 1), (Some(&html), 1), (Some(&html), 7)]
-            .map(|(html, rank)| leads_read_alike(earlier, later, rank, html))
+        [(None, 1), (Some(&links), 1), (Some(&links), 7)]
+            .map(|(html, rank)| leads_read_alike(earlier, later, rank, shown(html)))
     };
     let (emb, gb, dbj) = (
         name(ParsedSeqId::Embl, b"t"),
@@ -12114,4 +12120,88 @@ fn a_lead_reads_alike_only_where_the_writer_shows_both_records_with_the_same_byt
     assert_eq!(alike(&unversioned, &versioned), [false; 3]);
     assert_eq!(alike(&versioned, &unversioned), [false; 3]);
     assert_eq!(alike(&versioned, &versioned), [true; 3]);
+}
+
+// Review 8 S1' of line DBID item s7v: a lead reads alike where the parts that the report shows of
+// its hit (`ShownParts`) read alike, whatever the others read: the description line of the first
+// `-num_descriptions` hits, the alignment heading of the first `-num_alignments` in outfmt 0 only.
+// `emb||LOCUSY t` and `tpg||LOCUSY t` print the line `LOCUSY t` and the headings `>LOCUSY t` and
+// `>LOCUSY TPA: t`; `tpg||LOCUSY TPA: t` and `tpe||LOCUSY t` the lines `LOCUSY TPA: t` and
+// `LOCUSY t` and the heading `>LOCUSY TPA: t` (NCBI BLAST+ 2.17.0 and dev 26464efadb write these
+// of each record alone, with their `-html` links: probe `blastdb-ids-20261021/R/ad134/s7v/f12/
+// probe/`, emb1, tpg1, tpe1 and tpgT1; review 8's probe `R/ad134/s7v/rv8/work/`, s_tpg and s_tp3,
+// where dev wrote NCBI's bytes of the two records' hit in these reports).
+#[test]
+fn a_lead_reads_alike_in_the_parts_that_the_report_shows_of_its_hit() {
+    use crate::report::pairwise::PairwiseView;
+    use crate::seqid::model::TextseqId;
+    let name = |kind: fn(TextseqId) -> ParsedSeqId, title: &[u8]| {
+        record_of(
+            kind(TextseqId {
+                name: Some(b"LOCUSY".to_vec()),
+                ..Default::default()
+            }),
+            title,
+        )
+        .unwrap()
+    };
+    let links = std::sync::Arc::new(html_ids::HtmlLinks {
+        registry: crate::report::formatter_registry::InitConfig::of(Some("blastp"), None).unwrap(),
+        db_name: Vec::new(),
+        nucleotide: false,
+        ncbirc: Default::default(),
+    });
+    let (pairwise, anchored) = (
+        PairwiseView::Pairwise,
+        PairwiseView::QueryAnchored {
+            identity: true,
+            anchored: true,
+        },
+    );
+    // The hit of rank `rank` in a report of format `view` with `-num_descriptions` `described`
+    // and `-num_alignments` `aligned`, plain and with `-html`, either way round.
+    let read = |(earlier, later): (&ParsedSubject, &ParsedSubject), view, described, aligned, rank| {
+        [None, Some(&links)].map(|html| {
+            let shown = ShownParts {
+                view,
+                num_descriptions: described,
+                num_alignments: aligned,
+                html,
+            };
+            let alike = leads_read_alike(earlier, later, rank, shown);
+            assert_eq!(alike, leads_read_alike(later, earlier, rank, shown));
+            alike
+        })
+    };
+    // The headings differ.
+    let (emb, tpg) = (name(ParsedSeqId::Embl, b"t"), name(ParsedSeqId::Tpg, b"t"));
+    let headings = (&emb, &tpg);
+    assert_eq!(read(headings, pairwise, 500, 250, 1), [false; 2]);
+    assert_eq!(read(headings, pairwise, 500, 250, 250), [false; 2]);
+    assert_eq!(read(headings, pairwise, 0, 250, 1), [false; 2]);
+    // No heading: outfmt 1 to 4, `-num_alignments 0`, a hit past `-num_alignments`.
+    assert_eq!(read(headings, anchored, 500, 250, 1), [true; 2]);
+    assert_eq!(read(headings, pairwise, 500, 0, 1), [true; 2]);
+    assert_eq!(read(headings, pairwise, 500, 250, 251), [true; 2]);
+    // The lines differ.
+    let (tpa, tpe) = (
+        name(ParsedSeqId::Tpg, b"TPA: t"),
+        name(ParsedSeqId::Tpe, b"t"),
+    );
+    let lines = (&tpa, &tpe);
+    assert_eq!(read(lines, pairwise, 500, 250, 1), [false; 2]);
+    assert_eq!(read(lines, anchored, 500, 250, 1), [false; 2]);
+    assert_eq!(read(lines, pairwise, 500, 0, 1), [false; 2]);
+    // No line: `-num_descriptions 0`, a hit past `-num_descriptions`.
+    assert_eq!(read(lines, pairwise, 0, 250, 1), [true; 2]);
+    assert_eq!(read(lines, pairwise, 1, 250, 2), [true; 2]);
+    // Both differ: read otherwise where either is shown; a hit that the report shows by neither
+    // reads alike.
+    let (x, y) = (name(ParsedSeqId::Embl, b"x"), name(ParsedSeqId::Genbank, b"y"));
+    let both = (&x, &y);
+    assert_eq!(read(both, anchored, 500, 250, 1), [false; 2]);
+    assert_eq!(read(both, pairwise, 0, 250, 1), [false; 2]);
+    assert_eq!(read(both, pairwise, 500, 0, 1), [false; 2]);
+    assert_eq!(read(both, anchored, 0, 250, 1), [true; 2]);
+    assert_eq!(read(both, pairwise, 0, 0, 1), [true; 2]);
 }

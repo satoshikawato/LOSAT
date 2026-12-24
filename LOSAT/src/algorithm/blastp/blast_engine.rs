@@ -6446,19 +6446,22 @@ fn check_pairwise_shown_titles(
             // whose HSP starts a hit that NCBI names by it (review 5 B1 and review 6 B1-lead of
             // line DBID item s7v).
             let sort = pairwise.report_sort(view.args.sort);
+            let shown_parts = crate::report::db_subject::ShownParts {
+                view: pairwise,
+                num_descriptions: view.args.num_descriptions,
+                num_alignments: view.args.num_alignments,
+                html: view.args.html.as_ref(),
+            };
             crate::algorithm::common::database::refuse_sorted_record_joins(
                 view.hit_lists.len(),
-                (pairwise, view.args.html.as_ref()),
+                shown_parts,
                 sort,
                 reported,
                 |q_idx, alike| {
                     let rows = report_prep::query_rows(view.pairwise_hits, rows_of, q_idx)?;
                     Ok(crate::report::pairwise::sorted_rejoin(
                         sort,
-                        (
-                            view.args.num_descriptions.max(view.args.num_alignments),
-                            false,
-                        ),
+                        (shown_parts.hits(), false),
                         q_idx,
                         &rows,
                         |previous, s_idx| {

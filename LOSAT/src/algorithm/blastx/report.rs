@@ -1171,9 +1171,15 @@ fn write_pairwise(
         // The records that the sort puts side by side where NCBI groups them otherwise, or
         // whose HSP starts a hit that NCBI names by it (review 5 B1 and review 6 B1-lead of
         // line DBID item s7v).
+        let shown_parts = crate::report::db_subject::ShownParts {
+            view,
+            num_descriptions: options.num_descriptions as usize,
+            num_alignments: options.num_alignments as usize,
+            html: options.html.as_ref(),
+        };
         crate::algorithm::common::database::refuse_sorted_record_joins(
             queries.len(),
-            (view, options.html.as_ref()),
+            shown_parts,
             view.report_sort(options.report_sort()),
             |q_idx| {
                 hits.iter()
@@ -1184,10 +1190,7 @@ fn write_pairwise(
             |q_idx, alike| {
                 Ok(crate::report::pairwise::sorted_rejoin(
                     view.report_sort(options.report_sort()),
-                    (
-                        (options.num_descriptions as usize).max(options.num_alignments as usize),
-                        false,
-                    ),
+                    (shown_parts.hits(), false),
                     q_idx,
                     hits,
                     |previous, s_idx| {

@@ -592,11 +592,13 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
 // two differ, in its first `shown` hits: a hit's first HSP whose subject joins that of the HSP
 // before it (a join), an HSP inside a hit whose subject joins neither that of the HSP before it
 // nor is it (a split), or a hit's first HSP of another subject than the hit's (a lead, which NCBI
-// names the hit by) unless the hit reads the same under both (`alike`, review 7b S1); none where
-// the sort makes no such neighbours.
+// names the hit by, with the hit's rank) unless the hit reads the same under both (`alike`, review
+// 7b S1); none where the sort makes no such neighbours.
 #[test]
 fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
     use crate::report::db_subject::SortedRegroup::{Joins, Leads, Splits};
+    // A lead of the hit of rank `rank` (from 1).
+    let lead = |rank| Leads { rank };
     // Query 0's subjects in the search's order, one HSP each with bit score `bits`.
     let scored = |subjects: &[(u32, f64)]| -> Vec<PairwiseHit> {
         subjects
@@ -656,7 +658,7 @@ fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
     // Lead: the sort puts 2's HSP first in the hit of 0, which NCBI names by 2 (hit 0 changes),
     // before the split after it.
     let rows = scored(&[(0, 50.0), (1, 40.0), (2, 60.0)]);
-    assert_eq!(rejoin(&rows, hsps_by_score, 1, chain), Some((0, 2, Leads)));
+    assert_eq!(rejoin(&rows, hsps_by_score, 1, chain), Some((0, 2, lead(1))));
     assert_eq!(rejoin(&rows, hsps_by_score, 0, chain), None);
     // Of one pair side by side in the search's order (one hit of 0 before the sort): `-sorthsps
     // 1` starts it with 2's, and so does `-sorthits 1`, which sorts the HSPs of each hit that it
@@ -665,17 +667,17 @@ fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
     let rows = scored(&[(0, 50.0), (2, 60.0)]);
     assert_eq!(
         rejoin(&rows, hsps_by_score, 1, zero_two),
-        Some((0, 2, Leads))
+        Some((0, 2, lead(1)))
     );
     assert_eq!(rejoin(&rows, by_score, 1, zero_two), None);
     assert_eq!(rejoin(&rows, Default::default(), 500, zero_two), None);
     let rows = scored(&[(0, 50.0), (2, 60.0), (1, 40.0)]);
-    assert_eq!(rejoin(&rows, by_score, 1, zero_two), Some((0, 2, Leads)));
+    assert_eq!(rejoin(&rows, by_score, 1, zero_two), Some((0, 2, lead(1))));
     let rows = scored(&[(1, 70.0), (0, 50.0), (2, 60.0)]);
     assert_eq!(rejoin(&rows, hsps_by_score, 1, zero_two), None);
     assert_eq!(
         rejoin(&rows, hsps_by_score, 2, zero_two),
-        Some((0, 2, Leads))
+        Some((0, 2, lead(2)))
     );
     // The hit's own HSP first: no lead.
     let rows = scored(&[(0, 60.0), (2, 50.0)]);
@@ -689,8 +691,8 @@ fn the_sorted_rejoin_is_the_first_pair_that_ncbi_groups_otherwise() {
     let first: Alike = |hit, first, rank| (hit, first, rank) == (0, 2, 1);
     let both: Alike = |hit, first, rank| matches!((hit, first, rank), (0, 2, 1) | (1, 3, 2));
     let read = |shown, alike| rejoin_reading(&rows, hsps_by_score, shown, pairs, alike);
-    assert_eq!(read(500, never), Some((0, 2, Leads)));
-    assert_eq!(read(500, first), Some((1, 3, Leads)));
+    assert_eq!(read(500, never), Some((0, 2, lead(1))));
+    assert_eq!(read(500, first), Some((1, 3, lead(2))));
     assert_eq!(read(1, first), None);
     assert_eq!(read(500, both), None);
     // A lead past the shown hits is not asked about.

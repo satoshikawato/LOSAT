@@ -6016,8 +6016,9 @@ pub(crate) fn refuse_described_records(
 
 /// LOSAT's refusal of two `-subject` records whose ids `-parse_deflines` read (`records`, by
 /// subject index, as `refuse_described_records` takes them) that the outfmt 0 to 4 report of a
-/// query (`0..num_queries`; `view`, the report's format) sorted by `sort` (`-sorthits`,
-/// `-sorthsps`) groups or names otherwise than NCBI: `rejoined` of the query,
+/// query (`0..num_queries`; `shown`, what the report shows of its hits: its format, its
+/// `-num_descriptions` and `-num_alignments` and its `-html` links) sorted by `sort`
+/// (`-sorthits`, `-sorthsps`) groups or names otherwise than NCBI: `rejoined` of the query,
 /// `pairwise::sorted_rejoin` of its report's group (review 5 B1 of line DBID item s7v, probe
 /// `blastdb-ids-20261021/R/ad126/s7v/rv5/work/probe/`, p_adj and p_adjn: NCBI BLAST+ 2.17.0 shows
 /// `gb|AAA00001|` and `gb|AAA00001.1|`, or `emb||LOCUSY` and `gb||LOCUSY`, apart in the hit list
@@ -6025,9 +6026,11 @@ pub(crate) fn refuse_described_records(
 /// `R/ad128/s7v/rv6/work/probe/`, v_xy and s_xy: the same records side by side in the hit list,
 /// one hit, which `-sorthsps 3` starts with the later record's HSP, and NCBI's description line
 /// and alignment heading name that record, where it reads otherwise under the two records:
-/// `db_subject::leads_read_alike`, which `rejoined` is handed for its `sorted_rejoin`, with the
-/// report's `-html` links `html`; review 7b S1, probe `R/ad130/s7v/rv7b/work/`: `emb||LOCUSY t`
-/// and `gb||LOCUSY t` read `LOCUSY t` either way, as dev wrote NCBI's bytes). Asked
+/// `db_subject::leads_read_alike`, which `rejoined` is handed for its `sorted_rejoin`, of the
+/// parts that the report shows of the hit, `shown`; review 7b S1, probe
+/// `R/ad130/s7v/rv7b/work/`: `emb||LOCUSY t` and `gb||LOCUSY t` read `LOCUSY t` either way, as dev
+/// wrote NCBI's bytes; review 8 S1', probe `R/ad134/s7v/rv8/work/`: `emb||LOCUSY t` and
+/// `tpg||LOCUSY t`, whose outfmt 0 headings alone differ, read alike in outfmt 1 to 4). Asked
 /// before any byte of the format, only under a sort and only for a query of whose reported
 /// subjects (`reported`, by subject index) two records join (`db_subject::rank_joins_in_hit`, the
 /// writer's `QuerySections::joins`), so a report that sorts nothing, or whose records join none,
@@ -6040,10 +6043,7 @@ pub(crate) fn refuse_described_records(
 /// (`db_subject::joins_as_copy`), are that item's, as on dev.
 pub(crate) fn refuse_sorted_record_joins(
     num_queries: usize,
-    (view, html): (
-        crate::report::pairwise::PairwiseView,
-        Option<&std::sync::Arc<crate::report::html_ids::HtmlLinks>>,
-    ),
+    shown: crate::report::db_subject::ShownParts<'_>,
     sort: crate::report::hit_sort::ReportSort,
     mut reported: impl FnMut(usize) -> Vec<u32>,
     mut rejoined: impl FnMut(
@@ -6061,12 +6061,9 @@ pub(crate) fn refuse_sorted_record_joins(
     let joins = |a: u32, b: u32| {
         crate::report::db_subject::rank_joins_in_hit(records, a as usize, b as usize)
     };
-    // The report's links: a `-subject` report's records are named by their parsed ids only, so
-    // no OID is read.
-    let html = html.map(|links| crate::report::html_ids::HtmlReport::new(links, []));
     let alike = |hit: u32, first: u32, rank: usize| match (record(hit), record(first)) {
         (Some(hit), Some(first)) => {
-            crate::report::db_subject::leads_read_alike(hit, first, rank, html.as_ref())
+            crate::report::db_subject::leads_read_alike(hit, first, rank, shown)
         }
         _ => false,
     };
@@ -6106,7 +6103,7 @@ pub(crate) fn refuse_sorted_record_joins(
                 earlier,
                 later,
                 regroup,
-                view == crate::report::pairwise::PairwiseView::Pairwise,
+                shown,
                 query,
                 program,
             ));

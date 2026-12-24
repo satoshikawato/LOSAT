@@ -790,20 +790,21 @@ pub(super) fn render(
                     // otherwise, or whose HSP starts a hit that NCBI names by it (review 5 B1
                     // and review 6 B1-lead of line DBID item s7v).
                     let sort = view.report_sort(formatting.report_sort());
+                    let shown_parts = crate::report::db_subject::ShownParts {
+                        view,
+                        num_descriptions: report_counts.num_descriptions,
+                        num_alignments: report_counts.num_alignments,
+                        html: tabular.html.as_ref(),
+                    };
                     crate::algorithm::common::database::refuse_sorted_record_joins(
                         query_records.len(),
-                        (view, tabular.html.as_ref()),
+                        shown_parts,
                         sort,
                         reported_ranks,
                         |q_idx, alike| {
                             Ok(crate::report::pairwise::sorted_rejoin(
                                 sort,
-                                (
-                                    report_counts
-                                        .num_descriptions
-                                        .max(report_counts.num_alignments),
-                                    false,
-                                ),
+                                (shown_parts.hits(), false),
                                 q_idx,
                                 rows,
                                 |previous, s_idx| {

@@ -263,16 +263,22 @@ pub(super) fn refuse_pairwise_reports(
             // The records that the sort puts side by side where NCBI groups them otherwise, or
             // whose HSP starts a hit that NCBI names by it (review 5 B1 and review 6 B1-lead of
             // line DBID item s7v).
+            let shown = crate::report::db_subject::ShownParts {
+                view,
+                num_descriptions: report.num_descriptions,
+                num_alignments: report.num_alignments,
+                html: report.html.as_ref(),
+            };
             crate::algorithm::common::database::refuse_sorted_record_joins(
                 hit_lists.len(),
-                (view, report.html.as_ref()),
+                shown,
                 view.report_sort(sort),
                 reported_ranks,
                 |q_idx, alike| {
                     let rows = rows_of_query(q_idx)?;
                     Ok(crate::report::pairwise::sorted_rejoin(
                         view.report_sort(sort),
-                        (report.num_descriptions.max(report.num_alignments), false),
+                        (shown.hits(), false),
                         q_idx,
                         &rows,
                         |previous, s_idx| {

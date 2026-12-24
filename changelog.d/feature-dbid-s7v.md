@@ -8,4 +8,7 @@
   or `-sorthsps` puts two such records, or two of one name under two types (such as `emb||N` and `gb||N`), side by
   side so that NCBI BLAST+ shows them as one hit where LOSAT would show two, or the other way round, and where
   the sort starts a hit of two such records with the other record's alignment, by which NCBI BLAST+ names the hit,
-  unless the two records read the same in the report (such as `emb||N t` and `gb||N t`, both shown as `N t`).
+  unless the two records read the same in what the report shows of that hit: its description line where the hit is
+  within `-num_descriptions` and, in `-outfmt` 0, its alignment heading where the hit is within `-num_alignments`
+  (such as `emb||N t` and `gb||N t`, both shown as `N t`, or `emb||N t` and `tpg||N t`, whose headings `N t` and
+  `N TPA: t` differ, in `-outfmt` 1 to 4).

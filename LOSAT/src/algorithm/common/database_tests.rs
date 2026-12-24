@@ -2414,10 +2414,12 @@ fn a_check_by_oid_answers_as_each_read_of_the_header() {
 // one accession share a key and do not join), and only under a sort, with the gate's reading of
 // two records (`db_subject::leads_read_alike`, review 7b S1: other versions of one accession read
 // otherwise). The text names what NCBI shows by the format: alignment headings in outfmt 0 only
-// (review 6 N1).
+// (review 6 N1), and of a lead the parts that the report shows of its hit (`ShownParts`: the
+// description line of the first `-num_descriptions` hits, outfmt 0's heading of the first
+// `-num_alignments`; review 8 S1' of line DBID item s7v).
 #[test]
 fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
-    use crate::report::db_subject::{record_of, SortedRegroup};
+    use crate::report::db_subject::{record_of, ShownParts, SortedRegroup};
     use crate::report::pairwise::PairwiseView;
     let gb = |accession: &str, version| {
         record_of(
@@ -2445,11 +2447,18 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
         hits: Some(3),
         hsps: None,
     };
-    let pairwise = PairwiseView::Pairwise;
-    let anchored = PairwiseView::QueryAnchored {
+    let parts = |view, num_descriptions, num_alignments| ShownParts {
+        view,
+        num_descriptions,
+        num_alignments,
+        html: None,
+    };
+    let pairwise = parts(PairwiseView::Pairwise, 500, 250);
+    let anchored_view = PairwiseView::QueryAnchored {
         identity: true,
         anchored: true,
     };
+    let anchored = parts(anchored_view, 500, 250);
     // The gate hands its reading by reference (`&dyn Fn`, of the reference's lifetime): a test's
     // closure takes it for every lifetime, as the gate's bound asks.
     type Alike<'a> = dyn Fn(u32, u32, usize) -> bool + 'a;
@@ -2464,7 +2473,7 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
     };
     refuse_sorted_record_joins(
         3,
-        (pairwise, None),
+        pairwise,
         sorted,
         reported,
         rejoined,
@@ -2475,13 +2484,13 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
     assert_eq!(asked, [1]);
     // The pair that the sorted report groups or names otherwise is refused by name, in the
     // words of the format.
-    let refusal = |view, regroup| {
+    let refusal = |shown, regroup| {
         let refused = |_: usize, _: &Alike<'_>| -> Result<Option<(u32, u32, SortedRegroup)>> {
             Ok(Some((3, 0, regroup)))
         };
         refuse_sorted_record_joins(
             3,
-            (view, None),
+            shown,
             sorted,
             reported,
             refused,
@@ -2516,19 +2525,32 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
     );
     let led = "the subject records gb|AAA00001| and gb|AAA00001.1| are one hit in the report of \
                query 2, whose first alignment after -sorthits or -sorthsps is of gb|AAA00001.1|, \
-               where NCBI BLAST+ shows the hit's description line";
-    let error = refusal(pairwise, SortedRegroup::Leads);
+               where NCBI BLAST+ shows the hit's";
+    let of_later = "with the Seq-id and title of gb|AAA00001.1|; this";
+    let lead = |rank| SortedRegroup::Leads { rank };
+    let error = refusal(pairwise, lead(1));
     assert!(
         error.contains(&format!(
-            "{led} and alignment heading with the Seq-id and title of gb|AAA00001.1|; this"
+            "{led} description line and alignment heading {of_later}"
         )),
         "{error}"
     );
-    let error = refusal(anchored, SortedRegroup::Leads);
+    // The heading of the first `-num_alignments` hits only, in outfmt 0 only; the line of the
+    // first `-num_descriptions` only.
+    for (shown, rank) in [
+        (anchored, 1),
+        (pairwise, 251),
+        (parts(PairwiseView::Pairwise, 500, 0), 1),
+    ] {
+        let error = refusal(shown, lead(rank));
+        assert!(
+            error.contains(&format!("{led} description line {of_later}")),
+            "{error}"
+        );
+    }
+    let error = refusal(parts(PairwiseView::Pairwise, 0, 250), lead(1));
     assert!(
-        error.contains(&format!(
-            "{led} with the Seq-id and title of gb|AAA00001.1|; this"
-        )),
+        error.contains(&format!("{led} alignment heading {of_later}")),
         "{error}"
     );
     let unsorted = |_: usize, _: &Alike<'_>| -> Result<Option<(u32, u32, SortedRegroup)>> {
@@ -2536,7 +2558,7 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
     };
     refuse_sorted_record_joins(
         3,
-        (pairwise, None),
+        pairwise,
         Default::default(),
         reported,
         unsorted,

@@ -360,10 +360,12 @@ impl<'h> QueryGroup<'h> {
     /// which NCBI starts a line and a heading of its own (its subject neither), the HSP before it
     /// and that one's (`Splits`); a hit's first HSP whose subject is another than the hit's (one
     /// it shows), by which NCBI names the hit's line and heading, the hit's subject and that one
-    /// (`Leads`), unless the hit reads the same under either (`alike` of the hit's subject, that
-    /// one and the hit's rank from 1: `db_subject::leads_read_alike` of their records, review 7b
-    /// S1). Only where the hit whose line or heading changes (the one before for a join, else the
-    /// one itself) is one of the first `shown` (`max(-num_descriptions, -num_alignments)`: the
+    /// (`Leads`, with the hit's rank from 1), unless the hit reads the same under either (`alike`
+    /// of the hit's subject, that one and the hit's rank: `db_subject::leads_read_alike` of their
+    /// records in the parts that the report shows of the hit, review 7b S1 and review 8 S1').
+    /// Only where the hit whose line or heading changes (the one before for a join, else the
+    /// one itself) is one of the first `shown` (`max(-num_descriptions, -num_alignments)`,
+    /// `db_subject::ShownParts::hits`: the
     /// hits after the first such HSP are past it too). `None` where NCBI groups every shown hit as
     /// the group does and names it by the group's subject or one that reads alike. The group is
     /// grouped and named before the sort only (review 5 B1 and review 6 B1-lead of line DBID item
@@ -398,7 +400,8 @@ impl<'h> QueryGroup<'h> {
                 // A hit that starts with another subject's HSP: NCBI's line and heading name it,
                 // which differ where they read otherwise under that subject's record.
                 if k == 0 && own != *s_idx && (hit >= shown || !alike(*s_idx, own, hit + 1)) {
-                    return (hit < shown).then_some((*s_idx, own, SortedRegroup::Leads));
+                    let lead = SortedRegroup::Leads { rank: hit + 1 };
+                    return (hit < shown).then_some((*s_idx, own, lead));
                 }
                 previous = Some(own);
             }

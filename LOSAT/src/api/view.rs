@@ -63,7 +63,7 @@ pub struct SubjectHits<'a> {
     /// joins them into one row, so the Total Score and Query Cover of such copies are not NCBI's
     /// (`-db` with a record in two databases; the default order and `-sorthits 0` are equal).
     /// psiblast's table has no such columns: its values are those that `blast_formatter -outfmt 0
-    /// -sorthits` writes for each round, and a subject of each round has that round's.
+    /// -sorthits 0` writes for each round, and a subject of each round has that round's.
     ///
     /// Query Cover divides the letters that the HSPs cover by the length of the query record, that
     /// of the report's `Length=` line (with `-parse_deflines`, for an id that more than one record
@@ -71,6 +71,10 @@ pub struct SubjectHits<'a> {
     /// `HspRecord::query_length` do: a 100-letter HSP of `-query_loc 1-100` on a 200-letter
     /// record covers 50 here and 100 in `qcovs`. It is rounded to a whole percent, where `qcovs`
     /// adds 0.5 below 99 only, so a cover from 99.5 % to below 100 % is 100 here and 99 there.
+    /// Where the table shows in one row subjects whose Seq-ids match but which are not one FASTA
+    /// id (`-subject` records under `-parse_deflines`, such as `emb||X` and `gb||X`), each of them
+    /// has the row's cover, of the HSPs of all of them, where `qcovs` writes that cover on the
+    /// rows of the first and `N/A` on those of the later ones.
     ///
     /// `None`: where the call does not ask for them, and in the calls that hand over no records
     /// (`run`, `run_to_file`); in the PHI-BLAST round of psiblast's search of a pattern

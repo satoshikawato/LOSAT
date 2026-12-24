@@ -6660,3 +6660,54 @@ fn the_query_cover_is_the_tables_and_not_qcovs() {
         (50, "50%".to_string(), "100\n".to_string(), 100)
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:612-660
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
+/// Subjects whose Seq-ids match but which are not one FASTA id, which the table shows in one row:
+/// the `-subject` records `emb||LOCUSW` (the query's letters 601-1020) and `gb||LOCUSW` (1-600)
+/// under `-parse_deflines` (row `db.x7.s7.bn.cov6` of
+/// LOSAT/tests/db_search_manifest/blastn.x7.tsv). NCBI's `qcovs` is the cover of the HSPs of both,
+/// 100, on the row of the first in the hit list, `gb||LOCUSW`, and `N/A` on that of `emb||LOCUSW`
+/// (NCBI's report `tests/fixtures/db_search/db.x7.s7.bn.cov6.out`, which the library's equals);
+/// each of the two has the values of the table's one row of them, whose Query Cover is that cover
+/// (no `-query_loc`, and a `qcovs` of 100 is no rounded value), as the one row of the same call's
+/// `-outfmt 0 -sorthits 0` table shows (`-sorthits` sorts no outfmt above 4).
+#[test]
+fn subjects_in_one_row_have_its_cover_where_qcovs_is_na_on_the_later() {
+    let search = validate(Program::Blastn, &["-parse_deflines", "-sorthits", "0"]).unwrap();
+    let records = read_input_records(
+        &search,
+        &std::fs::read(engine_tests("db_search/x7s7/nq.fa")).unwrap(),
+        &std::fs::read(engine_tests("db_search/x7s7/ns_u.fa")).unwrap(),
+    )
+    .unwrap();
+    let outcome = run_collect(
+        &search,
+        records.inputs().subject_rows(true),
+        &["6 qseqid sseqid qcovs qcovus qcovhsp", "0"],
+    )
+    .unwrap();
+    let frozen = std::fs::read(engine_tests("fixtures/db_search/db.x7.s7.bn.cov6.out")).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&outcome.reports[0].bytes),
+        String::from_utf8_lossy(&frozen)
+    );
+    // The hit list's order: gb||LOCUSW (record 1), then emb||LOCUSW (record 0).
+    let subjects: Vec<_> = outcome
+        .queries()
+        .flat_map(|query| query.subjects())
+        .collect();
+    let order: Vec<usize> = subjects.iter().map(|subject| subject.s_idx).collect();
+    assert_eq!(order, [1, 0]);
+    let rows: Vec<TableRow> = subjects
+        .iter()
+        .map(|subject| subject.row.expect("the subject's row"))
+        .collect();
+    assert_eq!(rows[1], rows[0]);
+    assert_eq!(rows[0].query_cover, 100);
+    let tables = table_rows(std::str::from_utf8(&outcome.reports[1].bytes).unwrap());
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].len(), 1, "one row of both subjects");
+    assert_eq!(tables[0][0][1..], table_cells(&rows[0]));
+    assert_eq!(tables[0][0][3], "100%");
+}

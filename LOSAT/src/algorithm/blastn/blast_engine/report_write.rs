@@ -147,13 +147,13 @@ pub(super) fn refuse_pairwise_reports(
                 q_idx,
                 (&rows, &[]),
                 subject_titles,
-                report.database_parsed,
+                (report.database_parsed, &[]),
                 is_query,
                 |group| {
                     crate::report::pairwise::blastn_section_hsps(
                         report.num_alignments,
                         group,
-                        (report.database_parsed, found, None),
+                        (report.database_parsed, &[], found, None),
                         is_query,
                         |_| crate::report::query_anchored::SeqKey::Query,
                     )

@@ -389,7 +389,12 @@ impl<'a> RoundSections<'a> {
         let hsps = super::blastp_section_hsps(
             self.report.num_alignments,
             group,
-            (self.parsed_subjects, self.found, Some(self.loads)),
+            (
+                self.parsed_subjects,
+                &self.config.subject_hits,
+                self.found,
+                Some(self.loads),
+            ),
             |s_idx| sequences.subject_is_query(q_idx, s_idx),
             |hsp| sequences.hsp_query(q_idx, hsp),
             false,
@@ -444,11 +449,7 @@ impl QuerySections for RoundSections<'_> {
 
     /// `BlastpSections::joins`.
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_joins_in_hit(
-            self.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        self.config.joins(self.parsed_subjects, previous, s_idx)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476
@@ -607,7 +608,12 @@ impl QuerySections for RoundSections<'_> {
             super::blastp_section_hsps(
                 self.report.num_alignments,
                 group,
-                (self.parsed_subjects, self.found, Some(self.loads)),
+                (
+                    self.parsed_subjects,
+                    &self.config.subject_hits,
+                    self.found,
+                    Some(self.loads),
+                ),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
                 |hsp| sequences.hsp_query(q_idx, hsp),
                 false,

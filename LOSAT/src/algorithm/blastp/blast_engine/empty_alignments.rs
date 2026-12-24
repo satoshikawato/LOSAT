@@ -223,7 +223,11 @@ pub(super) fn refuse_merge_frees(
             q_idx,
             (&rows, &[]),
             subject_titles,
-            (parsed, crate::report::pairwise::FoundRecords::new(&found)),
+            (
+                parsed,
+                &[],
+                crate::report::pairwise::FoundRecords::new(&found),
+            ),
         )? {
             anyhow::bail!(UNPORTED_ANCHORED_FREE);
         }

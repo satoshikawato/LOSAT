@@ -10667,25 +10667,34 @@ fn an_archive_without_a_prefetch_holds_no_earlier_batch() {
     assert!(refuse(&mut earlier, vec![(false, vec![])]).is_ok());
 }
 
-/// blast_formatter's subjects of hits (`ParsedSubject::in_hit`) join where their hits are one,
-/// whatever their ids: an archive's Seq-aligns of `gb|LOCUSV.2|`, `gb|LOCUSV|` (found as the
-/// Bioseq of `gb|LOCUSV.3|`), `gb|LOCUSV.3|`, `gb|LOCUSV.1|` are two hits for NCBI BLAST+ 2.17.0
-/// (blastdb-ids-20261021/R/ad70/a11/i2/probe sv.sh bf_s_v4_f0), the first three matching in turn.
+/// blast_formatter's subjects of a query whose hits the plan gives (`PairwiseConfig::subject_hits`)
+/// join where their hits are one, whatever their ids: an archive's Seq-aligns of `gb|LOCUSV.2|`,
+/// `gb|LOCUSV|` (found as the Bioseq of `gb|LOCUSV.3|`), `gb|LOCUSV.3|`, `gb|LOCUSV.1|` are two
+/// hits for NCBI BLAST+ 2.17.0 (blastdb-ids-20261021/R/ad70/a11/i2/probe sv.sh bf_s_v4_f0), the
+/// first three matching in turn; a database sequence without parsed Seq-ids too (a part of
+/// discontinuous segments of another OID, line WQA item D43-discqa row d43q_p2p0_3_nd0na1).
 #[test]
 fn subjects_of_formatter_hits_join_by_their_hits() {
-    let (v2, v3, v1) = (
-        record_subject(">gb|LOCUSV.2| second", true),
-        record_subject(">gb|LOCUSV.3| third", true),
-        record_subject(">gb|LOCUSV.1| first", true),
-    );
+    use crate::report::pairwise::subjects_join;
+    let subject = |defline: &str| Some(std::sync::Arc::new(record_subject(defline, true)));
+    let parsed = vec![
+        subject(">gb|LOCUSV.2| second"),
+        subject(">gb|LOCUSV.3| third"),
+        subject(">gb|LOCUSV.1| first"),
+        subject(">gb|LOCUSV| none"),
+        None,
+    ];
+    let hits = [0, 0, 1, 1, 0];
     // Their ids do not match: two -subject records of two versions are two hits.
-    assert!(!joins_in_hit(&v2, &v3));
-    assert!(joins_in_hit(&v2.in_hit(0), &v3.in_hit(0)));
-    assert!(!joins_in_hit(&v3.in_hit(0), &v1.in_hit(1)));
+    assert!(!subjects_join(&parsed, &[], 0, 1));
+    assert!(subjects_join(&parsed, &hits, 0, 1));
+    assert!(!subjects_join(&parsed, &hits, 1, 2));
     // Untagged, the ids decide.
-    let unversioned = record_subject(">gb|LOCUSV| none", true);
-    assert!(joins_in_hit(&v2, &unversioned));
-    assert!(!joins_in_hit(&v2.in_hit(0), &unversioned.in_hit(1)));
+    assert!(subjects_join(&parsed, &[], 0, 3));
+    assert!(!subjects_join(&parsed, &hits, 0, 3));
+    // Without parsed Seq-ids, only the hits join.
+    assert!(!subjects_join(&parsed, &[], 0, 4));
+    assert!(subjects_join(&parsed, &hits, 0, 4));
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:490-497

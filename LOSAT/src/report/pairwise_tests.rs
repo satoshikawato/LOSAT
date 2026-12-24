@@ -2626,7 +2626,7 @@ fn a_query_whose_scope_writes_a_holder_writes_its_rows_in_the_query_anchored_sec
         !blastp_section_hsps(
             1,
             &group,
-            (&parsed, found, Some(&loads)),
+            (&parsed, &[], found, Some(&loads)),
             |_| false,
             |_| crate::report::query_anchored::SeqKey::Query,
             false,
@@ -2725,7 +2725,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
             0,
             (&rows, &[]),
             &titles,
-            section_joins(parsed),
+            section_joins(parsed, &[]),
         )
         .expect("hits")
     };
@@ -2742,7 +2742,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
             0,
             (&rows, &[]),
             &titles,
-            (parsed, FoundRecords::default()),
+            (parsed, &[], FoundRecords::default()),
         )
         .expect("a merge")
     };
@@ -2855,8 +2855,16 @@ fn the_crash_models_read_the_found_record_in_a_subjects_place() {
     };
     let sort = crate::report::hit_sort::ReportSort::default();
     let frees = |found: FoundRecords<'_>| {
-        blastp_section_frees(view, sort, 2, 0, (&rows, &[]), &titles, (&parsed, found))
-            .expect("a merge")
+        blastp_section_frees(
+            view,
+            sort,
+            2,
+            0,
+            (&rows, &[]),
+            &titles,
+            (&parsed, &[], found),
+        )
+        .expect("a merge")
     };
     let found = [((0, 1), query)];
     assert!(frees(FoundRecords::new(&found)));
@@ -2940,10 +2948,10 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
             0,
             (&rows, &[]),
             &titles,
-            section_joins(&parsed),
+            section_joins(&parsed, &[]),
         )
         .expect("hits");
-        blastn_section_hsps(1, &group, (&parsed, found, None), is_query, |_| {
+        blastn_section_hsps(1, &group, (&parsed, &[], found, None), is_query, |_| {
             crate::report::query_anchored::SeqKey::Query
         })
     };
@@ -2955,10 +2963,10 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
             0,
             (&rows, &[]),
             &titles,
-            &parsed,
+            (&parsed, &[]),
             is_query,
             |group| {
-                blastn_section_hsps(1, group, (&parsed, found, None), is_query, |_| {
+                blastn_section_hsps(1, group, (&parsed, &[], found, None), is_query, |_| {
                     crate::report::query_anchored::SeqKey::Query
                 })
             },

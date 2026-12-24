@@ -507,6 +507,8 @@ fn plan_of(
     PlannedQuery {
         aligns: Vec::new(),
         shown_end: align_s_idx.len(),
+        cut_end: align_s_idx.len(),
+        display_hits: None,
         align_s_idx,
         runs,
         rows: Vec::new(),

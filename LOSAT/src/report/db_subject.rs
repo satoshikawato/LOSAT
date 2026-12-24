@@ -110,10 +110,6 @@ pub struct ParsedSubject {
     /// FASTA, whose titles `bioseq_title` makes of the line's title. One allocation of both texts
     /// (no box of its own): a database sequence's record holds none.
     titles: Option<crate::report::defline::BioseqTitles>,
-    /// blast_formatter's hit of this subject (`in_hit`), where the hit's Seq-aligns are not all
-    /// of one Bioseq, as the hit's index plus 1: `None` elsewhere. A `NonZeroU32` so that the
-    /// field fits the struct's padding (the size of a subject without it).
-    hit: Option<std::num::NonZeroU32>,
 }
 
 // The size of a subject on 64-bit targets and on 32-bit ones (the Web build), so that a field added
@@ -5006,7 +5002,6 @@ impl ParsedSubject {
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
             titles: None,
-            hit: None,
         })
     }
 
@@ -5053,7 +5048,6 @@ impl ParsedSubject {
             reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
             titles: None,
-            hit: None,
         })
     }
 
@@ -5182,20 +5176,6 @@ impl ParsedSubject {
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
             titles: None,
-            hit: None,
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1765
-    /// This subject as blast_formatter shows it in its hit `hit` of a query (an index of the
-    /// query's hits): NCBI joins each Seq-align to the hit of the one before where their own
-    /// Seq-ids match, which the ids of the Bioseqs do not decide where a Bioseq is found by several
-    /// ids (such as `gb|X|` and `gb|X.3|`, the Bioseq of `gb|X.3|` after `gb|X.2|`'s: one hit).
-    /// [`joins_in_hit`] of two such subjects is whether their hits are one.
-    pub fn in_hit(&self, hit: u32) -> Self {
-        Self {
-            hit: Some(std::num::NonZeroU32::MIN.saturating_add(hit)),
-            ..self.clone()
         }
     }
 
@@ -5235,7 +5215,6 @@ impl ParsedSubject {
             masks_id: None,
             skipped_id: std::sync::OnceLock::new(),
             titles: None,
-            hit: None,
         }
     }
 
@@ -7625,12 +7604,9 @@ pub fn joins_as_copy(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
 /// records (`of_record`), or copies of one database record (`joins_as_copy`).
 /// LOSAT refuses two other database sequences (`common::database::refuse_joined_hits`). Only
 /// copies are one Bioseq for NCBI's scope: two records are two, each alignment showing its own
-/// record (`pairwise::section_hsps`). Two subjects of blast_formatter's hits
-/// ([`ParsedSubject::in_hit`]): whether the hits are one.
+/// record (`pairwise::section_hsps`). blast_formatter's subjects of a query whose hits these do
+/// not give join by their hits (`pairwise::subjects_join`).
 pub fn joins_in_hit(earlier: &ParsedSubject, later: &ParsedSubject) -> bool {
-    if let (Some(earlier), Some(later)) = (earlier.hit, later.hit) {
-        return earlier == later;
-    }
     (earlier.record
         && later.record
         && joined_in_reports(&earlier.alignment_id, &later.alignment_id))
@@ -7682,16 +7658,13 @@ pub fn records_joined_in_hit() -> Vec<Option<std::sync::Arc<ParsedSubject>>> {
     records
 }
 
-/// Whether subject `index` of `parsed` (the subjects with parsed Seq-ids), shown in another
-/// subject's hit, is its own Bioseq for NCBI's scope: a `-subject` record
-/// (`ParsedSubject::of_record`), or a subject of blast_formatter's hits ([`ParsedSubject::in_hit`]:
-/// in another subject's hit only as a Bioseq other than the hit's). Copies of one database record
-/// are one Bioseq (`joins_as_copy`).
-pub fn rank_is_own_bioseq(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: usize) -> bool {
+/// Whether subject `index` of `parsed` (the subjects with parsed Seq-ids) is a `-subject` record
+/// (`ParsedSubject::of_record`).
+pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: usize) -> bool {
     parsed
         .get(index)
         .and_then(Option::as_deref)
-        .is_some_and(|subject| subject.record || subject.hit.is_some())
+        .is_some_and(|subject| subject.record)
 }
 
 /// Where NCBI's scope looks the `-subject` records up by their ids one by one, which

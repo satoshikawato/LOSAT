@@ -90,6 +90,16 @@ pub struct PairwiseConfig {
     /// (`blast_formatter` under `-sorthits 3`, which compares the hits by those of their first
     /// HSPs: `hit_sort::HspScores::seq_evalue`); -1 for the others. Empty for every search.
     pub(crate) seq_scores: Vec<(u32, [f64; 2])>,
+    /// blast_formatter's hit of each subject of the query (by subject index), where a hit shows
+    /// the Seq-aligns of other Bioseqs (a `-subject` Bioseq of the hit's matching ids, a part of
+    /// discontinuous segments) or one Bioseq is the subject of several hits
+    /// (`PlannedQuery::subject_hits`): NCBI joins each Seq-align to the hit of the one before
+    /// where their own Seq-ids match, which the subjects' parsed ids do not decide (a Bioseq
+    /// found by several ids, a database sequence without parsed Seq-ids). The writer shows the
+    /// subjects of one hit in it (`joins`), each subject other than the hit's in its own row
+    /// (`section_hsps_of`). Empty for every search and for blast_formatter's other queries,
+    /// whose subjects join by their parsed ids (`db_subject::rank_joins_in_hit`).
+    pub(crate) subject_hits: Vec<u32>,
     /// The query's HSPs, by index in the query's hits (`HspIndex`) in increasing order, whose
     /// translated query row has a strand other than plus and minus in its archive's Seq-align
     /// (unknown, both, both-rev, other or none: `blast_formatter` of a crafted archive of BLASTX
@@ -153,6 +163,7 @@ impl Default for PairwiseConfig {
             global: false,
             table_values: Vec::new(),
             seq_scores: Vec::new(),
+            subject_hits: Vec::new(),
             strandless_query_rows: Vec::new(),
             seq_align_ids: Vec::new(),
             rows_nucleotide: None,
@@ -160,7 +171,39 @@ impl Default for PairwiseConfig {
     }
 }
 
+/// Whether the writer shows subject `s_idx`, whose first HSP follows one of subject `previous`,
+/// in `previous`'s hit (`QuerySections::joins`): where `hits` gives blast_formatter's hit of
+/// each subject (`PairwiseConfig::subject_hits`), whether their hits are one; else by their
+/// parsed ids `parsed` (`db_subject::rank_joins_in_hit`: copies of one database record,
+/// `-subject` records whose Seq-align ids match).
+pub(crate) fn subjects_join(
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    hits: &[u32],
+    previous: u32,
+    s_idx: u32,
+) -> bool {
+    if hits.is_empty() {
+        return crate::report::db_subject::rank_joins_in_hit(
+            parsed,
+            previous as usize,
+            s_idx as usize,
+        );
+    }
+    hits.get(previous as usize)
+        .is_some_and(|hit| hits.get(s_idx as usize) == Some(hit))
+}
+
 impl PairwiseConfig {
+    /// `subjects_join` of the query's subjects `parsed` by this config's hits (`subject_hits`).
+    pub(crate) fn joins(
+        &self,
+        parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        previous: u32,
+        s_idx: u32,
+    ) -> bool {
+        subjects_join(parsed, &self.subject_hits, previous, s_idx)
+    }
+
     /// Whether the Seq-align ids of the query's HSPs `a` and `b` (by index in its hits) `Match`
     /// (`seq_align_ids`; `CSeq_id::Match`, which `compare` finds the same): false where either
     /// has none.
@@ -4201,8 +4244,9 @@ fn section_hsps(
     hsps: super::query_anchored::Hsps,
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
-    (parsed, loads): (
+    (parsed, hits, loads): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
@@ -4216,7 +4260,7 @@ fn section_hsps(
         hsps,
         num_alignments,
         group,
-        (parsed, FoundRecords::default(), loads),
+        (parsed, hits, FoundRecords::default(), loads),
         is_query,
         |_| super::query_anchored::SeqKey::Query,
         segments_of,
@@ -4229,15 +4273,18 @@ fn section_hsps(
 /// `parsed` (`FoundRecords::parsed_of`: a found query's, or the holder's whose record that
 /// query's batch writes, line DBID hlb), which the writer and the models asked before the
 /// reports read alike (`blastp_section_aborts`, `blastp_section_frees`, and BLASTN's
-/// `section_aborts` of `blastn_section_hsps`); `loads`: the loads of
-/// the writer's call (`HitLoads::anchored_row_in` in the scope of the section's query).
+/// `section_aborts` of `blastn_section_hsps`); `hits`: blast_formatter's hit of each subject
+/// (`PairwiseConfig::subject_hits`, by which the group joins them; empty for a search's);
+/// `loads`: the loads of the writer's call (`HitLoads::anchored_row_in` in the scope of the
+/// section's query).
 #[allow(clippy::too_many_arguments)]
 fn section_hsps_of(
     mut hsps: super::query_anchored::Hsps,
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
-    (parsed, found, loads): (
+    (parsed, hits, found, loads): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
         FoundRecords<'_>,
         Option<&crate::report::db_subject::HitLoads>,
     ),
@@ -4299,14 +4346,17 @@ fn section_hsps_of(
                 }
                 query => query,
             };
-            // A `-subject` record shown in another record's hit, and a subject of another Bioseq
-            // that blast_formatter shows in a hit (a part of discontinuous segments), is its own
-            // Bioseq for NCBI's scope (`db_subject::joins_in_hit`): its own row. Whether a
-            // subject is one is its own record's (`parsed`): a found query's record in a database
-            // subject's place (`ParsedSubject::of_record`) stands for the one Bioseq that its
-            // copies' Seq-align id gives, and a holder's is a database sequence's.
+            // A `-subject` record shown in another record's hit is its own Bioseq for NCBI's
+            // scope (`db_subject::joins_in_hit`): its own row. Whether a subject is one is its
+            // own record's (`parsed`): a found query's record in a database subject's place
+            // (`ParsedSubject::of_record`) stands for the one Bioseq that its copies' Seq-align
+            // id gives, and a holder's is a database sequence's. A subject that blast_formatter
+            // shows in another subject's hit (`hits`: a `-subject` Bioseq of the hit's matching
+            // ids, a part of discontinuous segments of another Bioseq, a database sequence's too)
+            // is another Bioseq than the hit's: its own row.
             let row = if own != s_idx
-                && crate::report::db_subject::rank_is_own_bioseq(parsed, own as usize)
+                && (!hits.is_empty()
+                    || crate::report::db_subject::rank_is_record(parsed, own as usize))
             {
                 own
             } else {
@@ -4373,6 +4423,7 @@ pub(crate) fn blastp_section_hsps(
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
         FoundRecords<'_>,
         Option<&crate::report::db_subject::HitLoads>,
     ),
@@ -4423,6 +4474,7 @@ pub(crate) fn blastn_section_hsps(
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
         FoundRecords<'_>,
         Option<&crate::report::db_subject::HitLoads>,
     ),
@@ -4470,6 +4522,7 @@ pub(crate) fn blastx_section_hsps(
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
@@ -4679,7 +4732,7 @@ fn blastx_anchored_stop(
         && super::query_anchored::section_frees(&blastx_section_hsps(
             options.num_alignments,
             group,
-            (&[], None),
+            (&[], &config.subject_hits, None),
             |_| false,
             &config.strandless_query_rows,
         ))?;
@@ -4713,13 +4766,13 @@ pub(crate) fn blastp_section_aborts(
         q_idx,
         (rows, &[]),
         subject_titles,
-        parsed,
+        (parsed, &[]),
         &is_query,
         |group| {
             blastp_section_hsps(
                 num_alignments,
                 group,
-                (parsed, found, None),
+                (parsed, &[], found, None),
                 &is_query,
                 &query_of,
                 false,
@@ -4740,6 +4793,7 @@ pub(crate) fn tblastn_section_hsps(
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
@@ -4765,6 +4819,7 @@ pub(crate) fn tblastx_section_hsps(
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
@@ -4798,8 +4853,9 @@ pub(crate) fn blastp_section_frees(
     q_idx: usize,
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
-    (parsed, found): (
+    (parsed, hits, found): (
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
         FoundRecords<'_>,
     ),
 ) -> io::Result<bool> {
@@ -4811,14 +4867,14 @@ pub(crate) fn blastp_section_frees(
         q_idx,
         rows,
         subject_titles,
-        section_joins(parsed),
+        section_joins(parsed, hits),
     ) else {
         return Ok(false);
     };
     super::query_anchored::section_frees(&blastp_section_hsps(
         num_alignments,
         &group,
-        (parsed, found, None),
+        (parsed, hits, found, None),
         |_| false,
         |_| super::query_anchored::SeqKey::Query,
         false,
@@ -4827,16 +4883,16 @@ pub(crate) fn blastp_section_frees(
 
 /// The join of the hits of a query-anchored section that LOSAT models before its reports
 /// (`section_aborts`, `blastp_section_frees`), `parsed` the subjects with parsed Seq-ids by
-/// subject index: the report's own (`QuerySections::joins` of the writers,
-/// `db_subject::rank_joins_in_hit`), so that a `-num_alignments` cut falls where the report's does
-/// (`QueryGroup::aligned`): copies of one database record and `-subject` records whose Seq-align
-/// ids match each show in the first one's hit.
-fn section_joins(
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-) -> impl Fn(u32, u32) -> bool + '_ {
-    |previous, s_idx| {
-        crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
-    }
+/// subject index and `hits` blast_formatter's hit of each (`PairwiseConfig::subject_hits`, empty
+/// for a search's): the report's own (`QuerySections::joins` of the writers, `subjects_join`), so
+/// that a `-num_alignments` cut falls where the report's does (`QueryGroup::aligned`): copies of
+/// one database record and `-subject` records whose Seq-align ids match each show in the first
+/// one's hit, and blast_formatter's subjects of one hit in it.
+fn section_joins<'a>(
+    parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    hits: &'a [u32],
+) -> impl Fn(u32, u32) -> bool + 'a {
+    move |previous, s_idx| subjects_join(parsed, hits, previous, s_idx)
 }
 
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx`
@@ -4858,7 +4914,10 @@ pub(crate) fn section_aborts(
     q_idx: usize,
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed, hits): (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
+    ),
     is_query: impl Fn(u32) -> bool,
     hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
 ) -> io::Result<bool> {
@@ -4869,7 +4928,7 @@ pub(crate) fn section_aborts(
         q_idx,
         rows,
         subject_titles,
-        parsed,
+        (parsed, hits),
         is_query,
         hsps_of,
     )?;
@@ -4885,7 +4944,10 @@ pub(crate) fn section_merge_stop(
     q_idx: usize,
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed, hits): (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
+    ),
     is_query: impl Fn(u32) -> bool,
     hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
 ) -> io::Result<Option<super::query_anchored::MergeStop>> {
@@ -4897,7 +4959,7 @@ pub(crate) fn section_merge_stop(
         q_idx,
         rows,
         subject_titles,
-        section_joins(parsed),
+        section_joins(parsed, hits),
     ) else {
         return Ok(None);
     };
@@ -4929,7 +4991,10 @@ pub(crate) fn refuse_other_row_section(
     q_idx: usize,
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed, hits): (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
+    ),
     (nucleotide, rows_nucleotide): (bool, bool),
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
@@ -4944,14 +5009,14 @@ pub(crate) fn refuse_other_row_section(
         q_idx,
         rows,
         subject_titles,
-        section_joins(parsed),
+        section_joins(parsed, hits),
     ) else {
         return Ok(());
     };
     super::query_anchored::refuse_other_row_merge(&archive_section_hsps(
         num_alignments,
         &group,
-        parsed,
+        (parsed, hits),
         (nucleotide, rows_nucleotide),
         (is_query, query_of),
         (other_rows, found),
@@ -4971,7 +5036,10 @@ pub(crate) fn archive_section_aborts(
     q_idx: usize,
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed, hits): (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
+    ),
     (nucleotide, rows_nucleotide): (bool, bool),
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
@@ -4985,13 +5053,13 @@ pub(crate) fn archive_section_aborts(
         q_idx,
         rows,
         subject_titles,
-        parsed,
+        (parsed, hits),
         &is_query,
         |group| {
             archive_section_hsps(
                 num_alignments,
                 group,
-                parsed,
+                (parsed, hits),
                 (nucleotide, rows_nucleotide),
                 (&is_query, &query_of),
                 (other_rows, found),
@@ -5010,7 +5078,10 @@ pub(crate) fn archive_section_aborts(
 fn archive_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed, hits): (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        &[u32],
+    ),
     (nucleotide, rows_nucleotide): (bool, bool),
     (is_query, query_of): (
         impl Fn(u32) -> bool,
@@ -5022,7 +5093,7 @@ fn archive_section_hsps(
         blastn_section_hsps(
             num_alignments,
             group,
-            (parsed, FoundRecords::default(), None),
+            (parsed, hits, FoundRecords::default(), None),
             is_query,
             query_of,
         )
@@ -5030,7 +5101,7 @@ fn archive_section_hsps(
         blastp_section_hsps(
             num_alignments,
             group,
-            (parsed, FoundRecords::default(), None),
+            (parsed, hits, FoundRecords::default(), None),
             is_query,
             query_of,
             rows_nucleotide,
@@ -5138,11 +5209,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_joins_in_hit(
-            self.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        self.config.joins(self.parsed_subjects, previous, s_idx)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -5324,7 +5391,12 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             blastp_section_hsps(
                 self.report.num_alignments,
                 group,
-                (self.parsed_subjects, self.found, Some(self.loads)),
+                (
+                    self.parsed_subjects,
+                    &self.config.subject_hits,
+                    self.found,
+                    Some(self.loads),
+                ),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
                 |hsp| sequences.hsp_query(q_idx, hsp),
                 self.config.nucleotide_rows(),
@@ -6817,11 +6889,8 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_joins_in_hit(
-            &self.report.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        self.config
+            .joins(&self.report.parsed_subjects, previous, s_idx)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -7036,7 +7105,12 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             blastn_section_hsps(
                 self.report.num_alignments,
                 group,
-                (&self.report.parsed_subjects, self.found, Some(self.loads)),
+                (
+                    &self.report.parsed_subjects,
+                    &self.config.subject_hits,
+                    self.found,
+                    Some(self.loads),
+                ),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
                 |hsp| sequences.hsp_query(q_idx, hsp),
             )
@@ -7679,11 +7753,8 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
     }
 
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_joins_in_hit(
-            &self.report.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        self.config
+            .joins(&self.report.parsed_subjects, previous, s_idx)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -7843,7 +7914,11 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             tblastx_section_hsps(
                 self.report.num_alignments,
                 group,
-                (&self.report.parsed_subjects, Some(self.loads)),
+                (
+                    &self.report.parsed_subjects,
+                    &self.config.subject_hits,
+                    Some(self.loads),
+                ),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
                 query_length,
                 &self.config.strandless_query_rows,
@@ -8041,11 +8116,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
     // matches, that follows another is shown in its hit (`QueryGroup::new`,
     // `db_subject::joins_in_hit`).
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
-        crate::report::db_subject::rank_joins_in_hit(
-            self.parsed_subjects,
-            previous as usize,
-            s_idx as usize,
-        )
+        self.config.joins(self.parsed_subjects, previous, s_idx)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -8301,7 +8372,11 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             tblastn_section_hsps(
                 self.report.num_alignments,
                 group,
-                (self.parsed_subjects, Some(self.loads)),
+                (
+                    self.parsed_subjects,
+                    &self.config.subject_hits,
+                    Some(self.loads),
+                ),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
             )
         })
@@ -8712,7 +8787,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
             Some((_, _, parsed, _)) => parsed,
             None => self.records_parsed,
         };
-        crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
+        self.config.joins(parsed, previous, s_idx)
     }
 
     fn head<W: crate::report::ostream::ReportWrite>(
@@ -8865,6 +8940,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
                 group,
                 (
                     self.database_parsed(),
+                    &self.config.subject_hits,
                     self.database.is_some().then_some(self.loads),
                 ),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),

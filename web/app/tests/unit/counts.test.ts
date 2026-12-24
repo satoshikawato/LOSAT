@@ -11,7 +11,7 @@ import { Coordinator, type EnqueueAllResult, type SearchRequest } from '../../sr
 import { isToolRun } from '../../src/application/run-kept';
 import { SearchDraft } from '../../src/application/draft';
 import { buildArgv } from '../../src/domain/argv';
-import { COUNTS_FILE, COUNTS_HOST, countsEntryOf, countsName, countsUrl, parseTaxid, type CountsMadeMeta, type CountsOrigin } from '../../src/domain/counts';
+import { COUNTS_FILE, COUNTS_HOST, countsEntryOf, countsName, countsPath, countsUrl, parseTaxid, type CountsMadeMeta, type CountsOrigin } from '../../src/domain/counts';
 import { changedFields, formControlOf, formParameters, setFields, type EngineOption } from '../../src/domain/parameters';
 import { programById } from '../../src/domain/programs';
 import { browserCountsChanges } from '../../src/infra/browser/counts-changes';
@@ -59,6 +59,8 @@ describe('the taxonomy ID', () => {
 
   it('names the counts as the engine looks for them, and the URL as NCBI keeps them', () => {
     expect(countsName(9606)).toBe('windowmasker/9606/wmasker.obinary');
+    // The command lines read it from the folder of WINDOW_MASKER_PATH or the current folder.
+    expect(countsPath(9606)).toBe('9606/wmasker.obinary');
     expect(countsName(-1)).toBe('windowmasker/-1/wmasker.obinary');
     expect(countsUrl(9606)).toBe('https://ftp.ncbi.nlm.nih.gov/blast/windowmasker_files/9606/wmasker.obinary');
     expect(COUNTS_HOST).toBe('ftp.ncbi.nlm.nih.gov');

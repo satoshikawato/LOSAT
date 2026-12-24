@@ -401,7 +401,6 @@ pub(super) fn write_tblastn_tabular(
         // `-query_loc` shift moves alike.
         let lists = hitlist.lists();
         let coverage = if needs.qcovs {
-            let parsed = subjects.parsed();
             crate::report::tabular::subject_coverage(
                 lists,
                 |list| {
@@ -409,10 +408,7 @@ pub(super) fn write_tblastn_tabular(
                         .then(|| usize::try_from(list.oid).ok())
                         .flatten()
                 },
-                |previous, oid| crate::report::db_subject::rank_joins_in_hit(parsed, previous, oid),
-                |previous, oid| {
-                    crate::report::db_subject::rank_joins_as_copy(parsed, previous, oid)
-                },
+                subjects.parsed(),
             )
         } else {
             Vec::new()

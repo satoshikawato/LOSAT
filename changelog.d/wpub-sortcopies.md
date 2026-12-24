@@ -13,3 +13,9 @@
   letters), and that comes right after that sequence in the hits, is now shown in one hit with it,
   with that sequence's names, as in NCBI BLAST+ and as BLASTN, TBLASTN and TBLASTX already showed
   it. Before, BLASTP and BLASTX refused the search.
+- Tabular reports (`-outfmt` 6, 7 and 10) with `qcovs` or `qcovus`: a database sequence whose ID
+  NCBI BLAST+ finds as another sequence (such as `gb|X00001|` after `gb|X00001.1|`), and that
+  comes right after that sequence in the hits, now shows `N/A` in these columns on its rows, as in
+  NCBI BLAST+; the rows of the first show the coverage of both. Before, BLASTN, TBLASTN and
+  TBLASTX showed that coverage on the second sequence's rows too, and BLASTP and BLASTX refused
+  the search.

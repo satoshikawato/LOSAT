@@ -3411,18 +3411,32 @@ pub enum SubjectCoverage {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:707-735
 /// What the rows of each hit list `lists[i]` of a query's tabular report show for `qcovs` and
 /// `qcovus` (`InsertSubjectScores`, then `x_SetQueryCovSubject` and `x_SetQueryCovUniqSubject` of
-/// each row), `subject_of` giving the subject of a list (`None` for a list without HSPs): the
-/// lists that follow each other and whose subjects `joins` (`blast_xml::hit_ranges`: their
-/// Seq-align ids match) are one group, whose coverage, of the HSPs of all its lists, its first
-/// list's rows show; a later list's rows show that coverage where its subject is a copy of the
-/// one before it (`copies`: the same FASTA id, which the rows compare), else `N/A`, as do those of
-/// the group's lists after it (the rows forget the coverage). A list without HSPs is `Unset`.
+/// each row), `subject_of` giving the subject of a list (`None` for a list without HSPs) by its
+/// index in `parsed` (the subjects with parsed Seq-ids, as the writer reads them): the lists that
+/// follow each other and whose subjects the writer shows in one hit (`blast_xml::hit_ranges` with
+/// `db_subject::rank_joins_in_hit`: their Seq-align ids match) are one group, whose coverage, of
+/// the HSPs of all its lists, its first list's rows show; a later list's rows show that coverage
+/// where its subject's Seq-align id has the FASTA string of the one before it, which the rows
+/// compare (`ParsedSubject::alignment_fasta`: a holder's record in a subject's place keeps the
+/// subject's Seq-align id, `ParsedSubject::shown_by`), whatever their definition lines, else
+/// `N/A`, as do those of the group's lists after it (the rows forget the coverage). A list without
+/// HSPs is `Unset`. The one reading of both rules for every program.
 pub fn subject_coverage<T>(
     lists: &[T],
     subject_of: impl Fn(&T) -> Option<usize>,
-    joins: impl Fn(usize, usize) -> bool,
-    copies: impl Fn(usize, usize) -> bool,
+    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
 ) -> Vec<SubjectCoverage> {
+    // The FASTA string of the Seq-align id of subject `index`; `None` for a subject without
+    // parsed Seq-ids, which joins no other subject (`rank_joins_in_hit`).
+    let fasta = |index: usize| {
+        parsed
+            .get(index)
+            .and_then(Option::as_deref)
+            .map(crate::report::db_subject::ParsedSubject::alignment_fasta)
+    };
+    let joins = |earlier: usize, later: usize| {
+        crate::report::db_subject::rank_joins_in_hit(parsed, earlier, later)
+    };
     let mut coverage = vec![SubjectCoverage::Unset; lists.len()];
     for range in super::blast_xml::hit_ranges(lists, &subject_of, joins) {
         let mut previous = subject_of(&lists[range.start]);
@@ -3436,7 +3450,10 @@ pub fn subject_coverage<T>(
             let Some(s_idx) = subject_of(list) else {
                 continue;
             };
-            kept &= previous.is_some_and(|previous| previous == s_idx || copies(previous, s_idx));
+            kept = kept
+                && previous.is_some_and(|previous| {
+                    previous == s_idx || fasta(previous).is_some_and(|id| fasta(s_idx) == Some(id))
+                });
             if kept {
                 coverage[index] = SubjectCoverage::Kept;
             }

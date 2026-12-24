@@ -6,7 +6,9 @@
 //! with exit status 0, the output's folder holds the files of the new database only, the new
 //! database opens, and no file outside that folder changes. A space typed in `-out` itself is
 //! refused at the option check by both, before anything is removed (`writedb::tests`,
-//! `an_output_name_with_a_space_is_refused`): not a departure.
+//! `an_output_name_with_a_space_is_refused`): not a departure. A fresh build in such a folder, with
+//! no old database, ends with exit status 0 and its metadata file, where NCBI ends with exit
+//! status 2 and none (exception #2199 since the Owner's answer of 2026-12-24, Q-DELDB-FRESH=A).
 //!
 //! The inputs are those of the probe: `fasta` makes the sequences of its script, A (3 of 600
 //! residues: one volume, or three with `-max_file_sz 1KB`), B (2 of 100), C (2 of 60) and O (3 of
@@ -73,6 +75,17 @@ fn log_of_replacement(db: &Path, title: &str) -> String {
          Sequence type: Protein\nDeleted existing Protein BLAST database named {db}\n\
          Keep MBits: T\nMaximum file size: 3000000000B\n\
          Adding sequences from FASTA; added 2 sequences in <S> seconds.\n\n\n"
+    )
+}
+
+/// The log of a build of 2 sequences titled `title` into `db`, where no old database was removed.
+fn log_of_build(db: &Path, title: &str) -> String {
+    log_of_replacement(db, title).replace(
+        &format!(
+            "Deleted existing Protein BLAST database named {}\n",
+            db.display()
+        ),
+        "",
     )
 }
 
@@ -288,6 +301,125 @@ fn a_database_in_a_folder_with_a_space_or_a_double_quote_is_replaced_whole() {
                 "{case}: {info:?}"
             );
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1294-1320
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
+// PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-24 09:3x JST: Q-DELDB-FRESH=A)
+/// makeblastdb with no old database of the output's name, where the absolute output name has a
+/// space or a double quote: run in the folder `my data` with `-out db`, of one volume, of three
+/// (`-max_file_sz 1KB`) and of version 4 (probe P-D41OA-O1 of 2026-12-23, cases p1, p3 and p1v4),
+/// run in the folder `my"data` with `-out db`, and in the folder above `q"d` with `-out 'q"d/db'`
+/// (probe P-D41OA-O1b, cases qf and qo; line WQA-LOG item D41OA-B4-O1). makeblastdb 2.17.0 writes
+/// the database files, then opens the new database by its name for its metadata, splits the name
+/// at that character (`SeqDB_SplitQuoted`) and ends with "BLAST Database error: No alias or index
+/// file found for protein database [<the path cut there>] ..." and exit status 2, without
+/// `db.pjs`. LOSAT ends with exit status 0 and no message and writes `db.pjs` beside the same files
+/// (PD-LOSAT-NCBI-DEFECTS exception #2199); the new database opens in its folder. NCBI's result
+/// fails the exit status, the message and the list of files.
+#[test]
+fn a_fresh_build_in_a_folder_with_a_space_or_a_double_quote_ends_with_its_metadata() {
+    let layout = Layout::new("mkdb-fresh-split", &[('A', 3, 600), ('B', 2, 100)]);
+    let one: Vec<String> = NEW_FILES.map(String::from).to_vec();
+    let mut three: Vec<String> = (0..3)
+        .flat_map(|volume| {
+            ["phr", "pin", "psq"].map(|extension| format!("db.{volume:02}.{extension}"))
+        })
+        .collect();
+    three.extend(["db.pal", "db.pdb", "db.pjs", "db.pot", "db.ptf", "db.pto"].map(String::from));
+    let version4: Vec<String> = ["db.phr", "db.pin", "db.pjs", "db.psq"]
+        .map(String::from)
+        .to_vec();
+    let no_option: &[&str] = &[];
+    let cases: [(&str, &str, bool, char, &[&str], &Vec<String>, &str); 5] = [
+        (
+            "p1",
+            "my data",
+            true,
+            'B',
+            no_option,
+            &one,
+            "2 sequences; 200 total residues",
+        ),
+        (
+            "p3",
+            "my data",
+            true,
+            'A',
+            &["-max_file_sz", "1KB"],
+            &three,
+            "3 sequences; 1,800 total residues",
+        ),
+        (
+            "p1v4",
+            "my data",
+            true,
+            'B',
+            &["-blastdb_version", "4"],
+            &version4,
+            "2 sequences; 200 total residues",
+        ),
+        (
+            "qf",
+            "my\"data",
+            true,
+            'B',
+            no_option,
+            &one,
+            "2 sequences; 200 total residues",
+        ),
+        (
+            "qo",
+            "q\"d",
+            false,
+            'B',
+            no_option,
+            &one,
+            "2 sequences; 200 total residues",
+        ),
+    ];
+    for (case, name, in_folder, tag, extra, files, totals) in cases {
+        let top = layout.root.join(case);
+        let dir = top.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = format!("{name}/db");
+        let (cwd, out) = if in_folder {
+            (&dir, "db")
+        } else {
+            (&top, out.as_str())
+        };
+        let title = format!("new{tag}");
+        let output = layout.build(cwd, tag, out, &title, extra);
+        let stdout = masked(&String::from_utf8_lossy(&output.stdout));
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ),
+            (Some(0), String::new()),
+            "{case}: {stdout}"
+        );
+        if extra.is_empty() {
+            assert_eq!(stdout, log_of_build(&dir.join("db"), &title), "{case}");
+        } else {
+            let named = format!("\nNew DB name:   {}\n", dir.join("db").display());
+            assert!(
+                stdout.contains(&named) && !stdout.contains("Deleted existing"),
+                "{case}: {stdout:?}"
+            );
+        }
+        assert_eq!(&db_files(&dir), files, "{case}");
+        assert_eq!(
+            std::fs::read_dir(&top).unwrap().count(),
+            1,
+            "{case}: a file beside the folder"
+        );
+        let info = layout.info(&dir, case);
+        assert!(
+            info.starts_with(&format!("Database: {title}\n\t{totals}\n")),
+            "{case}: {info:?}"
+        );
     }
 }
 

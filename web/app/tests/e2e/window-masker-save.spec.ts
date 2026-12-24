@@ -458,27 +458,26 @@ test("the Counts file row's Clear gives its focus to the row's Choose file… (W
 });
 
 /**
- * Holds every read of a part of a file on the page (`Blob.arrayBuffer`, with which a save of a made copy reads each of
- * its 8 MiB parts) until `releaseReads`: a save that a press starts waits there, its Save saying "Saving…".
+ * Holds every message that the page sends to its workers (the Data worker keeps the run's files and the saved counts)
+ * until `releaseMessages`, then sends them in their order: a save that a press starts waits for the run's file, its Save
+ * saying "Saving…". The same in every browser, whether the counts are saved in this browser or kept in this tab only.
  */
-async function holdReads(page: Page): Promise<void> {
+async function holdMessages(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const read = Blob.prototype.arrayBuffer;
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    (window as unknown as { releaseReads: () => void }).releaseReads = () => {
-      Blob.prototype.arrayBuffer = read;
-      release();
+    const send = Worker.prototype.postMessage;
+    const held: Array<{ readonly worker: Worker; readonly args: unknown[] }> = [];
+    (window as unknown as { releaseMessages: () => void }).releaseMessages = () => {
+      Worker.prototype.postMessage = send;
+      for (const { worker, args } of held.splice(0)) Reflect.apply(send, worker, args);
     };
-    Blob.prototype.arrayBuffer = async function (this: Blob): Promise<ArrayBuffer> {
-      await held;
-      return read.call(this);
+    Worker.prototype.postMessage = function (this: Worker, ...args: unknown[]): void {
+      held.push({ worker: this, args });
     };
   });
 }
 
-async function releaseReads(page: Page): Promise<void> {
-  await page.evaluate(() => (window as unknown as { releaseReads: () => void }).releaseReads());
+async function releaseMessages(page: Page): Promise<void> {
+  await page.evaluate(() => (window as unknown as { releaseMessages: () => void }).releaseMessages());
 }
 
 // Step CLEAR4B (line WPUB-COLTITLE, 2026-12-25): "Save for taxonomy ID"'s Save was disabled while it saved, and the
@@ -503,7 +502,7 @@ test('Save keeps the focus while it saves and after, and a press while it saves 
     [TAXID + 1, 'Space'],
   ] as const) {
     await page.getByTestId('tool-save-taxid-input').fill(String(taxid));
-    await holdReads(page);
+    await holdMessages(page);
     await save.focus();
     await page.keyboard.press(key);
     // Unavailable while it saves, as a screen reader is told, and pressed then it starts nothing.
@@ -513,9 +512,9 @@ test('Save keeps the focus while it saves and after, and a press while it saves 
     expect(await focused(page), `${key}, while it saves`).toBe('tool-save-taxid-button');
     await expect(save, key).toHaveAttribute('aria-disabled', 'true');
     await page.keyboard.press(key);
-    await releaseReads(page);
+    await releaseMessages(page);
     await madeCopySaved(page);
-    await expect(page.getByTestId('tool-save-status'), key).toHaveText(`Saved for taxonomy ID ${taxid}.`);
+    await expect(page.getByTestId('tool-save-status'), key).toHaveText(new RegExp(`^(?:Saved|Kept in this tab only) for taxonomy ID ${taxid}\\.$`));
     await expect(page.getByTestId('tool-save-error'), key).toHaveCount(0);
     await expect(page.getByTestId('replace-counts-dialog'), key).not.toBeVisible();
     await expect(save, key).toHaveText('Save');

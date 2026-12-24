@@ -416,9 +416,11 @@ export class NetworkLog {
  * out of). An element is read as what it is or was before a change: a link, if it has or had a link's address; a form's
  * button, if it is a button, or an input of a type that sends the form (submit, image) now or before a change, and a form
  * holds or held it, the browser ties it to one (`form`: also a form that the parser tied it to), or it has or had a `form`
- * attribute (the id of its form). So each value that such an attribute or piece of text has in the page is read, also one
+ * attribute (the id of its form). The button that sends a form is also read as it sends it (`submitter`), as the tag reads it
+ * then, whatever ties it to the form. So each value that such an attribute or piece of text has in the page is read, also one
  * that the page sets for one task only (a link or button added and removed, or changed and set back, also in what makes it a
- * link or a form's button); a text that its pieces make only together for a moment is not.
+ * link or a form's button), except a tie that the parser made: no change marks it, so it is read as it is when the changes are
+ * read and as the button sends the form. A text that its pieces make only together for a moment is not read.
  */
 function watchPlaces(): void {
   const tell = (globalThis as unknown as { __privacyPlace(text: string): Promise<void> }).__privacyPlace;
@@ -455,6 +457,8 @@ function watchPlaces(): void {
   const isFormButton = (element: Element, inForm: boolean): boolean =>
     (element.matches('button') || (element.matches('input') && (sends(element.getAttribute('type')) || hadSendingType.has(element)))) &&
     (inForm || ('form' in element && element.form !== null) || element.hasAttribute('form') || hadFormAttribute.has(element));
+  /** What Google's tag reads of a form's button. */
+  const formButton: Readonly<Partial<Record<string, string>>> = { text: 'form button', value: 'form button' };
   /** What Google's tag reads of `element`, by attribute (`text`: its text), and as what; `inForm`: a form holds or held it. */
   const placesOf = (element: Element, inForm: boolean): Readonly<Partial<Record<string, string>>> =>
     element.matches('a[href], area[href]') || (element.matches('a, area') && hadAddress.has(element))
@@ -462,20 +466,30 @@ function watchPlaces(): void {
       : element.matches('form')
         ? { name: 'form name', id: 'form id', action: 'form address' }
         : isFormButton(element, inForm)
-          ? { text: 'form button', value: 'form button' }
+          ? formButton
           : element instanceof HTMLTitleElement
             ? { text: 'document.title' }
             : {};
+  /** Reads `element` at `places` (`placesOf`). */
+  const readAt = (element: Element, places: Readonly<Partial<Record<string, string>>>): void => {
+    for (const [name, place] of Object.entries(places)) once(place, name === 'text' ? element.textContent : element.getAttribute(name));
+  };
   /** Reads the links, forms, form buttons and title in `root`, `root` itself among them; `inForm`: a form holds or held `root`. */
   const read = (root: Node, inForm: boolean): void => {
     if (!(root instanceof Element || root instanceof Document)) return;
     for (const element of [...(root instanceof Element ? [root] : []), ...root.querySelectorAll('a, area, form, button, input, title')]) {
-      for (const [name, place] of Object.entries(placesOf(element, inForm || element.closest('form') !== null))) {
-        once(place, name === 'text' ? element.textContent : element.getAttribute(name));
-      }
+      readAt(element, placesOf(element, inForm || element.closest('form') !== null));
     }
   };
   read(document, false);
+  // Before any listener of the page: the button that sends a form, as the tag reads it while the form is sent.
+  addEventListener(
+    'submit',
+    (event) => {
+      if (event instanceof SubmitEvent && event.submitter !== null) readAt(event.submitter, formButton);
+    },
+    { capture: true },
+  );
   new MutationObserver((changes) => {
     /** The nodes that each node was taken out of by these changes: what changed in it before is read there too. */
     const from = new Map<Node, Node[]>();

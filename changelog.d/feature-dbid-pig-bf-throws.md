@@ -6,7 +6,8 @@
   `-outfmt` 13 to 16 leave out the report of each query that has such a hit, with NCBI BLAST+'s error text; `-outfmt`
   18 writes the report; the tables (`-outfmt` 6, 7, 10) write such a subject's row after another subject's with that
   subject's ids and zero counts, and end with `Invalid input format for BLAST Archive.` (exit status 1) at a row that
-  reads such a subject's letters (`pident`, `sseq`, `btop`) or its `slen` without its ids. Other database sequences
+  reads such a subject's letters (`pident`, `sseq`, `btop`), its `slen` without its ids, or, in a translated search,
+  its frame in a row that computes the frames (`qframe` and `sframe`), on either strand. Other database sequences
   of the archive are written as before. LOSAT still refuses by name a table whose first row prints such a subject's
   `sacc` or `saccver` (the default fields), where NCBI BLAST+ ends at a null pointer, or its `staxid`, where NCBI
   BLAST+ prints an uninitialised number, and an archive whose other database sequences post a text of the taxonomy

@@ -50,3 +50,12 @@ pigf_aaa_qm_lens	-archive in/pig_aaa_qm.asn -outfmt '6 qseqid qlen slen sacc'
 pigf_aaa_qm_10	-archive in/pig_aaa_qm.asn -outfmt 10
 piglimf_aaa_qm_0_slen	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qm.asn -outfmt '6 qseqid slen'
 piglimf_aaa_qm_0_pident	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qm.asn -outfmt '6 qseqid pident nident mismatch positive gaps'
+# Rows pigt_* and piglimt_* (session ad-DBID-131, 2026-12-24): a tblastn archive whose throwing subject follows a found row, on the plus strand (in/pig_tbn_p.asn, gnl|PIG|abc) and on the minus strand (in/pig_tbn_m.asn, gnl|PIG|xyz). A row that computes the frames (qframe and sframe) reads the subject's Bioseq handle by its Seq-align id for the subject frame (tabular.cpp:1071-1085) on either strand, which throws, and slen throws as in the blastp rows: the run ends there as an invalid archive (exit status 1); a row that does not compute the frames writes the found row's ids and zero counts. db/pig_tbn: makeblastdb -dbtype nucl -parse_seqids -title pig_tbn of gnl|AAA|zz (both queries' coding sequences, plus strand), gnl|PIG|abc (the plus-strand query's with one residue changed) and gnl|PIG|xyz (the minus-strand query's with one residue changed, on the minus strand). in/pig_tbn_p.asn and in/pig_tbn_m.asn: tblastn -db db/pig_tbn -outfmt 11 with the query ">lcl|qtp plus-strand query" MKTPAIRLLDKAKIPYELHGGGGIVLARIDDRLIHGQWAEKLS or ">lcl|qtm minus-strand query" MSEQHLWKVIDGTRYAPLEKQSDNVRTWLHGEAIKPYSFDLCG, run in this directory.
+pigt_p_qs	-archive in/pig_tbn_p.asn -outfmt '6 qseqid qframe sframe'
+pigt_m_qs	-archive in/pig_tbn_m.asn -outfmt '6 qseqid qframe sframe'
+pigt_p_slen	-archive in/pig_tbn_p.asn -outfmt '6 qseqid slen'
+pigt_m_slen	-archive in/pig_tbn_m.asn -outfmt '6 qseqid slen'
+pigt_m_sframe	-archive in/pig_tbn_m.asn -outfmt '6 qseqid sseqid evalue sframe sstart send'
+pigt_m_10	-archive in/pig_tbn_m.asn -outfmt 10
+pigt_p_0	-archive in/pig_tbn_p.asn -outfmt 0
+piglimt_m_0_qs	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_tbn_m.asn -outfmt '6 qseqid qframe sframe'

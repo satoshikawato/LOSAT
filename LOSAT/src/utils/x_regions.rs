@@ -358,15 +358,25 @@ impl<T> XStore<T> {
 
 impl<T> XStore<MaybeUninit<T>> {
     /// No NCBI counterpart: `len` elements to be written, carved from `regions`, or a vector's
-    /// buffer without them (as `Vec::with_capacity(len).spare_capacity_mut()`). Only `Copy`
-    /// elements are carved: a block of regions never drops its elements.
+    /// buffer without them (as `Vec::with_capacity(len).spare_capacity_mut()`) of `x_mapped`'s
+    /// capacity: glibc maps an array of `X_MAPPED_FROM` bytes or more and returns it when it is
+    /// dropped, and its free leaves the mmap threshold as it is (`utils/x_mapped.rs`; the tables of
+    /// `x_pair_lut_wide.rs` without regions). Only `Copy` elements are carved: a block of regions
+    /// never drops its elements.
     pub(crate) fn x_uninit(regions: Option<&Arc<XRegions>>, len: usize) -> Self
     where
         T: Copy,
     {
         match regions {
             Some(regions) if len > 0 && std::mem::size_of::<T>() > 0 => regions.x_carve::<T>(len),
-            _ => Self::from(Vec::from(Box::<[T]>::new_uninit_slice(len))),
+            _ => {
+                let capacity =
+                    crate::utils::x_mapped::x_mapped_capacity(len, std::mem::size_of::<T>());
+                // Nothing is written: the elements past `len` are capacity only.
+                let mut vec = Vec::from(Box::<[T]>::new_uninit_slice(capacity));
+                vec.truncate(len);
+                Self::from(vec)
+            }
         }
     }
 

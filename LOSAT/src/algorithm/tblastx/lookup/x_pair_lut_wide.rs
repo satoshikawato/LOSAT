@@ -74,9 +74,14 @@
 //! table, of BLASTX, TBLASTN or TBLASTX's reference frame loop, is one), and
 //! for a while the sources' words in step 1 (20 bytes a query word) and a range's lists as made
 //! before they are put by stripe (step 2). No chain is made: the reference builder holds the chains
-//! and the table at once.
+//! and the table at once. The buffers that grow with the lists or the backbone (a range's targets,
+//! ends, cells and spans, the counts, and the tables without regions) take `x_mapped`'s capacity
+//! (`utils/x_mapped.rs`): glibc maps each one of `X_MAPPED_FROM` bytes or more and returns it when
+//! it is dropped, and its free leaves the mmap threshold as it is, so a batch's build leaves none of
+//! them in the brk heap, where a smaller block made after it would keep the heap from shrinking.
 
 use super::*;
+use crate::utils::x_mapped::x_mapped_capacity;
 use crate::utils::x_regions::{XRegions, XStore};
 use std::sync::Arc;
 
@@ -760,8 +765,10 @@ fn x_wide_list_part(
     stripes: XWideStripes,
     groups: usize,
 ) -> XWideListPart {
+    // The lists' buffers take `x_mapped`'s capacity (module comment, Memory).
     let mut targets: Vec<u32> = Vec::new();
-    let mut ends: Vec<usize> = Vec::with_capacity(range.len());
+    let mut ends: Vec<usize> =
+        Vec::with_capacity(x_mapped_capacity(range.len(), std::mem::size_of::<usize>()));
     let mut q_bounds = vec![(u32::MAX, 0u32); groups];
     for i in range {
         let runs = sources.runs_of(i);
@@ -776,6 +783,7 @@ fn x_wide_list_part(
             threshold,
             &mut targets,
         );
+        crate::utils::x_mapped::x_mapped_grown(&mut targets);
         ends.push(targets.len());
         if targets.len() > before {
             for &run in runs {
@@ -802,8 +810,15 @@ fn x_wide_list_part(
         cell_starts[j + 1] += cell_starts[j];
         span_starts[j + 1] += span_starts[j];
     }
-    let mut cells: Vec<u16> = vec![0; targets.len()];
-    let mut spans: Vec<XWideSpan> = vec![XWideSpan::default(); span_starts[stripes.count] as usize];
+    // Zeroed by the allocator (a mapped block is not written), every cell written below.
+    let mut cells: Vec<u16> = vec![0; x_mapped_capacity(targets.len(), 2)];
+    cells.truncate(targets.len());
+    let span_count = span_starts[stripes.count] as usize;
+    let mut spans: Vec<XWideSpan> = Vec::with_capacity(x_mapped_capacity(
+        span_count,
+        std::mem::size_of::<XWideSpan>(),
+    ));
+    spans.resize(span_count, XWideSpan::default());
     let mut cell_at: Vec<u32> = cell_starts[..stripes.count].to_vec();
     let mut span_at: Vec<u32> = span_starts[..stripes.count].to_vec();
     let mask = (1u32 << stripes.bits) - 1;
@@ -1048,7 +1063,7 @@ impl XPairLutQuery {
         // 3 (a). Each stripe's counts: its cells' in each table (`groups` blocks of
         // `stripe_len(j)`), the stripes' blocks in stripe order; and each table's totals in it.
         let counted_len = groups * backbone_size;
-        let mut counts: Vec<u32> = Vec::with_capacity(counted_len);
+        let mut counts: Vec<u32> = Vec::with_capacity(x_mapped_capacity(counted_len, 4));
         let mut blocks: Vec<(usize, &mut [std::mem::MaybeUninit<u32>])> =
             Vec::with_capacity(stripes.count);
         {

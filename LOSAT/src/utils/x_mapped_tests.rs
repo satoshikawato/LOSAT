@@ -30,6 +30,27 @@ fn reserve_doubles_as_vec_below_the_bound() {
 }
 
 #[test]
+fn a_pushed_buffer_is_mapped_once_it_reaches_the_bound() {
+    let mut v: Vec<u32> = Vec::with_capacity(X_MAPPED_FROM / 4 - 1);
+    v.extend(0..1000u32);
+    x_mapped_grown(&mut v);
+    assert_eq!(v.capacity(), X_MAPPED_FROM / 4 - 1);
+    v.reserve_exact(X_MAPPED_FROM / 4 - v.len());
+    let reached = v.capacity();
+    x_mapped_grown(&mut v);
+    if X_MAPPED_ALLOCATOR {
+        assert_eq!(v.capacity(), X_MAPPED_BYTES.div_ceil(4));
+    } else {
+        assert_eq!(v.capacity(), reached);
+    }
+    let mapped = v.capacity();
+    x_mapped_grown(&mut v);
+    assert_eq!(v.capacity(), mapped);
+    assert_eq!(v.len(), 1000);
+    assert!(v.iter().copied().eq(0..1000u32));
+}
+
+#[test]
 fn sort_by_mapped_is_stable_and_equals_sort_by() {
     // (key, position): sorted by key only, so equal keys must keep their order.
     let mut state = 0x2545_f491_4f6c_dd1du64;

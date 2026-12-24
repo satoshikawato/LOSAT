@@ -192,6 +192,19 @@ pub(crate) fn x_mapped_growth<T>(v: &Vec<T>, additional: usize) -> usize {
     x_mapped_capacity(grown, std::mem::size_of::<T>()) - v.len()
 }
 
+/// No NCBI counterpart: the capacity of `x_mapped_capacity` for a buffer that its own pushes grow
+/// (`Vec`'s doubling, which `x_reserve_mapped` does not see): once its capacity has reached
+/// `X_MAPPED_FROM` bytes it is raised to `x_mapped_capacity` of itself (glibc grows a block it maps
+/// by remapping it, without a copy), so the block is mapped, returned when it is dropped, and its
+/// free leaves the mmap threshold as it is; below that, and elsewhere, nothing changes. The caller
+/// calls it between its pushes (`x_pair_lut_wide.rs`, once per query word).
+pub(crate) fn x_mapped_grown<T>(v: &mut Vec<T>) {
+    let capacity = x_mapped_capacity(v.capacity(), std::mem::size_of::<T>());
+    if capacity > v.capacity() {
+        v.reserve_exact(capacity - v.len());
+    }
+}
+
 /// No NCBI counterpart: the built-in bound of `x_pool_idle_bytes`, in MiB (BLASTN of 1,500 cDNAs
 /// x the D. melanogaster genome at 16 threads, max RSS: 273 MiB with 0, 317-331 with 64, 346-367
 /// with 256; with 0 every reuse faults again, x1.04 wall).

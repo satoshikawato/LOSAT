@@ -35,6 +35,8 @@ mod blastdbcmd_metadata_failures;
 mod blastdbcmd_retrieve;
 #[path = "../blastdbcmd_several_names.rs"]
 mod blastdbcmd_several_names;
+#[path = "../blastdbcmd_taxonomy_damaged.rs"]
+mod blastdbcmd_taxonomy_damaged;
 #[path = "../blastn_mb_index_fixtures.rs"]
 mod blastn_mb_index_fixtures;
 #[path = "../blastx_library_db_hold.rs"]
@@ -73,6 +75,8 @@ mod entry_names;
 mod exit_reports;
 #[path = "../export_search_strategy.rs"]
 mod export_search_strategy;
+#[path = "../formatter_name_reopening.rs"]
+mod formatter_name_reopening;
 #[path = "../function_size_limit.rs"]
 mod function_size_limit;
 #[path = "../gi_mask_read.rs"]
@@ -117,6 +121,8 @@ mod makeblastdb_output_streams;
 mod makeblastdb_past_32_bits;
 #[path = "../makeblastdb_rename_lock.rs"]
 mod makeblastdb_rename_lock;
+#[path = "../makeblastdb_replaced_database.rs"]
+mod makeblastdb_replaced_database;
 #[path = "../makembindex_closed_pipe.rs"]
 mod makembindex_closed_pipe;
 #[path = "../makembindex_fixtures.rs"]
@@ -209,6 +215,8 @@ mod rpsbproc_fixtures;
 mod search_environment;
 #[path = "../seq_id_first_line.rs"]
 mod seq_id_first_line;
+#[path = "../seq_id_variable_at_formatter.rs"]
+mod seq_id_variable_at_formatter;
 #[path = "../seqalign_samples.rs"]
 mod seqalign_samples;
 #[path = "../serial_verify_read.rs"]

@@ -18,7 +18,8 @@ import { test } from './support/test';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { formatLabel } from '../../src/domain/output-format';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
-import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
+import { WIDE_QUERY } from '../../src/infra/fake/fake-wide';
+import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles, storageStarted } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { E2E_ORIGIN } from './support/origin';
 import { expectNoMarkWords, expectRunMarks } from './support/marks';
@@ -138,6 +139,48 @@ function outfmt6Rows(text: string): string[][] {
     .filter((line) => line !== '' && !line.startsWith('#'))
     .map((line) => line.split('\t'));
 }
+
+/**
+ * NCBI's table of each query of an outfmt 0 text ("Sequences producing significant alignments"):
+ * by the query's first word (after `Query= `), the rows by their first word (the Subject ID), each
+ * row's Max Score, Total Score, Query Cover and E value as the table writes them (the columns from
+ * the position of the `(Bits)` header on).
+ */
+function descriptionTables(text: string): Map<string, Map<string, string[]>> {
+  const tables = new Map<string, Map<string, string[]>>();
+  const lines = text.split('\n');
+  let query = '';
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.startsWith('Query= ')) query = line.slice('Query= '.length).trim().split(/\s+/)[0]!;
+    if (!line.startsWith('Sequences producing significant alignments:')) continue;
+    const at = line.indexOf('(Bits)');
+    const rows = new Map<string, string[]>();
+    // A blank line, then the rows up to the next blank line.
+    for (i += 2; i < lines.length && lines[i]!.trim() !== ''; i++) {
+      const row = lines[i]!;
+      const id = row.split(/\s+/)[0]!;
+      expect(rows.has(id), `one row for ${id} in the table of ${query}`).toBe(false);
+      rows.set(id, row.slice(at).trim().split(/\s+/).slice(0, 4));
+    }
+    tables.set(query, rows);
+  }
+  return tables;
+}
+
+/** The native CLI's outfmt 0 (`-sorthits 0`, one thread) of a search, as NCBI's tables (`descriptionTables`). */
+function nativeTables(cli: string, args: readonly string[], cwd?: string): Map<string, Map<string, string[]>> {
+  const run = spawnSync(cli, [...args, '-outfmt', '0', '-sorthits', '0', '-num_threads', '1'], { cwd, maxBuffer: 1 << 28 });
+  expect(run.status, String(run.stderr)).toBe(0);
+  return descriptionTables(String(run.stdout));
+}
+
+/** The cells of the Descriptions in the order of the columns of `descriptionTables`. */
+const TABLE_CELLS = ['maxscore', 'totalscore', 'querycover', 'evalue'] as const;
+/** A bit score as NCBI's table writes it (`%4.1lf` up to 99.9, the whole number cut off up to 99999, `%5.3le` above), trimmed. */
+const TABLE_BITS = /^(\d+(\.\d)?|\d\.\d{3}e\+\d{2,3})$/;
+/** An E value as NCBI's table writes it (`0.0`; below 0.0009 `de-XX`; else 3, 2, 1 or no decimals), trimmed. */
+const TABLE_EVALUE = /^(\d+(\.\d{1,3})?|\de-\d{2,3})$/;
 
 /** The records of a FASTA file: the ID (the title's first word) and the number of residues. */
 function fastaRecords(bytes: Buffer): { id: string; length: number }[] {
@@ -376,23 +419,29 @@ async function expectSelected(page: Page, id: string, sIdx: number): Promise<voi
 /**
  * At the desktop size a table fits its pane (S13 screen review H1, M1): it does not scroll
  * sideways or say that it does, a value that its column cuts has its full text in its title, the
- * coordinates, frames and orientation are not cut, and the header of a column of right-aligned
- * values ends where its values end. The table is in the tab shown.
+ * coordinates, frames and orientation of the HSPs and the numbers of the Descriptions are not cut,
+ * and the header of a column of right-aligned values ends where its values end. The table is in
+ * the tab shown.
  */
 async function expectTableFits(page: Page, table: 'subject-table' | 'hsp-table'): Promise<void> {
   const scroll = tableLocator(page, table).locator('.table-scroll');
+  await expect(scroll).toBeVisible();
   const [scrollWidth, clientWidth] = await scroll.evaluate((element) => [element.scrollWidth, element.clientWidth]);
   expect(scrollWidth, `${table} scrolls sideways`).toBeLessThanOrEqual(clientWidth);
-  const report = await scroll.evaluate((element) => {
+  // The cells that are never cut, whatever their title: the HSPs' numbers, ranges, frames and
+  // orientation; the Descriptions' numbers.
+  const whole = table === 'hsp-table' ? [...HSP_NUMBER_COLUMNS, 'orientation'] : SUBJECT_NUMBER_COLUMNS;
+  const report = await scroll.evaluate((element, whole) => {
     const cells = [...element.querySelectorAll<HTMLElement>('.table-row [data-field]')];
+    if (cells.length === 0) return { untitled: ['no rows drawn'], cut: [] };
     const untitled = cells
       .filter((cell) => cell.scrollWidth > cell.clientWidth && cell.title.replace(/\s/g, '') !== (cell.textContent ?? '').replace(/\s/g, ''))
       .map((cell) => `${cell.dataset['field']}: ${cell.textContent}`);
     const cut = cells
-      .filter((cell) => ['query', 'subject', 'frames', 'orientation'].includes(cell.dataset['field']!) && cell.scrollWidth > cell.clientWidth)
+      .filter((cell) => whole.includes(cell.dataset['field']!) && cell.scrollWidth > cell.clientWidth)
       .map((cell) => `${cell.dataset['field']}: ${cell.textContent}`);
     return { untitled, cut };
-  });
+  }, whole);
   expect(report, table).toEqual({ untitled: [], cut: [] });
   expect(await misalignedHeaders(page, table)).toEqual([]);
 }
@@ -522,6 +571,90 @@ function columnsInView(page: Page, table: 'subject-table' | 'hsp-table'): Promis
     });
 }
 
+/**
+ * The Descriptions' columns of numbers, and the HSP table's (with the frames, when shown), each as
+ * wide as the widest of the values listed (the chosen query and round, after the filters; the HSPs of
+ * the chosen subject) and of its header's words (useColumnWidths): no value is cut, at any width.
+ */
+const SUBJECT_NUMBER_COLUMNS = ['order', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length'];
+const HSP_NUMBER_COLUMNS = ['rank', 'bitscore', 'evalue', 'pident', 'length', 'mismatch', 'gapopen', 'query', 'subject', 'frames'];
+const numberColumns = (table: 'subject-table' | 'hsp-table') => (table === 'hsp-table' ? HSP_NUMBER_COLUMNS : SUBJECT_NUMBER_COLUMNS);
+
+/** The values of a table's columns of numbers that their column cuts, in the rows drawn (none drawn is reported). */
+function cutValues(page: Page, table: 'subject-table' | 'hsp-table'): Promise<string[]> {
+  return tableLocator(page, table)
+    .locator('.table-scroll')
+    .evaluate((element, fields) => {
+      const rows = [...element.querySelectorAll<HTMLElement>('.table-row')];
+      if (rows.length === 0) return ['no rows drawn'];
+      return rows.flatMap((row) =>
+        fields.flatMap((field) => {
+          // The HSP table has a Frames column only for frames.
+          const cell = row.querySelector<HTMLElement>(`[data-field="${field}"]`);
+          if (cell === null) return field === 'frames' ? [] : [`${field}: no cell in row ${row.getAttribute('aria-rowindex')}`];
+          return cell.scrollWidth > cell.clientWidth ? [`${field}: row ${row.getAttribute('aria-rowindex')}'s "${cell.textContent}" is cut`] : [];
+        }),
+      );
+    }, numberColumns(table));
+}
+
+/**
+ * What of a table is not whole with the table at rest (scrolled to its start): of its `key` columns,
+ * a header or a cell of the rows drawn that reaches past the table's box; of these and the columns of
+ * numbers, a word of a header that breaks or reaches past its header, a sort mark that is not on the
+ * line of its header's last word, and a value that its column cuts. The Descriptions' key columns are
+ * the first five (#, Subject ID, Max Score, E value, Per. Ident); the Subject ID column holds 12ch (the
+ * caller checks it), and a longer ID ends in an ellipsis.
+ */
+const keyColumnsCut = (page: Page) => columnsCut(page, 'subject-table', ['order', 'sseqid', 'maxscore', 'evalue', 'pident']);
+async function columnsCut(page: Page, table: 'subject-table' | 'hsp-table', key: readonly string[]): Promise<string[]> {
+  const scroll = tableLocator(page, table).locator('.table-scroll');
+  await expect(scroll).toBeVisible();
+  await scroll.evaluate((element) => (element.scrollLeft = 0));
+  const cut = await scroll.evaluate((element, [key, numbers]) => {
+    const left = element.getBoundingClientRect().left + element.clientLeft;
+    const right = left + element.clientWidth;
+    const outside = (box: DOMRect) => box.left < left - 0.5 || box.right > right + 0.5;
+    const px = (value: number) => value.toFixed(1);
+    const rows = [...element.querySelectorAll<HTMLElement>('.table-row')];
+    const range = document.createRange();
+    const cut: string[] = [];
+    for (const col of new Set([...key, ...numbers])) {
+      const inView = key.includes(col);
+      const head = element.querySelector<HTMLElement>(`.table-head [data-col="${col}"]`);
+      if (head === null) {
+        if (col !== 'frames') cut.push(`${col}: no header`);
+        continue;
+      }
+      const headBox = head.getBoundingClientRect();
+      if (inView && outside(headBox)) cut.push(`${col}: the header ends at ${px(headBox.right)}, the box at ${px(right)}`);
+      // The header's words, in order, each with the top of its line.
+      const lines: { word: string; top: number }[] = [];
+      const walker = document.createTreeWalker(head, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
+          range.setStart(node, word.index);
+          range.setEnd(node, word.index + word[0].length);
+          const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+          const tops = new Set(rects.map((rect) => Math.round(rect.top)));
+          const end = inView ? Math.min(headBox.right, right) : headBox.right;
+          if (tops.size !== 1 || rects.some((rect) => rect.left < headBox.left - 0.5 || rect.right > end + 0.5)) cut.push(`${col}: the header's "${word[0]}" is not whole`);
+          lines.push({ word: word[0], top: Math.round(rects[0]?.top ?? NaN) });
+        }
+      }
+      const mark = lines.findIndex(({ word }) => word === '▲' || word === '▼');
+      if (mark > 0 && lines[mark]!.top !== lines[mark - 1]!.top) cut.push(`${col}: the sort mark is not on the line of "${lines[mark - 1]!.word}"`);
+      if (!inView) continue;
+      for (const row of rows) {
+        const cellBox = row.querySelector<HTMLElement>(`[data-field="${col}"]`)!.getBoundingClientRect();
+        if (outside(cellBox)) cut.push(`${col}: row ${row.getAttribute('aria-rowindex')} ends at ${px(cellBox.right)}, the box at ${px(right)}`);
+      }
+    }
+    return cut;
+  }, [key, numberColumns(table)] as const);
+  return [...cut, ...(await cutValues(page, table))];
+}
+
 /** The orientation that an HSP's outfmt 6 coordinates give (ABI v2 §8), or undefined when only its frames could. */
 function orientationOf(fields: readonly string[], units: { readonly query: Unit; readonly subject: Unit }, translated: boolean): Orientation | undefined {
   const direction = (start: number, end: number, unit: Unit): number | undefined => {
@@ -545,9 +678,9 @@ const DESCRIBE = JSON.parse(readFileSync(join(REPOSITORY, 'web/app/src/infra/fak
 // --- every program -----------------------------------------------------------------------------
 
 for (const c of PROGRAM_CASES) {
-  test(`${LABELS[c.id]}: the header block is the run's; the Descriptions, Graphic Summary and HSP table are the outfmt 6 rows, the Alignments outfmt 0's text; units, frames and run details`, async ({
+  test(`${LABELS[c.id]}: the header block is the run's; the Descriptions are the outfmt 6 subjects with the values of NCBI's table, the Graphic Summary and HSP table the outfmt 6 rows, the Alignments outfmt 0's text; units, frames and run details`, async ({
     page,
-  }) => {
+  }, testInfo) => {
     const translated = c.frameLine !== undefined;
     // The desktop size of the screen review (S13): the tables fit their pane.
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -568,6 +701,14 @@ for (const c of PROGRAM_CASES) {
     const outputs = await readOutputs(page, 1);
     const rows = outfmt6Rows(outputs.text[6]);
     const out0 = outputs.text[0];
+    // The values of the Descriptions: NCBI's table of the native CLI's outfmt 0 for the same search (the
+    // cells hold that table's text, stream 15). Without the CLI, only their form is checked.
+    const tables =
+      BUILD_HAS_ENGINE && NATIVE !== undefined
+        ? nativeTables(NATIVE, [c.id, '-query', join(REPOSITORY, 'LOSAT/tests/fasta', c.query), '-subject', join(REPOSITORY, 'LOSAT/tests/fasta', c.subject)])
+        : undefined;
+    if (BUILD_HAS_ENGINE && NATIVE === undefined)
+      testInfo.annotations.push({ type: 'skip', description: `The Descriptions' values not compared: LOSAT_WEB_NATIVE not set (${NO_NATIVE_REASON})` });
 
     // The header block (NCBI's Job Title, RID, Program, Query ID ...) holds the run's snapshot.
     const [queries, subjects] = [fastaRecords(queryFile), fastaRecords(subjectFile)];
@@ -637,9 +778,11 @@ for (const c of PROGRAM_CASES) {
     expect(await page.getByTestId('subject-table').locator('.table-head > *').evaluateAll((cells) => cells.map((cell) => (cell as HTMLElement).dataset['col']))).toEqual([
       'order',
       'description',
-      'bitscore',
+      'maxscore',
+      'totalscore',
+      'querycover',
       'evalue',
-      'hsps',
+      'pident',
       'length',
       'sseqid',
     ]);
@@ -681,7 +824,7 @@ for (const c of PROGRAM_CASES) {
       if (queries.length > 1) await expect(queryRow).toContainText(`${c.units.query} · ${plural(sseqids.length, 'subject')}, ${plural(queryRows.length, 'HSP')}`);
       last = { qIdx, rows: queryRows, subjects: sseqids.length };
 
-      // The Descriptions: each subject's first outfmt 6 row, in the engine's order.
+      // The Descriptions, in the engine's order: the values of the subject's row of NCBI's table.
       await show(page, 'hits');
       await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', String(sseqids.length));
       const drawnSubjects = await subjectRows(page).count();
@@ -692,9 +835,21 @@ for (const c of PROGRAM_CASES) {
         expect(order).toBe(i + 1);
         const pair = queryRows.filter((fields) => fields[1] === sseqids[order - 1]);
         expect(await text(row.locator('[data-field="sseqid"]'))).toBe(sseqids[order - 1]);
-        expect(await text(row.locator('[data-field="bitscore"]'))).toBe(pair[0]![11]);
-        expect(await text(row.locator('[data-field="evalue"]'))).toBe(pair[0]![10]);
-        expect((await text(row.locator('[data-field="hsps"]'))).trim()).toMatch(new RegExp(`^${count(pair.length)}(max)?$`));
+        const cells = await Promise.all(TABLE_CELLS.map(async (field) => (await text(row.locator(`[data-field="${field}"]`))).trim()));
+        if (tables !== undefined) {
+          // Per. Ident is left out: the CLI's table writes it as a whole number.
+          const tableRow = tables.get(qseqid)?.get(sseqids[order - 1]!);
+          expect(tableRow, `the row of ${sseqids[order - 1]} in NCBI's table of ${qseqid}`).toBeDefined();
+          expect(cells, `the values of ${sseqids[order - 1]}`).toEqual(tableRow);
+        }
+        const [max, total, cover, evalue] = cells as [string, string, string, string];
+        // One HSP: its bit score is the Max Score and the Total Score.
+        if (pair.length === 1) expect(total).toBe(max);
+        expect(max).toMatch(BUILD_HAS_ENGINE ? TABLE_BITS : /^FAKE$/);
+        expect(total).toMatch(BUILD_HAS_ENGINE ? TABLE_BITS : /^FAKE$/);
+        expect(cover).toMatch(BUILD_HAS_ENGINE ? /^\d{1,3}%$/ : /^FAKE$/);
+        expect(evalue).toMatch(BUILD_HAS_ENGINE ? TABLE_EVALUE : /^FAKE$/);
+        expect(await text(row.locator('[data-field="pident"]'))).toMatch(BUILD_HAS_ENGINE ? /^\d{1,3}\.\d\d%$/ : /^FAKE$/);
       }
 
       // The first subjects in the Alignments: the HSP table holds every field of the HSPs' outfmt 6
@@ -1233,15 +1388,19 @@ async function panelRun(page: Page): Promise<void> {
   await openRun(page, 1);
 }
 
+/** The Number of Matches of the selected subject: its HSPs, before the view filters. */
+const matches = async (page: Page) =>
+  Number(/Number of Matches: ([\d,]+)/.exec(await text(page.getByTestId('alignments-summary')))![1]!.replace(/,/g, ''));
+
 /** Selects the first subject of the selected query with two HSPs, and returns its index. */
 async function subjectWithTwoHsps(page: Page): Promise<number> {
   await show(page, 'hits');
   for (const row of await subjectRows(page).all()) {
-    if ((await text(row.locator('[data-field="hsps"]'))).trim() === '2') {
-      await row.click();
-      await expect(row).toHaveAttribute('aria-selected', 'true');
-      return subjectIndex(row);
-    }
+    await row.click();
+    await expect(row).toHaveAttribute('aria-selected', 'true');
+    const sIdx = await subjectIndex(row);
+    await expect(page.getByTestId('alignments-subject')).toHaveAttribute('data-subject', String(sIdx));
+    if ((await matches(page)) === 2) return sIdx;
   }
   throw new Error('no subject with two HSPs');
 }
@@ -1269,10 +1428,12 @@ test('selection by HSP identity: sorting keeps the selected HSP; another subject
     'hsp-sort-eValue',
     'hsp-sort-qStart',
     'hsp-sort-sStart',
-    'subject-sort-bitScore',
-    'subject-sort-eValue',
+    'subject-sort-max_score',
+    'subject-sort-total_score',
+    'subject-sort-query_cover',
+    'subject-sort-e_value',
+    'subject-sort-percent_identity',
     'subject-sort-length',
-    'subject-sort-hsps',
     'subject-sort-order',
   ]) {
     // Each column one way, then the other.
@@ -1532,7 +1693,7 @@ test('many queries; view filters change the view, not the search; the notices te
   await page.getByTestId('filter-subject').press('Enter');
   await expect(subjectRows(page)).toHaveCount(1);
   await expect(subjectRows(page).locator('[data-field="sseqid"]')).toHaveText('s1');
-  const kept = Number((await text(subjectRows(page).locator('[data-field="hsps"]'))).trim());
+  const kept = await matches(page);
   await expect(page.locator('[data-testid="results-notice"][data-kind="filtered-some"]')).toContainText(
     `The view filters hide ${plural(Number(hsps) - kept, 'HSP')} and ${plural(Number(subjects) - 1, 'subject')} of this query.`,
   );
@@ -2322,7 +2483,7 @@ test('the Descriptions and HSP tables are grids: one Tab stop each, arrow keys b
   expect(count).toBeGreaterThanOrEqual(2);
   await expect(grid).toHaveAttribute('aria-rowcount', String(count + 1));
   const columns = await grid.getByRole('columnheader').count();
-  expect(columns).toBe(7);
+  expect(columns).toBe(9);
   for (const [i, row] of (await rows.all()).entries()) {
     await expect(row).toHaveAttribute('aria-rowindex', String(i + 2));
     await expect(row.getByRole('gridcell')).toHaveCount(columns);
@@ -2418,7 +2579,7 @@ test('the query list: one Tab stop; the keys move the focus beyond the drawn row
   await expect(item(148)).toBeFocused();
 });
 
-test('over a thousand subjects: the Descriptions show a subject chosen in the Dot Plot; the keys reach every row, and the rows are the CLI outfmt 6', async ({
+test('over a thousand subjects: the Descriptions show a subject chosen in the Dot Plot; the keys reach every row; the rows are the subjects of the CLI outfmt 6 with the values of the table in its outfmt 0', async ({
   page,
 }, testInfo) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine has three subjects');
@@ -2443,6 +2604,7 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
 
   // The first HSP of each subject in the CLI's outfmt 6, in its order (the Descriptions' order).
   let firstRows: string[][] | undefined;
+  let table: Map<string, string[]> | undefined;
   if (NATIVE === undefined) testInfo.annotations.push({ type: 'skip', description: `The rows' values: ${NO_NATIVE_REASON}` });
   else {
     const directory = testInfo.outputPath('many-subjects');
@@ -2463,14 +2625,20 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
       firstRows.push(fields);
     }
     expect(firstRows).toHaveLength(1100);
+    // The values of the Descriptions: the rows of NCBI's table in the CLI's outfmt 0 of the same search.
+    const tables = nativeTables(NATIVE, ['blastn', '-query', 'query.fa', '-subject', 'subject.fa', '-max_target_seqs', '5000'], directory);
+    expect([...tables.keys()]).toEqual(['q1']);
+    table = tables.get('q1')!;
+    expect(table.size).toBe(1100);
   }
   const expectRow = async (row: Locator) => {
     const order = Number(await row.getAttribute('data-order'));
-    if (firstRows === undefined) return;
+    if (firstRows === undefined || table === undefined) return;
     const fields = firstRows[order - 1]!;
     await expect(row.locator('[data-field="sseqid"]')).toHaveText(fields[1]!);
-    await expect(row.locator('[data-field="evalue"]')).toHaveText(fields[10]!);
-    await expect(row.locator('[data-field="bitscore"]')).toHaveText(fields[11]!.trim());
+    const values = table.get(fields[1]!);
+    expect(values, `the row of ${fields[1]} in NCBI's table`).toBeDefined();
+    for (const [i, field] of TABLE_CELLS.entries()) await expect(row.locator(`[data-field="${field}"]`)).toHaveText(values![i]!);
   };
   const byOrder = (order: number) => subjectRows(page).and(page.locator(`[data-order="${order}"]`));
 
@@ -2516,6 +2684,10 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
   await page.keyboard.press('End');
   await expect(byOrder(1100)).toBeFocused();
   await expect(byOrder(1100)).toBeInViewport();
+  // At 1280 px the # column holds the 4-digit row numbers whole, and each column of numbers its
+  // values (the # column was 4ch, and cut "1100" to "11…").
+  expect(page.viewportSize()?.width).toBe(1280);
+  expect(await cutValues(page, 'subject-table')).toEqual([]);
   await page.keyboard.press('Enter');
   await expect(byOrder(1100)).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('grid', { name: 'Subjects' })).toHaveAttribute('aria-rowcount', '1101');
@@ -2558,6 +2730,326 @@ test('"Run LOSAT" shows the results\' heading whole where it lies at a part of a
   }
 });
 
+test('over a thousand HSPs of a subject: the HSP numbers from 1000 on and every value of the HSP table are whole at 1280 and 390 px', async ({
+  page,
+}, testInfo) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes at most two HSPs of a subject');
+  // RF1 N5 (2026-12-22): the # column was 3.5ch and showed "1…" from HSP 1000. The query is an
+  // element of 100 letters; the subject holds 1,100 copies of it, each with 2 to 4 mismatches in its
+  // last 30 letters (so that its first 70 letters seed megablast), apart by 60 to 99 random letters.
+  const element = dna(600, 100);
+  const query = `>q1\n${element}\n`;
+  let copies = '';
+  for (let i = 0; i < 1100; i++) {
+    const copy = [...element];
+    for (let k = 0; k < 2 + (i % 3); k++) {
+      const at = 70 + ((i * 7 + k * 11) % 30);
+      copy[at] = copy[at] === 'A' ? 'C' : 'A';
+    }
+    copies += `${dna(7000 + i, 60 + (i % 40))}${copy.join('')}`;
+  }
+  const subject = `>copies 1,100 copies of q1\n${copies}\n`;
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name: 'query.fa', text: query }]);
+  await openFiles(page, 'subject', [{ name: 'copies.fa', text: subject }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  const list = alignmentsSection(page).getByTestId('hsp-list');
+  const count = Number(await list.getAttribute('data-count'));
+  expect(count).toBeGreaterThan(1000);
+  // The HSPs are the CLI's outfmt 6 rows of the same search (-max_hsps unset).
+  if (NATIVE === undefined) testInfo.annotations.push({ type: 'skip', description: `The CLI's rows: ${NO_NATIVE_REASON}` });
+  else {
+    const directory = testInfo.outputPath('many-hsps');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, 'query.fa'), query);
+    writeFileSync(join(directory, 'copies.fa'), subject);
+    const cli = spawnSync(NATIVE, ['blastn', '-query', 'query.fa', '-subject', 'copies.fa', '-outfmt', '6', '-num_threads', '1'], { cwd: directory, maxBuffer: 1 << 26 });
+    expect(cli.status, String(cli.stderr)).toBe(0);
+    expect(outfmt6Rows(String(cli.stdout))).toHaveLength(count);
+  }
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    // The rows of HSPs 1000 to 1009 (ranks 999 to 1008 of the engine), the first one at the list's top.
+    await list.evaluate((element) => (element.scrollTop = 999 * 28));
+    await expect(page.getByTestId('hsp-row-0-999').locator('[data-field="rank"]')).toHaveText('1000');
+    await expect(page.getByTestId('hsp-row-0-1008')).toBeVisible();
+    // At 1280 px the table fits its pane: no sideways scroll, and no number cut whatever its title.
+    if (width === 1280) await expectTableFits(page, 'hsp-table');
+    expect(await columnsCut(page, 'hsp-table', []), `${width} px`).toEqual([]);
+  }
+});
+
+test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, at 1280 and 390 px", async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes them for its query "${WIDE_QUERY}"`);
+  // Wide values that NCBI's outfmt 6 can write (LOSAT/src/report/outfmt6.rs): Identity "%.3f" (at
+  // most "100.000"), the E value "%.2e" below 0.0009 ("1.02e-129"), the bit score "%5.3le" above
+  // 99999 ("1.213e+06"), and the length, mismatches, gap opens and coordinates as integers of 10
+  // digits (as many as a 32-bit integer has). An E value of 10 or more is written whole ("%.0f")
+  // and can be wider.
+  await program(page, 'blastn');
+  await paste(page, 'query', `>${WIDE_QUERY}\n${dna(41, 120)}\n`);
+  await paste(page, 'subject', `>s1\n${dna(42, 200)}\n`);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  const first = hspRows(page).first();
+  const wide = {
+    rank: '1',
+    bitscore: '1.213e+06',
+    evalue: '1.02e-129',
+    pident: '100.000',
+    length: '1147483647',
+    mismatch: '1000000000',
+    gapopen: '1000000000',
+    query: '1000000001–2147483647',
+    subject: '1000000001–2147483647',
+  };
+  for (const [field, value] of Object.entries(wide)) await expect(first.locator(`[data-field="${field}"]`)).toHaveText(value);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await show(page, 'hits');
+    expect(await columnsCut(page, 'hsp-table', []), `${width} px`).toEqual([]);
+    // Sorted by each column that sorts, its header's ▲ or ▼ stays beside its last word and no value
+    // is cut; then the engine's order again.
+    for (const [key, sort] of [
+      ['bitScore', 'descending'],
+      ['eValue', 'ascending'],
+      ['qStart', 'ascending'],
+      ['sStart', 'ascending'],
+      ['rank', 'ascending'],
+    ] as const) {
+      const button = alignmentsSection(page).getByTestId(`hsp-sort-${key}`);
+      await button.click();
+      await expect(button.locator('..')).toHaveAttribute('aria-sort', sort);
+      expect(await columnsCut(page, 'hsp-table', []), `${width} px, sorted by ${key}`).toEqual([]);
+    }
+  }
+});
+
+test('on a phone the HSP table measures each subject chosen: the HSPs of a subject with wider ranges than the one before are whole', async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's HSPs run over the first half of their subject");
+  // RH1 N4 (2026-12-22): the HSP table measures its columns when the subject chosen changes (on a
+  // phone its columns of numbers are as wide as their values alone). The FakeEngine's HSPs of the
+  // subject of 9 letters run over 1–4, those of the subject of 200,000 letters over 1–100000 and
+  // 100001–2, wider than the header "Subject (bp)".
+  await page.setViewportSize({ width: 390, height: 844 });
+  await program(page, 'blastn');
+  await paste(page, 'query', `>q1\n${dna(51, 120)}\n`);
+  await openFiles(page, 'subject', [{ name: 'subjects.fa', text: `>short\n${dna(52, 9)}\n>long\n${dna(53, 200_000)}\n` }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  for (const [sIdx, ranges] of [
+    [0, ['1–4']],
+    [1, ['1–100000', '100001–2']],
+  ] as const) {
+    await page.getByTestId(`subject-row-${sIdx}`).click();
+    await expect(page.getByTestId(`subject-row-${sIdx}`)).toHaveAttribute('aria-selected', 'true');
+    await expect(hspRows(page).locator('[data-field="subject"]')).toHaveText([...ranges]);
+    expect(await columnsCut(page, 'hsp-table', []), `subject ${sIdx}`).toEqual([]);
+  }
+});
+
+/**
+ * Opens on a phone (390 px) the FakeEngine's results for a query named `query` (WIDE_QUERY: its wide
+ * values), measured: both tables' scrollers carry their widths, and no value of their columns of
+ * numbers is cut. Returns the errors of the page, read two frames later: the uncaught ones from the
+ * start, and those that reach the window from the end of this call, such as "ResizeObserver loop
+ * completed with undelivered notifications." (as the Dot Plot's test watches them; an uncaught page
+ * error in WebKit).
+ */
+async function openOnPhone(page: Page, query: string): Promise<() => Promise<string[]>> {
+  const uncaught: string[] = [];
+  page.on('pageerror', (error) => uncaught.push(String(error)));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await program(page, 'blastn');
+  await paste(page, 'query', `>${query}\n${dna(61, 120)}\n`);
+  await paste(page, 'subject', `>s1\n${dna(62, 200)}\n`);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  for (const [table, column] of [
+    ['subject-table', 'order'],
+    ['hsp-table', 'rank'],
+  ] as const) {
+    await expect(tableLocator(page, table).locator('.table-scroll')).toHaveAttribute('style', new RegExp(`--w-${column}:`));
+    expect(await columnsCut(page, table, []), `${table} as first measured`).toEqual([]);
+  }
+  const errors = await windowErrors(page);
+  return async () => [...(await errors()), ...uncaught];
+}
+
+/**
+ * Watches from now on the errors that reach the window, such as "ResizeObserver loop completed with
+ * undelivered notifications." (as the Dot Plot's test watches them); the returned reader gives them
+ * two frames later.
+ */
+async function windowErrors(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const errors: string[] = [];
+    (window as unknown as { __windowErrors: string[] }).__windowErrors = errors;
+    window.addEventListener('error', (event) => errors.push(event.message));
+  });
+  return () =>
+    page.evaluate(
+      () =>
+        new Promise<string[]>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve((window as unknown as { __windowErrors: string[] }).__windowErrors))),
+        ),
+    );
+}
+
+/** The values of the columns of numbers that the Descriptions and the HSPs cut, as columnsCut gives them. */
+const cutInBoth = async (page: Page) => [
+  ...(await columnsCut(page, 'subject-table', [])).map((what) => `subject-table: ${what}`),
+  ...(await columnsCut(page, 'hsp-table', [])).map((what) => `hsp-table: ${what}`),
+];
+
+test('on a phone, type enlarged while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it', async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+  // RH1 N6 (2026-12-22): a text-only zoom (Firefox's View > Zoom > Zoom Text Only) enlarges the type
+  // and not the px; on a phone the columns of numbers are as wide as their values alone, so the
+  // widths measured before cut them. Here the page's base size goes from 15 px to 20 px.
+  const errors = await openOnPhone(page, WIDE_QUERY);
+  await page.evaluate(() => (document.documentElement.style.fontSize = '20px'));
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe('20px');
+  await expect.poll(() => cutInBoth(page), { message: 'at 20 px' }).toEqual([]);
+  expect(await errors()).toEqual([]);
+});
+
+test("on a phone, the cells' type enlarged alone while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it", async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+  // RH2 N1 (2026-12-23): a browser's minimum font size raised to 14 or 15 px while the results are
+  // open enlarges the cells' type (13.125 px) and not the headings above the tables (15 px and
+  // 15.75 px). Here the tables' type goes from 13.125 px to 15 px, the headings' stays.
+  const errors = await openOnPhone(page, WIDE_QUERY);
+  for (const table of ['subject-table', 'hsp-table'] as const) {
+    const scroll = tableLocator(page, table).locator('.table-scroll');
+    // A property of the element's style, which the table's own style binding keeps.
+    await scroll.evaluate((element) => (element.style.fontSize = '15px'));
+    await expect(scroll).toHaveCSS('font-size', '15px');
+  }
+  await expect.poll(() => cutInBoth(page), { message: "the tables' type at 15 px" }).toEqual([]);
+  expect(await errors()).toEqual([]);
+});
+
+test("on a phone, the headers' labels enlarged alone while the results are open: the columns of the Descriptions and the HSPs grow with their words", async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, 'the FakeEngine writes the values "0" and "FAKE", narrower than their headers');
+  // A browser's minimum font size of 12 or 13 px set while the results are open enlarges the
+  // headers' labels (0.86em of the cells' 13.125 px: 11.29 px) and neither the cells nor the
+  // headings; on a phone a column as wide as a word of its header ("Mismatches" over "0") is then
+  // narrower than the word. Here every element in the labels' type goes to 13 px, the measurer's
+  // copies of the labels too (a constructed style sheet: the page's CSP refuses a style element).
+  const errors = await openOnPhone(page, 'q1');
+  for (const table of ['subject-table', 'hsp-table'] as const) {
+    // The columns of numbers that a word of their header makes as wide as they are.
+    const fitted = await tableLocator(page, table)
+      .locator('.table-head')
+      .evaluate((head) =>
+        [...head.querySelectorAll<HTMLElement>('.num-head[data-col]')].flatMap((header) => {
+          const range = document.createRange();
+          const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
+          let widest = 0;
+          for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+            for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
+              range.setStart(node, word.index);
+              range.setEnd(node, word.index + word[0].length);
+              widest = Math.max(widest, range.getBoundingClientRect().width);
+            }
+          }
+          return widest >= header.getBoundingClientRect().width - 2 ? [header.dataset['col']] : [];
+        }),
+      );
+    expect(fitted, `${table}: columns as wide as a word of their header`).not.toEqual([]);
+    // The app's own rule sets the measurer's hidden text in the labels' type, at whatever size the
+    // labels take (the style sheet below names it only to raise it with them).
+    const type = (element: Element) => {
+      const { fontSize, fontWeight } = getComputedStyle(element);
+      return `${fontSize} ${fontWeight}`;
+    };
+    const label = await tableLocator(page, table).locator('.table-head > [data-col]').first().evaluate(type);
+    expect(await tableLocator(page, table).locator('.column-probe > .head-sample').evaluate(type), `${table}: the hidden text's type`).toBe(label);
+  }
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('.table-head > *, .column-probe > .head-sample { font-size: 13px; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });
+  for (const table of ['subject-table', 'hsp-table'] as const) {
+    await expect(tableLocator(page, table).locator('.table-head > [data-col]').first()).toHaveCSS('font-size', '13px');
+  }
+  await expect.poll(() => cutInBoth(page), { message: "the headers' labels at 13 px" }).toEqual([]);
+  expect(await errors()).toEqual([]);
+});
+
+for (const width of [390, 1280]) {
+  test(`at ${width} px, results opened on Outputs: "Hits" shows the Descriptions and the HSPs measured in the frame that shows them`, async ({ page }) => {
+    test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+    // RH4 N1 (2026-12-23): the results' view is kept when another run opens (AppView), so after
+    // "Run LOSAT" from Outputs the tables of the new run are hidden (v-show) when they are to be
+    // measured: they have no widths of their own, or those of the run before. They are measured
+    // when "Hits" shows them, in the frame that shows them: in the second frame after the click
+    // they have the widths that they keep, and no value is cut. Run 1 searches a query whose values
+    // are "0", run 2 one whose values are wide.
+    const uncaught: string[] = [];
+    page.on('pageerror', (error) => uncaught.push(String(error)));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await program(page, 'blastn');
+    await paste(page, 'query', `>q1\n${dna(61, 120)}\n`);
+    await paste(page, 'subject', `>s1\n${dna(62, 200)}\n`);
+    await run(page, 1);
+    await openRun(page, 1);
+    await show(page, 'outputs');
+    await page.getByTestId('tab-search').click();
+    await paste(page, 'query', `>${WIDE_QUERY}\n${dna(61, 120)}\n`);
+    await submit(page);
+    await waitStatus(page, 2, 'completed');
+    await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', '2');
+    await expect(page.getByTestId(TABS.outputs)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('results-hits')).toBeHidden();
+    for (const table of ['subject-table', 'hsp-table'] as const) await expect(tableLocator(page, table).locator('.table-row').first()).toBeAttached();
+    const errors = await windowErrors(page);
+    /** Each table's widths (its scroller's `--w-<field>` of the columns of numbers) and the values those columns cut, in the second frame after now, after a click of "Hits" if `click`. */
+    const tables = (click: boolean) =>
+      page.evaluate(
+        ([click, hits, tables]) => {
+          if (click) document.querySelector<HTMLElement>(`[data-testid="${hits}"]`)!.click();
+          const read = () =>
+            tables.map(([selector, fields]) => {
+              const scroll = document.querySelector<HTMLElement>(selector)!;
+              const widths = fields.map((field) => `${field} ${scroll.style.getPropertyValue(`--w-${field}`)}`);
+              const cut = [...scroll.querySelectorAll<HTMLElement>('.table-row')].flatMap((row) =>
+                fields.flatMap((field) => {
+                  const cell = row.querySelector<HTMLElement>(`[data-field="${field}"]`);
+                  return cell !== null && cell.scrollWidth > cell.clientWidth ? [`${field}: "${cell.textContent}" is cut`] : [];
+                }),
+              );
+              return { selector, widths, cut };
+            });
+          return new Promise<ReturnType<typeof read>>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(read()))));
+        },
+        [
+          click,
+          TABS.hits,
+          [
+            ['[data-testid="subject-table"] .table-scroll', numberColumns('subject-table')],
+            ['[data-testid="section-alignments"] [data-testid="hsp-table"] .table-scroll', numberColumns('hsp-table')],
+          ],
+        ] as const,
+      );
+    const first = await tables(true);
+    const kept = await tables(false);
+    for (const { selector, widths, cut } of kept) {
+      expect(widths.filter((width) => !/ \d+px$/.test(width)), `${selector}: measured`).toEqual([]);
+      expect(cut, `${selector}: kept`).toEqual([]);
+    }
+    expect(first, 'in the second frame after the click').toEqual(kept);
+    expect([...(await errors()), ...uncaught]).toEqual([]);
+  });
+}
+
 test('narrow screens: the results are no wider than the screen; "Run LOSAT" opens them; the tables show the key values first', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // A translated search (frames) of files with long names: the run's label in the run picker is long.
@@ -2576,7 +3068,7 @@ test('narrow screens: the results are no wider than the screen; "Run LOSAT" open
   await expectNoSideScroll(page, 'descriptions');
 
   // The key values first; the tables say that they scroll sideways.
-  expect((await columnsInView(page, 'subject-table')).slice(0, 4)).toEqual(['order', 'sseqid', 'bitscore', 'evalue']);
+  expect((await columnsInView(page, 'subject-table')).slice(0, 4)).toEqual(['order', 'sseqid', 'maxscore', 'evalue']);
   // The Subject column is at least 12ch wide, so that IDs with a common prefix stay apart.
   const subjectWidth = await page
     .getByTestId('subject-table')
@@ -2591,6 +3083,22 @@ test('narrow screens: the results are no wider than the screen; "Run LOSAT" open
       return row.querySelector<HTMLElement>('[data-field="sseqid"]')!.getBoundingClientRect().width - twelve;
     });
   expect(subjectWidth).toBeGreaterThanOrEqual(-0.5);
+  // At rest the five key columns are whole in the table's box, headers and values (each column of
+  // numbers is as wide as its widest value listed); the table scrolls sideways for the rest.
+  expect(await keyColumnsCut(page)).toEqual([]);
+  // Sorted by E value or Per. Ident, the header's ▲ or ▼ stays beside its last word and the columns
+  // stay whole (after a plain space the mark went alone to a second line at 390 px, measured
+  // 2026-12-22); then the engine's order again.
+  for (const [key, sort] of [
+    ['e_value', 'ascending'],
+    ['percent_identity', 'descending'],
+    ['order', 'ascending'],
+  ] as const) {
+    const button = page.getByTestId(`subject-sort-${key}`);
+    await button.click();
+    await expect(button.locator('..')).toHaveAttribute('aria-sort', sort);
+    expect(await keyColumnsCut(page), `sorted by ${key}`).toEqual([]);
+  }
   /**
    * The table's sideways scroll after a click on a row (W4 screen review middle 2: Firefox scrolled
    * it). The mouse presses the row where it is in view: Playwright's click() would first scroll the
@@ -2892,7 +3400,7 @@ test('after the browser removed the stored results, the Outputs, Download and Do
   await program(page, 'blastn');
   await paste(page, 'query', `>q1\n${A}\n`);
   await paste(page, 'subject', `>s1\n${S1}\n`);
-  test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'this browser keeps results in memory');
+  test.skip((await storageStarted(page)) !== 'opfs', 'this browser keeps results in memory');
   await submit(page);
   await waitStatus(page, 1, 'completed');
   const [session] = await sessionDirectories(page);

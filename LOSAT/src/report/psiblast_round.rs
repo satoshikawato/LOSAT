@@ -354,7 +354,7 @@ impl<'a> RoundSections<'a> {
         // itself (`x_pairwise_par::alignment_start`).
         let records = self
             .found
-            .of_query(self.parsed_subjects, || super::group_query(group));
+            .query_view(self.parsed_subjects, || super::group_query(group));
         write_blastp_subject_part(
             writer,
             probe,
@@ -555,7 +555,7 @@ impl QuerySections for RoundSections<'_> {
     ) -> io::Result<()> {
         let records = self
             .found
-            .of_query(self.parsed_subjects, || super::group_query(group));
+            .query_view(self.parsed_subjects, || super::group_query(group));
         write_blastp_subject_part(
             writer,
             probe,

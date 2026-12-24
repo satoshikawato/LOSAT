@@ -7064,18 +7064,11 @@ impl ParsedSubject {
     /// "more sequence titles" box (`html_ids::more_titles`, cited there). The id link precedes
     /// the title of each line (`x_FillAlnDispParams`); where the registry throws, `Err` with the
     /// Seq-id text too (`HtmlHeading::skips`). The outer error is the report's.
+    ///
+    /// `made`: the generated title where the display's walk made it (`heading_title`,
+    /// `x_pairwise_par::QueryGroup::made_title`), which the heading takes without making it
+    /// again; `None` where the walk made none.
     pub fn heading(
-        &self,
-        protein: bool,
-        every_line: bool,
-        html: Option<HtmlHeading<'_>>,
-    ) -> std::io::Result<Result<Vec<u8>, Vec<u8>>> {
-        self.made_heading(protein, every_line, html, None)
-    }
-
-    /// `heading`, whose generated title is `made` where the display's walk made it
-    /// (`heading_title`, `x_pairwise_par::QueryGroup::made_title`): not made again.
-    pub fn made_heading(
         &self,
         protein: bool,
         every_line: bool,
@@ -7184,7 +7177,7 @@ impl ParsedSubject {
     /// Seq-align id) that outfmt 0 writes in place of the alignments of a subject whose heading
     /// shows the generated title and NCBI cannot make it (`UnknownEncoding`), or that has a
     /// definition line without a Seq-id (`has_lineless_line`, which every heading meets). The
-    /// display's walk keeps the title for the heading (`made_heading`).
+    /// display's walk keeps the title for the heading (`heading`'s `made`).
     pub fn heading_title(
         &self,
         protein: bool,

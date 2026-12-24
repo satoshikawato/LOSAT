@@ -349,8 +349,8 @@ struct Headings {
 /// One subject's alignment heading in NCBI's display of one query (`QueryGroup::heading`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HeadingPlace {
-    /// NCBI's `m_cur_align` at the heading (after `x_PrintDefLine`'s `m_cur_align++`,
-    /// showalign.cpp:2307: the headings started before it, plus one), the `blast_rank` of its
+    /// NCBI's `m_cur_align` at the heading, after `x_PrintDefLine` adds one to it
+    /// (showalign.cpp:2307): the headings started before it, plus one; the `blast_rank` of its
     /// `-html` links.
     pub(crate) rank: usize,
     /// NCBI's `previousId` at the hit's first HSP: the HSP whose alignment the display showed

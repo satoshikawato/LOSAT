@@ -184,7 +184,7 @@ fn titles_that_ncbi_makes_from_the_seq_ids() {
     assert_eq!(
         text(
             &subject("tpg|DAA10002.1|")
-                .heading(true, false, None)
+                .heading(true, false, None, None)
                 .unwrap()
                 .unwrap()
         ),
@@ -200,7 +200,7 @@ fn titles_that_ncbi_makes_from_the_seq_ids() {
     assert_eq!(
         text(
             &subject("ref|NC_100013.1|")
-                .heading(true, false, None)
+                .heading(true, false, None, None)
                 .unwrap()
                 .unwrap()
         ),
@@ -214,7 +214,7 @@ fn titles_that_ncbi_makes_from_the_seq_ids() {
     assert_eq!(
         text(
             &subject("lcl|Subject_30")
-                .heading(true, false, None)
+                .heading(true, false, None, None)
                 .unwrap()
                 .unwrap()
         ),
@@ -224,7 +224,7 @@ fn titles_that_ncbi_makes_from_the_seq_ids() {
     assert_eq!(
         text(
             &subject("pdb|5ABC|D")
-                .heading(true, false, None)
+                .heading(true, false, None, None)
                 .unwrap()
                 .unwrap()
         ),
@@ -233,7 +233,7 @@ fn titles_that_ncbi_makes_from_the_seq_ids() {
     assert_eq!(
         text(
             &subject("lcl|Subject_36")
-                .heading(true, false, None)
+                .heading(true, false, None, None)
                 .unwrap()
                 .unwrap()
         ),
@@ -489,19 +489,19 @@ fn a_positive_list_names_the_text_ids_or_the_gis() {
     assert_eq!(strings(&subject), ["seqid:AF000001.1"]);
     // The heading leaves out the line the strings do not name, and `>` goes to the next.
     assert_eq!(
-        subject.heading(true, false, None).unwrap().unwrap(),
+        subject.heading(true, false, None, None).unwrap().unwrap(),
         b">AF000001.1 t\n"
     );
     // An ungapped Seq-align of two HSPs reaches the report without the strings.
     assert_eq!(
-        subject.heading(true, true, None).unwrap().unwrap(),
+        subject.heading(true, true, None, None).unwrap().unwrap(),
         b">loc t\n AF000001.1 t\n"
     );
     // A local id alone: no string, every line in the heading.
     let subject = lines(vec![vec![local()]]).under_positive_list(true);
     assert!(subject.use_this_seqid().is_empty());
     assert_eq!(
-        subject.heading(true, false, None).unwrap().unwrap(),
+        subject.heading(true, false, None, None).unwrap().unwrap(),
         b">loc t\n"
     );
     // A Seq-align id that is a GI: only GIs are named, and a line without one is left out.
@@ -513,7 +513,7 @@ fn a_positive_list_names_the_text_ids_or_the_gis() {
     .under_positive_list(true);
     assert_eq!(strings(&subject), ["gi:888", "gi:890"]);
     assert_eq!(
-        subject.heading(true, false, None).unwrap().unwrap(),
+        subject.heading(true, false, None, None).unwrap().unwrap(),
         b">GG000001.1 t\n GG000003.1 t\n"
     );
     // A name without an accession is not named; a PDB id is.
@@ -533,7 +533,7 @@ fn a_positive_list_names_the_text_ids_or_the_gis() {
     let subject = lines(vec![vec![local()], vec![gb("AF000001", 1)]]).under_positive_list(false);
     assert!(subject.use_this_seqid().is_empty());
     assert_eq!(
-        subject.heading(true, false, None).unwrap().unwrap(),
+        subject.heading(true, false, None, None).unwrap().unwrap(),
         b">loc t\n AF000001.1 t\n"
     );
 }
@@ -3157,7 +3157,7 @@ fn a_heading_that_does_not_decode_names_the_seq_align_id() {
     );
     // The heading's own making of the title gives the same id (one GenerateDefline).
     assert_eq!(
-        bad.heading(false, false, None).unwrap().unwrap_err(),
+        bad.heading(false, false, None, None).unwrap().unwrap_err(),
         bad.heading_title(false, false).err().unwrap()
     );
     assert_eq!(text(&bad.description(false).1.text), "Unknown");
@@ -3170,7 +3170,7 @@ fn a_heading_that_does_not_decode_names_the_seq_align_id() {
     assert_eq!(
         text(
             &subject(None, b"Homo sapiens")
-                .heading(false, false, None)
+                .heading(false, false, None, None)
                 .unwrap()
                 .unwrap()
         ),
@@ -3183,7 +3183,7 @@ fn a_heading_that_does_not_decode_names_the_seq_align_id() {
         None
     );
     assert!(subject(Some(b"stored"), b"Bad \x81 name")
-        .heading(true, false, None)
+        .heading(true, false, None, None)
         .unwrap()
         .is_ok());
 }
@@ -3424,7 +3424,12 @@ fn records_read_with_parse_deflines_follow_the_ncbi_oracle() {
         assert_eq!(subject.shown_as_record(), local, "{defline}");
         if !local {
             assert_eq!(
-                text(&subject.heading(protein, false, None).unwrap().unwrap()),
+                text(
+                    &subject
+                        .heading(protein, false, None, None)
+                        .unwrap()
+                        .unwrap()
+                ),
                 heading,
                 "{defline}"
             );
@@ -3452,7 +3457,7 @@ fn a_record_heading_hides_a_subject_or_ordinal_best_id() {
             crate::report::archive::bioseq::SeqLocStrand::Unknown,
         );
         let subject = ParsedSubject::of_record(&believed, title.as_bytes()).showing_gis(show_gis);
-        String::from_utf8(subject.heading(false, false, None).unwrap().unwrap()).unwrap()
+        String::from_utf8(subject.heading(false, false, None, None).unwrap().unwrap()).unwrap()
     };
     let one = "s1 subject one";
     for (ids, title, show_gis, expected) in [
@@ -3503,7 +3508,7 @@ fn a_record_heading_hides_a_subject_or_ordinal_best_id() {
 #[test]
 fn a_record_heading_leaves_out_a_subject_id_among_others() {
     let heading = |subject: &ParsedSubject| {
-        text(&subject.heading(true, false, None).unwrap().unwrap()).to_owned()
+        text(&subject.heading(true, false, None, None).unwrap().unwrap()).to_owned()
     };
     for defline in [">gi|5|lcl|Subject_1 later", ">lcl|Subject_1|gi|5 later"] {
         let record = record_subject(defline, true);
@@ -3570,7 +3575,7 @@ fn a_protein_title_ending_in_a_bracket_gets_its_end_from_the_source() {
     );
     assert_eq!(heading.source(), &bacillus());
     assert_eq!(
-        text(&heading.heading(true, false, None).unwrap().unwrap()),
+        text(&heading.heading(true, false, None, None).unwrap().unwrap()),
         ">AC400001.1 alpha, partial [Bacillus sp.]\n AD400001.1 alpha [Bacillus sp.]\n"
     );
     assert_eq!(
@@ -3598,7 +3603,12 @@ fn a_protein_title_ending_in_a_bracket_gets_its_end_from_the_source() {
     .unwrap()
     .with_source(false, |_| panic!("a nucleotide title is not adjusted"));
     assert_eq!(
-        text(&nucleotide.heading(false, false, None).unwrap().unwrap()),
+        text(
+            &nucleotide
+                .heading(false, false, None, None)
+                .unwrap()
+                .unwrap()
+        ),
         ">AC400001.1 alpha, partial [Bacillus sp.]\n AD400001.1 alpha, partial [Bacillus sp.]\n"
     );
     // The tabular word of `lcl|Subject_9nn`.
@@ -4245,7 +4255,7 @@ fn a_pdb_chain_that_the_handle_changes_finds_no_bioseq() {
         ("1AB1_A ", "Unknown", true)
     );
     assert_eq!(
-        unserved.heading(true, false, None).unwrap(),
+        unserved.heading(true, false, None, None).unwrap(),
         Err(b"1AB1_A".to_vec())
     );
     assert_eq!(
@@ -4304,12 +4314,17 @@ fn a_pdb_chain_that_the_handle_changes_finds_no_bioseq() {
         ("1AB1_A ", "u", false)
     );
     assert_eq!(
-        text(&other_line.heading(true, false, None).unwrap().unwrap()),
+        text(
+            &other_line
+                .heading(true, false, None, None)
+                .unwrap()
+                .unwrap()
+        ),
         ">1AB1_A t\n 1AB1_A u\n"
     );
     let untitled = two_lines(None);
     assert_eq!(
-        text(&untitled.heading(true, false, None).unwrap().unwrap()),
+        text(&untitled.heading(true, false, None, None).unwrap().unwrap()),
         ">1AB1_A u\n 1AB1_A u\n"
     );
     assert_eq!(other_line.fetched(true, HitLoad::Loaded), Ok(()));
@@ -5565,11 +5580,11 @@ fn every_heading_of_a_subject_with_a_line_without_a_seq_id_is_the_skipped_id() {
     ]);
     let skipped = subject.skipped_id().to_vec();
     assert_eq!(
-        subject.heading(true, false, None).unwrap(),
+        subject.heading(true, false, None, None).unwrap(),
         Err(skipped.clone())
     );
     assert_eq!(
-        subject.heading(true, true, None).unwrap(),
+        subject.heading(true, true, None, None).unwrap(),
         Err(skipped.clone())
     );
     assert_eq!(subject.heading_title(true, false).err(), Some(skipped));

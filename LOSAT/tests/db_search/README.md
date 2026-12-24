@@ -3374,7 +3374,7 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
 ## `runend/`: batches after the run's end (line RG-XT item X7-2h-U12)
 
 `runend/make_runend.py` (run from `LOSAT/`) writes the queries of the rows `db.runend.*` (`blastp`, `psiblast`,
-`tblastx`; `PRE_FETCH_SEQS_LIMIT=0`) from the records of `multidb/` and `tchar/`, each copied byte for byte: the first
+`tblastx`, `blastn`, `blastx`; `PRE_FETCH_SEQS_LIMIT=0`) from the records of `multidb/` and `tchar/`, each copied byte for byte: the first
 query of `multidb/mix2_qc.faa` (`multidb/mix2_q.fna`) hits `ids/noacc_v5` (`multidb/nnp`) alone, and the second's
 report loads `multidb/pa`'s (`multidb/na`'s) parsed subject, whose lookup in a list with that database without an
 accession table throws and ends NCBI's run (`BLAST Database error`, exit status 2); the third query reads a database of
@@ -3385,7 +3385,9 @@ the titles that only the report after the load that ends the run reports), `q_mw
 subject with parsed Seq-ids) and `q_cpa.faa` (mix2_qc's first query, then one query of mix2_qc's second query's letters
 followed by FAM A's: the `Hit`s after the one whose load throws, in the report that ends the run). `q_txsrc.fna`
 (`ids/ndup_q.fna`'s ndq, then one query of `ids/ndupg.fna`'s letters) is TBLASTX's twin of `ids/ndupg_q.faa` (row
-`db.runend.tx.src.0`: the copies of `gi|9006|` that only the report after the run's end shows). The rows `.nva.6s` and
+`db.runend.tx.src.0`: the copies of `gi|9006|` that only the report after the run's end shows), and BLASTN's in the
+same list (row `db.runend.bn.src.0`) and BLASTX's in that of `db.runend.bp.src.0` (row `db.runend.bx.src.0`: the
+translations of ndq and nb3 hit `ids/pdupe_at`'s `gb|EEE00006.1|` copies and `ids/pdupg_at`'s `gi|9007|` copies). The rows `.nva.6s` and
 `.nvw.6s` run under `-negative_taxids 999999 -no_taxid_expansion`, a taxid list that applies (without
 `-no_taxid_expansion` and without `taxonomy4blast.sqlite3` both programs drop it), under which LOSAT refuses a title
 that a reached batch's Seq-aligns read: so they tell a subject that the run never reads from one that they read.

@@ -893,6 +893,17 @@ pub(crate) trait Sequences {
     /// `seqid::relation::row_matches`), as `x_FillLocList` compares a mask's id (its sequence's) with
     /// a row's (`fill_loc_list`); true for one sequence.
     fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool;
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2093-2110
+    /// Whether the display of the merged group `group` (its index in `K_FRAME_CONVERSION`)
+    /// throws at a read of its rows' letters in `x_PrepareRowData` (`GetWholeAlnSeqString` of
+    /// each row on the group's map, `group_map`: no insertion's letters where it is anchored),
+    /// which the group's `try` catches after its heading: NCBI writes nothing more of the group
+    /// (`write_decorated_section`). blast_formatter's archives can have one
+    /// (`ReportSequences::group_unread`); a search's rows always read.
+    fn group_unread(&self, _group: usize) -> bool {
+        false
+    }
 }
 
 /// A mask (`CSeqLocInfo`): its first and last position (inclusive, 0-based, in the record) and its
@@ -970,6 +981,13 @@ pub(crate) trait ReportSequences: Sync {
     /// The Seq-id of query `q_idx` in the Seq-aligns (`FastaRecord::seq_id`), which its masks and
     /// its rows have (`Sequences::rows_match`).
     fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_>;
+
+    /// `Sequences::group_unread` of query `q_idx`'s section: blast_formatter's groups whose
+    /// display throws at a read of their rows' letters (its `rows_unread`, asked before the
+    /// object's first byte); none in the searches.
+    fn group_unread(&self, _q_idx: usize, _group: usize) -> bool {
+        false
+    }
 
     /// The Seq-id of subject `s_idx` in the Seq-aligns: a `-subject` record's
     /// (`FastaRecord::seq_id`), a database sequence's Seq-align id (`ParsedSubject::alignment_id`),
@@ -1074,6 +1092,10 @@ impl Sequences for OfQuery<'_> {
             SeqKey::Row(row) => self.sequences.row_seq_id(row),
         };
         a == b || crate::seqid::relation::row_matches(id(a), id(b))
+    }
+
+    fn group_unread(&self, group: usize) -> bool {
+        self.sequences.group_unread(self.q_idx, group)
     }
 }
 
@@ -1292,6 +1314,55 @@ fn merge_error(hsps: &Hsps, error: aln_mix::MixError) -> io::Error {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1206-1208
+/// The map of the merged group `denseg` that the section's display reads: anchored on the
+/// query's row (`AlnMap::set_anchor`) in the anchored views (`anchored`, `View::anchored`:
+/// outfmt 1 and 2, `eMasterAnchored`). One owner for the writer (`write_decorated_section`) and
+/// the check of the groups whose display throws (`unread_groups`).
+fn group_map<'d>(
+    denseg: &'d Denseg,
+    buffers: &'d mut aln_vec::MapBuffers,
+    anchored: bool,
+) -> Result<AlnMap<'d>, &'static str> {
+    let mut map = AlnMap::new_in(denseg, buffers)?;
+    if anchored {
+        map.set_anchor(0)?;
+    }
+    Ok(map)
+}
+
+/// The merged groups of the section of `hsps` (`merge_groups`; each by its index in
+/// `K_FRAME_CONVERSION`) whose display throws at a read of its rows' letters, `reads_throw`
+/// asking it of each group's map (blast_formatter's `rows_unread`, before the object's first
+/// byte): the group then writes its heading alone (`Sequences::group_unread`). The map is the
+/// writer's: anchored on the query's row in the anchored views (`anchored`, outfmt 1 and 2,
+/// `write_decorated_section`), whose display reads no insertion before it writes the group's
+/// lines. None where the merge stops: the writer meets the same merge, whose stops are asked as
+/// `merge_stop`'s.
+pub(crate) fn unread_groups<E>(
+    hsps: &Hsps,
+    anchored: bool,
+    mut reads_throw: impl FnMut(&AlnMap<'_>) -> Result<bool, E>,
+) -> Result<Vec<usize>, E> {
+    let mut unread = Vec::new();
+    if hsps.is_empty() {
+        return Ok(unread);
+    }
+    let Ok((merged, _)) = merge_groups(hsps) else {
+        return Ok(unread);
+    };
+    let mut buffers = aln_vec::MapBuffers::default();
+    for (group, denseg) in &merged {
+        let Ok(map) = group_map(denseg, &mut buffers, anchored) else {
+            continue;
+        };
+        if reads_throw(&map)? {
+            unread.push(*group);
+        }
+    }
+    Ok(unread)
+}
+
 /// The refusal of a section with a query row of the other molecule than the subjects' or the
 /// section's rows' (`Hsps::set_other_query_row`) whose merge NCBI cannot finish (`merge_error`),
 /// asked before the object's first byte as the aborts of `merge_stop` are (blast_formatter's
@@ -1397,15 +1468,17 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
     writer.write_all(b"\n")?;
     let mut buffers = aln_vec::MapBuffers::default();
     for (group, denseg) in &merged {
-        let mut map = AlnMap::new_in(denseg, &mut buffers).map_err(internal)?;
+        let map = group_map(denseg, &mut buffers, view.anchored).map_err(internal)?;
         if num_distinct_frames > 1 {
             writer.write_all(b"For reading frame ")?;
             writer.write_all(K_FRAME_CONVERSION[*group].as_bytes())?;
             writer.write_all(b" of query sequence:\n\n")?;
         }
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1206-1208
-        if view.anchored {
-            map.set_anchor(0).map_err(internal)?;
+        // A group whose display throws at a read of its rows' letters (`x_PrepareRowData`'s
+        // first step) writes its heading alone (`Sequences::group_unread`): the line above where
+        // the section has more than one group, else nothing.
+        if sequences.group_unread(*group) {
+            continue;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2092-2109
         // (cited at this function)

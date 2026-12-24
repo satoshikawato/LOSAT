@@ -690,8 +690,9 @@ pub struct ResolvedBlastpArgs {
     /// `-db_soft_mask` or `-db_hard_mask` as the command line keeps it (`DbMaskArgs::option`;
     /// series NP, M4b).
     pub db_mask: Option<crate::blastinput::db_mask::DbMaskOption>,
-    /// The database masking as the formatter resolved it (`DbMaskOption::resolve`, in
-    /// `search`); `None` before, and for a search without it.
+    /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `search`); `None` before, and
+    /// for a search without it.
     pub db_mask_resolved: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// `-dbsize` (`eff_len_options->db_length`; 0 when it is not given).
     pub dbsize: i64,
@@ -968,6 +969,21 @@ impl ResolvedBlastpArgs {
             .filter(|_| self.phi_report.is_none())
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/psiblast_args.cpp:123-131
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1492-1496
+    /// The program type of the call's Seq-aligns whose `num_ident` BLAST XML's `catch` reads back
+    /// (`blast_xml::BlastpXml::program_type`, `serial::seqalign::read_num_ident`): the formatter's
+    /// (`formatter_app`, `BlastpApp::program_type`), but none for PHI-BLAST's call (`phi`, psiblast
+    /// `-phi_pattern`'s round 1), whose search's program is `eBlastTypePhiBlastp`, not psiblast's,
+    /// so its `num_ident` of 0 (`EngineCounts::of_call`) stays 0. The rounds after round 1 search
+    /// with PSI-BLAST's options (`phi_rounds`), whose 0 is psiblast's. Not `xml2_program_type`,
+    /// which is the formatter's in every round.
+    pub(crate) fn seqalign_program_type(&self) -> Option<crate::report::record::ProgramType> {
+        self.formatter_app()
+            .program_type()
+            .filter(|_| self.phi.is_none())
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:638-656
     /// The pattern that the reports show (XML2's and JSON's `pattern`): the formatter's, round
     /// 1's, also in the rounds after it (`phi_report`).
@@ -1087,6 +1103,20 @@ impl ResolvedBlastpArgs {
                 .is_some_and(|plan| plan.num_iterations != 1),
             BlastpApp::Blastp | BlastpApp::Rpsblast => false,
         }
+    }
+
+    /// Whether a run of this call's BLAST archive alone prefetches the batches too at the run's
+    /// `PRE_FETCH_SEQS_LIMIT` `limit` (`PrefetchFormat::reads_at` of the archive): psiblast's at
+    /// `INT_MAX`, and deltablast's there where `-num_iterations` is not 1. The posts of a batch's
+    /// prefetch are then the archive's too (`query_warnings::query_posts`), and a header read
+    /// after a prefetch that posted NCBI's warning of a UTF8String header posts nothing for the
+    /// archive alone (`common::database::Utf8Read::run_post`).
+    pub(crate) fn archive_prefetches(&self, limit: Option<i32>) -> bool {
+        crate::algorithm::common::database::PrefetchFormat::of(
+            crate::blastinput::app::output_format::ARCHIVE_FORMAT,
+            self.archive_after_prefetch(),
+        )
+        .reads_at(limit)
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:211-229

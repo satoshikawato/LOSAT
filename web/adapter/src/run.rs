@@ -9,9 +9,9 @@ use losat::web_adapter::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, set_id_scope,
-    ApplicationSettings, ArchiveEnd, CallerSink, CallerStart, Cli, Commands, CountsSource,
-    ErrorSource, FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, OutputSink,
-    PairwiseHit, ReportOutputs, RunFiles, SkippingWriter, StrategyFile,
+    ApplicationSettings, CallerSink, CallerStart, Cli, Commands, CountsSource, ErrorSource,
+    FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, OutputSink, PairwiseHit,
+    ReportOutputs, RunFiles, StrategyFile,
 };
 
 use crate::emit::{
@@ -2107,20 +2107,19 @@ fn search(
             .iter()
             .all(|format| !format.requested && format.number == ARCHIVE);
     // The archive that the argv does not ask for, where it shares a psiblast search of rounds with
-    // the formats before it (`BlastpArgs::archive_share`, the engine's one owner of that fact, which
+    // the formats before it (`joined_archives_of`, the engine's one owner of that fact, which
     // `api::run` reads for its joined archives): the engine stops it where its own run may differ
     // from the shared search (`ArchiveDiverged`, or before round 1 where the rule refuses), and its
-    // run alone writes it whole after the search (`archive_rerun`). Its position in `formats` and
-    // the command of that run.
+    // run alone writes it whole after the search (`api::alone`). Its position in `formats` and the
+    // command of that run (the search takes the call's).
     let joined = match &command {
-        Commands::Blastp(args) => formats
-            .iter()
-            .position(|format| !format.requested && format.number == ARCHIVE)
-            .filter(|_| {
-                let numbers: Vec<i32> = formats.iter().map(|format| format.number as i32).collect();
-                args.archive_share(&numbers).is_some()
-            })
-            .map(|position| (position, losat::web_adapter::rerun_command(command.clone()))),
+        Commands::Blastp(args) => {
+            let numbers: Vec<i32> = formats.iter().map(|format| format.number as i32).collect();
+            losat::web_adapter::joined_archives_of(args, &numbers)
+                .into_iter()
+                .find(|&position| !formats[position].requested)
+                .map(|position| (position, command.clone()))
+        }
         _ => None,
     };
     let mut writers: Vec<StreamWriter> = formats
@@ -2295,38 +2294,35 @@ fn search(
         (result, refusals)
     };
     let (outcome, mut refusals) = outcome;
-    // The joined archive's end, as `api::run` ends it (`archive_end`): whole; failed on its own (the
+    // The joined archive's end, as `api::run` ends it (`joined_ends`): whole; failed on its own (the
     // `-subject` search's second round: it fails alone, D-42-1); or stopped where its own run may
     // differ, after the bytes that the shared search wrote of it (its stream's count), so that its
-    // run alone, of no other format and with the command of `rerun_command`, writes the rest of it
-    // to the same stream (`SkippingWriter`). The standard error of that run is the archive's run
+    // run alone (`rerun_archives`: of no other format, with the command of the archive's rerun)
+    // writes the rest of it to the same stream. The standard error of that run is the archive's run
     // alone, from its start: it replaces what the shared search posted of the archive, for stream 3
     // (`Searched::later`). An error of that run fails the archive alone.
     if let (Ok(()), Some((position, rerun))) = (&outcome, joined) {
         let written = writers[position]
             .position()
             .load(std::sync::atomic::Ordering::SeqCst);
-        match losat::web_adapter::archive_end(refusals[position].take(), written) {
-            ArchiveEnd::Whole => {}
-            ArchiveEnd::Failed(error) => refusals[position] = Some(error),
-            ArchiveEnd::Diverged { written } => {
+        let refused = refusals[position].take().map(|error| (0, error));
+        match losat::web_adapter::joined_ends([(position, refused, written)]) {
+            Err(error) => refusals[position] = Some(error),
+            Ok(stopped) if stopped.is_empty() => {}
+            Ok(_) => {
                 let mut own = Vec::new();
-                let mut writer = SkippingWriter::new(&mut writers[position], written);
-                let mut outputs = ReportOutputs {
-                    other_outfmts: &[],
-                    html_posts: None,
-                    formats: vec![FormatOutput {
-                        outfmt: formats[position].outfmt.as_bytes(),
-                        refusal: FormatRefusal::FailsCall,
-                        sink: OutputSink::Writer(&mut writer),
-                    }],
-                    diagnostics: &mut own,
-                    later_warnings: None,
-                    hits: None,
-                    observer: None,
-                };
-                let (result, _) = run_search(rerun, &mut outputs);
-                drop(outputs);
+                let archive = (
+                    formats[position].outfmt.as_bytes(),
+                    &mut writers[position],
+                    written,
+                );
+                let result = losat::web_adapter::rerun_archives(
+                    rerun,
+                    vec![archive],
+                    &mut own,
+                    None,
+                    |command, outputs| run_search(command, outputs).0,
+                );
                 later[position] = own;
                 refusals[position] = result.err();
             }
@@ -4116,8 +4112,11 @@ pub(crate) mod tests {
         assert!(shown > 0);
         assert!(gaps > 0, "the rows of a gap line run");
         assert!(ranged > 0, "the rows of a ranged first word run");
+        // The 33 rows of line DI-7 whose outfmt 0 line RG-KB item 12d froze, and the 6 rows
+        // pd.self.gap.tblastx.{1,6} and pd.self.gap.tblastx.s.{1,2,3,4} (line RG-XT item X7-6e),
+        // whose outfmt 0 are the rows pd.self.gap.tblastx.0 and pd.self.gap.tblastx.s.0.
         assert_eq!(
-            self_zero, 33,
+            self_zero, 39,
             "the pd.self rows of another format, each with its frozen outfmt 0"
         );
         eprintln!(

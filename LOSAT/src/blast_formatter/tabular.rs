@@ -1242,6 +1242,20 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         })
     }
 
+    /// [`new`](Self::new) for the object of `inputs`: with its loaders, and [`load_names`] of its
+    /// database, its queries `queries` and the Seq-aligns of its result sets `sets` of
+    /// `alignments`.
+    pub(super) fn of_object<'b>(
+        inputs: &ObjectInputs<'_>,
+        queries: &'b [QueryEntry<'r>],
+        subjects: &'b [Bioseq<'r>],
+        sets: &[std::ops::Range<usize>],
+        alignments: &[V<'_>],
+    ) -> ScopeBioseqs<'b, 'r> {
+        let load_names = load_names(inputs.database.is_some(), queries, sets, alignments);
+        Self::new(queries, subjects, inputs.loaders, load_names)
+    }
+
     /// [`new`](Self::new), where `ids` gives each query's `QueryEntry::seq_ids` (asked here once
     /// for each query, in order): a caller that asked them already hands those in, and one that
     /// reads them again (the XML, XML2 and JSON reports' `shown_of`) keeps them as they are asked.
@@ -4088,8 +4102,7 @@ pub(super) fn print_object(
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let load_names = load_names(inputs.database.is_some(), &queries, sets, alignments);
-    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders, load_names);
+    let scope = ScopeBioseqs::of_object(inputs, &queries, &subject_bioseqs, sets, alignments);
     let mut subjects = Subjects::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786

@@ -71,7 +71,7 @@
 //!    changes a value.
 //! 5. The final sorts and the replay then get the same list: `link_in_place` passes the result to
 //!    the `len <= 1` return and `replay_in_place`, as the reference body passes its list to its
-//!    own. The list's capacity differs from the reference's (`shrink_to_fit` here, an exact
+//!    own. The list's capacity differs from the reference's (`x_fit_list` here, an exact
 //!    `with_capacity` there); nothing reads a capacity.
 //!
 //! The kernels of different groups touch disjoint records and their own scratch, so the order in
@@ -91,6 +91,13 @@
 //! the new list of capacity n are alive together while the list is filled. Here the one list stays,
 //! and the only allocation of the group step is the vector of `starts.len() + 1` slices.
 //!
+//! The list's spare capacity is given back at the start (`x_fit_list`), but a list of
+//! `X_MAPPED_FROM` bytes or more keeps the capacity of `x_mapped_capacity`, above glibc's largest
+//! mmap threshold: shrunk to its exact length (28-31 MiB of TBLASTX `-subject`'s lists at 8 threads,
+//! the laptop on 2026-12-25), its free later raised glibc's threshold to its size, and from then on every array
+//! below that size, the linking kernels' included, came from the arenas of the threads, which keep
+//! freed space for their own thread (`utils/x_mapped.rs`; `sum_stats_linking/x_link_scratch.rs`).
+//!
 //! Measured once on 2026-10-13 (one binary; a loaded machine). massif, AP027131 x AP027133
 //! (genetic code 4, one thread), heap requested: with the cut the peak is 107.3 MiB in the
 //! first linking call (the new list 49.1 MiB and the linked groups 36.8 + 12.3 MiB); with the
@@ -109,6 +116,7 @@ use super::{
     link_hsp_group_ncbi, link_shadow_enabled, BufferPools, KarlinParams, LinkHspCutoffs,
     LinkingParams, QueryContext, UngappedHit,
 };
+use crate::utils::x_mapped::x_mapped_capacity;
 // Diagnostic (LOSAT_TIMING): the clock of the linking call (tblastx/x_link_timing.rs); the
 // linking reads nothing from it.
 use crate::algorithm::tblastx::x_link_timing::{KernelTimes, LinkLap, LinkStage};
@@ -424,6 +432,21 @@ where
 // (`link_modes`; the tests run both ways, and a one-hit list with an HSP of length 0 or less asks
 // for the literal port). The statements of the reference's group step in their order, with the
 // cut replaced by the slices and the assembly by nothing.
+// No NCBI counterpart: chooses only the capacity of the list ("Memory" above).
+/// Gives `hits` the capacity `x_mapped_capacity` gives for its length: its length below
+/// `X_MAPPED_FROM` bytes (as `shrink_to_fit`), from there on one above glibc's largest mmap
+/// threshold, so that the block is mapped and its free leaves the threshold as it is. A larger
+/// capacity is shrunk (glibc moves a mapped block with `mremap` and unmaps a shrunk block's tail),
+/// a smaller one grown (the pages past the length are not touched).
+fn x_fit_list(hits: &mut Vec<UngappedHit>) {
+    let cap = x_mapped_capacity(hits.len(), std::mem::size_of::<UngappedHit>());
+    if hits.capacity() > cap {
+        hits.shrink_to(cap);
+    } else {
+        hits.reserve_exact(cap - hits.len());
+    }
+}
+
 /// `link_groups` with `use_legacy` and `fast_shadow` given.
 fn link_groups_as(
     mut hits: Vec<UngappedHit>,
@@ -433,8 +456,9 @@ fn link_groups_as(
     fast_shadow: bool,
 ) -> (Vec<UngappedHit>, usize) {
     // The list may arrive with spare capacity (it was grown by `extend`); give it back first, so
-    // the slices below and the replay at the end work on a list of exactly its length.
-    hits.shrink_to_fit();
+    // the slices below and the replay at the end work on a list of exactly its length, within the
+    // capacity of `x_fit_list` ("Memory" above).
+    x_fit_list(&mut hits);
     let total_hits = hits.len(); // Total HSP count (NCBI `hsp_list->hspcnt`)
     let starts = group_starts(&hits);
     let groups = group_slices(&mut hits, &starts);

@@ -460,3 +460,40 @@ fn empty_single_and_one_group_lists() {
     let (linked, _) = link_groups_as(spare, &call, &mut LinkLap::off(), false, false);
     assert_same_list("spare capacity", &linked, &expected);
 }
+
+// No NCBI counterpart: the capacity of the list (`x_fit_list`, "Memory" of the module).
+/// A list below `X_MAPPED_FROM` bytes gets its exact length, as `shrink_to_fit`; from there on
+/// (on 64-bit glibc) a capacity above glibc's largest mmap threshold, whether it arrives with
+/// more spare capacity or with less, and the same records in the same order.
+#[test]
+fn the_list_keeps_a_mapped_capacity_from_x_mapped_from_on() {
+    use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES, X_MAPPED_FROM};
+    let size = std::mem::size_of::<UngappedHit>();
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+
+    let mut small = random_hits(&mut rng, 100, 300, 1);
+    let before = format!("{small:?}");
+    small.reserve(5000);
+    x_fit_list(&mut small);
+    assert_eq!(small.capacity(), small.len());
+    assert_eq!(format!("{small:?}"), before);
+
+    let n = X_MAPPED_FROM.div_ceil(size);
+    let large = random_hits(&mut rng, n, 3000, 1);
+    let mapped = X_MAPPED_BYTES.div_ceil(size);
+    for spare in [0, 10, 2 * mapped] {
+        let mut list = Vec::with_capacity(n + spare);
+        list.extend(large.iter().cloned());
+        x_fit_list(&mut list);
+        if X_MAPPED_ALLOCATOR {
+            assert_eq!(list.capacity(), mapped, "spare {spare}");
+        } else {
+            assert_eq!(list.capacity(), n, "spare {spare}");
+        }
+        assert_eq!(list.len(), n);
+        assert!(list
+            .iter()
+            .zip(&large)
+            .all(|(a, b)| format!("{a:?}") == format!("{b:?}")));
+    }
+}

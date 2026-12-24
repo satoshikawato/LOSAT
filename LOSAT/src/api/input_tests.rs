@@ -576,7 +576,9 @@ fn a_gap_line_is_one_record_with_its_letters_in_one_and_in_two_readings() {
 // (`call_refusal`), as one reading of both marks the first query (`read_input_records`) and
 // refuses the later one (`read_inputs`): a search of a query-anchored format meets the mark in the
 // query batches before the batch of the refused query (`tests/library_api.rs`). A call of no
-// query-anchored format makes no copies; the refusal ends its records alike.
+// query-anchored format makes no copies; the refusal ends its records alike. A query that one
+// reading marks after the refused query is not searched: the records end before it, with no copy
+// of it (`CallQueries::marked` keeps the marks of the queries before the end only).
 #[test]
 fn a_query_that_two_readings_mark_keeps_its_mark_before_a_refused_query() {
     use crate::blastinput::app::output_format::{QUERY_ANCHORED_IDENTITIES, TABULAR};
@@ -584,14 +586,15 @@ fn a_query_that_two_readings_mark_keeps_its_mark_before_a_refused_query() {
     let own: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
     let found: &[u8] = b">lcl|k3 t\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
     let other: &[u8] = b">lcl|k3 q\nMKVLAAGIVGLLLAAQPALAWWKKRRQAP\n";
+    let marks = |records: &[FastaRecord]| -> Vec<bool> {
+        records
+            .iter()
+            .map(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
+            .collect()
+    };
     let (query, subject) = ([own, other].concat(), [own, found].concat());
     let records = read_input_records(&search, &query, &subject).unwrap();
-    let one_marks: Vec<bool> = records
-        .query
-        .iter()
-        .map(|record| record.believed().is_some_and(|ids| ids.shared.is_some()))
-        .collect();
-    assert_eq!(one_marks, [true, false], "one reading");
+    assert_eq!(marks(&records.query), [true, false], "one reading");
     let refused = read_inputs(&search, &query, &subject).unwrap_err();
     let (queries, _) = read_inputs(&search, &query, b"").unwrap();
     let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
@@ -606,5 +609,21 @@ fn a_query_that_two_readings_mark_keeps_its_mark_before_a_refused_query() {
         call_marks(&search, two, TABULAR),
         (vec![false], end),
         "outfmt 6"
+    );
+    // The refused query first, the marked one after it.
+    let later = [other, own].concat();
+    let records = read_input_records(&search, &later, &subject).unwrap();
+    assert_eq!(
+        marks(&records.query),
+        [false, true],
+        "one reading, refused first"
+    );
+    let refused = read_inputs(&search, &later, &subject).unwrap_err();
+    let (queries, _) = read_inputs(&search, &later, b"").unwrap();
+    let two = Inputs::new(&queries, &subjects);
+    assert_eq!(
+        call_marks(&search, two, QUERY_ANCHORED_IDENTITIES),
+        (Vec::new(), Err((refused.to_string(), Some(0)))),
+        "outfmt 1, refused first"
     );
 }

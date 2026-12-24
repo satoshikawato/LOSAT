@@ -1019,7 +1019,8 @@ fn psiblast_args(
 /// None for the call's own refusal (`Error::Argv`), which no run of the command line meets.
 /// Records that pass are searched as the query records it gives (`CallQueries`): a query of
 /// records of two readings that the subjects find as a record with other contents ends them, and
-/// one that is one record with a subject carries that mark, as in one reading of both.
+/// one that is one record with a subject carries that mark in a call of a query-anchored format
+/// (outfmt 1 to 4), as in one reading of both.
 pub(super) fn check_inputs(
     search: &Search,
     inputs: Inputs<'_>,
@@ -1060,7 +1061,8 @@ pub(super) fn check_inputs(
     // resolved without the ids of one reading, and is refused as `read_inputs` refuses it as it
     // reads the query: the query records end there, and the search meets the refusal where it
     // meets a reader's error on a query (`CallQueries`); a query that is one record with a
-    // subject is marked as one reading of both marks it (`left_reading`).
+    // subject is marked as one reading of both marks it (`left_reading`), in a call of a
+    // query-anchored format (outfmt 1 to 4).
     let mut reading = CallReading::default();
     if parse_deflines && !inputs.database && inputs.id_scope.is_none() && !inputs.subject.is_empty()
     {

@@ -130,7 +130,6 @@ const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
         />
         <span v-if="framed" class="num-head" data-col="frames" role="columnheader">{{ framesHead }}</span>
         <span data-col="orientation" role="columnheader">Orientation</span>
-        <span data-col="outfmt0" role="columnheader">outfmt 0</span>
       </div>
       <VirtualRows
         :count="state.hsps.length"
@@ -175,7 +174,6 @@ const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
             <span role="gridcell" class="orientation" :data-orientation="hsp.orientation" data-field="orientation" :title="ORIENTATION[hsp.orientation]">{{
               ORIENTATION[hsp.orientation]
             }}</span>
-            <span role="gridcell" data-field="outfmt0" :title="hsp.inOutfmt0 ? 'shown' : 'not shown'">{{ hsp.inOutfmt0 ? 'shown' : 'not shown' }}</span>
           </div>
         </template>
       </VirtualRows>

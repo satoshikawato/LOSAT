@@ -75,6 +75,8 @@ mod entry_names;
 mod exit_reports;
 #[path = "../export_search_strategy.rs"]
 mod export_search_strategy;
+#[path = "../formatter_name_reopening.rs"]
+mod formatter_name_reopening;
 #[path = "../function_size_limit.rs"]
 mod function_size_limit;
 #[path = "../gi_mask_read.rs"]
@@ -215,6 +217,8 @@ mod run_end_batch_refusals;
 mod search_environment;
 #[path = "../seq_id_first_line.rs"]
 mod seq_id_first_line;
+#[path = "../seq_id_variable_at_formatter.rs"]
+mod seq_id_variable_at_formatter;
 #[path = "../seqalign_samples.rs"]
 mod seqalign_samples;
 #[path = "../serial_verify_read.rs"]

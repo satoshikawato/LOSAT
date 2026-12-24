@@ -493,26 +493,32 @@ fn tblastn_drops_the_parsed_title_refusals_of_the_queries_after_a_load_that_ends
 }
 
 /// The batches after the report whose load ends the run in a search restricted by a taxid list
-/// (`-negative_taxids 999999`, which no subject has; NCBI BLAST+ 2.17.0 and LOSAT write the
-/// message of the list's missing taxonomy files first), a batch per query: NCBI never searches
-/// them, so neither the title of w1 (`tc_v5`, parsed Seq-ids) nor those of FAM's A (`tc_fam5`) is
-/// read; a batch that the run reaches but whose subject no load reads would be refused there (its
-/// traceback reads the restricted volume's headers, `common::database::check_reported_title`).
-/// NCBI writes the two rows and the stop error, exit status 2 (the local NCBI BLAST+ 2.17.0, cells
-/// `nv_mw_b1` and `nv_negativetaxi_b1` of U10F).
+/// (`-negative_taxids 999999`, which no subject has, with `-no_taxid_expansion`: without it and
+/// without `taxonomy4blast.sqlite3` NCBI BLAST+ 2.17.0 and LOSAT drop the list after the message of
+/// its missing data files, and the search is not restricted; `blastinput::db_filter`, U10I's cells
+/// `k2_ma_one` and `k2n_ma_one`), a batch per query: NCBI never searches them, so neither the title
+/// of w1 (`tc_v5`, parsed Seq-ids) nor those of FAM's A (`tc_fam5`) is read. NCBI writes the
+/// list's warning, the two rows and the stop error, exit status 2 (the local NCBI BLAST+ 2.17.0,
+/// cells `nv_mw_b1` and `nv_negativetaxi_b1` of U10F without the flag, `t3x_mw` and `t3x_ma` of
+/// U10I with it); LOSAT refused w1's title as a load would read it. The list makes
+/// `SeqDb::filters_header_sets` hold, under which LOSAT refuses a title that a batch's Seq-aligns
+/// read (`common::database::check_reported_title`): so the cell tells a subject that the run never
+/// reads (`common::database::RankReads::Never`) from one that its batch's Seq-aligns alone read
+/// (line RG-XT unit U10G, run 4 mutation never_off, which survived the cell without the flag).
 #[test]
 fn tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run() {
     let dir = temp_dir("tblastn-restricted-after-load-end");
-    let mut stderr = b"The -taxids command line option requires additional data files. Please see \
-        the section 'Taxonomic filtering for BLAST databases' in \
-        https://www.ncbi.nlm.nih.gov/books/NBK569839/ for details.\n"
-        .to_vec();
-    stderr.extend_from_slice(STOP);
     let env = [("BATCH_SIZE", "1"), ("PRE_FETCH_SEQS_LIMIT", "0")];
-    let extra = ["-evalue", "1e-10", "-negative_taxids", "999999"];
+    let extra = [
+        "-evalue",
+        "1e-10",
+        "-negative_taxids",
+        "999999",
+        "-no_taxid_expansion",
+    ];
     for (name, third, db) in [
-        ("mw.faa", "tchar/tc_qv5.faa", "tchar/tc_v5_n"),
-        ("ma.faa", "tchar/tc_qaba.faa", "tchar/tc_fam5_n"),
+        ("mw.faa", "tchar/tc_qv5.faa", "tc_v5_n"),
+        ("ma.faa", "tchar/tc_qaba.faa", "tc_fam5_n"),
     ] {
         let text = std::fs::read_to_string(fixtures().join(third)).unwrap();
         let first: String = text.split_inclusive('\n').take(2).collect();
@@ -523,9 +529,12 @@ fn tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_r
             &dir,
             "tblastn",
             (&query, &extra),
-            &["multidb/na", "multidb/nnp", db],
+            &["multidb/na", "multidb/nnp", &format!("tchar/{db}")],
             (&env, "6 qseqid slen"),
         );
+        let mut stderr =
+            format!("Taxonomy ID(s) not found in the na nnp {db} databases.\n").into_bytes();
+        stderr.extend_from_slice(STOP);
         let rows = b"mix2_u\t1043\nP69905.2\t577\n";
         check_cell(&format!("tblastn {name}"), output, &stderr, rows, 2);
     }

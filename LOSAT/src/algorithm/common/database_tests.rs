@@ -2539,6 +2539,15 @@ fn what_the_run_reads_of_a_rank_is_the_most_that_a_query_that_reports_it_reads()
         6,
     );
     assert_eq!(reads, [Loaded, Never, SeqAligns, SeqAligns, Never, Never]);
+    // Rank 0: query 0's Seq-aligns, then query 2's batch, which the run does not reach: a later
+    // query that reads less leaves what an earlier one read.
+    let reads = rank_reads(
+        reports,
+        &batches,
+        by_query([SeqAligns, Loaded, Never, Never, Never]),
+        6,
+    );
+    assert_eq!(reads, [SeqAligns, Loaded, Never, Never, Never, Never]);
     // The titles checked.
     let titles = TitleReads::Reports;
     assert_eq!(Never.titles(titles), None);
@@ -2560,4 +2569,72 @@ fn what_the_run_reads_of_a_rank_is_the_most_that_a_query_that_reports_it_reads()
     let mut run = RunReads::new(&loads, &prefetch, &batches, |rank: usize| rank, 6);
     let unasked = || -> [(usize, usize); 0] { panic!("no subject is unread") };
     assert_eq!(run.of(5, unasked), Loaded);
+}
+
+// Line RG-XT unit U10 (U10G's KNOWN 1, row `db.tchar.tblastn.u10.titlesrc.0`) and item X7-2h-U12
+// (the one form of TBLASTN, TBLASTX, BLASTP and psiblast): what LOSAT's refusals of a rank check
+// (`RankReads::shown`): nothing where the run reads nothing of it; where its batch's Seq-aligns
+// alone read it, their title read and nothing that a report shows (no row, description, `Hit`,
+// name or prefetch of it is written or made); the run's reports where a load reads it.
+#[test]
+fn what_the_reports_show_of_a_rank_is_what_its_read_reads() {
+    use RankReads::{Loaded, Never, SeqAligns};
+    let printed = crate::report::tabular::PrintedIds {
+        subject: true,
+        all: true,
+    };
+    let shown = ParsedShown {
+        tabular: true,
+        pairwise: true,
+        structured: true,
+        joined: true,
+        sam: true,
+        taxonomy: true,
+        words: printed,
+        prefetched: true,
+        titles: TitleReads::Reports,
+        holder_tables: HolderTables::default(),
+    };
+    assert!(Never.shown(shown).is_none());
+    let seq_aligns = SeqAligns.shown(shown).unwrap();
+    assert_eq!(seq_aligns.titles, TitleReads::SeqAligns);
+    assert!(!seq_aligns.reads_bioseq());
+    assert!(!seq_aligns.resolves_subject());
+    assert!(!seq_aligns.pairwise && !seq_aligns.tabular && !seq_aligns.prefetched);
+    assert_eq!(
+        seq_aligns.words,
+        crate::report::tabular::PrintedIds::default()
+    );
+    let loaded = Loaded.shown(shown).unwrap();
+    assert_eq!(loaded.titles, TitleReads::Reports);
+    assert!(loaded.pairwise && loaded.tabular && loaded.structured && loaded.sam);
+    assert!(loaded.taxonomy && loaded.prefetched && loaded.joined);
+    assert_eq!(loaded.words, printed);
+}
+
+// Line RG-XT unit U10 (review RV_U10 F1, F2; run 4 mutation never_off) and item X7-2h-U12 (the one
+// form): what NCBI's run reads of a subject that a query reports (`rank_read`): nothing in a batch
+// that the run does not reach, whatever its prefetch or its loads would read (the CLI test of a
+// run restricted by a taxid list,
+// `tblastn_refuses_no_title_of_the_batches_after_a_load_that_ends_a_restricted_run`, and the rows
+// `db.runend.bp.nva.6s` and `db.runend.tx.nvw.6s` tell Never from SeqAligns too:
+// `SeqDb::filters_header_sets` holds there); a load where the batch's prefetch or a report's load
+// reads it; the Seq-aligns alone where neither does.
+#[test]
+fn a_subject_of_a_batch_that_the_run_does_not_reach_is_read_by_nothing() {
+    use crate::report::db_subject::HitLoad;
+    use RankReads::{Loaded, Never, SeqAligns};
+    for prefetched in [false, true] {
+        for load in [HitLoad::Unread, HitLoad::Loaded, HitLoad::Throws] {
+            assert_eq!(
+                rank_read(false, prefetched, load),
+                Never,
+                "{prefetched} {load:?}"
+            );
+        }
+    }
+    assert_eq!(rank_read(true, true, HitLoad::Unread), Loaded);
+    assert_eq!(rank_read(true, false, HitLoad::Loaded), Loaded);
+    assert_eq!(rank_read(true, false, HitLoad::Throws), Loaded);
+    assert_eq!(rank_read(true, false, HitLoad::Unread), SeqAligns);
 }

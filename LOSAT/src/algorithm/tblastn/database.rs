@@ -46,17 +46,15 @@ const PROGRAM: &str = "TBLASTN";
 /// (`TblastnArgs::database_name`: the `-db` value without white space at its ends).
 pub(super) struct TblastnDatabase {
     pub(crate) db: SeqDb,
-    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
-    /// database: a total that is not positive reads the length of OID 0 there, the one read of
-    /// it (line RG T8n).
-    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of the run, opened by the XML2 and JSON formats and by the
     /// batches' prefetch of outfmt 0, 5, 6 and 7 (`prefetch_messages`).
     taxdb: shared::TaxdbRun,
-    /// Whether the database has parsed Seq-ids (`shared::check_seqids`), whose subjects NCBI's
-    /// prefetch can fail at (`batch_prefetch`).
-    parsed_seqids: bool,
+    /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
+    /// whether the database has parsed Seq-ids, whose subjects NCBI's prefetch can fail at
+    /// (`batch_prefetch`), and the numbers the statistics read (`SeqDb::statistics`: a total
+    /// that is not positive reads the length of OID 0 there, line RG T8n).
+    formatter_reads: shared::FormatterReads,
 }
 
 impl TblastnDatabase {
@@ -119,24 +117,30 @@ impl TblastnDatabase {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:188-194
-    /// Opens the database of `-db name` (`algorithm::common::database::open_database`) with
-    /// the command line's errors. The total length is NCBI's `Int8`, which the engine holds as
-    /// such (`DatabaseNumbers::total_length`) on every target.
+    /// Opens the database of `-db name` (`algorithm::common::database::open_database`) with the
+    /// command line's errors. The total length is NCBI's `Int8`, which the engine holds as such
+    /// (`DatabaseNumbers::total_length`) on every target. The formatter's opening of each name and
+    /// its reads are made too (`open_at_formatter`, `read_at_formatter`), as a search makes them
+    /// before it searches.
     #[cfg(test)]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
-        Self::open_restricted(
+        let database = Self::open_restricted(
             name.as_ref(),
             settings,
             None,
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
-        )
+        )?;
+        database.open_at_formatter(None, None, None, &mut std::io::sink())?;
+        database.read_at_formatter()?;
+        Ok(database)
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
     /// line, and with the id of the database mask `mask` checked (`-db_soft_mask`,
     /// `-db_hard_mask`; series NP, M4b PR 2) (`shared::restrict_database`, whose warnings go to
-    /// `diagnostics`).
+    /// `diagnostics`). No header is read: the search reads the first headers where NCBI makes its
+    /// formatter (`read_at_formatter`).
     pub(super) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
@@ -145,35 +149,27 @@ impl TblastnDatabase {
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Nucleotide, settings, PROGRAM)?;
-        // A database with parsed Seq-ids is read (line DBID, ID2b).
-        let parsed_seqids = shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            diagnostics,
-            settings,
-            PROGRAM,
-            PROGRAM,
-            true,
-        )?;
-        // The statistics, with the setup's read of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, PROGRAM))?;
+        shared::restrict_database(&mut db, name, list, mask, diagnostics, PROGRAM, PROGRAM)?;
         Ok(Self {
             db,
-            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::default(),
-            parsed_seqids,
+            formatter_reads: shared::FormatterReads::of(settings),
         })
     }
 
+    /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
+    /// the check of its Seq-ids; a database with parsed Seq-ids is read, line DBID ID2b): once,
+    /// right after the search's check of the XInclude formats (`tblastn_app`: the FASTA query's,
+    /// the PSSM's and the library's searches).
+    pub(super) fn read_at_formatter(&self) -> Result<()> {
+        self.formatter_reads.read(&self.db, PROGRAM)
+    }
+
     /// Whether NCBI's prefetch of a batch can fail at a subject (a database with parsed
-    /// Seq-ids, `batch_prefetch`).
+    /// Seq-ids, `batch_prefetch`), as read at the formatter (`read_at_formatter`).
     pub(super) fn parsed_seqids(&self) -> bool {
-        self.parsed_seqids
+        self.formatter_reads.parsed_seqids()
     }
 
     /// The `-db` value as NCBI keeps it (outfmt 7's `# Database:` line).
@@ -184,9 +180,9 @@ impl TblastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:182-187
     /// The numbers of the statistics (`SeqDb::statistics`): the setup's total length and number
     /// of sequences, the Gumbel block's length and `CSeqDB::GetMinLength`; the real numbers, also
-    /// with `-dbsize`.
+    /// with `-dbsize`; as read at the formatter (`read_at_formatter`).
     pub(super) fn numbers(&self) -> DatabaseNumbers {
-        let statistics = self.statistics;
+        let statistics = self.formatter_reads.statistics();
         DatabaseNumbers {
             // The setup's total is not negative (a length of OID 0 where the total is not
             // positive).
@@ -203,12 +199,6 @@ impl TblastnDatabase {
     /// Whether a list kept no sequence of the database (`SeqDb::filtered_empty`).
     pub(super) fn filtered_empty(&self) -> bool {
         self.db.filtered_empty()
-    }
-
-    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
-    /// archive's database length reads them too.
-    pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.statistics
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).
@@ -248,17 +238,19 @@ impl TblastnDatabase {
         shared::pairwise_database_masked(&self.db, mask.map(|mask| mask.shown.as_slice()))
     }
 
-    /// The formatter's step of the database masking `option` (`shared::resolve_database_masking`;
-    /// series NP, M4b PR 2): its warning goes to `diagnostics` (as one message of the archive
-    /// `archive`), and the program options to `archive` and `strategy`.
-    pub(super) fn resolve_mask_option(
+    /// The formatter's opening of each name of the database, with the database masking `option`
+    /// (`shared::open_names_at_formatter`; line D35-E1 step 3b): its warnings and lines go to
+    /// `diagnostics` (as messages of the archive `archive`), and the masking's program options to
+    /// `archive` and `strategy`. Every search of the database makes it, masked or not, before it
+    /// asks for the names' records (`pairwise_database`).
+    pub(super) fn open_at_formatter(
         &self,
-        option: &crate::blastinput::db_mask::DbMaskOption,
+        option: Option<&crate::blastinput::db_mask::DbMaskOption>,
         archive: Option<&crate::report::archive::ArchiveHandle>,
         strategy: Option<&crate::report::archive::strategy::StrategyExport>,
         diagnostics: &mut dyn std::io::Write,
     ) -> Result<Option<crate::blastinput::db_mask::ResolvedMask>> {
-        shared::resolve_database_masking(
+        shared::open_names_at_formatter(
             &self.db,
             &self.name,
             option,
@@ -266,10 +258,7 @@ impl TblastnDatabase {
             PROGRAM.to_ascii_lowercase().as_str(),
             archive,
             strategy,
-            &mut |text| match archive {
-                Some(handle) => handle.write_warning(diagnostics, text),
-                None => diagnostics.write_all(text),
-            },
+            diagnostics,
         )
     }
 
@@ -934,15 +923,18 @@ impl<'a> CallReads<'a> {
     /// the first query of the batch that read it, a reported one (of the `reported` queries), with
     /// the posts that follow the reader's messages of the batch (`query_warnings::query_posts`),
     /// where the run has not posted it (a load of the model of the loads may have,
-    /// `shared::load_read_texts`).
+    /// `shared::load_read_texts`: then for the BLAST archive alone, where its run makes the read
+    /// and not that load, of `archive_prefetches`, `shared::CallUtf8::post`).
     pub(super) fn header_read(
         &self,
         reported: usize,
+        archive_prefetches: bool,
     ) -> Option<(usize, crate::report::diag_log::Posts)> {
         self.utf8.post(
             self.database.map(|database| &database.db),
             Some(PROGRAM_NAME),
             reported,
+            archive_prefetches,
         )
     }
 
@@ -957,7 +949,11 @@ impl<'a> CallReads<'a> {
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<()> {
         let db = self.database.map(|database| &database.db);
-        if let Some(posts) = self.utf8.failed_post(db, Some(PROGRAM_NAME), range.start) {
+        // tblastn writes its archive without calling the prefetch (`PrefetchFormat::reads_at`).
+        if let Some(posts) = self
+            .utf8
+            .failed_post(db, Some(PROGRAM_NAME), range.start, false)
+        {
             posts.write(diagnostics, archive)?;
         }
         if let Some((_, Ok(posts))) = self
@@ -1858,20 +1854,21 @@ pub(super) fn reported_subjects(
         })?;
         let title = match header {
             ReportedHeader::Stored(stored) => {
-                // As NCBI's run reads the title (`shared::RankReads`; line RG-XT unit U10, K-N).
-                if stored.replaced_bytes {
-                    if let Some(title_reads) = run_reads.of(rank, reports).titles(shown.titles) {
+                // As NCBI's run reads the subject (`shared::RankReads`; line RG-XT unit U10, K-N,
+                // and U10G's KNOWN 1: no report shows a subject that only its Seq-aligns read).
+                if stored.replaced_bytes || shown.pairwise {
+                    if let Some(read) = run_reads.of(rank, reports).shown(shown) {
                         shared::check_reported_title(
                             &database.db,
                             ordinal,
-                            true,
-                            title_reads,
+                            stored.replaced_bytes,
+                            read.titles,
                             PROGRAM,
                         )?;
+                        if read.pairwise {
+                            stored.check_shown_source(|| database.db.oid(ordinal), PROGRAM)?;
+                        }
                     }
-                }
-                if shown.pairwise {
-                    stored.check_shown_source(|| database.db.oid(ordinal), PROGRAM)?;
                 }
                 shared::keep_source(&mut sources, rank, ordinals.len(), stored.source.clone());
                 stored.title.clone()
@@ -1914,10 +1911,10 @@ pub(super) fn reported_subjects(
                         (letters, shown.holder_tables),
                     )?;
                 }
-                // As NCBI's run reads the subject (`shared::RankReads`; review RV_U10 F1, F2):
-                // nothing of one that no batch the run reaches reports.
-                if let Some(titles) = run_reads.of(rank, reports).titles(shown.titles) {
-                    let shown = shared::ParsedShown { titles, ..shown };
+                // As NCBI's run reads the subject (`shared::RankReads`; review RV_U10 F1, F2, and
+                // U10G's KNOWN 1): nothing of one that no batch the run reaches reports, and of one
+                // that only its batch's Seq-aligns read, the title they read alone.
+                if let Some(shown) = run_reads.of(rank, reports).shown(shown) {
                     let facts = (ordinal, taxdb, seen_by_scope);
                     let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
                     check_parsed(database, written, (shown, lookups), &reads, facts)?;

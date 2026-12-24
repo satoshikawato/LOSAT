@@ -442,9 +442,10 @@ fn given_scores_replace_only_what_an_archive_gives() {
     assert_eq!(only_ranges.scores(&hit, || Some(1)).seq_evalue, -1.0);
 }
 
-// Item bf-nobioseq-shape F1: the report's readers of an HSP's values (the sorts, the models of
+// Item bf-nobioseq-shape F1: the readers of a report row's values (the sorts, the models of
 // their reads, the description table's columns) read them through `GivenScores::scores`, so that
-// what an archive gives of an HSP reaches each; none calls `HspScores::of` itself.
+// what an archive gives of an HSP reaches each; none calls `HspScores::of` itself
+// (`blast_formatter`'s models of the sorted reads read the Seq-align itself, `SortValues`).
 #[test]
 fn the_report_reads_hsp_values_through_the_given_scores() {
     let path = "HspScores::of";

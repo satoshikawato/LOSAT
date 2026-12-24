@@ -114,8 +114,10 @@ pub(crate) type GivenRowRanges = [Option<(usize, usize)>; 2];
 /// What the Seq-aligns of an archive give of a query's HSPs that their rows do not hold, each
 /// list by HSP index (`HspIndex`) in increasing order (`blast_formatter`'s
 /// `pairwise::PairwiseConfig::seq_scores` and `PairwiseConfig::row_ranges`); none for a search's
-/// report (`GivenScores::NONE`). [`GivenScores::scores`] is the one reader of an HSP's values for
-/// the report's sorts, the models of their reads and the description table's columns.
+/// report (`GivenScores::NONE`). [`GivenScores::scores`] is the one reader of the values of an
+/// HSP's report row (`PairwiseHit`) for the report's sorts, the models of their reads and the
+/// description table's columns (`blast_formatter`'s models of NCBI's sorted reads read the
+/// Seq-align itself, `pairwise::SortValues`; a search's read models read its own HSPs).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct GivenScores<'a> {
     /// The `seq_evalue` and `seq_percent_identity` of the HSPs whose Seq-aligns carry either

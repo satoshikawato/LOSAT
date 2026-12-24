@@ -1205,19 +1205,14 @@ pub(super) fn print_object(
             // server for (local, or of the database SRA) only as itself, which finds the block's
             // own query; another id that no place holds goes to NCBI's servers, which
             // `row_query` refuses. So a row's query is a sequence that the scope gives.
-            let row = match scope.row_query(query_id, &mut lookups, &scope_inputs, &mut subjects) {
+            let rows_of = (&mut lookups, &scope_inputs, &mut subjects, &queries[..]);
+            let row = match seq_align_row(&scope, query_id, rows_of) {
                 Ok(row) => row,
                 Err(error) => {
                     catch_up_tables!(runs.len().saturating_sub(1));
                     return Err(error);
                 }
             };
-            if !lookups.entry(&queries, row).found() {
-                return Err(anyhow::anyhow!(
-                    "LOSAT internal error in blast_formatter: a Seq-align's query id names a \
-                     location that no place holds, another than its block's"
-                ));
-            }
             let id = match align.seq_id(1) {
                 Ok(id) => id,
                 Err(stop) => {
@@ -3838,6 +3833,29 @@ fn shown_end(aligns: &[ReadAlign<'_>], num_alignments: usize) -> usize {
     )
 }
 
+/// The query of the Seq-align query id `query_id` (`ScopeBioseqs::row_query`), for a Seq-align
+/// of the plan and for a part of discontinuous segments (`plan_disc_parts`): a sequence that the
+/// scope gives (`print_object`'s rule), else LOSAT's internal error.
+fn seq_align_row<'r, 'db>(
+    scope: &ScopeBioseqs<'_, 'r>,
+    query_id: &ParsedSeqId,
+    (lookups, scope_inputs, subjects, queries): (
+        &mut QueryLookups<'r>,
+        &ScopeInputs<'db>,
+        &mut Subjects<'db>,
+        &[QueryEntry<'r>],
+    ),
+) -> Result<usize> {
+    let row = scope.row_query(query_id, lookups, scope_inputs, subjects)?;
+    if !lookups.entry(queries, row).found() {
+        return Err(anyhow::anyhow!(
+            "LOSAT internal error in blast_formatter: a Seq-align's query id names a location \
+             that no place holds, another than its block's"
+        ));
+    }
+    Ok(row)
+}
+
 /// Where NCBI's query-anchored alignment display throws on a Seq-align that is no Dense-seg,
 /// Std-seg or Dense-diag (a part of discontinuous segments, `plan_disc_parts`).
 const DISPLAY_SEQALIGN_SITE: crate::ncbi_exception::ThrowSite = crate::ncbi_exception::ThrowSite {
@@ -3908,13 +3926,7 @@ fn plan_disc_parts<'a, 'db, 'r>(
                     "a part of discontinuous segments whose Seq-ids do not read",
                 ));
             };
-            let row = scope.row_query(query_id, lookups, scope_inputs, subjects)?;
-            if !lookups.entry(queries, row).found() {
-                return Err(anyhow::anyhow!(
-                    "LOSAT internal error in blast_formatter: a part's query id names a location \
-                     that no place holds, another than its block's"
-                ));
-            }
+            let row = seq_align_row(scope, query_id, (lookups, scope_inputs, subjects, queries))?;
             let source = read_hits.index(run, subjects, (inputs, scope), id)?;
             let source_at = u32::try_from(source).unwrap_or(u32::MAX);
             let (subject, subject_id) = if source_at == runs[run] {

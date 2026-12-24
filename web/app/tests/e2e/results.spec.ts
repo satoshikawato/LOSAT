@@ -1860,8 +1860,12 @@ test("a Range's Try again leaves the focus on the Range's label, which is text a
   const second = rangeBlocks(page).nth(1);
   const section = second.getByTestId('range-section');
   await second.evaluate((block) => block.scrollIntoView({ block: 'end' }));
+  // A failed block that comes back into view is read again once the browser reports it, which can be after the reads
+  // stop failing (in CI, Chromium reported it after failNext(0), and the block was read): those reads settle first.
   await expect(section).toHaveAttribute('data-state', 'failed');
+  await settledSections(page);
   await failNext(0);
+  await expect(section).toHaveAttribute('data-state', 'failed');
   // Reached with the keyboard: Firefox shows the keyboard's ring on the label only after the focus moved by a key.
   await section.getByTestId('range-retry').focus();
   await page.keyboard.press('Shift+Tab');

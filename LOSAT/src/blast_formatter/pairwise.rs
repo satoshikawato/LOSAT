@@ -3087,11 +3087,6 @@ fn other_rows_of(other_rows: &OtherRows, q: usize) -> &[(SeqKey, bool)] {
         .map_or(&[], |at| &other_rows[at].1)
 }
 
-/// Validates every HSP, Bioseq/database letter read, and query-anchored abort condition before the
-/// object's first output byte, dropping temporary buffers after each HSP/query so peak memory
-/// does not scale with the whole object's alignment rows. Gives the query rows of the other
-/// molecule of a query-anchored view's queries (`OtherRows`; none for the pairwise view).
-#[allow(clippy::too_many_arguments)]
 /// The plan's checks before the object's first byte (`check_plan`): the values of each source
 /// as the writers show them, the texts of the prefetch's loads, the query masks with and without
 /// their frames, the writer of the object's HSPs (`object_rows`) and the rows of other sequences
@@ -3195,6 +3190,11 @@ fn check_plan<'r>(
     ))
 }
 
+/// Validates every HSP, Bioseq/database letter read, and query-anchored abort condition before the
+/// object's first output byte, dropping temporary buffers after each HSP/query so peak memory
+/// does not scale with the whole object's alignment rows. Gives the query rows of the other
+/// molecule of a query-anchored view's queries (`OtherRows`; none for the pairwise view).
+#[allow(clippy::too_many_arguments)]
 fn validate_object_hits<'r>(
     planned: &[PlannedQuery<'_>],
     queries: &[QueryEntry<'r>],

@@ -2803,6 +2803,85 @@ fn blastdbcmd_entry_batch_looks_names_up_where_a_volume_yields_one_of_its_ids() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Row D35-ORD0 (I-D35f): on a version 4 volume (g4) the lookup of `gnl|BL_ORD_ID|0` stops the run
+// (`CObject_id::GetId()`, rc 1): an `-entry_batch` without `-get_dups` looks every id up before it
+// writes a sequence, so it writes none (blastdbcmd.cpp:399-407); `-entry` and `-get_dups` write the
+// sequences of the ids before it first. The ids after it are never looked up. A version 5 volume
+// (g) skips it. So `taxdb.bti`, which the names of a written sequence open, is an input only where
+// an id before the stop finds a sequence, or on version 5; and the volume's header and sequence
+// files are not opened where the run writes none.
+#[test]
+fn blastdbcmd_stops_at_ordinal_id_zero_on_a_version4_volume() {
+    let dir = fresh_dir("d35-ord0");
+    let batch = dir.join("ids.txt");
+    let taxdb = std::path::Path::new("taxdb.bti");
+    let ord0 = "gnl|BL_ORD_ID|0";
+    let batch_words = |db: &str, get_dups: bool| {
+        let mut words = db_words(
+            &idlist_fixtures().join(db),
+            &["-entry_batch", batch.to_str().unwrap()],
+        );
+        if get_dups {
+            words.push("-get_dups".into());
+        }
+        words
+    };
+    for (db, ids, get_dups, refuses) in [
+        ("g4", format!("{ord0}\nP20106\n"), false, false),
+        ("g4", format!("P20106\n{ord0}\n"), false, false),
+        ("g4", format!("P20106\n{ord0}\n"), true, true),
+        ("g4", format!("{ord0}\nP20106\n"), true, false),
+        ("g4", "P20106\n".to_string(), false, true),
+        ("g", format!("{ord0}\nP20106\n"), false, true),
+        ("g", format!("P20106\n{ord0}\n"), true, true),
+    ] {
+        std::fs::write(&batch, &ids).unwrap();
+        assert_eq!(
+            refused("blastdbcmd", &batch_words(db, get_dups), taxdb),
+            refuses,
+            "{db} {ids:?} -get_dups {get_dups}"
+        );
+    }
+    for (db, entry, refuses) in [
+        ("g4", format!("{ord0},P20106"), false),
+        ("g4", format!("P20106,{ord0}"), true),
+        ("g", format!("{ord0},P20106"), true),
+    ] {
+        let words = db_words(&idlist_fixtures().join(db), &["-entry", &entry]);
+        assert_eq!(
+            refused("blastdbcmd", &words, taxdb),
+            refuses,
+            "{db} -entry {entry}"
+        );
+    }
+    // The index is read, and the string index where an id before the stop is looked up in it.
+    let g4 = |ext: &str| idlist_fixtures().join(format!("g4.{ext}"));
+    std::fs::write(&batch, format!("P20106\n{ord0}\n")).unwrap();
+    let words = batch_words("g4", false);
+    for (ext, refuses) in [("phr", false), ("psq", false), ("pin", true), ("psi", true)] {
+        assert_eq!(
+            refused("blastdbcmd", &words, &g4(ext)),
+            refuses,
+            "P20106 first: g4.{ext}"
+        );
+    }
+    std::fs::write(&batch, format!("{ord0}\nP20106\n")).unwrap();
+    let words = batch_words("g4", false);
+    for (ext, refuses) in [
+        ("phr", false),
+        ("psq", false),
+        ("pin", true),
+        ("psi", false),
+    ] {
+        assert_eq!(
+            refused("blastdbcmd", &words, &g4(ext)),
+            refuses,
+            "{ord0} first: g4.{ext}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Line WQA D35 (WQA DECISIONS 187, R-D35r1a M2): a search whose JSON or XML2 report goes to the
 // standard output ends at NCBI's XInclude error before it runs (`UseXInclude`), so it looks no
 // taxonomy name up; its own taxonomy filter is made before (`taxonomy4blast.sqlite3`).
@@ -3050,6 +3129,72 @@ fn a_search_widens_its_own_taxids_under_db_alone() {
         let (run_use, _) = db_use(program, words);
         assert_eq!(run_use.reads_taxonomy_tree(), tree, "{program} {words:?}");
     }
+}
+
+// Row D35-ARGSTOP: a search that stops at an error of its options before it reads (S1: `blastn
+// -window_masker_taxid` with a taxid list reads the excluded `-no_taxid_expansion`,
+// blast_args.cpp:2492-2504, before the list, the database and the query; S3: an `-outfmt` out of
+// range, blast_args.cpp:3624-3627, before every option handler) reads none of the files that its
+// options name: a `-logfile` naming one is the run's log, where NCBI writes its error. With an
+// import, the strategy file and the queries are read before the stop.
+#[test]
+fn a_search_that_stops_at_its_options_reads_nothing_they_name() {
+    let dir = fresh_dir("d35-argstop");
+    let tf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/taxfilter");
+    let q = tf.join("q.fna");
+    let search = |extra: &[&str]| {
+        let mut words = db_words(&tf.join("tfn"), &["-query", q.to_str().unwrap()]);
+        words.extend(extra.iter().map(OsString::from));
+        words
+    };
+    let names = [
+        PathBuf::from("taxonomy4blast.sqlite3"),
+        PathBuf::from("taxdb.bti"),
+        tf.join("tfn.00.nin"),
+        tf.join("tfn.nal"),
+        q.clone(),
+    ];
+    let stop = search(&["-taxids", "9606", "-window_masker_taxid", "562"]);
+    let control = search(&["-taxids", "9606"]);
+    for name in &names {
+        assert!(!refused("blastn", &stop, name), "S1 {name:?}");
+        assert!(refused("blastn", &control, name), "S1 control {name:?}");
+    }
+    let list = dir.join("nosuch.txt");
+    let list_stop = search(&[
+        "-taxidlist",
+        list.to_str().unwrap(),
+        "-window_masker_taxid",
+        "562",
+    ]);
+    assert!(!refused("blastn", &list_stop, &list), "S1 -taxidlist");
+    // The excluded flag is not read where no taxid list is: the run reads on.
+    let no_list = search(&["-window_masker_taxid", "562"]);
+    assert!(
+        refused("blastn", &no_list, &q),
+        "-window_masker_taxid alone"
+    );
+    // An import reads its strategy file and its queries before the database arguments.
+    let strategy = dir.join("s.asn");
+    std::fs::write(&strategy, b"").unwrap();
+    let import = [
+        &["-import_search_strategy", strategy.to_str().unwrap()][..],
+        &["-taxids", "9606", "-window_masker_taxid", "562"],
+    ]
+    .concat();
+    let import = search(&import);
+    assert!(refused("blastn", &import, &strategy), "S1 import: s.asn");
+    assert!(refused("blastn", &import, &q), "S1 import: the query");
+    for name in &names[..4] {
+        assert!(!refused("blastn", &import, name), "S1 import {name:?}");
+    }
+    // S3.
+    let fmt = |outfmt: &str| search(&["-outfmt", outfmt]);
+    for name in &names {
+        assert!(!refused("blastn", &fmt("99"), name), "S3 {name:?}");
+    }
+    assert!(refused("blastn", &fmt("6"), &q), "S3 control");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 // PD-LOSAT-NCBI-DEFECTS #2047: a super header whose number of index volumes NCBI's text-mode read

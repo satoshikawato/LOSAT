@@ -3261,6 +3261,163 @@ fn a_logfile_of_a_run_that_its_configuration_load_ends_is_the_run_s_log() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// The names in `dir`, sorted.
+fn dir_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+// Row D35-ARGSTOP (NCBI 2.17.0): a search that stops at an error of its options before it reads
+// the files that they name (S1: `blastn -window_masker_taxid` with a taxid list reads the excluded
+// `-no_taxid_expansion`; S3: an `-outfmt` out of range) reads none of them, so a -logfile that
+// names one is the run's log: a new log holds NCBI's error (the frozen bytes of the case
+// `winmask_blastn` with these arguments), and a file that is there, such as the query, gets the
+// error appended (WQA DECISIONS 269 (4)); nothing on the standard output and error, NCBI's exit
+// status, nothing else made.
+#[test]
+fn a_logfile_of_a_search_that_stops_at_its_options_is_the_run_s_log() {
+    let dir = fresh_dir("d35-argstop");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tfn = tests.join("db_search/taxfilter/tfn");
+    let frozen = |case: &str| {
+        temp_support::expected_losat_bytes(
+            fs::read(tests.join(format!("fixtures/winmask_blastn/{case}.err"))).unwrap(),
+        )
+    };
+    let query = tests.join("db_search/taxfilter/q.fna");
+    for (case, outfmt, rc) in [
+        ("taxlist_taxids", "6", 1),
+        ("taxlist_bad_outfmt_first", "99", 255),
+    ] {
+        let want = frozen(case);
+        for (log, there) in [
+            ("taxonomy4blast.sqlite3", false),
+            ("taxdb.bti", false),
+            ("q.fna", true),
+        ] {
+            fs::copy(&query, dir.join("q.fna")).unwrap();
+            let before = if there {
+                fs::read(dir.join(log)).unwrap()
+            } else {
+                Vec::new()
+            };
+            let args = [
+                "blastn",
+                "-query",
+                "q.fna",
+                "-db",
+                tfn.to_str().unwrap(),
+                "-taxids",
+                "9606",
+                "-window_masker_taxid",
+                "562",
+                "-outfmt",
+                outfmt,
+                "-logfile",
+                log,
+            ];
+            let out = run_in(&dir, &args, &[]);
+            let label = format!("{case} -logfile {log}");
+            assert_eq!(
+                (
+                    out.status.code(),
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                ),
+                (Some(rc), "".into(), "".into()),
+                "{label}"
+            );
+            let mut expected = before;
+            expected.extend_from_slice(&want);
+            assert_eq!(
+                String::from_utf8_lossy(&fs::read(dir.join(log)).unwrap()),
+                String::from_utf8_lossy(&expected),
+                "{label}"
+            );
+            let mut names = vec![log.to_string(), "q.fna".to_string()];
+            names.sort();
+            names.dedup();
+            assert_eq!(dir_names(&dir), names, "{label}");
+            if !there {
+                fs::remove_file(dir.join(log)).unwrap();
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+// Row D35-ORD0 (NCBI 2.17.0, I-D35f): `blastdbcmd` on a version 4 volume stops at the lookup of
+// `gnl|BL_ORD_ID|0` (`CObject_id::GetId()`, rc 1) before it writes a sequence where the id comes
+// first or the batch is looked up whole (`-entry_batch` without `-get_dups`), and opens no
+// `taxdb.bti`: a -logfile of that name is the run's log, with NCBI's error in LOSAT's words. The
+// batch file, which the run reads, is still refused.
+#[test]
+fn a_logfile_of_blastdbcmd_stopped_at_ordinal_id_zero_is_the_run_s_log() {
+    let dir = fresh_dir("d35-ord0");
+    let g4 = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist/g4");
+    let g4 = g4.to_str().unwrap();
+    let ord0 = "gnl|BL_ORD_ID|0";
+    let want = "Error: [blastdbcmd] Invalid choice selection: NCBI-General::Object-id.str \
+                (expected id)\n";
+    let rows: [(String, &[&str]); 4] = [
+        (format!("{ord0}\nP20106\n"), &["-entry_batch", "ids.txt"]),
+        (format!("P20106\n{ord0}\n"), &["-entry_batch", "ids.txt"]),
+        (
+            format!("{ord0}\nP20106\n"),
+            &["-entry_batch", "ids.txt", "-get_dups"],
+        ),
+        (String::new(), &["-entry", "gnl|BL_ORD_ID|0,P20106"]),
+    ];
+    for (ids, options) in rows {
+        fs::write(dir.join("ids.txt"), &ids).unwrap();
+        let args = [
+            &["blastdbcmd", "-db", g4][..],
+            options,
+            &["-logfile", "taxdb.bti"],
+        ]
+        .concat();
+        let out = run_in(&dir, &args, &[]);
+        assert_eq!(
+            (
+                out.status.code(),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            (Some(1), "".into(), "".into()),
+            "{args:?}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&fs::read(dir.join("taxdb.bti")).unwrap()),
+            want,
+            "{args:?}"
+        );
+        assert_eq!(dir_names(&dir), ["ids.txt", "taxdb.bti"], "{args:?}");
+        fs::remove_file(dir.join("taxdb.bti")).unwrap();
+    }
+    fs::write(dir.join("ids.txt"), format!("{ord0}\nP20106\n")).unwrap();
+    let batch = dir.join("ids.txt");
+    let before = snapshot(&batch);
+    let out = run_in(
+        &dir,
+        &[
+            "blastdbcmd",
+            "-db",
+            g4,
+            "-entry_batch",
+            "ids.txt",
+            "-logfile",
+            "ids.txt",
+        ],
+        &[],
+    );
+    assert_refused_and_unchanged(&out, &[(&batch, &before)], "-logfile ids.txt");
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A small program of the system that, run with these arguments and given these bytes on its
 /// standard input, writes `running` on its standard output and then waits until its standard input
 /// closes. A copy of it is the running executable of

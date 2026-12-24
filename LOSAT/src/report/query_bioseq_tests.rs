@@ -8542,10 +8542,19 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
 // AAQ00009.1 100.000`). LOSAT writes one record a pair in a call, so a call of outfmt 5 and the
 // table refuses the find (interim: each format's command line alone writes it), where it wrote
 // the sequence itself in the table before (`refused_at_report`). Outfmt 5 alone writes E and the
-// table's walk alone R; a call of outfmt 5 and the Seq-annots (the Seq-align id alone), and a
-// reporting batch whose query is a second copy of E (shown as the sequence itself there), write
-// as before. Two weak queries in the reporting batch (`Found::Several`, of which NCBI's scope takes
-// the better version) refuse alike.
+// table's walk alone R; a call of outfmt 5 and the Seq-annots (the Seq-align id alone) writes as
+// before. Two weak queries in the reporting batch (`Found::Several`, of which NCBI's scope takes the
+// better version) refuse alike. Two batches of the sequence's own record (review R3F3 of #2258,
+// probe 1 of R3F4, h/lead122/R3F4/ws/probe1.py, NCBI BLAST+ 2.17.0, 2026-12-24: blastp,
+// `BATCH_SIZE=1`, NCBI writes the sequence itself in outfmt 5 and 6 alone): of a local id, which the
+// run's index finds as the first batch's query (the first added of the id's handle), the reporting
+// batch's scope finds its own copy, shown as the sequence itself there too, and the call writes it
+// (`batch_shows_itself`; the call [5,6] of #2258 writes NCBI's bytes, dev's refuses); of an
+// accession, whose own key the index keeps for the id's other handles too
+// (`relation::own_key_holds_other_handles`), a find of several queries, whose batches the run's
+// scope past the first batch does not tell (`QueryScopes::several_told`), keeps the refusal of
+// several queries (not interim), as on dev and before this item (NCBI's first lookup kept for the
+// run: line RG-XT item `scope-first-lookup`).
 #[test]
 fn check_refuses_an_earlier_batchs_own_record_where_the_reporting_batch_finds_another_query() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -8556,7 +8565,7 @@ fn check_refuses_an_earlier_batchs_own_record_where_the_reporting_batch_finds_an
         read_all(&mut source, &mut |_| Ok(())).unwrap()
     };
     // The first batch: query 0, E; the second: query 1, which reports the sequence.
-    let first = read(b">gb|AAQ00009| nine\nMKVLA\n");
+    const E: &[u8] = b">gb|AAQ00009| nine\nMKVLA\n";
     let hsps = ReportedHsps {
         num_ident: 1,
         ranges: &Vec::new,
@@ -8564,8 +8573,10 @@ fn check_refuses_an_earlier_batchs_own_record_where_the_reporting_batch_finds_an
     };
     let oid = || crate::seqdb::Oid::of_unrestricted(0);
     let subject = db_record(&[("gb|AAQ00009|", "nine", None)]);
-    let checked = |second: &[u8], writers: &FoundWriters<'_>| {
-        let second = read(second);
+    let checked = |(first, second): (&[u8], &[u8]),
+                   subject: &ParsedSubject,
+                   writers: &FoundWriters<'_>| {
+        let (first, second) = (read(first), read(second));
         let records: Vec<&crate::record::FastaRecord> = first.iter().chain(&second).collect();
         let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
         scopes.add_batch(&first, &[false], 0).unwrap();
@@ -8578,7 +8589,7 @@ fn check_refuses_an_earlier_batchs_own_record_where_the_reporting_batch_finds_an
         let mut seen = FoundShown::default();
         let result = check(
             &mut seen,
-            &subject,
+            subject,
             Named::Database(&oid),
             (1, 0),
             &hsps,
@@ -8606,7 +8617,7 @@ fn check_refuses_an_earlier_batchs_own_record_where_the_reporting_batch_finds_an
     };
     const WEAK: &[u8] = b">gb|AAQ00009.1| weak one\nMKVLG\n";
     let both = blastp_writers(vec![FoundWriter::Xml, FoundWriter::Table(None)]);
-    let (refusal, _) = checked(WEAK, &both);
+    let (refusal, _) = checked((E, WEAK), &subject, &both);
     let refusal = refusal.unwrap_err();
     assert!(is_interim(&refusal), "{refusal}");
     let text = refusal.to_string();
@@ -8617,22 +8628,32 @@ fn check_refuses_an_earlier_batchs_own_record_where_the_reporting_batch_finds_an
         )) && !text.contains(EARLIER_BATCH_EFFECT),
         "{text}"
     );
-    let (alone, noted) = checked(WEAK, &blastp_writers(vec![FoundWriter::Xml]));
+    let (alone, noted) = checked((E, WEAK), &subject, &blastp_writers(vec![FoundWriter::Xml]));
     assert!(alone.is_ok(), "{alone:?}");
     assert_eq!(noted, Some(b"gb|AAQ00009|".to_vec()));
-    let (table, noted) = checked(WEAK, &both.alone_view(1));
+    let (table, noted) = checked((E, WEAK), &subject, &both.alone_view(1));
     assert!(table.is_ok(), "{table:?}");
     assert_eq!(noted, Some(b"gb|AAQ00009.1|".to_vec()));
     let annots = blastp_writers(vec![FoundWriter::Xml, FoundWriter::Annots]);
-    let (annots, _) = checked(WEAK, &annots);
+    let (annots, _) = checked((E, WEAK), &subject, &annots);
     assert!(annots.is_ok(), "{annots:?}");
-    let (twin, noted) = checked(b">gb|AAQ00009| nine\nMKVLA\n", &both);
+    const LOCAL: &[u8] = b">lcl|nine nine\nMKVLA\n";
+    let local = db_record(&[("lcl|nine", "nine", None)]);
+    let (twin, noted) = checked((LOCAL, LOCAL), &local, &both);
     assert!(twin.is_ok(), "{twin:?}");
-    assert_eq!(noted, Some(b"gb|AAQ00009|".to_vec()));
-    let (several, _) = checked(
-        b">gb|AAQ00009.1| weak one\nMKVLG\n>gb|AAQ00009.2| weak two\nMKVLW\n",
-        &both,
+    assert_eq!(noted, Some(b"nine".to_vec()));
+    let (twins, _) = checked((E, E), &subject, &both);
+    let twins = twins.unwrap_err();
+    assert!(!is_interim(&twins), "{twins}");
+    assert!(
+        twins.to_string().contains(&format!(
+            "has the Seq-align id gb|AAQ00009|, the id of several queries of the run read with \
+             -parse_deflines: NCBI BLAST+ {SEVERAL_QUERIES_EFFECT}"
+        )),
+        "{twins}"
     );
+    const SEVERAL: &[u8] = b">gb|AAQ00009.1| weak one\nMKVLG\n>gb|AAQ00009.2| weak two\nMKVLW\n";
+    let (several, _) = checked((E, SEVERAL), &subject, &both);
     assert!(several.as_ref().is_err_and(is_interim), "{several:?}");
 }
 
@@ -8714,11 +8735,11 @@ fn check_refuses_a_later_batchs_own_record_where_outfmt_5s_scope_finds_another_q
         assert!(!is_interim(&refusal), "{refusal}");
         let text = refusal.to_string();
         assert!(
-            text.contains(&format!(
+            text.contains(
                 "has the Seq-align id gb|AAQ00009|, which NCBI BLAST+'s scope can match weakly to \
                  the id of a query read with -parse_deflines (or of the PSSM query of -in_pssm) in \
                  the query batch that reports it (in any with outfmt 5)"
-            )) && text.contains(&format!("NCBI BLAST+ then {KEPT_LOOKUP_EFFECT}")),
+            ) && text.contains(&format!("NCBI BLAST+ then {KEPT_LOOKUP_EFFECT}")),
             "{text}"
         );
         assert_eq!(noted, None);

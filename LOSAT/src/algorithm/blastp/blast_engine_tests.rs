@@ -4590,6 +4590,7 @@ fn a_checks_holders_end_with_the_batch_that_reports_it() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let run_records: &[FastaRecord] = &[];

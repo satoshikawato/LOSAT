@@ -12,6 +12,6 @@ kept in the repository ("origin not recorded"); the commits that added the files
 - `arch_tbx_*`: TBLASTX, commit c6bd112a4, 2026-10-24.
 
 The `na_*` files are the inputs of the `-parse_deflines` cases of `LOSAT/tests/outfmt11_blastp.rs` (line RG-KB item
-12i-d3, 2026-12-23): their letters were written by hand (`MKVLAAGIVGLLLAAPALAQEKTPEQ`, its codons
+12i-d3, 2026-12-23 and 2026-12-24): their letters were written by hand (`MKVLAAGIVGLLLAAPALAQEKTPEQ`, its codons
 `ATGAAAGTG...CAG` in `na_nq.fna` and `na_ns1.fna`, and `PNRWTYHSCDFGIMKELQVWPRSTHYCN`, a record without hits), and their
 deflines are the Seq-ids the cases need.

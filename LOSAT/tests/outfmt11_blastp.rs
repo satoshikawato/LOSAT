@@ -19,12 +19,12 @@
 //!
 //! Frozen bytes: `tests/fixtures/outfmt11/bp_<case>.out` and `.err`, written by NCBI's `blastp
 //! -num_threads 1 <args> -outfmt 11` run from `LOSAT/` with the case's environment
-//! (S/of8/scripts/freeze_outfmt11_bp_tests.sh of the line OF8 records; the `na_*` cases: three equal
-//! runs of NCBI BLAST+ 2.17.0 on ws, line RG-KB item 12i-d3, 2026-12-23). Every case runs at 1, 4, 8
-//! and 16 threads and, with the query-block search forced (`LOSAT_X_BPQBLOCK=1`, a block of one
-//! batch), must give the same bytes: the archive of each batch is the same document in or out of a
-//! block, and the run-level state (the last `EffectiveSearchSpace` and the saved messages) is the
-//! run's.
+//! (S/of8/scripts/freeze_outfmt11_bp_tests.sh of the line OF8 records; the `na_*` cases: three
+//! equal runs of NCBI BLAST+ 2.17.0 on ws, line RG-KB item 12i-d3, 2026-12-23 and 2026-12-24).
+//! Every case runs at 1, 4, 8 and 16 threads and, with the query-block search forced
+//! (`LOSAT_X_BPQBLOCK=1`, a block of one batch), must give the same bytes: the archive of each
+//! batch is the same document in or out of a block, and the run-level state (the last
+//! `EffectiveSearchSpace` and the saved messages) is the run's.
 //! A database that does not exist (rc 2) carries the search path in its message, which depends
 //! on where the test runs: only the structure is compared.
 

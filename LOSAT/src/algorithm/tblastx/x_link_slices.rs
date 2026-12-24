@@ -93,10 +93,11 @@
 //!
 //! The list's spare capacity is given back at the start (`x_fit_list`), but a list of
 //! `X_MAPPED_FROM` bytes or more keeps the capacity of `x_mapped_capacity`, above glibc's largest
-//! mmap threshold: shrunk to its exact length (28-31 MiB of TBLASTX `-subject`'s lists at 8 threads,
-//! the laptop on 2026-12-25), its free later raised glibc's threshold to its size, and from then on every array
-//! below that size, the linking kernels' included, came from the arenas of the threads, which keep
-//! freed space for their own thread (`utils/x_mapped.rs`; `sum_stats_linking/x_link_scratch.rs`).
+//! mmap threshold: shrunk to its exact length (28-31 MiB of TBLASTX `-subject`'s lists at 8
+//! threads, the laptop on 2026-12-25), its free later raised glibc's threshold to its size, and
+//! from then on every array below that size, the linking kernels' included, came from the arenas
+//! of the threads, which keep freed space for their own thread (`utils/x_mapped.rs`;
+//! `sum_stats_linking/x_link_scratch.rs`).
 //!
 //! Measured once on 2026-10-13 (one binary; a loaded machine). massif, AP027131 x AP027133
 //! (genetic code 4, one thread), heap requested: with the cut the peak is 107.3 MiB in the

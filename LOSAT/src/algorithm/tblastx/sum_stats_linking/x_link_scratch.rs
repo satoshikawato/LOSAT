@@ -22,10 +22,10 @@
 //! glibc's largest mmap threshold, so that it is mapped and its free never raises the threshold
 //! (an array below that size comes from an arena, as before). The grid's hash map of index 0 is
 //! made per group, as before (hashbrown's table, whose capacity `x_reserve_mapped` cannot choose).
-//! The form is the same for every group
-//! size, thread count and input: the pool holds sets only while groups are linked or within its
-//! idle bound, and a set is taken and given once per group. Elsewhere than 64-bit glibc
-//! (`X_MAPPED_ALLOCATOR` false) the pool keeps nothing: every group gets a new set, as before.
+//! The form is the same for every group size, thread count and input: the pool holds sets only
+//! while groups are linked or within its idle bound, and a set is taken and given once per group.
+//! Elsewhere than 64-bit glibc (`X_MAPPED_ALLOCATOR` false) the pool keeps nothing: every group
+//! gets a new set, as before.
 
 use std::cmp::Reverse;
 use std::sync::Mutex;

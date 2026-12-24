@@ -35,7 +35,10 @@
 //! BLASTX's bucket fill, done after each build (`tblastx/lookup/x_clut_direct.rs` `X_BX_ARENAS`,
 //! its own pool with the bound of `X_BYTES`), and the lists of the joint builder of 4-letter
 //! lookup tables, done after each range of a build's step 2 and freed when its lists are made
-//! (`tblastx/lookup/x_pair_lut_wide.rs` `X_WIDE_LISTS`, that bound; `LOSAT_X_WIDEPOOL`); a
+//! (`tblastx/lookup/x_pair_lut_wide.rs` `X_WIDE_LISTS`, that bound; `LOSAT_X_WIDEPOOL`), and
+//! TBLASTX's scratch arrays of one group's linking, done after each group (whole sets of them,
+//! `tblastx/sum_stats_linking/x_link_scratch.rs` `XLinkPool`, one pool per key with the bound of
+//! `X_BYTES`); a
 //! buffer that its thread keeps from one subject to the next (the ungapped hits) is mapped but
 //! not pooled, since idle copies of it would only add to those in use. A worker that keeps its
 //! own buffer below `X_MAPPED_FROM` from one read to the next (the database blocks of BLASTN and

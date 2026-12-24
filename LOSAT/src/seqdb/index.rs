@@ -8,12 +8,14 @@
 //! (`IndexFile::entries_at`). Both forms give the same values and the same errors.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::file::{mapped_length, DbFile};
 use super::{SeqDbError, SeqType, VOLUMES_NOT_CONSTRUCTED};
 
-/// Parsed index file: the volume's summary values and its offset arrays.
-#[derive(Debug)]
+/// Parsed index file: the volume's summary values and its offset arrays. A clone shares the
+/// arrays, or the open file they are read from, with the original (`Volume::open_again`).
+#[derive(Debug, Clone)]
 pub struct IndexFile {
     /// Format version, 4 or 5.
     #[cfg(test)]
@@ -44,7 +46,7 @@ pub struct IndexFile {
 }
 
 /// Where the offset arrays of an index file start, and the mapping NCBI reads them through.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct ArrayLayout {
     path: PathBuf,
     hdr_at: u64,
@@ -57,16 +59,17 @@ struct ArrayLayout {
 }
 
 /// The three offset arrays (`num_oids + 1` entries each; the ambiguity array is empty for
-/// protein), each cut where it passes the mapping of the file (`IndexFile::parse`).
-#[derive(Debug)]
+/// protein), each cut where it passes the mapping of the file (`IndexFile::parse`); shared by the
+/// clones of the index file.
+#[derive(Debug, Clone)]
 struct HeldOffsets {
-    hdr: Vec<u32>,
-    seq: Vec<u32>,
-    amb: Vec<u32>,
+    hdr: Arc<[u32]>,
+    seq: Arc<[u32]>,
+    amb: Arc<[u32]>,
 }
 
 /// EXPERIMENT (LOSAT_X_DBIDXREAD): where the offset arrays are read from.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Offsets {
     /// Read with the file and held (`IndexFile::parse`).
     Held(HeldOffsets),
@@ -74,10 +77,11 @@ enum Offsets {
     Read(ReadOffsets),
 }
 
-/// EXPERIMENT (LOSAT_X_DBIDXREAD): the index file the arrays are read from.
-#[derive(Debug)]
+/// EXPERIMENT (LOSAT_X_DBIDXREAD): the index file the arrays are read from, open once for the
+/// clones of the index file.
+#[derive(Debug, Clone)]
 struct ReadOffsets {
-    file: DbFile,
+    file: Arc<DbFile>,
 }
 
 /// One of the three offset arrays.
@@ -144,7 +148,7 @@ pub(crate) enum HeaderField {
 /// reads there, and every field after it, comes from the memory that follows its mapping (or it
 /// faults). A field before it is known; the field itself is known when it is a string NCBI cuts
 /// at its first NUL and the bytes inside the mapping hold one (`cut`: the value ends after it).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct HeaderPast {
     field: HeaderField,
     cut: bool,
@@ -778,20 +782,21 @@ impl IndexFile {
         let mapped = MappedSlice(bytes);
         let fixed = Self::parse_fixed(&mapped, seqtype, path)?;
         let region = u64::from(fixed.num_oids) + 1;
-        let array = |at: u64| -> Result<Vec<u32>, SeqDbError> {
+        let array = |at: u64| -> Result<Arc<[u32]>, SeqDbError> {
             let held = (mapped.len().saturating_sub(at) / 4).min(region) as usize;
             let mut raw = vec![0u8; 4 * held];
             mapped.read_at(&mut raw, at)?;
-            let mut words = vec![0u32; held];
-            decode_words(&raw, &mut words);
-            Ok(words)
+            Ok(raw
+                .chunks_exact(4)
+                .map(|raw| u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]))
+                .collect())
         };
         let held = HeldOffsets {
             hdr: array(fixed.layout.hdr_at)?,
             seq: array(fixed.layout.seq_at)?,
             amb: match seqtype {
                 SeqType::Nucleotide => array(fixed.layout.amb_at)?,
-                SeqType::Protein => Vec::new(),
+                SeqType::Protein => Arc::new([]),
             },
         };
         Ok(Self::with_offsets(fixed, seqtype, Offsets::Held(held)))
@@ -810,7 +815,9 @@ impl IndexFile {
         Ok(Self::with_offsets(
             fixed,
             seqtype,
-            Offsets::Read(ReadOffsets { file }),
+            Offsets::Read(ReadOffsets {
+                file: Arc::new(file),
+            }),
         ))
     }
 
@@ -1016,7 +1023,7 @@ impl IndexFile {
     pub(super) fn held_sequence_offsets(&self) -> Option<&[u32]> {
         match &self.offsets {
             Offsets::Held(held) if held.seq.len() as u64 == u64::from(self.num_oids) + 1 => {
-                Some(&held.seq)
+                Some(&held.seq[..])
             }
             Offsets::Held(_) | Offsets::Read(_) => None,
         }

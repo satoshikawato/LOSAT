@@ -6319,8 +6319,7 @@ impl ParsedSubject {
     /// `common::database::TaxdbRun::loads_write_texts`), or the warning of a UTF8String header
     /// that its lookup reads (`scope_utf8_read`): the two loads of a sequence found by a generated
     /// id that `query_bioseq::check` refuses (`LOAD_EFFECT`, where its reports load it), and
-    /// those that a batch's prefetch leaves out (`common::database::batch_prefetch_reading`;
-    /// line RG item X7-1r).
+    /// those that a batch's prefetch leaves out (`common::database::batch_prefetch`).
     pub fn load_writes_text(&self, load_texts: bool) -> bool {
         (load_texts && self.first_source_taxid().is_some()) || self.scope_utf8_read().is_some()
     }
@@ -10074,7 +10073,7 @@ impl PrefetchAnswer {
 /// key; the one record of the prefetch answers, whose one writer is `HitLoads::note_prefetched`
 /// (RG-D pf-batch D1). No answer reads as any other answer (the subject itself, `Loaded`, or a
 /// throw) or as no prefetch, which every reader takes alike: each acts on `Shown` alone (BLASTP's
-/// `prefetched_ranks` and `check_prefetched`, the reads after a report of `HitLoads::unordered`,
+/// `check_prefetched_traceback` and `check_prefetched`, the reads after a report of `HitLoads::unordered`,
 /// `common::database::PrefetchLookups::each_shown`, and the walk's reports for the subjects that
 /// their batch's prefetch read, `HitLoads::note_batch_answer`). A subject with one such answer
 /// has it in `one`, in a slot of 24 bytes (the keys, ordinal ids or their ranks among a call's
@@ -10569,10 +10568,15 @@ pub struct CallReads {
     /// loads nothing of them there and writes that query's record ([`CallReads::held_found`]).
     pub held_found: std::collections::HashSet<(usize, HeldKey)>,
     /// The `Hit`s of the held report that the call hands on (`later`) whose Seq-align id the scope
-    /// of the query whose report's arrival makes it in the later call finds as a query, where the
-    /// call knows that scope (psiblast's and deltablast's rounds: the queries of the batch of the
-    /// first later query of another Seq-id, which makes it; empty elsewhere): `hand_held_on` loads
-    /// nothing of them ([`CallReads::later_found`]).
+    /// where the later call makes it finds as a query, where the call knows that scope: after NCBI
+    /// drops the call's batch (`dropped`), the queries of the batch of the first later query of
+    /// another Seq-id, which makes it (psiblast's and deltablast's rounds), for the call's own
+    /// `Hit`s and the carried ones; in the batch's kept scope (not `dropped`), for the carried ones
+    /// (`HeldKey::Carried`) that it still holds there ([`CallReads::makes_carried`] false), by the
+    /// making's own lookup (psiblast's PSSM query of `-in_pssm` or `-in_msa`, which the epilog's
+    /// scope holds; else the batch's queries), the call's own found ones being
+    /// [`CallReads::found`]; empty elsewhere. `hand_held_on` loads nothing of them
+    /// ([`CallReads::later_found`]).
     pub later_found: std::collections::HashSet<HeldKey>,
     pub held_made_first: bool,
     pub joins: Vec<bool>,
@@ -10805,6 +10809,15 @@ impl CallReads {
         (0..reports).filter(|&report| self.arrival_makes_held(report))
     }
 
+    /// Whether a making of the call's walk of its `reports` takes the `Hit`s that the calls
+    /// before handed on (`held_in`): the first arrival that makes the held report
+    /// ([`CallReads::held_arrivals`]), or the making as the walk enters the call's first batch
+    /// ([`CallReads::held_made_first`]). Else they are still held where the call hands the
+    /// report on (`HitLoads::hand_held_on`, [`CallReads::later_found`]).
+    pub fn makes_carried(&self, reports: usize) -> bool {
+        reports > 0 && (self.held_made_first || self.held_arrivals(reports).next().is_some())
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360
     /// Whether the scope of the arrival of report `at`, which makes the held report, finds a
     /// query for its `Hit` `hit` ([`CallReads::held_found`]): the walk leaves it out of its loads.
@@ -10812,8 +10825,11 @@ impl CallReads {
         !self.held_found.is_empty() && self.held_found.contains(&(at, hit))
     }
 
-    /// Whether the scope of the arrival that makes the held report that the call hands on finds a
-    /// query for its `Hit` `hit` ([`CallReads::later_found`]): the prediction loads nothing of it.
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3289-3299
+    /// Whether the scope where a later call makes the held report that the call hands on finds a
+    /// query for its `Hit` `hit` ([`CallReads::later_found`]): NCBI resolves the `Hit`'s Seq-align
+    /// id in what that scope holds before it asks a loader, so the prediction loads nothing of it,
+    /// a carried `Hit` in the batch's kept scope too.
     fn later_found(&self, hit: HeldKey) -> bool {
         !self.later_found.is_empty() && self.later_found.contains(&hit)
     }
@@ -12070,12 +12086,13 @@ impl HitLoads {
     /// `loaded`), or the exception of a load that throws (no holder written), after which the
     /// report's later `Hit`s load nothing where the throw fails the report
     /// ([`AfterThrow::ends_report`]) and each loads its own Seq-align id where the `Hit`'s `catch`
-    /// writes it (the Bioseq's build alone throws); a `Hit` whose Seq-align id the scope of that
-    /// arrival finds as a query loads nothing (`CallReads::later_found`, where the call knows that
-    /// scope; as `make_held` there), nor a found one (`CallReads::found`) where the later call
-    /// makes the report in the batch's scope (not `CallReads::dropped`), which finds what the batch
-    /// found. The arrival's walk refuses a `Hit` for which it gives another sequence than written
-    /// and fails the report at the first throw that fails it there.
+    /// writes it (the Bioseq's build alone throws); a `Hit` whose Seq-align id the scope where the
+    /// report is made finds as a query loads nothing (`CallReads::later_found`, where the call
+    /// knows that scope; as `make_held` there), nor a found one of the call's own
+    /// (`CallReads::found`) where the later call makes the report in the batch's scope (not
+    /// `CallReads::dropped`), which finds what the batch found (a carried one that it finds is in
+    /// `later_found`). The arrival's walk refuses a `Hit` for which it gives another sequence than
+    /// written and fails the report at the first throw that fails it there.
     ///
     /// Returns the call's subjects (with their copies) whose `Hit` that making loads as itself or
     /// as another sequence after NCBI drops the call's batch (`CallReads::making_reads`): read by
@@ -12116,9 +12133,10 @@ impl HitLoads {
                 HeldKey::Key(key) => parsed(key),
                 HeldKey::Carried(carried) => call.held_in[carried].subject.as_deref(),
             };
-            // The scope of the arrival that makes the report finds a query for the id
-            // (`CallReads::later_found`): nothing of it is loaded there, and the report writes
-            // that query's record (`held_report::MadeRecord`), whatever the call writes now.
+            // The scope where the report is made finds a query for the id
+            // (`CallReads::later_found`; a carried `Hit` in the batch's kept scope too): nothing
+            // of it is loaded there, nothing thrown, and the report writes that query's record
+            // (`held_report::MadeRecord`), whatever the call writes now.
             let (Some((run, made)), Some(subject)) = (made.as_mut(), subject) else {
                 continue;
             };

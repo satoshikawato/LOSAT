@@ -215,3 +215,47 @@ fn the_rerun_command_keeps_the_options_and_no_pssm_file() {
     };
     assert_eq!(format!("{rerun:?}"), format!("{blastp:?}"));
 }
+
+/// A receiver of side files that keeps the names of the files it takes.
+#[derive(Default)]
+struct Received(std::sync::Mutex<Vec<Vec<u8>>>);
+
+impl crate::report::run_files::FileReceiver for Received {
+    fn receive(&self, name: &[u8], _bytes: &[u8]) -> io::Result<()> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(name.to_vec());
+        Ok(())
+    }
+}
+
+// The sink of a format's run alone for its error (`ReportOutputs::alone_stop_errors`) is of the
+// kind of the format's (review RV-PORTS0 M6 of line RG-XT X7-2h): a receiver of the side files of
+// outfmt 13 and 14 (`OutputSink::Files`) gives one of the same `-out`, whose side files reach no
+// one (the format's own receiver takes those of the call); a writer gives a writer.
+#[test]
+fn the_sink_of_a_run_alone_keeps_the_kind_of_the_formats() {
+    use crate::report::blast_xml2::{SideFileSink, SideFiles, Xml2Kind};
+    let received = std::sync::Arc::new(Received::default());
+    let mut master = Vec::new();
+    let files = OutputSink::Files(&mut master, SideFileSink::new("results", received.clone()));
+    let mut scratch = Vec::new();
+    let alone = alone_sink(&files, &mut scratch);
+    let side = alone.side_files().expect("a receiver of side files");
+    assert_eq!(side.out(), std::path::Path::new("results"));
+    let mut alone_files = side.side_files(Xml2Kind::Files14);
+    alone_files.write_file(1, b"<a/>").unwrap();
+    assert_eq!(alone_files.listed(1), b"results_1.xml");
+    assert!(
+        received.0.lock().unwrap().is_empty(),
+        "the run alone's side file"
+    );
+    let mut own = files.side_files().unwrap().side_files(Xml2Kind::Files14);
+    own.write_file(1, b"<a/>").unwrap();
+    assert_eq!(*received.0.lock().unwrap(), [b"results_1.xml".to_vec()]);
+    let mut writer = Vec::new();
+    let mut scratch = Vec::new();
+    let alone = alone_sink(&OutputSink::Writer(&mut writer), &mut scratch);
+    assert!(matches!(alone, OutputSink::Writer(_)));
+}

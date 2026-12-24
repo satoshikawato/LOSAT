@@ -2308,9 +2308,9 @@ impl QueryIndex {
 /// `query_batch_tests`' `two_handles_whose_hashes_are_equal_are_two_bioseqs` share their `FxHash`,
 /// as do those of the rows `db.ppn.*.fxhash.*`). It keeps the handles of the first records of their
 /// own keys in a list in the records' order (`first_records` beside `first_forms`, each form after
-/// its length, one after another in blocks that never grow, [`FormBlocks`]: added with no lookup,
-/// as every record of distinct ids adds its handles, written once and never copied, and compared
-/// byte for byte), and only the first record of each other handle in a
+/// its length, one after another in blocks whose room never changes, [`FormBlocks`]: added with
+/// no lookup, as every record of distinct ids adds its handles, never copied to grow, and
+/// compared byte for byte), and only the first record of each other handle in a
 /// table (`others`: a record adds to it only where an earlier record holds its own key by another
 /// handle), found by a key of the form and confirmed by the form, as `AddedHandles` keeps its
 /// handles. The handles come made, once a record, by the records' one reader
@@ -2408,14 +2408,16 @@ impl<'s> HandlesBefore<'s> {
 }
 
 /// The forms of [`QueryHandles`]' list, each after its length (LEB128), one after another in blocks
-/// that never grow: a form that does not fit the last block opens a new block with room for it and
-/// for at least an eighth of the forms before. So a form is written once and never copied; the
-/// room left unused is at most an eighth of the forms' bytes in the last block and, in each block
-/// before, less than the form that opened the next; and a store that takes another's forms takes
-/// its blocks (`append`), whose last one gives back its unused room first (`seal`). (One buffer
-/// that grew by an eighth copied its forms at each growth: 2.56 MB allocated for the 255 kB of
-/// forms of a batch of 10,000 records, pdaccn of the item's p4ab, whose peak RSS rose by about
-/// 1 MiB with them where the live heap at the peak was dev's.)
+/// whose room is set when they open and never changes: a form that does not fit the last block
+/// opens a new one with room for it and for at least an eighth of the forms before, and the forms
+/// of a store that another takes (`append`) go to its last block where they all fit, else to one
+/// new block with room for them and for at least an eighth of its forms. So no block is copied to
+/// grow: a form is written once into its store, and once more into the run's store that takes it;
+/// the room left unused is at most an eighth of the forms' bytes in the last block and, in each
+/// block before, less than what did not fit it. (One buffer that grew by an eighth copied its forms
+/// at each growth: 2.56 MB allocated for the 255 kB of forms of a batch of 10,000 records, pdaccn
+/// of the item's p4ab, whose peak RSS rose by about 1 MiB with them where the live heap at the peak
+/// was dev's.)
 #[derive(Clone, Debug, Default)]
 struct FormBlocks {
     blocks: Vec<Vec<u8>>,
@@ -2489,7 +2491,8 @@ impl FormBlocks {
         (&block[at..end], next)
     }
 
-    /// The place where a form that opens a block after these would begin.
+    /// The place where a form that opens a block after these would begin: after the last form.
+    #[cfg(test)]
     fn end(&self) -> FormPlace {
         FormPlace {
             block: self.blocks.len(),
@@ -2497,20 +2500,30 @@ impl FormBlocks {
         }
     }
 
-    /// Gives back the room of the last block that no form takes (a store that takes no more forms).
-    fn seal(&mut self) {
-        if let Some(last) = self.blocks.last_mut() {
-            last.shrink_to_fit();
+    /// Writes the forms of `other` after these, in their order, into the last block where they all
+    /// fit, else into one new block with room for them and for at least an eighth of these
+    /// ([`FormBlocks`]); the place where the first begins (`None`: `other` has none).
+    fn append(&mut self, other: &FormBlocks) -> Option<FormPlace> {
+        if other.len == 0 {
+            return None;
         }
-    }
-
-    /// Takes the blocks of `other`, after these, as they are (no form is copied); `other`'s first
-    /// form begins at `end` of these.
-    fn append(&mut self, mut other: FormBlocks) {
-        other.seal();
-        self.seal();
+        if !self
+            .blocks
+            .last()
+            .is_some_and(|block| block.capacity() - block.len() >= other.len)
+        {
+            self.blocks
+                .push(Vec::with_capacity(other.len.max(self.len / 8)));
+        }
+        let block = self.blocks.len() - 1;
+        let last = &mut self.blocks[block];
+        let at = last.len();
+        // Each block holds whole forms: theirs one after another are the forms in order.
+        for forms in &other.blocks {
+            last.extend_from_slice(forms);
+        }
         self.len += other.len;
-        self.blocks.append(&mut other.blocks);
+        Some(FormPlace { block, at })
     }
 
     /// The bytes of room that the blocks hold (`Vec::capacity`), for the tests of the room.
@@ -2684,7 +2697,7 @@ impl QueryHandles {
     }
 
     /// Adds the handles of `part`, a store of the records after these
-    /// (`query_batch::QueryScope::absorb`): its forms' blocks as they are ([`FormBlocks::append`]).
+    /// (`query_batch::QueryScope::absorb`): its forms in one run ([`FormBlocks::append`]).
     pub(crate) fn absorb(&mut self, part: QueryHandles) {
         debug_assert!(
             self.first_records.last() <= part.first_records.first()
@@ -2697,13 +2710,13 @@ impl QueryHandles {
         );
         let entries = self.first_records.len();
         self.first_records.extend_from_slice(&part.first_records);
-        let mut place = self.first_forms.end();
-        self.first_forms.append(part.first_forms);
-        for at in entries..self.first_records.len() {
-            if at.is_multiple_of(FORM_MARK) {
-                self.marks.push(place);
+        if let Some(mut place) = self.first_forms.append(&part.first_forms) {
+            for at in entries..self.first_records.len() {
+                if at.is_multiple_of(FORM_MARK) {
+                    self.marks.push(place);
+                }
+                place = self.first_forms.read(place).1;
             }
-            place = self.first_forms.read(place).1;
         }
         for other in &part.other_records {
             let form = &part.other_forms[other.start..other.end];

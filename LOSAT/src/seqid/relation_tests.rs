@@ -591,10 +591,10 @@ fn query_handles_find_every_form_past_their_marks() {
 // The forms of the store's list of first records (`FormBlocks`; the p4ab of line RG-XT item
 // pp-names-distinct-bioseq at c1f7c88f5c: its buffer grew by an eighth and copied its forms at each
 // growth, 2.56 MB allocated for 255 kB of forms of 10,000 records): each form is written once, into
-// a block that never grows or moves, and is read back from its place, block after block; the room
-// left unused is at most an eighth of the forms' bytes and the tails that the forms opening new
-// blocks left; a store that takes another's blocks moves them (their bytes stay where they were)
-// and both last blocks give back their unused room.
+// a block whose room never changes and which never moves, and is read back from its place, block
+// after block; the room left unused is at most an eighth of the forms' bytes and the tails of the
+// full blocks. A store that takes another's forms writes them in one run, into one new block with
+// room for them and an eighth of its own forms, or into its last block where they all fit.
 #[test]
 fn form_blocks_write_each_form_once() {
     // Lengths 1 to 150: one and two bytes of LEB128 length.
@@ -628,44 +628,56 @@ fn form_blocks_write_each_form_once() {
         );
     }
     assert!(blocks.blocks.len() > 10, "the forms opened blocks");
-    let read_all = |blocks: &FormBlocks, places: &[FormPlace]| {
-        let mut place = places[0];
-        for (form, &at) in forms.iter().zip(places) {
-            let (read, next) = blocks.read(place);
-            assert_eq!(read, form.as_slice(), "{at:?}");
+    // The forms one after another from `place`, then the place after the last.
+    let read_on = |store: &FormBlocks, mut place: FormPlace, forms: &[&[u8]]| {
+        for form in forms {
+            let (read, next) = store.read(place);
+            assert_eq!(read, *form, "{place:?}");
             place = next;
         }
-        assert_eq!(place, blocks.end());
+        place
     };
-    read_all(&blocks, &places);
+    let all: Vec<&[u8]> = forms.iter().map(Vec::as_slice).collect();
+    assert_eq!(read_on(&blocks, places[0], &all), blocks.end());
+    for (&place, form) in places.iter().zip(&all) {
+        assert_eq!(blocks.read(place).0, *form);
+    }
+    // The run's store takes the forms of its batches' stores (`QueryHandles::absorb`).
+    let later = b"a later batch's form".as_slice();
+    let mut small = FormBlocks::default();
+    small.push(later);
     let mut run = FormBlocks::default();
-    run.push(b"the run's first form");
-    let moved: Vec<*const u8> = blocks.blocks.iter().map(|block| block.as_ptr()).collect();
-    let start = run.end();
-    let len = run.len + blocks.len;
-    run.append(blocks);
-    assert_eq!(run.len, len);
-    for (block, &bytes) in run.blocks[start.block..]
+    assert_eq!(run.append(&FormBlocks::default()), None, "no forms");
+    let first = run.append(&blocks).expect("forms");
+    assert_eq!(first, FormPlace { block: 0, at: 0 });
+    assert_eq!(run.blocks[0].capacity(), blocks.len, "room for them alone");
+    let second = run.append(&small).expect("forms");
+    assert_eq!(second, FormPlace { block: 1, at: 0 });
+    assert_eq!(
+        run.blocks[1].capacity(),
+        blocks.len / 8,
+        "room for them and an eighth of the forms before"
+    );
+    let room: Vec<(*const u8, usize)> = run
+        .blocks
         .iter()
-        .zip(&moved[..moved.len() - 1])
-    {
-        assert_eq!(block.as_ptr(), bytes, "a block taken as it is");
+        .map(|block| (block.as_ptr(), block.capacity()))
+        .collect();
+    let third = run.append(&small).expect("forms");
+    assert_eq!(
+        third,
+        FormPlace {
+            block: 1,
+            at: small.len
+        },
+        "where they all fit"
+    );
+    for (block, &(bytes, cap)) in run.blocks.iter().zip(&room) {
+        assert_eq!((block.as_ptr(), block.capacity()), (bytes, cap));
     }
-    for block in [
-        &run.blocks[start.block - 1],
-        run.blocks.last().expect("blocks"),
-    ] {
-        assert_eq!(
-            block.capacity(),
-            block.len(),
-            "a last block's room given back"
-        );
-    }
-    places
-        .iter_mut()
-        .for_each(|place| place.block += start.block);
-    assert_eq!(places[0], start);
-    read_all(&run, &places);
+    assert_eq!(run.len, blocks.len + 2 * small.len);
+    assert_eq!(read_on(&run, first, &all), second);
+    assert_eq!(read_on(&run, second, &[later, later]), run.end());
 }
 
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and

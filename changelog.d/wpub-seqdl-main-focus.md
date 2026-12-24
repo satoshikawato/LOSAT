@@ -11,4 +11,4 @@
   label or an input's card no longer focuses it. In the Alignments, Cancel and Try again no longer
   run into the words before them ("…was cancelled.Try again"). The focus ring around a place that
   holds the focus no longer touches its letters or its border: a Range's label (also after Next
-  Match, Previous Match or First Match), the Results heading, a notice, an input's card.
+  Match, Previous Match or First Match), the Results heading, an input's card.

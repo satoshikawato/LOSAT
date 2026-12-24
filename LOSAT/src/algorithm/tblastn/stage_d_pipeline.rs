@@ -2158,9 +2158,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 .collect::<Result<Vec<_>>>()?;
             // LOSAT_X_TBNREDOLPT's rule is `parallel_redo`'s: this query batch is redone on the
             // pool, every chunk in the LPT form below.
-            if x_tbn_redo_lpt() {
-                crate::utils::xreach::x_reach!("LOSAT_X_TBNREDOLPT", true);
-            }
+            x_mark_tbn_redo_lpt(true);
             let batch_size = pool.threads().saturating_mul(32).max(64);
             for (chunk, batch) in preliminary_lists.chunks(batch_size).enumerate() {
                 let first = chunk * batch_size;
@@ -2260,9 +2258,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
         // match, or the Smith-Waterman redo of e-value mode: the redo runs here, in stream order,
         // the reference side of LOSAT_X_TBNREDOLPT's rule (`parallel_redo`).
         #[cfg(feature = "parallel")]
-        if x_tbn_redo_lpt() {
-            crate::utils::xreach::x_reach!("LOSAT_X_TBNREDOLPT", false);
-        }
+        x_mark_tbn_redo_lpt(false);
         for (index, (context, oid, list)) in preliminary_lists.into_iter().enumerate() {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3383-3427,3525-3736
             // Each list in stream order: the early termination test on its best e-value against
@@ -2694,6 +2690,18 @@ unsafe impl<S: Send> Send for XRedoWorker<S> {}
 fn x_tbn_redo_lpt() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNREDOLPT"))
+}
+
+// No NCBI counterpart: records the side of LOSAT_X_TBNREDOLPT's rule (`parallel_redo`) that a
+// query batch took; it does not change any value NCBI computes.
+/// EXPERIMENT (LOSAT_X_TBNREDOLPT): the reach mark, once per query batch at the choice of
+/// `parallel_redo`: `pool` when the batch is redone on the search pool (the LPT form), not when
+/// it is redone in stream order on the calling thread. Nothing is marked with the switch off.
+#[cfg(feature = "parallel")]
+fn x_mark_tbn_redo_lpt(pool: bool) {
+    if x_tbn_redo_lpt() {
+        crate::utils::xreach::x_reach!("LOSAT_X_TBNREDOLPT", pool);
+    }
 }
 
 // No NCBI counterpart: the order in which the threads take a chunk's matches; it changes no value

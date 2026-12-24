@@ -6,7 +6,7 @@
 import { expect, type Dialog, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { navigate, reload } from './support/navigate';
-import { described, openSearch, paste, program, submit, waitStatus } from './support/search';
+import { described, openFiles, openSearch, paste, program, submit, waitStatus } from './support/search';
 
 test.setTimeout(120_000);
 
@@ -138,6 +138,47 @@ test('Back and Forward give the focus back to the place that held it: an input\'
   await page.keyboard.press('Shift+Tab');
   await expect(page.getByTestId('job-title')).toBeFocused();
   await expect(card).not.toHaveAttribute('tabindex');
+});
+
+test('Back gives the focus back to a text box of an input\'s card that scrolls, and the box stays a Tab stop (WA2-AX-04, WA2-AX-08)', async ({
+  page,
+}) => {
+  // 480 px wide: a card's "First lines" box with a 6,000-letter line scrolls sideways (scroll-focus: tabindex 0).
+  await page.setViewportSize({ width: 480, height: 800 });
+  await openSearch(page);
+  await program(page, 'blastn');
+  await page.getByTestId('tab-results').click();
+  await expectTab(page, 'results');
+  await page.goBack();
+  await expectTab(page, 'search');
+  const line = 'ACGT'.repeat(1500);
+  await openFiles(page, 'query', [{ name: 'long.fa', text: `>long one line\n${line}\n>second\n${line}\n` }]);
+  const card = page.getByTestId('query-source-0');
+  const firstLines = card.locator('summary', { hasText: 'First lines' });
+  await firstLines.click();
+  const box = page.getByTestId('query-source-0-head');
+  await expect(box).toHaveAttribute('tabindex', '0');
+  await firstLines.focus();
+  await page.keyboard.press('Tab');
+  await expect(box).toBeFocused();
+
+  // Forward hides the box (it scrolls no more and is no stop); Back gives it the focus again (in WebKit by holdFocus,
+  // as the box is a stop again only after the next layout).
+  await page.goForward();
+  await expectTab(page, 'results');
+  await expect(page.getByTestId('results-heading')).toBeFocused();
+  await page.goBack();
+  await expectTab(page, 'search');
+  await expect(box).toBeFocused();
+  await expect(box).toHaveAttribute('tabindex', '0');
+  // The focus moves on, and the box keeps the stop that it has as it scrolls: Tab from "First lines" reaches it again.
+  await page.keyboard.press('Tab');
+  await expect(box).not.toBeFocused();
+  await expect(box).toHaveAttribute('tabindex', '0');
+  await expect(box).not.toHaveAttribute('data-held-focus');
+  await firstLines.focus();
+  await page.keyboard.press('Tab');
+  await expect(box).toBeFocused();
 });
 
 test('the tab buttons and the arrow keys keep one Results entry, and a reload opens the Search tab', async ({ page }) => {

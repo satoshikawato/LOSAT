@@ -190,6 +190,26 @@ describe('holdFocus', () => {
     expect(hidden.listeners).toBe(0);
   });
 
+  it('leaves a tabindex that another owner gave the element while it held the focus (a text box that scrolls: tabindex 0)', () => {
+    const box = holder(false);
+    holdFocus(asElement(box));
+    expect(box.getAttribute('tabindex')).toBe('-1');
+    // scroll-focus finds that the box scrolls, after the next layout: it is a Tab stop of its own.
+    box.setAttribute('tabindex', '0');
+    box.blur(other);
+    expect(box.getAttribute('tabindex')).toBe('0');
+    expect(box.hasAttribute('data-held-focus')).toBe(false);
+    expect(box.listeners).toBe(0);
+    // The same when a press, not the focus moving on, ends the hold.
+    const pressed = holder(false);
+    holdFocus(asElement(pressed));
+    pressed.setAttribute('tabindex', '0');
+    pressed.press();
+    expect(pressed.getAttribute('tabindex')).toBe('0');
+    expect(pressed.hasAttribute('data-held-focus')).toBe(false);
+    expect(pressed.listeners).toBe(0);
+  });
+
   it("leaves an element's own tabindex as it is, and its own ring", () => {
     const region = holder(true, '0');
     holdFocus(asElement(region));

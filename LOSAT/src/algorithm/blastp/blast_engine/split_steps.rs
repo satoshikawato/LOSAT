@@ -100,11 +100,12 @@ pub(super) fn subjects_in_hand(subject_source: BlastpSubjectSource<'_>) -> bool 
 
 /// The form of a stop of the query batch whose first searched query is `query`: NCBI stops in the
 /// search of the batch after it has printed the reports of the batches before (blastp_app.cpp:
-/// 257-276, cited in `search`), the batch's failure (`ErrorAfterBatchReports::of_batch`, which
-/// names the batch for `search`). psiblast searches one query at a time
-/// and NCBI stops in the query's round 1 (it splits that round too), after the rounds of the
-/// queries before: every round of a query makes the same chunks, so a later round never reaches a
-/// stop, and the stop of the query's search is the plain error.
+/// 257-276, cited in `search_after_formatter`), the batch's failure
+/// (`ErrorAfterBatchReports::of_batch`, which names the batch for `search_after_formatter`).
+/// psiblast searches one query at a time and NCBI stops in the query's round 1 (it splits that
+/// round too), after the rounds of the queries before: every round of a query makes the same
+/// chunks, so a later round never reaches a stop, and the stop of the query's search is the plain
+/// error.
 pub(super) fn batch_failure(
     args: &ResolvedBlastpArgs,
     query: usize,

@@ -770,18 +770,18 @@ pub(super) fn request_space(
 /// The run's error at the query batch `batch` of `batches` (`rps_search`), the one owner of a
 /// batch's failure. NCBI reads, writes the search strategy request of, searches and reports one
 /// batch before it reads the next, so a failure of a batch ends the run after the reports of the
-/// batches before it (without the epilog; for the first batch after the outfmt 0 prolog) and
-/// after that batch's reader messages and request: the batch's (`ErrorAfterBatchReports`, named
-/// by its first query), whose batches before blastp's driver searches again and reports alone
-/// (`search`), as in RPSTBLASTN's `replay`. That is every failure of a batch's search: NCBI's
-/// error of its own (a profile volume's sequence file that the batch's traceback reads,
-/// `ProfileLetters`: `BLAST Database error`, exit status 2; the traceback fails before the
-/// batch's Seq-aligns, so NCBI read none of its headers) and LOSAT's refusal of a step that
-/// NCBI's search of the batch meets (`RpsVolumeResults::batches`: the query's batch, or for a
-/// refusal of the volume the first batch with a valid query); and every refusal of its reports,
-/// which NCBI meets at them: a merge that compared a Seq-align without its E-value
-/// (`merge_evalue_absent_refusal`), a profile that the reports would not find or NCBI's error of
-/// a header that they read (`report_ordinal_ids`).
+/// batches before it (without the epilog; for the first batch after the outfmt 0 prolog) and after
+/// that batch's reader messages and request: the batch's (`ErrorAfterBatchReports`, named by its
+/// first query), whose batches before blastp's driver searches again and reports alone
+/// (`search_after_formatter`), as in RPSTBLASTN's `replay`. That is every failure of a batch's
+/// search: NCBI's error of its own (a profile volume's sequence file that the batch's traceback
+/// reads, `ProfileLetters`: `BLAST Database error`, exit status 2; the traceback fails before the
+/// batch's Seq-aligns, so NCBI read none of its headers) and LOSAT's refusal of a step that NCBI's
+/// search of the batch meets (`RpsVolumeResults::batches`: the query's batch, or for a refusal of
+/// the volume the first batch with a valid query); and every refusal of its reports, which NCBI
+/// meets at them: a merge that compared a Seq-align without its E-value
+/// (`merge_evalue_absent_refusal`), a profile that the reports would not find or NCBI's error of a
+/// header that they read (`report_ordinal_ids`).
 #[cold]
 #[inline(never)]
 fn batch_report_error(

@@ -12831,8 +12831,8 @@ impl HitLoads {
     }
 
     /// Whether a subject of the reports given may be read by no load ([`HitLoad::Unread`]: one
-    /// that only the reports after the run's end, or the `Hit`s after one that threw, show, or no
-    /// row of which reads it): where it is false, every load answer is another, so a caller that
+    /// that only the reports after the run's end, or the `Hit`s after one that threw, show, or one
+    /// whose lookup throws and no row of which reads it): where it is false, every load answer is another, so a caller that
     /// asks each subject's answer only for such subjects asks nothing
     /// (`common::database::RunReads`).
     pub fn leaves_unread(&self) -> bool {

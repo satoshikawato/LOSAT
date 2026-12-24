@@ -677,6 +677,17 @@ struct SourceShown {
     oid: Option<crate::seqdb::Oid>,
 }
 
+impl SourceShown {
+    /// Whether each load of the shown subject throws (`ParsedSubject::lookup_throws`, which
+    /// `thrown_loads` takes): a run's subject is a shown subject's (`run_parsed`; `in_hit` keeps
+    /// its lookup) or one that no Bioseq holds, whose loads do not throw.
+    fn load_throws(&self) -> bool {
+        self.parsed
+            .as_deref()
+            .is_some_and(|parsed| parsed.lookup_throws().is_some())
+    }
+}
+
 /// The values of each source as the writers show them, checked as the search programs check the
 /// subjects that their reports show, and the refusals of the subjects' description lines and of
 /// the hits' writer groups. `shows` is the database, whether the subjects are protein, whether
@@ -1640,11 +1651,7 @@ pub(super) fn print_object(
             (!prefetched).then_some(&mut first_load as &mut dyn FnMut() -> io::Result<()>),
         );
     let loads = HitLoads::default();
-    // Whether the load of a subject that the report shows throws (`thrown_loads`), decided once
-    // for the object: only then are a query's loads its own; every other report reads `loads`.
-    let shown_throws = shown
-        .iter()
-        .any(|shown| shown.parsed.as_deref().is_some_and(load_throws));
+    let shown_throws = shown.iter().any(SourceShown::load_throws);
     let ReportParts {
         mut blastn_report,
         blastn_queries,
@@ -1926,9 +1933,10 @@ pub(super) fn print_object(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1881, 1950-1981
 /// The loads of a query's subjects whose lookup throws on the id (`SubjectSource::load_throws`),
 /// by run of `run_parsed` (the subjects of the query's runs, `run_values`), for `print_object`
-/// where a subject that the report shows has one (`load_throws`): the writers end the run where
-/// the alignments load one (`x_pairwise_par::alignment_end`) or write NCBI's skipped line in its
-/// place, as the search programs do where the prefetch fails (`AfterThrow`).
+/// where a subject that the report shows has one (`SourceShown::load_throws`, decided once for
+/// the object; every other query's report reads the object's `HitLoads::default`): the writers
+/// end the run where the alignments load one (`x_pairwise_par::alignment_end`) or write NCBI's
+/// skipped line in its place, as the search programs do where the prefetch fails (`AfterThrow`).
 fn thrown_loads(run_parsed: &[Option<Arc<ParsedSubject>>]) -> HitLoads {
     HitLoads::of_throws(
         run_parsed
@@ -1936,13 +1944,6 @@ fn thrown_loads(run_parsed: &[Option<Arc<ParsedSubject>>]) -> HitLoads {
             .enumerate()
             .filter_map(|(run, parsed)| Some((run, parsed.as_deref()?.lookup_throws()?))),
     )
-}
-
-/// Whether each load of the subject `parsed` throws (`ParsedSubject::lookup_throws`, which
-/// `thrown_loads` takes): a run's subject is a shown subject's (`run_parsed`; `in_hit` keeps
-/// its lookup), or one that no Bioseq holds, whose loads do not throw.
-fn load_throws(parsed: &ParsedSubject) -> bool {
-    parsed.lookup_throws().is_some()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494

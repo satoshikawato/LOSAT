@@ -667,10 +667,7 @@ fn a_refusal_names_the_query_or_the_subject_it_refuses() {
         };
         (
             refused(render_queries(set, Text::held())),
-            refused(
-                render_subjects(&[entry.choice().1], false, Text::held())
-                    .map(|(rendered, _)| rendered),
-            ),
+            refused(render_subjects(&[entry.choice().1], false, Text::held())),
         )
     };
     let id = "id { local str \"Subject_1\" }";

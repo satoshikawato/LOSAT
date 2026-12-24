@@ -4,3 +4,9 @@
   a doubled `Error:`); and `blastp`, `psiblast`, `rpsblast`, `rpstblastn`, `tblastn` and `deltablast` write the alias
   file's warning about its list before that error where the alias file has `NSEQ` and `LENGTH` (they wrote none), and
   `rpsblast` writes all three of NCBI's warnings where the alias file has neither (it wrote two).
+- Over an alias file whose `SEQIDLIST` NCBI BLAST+ builds at the search's first request of sequences (`NSEQ` and
+  `LENGTH` given), the alias file's warning about its list now comes where NCBI BLAST+ 2.17.0 writes it: before the
+  error of a sequence file that cannot be read (`blastp`, `psiblast`, `tblastn` and `tblastx`, and `deltablast` with
+  more than one thread, wrote the error alone), and not before an error of the search's set-up (`blastn` and `tblastx`
+  wrote it before `The average subject length is too short`); `tblastx` over such a database whose sequences cannot be
+  read and whose average length is 0 now reports the length error, as NCBI BLAST+ does (it reported the read's error).

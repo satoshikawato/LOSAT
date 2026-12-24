@@ -1,0 +1,5 @@
+TITLE nsh
+DBLIST npig
+SEQIDLIST dpigsl.txt
+NSEQ 100
+LENGTH 72

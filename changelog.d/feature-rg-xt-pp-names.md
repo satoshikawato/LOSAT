@@ -12,9 +12,12 @@
   Unchanged, the pair is still one sequence (the second is read in the first record's letters, as in
   NCBI) for an exact Seq-id repeat, two Seq-ids differing only in the letter case of the name
   (`gb|X.1|KCNA` then `gb|X.1|kcna`), `gb|AB123456.1|` then `emb|AB123456.1|` (both unnamed; same
-  for `KCW99999.1`), and `pat|US|RE33188|1` then `pgp|US|RE33188|1`. Records with several Seq-ids
-  follow the same rule for each id; one whose best Seq-id (by which NCBI reads it) has an earlier
-  record's accession under another name or Seq-id type kept separate while another of its ids is an
-  earlier record's (e.g. `>gb|X.1|KCNA|ref|NP_000001.1|NA` then `>gb|X.1|KCNB|ref|NP_000001.1|NA`)
-  now gets LOSAT's existing [partial Seq-id match](docs/manual/src/refusals-edge-cases.md) refusal
-  (exit status 1 with LOSAT's message), where LOSAT read it as a repeat before.
+  for `KCW99999.1`), and `pat|US|RE33188|1` then `pgp|US|RE33188|1`. Among records with several
+  Seq-ids, `>gi|5|gb|X.1|KCNA` then `>gi|6|gb|X.1|KCNB` is now two sequences (the second searched
+  with its own letters, as in NCBI; LOSAT refused the run before), while `>gi|5|gb|X.1|KCNA` then
+  `>gi|5|gb|X.1|KCNB` is still one sequence, as in NCBI (which reads a record by its best Seq-id,
+  here `gi|5` for both). A record with several Seq-ids whose best Seq-id has an earlier record's
+  accession under another name or Seq-id type kept separate while another of its ids is an earlier
+  record's (e.g. `>gb|X.1|KCNA|ref|NP_000001.1|NA` then `>gb|X.1|KCNB|ref|NP_000001.1|NA`) now gets
+  LOSAT's existing [partial Seq-id match](docs/manual/src/refusals-edge-cases.md) refusal (exit
+  status 1 with LOSAT's message), where LOSAT read it as a repeat before.

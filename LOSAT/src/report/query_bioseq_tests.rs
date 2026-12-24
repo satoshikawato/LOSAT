@@ -4163,8 +4163,9 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
 // (`FoundShown::scopes_take_other_letters`) where the round makes a PSSM, with a plain refusal
 // (no `AfterRoundReport`: the error ends the call before the round's reports, as both parents of
 // the merge refused such a call), and passes it where it makes none; the same letters, of other
-// queries too, pass. outfmt 5's walk notes a find of several queries as NCBI's batches take it
-// (`FoundShown::several_span`, decision KB-84-2011-B1), and the comparison reads that note.
+// queries too, pass. outfmt 5's walk notes a find of several queries as the sequence's first
+// lookup takes it among the queries that NCBI's scope holds there (`FoundShown::several_span`,
+// decision KB-84-2011-B1), and the comparison reads that note.
 #[test]
 fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -4230,10 +4231,11 @@ fn a_split_walk_refuses_a_pssm_whose_letters_the_two_scopes_take_apart() {
         (checked, seen)
     };
     // From the second batch's query: outfmt 5's scope of the run finds two of the first batch's
-    // queries, the table's scope of the batch none. outfmt 5's walk notes the first batch's pick
-    // of the two (`gb|AAQ00002.2|`, item b5-2's rule within one batch; decision KB-84-2011-B1),
-    // the table's nothing: in a round that makes a PSSM, the two scopes take other letters, and
-    // the call is refused in the words of both scopes, after the notes.
+    // queries, the table's scope of the batch none. The sequence's first lookup is at this
+    // report, where NCBI's scope holds both batches: outfmt 5's walk notes item b5-2's pick among
+    // the queries held there (`gb|AAQ00002.2|`; decision KB-84-2011-B1), the table's nothing: in
+    // a round that makes a PSSM, the two scopes take other letters, and the call is refused in the
+    // words of both scopes, after the notes.
     let found = |seen: &FoundShown, scope| seen.numbered_from(0).in_scope(scope).of(3, 1).is_some();
     for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
         let (refused, seen) = checked(3, search_reads);

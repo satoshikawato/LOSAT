@@ -326,7 +326,8 @@ pub struct FoundShown {
 /// By the sequence's ordinal id, the run's earliest searched query whose report holds it
 /// (`first`); [`FoundShown::several_span`] takes the span that the scope holds at that report.
 /// One record per run: blastp's calls carry it from call to call (`RunRecords::first_reports`),
-/// the other programs' walks hold one [`FoundShown`] for their run's batches.
+/// the other programs' walks hold one [`FoundShown`] for their run's batches, but blastx's holds
+/// one for each of its reader batches (`ReportedSubjects` of `algorithm::blastx::database`).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FirstReports {
     first: rustc_hash::FxHashMap<u32, usize>,
@@ -876,12 +877,14 @@ impl FoundShown {
     /// [`Self::span_holder`] takes its pick of several by the one rule of item b5-2 (decision
     /// KB-84-2011-B1 of line RG-KB). Where none of those finds the sequence, NCBI keeps the
     /// sequence itself, which [`check`] refuses (nothing is noted there). outfmt 5 of psiblast
-    /// (one query a batch) and of deltablast with more than one round (one query a batch) writes
+    /// (one query a batch) and of deltablast with `-num_iterations` above 1 (one query a batch,
+    /// `deltablast_app.cpp:236-240`) writes
     /// `gb|KCW91004.1|` at both queries of a file with `.1` then `.2`, and `.2` at both of one with
-    /// `.2` then `.1`; deltablast's one round of one batch of both writes `.2` (probes p1, p4, d1
+    /// `.2` then `.1`; deltablast's `-num_iterations` 1 of one batch of both writes `.2` (probes p1, p4, d1
     /// and d3 of `m83/fx2011o/probe_n`). A find of several by the id itself (`weak: false`, a file
-    /// that repeats an id) keeps the whole span, as NCBI's reader refuses such a file (probe d2,
-    /// exit status 3). A single find keeps the span too: the first lookup's rule for a single find
+    /// that repeats an id) keeps the whole span: NCBI's reader takes such a file and reads the
+    /// repeat as an interval of the earlier record, whose search then fails (deltablast's probe d2
+    /// exits with status 3, psiblast's p5 to p7 crash), and LOSAT refuses it. A single find keeps the span too: the first lookup's rule for a single find
     /// of a later batch than the first report's is line RG-XT's (item X7-2h).
     fn several_span<'r>(
         &mut self,

@@ -471,6 +471,38 @@ fn a_seq_align_id_of_a_later_batchs_query_beside_outfmt_5() {
             },
         );
     }
+    // The shape of NCBI BLAST+ 2.17.0 probes `p9_v12u_it2` and `p10_v12u_it1` of `m85/fx2011v`
+    // (psiblast, one query a batch, `-num_iterations` 2 and 1): the database sequence
+    // `gb|KCW91004|` is first reported by the query `gb|KCW91004.1|`, at whose first lookup the
+    // scope holds that query alone and resolves the id to it (weakly); the later query of the id
+    // itself, the sequence's own record, is then read through the kept scope as `gb|KCW91004.1|`
+    // (NCBI writes its iterations with Iteration_query-ID `KCW91004.1`, that query's title and
+    // length) and searched in its place. Outfmt 5 alone refuses (review rv2011q R4-7); 15 and 16
+    // keep one batch's scope and are judged as alone.
+    for iterations in ["1", "2"] {
+        PSIBLAST.judged_with(
+            "gb|KCW91004|",
+            &[
+                ("gb|KCW91004.1| reporting", true, true),
+                ("gb|KCW91004| later", true, false),
+            ],
+            &["-parse_deflines", "-num_iterations", iterations],
+            |argv| {
+                let refused = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.err();
+                let refusal = refused("5").expect("outfmt 5 alone");
+                assert!(
+                    refusal.contains("in the query batch that reports it"),
+                    "-num_iterations {iterations}: {refusal}"
+                );
+                for other in ["15", "16"] {
+                    let other = (other, refused(other).is_some());
+                    for formats in [[other, ("5", true)], [("5", true), other]] {
+                        assert_formats_as_alone(argv, &formats);
+                    }
+                }
+            },
+        );
+    }
     // The NCBI BLAST+ 2.17.0 row `db.ps15b7.lk.q1N.it1.pf.16` (`psiblast.ps15b7.tsv`): the first
     // query finds `ref|NP_200001.1|` of the database lkT, the id of the second query, which outfmt
     // 15 and 16 alone write and outfmt 5 alone refuses.

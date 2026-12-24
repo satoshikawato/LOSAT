@@ -12404,15 +12404,15 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     let source = batch_scopes
         .in_pssm()
         .and_then(|psi| psi.query_source.as_deref());
-    // The holders of a call of psiblast's or deltablast's rounds (`all_queries`, one query a
-    // call): the run's queries up to the end of the call's batch, which NCBI's scope holds at its
-    // report, as `held` gives a batch's below. psiblast's batches hold one query, and so do
-    // deltablast's with more than one round; deltablast's one round reads batches of
-    // `BATCH_SIZE` queries (`ResolvedBlastpArgs::query_batch_size`), all of which its scope holds
-    // at each query's report (row `db.dl.pd.clash.before.6i`, probe d3 of decision
-    // KB-84-2011-B1). Not a later batch's record, which NCBI reads after (probes p1 and d1: at
-    // the first query NCBI writes `gb|KCW91004.1|` where a walk of every query takes the
-    // second's `.2`).
+    // The holders of a call of psiblast's or deltablast's rounds (`all_queries`, one query a call):
+    // the run's queries up to the end of the call's batch, which NCBI's scope holds at its report,
+    // as `held` gives a batch's below. psiblast's batches hold one query, and so do deltablast's
+    // with `-num_iterations` above 1 (`deltablast_app.cpp:236-240`); deltablast's other runs
+    // (`-num_iterations` 1, and 0 until convergence) read batches of `BATCH_SIZE` queries
+    // (`ResolvedBlastpArgs::query_batch_size`), all of which its scope holds at each query's report
+    // (row `db.dl.pd.clash.before.6i`, probe d3 of decision KB-84-2011-B1). Not a later batch's
+    // record, which NCBI reads after (probes p1 and d1: at the first query NCBI writes
+    // `gb|KCW91004.1|` where a walk of every query takes the second's `.2`).
     let held_end = scopes.run().batch_span_of(scopes.first()).end;
     let record = |query: usize| {
         let found = match all_queries {

@@ -35,6 +35,11 @@ share the GenBank tree); a record 3 repeats the first earlier record with its ha
   of them at a time, `-subject` all of them for the run, and blastn's megablast batch all 10,000 at once.
 - `many_multi.fa`: 10,000 records `gi|N|gb|KCZnnnnn.1|` (N = 100000 + nnnnn), the reader's path of a record
   with several ids.
+- `many_names.fa` (2026-12-24, review 4 of the item, F9): 10,000 records whose handles are longer, in turn
+  `gb|KCZnnnnn.1|NnnnnnLONGLOCUSX` (a name of 16 letters, GenBank's longest LOCUS), `gb|KCZnnnnn.1|` with a
+  name of 24 letters and `tr|A0A0Knnnnn|A0A0Knnnnn_HUMAN` (UniProt TrEMBL's form), the letters of `many_acc.fa`:
+  a scope of the run (`-subject`) keeps each form through the search.
 - Each record holds 12 random letters of `ACGT`, which blastp and blastn read alike (Python
   `random.Random(20261223)`, `many_acc.fa` first). NCBI BLAST+ 2.17.0 reads both files without a message
-  (blastp `-db ../kb12c/kcp` and `-subject s.faa`, blastn `-db ../kb12c/kcn`; `-parse_deflines`, exit 0).
+  (blastp `-db ../kb12c/kcp` and `-subject s.faa`, blastn `-db ../kb12c/kcn`; `-parse_deflines`, exit 0), and
+  `many_names.fa` too (blastn `-subject s.fna`, blastx `-subject s.faa`).

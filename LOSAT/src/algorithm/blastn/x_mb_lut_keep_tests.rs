@@ -39,8 +39,8 @@ fn assert_same(
 
 // A keep takes back the longest table with the start that builds wrote, gives it out to
 // builds of no more cells with their cells set to 0 (the written elements past them stay and
-// stay counted), and grows it for a longer build (its cells all 0, one task without a pool and
-// on the pool's threads with one).
+// stay counted), and frees it for a longer build, which takes a fresh zeroed table (the keep's
+// growth: nothing is copied), with room for a CSR's `offsets`.
 #[test]
 fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
     let keep = Keep::default();
@@ -73,15 +73,11 @@ fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
     let (table, from_keep, dirty) = keep.take(2, false);
     assert_eq!((from_keep, dirty), (true, 4));
     keep.give_back(table, dirty);
-    let (table, from_keep, dirty) = keep.take(16, false);
-    assert_eq!(
-        (from_keep, dirty),
-        (true, 16),
-        "a longer build grows the kept table"
-    );
+    let (table, from_keep, _) = keep.take(16, false);
+    assert!(!from_keep, "a longer build allocates");
     assert_eq!(table, vec![0; 16]);
     assert!(table.capacity() >= 18, "room for a CSR's offsets");
-    assert_eq!(kept(&keep), None);
+    assert_eq!(kept(&keep), None, "the shorter kept table is freed first");
     keep.give_back(vec![9; 1 << 20], 1 << 20);
     #[cfg(all(
         feature = "parallel",
@@ -102,10 +98,6 @@ fn the_keep_holds_the_longest_table_and_gives_it_out_zeroed() {
             table[1 << 12..].iter().all(|&cell| cell == 9),
             "past the build's cells"
         );
-        keep.give_back(table, dirty);
-        let (table, from_keep, dirty) = pool.install(|| keep.take(3 << 20, true));
-        assert_eq!((from_keep, dirty), (true, 3 << 20), "grown on the pool");
-        assert!(table.iter().all(|&cell| cell == 0), "zeroed on the pool");
     }
 }
 
@@ -130,10 +122,51 @@ fn a_release_frees_the_kept_table() {
     assert_eq!(table, vec![0; 8]);
 }
 
+// A CSR build takes the kept table as its `offsets` when it has room for the build's elements,
+// with its length and the elements earlier builds wrote; one with less room is freed first and
+// the build gets an empty vector for its own allocation (the keep's growth: nothing is copied),
+// with length 0, so the `offsets` it gives back keeps the length the build gave it. A build that
+// writes fewer elements than the kept table's length gives it back at that length, the elements
+// past its own the kept ones: `x_offsets_buffer` asks for no more room than `take_buffer` was
+// asked for, so the buffer keeps its allocation (`give_back_buffer`'s `set_len`).
+#[test]
+fn a_csr_build_takes_the_kept_table_where_it_has_room() {
+    let keep = Keep::default();
+    assert_eq!(keep.take_buffer(4).1, 0, "nothing kept");
+    let table = vec![3u32, 3, 3, 3, 3, 0, 0, 0];
+    let ptr = table.as_ptr();
+    keep.give_back(table, 5);
+    let (table, length, dirty) = keep.take_buffer(8);
+    assert_eq!(
+        (table.as_ptr(), length, dirty),
+        (ptr, 8, 5),
+        "room for the build: the kept table"
+    );
+    let mut offsets = super::super::x_dc_csr::x_offsets_buffer(table, 4);
+    assert_eq!(offsets.as_ptr(), ptr, "the kept allocation");
+    offsets.extend([1, 2, 0, 4]);
+    keep.give_back_buffer(offsets, length, dirty);
+    assert_eq!(kept(&keep), Some((8, 5)), "given back at its length");
+    let (table, length, dirty) = keep.take_buffer(8);
+    assert_eq!(
+        table,
+        [1, 2, 0, 4, 3, 0, 0, 0],
+        "the build's elements, then the kept ones"
+    );
+    keep.give_back_buffer(table, length, dirty);
+    assert_eq!(kept(&keep), Some((8, 8)), "given back");
+    let (table, length, dirty) = keep.take_buffer(9);
+    assert_eq!(
+        (table.capacity(), length, dirty),
+        (0, 0, 0),
+        "less room: an empty vector"
+    );
+    assert_eq!(kept(&keep), None, "the kept table is freed first");
+}
+
 // EXPERIMENT (LOSAT_X_CSRQSKEEP): the keep holds the given-back `qs` with the most room (one with
-// less stays with its CSR, which frees it); a CSR build takes it, emptied, and grows it when it
-// has less room than the build's elements; the loop's first build finds none, and a build without
-// a keep (or with the switch off) allocates its own.
+// less stays with its CSR, which frees it); a CSR build takes it, emptied, when its capacity holds
+// the build's elements, and otherwise frees it and allocates; the loop's first build finds none.
 #[test]
 fn a_kept_qs_goes_to_a_build_it_has_room_for() {
     let keep = Keep::default();
@@ -168,17 +201,12 @@ fn a_kept_qs_goes_to_a_build_it_has_room_for() {
     );
     taken.resize(150, 3);
     keep.give_back_qs_when(&mut taken, true);
-    let grown = qs_buffer(keep.take_qs_when(true), 1 << 20);
+    let fresh = qs_buffer(keep.take_qs_when(true), 201);
     assert!(
-        grown.is_empty() && grown.capacity() >= 1 << 20,
-        "less room: the kept qs, emptied and grown"
+        fresh.is_empty() && fresh.capacity() >= 201,
+        "too small: a fresh qs"
     );
-    assert_eq!(kept_qs(&keep), 0, "the kept qs taken");
-    let own = qs_buffer(None, 50);
-    assert!(
-        own.is_empty() && own.capacity() >= 50,
-        "no keep: its own qs"
-    );
+    assert_eq!(kept_qs(&keep), 0, "the kept qs freed");
 }
 
 // EXPERIMENT (LOSAT_X_CSRQSKEEP): a release frees the kept table alone. The loop closes the keep

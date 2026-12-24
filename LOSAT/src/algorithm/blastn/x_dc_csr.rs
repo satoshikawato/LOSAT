@@ -278,8 +278,8 @@ impl Csr {
 /// No NCBI counterpart (tests only, LOSAT_X_CSRQSKEEP): `build` (one CSR build, given the kept `qs`
 /// it passes to `x_mb_lut_keep::qs_buffer`) on a kept `qs` of stale values with exactly the room
 /// that `fresh` (the same build given `None`) allocated, which it takes, and on one an element
-/// shorter, which it grows to the build's length: both give `fresh`'s arrays (a build that
-/// allocated nothing, with no words, gets the keep's empty vector only). Panics on a difference.
+/// shorter, which it frees for a fresh one: both give `fresh`'s arrays (a build that allocated
+/// nothing, with no words, gets the keep's empty vector only). Panics on a difference.
 #[cfg(test)]
 pub(super) fn x_assert_same_on_a_kept_qs(
     fresh: &Csr,
@@ -302,7 +302,7 @@ pub(super) fn x_assert_same_on_a_kept_qs(
     assert_eq!(on_kept.qs.as_ptr(), ptr, "{what}: the kept qs taken");
     let short = build(Some(vec![STALE; room - 1]));
     assert!(short.x_same_arrays(fresh), "{what}: on a kept qs too small");
-    assert!(short.qs.capacity() >= room, "{what}: the kept qs grown");
+    assert!(short.qs.capacity() >= room, "{what}: a fresh qs");
 }
 
 /// No NCBI counterpart (layout only): EXPERIMENT (LOSAT_X_BNCSRPACK) the head of a CSR in one of
@@ -875,7 +875,10 @@ pub(super) unsafe fn x_assemble_packed(
 
 /// EXPERIMENT (LOSAT_X_MBLUTKEEP): `buffer` emptied, with room for `len` elements (the buffer
 /// of a build's `offsets`: the batch loop's kept table, `x_mb_lut_keep::Keep::take_buffer`, or an
-/// empty vector). A build writes every element it uses before it reads one.
+/// empty vector). A build writes every element it uses before it reads one. A kept table has the
+/// room already (`take_buffer` gives one out only with room for the most its builds ask here), so
+/// it keeps its allocation and its elements past those the build writes, which
+/// `Keep::give_back_buffer` counts on.
 pub(super) fn x_offsets_buffer(mut buffer: Vec<u32>, len: usize) -> Vec<u32> {
     buffer.clear();
     buffer.reserve_exact(len);
@@ -949,10 +952,10 @@ pub(super) fn build(
     debug_assert_eq!(total as usize, n_words);
     // SAFETY: `cells < cells + 1`; `offsets[cells]` is no cell's end.
     unsafe { *ob.add(cells) = total };
-    // EXPERIMENT (LOSAT_X_CSRQSKEEP): `x_qs` is the batch loop's kept `qs` (grown to the words when
-    // it has less room), or `None`. No NCBI counterpart (memory only). The place pass below writes
-    // each of the places `0 .. n_words` once (the runs partition them) before anything reads one,
-    // so a kept `qs` needs no zeroing.
+    // EXPERIMENT (LOSAT_X_CSRQSKEEP): `x_qs` is the batch loop's kept `qs`, taken when it has room
+    // for the words, or `None`. No NCBI counterpart (memory only). The place pass below writes each
+    // of the places `0 .. n_words` once (the runs partition them) before anything reads one, so
+    // a kept `qs` needs no zeroing.
     let mut qs: Vec<u32> = super::x_mb_lut_keep::qs_buffer(x_qs, n_words);
     let qb = qs.as_mut_ptr();
     each_word(words, |cell, index| {

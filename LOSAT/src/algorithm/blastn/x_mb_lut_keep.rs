@@ -15,24 +15,25 @@
 //! of LOSAT_X_MBLUTPREFAULT), and freeing it unmaps the pages and flushes their entries from the
 //! TLBs of every CPU the search ran on. Here the batch loop holds a `Keep`; a table built for the
 //! loop goes to it when its batch drops the table (`MbLookupTable`'s `Drop`), and the next build
-//! takes it: it writes 0 to the cells of its table
-//! that earlier builds wrote (on the search pool when the build runs on a pool of two threads or
-//! more; the other cells are 0 already) and the build uses its first cells as its table. The
-//! longest table is kept: NCBI's `CBatchSizeMixer` alternates full batches with small probe
-//! batches (megablast of 31,168 D. melanogaster cDNAs: 18 tables of 4^12 cells and 19 of 4^8 or
-//! 4^11), and a probe batch's table is the start of the kept one. The keep records the longest
-//! start of the table that builds wrote since it was last zeroed (`dirty`), so a probe batch's
-//! build zeroes its own cells only and leaves the rest of the full batch's cells to the next build
-//! that uses them (a search that ends with probe batches never zeroes them; megablast of 1,775
-//! cDNAs builds tables of 4^11, 4^8 and 4^12 cells). A build whose table is longer than the kept
-//! one grows the kept one (`realloc`: a mapped table grows by `mremap`, without a copy; one below
-//! glibc's mmap threshold, at most 32 MiB, may be copied) and writes 0 to its new cells as to the
-//! others (on the pool when there is one), so its pages are mapped as a prefault round maps a
-//! fresh table's. Only the loop's first build, with nothing kept, allocates a fresh table. One
-//! form for every build of a loop: the switch has no rule of its own.
-//! No build follows the preliminary stage of the loop's last batch, so the keep frees its table
-//! there (`Keep::release`, called by `x_lut_drop::after_prelim` when the batch's tables drop); the
-//! loop frees the `Keep` when it ends.
+//! takes it: it writes 0 to the cells of its table that earlier builds wrote (on the search pool
+//! when the build runs on a pool of two threads or more; the other cells are 0 already) and the
+//! build uses its first cells as its table. The longest table is kept: NCBI's `CBatchSizeMixer`
+//! alternates full batches with small probe batches (megablast of 31,168 D. melanogaster cDNAs: 18
+//! tables of 4^12 cells and 19 of 4^8 or 4^11), and a probe batch's table is the start of the kept
+//! one. The keep records the longest start of the table that builds wrote since it was last zeroed
+//! (`dirty`), so a probe batch's build zeroes its own cells only and leaves the rest of the full
+//! batch's cells to the next build that uses them (a search that ends with probe batches never
+//! zeroes them; megablast of 1,775 cDNAs builds tables of 4^11, 4^8 and 4^12 cells). A build whose
+//! table is longer than the kept one grows the keep: it frees the kept table first and allocates
+//! its table zeroed (`calloc`, as the loop's first build does), which the keep takes back instead.
+//! None of the kept values is read again (every cell of a build's table is 0 before its fill), so
+//! this growth copies nothing and writes no cell twice (a `realloc` would keep the old cells, a
+//! copy for a table below glibc's mmap threshold, and the new cells would be written with 0 over
+//! the kernel's zero pages), and the two tables are never held together. Every build of a loop
+//! takes its table through the keep, whatever its size: the switch has no rule of its own. No build
+//! follows the preliminary stage of the loop's last batch, so the keep frees its table there
+//! (`Keep::release`, called by `x_lut_drop::after_prelim` when the batch's tables drop); the loop
+//! frees the `Keep` when it ends.
 //!
 //! A table laid out as CSR has no hashtable; its `offsets` (a cell's first position, one element
 //! per cell and one or two more) is built in the kept table instead (`take_buffer`: the build
@@ -82,9 +83,8 @@
 //! of the tests are not kept.
 //!
 //! Memory. Between two batches the loop holds the longest table built so far, and no build
-//! allocates a second table beside it (a longer build grows it; only a table below the mmap
-//! threshold may be copied, the old chunk held until the copy ends). A probe batch after a full
-//! batch keeps the full batch's table resident where the table was freed before; its peak (the kept
+//! allocates a second table beside it (a longer one replaces it). A probe batch after a full batch
+//! keeps the full batch's table resident where the table was freed before; its peak (the kept
 //! table, the probe batch's `next_pos` and the rest of a small batch) stays below the full
 //! batch's (the same table, a full batch's `next_pos` and the rest), so the search's peak is the
 //! full batch's as before. With LOSAT_X_BNLUTDROP a batch drops its tables before its traceback,
@@ -112,14 +112,16 @@
 //! A discontiguous CSR build that takes its `offsets` through the keep (`take_buffer`,
 //! `build_disc_mb_lookup_kept`) also takes the kept `qs` (`take_qs`, an empty vector when none is
 //! kept) and uses it where it allocated `qs` before (`qs_buffer`: `x_dc_csr::build`,
-//! `x_disc_lookup_par::csr_on_pool` and `csr_on_pool_steps`), emptied and grown to the elements the
-//! build allocates when it holds fewer (one form, with no rule of its own). The CSR gives its `qs`
-//! back when it is dropped (`x_dc_csr::Csr::x_kept_with_qs`, `give_back_qs`, after its `offsets`):
-//! kept when no `qs` is kept or the kept one has less room, else freed with the CSR. The query
-//! chunks of a split batch build their tables through the keep as batches do, so a chunk's CSR
-//! takes the `qs` of the chunk before (also in a search of one batch, when NCBI splits it: about 10
-//! Mb of query or more at dc-megablast's chunks of 5,000,000 letters, or a smaller `CHUNK_SIZE`).
-//! No build follows the loop's last tables: once they are built (`search_query_batch`, where
+//! `x_disc_lookup_par::csr_on_pool` and `csr_on_pool_steps`), emptied; a kept `qs` with less room
+//! than the elements the build allocates is freed first and the build allocates its own (the keep's
+//! growth, as with a table too short: the build writes every element it uses, so nothing is copied;
+//! one form, with no rule of its own). The CSR gives its `qs` back when it is dropped
+//! (`x_dc_csr::Csr::x_kept_with_qs`, `give_back_qs`, after its `offsets`): kept when no `qs` is
+//! kept or the kept one has less room, else freed with the CSR. The query chunks of a split batch
+//! build their tables through the keep as batches do, so a chunk's CSR takes the `qs` of the chunk
+//! before (also in a search of one batch, when NCBI splits it: about 10 Mb of query or more at
+//! dc-megablast's chunks of 5,000,000 letters, or a smaller `CHUNK_SIZE`). No build follows the
+//! loop's last tables: once they are built (`search_query_batch`, where
 //! `BatchStage::x_last_tables`: the loop's last batch, or the last query chunk of a split last
 //! batch) the keep frees the `qs` it holds and takes none back from then on (`close_qs`), so a last
 //! CSR, which took the kept `qs`, frees its `qs` with its table where and when it did before the
@@ -150,10 +152,8 @@
 //! never read (`assemble` sets the length to `words`). So a kept `qs` is not zeroed, and the CSR
 //! is the CSR of a fresh one. No floating-point operation is involved.
 //!
-//! Memory. No build allocates a `qs` beside the kept one (a kept `qs` too small grows: `realloc`,
-//! by `mremap` for a mapped one; one below glibc's mmap threshold, at most 32 MiB, may be copied
-//! to a new chunk, the old one held until the copy ends). Between the drop of a CSR and the next
-//! CSR build the loop holds the
+//! Memory. No build allocates a `qs` beside the kept one (a kept `qs` too small is freed before
+//! the fresh allocation). Between the drop of a CSR and the next CSR build the loop holds the
 //! `qs` that was freed at the drop before: through the batch's traceback (LOSAT_X_BNLUTDROP), as
 //! the kept table, through the chain builds and scans of `CBatchSizeMixer`'s probe batches, and
 //! through the set-up of the next batch (or query chunk) and its table's build. In the loop's last
@@ -165,13 +165,14 @@
 //!
 //! Timing: with LOSAT_TIMING, `[TIMING] x_mb_lut_keep: kept= fresh= csr= zero= released= qs_kept=
 //! qs_fresh= qs_idle= qs_last=` gives the loop's builds of a hashtable or chain heads on the kept
-//! table, its builds on a fresh one (of either layout), its CSR builds whose `offsets` is the kept
-//! table, the time spent zeroing (also inside `x_mb_lookup_split`'s `alloc=`), the kept tables
-//! freed after a loop's last preliminary stage (`Keep::release`), and (LOSAT_X_CSRQSKEEP) its
-//! discontiguous CSR builds whose `qs` is the kept one (grown when it had less room), those that
-//! allocated their `qs` (none kept), the kept `qs` that `close_qs` freed (no later build took it:
-//! the loop's last tables are chains, or the run stopped at a batch) and the CSRs dropped after
-//! `close_qs`, which freed their own `qs` (the loop's last CSR); all four 0 with the switch off.
+//! table, its builds on a fresh one (of either layout: nothing kept, or the kept table too short,
+//! freed first), its CSR builds whose `offsets` is the kept table, the time spent zeroing (also
+//! inside `x_mb_lookup_split`'s `alloc=`), the kept tables freed after a loop's last preliminary
+//! stage (`Keep::release`), and (LOSAT_X_CSRQSKEEP) its discontiguous CSR builds whose `qs` is the
+//! kept one, those that allocated their `qs` (none kept, or the kept one too small, freed first),
+//! the kept `qs` that `close_qs` freed (no later build took it: the loop's last tables are chains,
+//! or the run stopped at a batch) and the CSRs dropped after `close_qs`, which freed their own `qs`
+//! (the loop's last CSR); all four 0 with the switch off.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -235,14 +236,19 @@ impl Keep {
 
     /// A table for a build of `cells` cells, its first `cells` elements 0, and the number of its
     /// first elements that may hold values once the build has filled it: the kept one (`true`;
-    /// the build uses its first `cells`), grown to `cells` elements (with room for two more) when
-    /// it is shorter, with its first `cells` elements written with 0 (the written elements past
-    /// them stay as they are and stay counted); a fresh `vec![0; cells]` (`false`) when nothing is
-    /// kept (the loop's first build). `on_pool`: the build runs on a pool of two threads or more,
-    /// which writes the zeros (`zero`).
+    /// the build uses its first `cells`), with its first `cells` elements written with 0 (the
+    /// written elements past them stay as they are and stay counted); a fresh `vec![0; cells]`
+    /// (`false`, room for two elements more) when nothing is kept (the loop's first build) or the
+    /// kept one is shorter, which is freed first: the keep's growth, with no copy (the build
+    /// writes every one of its cells). `on_pool`: the build runs on a pool of two threads or
+    /// more, which writes the zeros.
     pub(super) fn take(&self, cells: usize, on_pool: bool) -> (Vec<u32>, bool, usize) {
         let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let Some(Kept { mut table, dirty }) = kept else {
+        // A kept table shorter than the build's is dropped here, before the allocation below: none
+        // of its values is read again (the build's cells are all 0 before its fill), so the table
+        // grows by a free and a fresh zeroed allocation (`calloc`: a mapped one gets the kernel's
+        // zero pages), with no copy and no second zeroing, and the two are never held together.
+        let Some(Kept { mut table, dirty }) = kept.filter(|kept| kept.table.len() >= cells) else {
             FRESH.fetch_add(1, Ordering::Relaxed);
             // Room for the `offsets` of a later CSR build (two elements more, `x_bn_csr`), which
             // takes the table from the keep (`take_buffer`).
@@ -257,23 +263,7 @@ impl Keep {
         // and on such a page the read maps the zero page and the write copies it, a TLB flush of
         // every CPU the search runs on; writing first maps the page as the prefault round does on
         // a fresh table. Elsewhere `dirty` covers the cells already, and this writes the same.
-        // A kept table shorter than the build's grows (`realloc`: a mapped table by `mremap`,
-        // without a copy) and its new cells are written with 0 the same way, so every kept table
-        // comes back with its pages mapped (`x_resident`: no prefault round).
-        let kept_cells = table.len().min(cells);
-        if table.len() < cells {
-            table.reserve_exact(cells + 2 - table.len());
-            let grown = cells - table.len();
-            zero(
-                &mut table.spare_capacity_mut()[..grown],
-                std::mem::MaybeUninit::new(0),
-                on_pool,
-            );
-            // SAFETY: the `grown` elements past the table's length were written just above, and
-            // `cells` is within the capacity reserved above.
-            unsafe { table.set_len(cells) };
-        }
-        zero(&mut table[..kept_cells], 0, on_pool);
+        zero(&mut table[..cells], on_pool);
         if let Some(start) = start {
             ZERO_NANOS.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
         }
@@ -281,14 +271,18 @@ impl Keep {
         (table, true, dirty.max(cells))
     }
 
-    /// The kept table as the buffer of a CSR's `offsets` (`x_dc_csr::x_offsets_buffer`, which
-    /// gives it the room the build needs; the build writes every element it uses): the table, its
-    /// length and the number of its first elements that earlier builds wrote; an empty vector when
-    /// nothing is kept. The CSR gives its `offsets` back when it is dropped (`give_back_buffer`),
-    /// so a loop whose batches alternate between CSR and chains keeps one table for both.
-    pub(super) fn take_buffer(&self) -> (Vec<u32>, usize, usize) {
+    /// The kept table as the buffer of a CSR's `offsets` (`x_dc_csr::x_offsets_buffer`; the
+    /// build writes every element it uses): the table, its length and the number of its first
+    /// elements that earlier builds wrote, when it has room for `len` elements (the most a build
+    /// of the table writes; a discontiguous table's heads are the first cells of a CSR's
+    /// `offsets`, one shorter); else an empty vector, for the build's own allocation, after the
+    /// kept one is freed (the growth of `take`). The CSR gives its `offsets` back when it is
+    /// dropped (`give_back_buffer`), so a loop whose batches alternate between CSR and chains
+    /// keeps one table for both.
+    pub(super) fn take_buffer(&self, len: usize) -> (Vec<u32>, usize, usize) {
         let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner()).take();
-        let Some(Kept { table, dirty }) = kept else {
+        // A kept table with less room is dropped here, before the build allocates its own.
+        let Some(Kept { table, dirty }) = kept.filter(|kept| kept.table.capacity() >= len) else {
             FRESH.fetch_add(1, Ordering::Relaxed);
             return (Vec::new(), 0, 0);
         };
@@ -302,8 +296,13 @@ impl Keep {
     pub(super) fn give_back_buffer(&self, mut table: Vec<u32>, length: usize, dirty: usize) {
         let used = table.len();
         if length > used {
-            // SAFETY: the elements past `used` are those of the kept table of `length` elements
-            // (initialized, unchanged: the build wrote its first `used` only, in its capacity).
+            // SAFETY: a `length` above 0 is that of a table of `length` initialized elements handed
+            // to the build (the kept one of `take_buffer`, or the zeroed table of a fresh packed
+            // build, `lookup.rs`), with room for the `len` asked of `take_buffer`, the most any of
+            // its builds asks of `x_dc_csr::x_offsets_buffer`: the buffer kept its allocation (no
+            // reallocation), the build wrote `u32` values in its capacity only, so the elements
+            // past `used` are still initialized and `length` is within the capacity. A kept table
+            // with less room is freed by `take_buffer`, whose length 0 sets nothing here.
             unsafe { table.set_len(length) };
         }
         self.give_back(table, dirty.max(used));
@@ -404,29 +403,28 @@ impl Keep {
 }
 
 /// EXPERIMENT (LOSAT_X_CSRQSKEEP): the `qs` of a CSR build, with room for `len` elements: `kept`
-/// (`Keep::take_qs`) emptied, grown to `len` when it has less room (a kept `qs` large enough to be
-/// mapped grows by `mremap`, without a copy); the empty vector of a keep that holds none, or `None`
-/// (no keep, or the switch off), gives a fresh `Vec::with_capacity(len)`, as before the switch.
-/// One form for every build: it has no rule of its own. Each build writes every element of it that
-/// it uses before it reads one (module comment), so `kept` is not zeroed.
+/// (`Keep::take_qs`) emptied when it is a kept `qs` whose capacity holds them; else a fresh
+/// `Vec::with_capacity(len)`: for the empty vector of a keep that holds none, for `None` (no
+/// keep, or the switch off, as before the switch), and for a kept `qs` with less room, which is
+/// freed first (the keep's growth, with no copy: the build writes every element it uses). One
+/// form for every build: it has no rule of its own. Each build writes every element of it that it
+/// uses before it reads one (module comment), so `kept` is not zeroed.
 pub(super) fn qs_buffer(kept: Option<Vec<u32>>, len: usize) -> Vec<u32> {
-    if let Some(qs) = &kept {
-        let counter = if qs.capacity() > 0 {
-            &QS_KEPT
-        } else {
-            &QS_FRESH
-        };
-        counter.fetch_add(1, Ordering::Relaxed);
+    let Some(mut qs) = kept else {
+        return Vec::with_capacity(len);
+    };
+    if qs.capacity() > 0 && qs.capacity() >= len {
+        QS_KEPT.fetch_add(1, Ordering::Relaxed);
+        qs.clear();
+        return qs;
     }
-    let mut qs = kept.unwrap_or_default();
-    qs.clear();
-    qs.reserve_exact(len);
-    qs
+    QS_FRESH.fetch_add(1, Ordering::Relaxed);
+    drop(qs);
+    Vec::with_capacity(len)
 }
 
-/// Writes `zero` (a 0) to every element: with the pool's threads when `on_pool` (chunks of
-/// `ZERO_CHUNK` elements), else on the calling thread (one task: no pool exists).
-fn zero<T: Copy + Send + Sync>(table: &mut [T], zero: T, on_pool: bool) {
+/// Writes 0 to every element, with the pool's threads when `on_pool`.
+fn zero(table: &mut [u32], on_pool: bool) {
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -435,11 +433,11 @@ fn zero<T: Copy + Send + Sync>(table: &mut [T], zero: T, on_pool: bool) {
         use rayon::prelude::*;
         table
             .par_chunks_mut(ZERO_CHUNK)
-            .for_each(|chunk| chunk.fill(zero));
+            .for_each(|chunk| chunk.fill(0));
         return;
     }
     let _ = (on_pool, ZERO_CHUNK);
-    table.fill(zero);
+    table.fill(0);
 }
 
 /// No NCBI counterpart: printed by `main` at exit (through `x_mb_lookup_print_summary`): with

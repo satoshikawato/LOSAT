@@ -144,7 +144,13 @@ pub(super) struct PairExtendState<'s, N> {
 /// word to extend), diagnostics included (they print and count in this order); else NCBI's own
 /// other forms (`s_BlastNaExtendDirect` for a width equal to the word size, `s_BlastSmallNaExtend`
 /// for the small-query table), which keep the order before the switch. With LOSAT_X_STATS the
-/// batches of each form are counted (`x_ext_first_print_summary`).
+/// batches of each form are counted (`x_ext_first_print_summary`). The form `EXT_FIRST` has two
+/// instances (`extend_pairs_in`'s `DIAGS`): one whose diagnostics' flags are constants that are
+/// off, for a search that runs none of them, and one that reads them. Both do the same steps in
+/// the same order; the first exists so that the loop of a search without diagnostics compiles
+/// without their tests, as the form's one loop did before it also ran with diagnostics (with the
+/// tests in it, and `DiagHashTable::retrieve` then inlined into it, megablast took 0.4 % more
+/// instructions at one thread).
 pub(super) fn extend_offset_pairs<N: NegSteps>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
@@ -176,8 +182,21 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
     if crate::utils::xstats::on() {
         X_FORM_BATCHES[usize::from(ext_first)].fetch_add(1, Ordering::Relaxed);
     }
-    if ext_first {
-        extend_pairs_in::<true, N>(
+    // No NCBI counterpart: the diagnostics that print or count a hit in the loop
+    // (`LOSAT_DEBUG_BLASTN`, its window, blastn traces).
+    let diags = scan.debug_enabled || scan.blastn_trace_enabled || scan.debug_window.is_some();
+    if ext_first && !diags {
+        extend_pairs_in::<true, false, N>(
+            scan,
+            x,
+            state,
+            offset_pairs,
+            offset_pairs_len,
+            scan_pause_ns,
+            track_scan_pause,
+        );
+    } else if ext_first {
+        extend_pairs_in::<true, true, N>(
             scan,
             x,
             state,
@@ -187,7 +206,7 @@ pub(super) fn extend_offset_pairs<N: NegSteps>(
             track_scan_pause,
         );
     } else {
-        extend_pairs_in::<false, N>(
+        extend_pairs_in::<false, true, N>(
             scan,
             x,
             state,
@@ -222,9 +241,11 @@ pub(super) fn x_ext_first_print_summary() {
     }
 }
 
-/// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there).
+/// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there). Without `DIAGS` the
+/// diagnostics' flags (`debug_enabled`, `blastn_trace_enabled`, `debug_window`) are off as
+/// constants: the caller takes that instance only for a batch whose flags are all off.
 #[inline(always)]
-fn extend_pairs_in<const EXT_FIRST: bool, N>(
+fn extend_pairs_in<const EXT_FIRST: bool, const DIAGS: bool, N>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
     state: &mut PairExtendState<'_, N>,
@@ -282,6 +303,10 @@ fn extend_pairs_in<const EXT_FIRST: bool, N>(
         small_na_aligned_one_byte,
         ..
     } = scan;
+    // No NCBI counterpart: the diagnostics' flags, constants that are off without `DIAGS`.
+    let debug_enabled = DIAGS && debug_enabled;
+    let blastn_trace_enabled = DIAGS && blastn_trace_enabled;
+    let debug_window = if DIAGS { debug_window } else { None };
     // What the word extension of each pair reads (`word_extend_pair`, inline: its fields stay the
     // locals above).
     let word = WordExtend {

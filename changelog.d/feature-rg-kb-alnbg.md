@@ -6,7 +6,7 @@
   between the row's letters and as blanks before its first letter or after its last, and counts
   them in the score lines as NCBI does. In the middle of a `blastx` or `tblastn` alignment such a
   segment has no columns and changes no report; at its ends the report stops with NCBI's error, as
-  before. Previously, LOSAT refused these archives.
+  before. Previously, LOSAT refused the other archives.
 - `losat blast_formatter`: in `-outfmt 0`, the lower-case masking of a row that starts with a gap
   (an archive of a `-use_sw_tback` search) now falls on the masked residues, as NCBI BLAST+ 2.17.0
   shows it; before, it fell as many columns to the left as the row has blanks at its start.

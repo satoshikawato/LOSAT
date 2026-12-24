@@ -490,11 +490,11 @@ pub(crate) fn generated_ids(id: &str) -> Vec<ParsedSeqId> {
 /// the keys of the records read before and of the ids before `at`. It goes by the second's
 /// Seq-loc id, the `BestRank` best of its ids (probes of line RG-XT item subj-pair-other-handle,
 /// 2026-12-24: 21 pairs in BLASTP, BLASTN, BLASTX, TBLASTN, TBLASTX and PSIBLAST, outfmt 0, 5, 6
-/// and 11; 29 more in BLASTP and BLASTN, outfmt 0, 6 and 11):
+/// and 11; 32 more in BLASTP and BLASTN, outfmt 0, 6 and 11):
 /// - an id without an accession that a record read before has (a local, general, gi, PDB, patent
 ///   or GIBBSQ id, or a name alone): NCBI shows the first for both, also beside other ids of
 ///   either record (`lcl|a|gb|X.1|N` and `lcl|a`, `lcl|a` and `lcl|a|gnl|D|y`, `gi|1` and
-///   `gi|1|gb|X.1|N`, `gi|1|gb|X.1|N` and `gi|1|gb|Y.1|M`;
+///   `gi|1|gb|X.1|N`, `gi|1|gb|X.1|N` and `gi|1|gb|Y.1|M`, `lcl|a|gi|1` twice;
 ///   `dropin-survey-20261029/DI7/DECISIONS.md` 12);
 /// - else (an id with an accession, or one that no record read before has) what NCBI shows
 ///   depends on the first's ids too, which the reader does not keep: one record in the other's

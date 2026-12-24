@@ -244,7 +244,7 @@ fn the_invalid_letters_message_names_the_molecule_of_the_accession() {
 }
 
 // NCBI BLAST+ 2.17.0, `-subject -parse_deflines` (line RG-XT item subj-pair-other-handle,
-// 2026-12-24: probes of 21 pairs in six programs and outfmt 0, 5, 6 and 11, and of 29 more in
+// 2026-12-24: probes of 21 pairs in six programs and outfmt 0, 5, 6 and 11, and of 32 more in
 // BLASTP and BLASTN and outfmt 0, 6 and 11): what NCBI shows of two subjects that LOSAT refuses
 // for one id. Where the second's Seq-loc id (the `BestRank` best of its ids) has no accession and
 // the first has it, NCBI shows the first for both, beside other ids too. Every other pair may show
@@ -323,6 +323,16 @@ fn the_reason_of_two_subjects_of_one_id_is_what_ncbi_shows() {
         ),
         (
             b">gi|900001|gb|KCW99999.1|KCNA a\nACGT\n>gi|900001|gb|KCW99998.1|KCNB b\nACGT\n",
+            first,
+        ),
+        (b">gi|900001 a\nACGT\n>lcl|b|gi|900001 b\nACGT\n", first),
+        // The second's Seq-loc id after the id refused.
+        (
+            b">lcl|a|gi|900001 a\nACGT\n>lcl|a|gi|900001 b\nACGT\n",
+            first,
+        ),
+        (
+            b">gnl|DB|x|gi|900001 a\nACGT\n>gnl|DB|x|gi|900001 b\nACGT\n",
             first,
         ),
     ] {

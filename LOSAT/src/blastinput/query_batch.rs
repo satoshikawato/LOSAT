@@ -1721,17 +1721,29 @@ impl RepeatQuery {
     ) {
         Self::set_up_source_of(
             source,
-            first.map(|first| (first.defline.as_slice(), first.believed.as_ref())),
+            first.map(|first| {
+                (
+                    first.defline.as_slice(),
+                    first.believed.as_ref(),
+                    first.hist(),
+                )
+            }),
             || std::borrow::Cow::Borrowed(first_letters),
             own_runs,
         );
     }
 
-    /// `set_up_source` of an earlier record held as its source's `defline` and `believed` ids
-    /// (`first`; `None`: it has none), whose whole letters `first_letters` makes, only where they
-    /// are read (a record with a defline). The query keeps the Seq-ids of its own record
-    /// (`RecordSource::set_own_ids`), whose best is the id of its Seq-loc
-    /// whatever the scope holds (`FastaRecord::seq_loc_believed`).
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-645
+    /// `set_up_source` of an earlier record held as its source's `defline`, `believed` ids and the
+    /// mark of its Bioseq's Seq-hist alignment (`first`; `None`: it has none), whose whole letters
+    /// `first_letters` makes, only where they are read (a record with a defline). The query keeps
+    /// the Seq-ids of its own record (`RecordSource::set_own_ids`), whose best is the id of its
+    /// Seq-loc whatever the scope holds (`FastaRecord::seq_loc_believed`), and takes the earlier
+    /// record's mark (`RecordSource::set_hist`): the archive writes the earlier record's Bioseq for
+    /// it, with the alignment of a first word with a range that `-parse_deflines` read as its ids
+    /// (NCBI BLAST+ 2.17.0 `blastn -parse_deflines -outfmt 11` of `>rq:10-40 t` and a later
+    /// `>lcl|Query_1 x`: both Bioseqs of the archive are the first, Seq-hist included; row
+    /// `db.pd.blastn.range.rep.11`, line RG-XT unit U11).
     #[cold]
     #[inline(never)]
     pub(crate) fn set_up_source_of<'l>(
@@ -1739,11 +1751,12 @@ impl RepeatQuery {
         first: Option<(
             &[u8],
             Option<&std::sync::Arc<crate::blastinput::fasta_reader::believed::BelievedIds>>,
+            bool,
         )>,
         first_letters: impl FnOnce() -> std::borrow::Cow<'l, [u8]>,
         own_runs: Vec<(i32, i32)>,
     ) {
-        let (Some(source), Some((defline, believed))) = (source, first) else {
+        let (Some(source), Some((defline, believed, hist))) = (source, first) else {
             return;
         };
         defline.clone_into(&mut source.defline);
@@ -1752,6 +1765,7 @@ impl RepeatQuery {
         if !defline.is_empty() {
             source.set_repeat_uncut(first_letters().into_owned(), own_runs);
         }
+        source.set_hist(hist);
     }
 
     /// `set_up_view` of a record held as its `title` and `letters` (BLASTX's and RPSTBLASTN's

@@ -233,7 +233,7 @@ fn set_up_repeat(view: &mut FastaRecord, first: &HeldRecord, repeat: RepeatQuery
         view.source.as_deref_mut(),
         first_source
             .as_ref()
-            .map(|(defline, believed)| (*defline, believed.as_ref())),
+            .map(|(defline, believed)| (*defline, believed.as_ref(), first.hist())),
         || std::borrow::Cow::Owned(first.whole_letters()),
         runs,
     );

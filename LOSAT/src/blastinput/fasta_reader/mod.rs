@@ -241,7 +241,10 @@ pub struct UncutSource {
     /// defline sets it as the record's Bioseq was read: for such a line read under
     /// `-parse_deflines`, and for an imported strategy's subject Bioseq that holds such an alignment
     /// (`KeptLine::hist`), whatever the line its record is read from. A line read without the ids
-    /// gives none, whatever its first word, as NCBI's reader gives none (`fNoParseID`).
+    /// gives none, whatever its first word, as NCBI's reader gives none (`fNoParseID`). A query
+    /// whose ids repeat an earlier record's takes that record's (`RecordSource::set_hist`,
+    /// `query_batch::RepeatQuery::set_up_source_of`): the archive writes the earlier record's
+    /// Bioseq for it, as NCBI's scope finds that Bioseq for the id.
     pub hist: bool,
 }
 
@@ -333,6 +336,17 @@ impl RecordSource {
         if self.own_ids().is_none() {
             std::sync::Arc::make_mut(self.uncut.get_or_insert_with(Default::default)).own_ids =
                 Some(own);
+        }
+    }
+
+    /// Mark whether the record's Bioseq holds the Seq-hist alignment of its defline's first word
+    /// (`UncutSource::hist`): a repeated query's is its earlier record's, whose Bioseq the archive
+    /// writes for it. Leaving a source unmarked allocates nothing.
+    #[cold]
+    #[inline(never)]
+    pub fn set_hist(&mut self, hist: bool) {
+        if self.hist() != hist {
+            std::sync::Arc::make_mut(self.uncut.get_or_insert_with(Default::default)).hist = hist;
         }
     }
 

@@ -60,6 +60,9 @@ one(D + 'pd_range_edge_q.fna', ['neg:c40-10 n', 'ref|NM_000001.1:10-40 r', 'gi|5
 # First words that a tab, \v or \f ends, the title repeating the word, and one with another title (line RG-XT unit U11,
 # review RVU11C F3): the title is the same text with and without -parse_deflines, the Seq-hist alignment only with it.
 one(D + 'pd_range_tab_q.fna', ['rq:10-40\trq:10-40', 'rv:c30-5\vrv:c30-5', 'rf:5-30\frf:5-30', 'rt:3-20\tother words'], letters)
+# A query whose id repeats the id that -parse_deflines generated for an earlier query with a range (line RG-XT unit U11):
+# the archive writes the earlier query's Bioseq for it, the Seq-hist alignment included.
+one(D + 'pd_range_rep_q.fna', ['rq:10-40 t', 'lcl|Query_1 x'], letters)
 one(D + 'pd_other_q.faa', ['NM_000042.1 a'], amino)
 # The reader's message names the molecule of the accession.
 one(D + 'pd_warn_q.fna', ['NM_000042.1 a', 'plain2 b'], letters[:50] + '!' + letters[50:])

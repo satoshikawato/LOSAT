@@ -832,7 +832,7 @@ fn the_archive_joins_without_pssm_files_or_patterns() {
     }
 }
 
-// A joined archive fails alone (`FormatRefusal::FailsAlone`, `api::archive_rerun`) where the
+// A joined archive fails alone (`FormatRefusal::FailsAlone`, `api::alone`) where the
 // search runs rounds after the first, and keeps failing the call at one round
 // (`BlastpArgs::archive_has_rounds`).
 #[test]

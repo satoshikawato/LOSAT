@@ -452,38 +452,40 @@ fn x_search_core(
                 let x_parts = x_bx_mem::cross_build_parts(pool);
                 let fixed_spaces = &spaces;
                 let x_chunks = &chunks;
-                let x_make =
-                    |c: usize, x_parts: usize| -> Result<Option<x_subject_flow::XChunkSetup>> {
-                        let batch = &x_chunks[c].prepared;
-                        let mut params = score_block_for(batch, options.scoring);
-                        if !params.iter().any(|p| p.valid) {
-                            return Ok(None);
-                        }
-                        let lookup = BxLookup::x_new_in_parts(batch, &params, options, x_parts)?;
-                        let last = batch.contexts.last().expect("BLASTX contexts");
-                        let length = last.offset + last.length;
-                        let table = Diagonals::new(length, options.window_size)?;
-                        let xdrop = subject_parameters(
-                            batch,
-                            &mut params,
-                            options,
-                            numbers,
-                            Some(fixed_spaces),
-                        )?;
-                        Ok(Some(x_subject_flow::XChunkSetup {
-                            params,
-                            lookup,
-                            xdrop,
-                            table,
-                            length,
-                        }))
-                    };
+                let x_make = |c: usize| -> Result<Option<x_subject_flow::XChunkSetup>> {
+                    let batch = &x_chunks[c].prepared;
+                    // The contexts' blocks as a pass on the flow's build board where the table's
+                    // build is one too (`parameters::score_block_for_in`).
+                    let mut params =
+                        super::parameters::score_block_for_in(batch, options.scoring, x_parts > 1);
+                    if !params.iter().any(|p| p.valid) {
+                        return Ok(None);
+                    }
+                    let lookup = BxLookup::x_new_in_parts(batch, &params, options, x_parts)?;
+                    let last = batch.contexts.last().expect("BLASTX contexts");
+                    let length = last.offset + last.length;
+                    // The serial loop's `Diagonals::new` check; each thread makes its table
+                    // when it first searches a task of a chunk of another length.
+                    Diagonals::x_check_length(length, options.window_size)?;
+                    let xdrop = subject_parameters(
+                        batch,
+                        &mut params,
+                        options,
+                        numbers,
+                        Some(fixed_spaces),
+                    )?;
+                    Ok(Some(x_subject_flow::XChunkSetup {
+                        params,
+                        lookup,
+                        xdrop,
+                        length,
+                    }))
+                };
                 let x_t = super::x_timing::lap();
                 x_subject_flow::run_chunks(
                     x_k,
                     x_chunks,
                     &x_make,
-                    x_parts,
                     subjects,
                     options,
                     pool.threads() - 1,

@@ -10168,6 +10168,88 @@ fn found_check_database<'a>(
     }
 }
 
+/// Checks the reported sequences of one query batch, after its search (`run_in_pool`), for the
+/// id of a query of the batch's scope: a database's where the run checks them
+/// (`found_check_database`, `check_batch_found_queries`, line RG item X7), then the reported
+/// pairs of the batch's queries and the `-subject` records that the scope finds as a query with
+/// other contents (`SubjectFindRun::check`, line RG-XT item X7-6). Returns the database's refusal
+/// held until after the batch's prefetch (`BatchQueries::held`). An error ends the run: the
+/// caller writes the warnings of the batches read so far before it returns the error. `scope`:
+/// the batch's scope for the database's check (`check_batch_found_queries`'s `(batch_scope,
+/// scope_first, earlier)`).
+#[inline]
+fn check_batch_finds(
+    (source, args, titles, parsed): (
+        SubjectSource<'_>,
+        &BlastnArgs,
+        &database::DatabaseTitles,
+        crate::algorithm::common::database::ParsedShown,
+    ),
+    batch_hit_lists: &[Option<BlastnHitList>],
+    (output_formats, outputs): (&[BlastnOutputFormat], &mut ReportOutputs<'_>),
+    (queries, kept, subject_finds): (
+        &x_query_stream::Queries<'_>,
+        &x_query_stream::Kept,
+        &SubjectFindRun,
+    ),
+    batch_records: &x_query_stream::BatchRecords<'_>,
+    (batch_lengths, batch_input_lengths, batch_skipped): (&[usize], &[usize], &[bool]),
+    (start, input, xml): (usize, std::ops::Range<usize>, bool),
+    query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
+    scope: (
+        &dyn Fn(usize) -> crate::seqid::relation::QueryIndex,
+        usize,
+        &crate::report::query_bioseq::EarlierQueries,
+    ),
+    query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
+) -> Result<Option<anyhow::Error>> {
+    let mut found_refusal = None;
+    if let Some(database) = found_check_database(
+        source,
+        args,
+        query_scopes.is_some(),
+        titles,
+        batch_hit_lists,
+    ) {
+        found_refusal = check_batch_found_queries(
+            database,
+            titles,
+            batch_hit_lists,
+            (output_formats, &mut outputs.formats[..]),
+            outputs.hits.is_some(),
+            parsed,
+            queries,
+            batch_records,
+            (batch_lengths, batch_input_lengths, batch_skipped),
+            (start, input.clone(), xml),
+            query_scopes,
+            scope,
+            query_bioseqs,
+            args.app().name(),
+        )?;
+    }
+    // The reported pairs of the batch's queries and the `-subject` records that the scope finds
+    // as a query with other contents (line RG-XT item X7-6), checked as a database's above.
+    subject_finds.check(
+        (
+            batch_hit_lists,
+            batch_records,
+            (batch_lengths, batch_skipped),
+        ),
+        (
+            output_formats,
+            &mut outputs.formats[..],
+            outputs.hits.is_some(),
+        ),
+        (queries, kept),
+        (start, input),
+        query_scopes,
+        query_bioseqs,
+        args.app().name(),
+    )?;
+    Ok(found_refusal)
+}
+
 /// Searches the queries in NCBI's query batches and writes the results of all of them.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-300
@@ -11058,12 +11140,6 @@ fn run_in_pool(
         ) {
             fail_batch!(error);
         }
-        // LOSAT's refusal of a reported sequence with the id of a query of its scope (line RG
-        // item X7: a `-parse_deflines` id, or a generated one), after NCBI's own errors of the
-        // batch (the prefetch environment's above): the warnings of the batches read so far, as
-        // for a refusal of a title (above). A generated id's refusal is held (`found_refusal`)
-        // until after the batch's prefetch (`BatchQueries::held`).
-        let mut found_refusal = None;
         // NCBI's scope of the batch's queries, the one producer for the check of line RG item X7
         // and the prefetch (`shared::PrefetchQueries`; review 1 of X7-1, S1): the batch's input
         // records (those that `-query_loc` drops included, each with its `Query_N` of the run,
@@ -11086,64 +11162,38 @@ fn run_in_pool(
             _ if keeps_xml_scope => earlier.scope_with(input_start, batch_records.input()),
             _ => crate::blastinput::query_batch::index_of_shown_records(batch_records.input()),
         };
-        let found_check = found_check_database(
-            source,
-            &args,
-            query_scopes.is_some(),
-            &titles,
+        // LOSAT's refusal of a reported sequence with the id of a query of its scope (line RG
+        // item X7: a `-parse_deflines` id, or a generated one; a `-subject` record that the scope
+        // finds as a query with other contents, line RG-XT item X7-6; `check_batch_finds`), after
+        // NCBI's own errors of the batch (the prefetch environment's above): the warnings of the
+        // batches read so far, as for a refusal of a title (above). A generated id's refusal is
+        // held (`found_refusal`) until after the batch's prefetch (`BatchQueries::held`).
+        let found_refusal = match check_batch_finds(
+            (source, &args, &titles, parsed_shown),
             &batch_hit_lists,
-        );
-        if let Some(database) = found_check {
-            match check_batch_found_queries(
-                database,
-                &titles,
-                &batch_hit_lists,
-                (&output_formats, &mut outputs.formats[..]),
-                outputs.hits.is_some(),
-                parsed_shown,
-                &queries,
-                &batch_records,
-                (&batch_lengths, &batch_input_lengths, &batch_skipped),
-                (start, input_start..input_end, xml),
-                query_scopes.as_ref(),
-                // The scope of a batch read batch by batch numbers the batch's records from its
-                // first.
-                (
-                    &batch_scope,
-                    if keeps_xml_scope { input_start } else { 0 },
-                    &earlier,
-                ),
-                &mut query_bioseqs,
-                args.app().name(),
-            ) {
-                Ok(held) => found_refusal = held,
-                Err(error) => {
-                    // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were written
-                    // with their reports.
-                    write_refusal_warnings!();
-                    return Err(error);
-                }
-            }
-        }
-        // The reported pairs of the batch's queries and the `-subject` records that the scope finds
-        // as a query with other contents (line RG-XT item X7-6), checked as a database's above.
-        let hits_collected = outputs.hits.is_some();
-        if let Err(error) = subject_finds.check(
-            (
-                &batch_hit_lists,
-                &batch_records,
-                (&batch_lengths, &batch_skipped),
-            ),
-            (&output_formats, &mut outputs.formats[..], hits_collected),
-            (&queries, &kept),
-            (start, input_start..input_end),
+            (&output_formats, &mut *outputs),
+            (&queries, &kept, &subject_finds),
+            &batch_records,
+            (&batch_lengths, &batch_input_lengths, &batch_skipped),
+            (start, input_start..input_end, xml),
             query_scopes.as_ref(),
+            // The scope of a batch read batch by batch numbers the batch's records from its
+            // first.
+            (
+                &batch_scope,
+                if keeps_xml_scope { input_start } else { 0 },
+                &earlier,
+            ),
             &mut query_bioseqs,
-            args.app().name(),
         ) {
-            write_refusal_warnings!();
-            return Err(error);
-        }
+            Ok(held) => held,
+            Err(error) => {
+                // EXPERIMENT (LOSAT_X_RPTSTREAM): those of the batches before were written
+                // with their reports.
+                write_refusal_warnings!();
+                return Err(error);
+            }
+        };
         if let SubjectSource::Database(database) = source {
             for hit_list in batch_hit_lists.iter_mut().flatten() {
                 drop_hsps_of_score_zero(hit_list);

@@ -49,6 +49,7 @@ fn x_drop_run<'a>(
 ) -> RpsRun<'a> {
     RpsRun {
         queries: Vec::new(),
+        batches: &[],
         gapped: KarlinParams {
             lambda: 0.267,
             k: 0.041,
@@ -117,7 +118,13 @@ fn the_hit_cutoff_reads_the_gumbel_block_or_the_search_space_at_the_scale() {
     run.cutoff_subject_length = 250;
     let query = cutoff_query(&letters, 1_000_000);
     let with_block = run
-        .cutoffs(&query.frames[0], query.frames[0].search_space, 1, 100.0)
+        .cutoffs(
+            &query.frames[0],
+            query.frames[0].search_space,
+            1,
+            100.0,
+            None,
+        )
         .unwrap();
     assert_eq!(
         with_block.hit_cutoff,
@@ -126,15 +133,27 @@ fn the_hit_cutoff_reads_the_gumbel_block_or_the_search_space_at_the_scale() {
     // Without the block: ceil(ln(K * searchsp / E) / Lambda) = ceil(ln(4100) / 0.267) = 32.
     run.gumbel = None;
     let without = run
-        .cutoffs(&query.frames[0], query.frames[0].search_space, 1, 100.0)
+        .cutoffs(
+            &query.frames[0],
+            query.frames[0].search_space,
+            1,
+            100.0,
+            None,
+        )
         .unwrap();
     assert_eq!(without.hit_cutoff, 3_200);
     // The search space is the query's, not a constant.
     let other = cutoff_query(&letters, 1_000_000_000);
     assert_eq!(
-        run.cutoffs(&other.frames[0], other.frames[0].search_space, 1, 100.0)
-            .unwrap()
-            .hit_cutoff,
+        run.cutoffs(
+            &other.frames[0],
+            other.frames[0].search_space,
+            1,
+            100.0,
+            None
+        )
+        .unwrap()
+        .hit_cutoff,
         5_800
     );
     // The word cutoff is the gap trigger, at most the hit cutoff (blast_parameters.c:370).
@@ -142,11 +161,145 @@ fn the_hit_cutoff_reads_the_gumbel_block_or_the_search_space_at_the_scale() {
     // The preliminary e-value is `-evalue` as given (the stretch is the caller's).
     run.prelim_evalue = 1e300;
     assert_eq!(
-        run.cutoffs(&query.frames[0], query.frames[0].search_space, 1, 100.0)
-            .unwrap()
-            .hit_cutoff,
+        run.cutoffs(
+            &query.frames[0],
+            query.frames[0].search_space,
+            1,
+            100.0,
+            None
+        )
+        .unwrap()
+        .hit_cutoff,
         100
     );
+}
+
+// blast_parameters.c:949-990 and 371-373 (cited at `RpsCutoffs`): the cutoff with sum statistics
+// lowers the hit cutoff (`cutoff_score`) to the smaller of the two before the scale, and never
+// raises it; the word cutoff reads `cutoff_score_max`, the e-value's (line RL4 item
+// rps-later-batch-search-refusal-reports, fix round 2, N1).
+#[test]
+fn the_sum_statistics_cutoff_lowers_the_hit_cutoff_but_not_the_word_cutoff() {
+    let letters = vec![1u8; 302];
+    let options = RpsSearch::default();
+    let gumbel = crate::stats::lookup_protein_gumbel_params(
+        &crate::config::ProteinScoringSpec::default(),
+        3_234_567,
+    )
+    .unwrap();
+    let mut run = x_drop_run(&gumbel, &options, 15.0, 25.0);
+    run.gumbel = None;
+    // At -evalue 1e-200 the e-value's hit cutoff is far above the word cutoff (the gap
+    // trigger's, 22 bits); a sum statistics' cutoff of 20 lowers the hit cutoff to 2,000 and
+    // leaves the word cutoff, now above it.
+    run.prelim_evalue = 1e-200;
+    let query = cutoff_query(&letters, 1_000_000);
+    let space = query.frames[0].search_space;
+    let plain = run
+        .cutoffs(&query.frames[0], space, 1, 100.0, None)
+        .unwrap();
+    assert!(plain.hit_cutoff > 2_000, "{}", plain.hit_cutoff);
+    let lowered = run
+        .cutoffs(&query.frames[0], space, 1, 100.0, Some(20))
+        .unwrap();
+    assert_eq!(lowered.hit_cutoff, 2_000);
+    assert_eq!(lowered.word_cutoff, plain.word_cutoff);
+    assert!(lowered.word_cutoff > lowered.hit_cutoff);
+    assert_eq!(lowered.x_dropoff, plain.x_dropoff);
+    // A sum statistics' cutoff above the e-value's keeps the e-value's.
+    let kept = run
+        .cutoffs(&query.frames[0], space, 1, 100.0, Some(i32::MAX))
+        .unwrap();
+    assert_eq!(kept.hit_cutoff, plain.hit_cutoff);
+    assert_eq!(kept.word_cutoff, plain.word_cutoff);
+}
+
+// blast_setup_cxx.cpp:72-77 (cited at `concatenated_length`): each context starts one sentinel
+// after the previous one, an empty context taking no byte.
+#[test]
+fn the_concatenated_length_skips_the_sentinel_after_an_empty_context() {
+    let frame = |letters: &'static [u8]| RpsFrame {
+        frame: 0,
+        aa_seq: letters,
+        aa_seq_nomask: None,
+        valid: true,
+        kbp_std: KarlinParams {
+            lambda: 0.3176,
+            k: 0.134,
+            h: 0.4012,
+            alpha: 0.0,
+            beta: 0.0,
+        },
+        search_space: 0,
+        first_query_length: 0,
+    };
+    let lengths = |frames: &[RpsFrame<'_>]| concatenated_length(frames);
+    let sentinels: &[u8] = &[0, 0];
+    let five: &[u8] = &[0, 1, 1, 1, 1, 1, 0];
+    let seven: &[u8] = &[0, 1, 1, 1, 1, 1, 1, 1, 0];
+    assert_eq!(lengths(&[]), 0);
+    assert_eq!(lengths(&[frame(five)]), 5);
+    assert_eq!(lengths(&[frame(five), frame(seven)]), 13);
+    assert_eq!(lengths(&[frame(sentinels), frame(five)]), 5);
+    assert_eq!(
+        lengths(&[
+            frame(five),
+            frame(sentinels),
+            frame(sentinels),
+            frame(seven)
+        ]),
+        13
+    );
+    assert_eq!(lengths(&[frame(five), frame(sentinels)]), 6);
+}
+
+// blast_parameters.c:949-977 (cited at `RpsRun::sum_stats_cutoffs`): one `SumStatsCutoffs` per
+// query batch, over the batch's concatenated length divided by its number of contexts, stepped
+// once per valid context in order; an invalid context's cutoff is `INT4_MAX` (line RL4 item
+// rps-later-batch-search-refusal-reports, fix round 2, N1).
+#[test]
+fn the_sum_statistics_cutoffs_are_per_query_batch() {
+    use crate::stats::cutoffs::SumStatsCutoffs;
+    let gumbel = crate::stats::lookup_protein_gumbel_params(
+        &crate::config::ProteinScoringSpec::default(),
+        1_000_000,
+    )
+    .unwrap();
+    let options = RpsSearch::default();
+    let eighty = vec![1u8; 82];
+    let four = vec![1u8; 6];
+    let queries = || {
+        let mut queries = vec![
+            cutoff_query(&eighty, 1_000_000),
+            cutoff_query(&four, 1_000_000),
+            cutoff_query(&eighty, 1_000_000),
+        ];
+        queries[0].frames[0].valid = false;
+        queries
+    };
+    let decay = crate::core::link_hsps::BLAST_GAP_DECAY_RATE_GAPPED;
+    for subject_length in [180, 3, 10_000] {
+        let gapped = x_drop_run(&gumbel, &options, 15.0, 25.0).gapped;
+        let cutoffs = |batches: &[usize]| {
+            RpsRun {
+                queries: queries(),
+                batches,
+                cutoff_subject_length: subject_length,
+                ..x_drop_run(&gumbel, &options, 15.0, 25.0)
+            }
+            .sum_stats_cutoffs()
+        };
+        // One batch: 80 + 1 + 4 + 1 + 80 = 166 letters over 3 contexts, 55.
+        let mut one = SumStatsCutoffs::new(55, subject_length, decay);
+        let first = one.next_valid_context(&gapped);
+        let second = one.next_valid_context(&gapped);
+        assert_eq!(cutoffs(&[3]), [i32::MAX, first, second]);
+        // Two batches: the invalid query alone (80), then 4 + 1 + 80 = 85 letters over 2, 42.
+        let mut two = SumStatsCutoffs::new(42, subject_length, decay);
+        let first = two.next_valid_context(&gapped);
+        let second = two.next_valid_context(&gapped);
+        assert_eq!(cutoffs(&[1, 2]), [i32::MAX, first, second]);
+    }
 }
 
 // blast_parameters.c:455-469 (cited at `RpsRun::gapped_x_drops`): each X-drop truncated
@@ -685,6 +838,7 @@ fn units_of_contexts_give_the_results_of_the_search_in_order() {
         .collect();
     let run = RpsRun {
         queries,
+        batches: &[6],
         gapped: KarlinParams {
             lambda: 0.267,
             k: 0.041,
@@ -885,7 +1039,8 @@ fn a_batchs_cutoff_refusal_comes_before_its_search_errors() {
 // preliminary list keeps an HSP fails its own search under `-sum_stats true` and at a Lambda
 // that the scale does not give back (with the Gumbel block), as does each valid query above
 // `MAX_DBSEQ_LEN` letters (`RpsRun::chunks_queries`), after its batch's refusals of the cutoffs;
-// a valid query without HSPs gets NCBI's report (fix round 1, findings 1, 1b and 4).
+// a valid query without HSPs gets NCBI's report (fix round 1, findings 1, 1b and 4); under
+// `-sum_stats true` the list is cut at NCBI's hit cutoff with sum statistics (fix round 2, N1).
 #[test]
 fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
     use crate::algorithm::rps_search::volumes::{ProfileLetters, RpsVolumeSet, RpsVolumeSetup};
@@ -948,6 +1103,8 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         // A query whose ungapped X-drop leaves 32 bits (refused at its cutoffs).
         refused_cutoffs: Option<usize>,
         spans: &'c [usize],
+        // `-evalue` (and the preliminary e-value).
+        evalue: f64,
     }
     let search = |case: Case<'_>| -> Vec<String> {
         let queries = case
@@ -975,11 +1132,14 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         let base = x_drop_run(&gumbel, options, case.gapped_bits, 25.0);
         let run = RpsRun {
             queries,
+            batches: case.spans,
             gapped: KarlinParams {
                 lambda: case.lambda,
                 ..base.gapped
             },
             cutoff_subject_length: 180,
+            evalue: case.evalue,
+            prelim_evalue: case.evalue,
             ..base
         };
         run.search_volume(
@@ -1010,6 +1170,7 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
             sum_stats: false,
             refused_cutoffs: None,
             spans,
+            evalue: 10.0,
         }
     }
     let lambda = 0.267;
@@ -1071,6 +1232,28 @@ fn a_volumes_refusal_goes_to_the_first_batch_with_a_valid_query() {
         let together = per_query(&[Hits, Quiet], &[2]);
         assert!(together[0].starts_with(refusal), "{together:?}");
     }
+    // Under `-sum_stats true` the preliminary list is cut at NCBI's hit cutoff with sum
+    // statistics, below the e-value's: at -evalue 1e-200 a query with hits keeps no HSP at the
+    // e-value's cutoff (its report, without the option) but keeps one at that cutoff (refused),
+    // alone or after a query without HSPs (fix round 2, N1).
+    let tight = |queries: &[Q], spans: &[usize], links: bool| {
+        search(Case {
+            sum_stats: links,
+            evalue: 1e-200,
+            ..case(queries, lambda, spans)
+        })
+    };
+    assert_eq!(tight(&[Hits], &[1], false), ["[false]"]);
+    let linked = tight(&[Hits], &[1], true);
+    assert!(linked[0].starts_with(sum_stats_refusal), "{linked:?}");
+    assert_eq!(
+        tight(&[Quiet, Hits], &[1, 1], false),
+        ["[false]", "[false]"]
+    );
+    let after = tight(&[Quiet, Hits], &[1, 1], true);
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert_eq!(after[0], "[false]");
+    assert!(after[1].starts_with(sum_stats_refusal), "{after:?}");
     // A valid query above `MAX_DBSEQ_LEN` letters fails at its search, the batch before is
     // searched; an invalid one gets no hits.
     let chunk_refusal = |length: usize| {

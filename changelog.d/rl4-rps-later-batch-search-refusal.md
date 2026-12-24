@@ -4,9 +4,10 @@
   query above 5,000,000 letters), it now first writes the reports of the query batches before, as
   NCBI BLAST+ does and as `deltablast -rpsdb` already did; before, `rpsblast` wrote no report and
   `rpstblastn` refused `-sum_stats true` and `-ungapped` before writing anything. `-sum_stats true`
-  is refused only at a query that has hits to link, where NCBI BLAST+ fails: a query without hits
-  gets NCBI's report. A profile database whose scale makes NCBI BLAST+ change its statistics from
-  hit to hit is likewise refused only at a query with hits, and is searched as NCBI does with
+  is refused only at a query whose search finds an alignment (even one below the `-evalue`
+  cutoff), where NCBI BLAST+ fails: a query whose search finds no alignment gets NCBI's report. A
+  profile database whose scale makes NCBI BLAST+ change its statistics from hit to hit is likewise
+  refused only at a query whose search finds an alignment, and is searched as NCBI does with
   `-searchsp` or `OLD_FSC` together with composition-based statistics, where NCBI BLAST+ does not
   use that scale for its statistics.
   A refusal that concerns the database or the options comes at the first query batch with a query

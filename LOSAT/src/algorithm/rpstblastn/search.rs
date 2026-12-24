@@ -292,11 +292,11 @@ impl TranslatedRpsSearch {
     /// first query, merged lists) is the batch's own. Returns each batch's results or the error
     /// NCBI's loop meets first in it (its set-up, then volume by volume: the files, the search
     /// spaces, the volume's refusals (LOSAT's refusal of `-ungapped`, `check_options`, among
-    /// them), then the first query in order that fails (`-sum_stats true` among them); after the volumes, LOSAT's refusal of a
-    /// profile that the reports would not find, `report_ordinal_ids`); the batches after the
-    /// first that fails are not searched (`None`).
+    /// them), then the first query in order that fails (`-sum_stats true` among them); after the
+    /// volumes, LOSAT's refusal of a profile that the reports would not find,
+    /// `report_ordinal_ids`); the batches after the first that fails are not searched (`None`).
     /// Each volume is a search unit of `units` (`RpsUnits`), whose statistics its search reads:
-    /// the frames' search spaces, the Gumbel block and the shortest length of the hit cutoff.
+    /// the frames' search spaces, the Gumbel block and the subject length of the hit cutoff.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:158-164
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:176-181
@@ -382,8 +382,9 @@ impl TranslatedRpsSearch {
                 break;
             }
             let volume = &volumes.volumes[index];
-            // The unit's Gumbel block and `avg_subject_length` of the hit cutoff (the shortest
-            // length, as rpsblast's `cutoff_subject_length`).
+            // The unit's Gumbel block and `avg_subject_length` of the hit cutoff
+            // (`RpsUnit::setup_subject_length`, as rpsblast's `cutoff_subject_length`; `None` is
+            // NCBI's setup error, which each batch meets below before the search).
             let gumbel = gumbel_block(options, units.gumbel_length(unit));
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:932-940
             // (The stretch is NCBI's only inside the Gumbel block's branch: blast_parameters.c:922-945.)
@@ -392,7 +393,9 @@ impl TranslatedRpsSearch {
             } else {
                 options.evalue
             };
-            let cutoff_subject_length = unit.min_length;
+            let cutoff_subject_length = unit
+                .setup_subject_length(options.has_gumbel_block())
+                .unwrap_or(0);
             let (db_length, db_count) = units.eff_lengths(unit);
             // The volume's files: the same for every batch, so their error is the first batch's.
             // With composition-based statistics the volume's frequency ratios (`.freq`) open too.
@@ -549,6 +552,7 @@ impl TranslatedRpsSearch {
             }
             let run = RpsRun {
                 queries,
+                batches: &spans,
                 gapped,
                 gumbel: gumbel.as_ref(),
                 cutoff_subject_length,
@@ -593,10 +597,9 @@ impl TranslatedRpsSearch {
             // Each batch's lists, or its error in NCBI's order (`RpsVolumeResults::batches`): the
             // volume's refusal before the cutoffs, which the first batch that searches it meets
             // (`searching` holds only batches with a valid frame), the first refusal of its
-            // queries' cutoffs, the volume's refusal after them, then the first error of its
-            // queries' searches in query order. The batches before a failing one (without a
-            // valid frame) still set up the later volumes, whose NCBI errors they meet first
-            // (review of PS12s, B1).
+            // queries' cutoffs, then the first error of its queries' searches in query order. The
+            // batches before a failing one (without a valid frame) still set up the later
+            // volumes, whose NCBI errors they meet first (review of PS12s, B1).
             for (&batch, lists) in searching.iter().zip(traced.batches(&spans)) {
                 let lists = match lists {
                     Ok(lists) => lists,

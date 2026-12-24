@@ -519,9 +519,12 @@ pub(super) fn rps_search(
                 .collect(),
             gapped: *run.gapped_params,
             gumbel: gumbel.as_ref(),
-            // The hit cutoff's subject length with the Gumbel block: the unit's shortest length
-            // (without the block the cutoff reads the search space alone).
-            cutoff_subject_length: unit.min_length,
+            batches: &spans,
+            // The hit cutoff's subject length (`RpsUnit::setup_subject_length`): the unit's
+            // shortest length with the Gumbel block (where the cutoff reads it), else its total
+            // over its count, which only the cutoff with sum statistics reads. `None` (NCBI's
+            // setup error) is refused before (`call_setup::setup_fails`).
+            cutoff_subject_length: unit.setup_subject_length(run.gumbel).unwrap_or(0),
             evalue: args.evalue,
             prelim_evalue,
             cbs,

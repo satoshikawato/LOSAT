@@ -45,7 +45,8 @@ pub struct RpsSearch {
     pub(crate) x_drop_ungapped_bits: Option<f64>,
     pub(crate) x_drop_gapped_bits: Option<f64>,
     pub(crate) x_drop_final_bits: Option<f64>,
-    /// `-sum_stats true`, refused in the search of a query whose preliminary list keeps an HSP
+    /// `-sum_stats true`, refused in the search of a query whose preliminary list, cut at NCBI's
+    /// hit cutoff with sum statistics (`RpsRun::sum_stats_cutoffs`), keeps an HSP
     /// (`sum_stats_refusal`).
     pub(crate) sum_stats: bool,
     /// `-use_sw_tback`: the redo of composition-based statistics 1 to 3 is NCBI's
@@ -160,15 +161,7 @@ impl RpsQuery<'_> {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:72-77
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:379-381
     pub(crate) fn translation_length(&self) -> usize {
-        let (last, earlier) = self.frames.split_last().expect("a query has a context");
-        earlier
-            .iter()
-            .map(|frame| match frame.length() {
-                0 => 0,
-                length => length + 1,
-            })
-            .sum::<usize>()
-            + last.length()
+        concatenated_length(&self.frames)
     }
 
     /// `stat_length` of the preliminary e-values: the length of the last context that has
@@ -186,14 +179,41 @@ impl RpsQuery<'_> {
     }
 }
 
+/// The concatenated length of `contexts` (NCBI's last context's `query_offset` plus its
+/// `query_length`): each context starts one sentinel after the previous one, an empty context
+/// taking no byte. The one owner of a query's translation buffer
+/// (`RpsQuery::translation_length`) and of a batch's concatenated length
+/// (`RpsRun::sum_stats_cutoffs`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:72-77
+fn concatenated_length<'f>(contexts: impl IntoIterator<Item = &'f RpsFrame<'f>>) -> usize {
+    let mut length = 0;
+    let mut previous = 0;
+    for context in contexts {
+        length += match previous {
+            0 => 0,
+            previous => previous + 1,
+        };
+        previous = context.length();
+    }
+    length + previous
+}
+
 /// What the search of every query of a volume reads besides the volume.
 pub(crate) struct RpsRun<'a> {
     pub(crate) queries: Vec<RpsQuery<'a>>,
+    /// The number of queries of each query batch, batch after batch (their sum is the number of
+    /// `queries`; `RpsVolumeResults::batches` reads the same spans): NCBI's `query_info` of the
+    /// hit cutoff with sum statistics is the batch's (`sum_stats_cutoffs`).
+    pub(crate) batches: &'a [usize],
     /// `kbp_gap_std`: BLOSUM62 11/1's table values.
     pub(crate) gapped: KarlinParams,
     /// `sbp->gbp`: none with `-searchsp` (at any value) or `OLD_FSC`.
     pub(crate) gumbel: Option<&'a BlastGumbelBlk>,
-    /// `avg_subject_length` of the hit cutoff (`BLAST_SEQSRC_MINLENGTH`).
+    /// `avg_subject_length` of the hit cutoff: `BLAST_GapAlignSetUp`'s `min_subject_length` of the
+    /// unit (`RpsUnit::setup_subject_length`), its shortest length with the Gumbel block, else its
+    /// total over its count, which only the cutoff with sum statistics reads
+    /// (`sum_stats_cutoffs`).
     pub(crate) cutoff_subject_length: i32,
     /// `-evalue`.
     pub(crate) evalue: f64,
@@ -271,8 +291,8 @@ use crate::core::subject_split::MAX_DBSEQ_LEN;
 /// of 0.0 or no hits otherwise): undefined behaviour. NCBI links a query's preliminary list
 /// after its contexts' HSPs are combined, in place of the e-values, and returns at once on an
 /// empty list (link_hsps.c:1768-1769), so the refusal is the search error of a query whose
-/// preliminary list keeps an HSP (`RpsRun::search_volume`); a query without one is NCBI's
-/// report.
+/// preliminary list, cut at NCBI's hit cutoff with sum statistics (`RpsRun::sum_stats_cutoffs`),
+/// keeps an HSP (`RpsRun::search_volume`); a query whose list is empty there is NCBI's report.
 #[cold]
 #[inline(never)]
 fn sum_stats_refusal(program: &str) -> anyhow::Error {
@@ -346,7 +366,7 @@ fn int4_of(value: f64) -> Option<i32> {
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:216-221
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:340-373
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:937-982
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:937-990
 struct RpsCutoffs {
     x_dropoff: i32,
     word_cutoff: i32,
@@ -355,13 +375,16 @@ struct RpsCutoffs {
 
 impl RpsRun<'_> {
     /// The query's cutoffs; the refusal where the ungapped X-drop (`-xdrop_ungap`) or a scaled
-    /// cutoff leaves `i32`.
+    /// cutoff leaves `i32`. `sum_stats`: the context's cutoff with sum statistics
+    /// (`sum_stats_cutoffs`), which lowers the hit cutoff before the scale but not the word
+    /// cutoff, which reads `cutoff_score_max`.
     fn cutoffs(
         &self,
         query: &RpsFrame<'_>,
         prelim_space: i64,
         frames: usize,
         scale: f64,
+        sum_stats: Option<i32>,
     ) -> Result<RpsCutoffs> {
         let int_scale = scale as i32;
         let x_dropoff = ungapped_x_dropoff(self.x_drop_ungapped_bits, query.kbp_std.lambda, scale)
@@ -377,15 +400,26 @@ impl RpsRun<'_> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:926-931
         // (`frames` is 1 for rpsblast, `NUM_FRAMES` for rpstblastn; `prelim_space` the
         // preliminary stage's space, `RpsRun::prelim_spaces`.)
-        let hit_cutoff = EvalueStats::new(self.gumbel, prelim_space / frames as i64)
-            .hit_cutoff(
-                self.prelim_evalue,
-                &self.gapped,
-                (query.aa_seq.len() - 2) as i32,
-                self.cutoff_subject_length,
-            )
+        let evalue_cutoff = EvalueStats::new(self.gumbel, prelim_space / frames as i64).hit_cutoff(
+            self.prelim_evalue,
+            &self.gapped,
+            (query.aa_seq.len() - 2) as i32,
+            self.cutoff_subject_length,
+        );
+        // `cutoff_score_max` and `cutoff_score` at the scale: the cutoff with sum statistics
+        // lowers `cutoff_score` alone, before the scale.
+        //
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:949-990
+        let hit_cutoff_max = evalue_cutoff
             .checked_mul(int_scale)
             .ok_or_else(|| scale_overflow(scale, self.program))?;
+        let hit_cutoff = match sum_stats {
+            None => hit_cutoff_max,
+            Some(cutoff) => evalue_cutoff
+                .min(cutoff)
+                .checked_mul(int_scale)
+                .ok_or_else(|| scale_overflow(scale, self.program))?,
+        };
         let gap_trigger = crate::core::x_drop::gap_trigger_raw_score(
             self.gap_trigger_bits,
             query.kbp_std.lambda,
@@ -396,9 +430,44 @@ impl RpsRun<'_> {
             word_cutoff: gap_trigger
                 .checked_mul(int_scale)
                 .ok_or_else(|| scale_overflow(scale, self.program))?
-                .min(hit_cutoff),
+                .min(hit_cutoff_max),
             hit_cutoff,
         })
+    }
+
+    /// The cutoff with sum statistics of each context of each query (query after query,
+    /// `RpsQuery::frames` each; `i32::MAX` for an invalid context): per query batch (`batches`),
+    /// `stats::cutoffs::SumStatsCutoffs` with the gapped gap decay over the batch's average
+    /// context length (its concatenated length over its number of contexts, as NCBI's `Int4`) and
+    /// the unit's `cutoff_subject_length`, stepped once per valid context in order with the
+    /// gapped block.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:949-977
+    fn sum_stats_cutoffs(&self) -> Vec<i32> {
+        debug_assert_eq!(self.batches.iter().sum::<usize>(), self.queries.len());
+        let mut cutoffs = Vec::new();
+        let mut rest = self.queries.as_slice();
+        for &count in self.batches {
+            let (batch, after) = rest.split_at(count);
+            rest = after;
+            let contexts = || batch.iter().flat_map(|query| &query.frames);
+            let number = contexts().count();
+            let avg_qlen =
+                i32::try_from(concatenated_length(contexts()) / number.max(1)).unwrap_or(i32::MAX);
+            let mut sum_stats = crate::stats::cutoffs::SumStatsCutoffs::new(
+                avg_qlen,
+                self.cutoff_subject_length,
+                crate::core::link_hsps::BLAST_GAP_DECAY_RATE_GAPPED,
+            );
+            cutoffs.extend(contexts().map(|context| {
+                if context.valid {
+                    sum_stats.next_valid_context(&self.gapped)
+                } else {
+                    i32::MAX
+                }
+            }));
+        }
+        cutoffs
     }
 
     /// The gapped X-drops of the preliminary stage and of the final traceback at the database's
@@ -524,11 +593,17 @@ impl RpsRun<'_> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1372-1374
         let mut refused: Vec<Option<anyhow::Error>> = Vec::with_capacity(self.queries.len());
         let mut cutoffs: Vec<Vec<RpsCutoffs>> = Vec::with_capacity(self.queries.len());
+        // With `-sum_stats true` the hit cutoffs are NCBI's with sum statistics, so that a query
+        // is refused where NCBI's preliminary list keeps an HSP (`finish_query`).
+        let sum_stats = self.options.sum_stats.then(|| self.sum_stats_cutoffs());
         for (q_idx, query) in self.queries.iter().enumerate() {
             let frames = query.frames.len();
-            let frame_cutoffs = |frame: &RpsFrame<'_>, prelim_space: i64| {
+            let frame_cutoffs = |context: usize, frame: &RpsFrame<'_>, prelim_space: i64| {
                 if frame.valid {
-                    self.cutoffs(frame, prelim_space, frames, scale)
+                    let sum_stats = sum_stats
+                        .as_deref()
+                        .map(|cutoffs| cutoffs[q_idx * frames + context]);
+                    self.cutoffs(frame, prelim_space, frames, scale, sum_stats)
                 } else {
                     Ok(RpsCutoffs {
                         x_dropoff: 0,
@@ -543,13 +618,15 @@ impl RpsRun<'_> {
                 None => query
                     .frames
                     .iter()
-                    .map(|frame| frame_cutoffs(frame, frame.search_space))
+                    .enumerate()
+                    .map(|(context, frame)| frame_cutoffs(context, frame, frame.search_space))
                     .collect::<Result<Vec<_>>>(),
                 Some(spaces) => query
                     .frames
                     .iter()
                     .zip(&spaces[q_idx * frames..])
-                    .map(|(frame, &space)| frame_cutoffs(frame, space))
+                    .enumerate()
+                    .map(|(context, (frame, &space))| frame_cutoffs(context, frame, space))
                     .collect::<Result<Vec<_>>>(),
             };
             match frames {
@@ -571,8 +648,8 @@ impl RpsRun<'_> {
         // preliminary list is combined; without it the traceback's without the redo
         // (`RpsTraceback::lambda_drifts`), as the redo's e-values read a scale of 1. The step
         // NCBI takes on a combined list is LOSAT's refusal where the list keeps an HSP
-        // (`finish_query`): the links of `-sum_stats true` (`sum_stats_refusal`), or those
-        // e-values.
+        // (`finish_query`): the links of `-sum_stats true` (`sum_stats_refusal`; the list cut at
+        // the hit cutoff with sum statistics, `sum_stats_cutoffs`), or those e-values.
         let lambda = self.gapped.lambda;
         let lambda_drifts = lambda / scale * scale != lambda;
         let refuses_hsps = self.options.sum_stats || (lambda_drifts && self.gumbel.is_some());

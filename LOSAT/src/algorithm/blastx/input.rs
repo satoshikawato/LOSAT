@@ -493,6 +493,12 @@ impl FastaRecord {
     }
 }
 
+impl crate::blastinput::fasta_reader::NamedRecord for FastaRecord {
+    fn names(&self) -> crate::blastinput::fasta_reader::RecordNames<'_> {
+        FastaRecord::names(self)
+    }
+}
+
 // The reads that the tests of the BLASTX engine make of their inputs (`input_source`).
 #[cfg(test)]
 pub(crate) use super::input_source::{parse_fasta, read_fasta};

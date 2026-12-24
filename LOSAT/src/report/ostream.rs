@@ -3660,13 +3660,11 @@ impl<'a> NcbiOstream<'a> {
         self.report.as_ref()
     }
 
-    /// A format's stream (`sink`'s) behind the hold of a library call (`local::report_batches`,
-    /// `blast_xml::HeldFormats`), which passes the writes and flushes on in their order (at the
-    /// release, while it holds). The caller's writer has no stream of NCBI's (`sink`), so no buffer
-    /// of NCBI's comes after the hold.
-    pub(crate) fn held(
-        stream: crate::algorithm::blastx::HeldFormatWriter<NcbiOstream<'a>>,
-    ) -> Self {
+    /// A format's stream (`sink`'s) behind the hold of a library call (BLASTX's `HeldFormats`),
+    /// which passes the writes and flushes on in their order (at the release, while it holds).
+    /// The caller's writer has no stream of NCBI's (`sink`), so no buffer of NCBI's comes after
+    /// the hold.
+    pub(crate) fn held(stream: impl std::io::Write + 'a) -> Self {
         Self::new(Box::new(stream))
     }
 }

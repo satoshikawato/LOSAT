@@ -1,27 +1,15 @@
-//! Mask helpers shared by the programs: the lower-case runs of a record's letters, and the mask
-//! coordinate conversions between a DNA query and its translated frames (`dna_to_protein_masks`,
-//! `protein_to_dna_masks`) and the merge of overlapping masks (`combine_masks`).
+//! Mask helpers shared by the programs: the mask coordinate conversions between a DNA query and
+//! its translated frames (`dna_to_protein_masks`, `protein_to_dna_masks`) and the merge of
+//! overlapping masks (`combine_masks`). The lower-case runs of a record's letters
+//! (`lowercase_runs`) are the FASTA reader's (`blastinput::fasta_reader`, which makes NCBI's
+//! lower-case mask); the programs name them here.
 //!
 //! `lowercase_runs` moved from `tblastn/archive.rs` and the translated-mask functions from
 //! `blastx/query_setup.rs` (SW6 items 2 and 3) so that `algorithm/common`
-//! depends on no program.
+//! depends on no program; `lowercase_runs` then moved on to `blastinput::fasta_reader` (the
+//! crate split's PR1) so that the reader depends on no program module.
 
-/// The runs of lower-case letters of a record (inclusive 0-based positions).
-pub(crate) fn lowercase_runs(letters: &[u8]) -> Vec<(i32, i32)> {
-    let mut runs = Vec::new();
-    let mut start = None;
-    for (index, letter) in letters.iter().enumerate() {
-        if letter.is_ascii_lowercase() {
-            start.get_or_insert(index);
-        } else if let Some(from) = start.take() {
-            runs.push((from as i32, index as i32 - 1));
-        }
-    }
-    if let Some(from) = start {
-        runs.push((from as i32, letters.len() as i32 - 1));
-    }
-    runs
-}
+pub(crate) use crate::blastinput::fasta_reader::lowercase_runs;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1604-1635
 pub fn dna_to_protein_masks(masks: &[(i32, i32)], dna_length: usize, frame: i8) -> Vec<(i32, i32)> {

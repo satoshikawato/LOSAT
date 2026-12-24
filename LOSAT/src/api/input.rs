@@ -17,6 +17,9 @@ use crate::blastinput::fasta_reader::{
     ReaderConfig,
 };
 use crate::blastinput::input_files::{open_file_input, read_to_failure};
+// The files of a search that show its input records, which moved to the base layer's reader
+// (`blastinput::fasta_reader`); the programs and the library name them here.
+pub(crate) use crate::blastinput::fasta_reader::RecordFiles;
 use crate::blastinput::query_batch::QueryReading;
 use crate::cli::Commands;
 
@@ -62,51 +65,6 @@ impl<'a> QueryFile<'a> {
         match self {
             QueryFile::Pssm(path) | QueryFile::Alignment(path) => path,
         }
-    }
-}
-
-/// The files of a search that show its input records as its reader gives them: the BLAST archive
-/// (outfmt 11) and the search strategy (`-export_search_strategy`). The command line's reader keeps
-/// the deflines for either (`ReaderConfig::with_defline`), and only the archive's list of the
-/// `-subject` records answers two records of one weak id family (`ReaderConfig::with_archive`):
-/// a run that writes the strategy alone reads as the command line's reader of that run does. A
-/// reading without them (`read_inputs`) reads those records as the archive's reader does, and the
-/// search refuses them where it writes another format (`check_subject_id_families`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct RecordFiles {
-    /// The search writes the BLAST archive (outfmt 11).
-    pub archive: bool,
-    /// The search writes a search strategy file (`-export_search_strategy`).
-    pub strategy: bool,
-    /// The search writes the BLAST archive besides what its argv asks for (LOSAT Web's every run,
-    /// stream 13 of docs/web/abi_v2.md §5): the records keep what the archive shows of them, and
-    /// are read and refused as the argv's own reader reads and refuses them. The archive of a
-    /// record that the reader of `-outfmt 11` refuses fails alone (`archive_records_refusal`).
-    pub unasked_archive: bool,
-}
-
-impl RecordFiles {
-    /// The files of a search that writes the archive (`archive`) and the strategy (`strategy`).
-    pub fn new(archive: bool, strategy: bool) -> Self {
-        Self {
-            archive,
-            strategy,
-            unasked_archive: false,
-        }
-    }
-
-    /// Whether the records keep their deflines and, where a range cuts them, their whole letters:
-    /// the search writes the archive or the strategy.
-    pub fn keeps_deflines(self) -> bool {
-        self.archive || self.strategy || self.unasked_archive
-    }
-
-    /// Whether the records keep their deflines for the archive that the argv does not ask for alone
-    /// (`unasked_archive`, neither `archive` nor `strategy`): the reader refuses nothing for that
-    /// archive, which fails alone where it cannot write a record. Where the argv asks for the
-    /// archive or the strategy, the reader refuses as the command line's reader of the argv does.
-    pub(crate) fn for_unasked_archive_only(self) -> bool {
-        self.unasked_archive && !self.archive && !self.strategy
     }
 }
 

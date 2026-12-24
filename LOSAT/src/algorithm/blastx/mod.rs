@@ -75,8 +75,6 @@ pub mod report;
 // Seq-aligns of each query's final hit list (outfmt 8, 12).
 mod anchored;
 pub(crate) mod archive;
-// The streams of a library call's hold, which the report streams of `cli::NcbiOstream` name.
-pub(crate) use blast_xml::HeldFormatWriter;
 mod blast_xml;
 // The reports of the ungapped HSPs of length 0 that `-window_size 0` finds (NCBI's formatters'
 // exceptions, the Seq-loc mapper's rows of `-subject`), whose exceptions TBLASTN's reports share.

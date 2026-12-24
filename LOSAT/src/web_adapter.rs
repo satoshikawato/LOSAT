@@ -1041,8 +1041,9 @@ pub use crate::report::tabular::field_names;
 // (`archive_records_refusal`) fails it alone.
 pub use crate::api::input::{
     archive_records_refusal, parse_deflines_of, read_query_records, read_search_inputs,
-    set_id_scope, RecordFiles,
+    set_id_scope,
 };
+pub use crate::blastinput::fasta_reader::RecordFiles;
 // The ids of the reading of both inputs under `-parse_deflines` (`InputRecords::id_scope`), which a
 // run of them keeps as the command line keeps its readers' (`set_id_scope`, line RG-XT item X7-6).
 pub use crate::seqid::id_scope::IdScope;

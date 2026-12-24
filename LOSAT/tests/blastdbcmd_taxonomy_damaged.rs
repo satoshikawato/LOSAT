@@ -223,7 +223,7 @@ enum Ncbi {
 
 /// The cases and what LOSAT gives, which is NCBI's (`Ncbi`) but where a record says otherwise.
 const INDEX_CASES: &[(&str, Ncbi)] = &[
-    // the index's text other than NCBI's `ON TaxidInfo(parent,taxid)`, its rows those of the
+    // the index's text other than NCBI's (on the columns `parent` and `taxid`), its rows those of the
     // table: SQLite plans the query on the table
     ("i_comment", Ncbi::Intact),
     ("i_expr", Ncbi::Intact),
@@ -268,7 +268,7 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("p_extra_before", Ncbi::Intact),
     ("p_extra_after", Ncbi::T2),
     ("p_ncbi_t2", Ncbi::T2),
-    // an index `ON TaxidInfo(parent)` that holds the entries of `T2`: NCBI reads that index (T2),
+    // an index on the column `parent` alone that holds the entries of `T2`: NCBI reads that index (T2),
     // LOSAT the table plan; `PD-LOSAT-NCBI-DEFECTS #9999` (Owner 2026-12-24 14:34 JST
     // 「Q-TAXIDX-PLAN=A」)
     ("p_parent_t2", Ncbi::Intact),

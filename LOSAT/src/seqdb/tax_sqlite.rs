@@ -60,9 +60,10 @@
 //!   sanity check then reads `type` of every row, and `name` of the rows whose type is `index` or
 //!   `table` ([`TaxonomySqlite::open`]);
 //! * the query of [`TaxonomySqlite::descendants`] takes the plan of SQLite's planner ([`Plan`]):
-//!   the index of NCBI's form, `ON TaxidInfo(parent,taxid)` ([`IndexDef`]), the one loaded last of
-//!   several; without one, an automatic index on `TaxidInfo(parent)`, which SQLite makes at each
-//!   query from one walk of the table and this reader once ([`TaxonomySqlite::table_plan`]);
+//!   the index of NCBI's form, on the columns `parent` and `taxid` of `TaxidInfo` ([`IndexDef`]),
+//!   the one loaded last of several; without one, an automatic index on the column `parent` of
+//!   `TaxidInfo`, which SQLite makes at each query from one walk of the table and this reader once
+//!   ([`TaxonomySqlite::table_plan`]);
 //!   without the table `TaxidInfo`, the query fails when it is prepared ("\[1\] no such table:
 //!   TaxidInfo"). The query seeks the index with SQLite's binary search and steps through it entry
 //!   by entry; the whole key of each entry is read (the end test and the rowid, which is the
@@ -103,10 +104,10 @@
 //! * A database in WAL mode (header bytes 18/19 equal 2) is refused: the
 //!   write-ahead log is a second file this reader does not see.
 //! * SQLite's planner can also take an index of another form on `TaxidInfo` for the join (such as
-//!   `ON TaxidInfo(parent)`), where this reader takes the table plan. Both read the same children
-//!   unless the contents of that index differ from the table, which SQLite's `PRAGMA
-//!   integrity_check` reports as a damaged file: line RL4 probe p_parent_t2 (an index
-//!   `ON TaxidInfo(parent)` that holds the entries of another table) gives 2 sequences for
+//!   one on the column `parent` alone), where this reader takes the table plan. Both read the same
+//!   children unless the contents of that index differ from the table, which SQLite's `PRAGMA
+//!   integrity_check` reports as a damaged file: line RL4 probe p_parent_t2 (an index on the
+//!   column `parent` alone that holds the entries of another table) gives 2 sequences for
 //!   `blastdbcmd -taxids` in NCBI and 3 in LOSAT. An approved difference:
 //!   `PD-LOSAT-NCBI-DEFECTS #9999` (Owner 2026-12-24 14:34 JST 「Q-TAXIDX-PLAN=A」).
 //! * When the root page of the index, as the schema load takes it (from the index's row, or from a
@@ -442,10 +443,10 @@ struct Cursor {
 
 /// The test of the definition of an index, fed the units of its statement ([`SchemaText`]): ASCII
 /// white space and quotes dropped, ASCII in lower case, of which the last characters must be
-/// [`INDEX_DEF_END`] (NCBI's index, `ON TaxidInfo(parent,taxid)`). It answers only whether the
-/// statement has NCBI's form: the query does not use an index of another form, and takes the table
-/// plan where no index has NCBI's form ([`Plan::Table`]), whatever SQLite's planner makes of other
-/// forms (module docs, "Not reproduced").
+/// [`INDEX_DEF_END`] (NCBI's index, on the columns `parent` and `taxid`). It answers only whether
+/// the statement has NCBI's form: the query does not use an index of another form, and takes the
+/// table plan where no index has NCBI's form ([`Plan::Table`]), whatever SQLite's planner makes of
+/// other forms (module docs, "Not reproduced").
 struct IndexDef {
     end: VecDeque<u8>,
 }
@@ -2906,7 +2907,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
 
     // SQLite 3.26.0: src/where.c:674-869 (constructAutomaticIndex), src/vdbeaux.c:3577
     // (sqlite3VdbeSerialGet: a NaN reads as NULL), src/vdbeaux.c:3971-3977 (sqlite3IntFloatCompare)
-    // Without an index of NCBI's form the planner makes an automatic index on `TaxidInfo(parent)`
+    // Without an index of NCBI's form the planner makes an automatic index on the column `parent`
     // for the join `D.taxid = T.parent`, once per query: one walk of the table that puts the
     // `parent` of every row, as `OP_Column` reads it, with the row's rowid into the index. Only
     // keys that can equal an integer taxid are kept: integers, and reals of an integer value within

@@ -5313,6 +5313,27 @@ impl ParsedSubject {
         )
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:250-257
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2156
+    /// The subject whose load by the Seq-align id throws `exception` at the read of the header of
+    /// the domain database's record that deltablast's `-show_domain_hits` scope asks first
+    /// (`FoundInstead::ThrowsOnId` of `ThrowCause::DomainHeader`;
+    /// `ListedTitles::note_domain_throws`): what NCBI's load of the id finds, in place of the
+    /// whole answer of the lookup in `-db` ([`ScopeResolution`]): NCBI's scope asks the data
+    /// sources of one priority together and a lower one only where none answers
+    /// (`CScope_Impl::x_FindBioseqInfo`), so the throw of the domain loader (priority 9) ends
+    /// every ask of the id before `-db`'s data source (10) is reached: no sequence that `-db`'s
+    /// lookup gives (`gives`, `gives_keys`, `gives_build`), no header with a UTF8String that it
+    /// reads (`utf8`) and no holder that `-db`'s loader or its Bioseqs in the scope give
+    /// (`unrecorded`).
+    pub fn domain_header_throws(mut self, exception: crate::ncbi_exception::NcbiException) -> Self {
+        self.resolution = ScopeResolution {
+            found: Some(FoundInstead::ThrowsOnId(IdThrow::domain_header(exception))),
+            ..ScopeResolution::default()
+        };
+        self
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:393-416
     // NCBI's data loader serves the Bioseq of the first OID that `SeqidToOid` gives for the
     // Seq-align id (`seqdb::lookup::SeqidLookup::seqid_to_oid`), and only where one of that
@@ -5323,15 +5344,6 @@ impl ParsedSubject {
     // subject `gb|AAA00001|` of 99.561 % identity), or, for `lcl|X` after `gb|X.1|`, finds no
     // Bioseq and stops with a CCoreException in outfmt 6 (probe of line DBID N1,
     // `blastdb-ids-20261021/R/accoid/p1`; version 4 alike).
-    /// The subject whose load by the Seq-align id throws `exception` at the read of the header of
-    /// the domain database's record that deltablast's `-show_domain_hits` scope asks first
-    /// (`FoundInstead::ThrowsOnId` of `ThrowCause::DomainHeader`;
-    /// `ListedTitles::note_domain_throws`): what NCBI's load of the id finds, in place of the
-    /// answer of the lookup in `-db`, which NCBI never asks.
-    pub fn domain_header_throws(mut self, exception: crate::ncbi_exception::NcbiException) -> Self {
-        self.resolution.found = Some(FoundInstead::ThrowsOnId(IdThrow::domain_header(exception)));
-        self
-    }
 
     /// The subject as NCBI's formatters find it again: `found` is what NCBI's lookup of the
     /// Seq-align id in the database finds where that is not this sequence (another one or

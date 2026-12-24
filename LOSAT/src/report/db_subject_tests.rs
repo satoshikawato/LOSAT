@@ -2924,7 +2924,35 @@ fn the_prefetch_of_an_unshown_subject_reads_what_the_lookup_finds() {
     ));
     let header = subject.clone().domain_header_throws(exception.clone());
     assert!(header.prefetch_fails());
-    assert_eq!(header.lookup_throws(), Some(exception));
+    assert_eq!(header.lookup_throws(), Some(exception.clone()));
+    // `-db`'s data source is never asked: nothing of its lookup's answer stays (the sequence it
+    // gives, the UTF8String header it reads, the holders of the calls before).
+    let other = DbSequence::of_unrestricted(4);
+    let after_db = subject
+        .clone()
+        .resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(other)),
+            gives: Some(other),
+            gives_build: GivenBuild::Throws(7),
+            ..ScopeResolution::default()
+        })
+        .scope_utf8(Some(crate::seqdb::VolumeRecord::of_one_volume(4)))
+        .unrecorded_holders(ScopeHolders {
+            loader: Holders::Listed(vec![other]),
+            scope: Holders::Listed(vec![other]),
+        })
+        .domain_header_throws(exception.clone());
+    assert!(!after_db.bioseq_load_throws());
+    assert_eq!(after_db.scope_utf8_read(), None);
+    assert_eq!(after_db.prefetch_stops(), None);
+    assert!(!after_db.lookup_gives_holder(other));
+    assert_eq!(after_db.lookup_throws(), Some(exception));
+    assert_eq!(
+        after_db,
+        subject
+            .clone()
+            .domain_header_throws(after_db.lookup_throws().expect("the domain header's throw"))
+    );
     assert!(!subject
         .clone()
         .found_instead(Some(FoundInstead::Failed(LookupFailure::ncbi(

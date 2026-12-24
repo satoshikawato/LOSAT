@@ -657,8 +657,7 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
             assert_eq!(found, scan, "{probe:?} (a condition)");
         }
     }
-    // An entry that looks its own id up as it is added (`add_first`), and a lookup that adds
-    // the id where it finds none (`first_or_add`, over the ids twice): a scan's answers.
+    // An entry that looks its own id up as it is added (`add_first`): a scan's answers.
     let mut index = MatchIndex::default();
     for (added, id) in ids.iter().enumerate() {
         let scan = ids[..=added].iter().position(|each| same(each, id));
@@ -671,21 +670,6 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
                 scan,
                 "{probe:?}"
             );
-        }
-    }
-    let mut index = MatchIndex::default();
-    let mut kept: Vec<usize> = Vec::new();
-    for (at, id) in ids.iter().enumerate().chain(ids.iter().enumerate()) {
-        let scan = kept.iter().position(|&each| same(&ids[each], id));
-        let found = index.first_or_add(id, kept.len(), |entry| same(&ids[kept[entry]], id));
-        assert_eq!(found, scan, "{id:?} (first_or_add)");
-        if found.is_none() {
-            kept.push(at);
-        }
-        for probe in &ids {
-            let scan = kept.iter().position(|&each| same(&ids[each], probe));
-            let found = index.first(probe, |entry| same(&ids[kept[entry]], probe));
-            assert_eq!(found, scan, "{probe:?} (after first_or_add)");
         }
     }
     // Entries of several ids (each the ids from its index on, up to three), as of a Bioseq.

@@ -2203,38 +2203,6 @@ impl<T> IndexedIds<T> {
             takes(value) && compare(existing, id) == Sic::Yes
         })
     }
-
-    /// The one of the ids that `compare` finds the same as `id`, where exactly one is: the first
-    /// ([`IndexedIds::first`]) where a second lookup finds no other.
-    fn only(&self, id: &ParsedSeqId) -> Option<usize> {
-        let first = self.first(id, |_| true)?;
-        let other = self.index().first(id, |at| {
-            at != first && compare(&self.ids[at].0, id) == Sic::Yes
-        });
-        other.is_none().then_some(first)
-    }
-
-    /// [`IndexedIds::first`] of `id`, and where it finds none, `id` added with its value `value`
-    /// after the others ([`IndexedIds::push`]): `id`'s keys hashed once for both
-    /// (`MatchIndex::first_or_add`).
-    fn first_or_push(
-        &mut self,
-        id: &ParsedSeqId,
-        value: T,
-        takes: impl Fn(&T) -> bool,
-    ) -> Option<usize> {
-        self.index();
-        let IndexedIds { ids, index } = self;
-        let index = index.get_mut().expect("made above");
-        let found = index.first_or_add(id, ids.len(), |at| {
-            let (existing, value) = &ids[at];
-            takes(value) && compare(existing, id) == Sic::Yes
-        });
-        if found.is_none() {
-            ids.push((id.clone(), value));
-        }
-        found
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:452-488
@@ -2457,11 +2425,13 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     }
 
     /// The bound handles of the Bioseqs of `queries` (positions in the [`EarlierStore`]:
-    /// `positions`), each with the first query of that Bioseq, and the handles of `ids` (the
-    /// object's lookups' Seq-ids) that two objects' query data sources find and no lookup bound,
+    /// `positions`) and of `ids` (the object's lookups' Seq-ids), each with the first query of
+    /// the bound Bioseq, and the handles of `ids` that two objects' query data sources find and
+    /// no lookup bound,
     /// where object 1 does not answer them ([`Self::conflicted`]), each with the first query of
-    /// the first data source's Bioseq: what the object's [`ScopeBioseqs`] reads
-    /// (`ScopeBioseqs::bind_queries`). Each id's keys are made once.
+    /// the first data source's Bioseq, and the handles of `ids` that object 1's query locations
+    /// resolved to the database's sequence ([`Self::located`]): what the object's
+    /// [`ScopeBioseqs`] reads (`ScopeBioseqs::bind_queries`). Each id's keys are made once.
     fn binds<'i>(
         &self,
         queries: &[QueryEntry<'_>],
@@ -2500,7 +2470,24 @@ impl<'a, 'k> QueryScope<'a, 'k> {
             let Some(key) = ScopeHandle::of(id) else {
                 continue;
             };
-            if self.bound.contains_key(&key) || !seen.insert(key.clone()) {
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            // A handle that a lookup bound (the prefetch's, by a weak match too: a Seq-id that
+            // no query Bioseq has, `gb|X|` of `gb|X.1|`, or a local `str "5"` of `id 5`): the
+            // bound Bioseq's query.
+            if let Some(position) = self.bound.get(&key) {
+                if let Some(&at) = query_at.get(position) {
+                    if !binds.bound.iter().any(|(seen, _)| *seen == key) {
+                        binds.bound.push((key, at));
+                    }
+                }
+                continue;
+            }
+            // A handle that object 1's query location resolved to the database's sequence stays
+            // that sequence (`QueryBinds::database`).
+            if matches!(self.located(id), Some((_, None))) {
+                binds.database.push(key);
                 continue;
             }
             let own = OwnKeys::of(id);

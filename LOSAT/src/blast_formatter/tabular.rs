@@ -1427,34 +1427,57 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
 /// (`conflicts`), each with the scope's query of the first data source's Bioseq, whose length
 /// NCBI's `catch` gives: their lookup throws `CObjMgrException::eFindConflict` (line RG-F3 item
 /// WKF-L3, cells `H8`, `H10` of WKFL3-17c13 and 17c14, `PB` of review 8 M-1, NCBI BLAST+ 2.17.0
-/// rc 0, each twice).
+/// rc 0, each twice); and the handles that object 1's query locations resolved to the
+/// database's sequence (`database`), which no query Bioseq answers after it: NCBI's scope
+/// resolves a handle once (rows `l5_ps3_13` to `l5_ps3_16`, NCBI BLAST+ 2.17.0 rc 0: the `Hit`s
+/// of the database's `sp|P0E1A2.1|` are the database's, not the PSSM query Bioseq's that holds
+/// its Seq-id).
+// NCBI reference (598d8ae6): c++/include/objmgr/impl/scope_info.hpp:569-572
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1769-1784, 1813-1826
 #[derive(Default)]
 pub(super) struct QueryBinds {
     pub(super) bound: Vec<(ScopeHandle, usize)>,
     pub(super) conflicts: Vec<(ScopeHandle, usize)>,
+    pub(super) database: Vec<ScopeHandle>,
+}
+
+/// What the document's one scope gives the lookup of a handle ([`QueryBinds::answer`]).
+#[derive(Clone, Copy)]
+enum BindAnswer {
+    /// The query of the Bioseq bound to the handle.
+    Bound(usize),
+    /// The query of the first data source's Bioseq: the lookup conflicts.
+    Conflict(usize),
+    /// The database's sequence, which object 1's query location resolved: none of the queries.
+    Database,
 }
 
 impl QueryBinds {
-    /// The query that the lookup of `id` gives at the level of the document's one scope (after
-    /// object 1's data source): of the Bioseq bound to the handle of `id`, else of the first
-    /// data source's Bioseq where the lookup conflicts, with whether it conflicts; the key of
-    /// `id` is made only where the scope bound or found a conflict for some handle.
-    fn answer(&self, id: &ParsedSeqId) -> Option<(usize, bool)> {
-        if self.bound.is_empty() && self.conflicts.is_empty() {
+    /// What the lookup of `id` gives at the level of the document's one scope (after object 1's
+    /// data source): the Bioseq bound to the handle of `id`, else the first data source's
+    /// Bioseq where the lookup conflicts, else the database's sequence where object 1's query
+    /// location resolved the handle to it; the key of `id` is made only where the scope bound,
+    /// found a conflict or resolved to the database some handle.
+    fn answer(&self, id: &ParsedSeqId) -> Option<BindAnswer> {
+        if self.bound.is_empty() && self.conflicts.is_empty() && self.database.is_empty() {
             return None;
         }
         let key = ScopeHandle::of(id)?;
         let of = |held: &[(ScopeHandle, usize)]| {
             (held.iter()).find_map(|(held, at)| (*held == key).then_some(*at))
         };
-        (of(&self.bound).map(|at| (at, false))).or_else(|| of(&self.conflicts).map(|at| (at, true)))
+        (of(&self.bound).map(BindAnswer::Bound))
+            .or_else(|| of(&self.conflicts).map(BindAnswer::Conflict))
+            .or_else(|| self.database.contains(&key).then_some(BindAnswer::Database))
     }
 
     /// The query whose length the `catch` of a conflicting lookup of `id` gives, if its lookup
     /// conflicts.
     fn conflict(&self, id: &ParsedSeqId) -> Option<usize> {
-        self.answer(id)
-            .and_then(|(at, conflict)| conflict.then_some(at))
+        match self.answer(id)? {
+            BindAnswer::Conflict(at) => Some(at),
+            BindAnswer::Bound(_) | BindAnswer::Database => None,
+        }
     }
 }
 
@@ -1909,16 +1932,23 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// object 1's query `gb||AB12` by a weak match, not object 2's own `prf||AB12`. Each level is
     /// one data source's own lookup (`source_holding`). A bound handle answers after object 1's
     /// data source as it would before it: each bind is the answer of a lookup that asked object
-    /// 1's data source first, which holds the same Bioseqs from object 1 on.
+    /// 1's data source first, which holds the same Bioseqs from object 1 on. A handle that object
+    /// 1's query location resolved to the database's sequence finds none of the queries
+    /// ([`BindAnswer::Database`]).
     fn query_bioseqs_holding(
         &self,
         own: &OwnKeys,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> Option<Finds> {
-        self.source_holding(QueryDataSource::Obj1, own, id, blockers)
-            .or_else(|| self.query_binds.answer(id).map(|(at, _)| Finds::One(at)))
-            .or_else(|| self.source_holding(QueryDataSource::Queries, own, id, blockers))
+        if let found @ Some(_) = self.source_holding(QueryDataSource::Obj1, own, id, blockers) {
+            return found;
+        }
+        match self.query_binds.answer(id) {
+            Some(BindAnswer::Bound(at) | BindAnswer::Conflict(at)) => Some(Finds::One(at)),
+            Some(BindAnswer::Database) => None,
+            None => self.source_holding(QueryDataSource::Queries, own, id, blockers),
+        }
     }
 
     /// The query locations whose `-subject` Bioseqs (`location_ids`) `id`, whose own keys are

@@ -1027,36 +1027,6 @@ impl MatchIndex {
         });
         least.or(keyed.then_some(entry))
     }
-
-    /// [`MatchIndex::first`] of `id`, and where it finds none, [`MatchIndex::add`] of the entry
-    /// `entry` (above every entry added) under `id`: one pass over `id`'s keys, whose values are
-    /// hashed once for both.
-    pub(crate) fn first_or_add(
-        &mut self,
-        id: &ParsedSeqId,
-        entry: usize,
-        mut matches: impl FnMut(usize) -> bool,
-    ) -> Option<usize> {
-        let mut least: Option<usize> = None;
-        // An id's keys ([`match_key_values`]): a text Seq-id's of its accession and its name, one
-        // of the others.
-        let mut parts: [Option<(rustc_hash::FxHasher, FieldWords)>; 2] = [None, None];
-        let mut count = 0;
-        Self::parts(id, |base, fields| {
-            let words = FieldWords::of(fields);
-            self.first_under(base, || words, &mut least, &mut matches);
-            parts[count] = Some((base.clone(), words));
-            count += 1;
-        });
-        if least.is_none() {
-            let MatchIndex { firsts, others } = self;
-            let entry = Self::small(entry);
-            for (base, words) in parts.iter().flatten() {
-                Self::add_part(firsts, others, base, || *words, entry);
-            }
-        }
-        least
-    }
 }
 
 impl Chains {

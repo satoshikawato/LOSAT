@@ -71,9 +71,18 @@
 //!
 //! ## Not reproduced
 //!
-//! * SQLite parses the whole schema when it prepares the first statement; a
-//!   file whose other `CREATE` statements are malformed fails in NCBI and works
-//!   here (a statement on page 1 is read as far as [`CreateWords`] reads it).
+//! * SQLite parses the `sql` of every `sqlite_master` row when it prepares the first statement.
+//!   A text that is not a `CREATE` statement, or one that SQLite's parser or schema builder
+//!   rejects (a text cut short or cut by a NUL byte, words after the statement, an index on a
+//!   column that its table's statement does not make or on a table that no statement makes, a
+//!   view that does not parse), fails that load: NCBI warns that `-taxids` requires additional
+//!   data files and goes on without the descendants (a search with no taxid filter, `blastdbcmd`
+//!   with the listed taxids alone). The texts are not parsed here past the words
+//!   [`CreateWords`] reads and the index definition (`IndexDef`), so LOSAT expands the taxids or,
+//!   where the text of the index `TaxidInfoCompositeIdx_parent` is damaged, `descendants` fails
+//!   ("Invalid taxidlist file"). The files NCBI distributes do not show the difference. An
+//!   approved difference: `PD-LOSAT-NCBI-DEFECTS #9999` (Owner 2026-12-24 09:4x JST
+//!   「すべて推奨通り」: Q-TAXSQL-PARSE=C).
 //! * A database in WAL mode (header bytes 18/19 equal 2) is refused: the
 //!   write-ahead log is a second file this reader does not see.
 //! * Only the NCBI index definition `(parent,taxid)` is read (checked on the
@@ -99,7 +108,8 @@
 //!   row of `TaxidInfo` finds that taxid as its own child again and again under
 //!   SQLite, so NCBI never finishes; LOSAT fails the query as a damaged file
 //!   ("\[11\] database disk image is malformed"). A taxid that is not a row there
-//!   has no descendants, in NCBI as here.
+//!   has no descendants, in NCBI as here. `PD-LOSAT-NCBI-DEFECTS exception #9999` (Owner
+//!   2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXROOT0=A).
 //! * SQLite's comparison of an index record with the taxid reads the bytes of its first column
 //!   without a test that they lie within the record. Past the record, a record read whole into
 //!   memory is followed by whatever that memory held, and a record on its page near the end of

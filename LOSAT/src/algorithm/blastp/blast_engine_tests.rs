@@ -443,7 +443,7 @@ fn the_unknown_matrix_error_names_each_querys_messages() {
         FastaRecord::new("Query_4", b"d", b"MKVL"),
     ];
     assert_eq!(
-        unknown_matrix_message(&records, |_| None),
+        unknown_matrix_message(&records, None, 0),
         "Error: Unknown error code -1 Warning: One or more O characters replaced by X for alignment score calculations at positions 2 \
              Error: Unknown error code -1 Warning: Sequence contains no data \
              Error: Unknown error code -1 Warning: One or more O characters replaced by X for alignment score calculations at positions 0, 3 \
@@ -4258,6 +4258,7 @@ fn a_repeats_held_report_is_made_by_the_next_query_of_another_seq_loc_id() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let own = held_query_id(&searched[1]);
@@ -4305,6 +4306,7 @@ fn scoped_batches(
         stop_batch: None,
         query_scopes: Some(scopes),
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     (batches, searched)
@@ -4374,6 +4376,7 @@ fn refused_subject_find_stops_at_its_query_batch() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let mut second = batches();

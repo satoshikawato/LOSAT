@@ -5588,11 +5588,14 @@ fn row_ranges(align: &ReadAlign<'_>, ds: Option<&PairDenseg>) -> [(usize, usize)
 
 /// The 1-based range (from, to) of row `row` of `align` (`row_ranges`), `None` where it does not
 /// read: its ends plus 1 as `one_based` adds it. Of the ranges that `ReadAlign::row_range_of`
-/// reads, only a Dense-seg's subject row of length 0 at position 0 ends at 2^64 - 1
-/// (`seqalign_read::denseg_range`: start + 0 - 1; a query row's end is its `TSeqPos`, a
-/// Std-seg's, discontinuous segments' and Dense-diags' ends lie below 2^64 - 1), whose end plus 1
-/// wraps to 0: the sorts read the least end of the row, 0, as NCBI's sorts read the lesser of
-/// `GetSeqStart` and `GetSeqStop` of its `TSeqPos` range (0, 2^32 - 1).
+/// reads, only a Dense-seg subject row whose last segment that is not a gap in it (its first on
+/// a minus row) has length 0 at 0 ends at 2^64 - 1 (`seqalign_read::denseg_range`: start + 0 - 1,
+/// whatever the row's start; a query row's end is its `TSeqPos`, a Std-seg's, discontinuous
+/// segments' and Dense-diags' ends lie below 2^64 - 1), whose end plus 1 wraps to 0.
+/// `hit_sort::HspScores::of_values` takes the 1 off each end again, wrapping: the sorts read the
+/// lesser 0-based end of such a row, its start, as NCBI's sorts read the lesser of `GetSeqStart`
+/// and `GetSeqStop` (its start and the `TSeqPos` stop 2^32 - 1), and the query cover the query
+/// row's `CRange<TSeqPos>`.
 fn row_range(align: &ReadAlign<'_>, row: usize, ds: Option<&PairDenseg>) -> Option<(usize, usize)> {
     align.row_range_of(row, ds).ok().map(one_based)
 }
@@ -5608,8 +5611,10 @@ fn one_based_ends(aln: &AlnMap<'_>, row: usize) -> (usize, usize) {
 /// plus 1 in NCBI's unsigned `TSeqPos` arithmetic: a row of length 0 at position 0 ends at
 /// start + 0 - 1, which wraps (`AlnMap::seq_stop`, a subject row's `seqalign_read::denseg_range`),
 /// and its end plus 1 wraps back to 0 as NCBI's does, never an overflow. The one conversion of
-/// the rows' ends that the HSP core (`one_based_ends`), the sorts and the query cover
-/// (`row_range`) read.
+/// the rows' 0-based ends to the 1-based ends that the HSP core shows (`one_based_ends`) and that
+/// `row_range` gives the sorts and the query cover, whose `hit_sort::HspScores::of_values` takes
+/// the 1 off again: the lesser end that the sorts read and the `CRange` that the cover reads are
+/// its, not these ends.
 fn one_based((start, stop): (u64, u64)) -> (usize, usize) {
     (
         (start as usize).wrapping_add(1),

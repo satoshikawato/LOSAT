@@ -19,7 +19,7 @@ fn hsp(
         num_ident,
         length,
         query_from: query.0,
-        query_to: query.1,
+        query_to_open: query.1 + 1,
         query_sort_start: query.0.min(query.1) as i64,
         subject_from: subject,
         unconverted: false,
@@ -119,7 +119,7 @@ fn a_row_from_its_high_end_reads_the_std_seg_range() {
         let scores = HspScores::of(hit);
         (
             scores.query_from,
-            scores.query_to,
+            scores.query_to_open,
             scores.query_sort_start,
             scores.subject_from,
         )
@@ -131,7 +131,7 @@ fn a_row_from_its_high_end_reads_the_std_seg_range() {
         vec![Sub(27), Del(2), Sub(3)],
         [Some(3), None],
     );
-    assert_eq!(ranges(&blastx), (2, 91, 2, 758));
+    assert_eq!(ranges(&blastx), (2, 92, 2, 758));
     // TBLASTN, subject frame +3: `Sbjct  102 ... 98`, 33 + 1 + 32 residues from 200.
     let tblastn = pairwise(
         (101, 165),
@@ -139,7 +139,7 @@ fn a_row_from_its_high_end_reads_the_std_seg_range() {
         vec![Sub(33), Del(1), Sub(32)],
         [None, Some(3)],
     );
-    assert_eq!(ranges(&tblastn), (100, 164, 100, 2));
+    assert_eq!(ranges(&tblastn), (100, 165, 100, 2));
     // A minus-frame row: from its stop to its start.
     let minus = pairwise(
         (92, 3),
@@ -147,10 +147,10 @@ fn a_row_from_its_high_end_reads_the_std_seg_range() {
         vec![Sub(27), Del(2), Sub(3)],
         [Some(-2), None],
     );
-    assert_eq!(ranges(&minus), (2, 91, 2, 758));
+    assert_eq!(ranges(&minus), (2, 92, 2, 758));
     // blastp: protein rows of frame 1, from start to end.
     let blastp = pairwise((5, 40), (7, 42), vec![Sub(36)], [Some(1), Some(1)]);
-    assert_eq!(ranges(&blastp), (4, 39, 4, 6));
+    assert_eq!(ranges(&blastp), (4, 40, 4, 6));
 }
 
 #[test]
@@ -212,6 +212,77 @@ fn query_coverage_is_the_union_of_the_query_ranges() {
         hsp(1.0, 1.0, 1, 1, (10, 20), 0),
     ];
     assert_eq!(query_coverage(&contained), 100);
+}
+
+// Review rvnbs4 F1 and F2 of item nbs of line RG-KB (agent fxnbs8 of ad-RG-KB-94, 2026-12-25):
+// `HspScores::of_values` reads the 1-based ends that `GetSeqStart` and `GetSeqStop` plus 1 give
+// as NCBI's `TSeqPos`, whether they wrapped in 64 bits or in 32 (wasm32): the query cover reads
+// `CRange<TSeqPos>(start, stop)` after `GetMasterCoverage`'s swap, the HSP sorts the lesser end
+// (the query's as NCBI's `int`).
+#[test]
+fn of_values_reads_the_rows_as_ncbis_tseqpos_ranges() {
+    let of = |query: (usize, usize), subject: (usize, usize)| {
+        let scores = HspScores::of_values(1.0, 1.0, 1, 1, query, subject);
+        (
+            scores.query_from,
+            scores.query_to_open,
+            scores.query_sort_start,
+            query_coverage(&[scores]),
+        )
+    };
+    let tseqpos_end = |stop: u32| (stop as usize).wrapping_add(1);
+    // A query row of length 0 at 0: (0, 2^32 - 1), whose `ToOpen` wraps to 0: empty, sorted at 0,
+    // its end 1-based 2^32 in 64 bits and 0 in 32.
+    for end in [tseqpos_end(u32::MAX), 0] {
+        assert_eq!(of((1, end), (11, 20)), (0, 0, 0, 0));
+    }
+    // A query row of length 0 at 5: (5, 4), swapped to 4 up to 6: 2 letters, sorted at 4.
+    assert_eq!(of((6, 5), (11, 20)), (4, 6, 4, 2));
+    // A Dense-diag whose query diagonals are all of length 0: the empty `CRange` (2^32 - 1,
+    // 2^32 - 2), swapped to 2^32 - 2 up to 0: empty, sorted at NCBI's `int` -2.
+    for start in [tseqpos_end(u32::MAX), 0] {
+        assert_eq!(
+            of((start, u32::MAX as usize), (11, 20)),
+            (u64::from(u32::MAX - 1), 0, -2, 0)
+        );
+    }
+    // An HSP of the report: its own ends.
+    assert_eq!(of((11, 50), (11, 20)), (10, 50, 10, 40));
+    assert_eq!(of((50, 11), (11, 20)), (10, 50, 10, 40));
+    // The subject's least end, 0-based: a Dense-seg subject row of length 0 at 0 that starts at
+    // 10 (starts {10, 0}, lens {5, 0}) ends at 2^64 - 1, 1-based 0, and sorts at 10 as NCBI's
+    // `SortHspBySubjectStartAscending` reads min(10, 2^32 - 1); one that starts at 0, at 0.
+    let subject = |subject: (usize, usize)| {
+        HspScores::of_values(1.0, 1.0, 1, 1, (1, 10), subject).subject_from
+    };
+    assert_eq!(subject((11, 0)), 10);
+    assert_eq!(subject((1, 0)), 0);
+    assert_eq!(subject((20, 11)), 10);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2940-2966
+// `s_MergeRangeList` merges a range into the one before it in the stable sort by `From` only where
+// the two intersect, which an empty range (a query row of length 0 at 0, From 0 and ToOpen 0)
+// never does: between two ranges it splits their merge, so that their common positions count
+// twice; after them it counts 0.
+#[test]
+fn query_coverage_merges_the_ranges_as_ncbis_s_merge_range_list() {
+    let range = |query: (usize, usize)| HspScores::of_values(1.0, 1.0, 1, 1, query, (1, 10));
+    let past_tseqpos = (u32::MAX as usize).wrapping_add(1);
+    let a = range((1, 40));
+    let empty_at_0 = range((1, past_tseqpos));
+    let b = range((21, 60));
+    let empty = range((past_tseqpos, u32::MAX as usize));
+    // Sorted A, the empty range at 0, B: 40 + 0 + 40.
+    assert_eq!(query_coverage(&[a, empty_at_0, b]), 80);
+    assert_eq!(query_coverage(&[a, b, empty_at_0]), 80);
+    assert_eq!(query_coverage(&[b, a, empty_at_0]), 80);
+    // Sorted the empty range at 0, A, B: 0 + 60.
+    assert_eq!(query_coverage(&[empty_at_0, a, b]), 60);
+    assert_eq!(query_coverage(&[b, empty_at_0, a]), 60);
+    assert_eq!(query_coverage(&[a, empty, b]), 60);
+    assert_eq!(query_coverage(&[empty_at_0]), 0);
+    assert_eq!(query_coverage(&[empty, empty_at_0]), 0);
 }
 
 fn sorted(sort: ReportSort, tblastx: bool, hits: &[Vec<HspScores>]) -> SortedHits {
@@ -423,16 +494,16 @@ fn given_scores_replace_only_what_an_archive_gives() {
     assert_eq!(at(Some(4)), own);
     let one = at(Some(1));
     assert_eq!(
-        (one.query_from, one.query_to, one.query_sort_start),
-        (0, 409, 0)
+        (one.query_from, one.query_to_open, one.query_sort_start),
+        (0, 410, 0)
     );
     assert_eq!(one.subject_from, own.subject_from);
     assert_eq!((one.seq_evalue, one.seq_percent_identity), (1e-5, 90.0));
     assert_eq!(at(Some(2)), own.with_seq_scores(Some([2e-5, 80.0])));
     let three = at(Some(3));
     assert_eq!(
-        (three.query_from, three.query_to),
-        (own.query_from, own.query_to)
+        (three.query_from, three.query_to_open),
+        (own.query_from, own.query_to_open)
     );
     assert_eq!(three.subject_from, 4);
     let only_ranges = GivenScores {

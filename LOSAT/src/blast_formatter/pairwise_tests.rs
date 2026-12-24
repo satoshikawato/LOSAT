@@ -1659,12 +1659,15 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
     assert!(!ds.truncated);
 }
 
-// Merge of origin/dev into item nbs of line RG-KB (agent nbs6 of ad-RG-KB-94, 2026-12-25): of the
-// ranges that `ReadAlign::row_range_of` reads, only a Dense-seg's subject row of length 0 at
-// position 0 ends at 2^64 - 1 (`seqalign_read::denseg_range`: start + 0 - 1), whose end plus 1
-// (`one_based`) wraps to 0 instead of overflowing: the sorts read its least end, 0, as NCBI's
-// sorts read the lesser of `GetSeqStart` and `GetSeqStop` of its `TSeqPos` range (0, 2^32 - 1).
-// Its columns wrap back to 0 (`alignment_length`), NCBI's `GetAlignmentLength`.
+// Merge of origin/dev into item nbs of line RG-KB (agent nbs6 of ad-RG-KB-94, 2026-12-25), and
+// the query cover of review rvnbs4 F1 (agent fxnbs8): the rows of a Dense-seg of one segment of
+// length 0 at 0 stop at start + 0 - 1, the subject's at 2^64 - 1 (`seqalign_read::denseg_range`),
+// whose end plus 1 (`one_based`) wraps to 0 instead of overflowing, the query's at its `TSeqPos`
+// 2^32 - 1, plus 1 in `usize` (2^32 on 64-bit targets, 0 on wasm32). `HspScores::of_values` takes
+// the 1 off each end again, wrapping: the sorts read the lesser end of each row, 0, as NCBI's
+// sorts read the lesser of `GetSeqStart` and `GetSeqStop`, and the query cover NCBI's
+// `CRange<TSeqPos>(0, 2^32 - 1)`, whose `ToOpen` wraps to 0: empty, 0 letters (NCBI's Query
+// cover 0 %). Its columns wrap back to 0 (`alignment_length`), NCBI's `GetAlignmentLength`.
 #[test]
 fn a_dense_seg_row_of_length_0_at_0_reads_without_an_overflow() {
     use crate::report::serial::asn_input::Names;
@@ -1686,7 +1689,7 @@ fn a_dense_seg_row_of_length_0_at_0_reads_without_an_overflow() {
         let [query, subject] = row_ranges(&read[0], ds);
         assert_eq!(subject, (1, 0));
         // (The query row's end is its `TSeqPos` 2^32 - 1, plus 1 in `usize`.)
-        assert_eq!(query.0, 1);
+        assert_eq!(query, (1, (u32::MAX as usize).wrapping_add(1)));
     }
     let values = sort_values(
         &read,
@@ -1696,7 +1699,16 @@ fn a_dense_seg_row_of_length_0_at_0_reads_without_an_overflow() {
     .expect("the sorts' values");
     assert_eq!(values[0].length, 0);
     let scores = values[0].scores();
-    assert_eq!((scores.query_from, scores.subject_from), (0, 0));
+    assert_eq!(
+        (
+            scores.query_from,
+            scores.query_to_open,
+            scores.query_sort_start
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(scores.subject_from, 0);
+    assert_eq!(crate::report::hit_sort::query_coverage(&[scores]), 0);
 }
 
 #[test]

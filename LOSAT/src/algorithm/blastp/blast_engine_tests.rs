@@ -390,7 +390,8 @@ fn a_run_without_queries_writes_the_ungapped_report_for_gap_costs_outside_the_ta
                 observer: None,
                 later_warnings: None,
             };
-            // The outfmt 0 prolog comes before the search, as in `search` (line RG item T4b-f).
+            // The outfmt 0 prolog comes before the search, as in `search_after_formatter` (line RG
+            // item T4b-f).
             write_pairwise_prologs(
                 &resolved,
                 BlastpSubjectSource::Fasta(&[]),
@@ -1725,9 +1726,9 @@ fn test_validate_requested_blastp_support_takes_every_matrix() {
         }
     }
     // IDENTITY with the compressed lookup table (word size 5, blastp-fast's default), with
-    // which NCBI crashes: the options-only check refuses it (`search` where it searches its first
-    // query batch); the lookup table runs (blastp-fast at word size 3); 6 and 7 are NCBI's error
-    // (`validate_protein_options`).
+    // which NCBI crashes: the options-only check refuses it (`search_after_formatter` where it
+    // searches its first query batch); the lookup table runs (blastp-fast at word size 3); 6 and 7
+    // are NCBI's error (`validate_protein_options`).
     for (task, word_size, runs) in [
         ("blastp", Some(5), false),
         ("blastp-fast", None, false),
@@ -3239,8 +3240,8 @@ fn x_blocks_contexts_are_the_builders_contexts() {
         }
     }
     // IDENTITY's compressed table is built by no search: the options refuse word sizes above 5,
-    // and `search` refuses word size 5 (blastp-fast's too) before any table (NCBI's blastp
-    // crashes), as its builder does here; every other configuration is compared.
+    // and `search_after_formatter` refuses word size 5 (blastp-fast's too) before any table (NCBI's
+    // blastp crashes), as its builder does here; every other configuration is compared.
     let identity_compressed = [
         "blastp Identity Some(5) ",
         "blastp Identity Some(6): ",

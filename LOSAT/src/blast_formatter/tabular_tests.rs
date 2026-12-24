@@ -984,6 +984,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
         subject_finds(
             &scope_index(subjects, |_, _, _| {}),
             subjects,
+            &OwnHandleFinds::default(),
             &OwnKeys::of(&id),
             &id,
             NameBlockers::Unknown,
@@ -1054,6 +1055,11 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
         seq("general { db \"XDB\", tag id 7 }", "MKVL"),
         seq("general { db \"XDB\", tag str \"7\" }", "MKVA"),
         seq("genbank { name \"LOCUSY\" }, local str \"b\"", "MKVA"),
+        seq(
+            "genbank { accession \"AB000011\", version 3 }, genbank { name \"LOCUSY\", \
+             accession \"AB000011\", version 3 }",
+            "MKVC",
+        ),
     ];
     let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
@@ -1071,6 +1077,7 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
         subject_finds(
             &scope_index(&subjects, |_, _, _| {}),
             &subjects,
+            &OwnHandleFinds::default(),
             &OwnKeys::of(id),
             id,
             NameBlockers::Unknown,
@@ -1120,6 +1127,32 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
                 Ok(Some(Finds::Several)),
                 "{a} {b} {of}"
             );
+        }
+    }
+    // One memo for the lookups of one index (`OwnHandleFinds`, review 4 of PR #2182, M-A) gives
+    // each id what a lookup of its own gives, in either order and when asked again: two handles of
+    // one own key are kept apart (Bioseq 12 holds `gb|AB000011.3|` and `gb|AB000011.3|LOCUSY`,
+    // Bioseq 3 the first alone: the first is found in Bioseq 12, the second in several).
+    let both = [bioseqs[12], bioseqs[3]];
+    let index = scope_index(&both, |_, _, _| {});
+    let plain = bioseqs[3].ids().next().unwrap();
+    let named = bioseqs[8].ids().next().unwrap();
+    assert_eq!(finds_id(&[12, 3], plain), Ok(Some(Finds::One(0))));
+    assert_eq!(finds_id(&[12, 3], named), Ok(Some(Finds::Several)));
+    for order in [[plain, named], [named, plain]] {
+        let made = OwnHandleFinds::default();
+        for _ in 0..2 {
+            for id in order {
+                let found = subject_finds(
+                    &index,
+                    &both,
+                    &made,
+                    &OwnKeys::of(id),
+                    id,
+                    NameBlockers::Unknown,
+                );
+                assert_eq!(found, finds_id(&[12, 3], id), "{id:?}");
+            }
         }
     }
 }
@@ -1322,6 +1355,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         subject_finds(
             &scope_index(&subjects, |_, _, _| {}),
             &subjects,
+            &OwnHandleFinds::default(),
             &OwnKeys::of(&id),
             &id,
             blockers,

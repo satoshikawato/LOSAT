@@ -1022,9 +1022,10 @@ fn acknowledged_text<'i>(
 /// that the exact rule of the pair takes (`relation::loaded_find`), and of several the one that
 /// the scope takes among the handles found (`relation::weak_match_choice`: an accession without a
 /// version finds its highest version, as the archive lists it, line DBID item s7wk-a11), a
-/// handle's Bioseq being the first added of its holders (`x_FindBestTSE`, as
-/// `subject_holding_own_handle` says); several where that choice is not sure. A `pir` or `prf`
-/// accession alone
+/// handle's Bioseq taken as the first added of its holders (the add order; NCBI's pick follows its
+/// heap: `subject_holding_own_handle`, a recorded departure); several where that choice is not
+/// sure. `made` keeps that answer for each id held by several (`OwnHandleFinds`), made once for
+/// the lookups in `index`. A `pir` or `prf` accession alone
 /// that packs, such as `pir|AB12|`, finds a Bioseq that holds that name alone (`gb||AB12`) where
 /// no handle of the name's tree holds an unpacked accession of its prefix at the lookup (line
 /// RG-F3 item WKF): NCBI's own archive carries such an id (its `-subject` run lists a record
@@ -1041,6 +1042,7 @@ fn acknowledged_text<'i>(
 fn subject_finds(
     index: &ScopeIndex,
     subjects: &[Bioseq<'_>],
+    made: &OwnHandleFinds,
     own: &OwnKeys,
     id: &ParsedSeqId,
     blockers: NameBlockers<'_>,
@@ -1049,7 +1051,9 @@ fn subject_finds(
         None => {}
         // Several Bioseqs hold the id's own key (`subject_holding_own_handle`).
         Some(Finds::Several) => {
-            return Ok(Some(subject_holding_own_handle(index, subjects, own, id)));
+            return Ok(Some(subject_holding_own_handle(
+                index, subjects, made, own, id,
+            )));
         }
         found => return Ok(found),
     }
@@ -1121,25 +1125,59 @@ fn subject_finds(
 /// forms) or none holds the id's own handle: the `-subject` Bioseqs are a scope of their own that
 /// the formatter's scope takes by `AddScope`, where every lookup of either form finds the Bioseq
 /// that the run's first lookup of the two found (the same probe), and LOSAT does not model the
-/// order of the run's lookups.
+/// order of the run's lookups. The answer depends on `index`, `subjects`, `own` and the id's
+/// handle alone, so it is made once for each id and handle and kept in `made` for the other
+/// lookups of the id (review 4 of PR #2182, M-A: the places of one id that many `-subject` copies
+/// hold); the walk stops at the first holder without the handle and takes the least holder, in
+/// any order of `own_holders`.
 fn subject_holding_own_handle(
     index: &ScopeIndex,
     subjects: &[Bioseq<'_>],
+    made: &OwnHandleFinds,
     own: &OwnKeys,
     id: &ParsedSeqId,
 ) -> Finds {
     with_handle_key(id, |handle| {
-        let mut first = None;
-        for at in index.own_holders(own) {
-            if subjects[at].ids().any(|held| has_handle(held, handle)) {
-                first.get_or_insert(at);
-            } else {
-                return Finds::Several;
+        made.get_or_make(own, handle, || {
+            let mut first: Option<usize> = None;
+            for at in index.own_holders(own) {
+                if !subjects[at].ids().any(|held| has_handle(held, handle)) {
+                    return Finds::Several;
+                }
+                first = Some(first.map_or(at, |first| first.min(at)));
             }
-        }
-        first.map_or(Finds::Several, Finds::One)
+            first.map_or(Finds::Several, Finds::One)
+        })
     })
     .unwrap_or(Finds::Several)
+}
+
+/// What [`subject_holding_own_handle`] gave for each id that several `-subject` Bioseqs of one
+/// scope index hold, by the id's own keys ([`OwnKeys`]) and handle bytes (two handles of one own
+/// key, such as `lcl id 5` and `lcl str "5"`, are kept apart): made for the lookups of one index
+/// and its Bioseqs, which no lookup changes (`ScopeBioseqs::own_finds`, `located_queries`), so
+/// that each id's holders are walked once however many places ask it.
+#[derive(Default)]
+pub(super) struct OwnHandleFinds(RefCell<FxHashMap<OwnKeys, FxHashMap<Box<[u8]>, Finds>>>);
+
+impl OwnHandleFinds {
+    /// The answer kept for `own` and `handle`, else `make`'s, kept.
+    fn get_or_make(&self, own: &OwnKeys, handle: &[u8], make: impl FnOnce() -> Finds) -> Finds {
+        let kept = self
+            .0
+            .borrow()
+            .get(own)
+            .and_then(|handles| handles.get(handle).copied());
+        kept.unwrap_or_else(|| {
+            let made = make();
+            self.0
+                .borrow_mut()
+                .entry(*own)
+                .or_default()
+                .insert(handle.into(), made);
+            made
+        })
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:150-166, 180-221
@@ -1297,6 +1335,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// only ids that match can find, and of those ids' trees alone
     /// (`ScopeIndex::only_name_trees`); `None` elsewhere (a lookup there takes no borrow).
     handles: Option<RefCell<UnpackedAccessions>>,
+    /// The answers of the lookups of `subject_ids` for an id that several `-subject` Bioseqs hold
+    /// (`subject_finds`), each made once.
+    own_finds: OwnHandleFinds,
     /// For each query Bioseq of the request, the query Bioseq that the scope finds for its
     /// Seq-id in NCBI's query vector and for its result's (`QueryEntry::seq_ids`:
     /// `query_bioseq_of`), [`NO_BIOSEQ`] where none or several do and for a query location:
@@ -1446,6 +1487,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             subject_ids,
             added_handles: OnceCell::new(),
             handles: handles.map(RefCell::new),
+            own_finds: OwnHandleFinds::default(),
             bioseqs_found: Vec::new(),
         };
         // After every add: what the scope finds for each query Bioseq's two ids asked above (none
@@ -1757,7 +1799,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         id: &ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, Cow<'static, str>> {
         self.with_blockers(|blockers| {
-            subject_finds(&self.subject_ids, self.subjects, own, id, blockers)
+            subject_finds(
+                &self.subject_ids,
+                self.subjects,
+                &self.own_finds,
+                own,
+                id,
+                blockers,
+            )
         })
     }
 
@@ -4896,10 +4945,11 @@ pub(super) fn located_queries<'r>(
         let blockers = handles.as_ref().map_or(NameBlockers::Unknown, |held| {
             NameBlockers::Known(held, held.now())
         });
+        let made = OwnHandleFinds::default();
         let mut out = Vec::new();
         for id in ids() {
             let id = id?;
-            match subject_finds(subject_ids, subjects, &OwnKeys::of(id), id, blockers)
+            match subject_finds(subject_ids, subjects, &made, &OwnKeys::of(id), id, blockers)
                 .map_err(|what| refused_in(format, &what))?
             {
                 Some(Finds::One(at)) => {

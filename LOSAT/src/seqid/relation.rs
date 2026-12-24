@@ -711,8 +711,8 @@ fn found_in(held: impl IntoIterator<Item = Held>) -> Option<Finds> {
 /// The own keys of an id (`defline_set::scope_keys`: at most one key, room for two; each once),
 /// made once for each lookup and add of the id that a caller asks ([`ScopeIndex::finds_itself`],
 /// [`ScopeIndex::finds_first_added_own`], [`ScopeIndex::add_keys`],
-/// [`ScopeIndex::add_first_unless_repeated`]).
-#[derive(Clone, Copy, Default)]
+/// [`ScopeIndex::add_first_unless_repeated`]). Equal where the keys are (the unused room is 0).
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(crate) struct OwnKeys {
     keys: [u64; 2],
     len: u8,
@@ -972,21 +972,22 @@ impl ScopeIndex {
         }
     }
 
-    /// The Bioseqs that hold an own key of `own` ([`OwnKeys::of`] of an id), in their order and
-    /// each once: those that `shared_own` keeps of a key that several hold, else the key's one
-    /// Bioseq. Complete for the Bioseqs that Bioseq adds put in the index
-    /// ([`ScopeIndex::add_first_unless_repeated`], [`ScopeIndex::add_bioseq_keys`]).
-    pub(crate) fn own_holders(&self, own: &OwnKeys) -> Vec<usize> {
-        let mut holders = Vec::new();
-        for &key in own.keys() {
-            match self.shared_own.get(&key) {
-                Some(shared) => holders.extend_from_slice(shared),
-                None => holders.extend(self.first_holder(key)),
-            }
-        }
-        holders.sort_unstable();
-        holders.dedup();
-        holders
+    /// The Bioseqs that hold an own key of `own` ([`OwnKeys::of`] of an id), key by key, each
+    /// key's in their order: those that `shared_own` keeps of a key that several hold, else the
+    /// key's one Bioseq (a Bioseq that holds both keys of `own` comes twice). Complete for the
+    /// Bioseqs that Bioseq adds put in the index ([`ScopeIndex::add_first_unless_repeated`],
+    /// [`ScopeIndex::add_bioseq_keys`]). Read without a copy, so that a walk that stops at its
+    /// first Bioseq costs that one alone (review 4 of PR #2182, M-A).
+    pub(crate) fn own_holders<'a>(&'a self, own: &'a OwnKeys) -> impl Iterator<Item = usize> + 'a {
+        own.keys().iter().flat_map(move |&key| {
+            let shared = self.shared_own.get(&key);
+            let one = if shared.is_none() {
+                self.first_holder(key)
+            } else {
+                None
+            };
+            shared.into_iter().flatten().copied().chain(one)
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-938

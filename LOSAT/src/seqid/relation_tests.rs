@@ -592,7 +592,12 @@ fn the_holders_of_an_own_key_are_kept_where_it_turns_several() {
             }
         }
     }
-    let holders = |text: &str| index.own_holders(&OwnKeys::of(&id(text)));
+    let holders = |text: &str| {
+        let mut holders: Vec<usize> = index.own_holders(&OwnKeys::of(&id(text))).collect();
+        holders.sort_unstable();
+        holders.dedup();
+        holders
+    };
     assert_eq!(holders("lcl|A"), [0, 2, 3, 4]);
     assert_eq!(holders("lcl|B"), [1]);
     assert_eq!(holders("lcl|C"), [4]);

@@ -946,7 +946,13 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
         pairs.resize(pairs_len, BlastOffsetPair::default());
     }
     let pair_capacity = capacity as i32;
-    let mut held = crate::algorithm::tblastx::x_scan_byte::XScanHeld::new();
+    // The resumed scan's table and presence bytes, checked once for the unit (`XByteTable`), and
+    // its held block.
+    let mut held = presence.as_ref().filter(|_| resume).map(|presence| {
+        crate::algorithm::tblastx::x_scan_byte::XScanHeld::new(
+            crate::algorithm::tblastx::x_scan_byte::XByteTable::new(lookup, presence),
+        )
+    });
     // The scan calls of the unit, for LOSAT_X_STATS.
     let mut x_calls = 0u64;
     for (range_index, &(left, right)) in ranges.iter().enumerate() {
@@ -978,29 +984,25 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
         }
         let mut scan_range = [0, left, end];
         while scan_range[1] <= scan_range[2] {
-            let hits = if let Some(presence) = &presence {
-                if resume {
-                    crate::algorithm::tblastx::x_scan_byte::x_scan_one_range_held(
-                        scan_byte,
-                        lookup,
-                        presence,
-                        subject,
-                        pairs,
-                        pair_capacity,
-                        &mut scan_range,
-                        &mut held,
-                    )
-                } else {
-                    crate::algorithm::tblastx::x_scan_byte::x_scan_one_range_byte(
-                        scan_byte,
-                        lookup,
-                        presence,
-                        subject,
-                        pairs,
-                        pair_capacity,
-                        &mut scan_range,
-                    )
-                }
+            let hits = if let Some(held) = &mut held {
+                crate::algorithm::tblastx::x_scan_byte::x_scan_one_range_held(
+                    scan_byte,
+                    subject,
+                    pairs,
+                    pair_capacity,
+                    &mut scan_range,
+                    held,
+                )
+            } else if let Some(presence) = &presence {
+                crate::algorithm::tblastx::x_scan_byte::x_scan_one_range_byte(
+                    scan_byte,
+                    lookup,
+                    presence,
+                    subject,
+                    pairs,
+                    pair_capacity,
+                    &mut scan_range,
+                )
             } else {
                 crate::algorithm::tblastx::x_aascan_bf::x_scan_one_range_bf(
                     lookup,

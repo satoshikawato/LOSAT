@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "dpig5",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "dpig.faa",
+  "number-of-letters": 60,
+  "number-of-sequences": 3,
+  "last-updated": "2026-12-23T12:16:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49683,
+  "bytes-to-cache": 176,
+  "files": [
+    "dpig5.pdb",
+    "dpig5.phr",
+    "dpig5.pin",
+    "dpig5.pog",
+    "dpig5.pos",
+    "dpig5.pot",
+    "dpig5.psq",
+    "dpig5.ptf",
+    "dpig5.pto"
+  ]
+}

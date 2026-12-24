@@ -11,7 +11,7 @@ import type { Release } from '../../src/domain/release';
 import { NCBI_BLAST_VERSION, SMALL_EXAMPLE_DIGESTS } from '../../src/domain/small-example-digests';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
-import { forget, listen, told } from './support/live';
+import { focused, forget, listen, told } from './support/live';
 import { E2E_ORIGIN } from './support/origin';
 import { reportProcessors } from './support/processors';
 import { chooseRun, openFiles, openSearch, program, fasta, paste, settled, submit, waitStatus } from './support/search';
@@ -423,6 +423,42 @@ for (const width of [1280, 390]) {
     await expect(button).toBeFocused();
   });
 }
+
+// The heading of "Getting started" and of "Test this browser" takes the focus as its panel opens, and can take it only
+// while it holds it (WA2-AX-04): once the focus moves on, it is text again, so Tab from the control before it goes past it,
+// a mouse click on it focuses nothing, as on any text, and Shift+Tab after the click goes to the control before it
+// (Firefox went to the page's body from a heading that a click focused). Each check is soft, so that every case is seen.
+test('the headings of "Getting started" and "Test this browser" hold the focus as they open; a click on one focuses nothing (WA2-AX-04)', async ({
+  page,
+}) => {
+  await openSearch(page);
+  const places = [
+    {
+      name: TUTORIAL_TITLE,
+      open: page.getByRole('banner').getByRole('button', { name: TUTORIAL_TITLE }),
+      heading: page.getByRole('region', { name: TUTORIAL_TITLE }).getByRole('heading'),
+      next: 'getting-started-close',
+    },
+    { name: 'Test this browser', open: page.getByTestId('self-test'), heading: panel(page).getByRole('heading'), next: 'self-test-close' },
+  ];
+  for (const { name, open, heading, next } of places) {
+    await open.focus();
+    await page.keyboard.press('Enter');
+    await expect(heading).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    const before = await focused(page);
+    expect.soft(before, `${name}: Shift+Tab from the heading`).not.toBe('BODY');
+    await expect.soft(heading, `${name}: the heading once the focus moved on`).not.toHaveAttribute('tabindex');
+    await page.keyboard.press('Tab');
+    expect.soft(await focused(page), `${name}: Tab from the control before the heading`).toBe(next);
+    await heading.scrollIntoViewIfNeeded();
+    const box = (await heading.boundingBox())!;
+    await page.mouse.click(box.x + 10, box.y + box.height / 2);
+    expect.soft(await focused(page), `${name}: the heading clicked`).toBe('BODY');
+    await page.keyboard.press('Shift+Tab');
+    expect.soft(await focused(page), `${name}: Shift+Tab after the heading clicked`).toBe(before);
+  }
+});
 
 test('the steps of "Getting started" name what the page shows, in the order of a first search', async ({ page }) => {
   await openSearch(page);

@@ -1,0 +1,9 @@
+# Rows wkfl3_Ja_15 to wkfl3_Ja_14 (agent WKFL3-17j, review of item WKF-L3, line RG-F3, ad-RG-F3-102, 2026-12-25): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes, rc 0 (cells of remaining-gaps-20261112/F/f3/tmp/s102/17j/cells; archives in/wkfl3_J*.asn made by its tools/mk_j.py from in/wkfl3_H8.asn, objects 2 and 3 with Match-equal query ids except in wkfl3_Jx). What they show: in one XML2/JSON report joined across archive objects (results whose query ids Match), every Search shows the first query's id, title and length and the first result's masks, as NCBI's; objects whose query ids do not Match make separate reports even where they are written alike (wkfl3_Jx_15). wkfl3_Ja_15: the versionless object 3 (gb AB000021 after gb AB000021.1) is shown with query 0's versioned id and title, its HSP the catch. wkfl3_Jb_15: the reverse order, the versionless first. wkfl3_Jal_15: object 3's query is 128 long, both Searches show query 0's length. wkfl3_Jn_16 (XML2): object 2's mask is listed in both Searches. wkfl3_Jm_15: object 3's own mask is not listed. wkfl3_Je_15: a gb and an embl id Match across types and join. wkfl3_Jx_15: gb and local str ids written alike do not Match, two reports. wkfl3_Ja_14: the multi-file XML2 form of wkfl3_Ja_15.
+wkfl3_Ja_15	-archive in/wkfl3_Ja.asn -outfmt 15
+wkfl3_Jb_15	-archive in/wkfl3_Jb.asn -outfmt 15
+wkfl3_Jal_15	-archive in/wkfl3_Jal.asn -outfmt 15
+wkfl3_Jn_16	-archive in/wkfl3_Jn.asn -outfmt 16
+wkfl3_Jm_15	-archive in/wkfl3_Jm.asn -outfmt 15
+wkfl3_Je_15	-archive in/wkfl3_Je.asn -outfmt 15
+wkfl3_Jx_15	-archive in/wkfl3_Jx.asn -outfmt 15
+wkfl3_Ja_14	-archive in/wkfl3_Ja.asn -outfmt 14 -out @OUT@/o.xml

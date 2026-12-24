@@ -23,7 +23,7 @@ use crate::algorithm::psiblast::pssm::{cdd_query_pssm, PssmQueryRecord, PssmRequ
 use crate::algorithm::pssm_search::in_pssm::{engine_score_block, query_ungapped_block};
 use crate::algorithm::rps_search::cdd_input::{self, open_error, Hit};
 use crate::api::local_blast::ReportOutputs;
-use crate::blastinput::app::engine_error;
+use crate::blastinput::app::{engine_error, ErrorAfterBatchReports};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::blastinput::seq_range;

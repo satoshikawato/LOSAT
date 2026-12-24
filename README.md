@@ -18,7 +18,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://anaconda.org/bioconda/losat/badges/license.svg"></a>
 </p>
 
-<h3 align="center">LOSAT: LOcal Sequence Alignment Tool. NCBI BLAST+ 2.17.0's local searches, written in Rust, for the command line, Rust, Python and the browser</h3>
+<h3 align="center">LOSAT: LOcal Sequence Alignment Tool. An independent reimplementation of NCBI BLAST+ 2.17.0's local searches in Rust, for the command line, Rust, Python and the browser</h3>
 
 <p align="center">
   <a href="https://satoshikawato.github.io/LOSAT/">User manual</a> •
@@ -30,7 +30,9 @@
 
 ---
 
-**LOSAT** is a fast, drop-in Rust implementation of the local search programs and database tools of NCBI BLAST+ 2.17.0, and `rpsbproc`, in one standalone executable—no BLAST+ installation or NCBI libraries needed. Run `losat --install-shims` to put it in place of `blastn` or `makeblastdb` so existing pipelines work unchanged.
+**LOSAT** is a fast, independent Rust reimplementation of the local search programs and database tools of NCBI BLAST+ 2.17.0, and `rpsbproc`, in one standalone executable—no BLAST+ installation or NCBI libraries needed. Run `losat --install-shims` to put it in place of `blastn` or `makeblastdb` so existing pipelines work unchanged.
+
+LOSAT is not affiliated with or endorsed by NCBI, and the BLAST+ developers have not reviewed it. Its output is tested against that of NCBI BLAST+ itself ([How correctness is checked](#how-correctness-is-checked)).
 
 On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17.0, apart from the [differences in the manual](docs/manual/src/differences.md) (notably the version line, `BLASTN (LOSAT 0.2.0)` where NCBI writes `BLASTN 2.17.0+`), and the same output at every `-num_threads`. Unlike NCBI BLAST+, it searches `-subject` FASTA on all requested threads, and its search programs—like `makeblastdb`—read `.gz`, `.bz2`, and `.zst` FASTA directly. In `megablast` its memory stays small on large databases: a search of `core_nt` (319 GB) peaked at 393 MiB in LOSAT `6739af03d` and at 245 GiB in NCBI BLAST+, nearly all of it database pages mapped from disk.
 
@@ -84,6 +86,26 @@ Use `-subject genome.fna` instead of `-db` to search FASTA directly, or `-query 
 - **Archives and domains (2):** `blast_formatter` (reformats `-outfmt 11` archives) and `rpsbproc` (conserved-domain annotation as in NCBI `rpsbproc` 0.5.1).
 
 The search programs and `blast_formatter` write `-outfmt` `0`–`18` and `20` (`17`, SAM, in `blastn` and `blastn` archives only). Per-program options and format details live in the [user manual](docs/manual/src/introduction.md) and [Output formats](docs/manual/src/output-formats.md).
+
+---
+
+## How correctness is checked
+
+The reference is NCBI BLAST+ 2.17.0: LOSAT's code follows its source, and LOSAT's output is compared with that of NCBI's own Linux x86_64 programs.
+
+- **Release tests:** v0.2.0 was compared with NCBI's output in 18,494 tests, 3,165 with `-subject` ([record](docs/evidence/release_v020/D/README.md)) and 15,329 with `-db` ([record](docs/evidence/release_v020/E/README.md)). None differed, apart from the [intentional differences](docs/manual/src/differences.md). NCBI BLAST+ was run again for the release to confirm the expected output.
+- **Real data:** output was the same in all 126 benchmark searches, and 21 complete runs of 14 published tools gave the same results ([benchmarks](benchmarks/v0.2.0/README.md)).
+- **Known differences:** the release record lists [every open item](docs/release/v0.2.0.md#open-known-differences-at-v020), including speed and memory. The 8 that affect ordinary use stop with an error and write no wrong output.
+- **AI assistance:** much of LOSAT's code is written with AI coding agents, mainly Claude, under the maintainer's direction. Every change to a search has to pass the comparison with NCBI BLAST+.
+
+To repeat the release tests, run these in a checkout of the `v0.2.0` tag with LOSAT v0.2.0 on Linux x86_64. They need Python 3, not NCBI BLAST+, because NCBI's output is stored in the repository:
+
+```bash
+python3 docs/evidence/losat_web_e2a/check_losat.py --losat "$(command -v losat)" --threads 1
+python3 LOSAT/tests/db_search_fixtures.py check --losat "$(command -v losat)"
+```
+
+Tests cannot cover every input. If you find a difference from NCBI BLAST+ 2.17.0 that is not listed, please [open an issue](https://github.com/satoshikawato/LOSAT/issues) with the command and a small input that shows it.
 
 ---
 

@@ -6289,17 +6289,17 @@ impl BatchReports<'_> {
             return Ok(());
         }
         match self.writes.get() {
-            report_stream::Writes::Held => {
-                self.write_batches(outputs, done, warnings, false)?;
-                // Not the refusal after formats that have all failed alone in those reports
-                // (`ReportOutputs::end_if_all_failed`).
-                outputs.end_if_all_failed()
-            }
+            report_stream::Writes::Held => self.write_batches(outputs, done, warnings, false)?,
             report_stream::Writes::Whole => {
-                self.write_reports(outputs, done, warnings, false, true)
+                self.write_reports(outputs, done, warnings, false, true)?
             }
-            report_stream::Writes::Each => Ok(()),
+            report_stream::Writes::Each => return Ok(()),
         }
+        // Not the refusal after formats that have all failed alone in those reports
+        // (`ReportOutputs::end_if_all_failed`): in the one call too, where the load that ends
+        // NCBI's run in them failed each format alone (`FormatRefusal::check`), whose run alone
+        // ended there (line RG-XT item X7-2h-U12, review RVU12C N9).
+        outputs.end_if_all_failed()
     }
 
     /// Writes the reports of the batches searched (`done`, numbered from the first query not yet

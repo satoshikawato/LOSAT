@@ -653,8 +653,7 @@ mod large {
         /// the idle list pass it).
         pub(super) fn rss_excess(&mut self, rss: usize, add: usize) -> usize {
             self.h = self.h.max(rss.saturating_sub(self.idle_res));
-            rss.saturating_add(add)
-                .saturating_sub(self.h)
+            add.min(rss.saturating_add(add).saturating_sub(self.h))
                 .min(self.idle_res)
         }
 
@@ -831,7 +830,7 @@ mod large {
     /// go).
     fn to_idle(pid: u32, p: usize, len: usize) {
         let res = resident(pid, p, len);
-        let rss = rss_bytes(pid);
+        let rss: Option<usize> = None;
         let (kept, excess) = {
             let mut st = STATE.lock(pid);
             // saturating: a block a forked child inherited from its parent is not in the child's
@@ -875,14 +874,6 @@ mod large {
             to_idle(pid, at + nl, ol - nl);
             return p;
         }
-        let q = grow(at, ol, nl);
-        if !q.is_null() {
-            STATE.lock(pid).went_live(nl - ol);
-            trim_all(pid);
-            // the grown tail is about to be touched
-            rss_trim(pid, nl - ol);
-            return q;
-        }
         let (in_place, taken) = {
             let mut st = STATE.lock(pid);
             match st.take_at(at + ol, nl - ol) {
@@ -890,6 +881,16 @@ mod large {
                 None => (false, st.take_fit(nl)),
             }
         };
+        if taken.is_none() {
+            let q = grow(at, ol, nl);
+            if !q.is_null() {
+                STATE.lock(pid).went_live(nl - ol);
+                trim_all(pid);
+                // the grown tail is about to be touched
+                rss_trim(pid, nl - ol);
+                return q;
+            }
+        }
         let (q, add, held) = match taken {
             Some(t) => {
                 let res = resident(pid, t.base, t.len);

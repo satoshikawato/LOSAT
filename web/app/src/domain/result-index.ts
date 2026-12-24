@@ -6,6 +6,7 @@ import type { ResolvedDefault, SequenceKind } from 'losat/domain';
 import { optionValue } from './argv';
 import type { HspTable } from './hsp-table';
 import { taskDefault } from './parameters';
+import type { SubjectValues } from './subject-values';
 
 export interface SubjectGroup {
   /** 0-based record index of the subject in the run's subject input. */
@@ -104,7 +105,7 @@ export function buildResultIndex(table: HspTable): ResultIndex {
 
 // --- sorting with engine values ---------------------------------------------------------------
 
-export type SubjectSortKey = 'order' | 'bitScore' | 'eValue' | 'length' | 'hsps';
+export type SubjectSortKey = 'order' | 'max_score' | 'total_score' | 'query_cover' | 'e_value' | 'percent_identity' | 'length';
 export type HspSortKey = 'rank' | 'bitScore' | 'eValue' | 'qStart' | 'sStart';
 
 export interface SortSpec<K extends string> {
@@ -113,30 +114,23 @@ export interface SortSpec<K extends string> {
 }
 
 /**
- * Sorts subjects by a value of their first HSP (the HSP whose outfmt 6 values the subject
- * list shows), their record length, or their HSP count. Ties keep the engine's order.
+ * Sorts subjects by a value of NCBI's description table (`values`, the numbers of stream 15) or
+ * their record length. Subjects without the value come last in both directions; ties keep the
+ * engine's order.
  */
 export function sortSubjects(
   subjects: readonly SubjectGroup[],
   sort: SortSpec<SubjectSortKey>,
   table: HspTable,
   subjectLength: (sIdx: number) => number,
+  values: ReadonlyMap<number, SubjectValues>,
 ): readonly SubjectGroup[] {
-  if (sort.key === 'order' && !sort.descending) return subjects;
-  const value = (subject: SubjectGroup): number => {
-    const first = subject.rows[0]!;
-    switch (sort.key) {
-      case 'order':
-        return table.index[first]!;
-      case 'bitScore':
-        return table.bitScore[first]!;
-      case 'eValue':
-        return table.eValue[first]!;
-      case 'length':
-        return subjectLength(subject.sIdx);
-      case 'hsps':
-        return subject.rows.length;
-    }
+  const { key } = sort;
+  if (key === 'order' && !sort.descending) return subjects;
+  const value = (subject: SubjectGroup): number | null => {
+    if (key === 'order') return table.index[subject.rows[0]!]!;
+    if (key === 'length') return subjectLength(subject.sIdx);
+    return values.get(subject.sIdx)?.[key] ?? null;
   };
   return stableSort(subjects, value, sort.descending, (s) => table.index[s.rows[0]!]!);
 }
@@ -154,12 +148,16 @@ export function sortHsps(rows: readonly number[], sort: SortSpec<HspSortKey>, ta
   return stableSort(rows, (row) => column[row]!, sort.descending, (row) => table.index[row]!);
 }
 
-function stableSort<T>(items: readonly T[], value: (item: T) => number, descending: boolean, order: (item: T) => number): T[] {
+function stableSort<T>(items: readonly T[], value: (item: T) => number | null, descending: boolean, order: (item: T) => number): T[] {
   const sign = descending ? -1 : 1;
   return [...items].sort((a, b) => {
     const va = value(a);
     const vb = value(b);
-    if (va !== vb) return va < vb ? -sign : sign;
+    if (va !== vb) {
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      return va < vb ? -sign : sign;
+    }
     return order(a) - order(b);
   });
 }

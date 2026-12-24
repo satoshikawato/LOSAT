@@ -478,9 +478,7 @@ fn run_inner(
     // their scopes (`-parse_deflines`), checks no title and holds nothing.
     let xml_matrix =
         super::blast_xml::xml_matrix_failure(std::slice::from_ref(&options), database.is_none());
-    let reads_ahead = held
-        .as_ref()
-        .filter(|_| xml_matrix.is_none() || args.parse_deflines);
+    let reads_ahead = held.is_some() && (xml_matrix.is_none() || args.parse_deflines);
     // Whether the query input had no stream position before it was copied (`reads_ahead`): NCBI's
     // `IsIStreamEmpty` never calls such an input empty, as the copy (which has a position) would be.
     let mut no_position = false;
@@ -493,7 +491,7 @@ fn run_inner(
     let subject_records = subject_formats.as_ref().map(|formats| {
         SubjectRecords::new(&subjects, formats, options.program().refusal, args.show_gis)
     });
-    if let Some(held) = reads_ahead {
+    if reads_ahead {
         // A query that cannot be read a second time (a pipe, `<(...)`, `/dev/stdin` from a pipe,
         // a FIFO, `-query -` from one) is read into an unnamed temporary file first and read from
         // there (twice), as NCBI reads it once: the read before the search would take every byte
@@ -541,25 +539,11 @@ fn run_inner(
         stops_after = scan.stops_after;
         scanned_queries = Some(scan.queries);
         read_ahead_scopes = scan.query_scopes;
-        // A `-db` search in which a later batch can still refuse the taxonomy database or a
-        // subject with parsed Seq-ids (outfmt 5 looks the batch's subjects up in its prefetch,
-        // `ReportedSubjects::batch_prefetch`, DBID item T, and asks no scientific name), or whose
-        // database counts the reports would refuse at the first report (`write_blastx_xml`,
-        // after NCBI's own errors of the search, which stop the run after the document's start,
-        // written with the prolog below), holds its document too, as does a `-subject` title
-        // (`blast_xml::documents_may_refuse`, the library's decision too).
-        // A run whose XML format fails for its matrix name holds nothing (`xml_matrix`: no title is
-        // checked, the failure comes before any report and any start).
-        if xml_matrix.is_none()
-            && super::blast_xml::documents_may_refuse(
-                &[choice.number],
-                database.as_ref(),
-                &subjects,
-            )
-        {
-            held.hold();
-        }
     }
+    // A run whose XML format fails for its matrix name holds nothing (`xml_matrix`: no title is
+    // checked, the failure comes before any report and any start); the others may hold their
+    // document where the reads at the formatter tell (below).
+    let document_hold = held.as_ref().filter(|_| xml_matrix.is_none());
     // The query whose batch the failure stops, of the scopes read ahead
     // (`QueryScopes::xml_failing_query`).
     let xml_failing = xml_matrix.map(|failure| {
@@ -573,18 +557,6 @@ fn run_inner(
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-873
     let files = crate::api::input::RecordFiles::new(archive.is_some(), strategy.is_some());
     let mut query_stream = query_settings.stream(query_file, files);
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-155 (cited at
-    // `input_source::BatchCutter::add`: the batch drops a record whose range starts past its end, after
-    // the reader added it to its scope)
-    // The records that `-query_loc` skips are kept for NCBI's scope of a batch's prefetch, which
-    // only a stop of the prefetch asks (`BatchScopes::of_batch`): where a prefetch of the run can
-    // stop (review 5 of line DBID loadord, L2; the gate opens the database's lookup files once);
-    // and under `-parse_deflines` for the scopes of the queries (`add_batch_scope`,
-    // `QueryStreamSettings::stream`).
-    query_stream.keep_skipped |= query_range.is_some()
-        && database
-            .as_ref()
-            .is_some_and(|database| database.prefetch_can_stop());
     // A record that `-query_loc` skips is still the Bioseq that NCBI's scope finds for a later
     // record with its ids (read past its end: line RG-KB item 7d, review 2 B2-F1); where the query
     // input cannot be read again for it (`batch_views::query_read_again`), the reader keeps it.
@@ -622,16 +594,30 @@ fn run_inner(
     // reads before the search.)
     let batch_size = batch_size?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
-    // `blastinput::db_mask::DbMaskOption::resolve`)
+    // `algorithm::common::database::open_names_at_formatter`)
     // The formatter resolves the database masking (`-db_soft_mask`, `-db_hard_mask`; series NP,
-    // M4b) before its other work (`BlastxDatabase::resolve_mask_option`).
-    if let (Some(database), Some(option)) = (&database, args.db_mask.option()) {
-        options.db_mask = database.resolve_mask_option(
-            &option,
+    // M4b) and opens each name of the database again (line D35-E1 step 3b) before its other work
+    // (`BlastxDatabase::open_at_formatter`).
+    if let Some(database) = &database {
+        let option = args.db_mask.option();
+        options.db_mask = database.open_at_formatter(
+            option.as_ref(),
             args.app_name(),
             archive.as_ref(),
             strategy.as_ref(),
             &mut *stderr,
+        )?;
+        // LOSAT's refusal of the `-db` list's sums that the report formats 0 to 4 print, which
+        // NCBI computes where its formatter opens each name (`GetBlastDbInfo`): right after that
+        // opening (line D35-E1 step 3b; before it, at the open, an empty query ended at this
+        // refusal in place of `Query is Empty!`). The command line's one format fails the call.
+        crate::algorithm::common::database::check_formats_report_sums(
+            || database.pairwise_database(),
+            [(
+                &*outfmt_bytes,
+                &mut crate::api::local_blast::FormatRefusal::FailsCall,
+            )],
+            program.refusal,
         )?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:773-789
@@ -640,6 +626,38 @@ fn run_inner(
     // The XInclude formats written to standard output fail after the formatter is made (a
     // format 13 or 14 to a file is LOSAT's rejection, above).
     app::xinclude_check_for(&choice, args.out.as_deref())?;
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database
+    // (`BlastxDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
+    if let Some(database) = &database {
+        database.read_at_formatter()?;
+    }
+    // A `-db` search in which a later batch can still refuse the taxonomy database or a subject
+    // with parsed Seq-ids (outfmt 5 looks the batch's subjects up in its prefetch,
+    // `ReportedSubjects::batch_prefetch`, DBID item T, and asks no scientific name), or whose
+    // database counts the reports would refuse at the first report (`write_blastx_xml`, after
+    // NCBI's own errors of the search, which stop the run after the document's start, written with
+    // the prolog below), holds its document too, as does a `-subject` title
+    // (`blast_xml::documents_may_refuse`, the library's decision too). It is decided here, after
+    // the reads at the formatter (whether the database has parsed Seq-ids) and before the prolog:
+    // what the run wrote before goes to standard error at once, as a held output writes it.
+    if let Some(held) = document_hold {
+        if super::blast_xml::documents_may_refuse(&[choice.number], database.as_ref(), &subjects) {
+            held.hold();
+        }
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-155 (cited at
+    // `input_source::BatchCutter::add`: the batch drops a record whose range starts past its end, after
+    // the reader added it to its scope)
+    // The records that `-query_loc` skips are kept for NCBI's scope of a batch's prefetch, which
+    // only a stop of the prefetch asks (`BatchScopes::of_batch`): where a prefetch of the run can
+    // stop (review 5 of line DBID loadord, L2; the gate opens the database's lookup files once),
+    // which the reads at the formatter tell (above; the stream reads no record before its
+    // batches); and under `-parse_deflines` for the scopes of the queries (`add_batch_scope`,
+    // `QueryStreamSettings::stream`).
+    query_stream.keep_skipped |= query_range.is_some()
+        && database
+            .as_ref()
+            .is_some_and(|database| database.prefetch_can_stop());
     // `BL2SEQ_LEGACY` makes NCBI search each `-subject` sequence on its own and write the
     // bl2seq report; LOSAT refuses it before the search, where an empty query has already ended
     // the run as NCBI ends it (`Query is Empty!`, exit status 0).
@@ -1473,6 +1491,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
             title: &record.title,
             length: record.sequence.len(),
             letters: &record.sequence,
+            source: None,
         })
     };
     let ranged = options.query_range.is_some();
@@ -1792,6 +1811,7 @@ fn xml_report_cut(
             record.seq_loc_believed(),
             &record.title,
             false,
+            None,
         )
     })
 }
@@ -1880,6 +1900,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 title: &record.title,
                 length: record.sequence.len(),
                 letters: &record.sequence,
+                source: None,
             })
         };
         let writers = super::report::found_writers(formats);
@@ -2462,6 +2483,7 @@ impl<'a> SubjectRecords<'a> {
                         title: &[],
                         length,
                         letters: &[],
+                        source: None,
                     }
                 }
             })
@@ -2582,6 +2604,7 @@ fn query_record_ref(
         title: &record.title,
         length: record.sequence.len(),
         letters: &record.sequence,
+        source: None,
     })
 }
 

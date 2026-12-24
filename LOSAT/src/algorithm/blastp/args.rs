@@ -680,8 +680,9 @@ pub struct ResolvedBlastpArgs {
     /// `-db_soft_mask` or `-db_hard_mask` as the command line keeps it (`DbMaskArgs::option`;
     /// series NP, M4b).
     pub db_mask: Option<crate::blastinput::db_mask::DbMaskOption>,
-    /// The database masking as the formatter resolved it (`DbMaskOption::resolve`, in
-    /// `search`); `None` before, and for a search without it.
+    /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `search`); `None` before, and
+    /// for a search without it.
     pub db_mask_resolved: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// `-dbsize` (`eff_len_options->db_length`; 0 when it is not given).
     pub dbsize: i64,
@@ -1541,12 +1542,12 @@ impl BlastpArgs {
                     mode,
                     &options.matrix_name,
                 );
-                // The XML and JSON reports' query definition that NCBI makes from the query's
-                // annotations, refused where NCBI's report would read it: the query set-up's
-                // stop, after round 1's files (line WQA DECISIONS 153, row 22). The format is the
-                // command line's, or one of the library API's, which
-                // `blast_engine::resolve_for_formats` resolves apart.
-                crate::algorithm::pssm_search::in_pssm::refuse_annot_defline(
+                // The XML and JSON reports' query definition, the title of the query's whole
+                // Bioseq, refused where LOSAT does not make it: the query set-up's stop, after
+                // round 1's files (line WQA DECISIONS 153, row 22). The format is the command
+                // line's, or one of the library API's, which `blast_engine::resolve_for_formats`
+                // resolves apart.
+                crate::algorithm::pssm_search::in_pssm::refuse_unmade_pssm_title(
                     &mut search,
                     &[choice.number],
                     "PSIBLAST",

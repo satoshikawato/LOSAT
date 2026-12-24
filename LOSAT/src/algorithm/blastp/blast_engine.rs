@@ -7801,8 +7801,9 @@ fn search(
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
     // `algorithm::common::database::open_names_at_formatter`)
-    // The formatter resolves the database masking and opens each name of the database again
-    // before its other work (`open_database_at_formatter`).
+    // The formatter resolves the database masking into `args.db_mask_resolved` and opens each
+    // name of the database again before its other work; formats that have all failed alone at
+    // LOSAT's refusal of the `-db` list's sums end the call here (`open_database_at_formatter`).
     if let Some(database) = database {
         open_database_at_formatter(&mut args, database, outputs)?;
     }
@@ -8720,16 +8721,18 @@ fn search(
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
+// `algorithm::common::database::open_names_at_formatter`)
 /// What NCBI's formatter does with the `-db` database before its other work: it resolves the
-/// database masking (`-db_soft_mask`, `-db_hard_mask`; series NP, M4b) and opens each name of the
-/// database again (line D35-E1 step 3b; `BlastpDatabase::open_at_formatter`). Then LOSAT's refusal
+/// database masking (`-db_soft_mask`, `-db_hard_mask`; series NP, M4b) into
+/// `args.db_mask_resolved` and opens each name of the database again (line D35-E1 step 3b;
+/// `BlastpDatabase::open_at_formatter`). Then LOSAT's refusal
 /// of the `-db` list's sums that the report formats 0 to 4 print, which NCBI computes where its
 /// formatter opens each name (`GetBlastDbInfo`): right after that opening (line D35-E1 step 3b;
 /// before it, at the open, an empty query ended at this refusal in place of `Query is Empty!`).
 /// Formats that have all failed alone at it end the call here, before the search, as each one's
 /// run alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1,
-/// docs check FC2H-7 3). Moved out of `search` as it was, to keep `search` within the function
-/// size limit (`LOSAT/tests/function_size_limit.rs`; the NCBI reference is at its call there).
+/// docs check FC2H-7 3).
 fn open_database_at_formatter(
     args: &mut ResolvedBlastpArgs,
     database: &database::BlastpDatabase,

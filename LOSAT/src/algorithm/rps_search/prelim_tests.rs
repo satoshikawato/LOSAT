@@ -253,3 +253,38 @@ fn a_context_of_max_dbseq_len_letters_is_one_chunk() {
     assert_eq!(scan_length(MAX_DBSEQ_LEN + 1), MAX_DBSEQ_LEN);
     assert_eq!(scan_length(1234), 1234);
 }
+
+// blast_hits.c:1513-1515: two HSPs of no profile letters at the same point of the overlap strip
+// (frame residue 4,999,950, residue 50 of the second chunk) have query lengths summing to 0,
+// where NCBI's merge divides by zero: LOSAT's refusal of the frame, in the program's name
+// (`common::hard_chunk_scan::chunk_merge_undefined_refusal_of`).
+#[test]
+fn an_undefined_merge_across_the_overlap_is_the_refusal_of_the_frame() {
+    let first = chunk_hsp((100, 100), (4_999_950, 4_999_950), 30);
+    let second = chunk_hsp((100, 100), (50, 50), 30);
+    let mut calls = 0;
+    let (mut merged, mut incoming) = (Vec::new(), Vec::new());
+    let error = merge_context_chunks(
+        MAX_DBSEQ_LEN + 300,
+        &mut merged,
+        &mut incoming,
+        -2,
+        "RPSTBLASTN",
+        |_, _, hsps| {
+            hsps.push(if calls == 0 { first } else { second });
+            calls += 1;
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert_eq!(calls, 2);
+    assert!(error
+        .downcast_ref::<crate::algorithm::common::hard_chunk_scan::ShortChunkSeedRefusal>()
+        .is_some());
+    assert_eq!(
+        error.to_string(),
+        "RPSTBLASTN: query frame -2 has alignments across a chunk overlap whose merged score \
+         calculation is undefined in NCBI BLAST+ (zero query-length sum or out-of-range scaled \
+         score); LOSAT's RPSTBLASTN does not support it"
+    );
+}

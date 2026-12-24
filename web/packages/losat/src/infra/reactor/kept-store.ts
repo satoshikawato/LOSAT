@@ -74,16 +74,17 @@
 // shared piece's, a new or kept piece's) and the uses of own pieces under the lock take it while they hold the lock,
 // so that the stamps of shared pieces grow in the order in which the threads hold it; the bytes of own pieces taken
 // without the lock take their own stamp (second review of R3b, nit B). A read of the Blob happens outside the lock: for
-// a shared piece, on a piece that it reserved as being filled. A thread that needs bytes of a piece being filled waits on the piece's word (`Atomics.wait`), which the filler
-// changes and notifies once the bytes are in or its read failed, then looks again. The filler settles its piece however
-// its read ends (`finally`): after a failed read the piece is free, the first waiter to look again reserves it and
-// reads the bytes itself, and the others wait on that read, so that each thread that cannot have the bytes reports its
-// own error. A piece being filled is never taken for another; a read ahead that finds no room among the shared pieces
-// (they are all being filled) is the thread's own, read ahead as before WW4m, and nothing goes for it before. An own
-// piece is written in the table only once its read has its bytes, so that a failed read leaves nothing. Every wait, for
-// a piece or for the lock, waits in slices of WAIT_SLICE_MS, as every wait of the package does: WebKit ends a worker
-// whose thread waits only once the wait returns (thread-host.ts, shared-memory.ts `endWaits`), and a cancel ends the
-// run's workers while one may be inside a fill. The serial instance never waits: it has no piece being filled.
+// a shared piece, on a piece that it reserved as being filled. A thread that needs bytes of a piece being filled waits
+// on the piece's word (`Atomics.wait`), which the filler changes and notifies once the bytes are in or its read failed,
+// then looks again. The filler settles its piece however its read ends (`finally`): after a failed read the piece is
+// free, the first waiter to look again reserves it and reads the bytes itself, and the others wait on that read, so
+// that each thread that cannot have the bytes reports its own error. A piece being filled is never taken for another; a
+// read ahead that finds no room among the shared pieces (they are all being filled) is the thread's own, read ahead as
+// before WW4m, and nothing goes for it before. An own piece is written in the table only once its read has its bytes,
+// so that a failed read leaves nothing. Every wait, for a piece or for the lock, waits in slices of WAIT_SLICE_MS, as
+// every wait of the package does: WebKit ends a worker whose thread waits only once the wait returns (thread-host.ts,
+// shared-memory.ts `endWaits`), and a cancel ends the run's workers while one may be inside a fill. The serial instance
+// never waits: it has no piece being filled.
 //
 // The file of a piece is a number that means the same file on every thread of the run (its number in the run's list of
 // files, run-directory.ts); a run never takes the bytes of another's files, which are in another store. Positions are

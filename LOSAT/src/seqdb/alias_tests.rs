@@ -7,8 +7,8 @@ use std::path::PathBuf;
 
 use super::super::{DbUse, SeqDb, SeqDbError, SeqType};
 
-// The bind of a Unix socket at a path of any length (a `TMPDIR` of any length), on Unix only; one
-// copy for this test and the suite `common` (`tests/logfile_self_ref.rs`).
+// The bind of a Unix socket under a directory of any length (a `TMPDIR` of any length), on Unix
+// only; one copy for this test and the suite `common` (`tests/logfile_self_ref.rs`).
 #[path = "../../tests/unix_socket_support/mod.rs"]
 mod unix_socket_support;
 

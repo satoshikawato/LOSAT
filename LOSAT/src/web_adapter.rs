@@ -157,8 +157,9 @@ pub fn search_database_read_files(
     // The repeat search runs CLocalBlast directly for mask coordinates without formatting hits or
     // looking up subject Seq-ids in ISAMs. It opens `-filtering_db` (and a strategy's repeat
     // filter database) with the reads of their sequences alone: the options that filter or mask a
-    // database are `-db`'s (`log_inputs::NamedDatabase`).
-    let filtering_use = crate::seqdb::DbUse::REPEATS;
+    // database are `-db`'s (`log_inputs::NamedDatabase`), as the command line's search reads it
+    // (`DbUse::opened_by`: it reaches the repeat search here).
+    let filtering_use = crate::seqdb::DbUse::REPEATS.opened_by(db_use);
     let searches_db = !dbs.is_empty() || strategy_db.is_some();
     let filters_db = !filtering_dbs.is_empty() || strategy_filtering_db.is_some();
     let none = crate::seqdb::TaxonomyRead::None;

@@ -1898,7 +1898,10 @@ fn pairwise_hits(
                         if html_masks.is_some() {
                             row_masks.clear();
                         }
-                        // The subject's row in its record's nucleotides (`record_coordinates`).
+                        // The subject's row in its record's nucleotides (`record_coordinates`),
+                        // its range and strand those of its ends (`LocRow::of_ends`): a minus
+                        // frame's run down from the high end (`subject_endpoints`), so their
+                        // direction is the frame's sign.
                         let s_shift = ranges.subjects.offset(oid) as u64;
                         let sbjct_letters = sseq.as_bytes();
                         // A found query's row: its `-` past that query's end is a residue of the
@@ -1909,21 +1912,21 @@ fn pairwise_hits(
                             Some((Some(rows), ..)) => Some(&rows.fills[1]),
                             _ => None,
                         };
-                        let subject_row = (pair && !sbjct_letters.is_empty()).then(|| {
-                            crate::report::query_anchored::LocRow {
-                                letters: sbjct_letters,
-                                residue: move |column: usize| {
+                        let subject_row = if pair && !sbjct_letters.is_empty() {
+                            let mut row = crate::report::query_anchored::LocRow::of_ends(
+                                sbjct_letters,
+                                move |column: usize| {
                                     sbjct_letters[column] != b'-'
                                         || fills.is_some_and(|fills| fills.contains(column as u32))
                                 },
-                                seq_range: (
-                                    (s_start.min(s_end) - 1) as u64 + s_shift,
-                                    (s_start.max(s_end) - 1) as u64 + s_shift,
-                                ),
-                                plus: frame > 0,
-                                width: 3,
-                            }
-                        });
+                                (usize::try_from(s_start)?, usize::try_from(s_end)?),
+                                3,
+                            );
+                            row.seq_range = (row.seq_range.0 + s_shift, row.seq_range.1 + s_shift);
+                            Some(row)
+                        } else {
+                            None
+                        };
                         let qseq = query_row_masks(
                             qseq,
                             &report_masks,

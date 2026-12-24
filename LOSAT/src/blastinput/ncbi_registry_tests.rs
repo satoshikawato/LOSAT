@@ -488,9 +488,54 @@ fn entries_set_again_are_recorded_with_their_line() {
     // The value before is empty: no entry to `HasEntry`.
     let read = unix(b"[BLAST]\nBLASTDB =\nBLASTDB = /a\nBLASTDB = \"\"\nBLASTDB = /b\n");
     assert_eq!(repeated(&read), [at("BLAST", "BLASTDB", 4)]);
+    // Two entries set again: in the order of the file, not of their names.
+    let read = unix(b"[S]\nlong_name = 1\nab = 1\nlong_name = 2\nAB = 2\n");
+    assert_eq!(repeated(&read), [at("S", "long_name", 4), at("S", "AB", 5)]);
     let read = unix(b"BLASTDB = /a\nBLASTDB = /b\n[NCBI]\n.Inherits = a\n.Inherits = b\n");
     assert!(read.repeated.is_empty());
     let read = unix(b"[BLAST]\nBLASTDB = /a\nBLASTDB = /b\n[my blast]\n");
     assert!(read.error.is_some());
     assert_eq!(repeated(&read), [at("BLAST", "BLASTDB", 3)]);
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:983-990
+// RL4 s48 (2026-12-10): the check of an entry set again looked through every entry read before,
+// so a registry of many entries took the square of its lines (5e9 comparisons of a section and a
+// name for 100,000 entries); NCBI's `HasEntry` is a lookup in its maps of sections and entries
+// (`PNocase`). The test counts every comparison of an entry's section and name (`entry_order`,
+// `last_value`), not the time, which a loaded machine stretches (63 s for 0.2 s of work, RL4 s56),
+// and the read stops at the first comparison past those allowed: one sort and one pass take a few
+// times log2 of the entries per entry, a search per entry half the entries. A section opened
+// again later, in another case, still finds its entries.
+#[test]
+fn a_large_registry_is_read_without_a_search_per_entry() {
+    let section = "S".repeat(64);
+    let mut bytes = format!("[A]\nkey = 1\n[{section}]\n").into_bytes();
+    for i in 0..100_000u32 {
+        bytes.extend_from_slice(format!("k{i:09} = v\n").as_bytes());
+    }
+    let lower = section.to_ascii_lowercase();
+    bytes.extend_from_slice(format!("[a]\nKEY = 2\n[{lower}]\nK000000007 = w\n").as_bytes());
+    // An estimate with room, not a bound of std's sort: a sort of n entries takes about 2 * log2(n)
+    // comparisons per entry (log2(100,003) < 17) and the pass after it one. With the sort of Rust
+    // 1.92.0 the read takes 1,850,328 in all (the sort 1,750,326, the pass 100,002; 18.5 per
+    // entry; 35 per entry allow 1.89 times that), a search per entry about 5e9.
+    NAME_COMPARISONS.with(|count| count.set(0));
+    NAME_COMPARISONS_ALLOWED.with(|allowed| allowed.set(35 * 100_003));
+    let read = unix(&bytes);
+    NAME_COMPARISONS_ALLOWED.with(|allowed| allowed.set(u64::MAX));
+    assert!(read.error.is_none());
+    assert_eq!(read.entries.len(), 100_003);
+    let repeated: Vec<(&str, &str, usize)> = read
+        .repeated
+        .iter()
+        .map(|entry| (entry.section.as_str(), entry.name.as_str(), entry.line))
+        .collect();
+    assert_eq!(
+        repeated,
+        [
+            ("a", "KEY", 100_005),
+            (lower.as_str(), "K000000007", 100_007)
+        ]
+    );
 }

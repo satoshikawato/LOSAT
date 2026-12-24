@@ -425,7 +425,8 @@ fn an_overrun_reaches_one_past_the_greatest_offset_held() {
     for (words, reach) in [(&old, 101), (&new, 121), (&none, i64::MIN)] {
         let reach = AmbiguityReach(reach);
         for end in 0..=length {
-            let (runs, read_past) = x_decode_ambiguity_runs(words, RebuildDna::Na8, end).unwrap();
+            let (runs, read_past) =
+                x_decode_ambiguity_runs(words, RebuildDna::Na8, end, length as u64).unwrap();
             assert_eq!(
                 read_past.is_some(),
                 reach.reads_past(end),
@@ -434,18 +435,18 @@ fn an_overrun_reaches_one_past_the_greatest_offset_held() {
             if let Some(read_past) = read_past {
                 assert_eq!(read_past, reach, "{words:x?} end {end}");
             }
-            let decoded = decode_ambiguity_runs(words, RebuildDna::Na8, end);
+            let decoded = decode_ambiguity_runs(words, RebuildDna::Na8, end, length as u64);
             match read_past {
                 Some(_) => assert_eq!(decoded, Err(OVERRUN), "{words:x?} end {end}"),
                 None => assert_eq!(decoded, Ok(runs), "{words:x?} end {end}"),
             }
         }
         assert_eq!(
-            decode_ambiguity_runs(words, RebuildDna::Na4, length),
+            decode_ambiguity_runs(words, RebuildDna::Na4, length, length as u64),
             Err(OVERRUN)
         );
         assert_eq!(
-            x_decode_ambiguity_runs(words, RebuildDna::Na4, length),
+            x_decode_ambiguity_runs(words, RebuildDna::Na4, length, length as u64),
             Err(OVERRUN)
         );
     }
@@ -456,7 +457,7 @@ fn an_overrun_reaches_one_past_the_greatest_offset_held() {
     };
     // Past the reach every entry held is read, each cut to the region.
     assert_eq!(
-        x_decode_ambiguity_runs(&old, RebuildDna::Na8, 105),
+        x_decode_ambiguity_runs(&old, RebuildDna::Na8, 105, length as u64),
         Ok((
             vec![run(10, 4, 15), run(100, 5, 2), run(50, 3, 4)],
             Some(AmbiguityReach(101))
@@ -464,11 +465,11 @@ fn an_overrun_reaches_one_past_the_greatest_offset_held() {
     );
     // Before it the loop stops at the first entry at or past the end.
     assert_eq!(
-        x_decode_ambiguity_runs(&old, RebuildDna::Na8, 100),
+        x_decode_ambiguity_runs(&old, RebuildDna::Na8, 100, length as u64),
         Ok((vec![run(10, 4, 15)], None))
     );
     assert_eq!(
-        x_decode_ambiguity_runs(&new, RebuildDna::Na8, length),
+        x_decode_ambiguity_runs(&new, RebuildDna::Na8, length, length as u64),
         Ok((
             vec![run(0, 7, 15), run(120, 30, 3)],
             Some(AmbiguityReach(121))
@@ -479,9 +480,9 @@ fn an_overrun_reaches_one_past_the_greatest_offset_held() {
     let full = vec![2, old_entry(15, 4, 10), old_entry(4, 3, 50)];
     for end in [1, 11, 52, length] {
         for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
-            let decoded = decode_ambiguity_runs(&full, rebuild, end);
+            let decoded = decode_ambiguity_runs(&full, rebuild, end, length as u64);
             assert_eq!(
-                x_decode_ambiguity_runs(&full, rebuild, end),
+                x_decode_ambiguity_runs(&full, rebuild, end, length as u64),
                 decoded.map(|runs| (runs, None)),
                 "{rebuild:?} end {end}"
             );
@@ -1601,6 +1602,187 @@ fn empty_sequence_file_block_of_sequences_that_read_nothing() {
     ));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:728-786
+/// Decision D-LS-AMB (line RG-D2, Owner-delegated 2026-11-30): an entry's offset is the stored
+/// one where it lies inside the sequence, NCBI's `Int4` elsewhere. A run at base 2^31 + 8 of a
+/// sequence of 2^31 + 100 bases is read there by both rebuilds; in a sequence of 1000 bases the
+/// same entry is NCBI's negative offset (`Na8` skips it, `Na4` writes before its buffer), and an
+/// offset at or past the sequence's end is NCBI's whatever the length.
+#[test]
+fn an_entry_inside_a_long_sequence_is_read_at_its_stored_offset() {
+    use super::{ambiguity_entry, x_decode_ambiguity_runs};
+    const P31: u32 = 1 << 31;
+    let long = u64::from(P31) + 100;
+    let mut words = vec![0x8000_0000 | 4];
+    words.extend(new_entry(15, 6, 10));
+    words.extend(new_entry(3, 4, (P31 + 8) as i32));
+    let end = long as usize;
+    let run = |offset, length, ncbi4na| AmbiguityRun {
+        offset,
+        length,
+        ncbi4na,
+    };
+    for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+        assert_eq!(
+            x_decode_ambiguity_runs(&words, rebuild, end, long),
+            Ok((vec![run(10, 6, 15), run(P31 + 8, 4, 3)], None)),
+            "{rebuild:?}"
+        );
+    }
+    // A region that ends before the run (`Na8` stops at it).
+    assert_eq!(
+        x_decode_ambiguity_runs(&words, RebuildDna::Na8, 1000, long),
+        Ok((vec![run(10, 6, 15)], None))
+    );
+    // The same entry in a short sequence: NCBI's negative offset.
+    assert_eq!(
+        ambiguity_entry(&words, 3, true, 1000),
+        (3, 4, i64::from((P31 + 8) as i32))
+    );
+    assert_eq!(
+        x_decode_ambiguity_runs(&words, RebuildDna::Na8, 1000, 1000),
+        Ok((vec![run(10, 6, 15)], None))
+    );
+    assert!(x_decode_ambiguity_runs(&words, RebuildDna::Na4, 1000, 1000).is_err());
+    // At the boundaries of the stored offsets: inside below the length, NCBI's at or past it.
+    for (offset, length, position) in [
+        (P31 - 1, u64::from(P31), i64::from(P31 - 1)),
+        (P31, u64::from(P31), i64::from(i32::MIN)),
+        (P31, u64::from(P31) + 1, i64::from(P31)),
+        (u32::MAX, u64::from(u32::MAX), -1),
+        (u32::MAX, 1 << 32, i64::from(u32::MAX)),
+        (u32::MAX, (1 << 33) + 5, i64::from(u32::MAX)),
+    ] {
+        let entry = [3 << 28, offset];
+        assert_eq!(
+            ambiguity_entry(&entry, 0, true, length).2,
+            position,
+            "{offset} in {length}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:728-786
+/// D-LS-AMB's placement is chosen once per sequence (`x_decode_ambiguity_runs`). Of a sequence
+/// of 2^31 bases or fewer, the instance that reads every offset as NCBI's `Int4` gives the runs
+/// of the one that compares each offset with the length (and the chosen one gives them too), for
+/// the offsets 0, 2^31 - 1, 2^31, 2^32 - 1, one below the length, one at it and one past it, by
+/// both rebuilds, of the whole sequence and of a region that ends early, with the data whole and
+/// shorter than their count. A sequence longer than 2^31 bases still reads an offset of 2^31 or
+/// more below its length where it is stored, which the `Int4` instance would not.
+#[test]
+fn a_short_sequence_places_its_entries_as_a_long_one_would() {
+    use super::{x_decode_ambiguity_runs, x_decode_placed_ambiguity_runs as placed};
+    const P31: u32 = 1 << 31;
+    for length in [1, 7, 1000, u64::from(P31) - 1, u64::from(P31)] {
+        let (below, at, past) = ((length - 1) as u32, length as u32, (length + 1) as u32);
+        for offset in [0, P31 - 1, P31, u32::MAX, below, at, past] {
+            let entry = new_entry(3, 4, offset as i32);
+            // A count of 4 words where 2 are held: the read past the data.
+            for count in [2, 4] {
+                let words = [0x8000_0000 | count, entry[0], entry[1]];
+                let whole = length as usize;
+                for (rebuild, end) in [
+                    (RebuildDna::Na8, whole),
+                    (RebuildDna::Na8, whole.div_ceil(2)),
+                    (RebuildDna::Na4, whole),
+                ] {
+                    let int4 = placed::<false>(&words, rebuild, end, length);
+                    let case = format!("{offset} in {length}, count {count}, {rebuild:?} to {end}");
+                    assert_eq!(placed::<true>(&words, rebuild, end, length), int4, "{case}");
+                    let chosen = x_decode_ambiguity_runs(&words, rebuild, end, length);
+                    assert_eq!(chosen, int4, "{case}");
+                }
+            }
+        }
+    }
+    for (offset, length) in [
+        (P31, u64::from(P31) + 1),
+        (u32::MAX, 1 << 32),
+        (u32::MAX, (1 << 33) + 5),
+    ] {
+        let entry = new_entry(3, 1, offset as i32);
+        let words = [0x8000_0002, entry[0], entry[1]];
+        let end = length as usize;
+        let run = AmbiguityRun {
+            offset,
+            length: 1,
+            ncbi4na: 3,
+        };
+        for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+            assert_eq!(
+                x_decode_ambiguity_runs(&words, rebuild, end, length),
+                Ok((vec![run], None)),
+                "{offset} in {length}, {rebuild:?}"
+            );
+        }
+        assert_eq!(
+            placed::<false>(&words, RebuildDna::Na8, end, length),
+            Ok((Vec::new(), None))
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1833-1838
+/// The stored length that places a block's ambiguity entries (D-LS-AMB): its letters' one, 0
+/// for letters of no byte (NCBI's negative length: every offset is its `Int4`, so `Na8` skips a
+/// run stored at base 2^31 + 8). A block that holds the ambiguity data only
+/// (`x_nucleotide_check_offsets`) has letters of no byte: it places the entries of a sequence of
+/// 2^31 - 1 bases or fewer, the only ones the check returns, where its letters would.
+#[test]
+fn a_block_of_ambiguity_data_only_places_entries_as_its_letters_would() {
+    use super::stored_bases;
+    assert_eq!(stored_bases(&[]), 0);
+    assert_eq!(stored_bases(&[0x1B, 0xBD]), 5);
+    assert_eq!(stored_bases(&[0x1B, 0x1B, 0xBC]), 8);
+    let block = |letters: &[u8], words: &[u32]| {
+        let mut data = letters.to_vec();
+        data.extend(words.iter().flat_map(|word| word.to_be_bytes()));
+        SequenceBlock {
+            seqtype: SeqType::Nucleotide,
+            first_ordinal: 0,
+            first_oid: 0,
+            path: std::path::PathBuf::from("test.nsq"),
+            seq_offsets: vec![0, data.len() as u32],
+            amb_offsets: vec![letters.len() as u32],
+            data,
+            data_start: 0,
+            stopped_at_negative: false,
+            amb_error: None,
+        }
+    };
+    let run = |offset, length, ncbi4na| AmbiguityRun {
+        offset,
+        length,
+        ncbi4na,
+    };
+    // Two runs inside 8 bases: the same runs with the letters and without them.
+    let mut words = vec![0x8000_0000 | 4];
+    words.extend(new_entry(15, 3, 2));
+    words.extend(new_entry(3, 2, 6));
+    for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+        let runs = vec![run(2, 3, 15), run(6, 2, 3)];
+        let letters = block(&[0x1B, 0x1B, 0xBC], &words);
+        assert_eq!(letters.ambiguity_runs(0, rebuild, 8).unwrap(), runs);
+        assert_eq!(
+            block(&[], &words).ambiguity_runs(0, rebuild, 8).unwrap(),
+            runs
+        );
+    }
+    // Letters of no byte: the entry stored at 2^31 + 8 is NCBI's negative offset, which `Na8`
+    // skips.
+    const P31: u32 = 1 << 31;
+    let mut words = vec![0x8000_0000 | 4];
+    words.extend(new_entry(15, 6, 10));
+    words.extend(new_entry(3, 4, (P31 + 8) as i32));
+    assert_eq!(
+        block(&[], &words)
+            .ambiguity_runs(0, RebuildDna::Na8, P31 as usize + 100)
+            .unwrap(),
+        vec![run(10, 6, 15)]
+    );
+}
+
 // PS8a-3c: `SeqDb::x_read_sequence_pooled` reads what `read_sequence` reads, with its errors; on
 // 64-bit glibc, a protein whose block holds `X_MAPPED_FROM` bytes or more takes a mapped buffer of
 // `X_BYTES` that returns to the pool's idle list when dropped, while a shorter one uses a normal
@@ -1692,4 +1874,110 @@ fn pooled_sequence_read_matches_read_sequence_and_returns_long_buffer_to_pool() 
         db.x_read_sequence_pooled(2),
         Err(SeqDbError::Range(_))
     ));
+}
+
+// `SequenceBlock::x_into_protein_between` gives a protein's residues between two given sentinel
+// bytes in the read's own buffer (`SeqDb::x_read_sequence_into` into a buffer of exactly the
+// residues and two bytes keeps its address and capacity: no copy), whatever bytes the file holds
+// around them; where the residues start the file (no byte before them) it moves them one byte up,
+// in place when the buffer has room for it. `SeqDb::x_read_protein_head` gives the first `end` of
+// them (all where there are fewer) between two given sentinels in a new buffer of exactly those
+// bytes, or of `least` residues and the two bytes where that is more (not one of the pool's, whose
+// buffers are whole pages), with the protein's number of residues.
+#[test]
+fn protein_between_sentinels_keeps_the_read_buffer() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqDbError};
+    use crate::utils::test_dir::TempDir;
+    use crate::utils::x_mapped::X_MAPPED_FROM;
+
+    let dir = TempDir::unique("x-protein-between");
+    let root: &std::path::Path = &dir;
+    let long = X_MAPPED_FROM as u32 + 1000;
+    let letters: Vec<u8> = (0..long).map(|i| 1 + (i % 24) as u8).collect();
+    let short = [5u8; 40];
+    let second = 42u32;
+    let end = second + long + 1;
+    write_v4_index(
+        &root.join("lb.pin"),
+        SeqType::Protein,
+        u64::from(40 + long),
+        long,
+        &[1, second, end],
+        None,
+    );
+    write_sparse_psq(
+        &root.join("lb.psq"),
+        u64::from(end),
+        &[(1, &short), (u64::from(second), &letters)],
+    );
+    std::fs::write(root.join("lb.phr"), b"").unwrap();
+    let path = SearchPath::new(root, None, None);
+    let db = SeqDb::open_search_in(b"lb", SeqType::Protein, &path).unwrap();
+    let between = |residues: &[u8], sentinel: u8| -> Vec<u8> {
+        let mut bytes = vec![sentinel];
+        bytes.extend_from_slice(residues);
+        bytes.push(sentinel);
+        bytes
+    };
+    for (ordinal, residues) in [(0, &short[..]), (1, &letters[..])] {
+        let mut buffer = Vec::with_capacity(residues.len() + 2);
+        let addr = buffer.as_ptr() as usize;
+        let block = db.x_read_sequence_into(ordinal, &mut buffer).unwrap();
+        let bytes = block.x_into_protein_between(30);
+        assert_eq!(bytes, between(residues, 30), "ordinal {ordinal}");
+        assert_eq!(
+            (bytes.as_ptr() as usize, bytes.capacity()),
+            (addr, residues.len() + 2),
+            "ordinal {ordinal}: the read's own buffer"
+        );
+    }
+    for (ordinal, residues) in [(0, &short[..]), (1, &letters[..])] {
+        for end in [0, 1, 39, residues.len(), residues.len() + 7, usize::MAX] {
+            let kept = residues.len().min(end);
+            for least in [0, kept, end.min(residues.len() + 9)] {
+                let (bytes, count) = db.x_read_protein_head(ordinal, end, (30, least)).unwrap();
+                assert_eq!(
+                    bytes.capacity(),
+                    kept.max(least) + 2,
+                    "ordinal {ordinal}, end {end}, least {least}: exactly its bytes"
+                );
+                assert_eq!(
+                    (bytes, count),
+                    (between(&residues[..kept], 30), residues.len()),
+                    "ordinal {ordinal}, end {end}, least {least}: the first letters"
+                );
+            }
+        }
+    }
+    assert!(matches!(
+        db.x_read_protein_head(2, 1, (0, 0)),
+        Err(SeqDbError::Range(_))
+    ));
+    // Residues that start the file: no byte before them.
+    let block = |data: Vec<u8>| SequenceBlock {
+        seqtype: SeqType::Protein,
+        first_ordinal: 0,
+        first_oid: 0,
+        path: std::path::PathBuf::from("test.psq"),
+        data,
+        data_start: 0,
+        seq_offsets: vec![0, 4],
+        amb_offsets: vec![4],
+        stopped_at_negative: false,
+        amb_error: None,
+    };
+    assert_eq!(
+        block(vec![3, 4, 5, 9]).x_into_protein_between(0),
+        vec![0, 3, 4, 5, 0]
+    );
+    let mut roomy = Vec::with_capacity(5);
+    roomy.extend_from_slice(&[3, 4, 5, 9]);
+    let addr = roomy.as_ptr() as usize;
+    let bytes = block(roomy).x_into_protein_between(0);
+    assert_eq!(bytes, vec![0, 3, 4, 5, 0]);
+    assert_eq!(
+        (bytes.as_ptr() as usize, bytes.capacity()),
+        (addr, 5),
+        "in place"
+    );
 }

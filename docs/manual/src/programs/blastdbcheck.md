@@ -2,7 +2,7 @@
 
 `losat blastdbcheck` checks BLAST databases for damage: missing or empty files, index entries that point outside the files, sequences without definition lines, alias files whose counts do not add up, and lookups of the sequence ids that fail. It checks one database (`-db`) or every database in a directory (`-dir`, with `-recursive` its subdirectories too), and its exit status is 0 when every test passes and 1 when one fails.
 
-It writes the same report as NCBI's `blastdbcheck` 2.17.0, with the same messages and exit statuses.
+It writes the same report as NCBI's `blastdbcheck` 2.17.0, with the same messages and exit statuses, except where the report cannot be written (see Differences below).
 
 ## Synopsis
 
@@ -33,3 +33,5 @@ For every option: `losat blastdbcheck -help`.
 For alias count checks and `-ends` OID bounds that overflow NCBI's 32-bit or 64-bit signed integers, LOSAT computes the values in wider signed integers so overflow does not produce false errors or wrapped OIDs (see [Differences from NCBI BLAST+](../differences.md#blastdbcheck-alias-count-checks-and--ends-near-231)). Every other run writes the same report and exit status as NCBI BLAST+ 2.17.0, including truncated database files whose missing bytes fall within the last 4 KiB memory page.
 
 LOSAT refuses inputs where NCBI crashes, never finishes or reads past its memory mapping: an empty sequence or CDD profile file, a cut file whose offsets pass the last 4 KiB page, a cut string ISAM, a non-index file found by `-dir`, `-stride 0` or below, and a random sample of a database that includes none of its sequences (see [What LOSAT refuses](../refusals.md#blastdbcheck)).
+
+When the report (the standard output, or the file of `-logfile`) cannot be written, as on a full disk, or when the reader of a pipe closes it early (`blastdbcheck ... | head`), LOSAT ends with `BLAST failed to write output` (exit status 6) where it would otherwise end with exit status 0 (a run that ends with another exit status keeps it unless the pipe is closed). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md).

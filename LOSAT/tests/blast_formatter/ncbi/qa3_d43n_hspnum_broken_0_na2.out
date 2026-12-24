@@ -1,0 +1,80 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 100 total letters
+
+
+
+Query= qx1 blastx query one
+
+Length=293
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+p1 subject one                                                        83.2    5e-28
+sp|P0E1A1.1|E1A1_TEST subject two                                     53.9    2e-16
+p3                                                                    -1.0    0.0  
+
+
+
+For reading frame +2 of query sequence:
+
+Query_1    32   DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV  151
+Subject_1  1    ........................................  40
+Subject_2  1    ...A......A......A......A......A......A.  40
+
+For reading frame -3 of query sequence:
+
+Query_1    276  AKKIELDahaxhllasANRWEACSKIKQALDDGIHA  169
+Subject_1  4    T......D..A...F......V......L......V  39
+Subject_2  4    ..........A.........................  39
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 6424
+
+
+Query= qx2 no hits
+
+Length=150
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 6424
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 100
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

@@ -556,6 +556,13 @@ pub(crate) fn read_in_msa(
             crate::algorithm::pssm_search::in_pssm::IDS_OF_THE_MASTER_SEQUENCE,
         )?
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1319-1328
+    // NCBI makes the alignment's PSSM as it reads the arguments, where it reads `-in_pssm`'s, and
+    // runs it as an `-in_pssm` PSSM: a refusal of a value of the PSSM (the master sequence's
+    // Seq-ids, `believed::refused_id`) is the run's stop at `-in_pssm`'s stage, after the prolog,
+    // the search strategy's request and round 1's PSSM files (`PsiSearch::stop_before_search`;
+    // NCBI BLAST+ 2.17.0, probes e.gim and e.ord of line WQA D48 B-D48b2: NCBI writes those, then
+    // fails at the report or searches; line WQA DECISIONS 157 (c)).
     search.from_msa = true;
     Ok((search, file))
 }

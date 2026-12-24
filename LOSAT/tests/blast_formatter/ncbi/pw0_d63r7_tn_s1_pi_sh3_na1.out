@@ -1,0 +1,111 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12g_tn_s.fna
+           2 sequences; 1,240 total letters
+
+
+
+Query= prot 300
+
+Length=300
+                                                                      Score   Total  Query    E      Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value   Ident
+
+z1 other                                                              336      456    100%   4e-120  67%       
+p1 prot 300                                                           94.0     217    27%    8e-29   76%       
+
+
+>z1 other
+Length=1000
+
+ Score = 336 bits (861),  Expect = 4e-120, Method: Compositional matrix adjust.
+ Identities = 283/300 (94%), Positives = 283/300 (94%), Gaps = 0/300 (0%)
+ Frame = +1
+
+Query  1    MKRKRXXVFFQEARNRKKNQFEPLFTFFAKMLAWQkrmkrkrxxvffkkLEIVKKINLSL  60
+            MKRKR  VFFQEARNRKKNQFEPLFTFFAKMLAWQKRMKRKR  VFFKKLEIVKKINLSL
+Sbjct  1    MKRKR**VFFQEARNRKKNQFEPLFTFFAKMLAWQKRMKRKR**VFFKKLEIVKKINLSL  180
+
+Query  61   FLLFLQKCsrgkngxngkgskffsrssksxkksIXASFYIFLYEKFILssksxkksIXAS  120
+            FLLFLQKCSRGKNG NGKGSKFFSRSSKS KKSI ASFYIFLYEKFILSSKS KKSI AS
+Sbjct  181  FLLFLQKCSRGKNG*NGKGSKFFSRSSKS*KKSI*ASFYIFLYEKFILSSKS*KKSI*AS  360
+
+Query  121  FCIFLYEKVILssksxkkmkikPVYFTCLIPSESIDLXHSFKRKCMKSSIYVLQFEKLNS  180
+            FCIFLYEKVILSSKS KKMKIKPVYFTCLIPSESIDL HSFKRKCMKSSIYVLQFEKLNS
+Sbjct  361  FCIFLYEKVILSSKS*KKMKIKPVYFTCLIPSESIDL*HSFKRKCMKSSIYVLQFEKLNS  540
+
+Query  181  TNNLXKKCFXSALFLHTLFLKTXSQTHIREiifyyliyihifEKSSFTIXYIHRYVERDY  240
+            TNNL KKCF SALFLHTLFLKT SQTHIREIIFYYLIYIHIFEKSSFTI YIHRYVERDY
+Sbjct  541  TNNL*KKCF*SALFLHTLFLKT*SQTHIREIIFYYLIYIHIFEKSSFTI*YIHRYVERDY  720
+
+Query  241  TSFSMIQLXLFNFNQihlifhniixyfiisiqyqTFSILIFFLNLYCFDIFLMLEIVFYI  300
+            TSFSMIQL LFNFNQIHLIFHNII YFIISIQYQTFSILIFFLNLYCFDIFLMLEIVFYI
+Sbjct  721  TSFSMIQL*LFNFNQIHLIFHNII*YFIISIQYQTFSILIFFLNLYCFDIFLMLEIVFYI  900
+
+
+ Score = 73.6 bits (179),  Expect = 3e-19, Method: Compositional matrix adjust.
+ Identities = 52/56 (93%), Positives = 52/56 (93%), Gaps = 0/56 (0%)
+ Frame = +3
+
+Query  9    FFQEARNRKKNQFEPLFTFFAKMLAWQkrmkrkrxxvffkkLEIVKKINLSLFLLF  64
+            FFQEARNRKKNQFEPLF FFAKMLAWQKRMKRKR  VFFKKLEIVKKINLSLFL F
+Sbjct  135  FFQEARNRKKNQFEPLFAFFAKMLAWQKRMKRKR**VFFKKLEIVKKINLSLFLHF  302
+
+
+ Score = 16.2 bits (30),  Expect = 1.6, Method: Compositional matrix adjust.
+ Identities = 7/8 (88%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = +3
+
+Query  94   IXASFYIF  101
+            I ASFYIF
+Sbjct  60   I*ASFYIF  83
+
+
+ Score = 15.8 bits (29),  Expect = 2.3, Method: Compositional matrix adjust.
+ Identities = 5/6 (83%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = +3
+
+Query  205  QTHIRE  210
+             THIRE
+Sbjct  654  HTHIRE  671
+
+
+ Score = 14.6 bits (26),  Expect = 5.2, Method: Compositional matrix adjust.
+ Identities = 6/6 (100%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = +3
+
+Query  50   LEIVKK  55
+            LEIVKK
+Sbjct  396  LEIVKK  413
+
+
+
+Lambda      K        H
+   0.337    0.146    0.440 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 97104
+
+
+  Database: in/kb12g_tn_s.fna
+    Posted date:  Dec 5, 2026  3:50 AM
+  Number of letters in database: 1,240
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

@@ -27,6 +27,11 @@ use makeblastdb_fix_cases::{FixCase, FIX_CASES};
 /// write its files on whatever platform they run on (`Platform`).
 pub(super) const LINUX: Platform = Platform::LINUX_X86_64;
 
+/// LOSAT's text of a failed write (`cli::NativeError::write_failure`, exit status 6), the end of a
+/// build whose own output failed or met a closed pipe (line RG's RGCUT-1, Owner 2026-12-04
+/// Q-RGCUT=A; Q-RGT-PIPE=A).
+pub(super) const FAILED_WRITE: &str = "BLAST failed to write output\n";
+
 pub(super) fn seqdb_fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb")
 }
@@ -265,6 +270,77 @@ fn the_platform_reaches_the_index_header_and_the_lmdb_files() {
     assert_eq!((windows[3].len(), windows[4].len()), (500_000, 500_000));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:430
+/// The alias file of several volumes (`x_MakeAlias`) is written through NCBI's `ofstream` in text
+/// mode: with Windows' line ends (`Platform::text_line_ends`) each of its lines ends in `\r\n`
+/// instead of `\n`, on whatever platform the test runs; the volumes are the same files.
+#[test]
+fn the_alias_file_of_several_volumes_ends_its_lines_as_the_platform_s_text_mode() {
+    use crate::ncbi_app::files::LineEnds;
+    let fixtures = seqdb_fixtures();
+    let windows_text = Platform {
+        text_line_ends: LineEnds::Windows,
+        ..LINUX
+    };
+    let mut built = Vec::new();
+    for platform in [LINUX, windows_text] {
+        let tmp = TempDir::unique("writedb-alias-line-ends");
+        let mut db = WriteDb::new(
+            base_in(&tmp, "mv").as_bytes(),
+            true,
+            b"protein in volumes",
+            b"Oct 12, 2026  9:00 PM",
+            300,
+            DbVersion::V4,
+            platform,
+            Indices::default(),
+        );
+        for bioseq in protein_bioseqs(&fixtures.join("prot.faa")) {
+            db.extract_bioseq_deflines(&bioseq);
+            db.add_sequence(bioseq).unwrap();
+        }
+        db.close().unwrap();
+        let files: Vec<(String, Vec<u8>)> = files_named(&tmp, "mv")
+            .into_iter()
+            .map(|file| {
+                let bytes = std::fs::read(tmp.join(&file)).unwrap();
+                (file, bytes)
+            })
+            .collect();
+        built.push(files);
+    }
+    let pal = |files: &[(String, Vec<u8>)]| {
+        files
+            .iter()
+            .find(|(file, _)| file == "mv.pal")
+            .map(|(_, bytes)| bytes.clone())
+            .unwrap()
+    };
+    let linux = pal(&built[0]);
+    assert!(linux.starts_with(b"#\n# Alias file created: Oct 12, 2026  9:00 PM\n#\n"));
+    assert!(linux.windows(13).any(|w| w == b"DBLIST mv.00 "));
+    assert!(!linux.contains(&b'\r'));
+    let crlf: Vec<u8> = linux
+        .iter()
+        .flat_map(|&byte| {
+            if byte == b'\n' {
+                vec![b'\r', b'\n']
+            } else {
+                vec![byte]
+            }
+        })
+        .collect();
+    assert_eq!(pal(&built[1]), crlf);
+    let volumes = |files: &[(String, Vec<u8>)]| {
+        files
+            .iter()
+            .filter(|(file, _)| file != "mv.pal")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(volumes(&built[0]), volumes(&built[1]));
+}
+
 /// One build through `BuildDatabase` with the FASTA source: the result, the
 /// log, and the messages for the standard error stream.
 fn build(
@@ -308,6 +384,7 @@ fn build_version(
             LINUX,
             Indices::default(),
             crate::report::run_files::OpenFiles::disk(),
+            None,
         )?;
         db.set_max_file_size(max_file_size);
         let mut warn = |line: &[u8]| {
@@ -820,7 +897,9 @@ fn a_new_database_that_cannot_be_opened_is_an_error() {
 /// nowhere, as makeblastdb writes it (it does not test its output files): the build goes on, the
 /// directory is renamed to the file's final name, and the metadata lists the files there are
 /// (makeblastdb 2.17.0, `-blastdb_version 4 -title t`, prot.faa: exit status 0, `db.phr/`,
-/// `db.pin`, `db.pjs`, `db.psq`).
+/// `db.pin`, `db.pjs`, `db.psq`). The file that the system did not open is a failed write of the
+/// run's own output, which LOSAT's end reports: its text of a failed write, exit status 6 (line
+/// RG's RGCUT-1, Owner 2026-12-04 Q-RGCUT=A).
 #[test]
 fn a_volume_file_that_cannot_be_created_is_left_out() {
     let fasta = prot_fasta();
@@ -828,7 +907,7 @@ fn a_volume_file_that_cannot_be_created_is_left_out() {
     let base = base_in(&tmp, "db");
     std::fs::create_dir(tmp.join("db.00.phr")).unwrap();
     let (status, log, messages) = makedb(&fasta, &base, "3GB", b"");
-    assert_eq!((status, messages.as_str()), (0, ""));
+    assert_eq!((status, messages.as_str()), (6, FAILED_WRITE));
     assert!(log.ends_with(" seconds.\n\n\n"), "{log:?}");
     assert_eq!(
         files_named(&tmp, "db."),
@@ -1022,6 +1101,75 @@ fn other_errors_end_with_status_255() {
         );
     }
     assert_eq!(files_named(&tmp, ""), ["f"], "nothing but the planted file");
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:664-710
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_files.cpp:438-448
+/// On Windows `CreateAbsolutePath` puts a name from a separator on the working directory's disk,
+/// the name following the directory's first 3 bytes as it is (by NCBI's source; no Windows run):
+/// the log names `D:\/x/db` for `-out /x/db` and `D:\\x\db` for `-out \x\db`, and the index
+/// file names the LMDB file by what follows the last '\'. A name with a disk's ':' that is not a
+/// disk's path (`D:db`) is `CreateAbsolutePath`'s exception, before the log: "Error: " and its
+/// report, exit status 255. The `/` form is built as version 4: NCBI's reader looks for the LMDB
+/// file of version 5 at the volumes' directory joined with that name (`SeqDB_CombinePath`, which
+/// joins a name from '/' as a relative one on Windows), which is not there.
+#[cfg(windows)]
+#[test]
+fn a_name_from_a_separator_is_on_the_working_directory_s_disk() {
+    let fasta = prot_fasta();
+    let cwd = std::env::current_dir().unwrap();
+    let tmp = TempDir::unique_in(&cwd, "writedb-driverel");
+    let dir = tmp.to_string_lossy().into_owned();
+    assert_eq!(dir.as_bytes()[1..3], *b":\\", "{dir:?}");
+    let (disk, rest) = dir.split_at(3);
+    // `/<the folder without its disk>/db`, with '/', as version 4.
+    let out = format!("/{}/db", rest.replace('\\', "/"));
+    let (status, log, messages) = makedb_version(&fasta, &out, "3GB", b"", 4);
+    assert_eq!((status, messages.as_str()), (0, ""), "{out:?}");
+    assert_eq!(logged_db_name(&log), format!("{disk}{out}"));
+    // The metadata file of the final open (`new_db + ".pjs"`, `C:\/x/db.pjs`) too.
+    assert_eq!(
+        files_named(&tmp, "db."),
+        ["db.phr", "db.pin", "db.pjs", "db.psq"]
+    );
+    // `\<the folder without its disk>\db5`, version 5: the LMDB name is `db5.pdb`.
+    let out = format!("\\{rest}\\db5");
+    let (status, log, messages) = makedb_version(&fasta, &out, "3GB", b"", 5);
+    assert_eq!((status, messages.as_str()), (0, ""), "{out:?}");
+    assert_eq!(logged_db_name(&log), format!("{disk}{out}"));
+    let index = std::fs::read(tmp.join("db5.pin")).unwrap();
+    let lmdb_name = [&7u32.to_be_bytes()[..], b"db5.pdb"].concat();
+    assert!(
+        index
+            .windows(lmdb_name.len())
+            .any(|bytes| bytes == lmdb_name),
+        "{index:?}"
+    );
+    // `D:db` and `D:sub\db`: refused before the log.
+    for (out, refused) in [
+        (format!("{}db", &disk[..2]), format!("{}db", &disk[..2])),
+        (
+            format!("{}sub\\db", &disk[..2]),
+            format!("{}sub", &disk[..2]),
+        ),
+    ] {
+        let (status, log, messages) = makedb(&fasta, &out, "3GB", b"");
+        assert_eq!(status, 255, "{out:?}");
+        assert_eq!(
+            messages,
+            ncbi_report(
+                "corelib/ncbifile.cpp",
+                &format!(
+                    "674: Error: (CFileException::eRelativePath) \
+                     ncbi::CDirEntry::CreateAbsolutePath() - Path must not contain disk \
+                     separator: {refused}"
+                )
+            ),
+            "{out:?}"
+        );
+        assert_eq!(log, "", "{out:?}");
+    }
+    assert!(!cwd.join("db.pin").exists() && !cwd.join("sub").exists());
 }
 
 /// `-in ""` names no input file: makeblastdb 2.17.0 reads the first name of the empty list
@@ -1474,6 +1622,7 @@ fn more_than_a_hundred_volumes_get_makeblastdb_s_names() {
 
 /// A log whose pipe closes after `lines` lines (flushes): from then on every write and flush
 /// fails as on a pipe whose reader has closed.
+#[cfg(not(windows))]
 pub(super) struct ClosedAfter {
     lines: usize,
     /// The lines written (flushed).
@@ -1482,6 +1631,7 @@ pub(super) struct ClosedAfter {
     pub(super) log: Vec<u8>,
 }
 
+#[cfg(not(windows))]
 impl ClosedAfter {
     pub(super) fn new(lines: usize) -> Self {
         Self {
@@ -1492,6 +1642,7 @@ impl ClosedAfter {
     }
 }
 
+#[cfg(not(windows))]
 impl std::io::Write for ClosedAfter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         if self.flushed == self.lines {
@@ -1512,6 +1663,7 @@ impl std::io::Write for ClosedAfter {
 
 /// One nucleotide build of `input` into `base` (version 5, title "t") whose log is `log`: the exit
 /// status and the standard error stream.
+#[cfg(not(windows))]
 fn makedb_logged(input: &str, base: &str, log: &mut dyn std::io::Write) -> (i32, Vec<u8>) {
     let words: Vec<String> = ["-in", input, "-dbtype", "nucl", "-out", base, "-title", "t"]
         .iter()
@@ -1532,11 +1684,12 @@ fn makedb_logged(input: &str, base: &str, log: &mut dyn std::io::Write) -> (i32,
     (status, err)
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1165-1177
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1114
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1440-1467
-/// A pipe whose reader has closed ends the build at the line of the log that meets it, with exit
-/// status 0 and nothing on the standard error stream (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-/// exception 10; NCBI BLAST+ 2.17.0 is ended there by SIGPIPE, probes of 2026-11-24). The lines of
+/// A pipe whose reader has closed ends the build at the line of the log that meets it, with
+/// LOSAT's text of a failed write and exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception
+/// 10, the Owner's answer 「Q-RGT-PIPE=A」 of 2026-12-04; NCBI BLAST+ 2.17.0 is ended there by
+/// SIGPIPE, probes of 2026-11-24). The lines of
 /// a build: four of the constructor, then (an existing database removed) "Keep MBits",
 /// "Maximum file size", "Adding sequences from FASTA" and the two of `EndBuild`. Up to "Maximum
 /// file size" no file of the build is made, as in NCBI; at "Adding sequences" the volume is still
@@ -1574,8 +1727,8 @@ fn a_closed_pipe_ends_the_build_at_its_line() {
         let base = dir.join("db").to_string_lossy().into_owned();
         let mut log = ClosedAfter::new(lines);
         let (status, err) = makedb_logged(&input, &base, &mut log);
-        assert_eq!(status, 0, "{lines} lines");
-        assert_eq!(String::from_utf8_lossy(&err), "", "{lines} lines");
+        assert_eq!(status, 6, "{lines} lines");
+        assert_eq!(String::from_utf8_lossy(&err), FAILED_WRITE, "{lines} lines");
         assert_eq!(log.flushed, lines);
         assert_eq!(files_named(&dir, "db"), *files, "{lines} lines");
     }
@@ -1597,7 +1750,10 @@ fn a_closed_pipe_ends_the_build_at_its_line() {
         assert_eq!(makedb_logged(&input, &base, &mut Vec::new()).0, 0);
         let old = files_named(&dir, "db");
         let mut log = ClosedAfter::new(lines);
-        assert_eq!(makedb_logged(&input, &base, &mut log), (0, Vec::new()));
+        assert_eq!(
+            makedb_logged(&input, &base, &mut log),
+            (6, FAILED_WRITE.as_bytes().to_vec())
+        );
         let left = files_named(&dir, "db");
         assert_eq!(left == old, kept, "{lines} lines: {left:?}");
         assert!(kept || left.is_empty(), "{lines} lines: {left:?}");

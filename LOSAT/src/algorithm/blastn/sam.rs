@@ -8,14 +8,18 @@
 //! (a query without alignments writes nothing: no unmapped record). The Seq-aligns are those of
 //! `BlastHitList2SeqAlign_OMF`, without `PruneSeqalign` (`algorithm::blastn::seqalign`).
 
+use crate::core::subject_pos::SubjectPos;
 use anyhow::{Context, Result};
 
 use super::hsp::BlastnHitList;
 use super::pairwise::QueryRecords;
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::app::Program;
+use crate::blastinput::query_batch::QueryScopesFrom;
 use crate::blastinput::seq_range::Placements;
-use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
+use crate::report::record::{
+    HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord, NO_USE_THIS_SEQID,
+};
 use crate::report::sam::{
     database_reference, fasta_sam_id, FoundLetters, SamDocument, SamFinds, SamId, SamKey,
     SamLetters, SamRow, SamSequence,
@@ -32,12 +36,15 @@ pub(crate) struct SubjectLengths<'a> {
 
 /// Adds the records of the queries of `hit_lists` (indexed by query) to `document`.
 /// `queries_before` is the number of queries earlier calls added (a query's reference key);
-/// `ungapped`: an `-ungapped` search, whose Seq-align of a subject holds all its HSPs (one
-/// record per subject). A subject whose Bioseq the scope of the query finds as a query (`found`,
-/// line RG item X7-2b) is that query's Bioseq: its length (`@SQ LN:` and the clips), with `SQ`
-/// its letters, and the SAM id that `GetAccVer` gives from the sequence's Seq-align id and the
-/// query's ids (`ParsedSubject::sam_id_found_as`, decision XT-X7-2b-10), listed in `@SQ` by that
-/// Bioseq and the Seq-id's handle (`report::sam::database_reference`, decision XT-X7-2b-15).
+/// `query_scopes`: the run's query scopes from the call's first query (`-parse_deflines`), by
+/// which a repeat's `@SQ` length is that of its earlier record (`RepeatQuery::first_length`:
+/// NCBI's `GetBioseqLength` of the Bioseq the scope finds for the id); `ungapped`: an `-ungapped`
+/// search, whose Seq-align of a subject holds all its HSPs (one record per subject). A subject
+/// whose Bioseq the scope of the query finds as a query (`found`, line RG item X7-2b) is that
+/// query's Bioseq: its length (`@SQ LN:` and the clips), with `SQ` its letters, and the SAM id
+/// that `GetAccVer` gives from the sequence's Seq-align id and the query's ids
+/// (`ParsedSubject::sam_id_found_as`, decision XT-X7-2b-10), listed in `@SQ` by that Bioseq and
+/// the Seq-id's handle (`report::sam::database_reference`, decision XT-X7-2b-15).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_blastn_sam<'s>(
     document: &mut SamDocument,
@@ -45,6 +52,7 @@ pub(crate) fn add_blastn_sam<'s>(
     hit_lists: &[Option<BlastnHitList>],
     queries: &QueryNames<'_>,
     queries_before: usize,
+    query_scopes: Option<QueryScopesFrom<'_>>,
     subjects: SubjectNames<'s>,
     subject_placements: &Placements,
     (lengths, finds): (&SubjectLengths<'_>, SamFinds<'_, 's>),
@@ -105,13 +113,13 @@ pub(crate) fn add_blastn_sam<'s>(
             sam_subjects.push(SamSequence {
                 record: SamId::Subject(SubjectRecord {
                     id,
-                    searched_length: searched_length as i32,
-                    offset,
-                    use_this_seqid: &[],
+                    searched_length: searched_length as SubjectPos,
+                    offset: SubjectPos::from(offset),
+                    use_this_seqid: &NO_USE_THIS_SEQID,
                 }),
                 key,
                 index: s_idx,
-                length: length as u32,
+                length: length as SubjectPos,
             });
             for hsp in &hsp_list.hsps {
                 debug_assert_eq!(hsp.s_idx as usize, s_idx, "one subject per HSP list");
@@ -120,8 +128,8 @@ pub(crate) fn add_blastn_sam<'s>(
                     q_offset: hsp.internal_q_offset_0,
                     q_end: hsp.internal_q_end_0,
                     q_left_out: 0,
-                    s_offset: hsp.internal_s_offset_0 as i32,
-                    s_end: hsp.internal_s_end_0 as i32,
+                    s_offset: hsp.internal_s_offset_0 as SubjectPos,
+                    s_end: hsp.internal_s_end_0 as SubjectPos,
                     q_frame: if hsp.query_frame < 0 { -1 } else { 1 },
                     s_frame: 1,
                     score: hsp.raw_score,
@@ -140,13 +148,17 @@ pub(crate) fn add_blastn_sam<'s>(
         if queries.records[q_idx].believed().is_some() {
             query_record.id = fasta_sam_id(&queries.records[q_idx]);
         }
+        let length = match query_scopes.and_then(|scopes| scopes.repeat(q_idx)) {
+            Some(repeat) => repeat.first_length,
+            None => queries
+                .placements
+                .length(q_idx, query_record.searched_length as usize),
+        };
         let query = SamSequence {
             record: SamId::Query(query_record),
             key: SamKey::Own((queries_before + q_idx) as u64),
             index: q_idx,
-            length: queries
-                .placements
-                .length(q_idx, query_record.searched_length as usize) as u32,
+            length: length as SubjectPos,
         };
         if found_subjects.is_empty() {
             document.query(&run, &query, &sam_subjects, &hsp_records, letters)?;

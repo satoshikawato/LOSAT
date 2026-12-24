@@ -77,7 +77,7 @@ fn long_chains_go_to_the_overflow_array() {
     let rows = pssm(rows);
     let table = build_pssm_lookup(&rows, 3, 15);
     assert_eq!(hits(&table, &[1, 1, 1]), vec![0, 1, 2, 3, 4]);
-    assert_eq!(table.overflow, vec![0, 1, 2, 3, 4]);
+    assert_eq!(table.overflow[..], [0, 1, 2, 3, 4]);
     assert_eq!(table.longest_chain, 5);
     assert_eq!(table.query_length, 7);
 }

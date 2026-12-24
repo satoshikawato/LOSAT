@@ -222,7 +222,7 @@ fn linked_sum_evalue(
         num,
         sum_score,
         query_eff_length,
-        subject_eff_length,
+        i64::from(subject_eff_length),
         lengths[context].eff_searchsp,
         gap_decay_divisor(params.gap_decay_rate, num as usize),
     );
@@ -414,7 +414,7 @@ fn x_link_values(
                     kbp,
                     gumbel,
                     query_lengths[context],
-                    subject_nt_length / 3,
+                    i64::from(subject_nt_length / 3),
                 ),
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1886-1891
                 None => evalue_from_raw_score_with_log_k(

@@ -80,7 +80,7 @@ pub(crate) fn dump_ungapped_hits(stage: &str, hits: &[UngappedHit]) {
 
     let _guard = dump.lock.lock().unwrap_or_else(|e| e.into_inner());
     if let Err(err) = create_dir_all(&dump.dir) {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TBLASTX_STAGE_DUMP] failed to create {}: {}",
             dump.dir.display(),
             err
@@ -92,7 +92,7 @@ pub(crate) fn dump_ungapped_hits(stage: &str, hits: &[UngappedHit]) {
     let mut file = match OpenOptions::new().create(true).append(true).open(&path) {
         Ok(file) => file,
         Err(err) => {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TBLASTX_STAGE_DUMP] failed to open {}: {}",
                 path.display(),
                 err
@@ -102,7 +102,7 @@ pub(crate) fn dump_ungapped_hits(stage: &str, hits: &[UngappedHit]) {
     };
 
     if let Err(err) = write_header_if_needed(&mut file, &path) {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[TBLASTX_STAGE_DUMP] failed to write header {}: {}",
             path.display(),
             err
@@ -141,7 +141,7 @@ pub(crate) fn dump_ungapped_hits(stage: &str, hits: &[UngappedHit]) {
             h.link_id,
             chain_next
         ) {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[TBLASTX_STAGE_DUMP] failed to write row {}: {}",
                 path.display(),
                 err

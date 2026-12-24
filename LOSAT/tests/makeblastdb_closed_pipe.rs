@@ -3,14 +3,15 @@
 //! Q-KD-1). NCBI's first line of the log meets the closed pipe and SIGPIPE ends the process (exit
 //! status 141, no message) before an existing database of the name is deleted and before any file
 //! of the build is made: only the output directory, which the constructor creates first, is
-//! there. LOSAT ends at that line with exit status 0 and no message
-//! (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10). With `-logfile` the log goes to its file and
-//! the build runs as with an open pipe; a `-logfile` that is the closed pipe ends the build as the
-//! standard output does. Without `-logfile`, a standard error that is such a pipe ends the build
-//! at NCBI's first post there (`a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends`,
-//! line RG item T8c round 4).
+//! there. LOSAT ends at that line with `BLAST failed to write output` on its standard error and
+//! exit status 6 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10; the Owner's answer
+//! 「Q-RGT-PIPE=A」 of 2026-12-04, exit status 0 and no message before). With `-logfile` the log goes
+//! to its file and the build runs as with an open pipe; a `-logfile` that is the closed pipe ends
+//! the build as the standard output does. Without `-logfile`, a standard error that is such a pipe
+//! ends the build at NCBI's first post there
+//! (`a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends`, line RG item T8c round 4).
 //!
-//! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1165-1177
+//! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1114
 //! (the constructor: the output directory, the first lines of the log, `DeleteBlastDb`),
 //! c++/src/app/blastdb/makeblastdb.cpp:1199-1201 (the log: the file of `-logfile`, or `cout`).
 
@@ -22,9 +23,19 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::SystemTime;
 
+use crate::closed_pipe::closed_pipe;
+use crate::lmdb_pages::lmdb_pages_check;
+use crate::mac_file_buffer::{ncbi_file_on_this_host, MacFile};
+
+mod temp_support;
+use temp_support::{empty_home, SYSTEM_WIDE_REGISTRY};
+
 const NUC: &str = ">seq1 first\nACGTACGTACGTAGCTAGCTAGCTAGCATCGATCGATCGATCGATCGTAGCTAGCTAGCTAGCTAGCATGC\n>seq2 second\nTTGACCGGTTAACCGGTTAAGGCCTTAAGGCCTTAAACGTACGTACGTAGCTAGCTAGCATCGATCGATCG\n";
 // Test protein: N-terminal part of E. coli AsnA (RefSeq NP_418200.1), Cys51 changed to Ala.
 const PROT: &str = ">sp|P12345|AAA_HUMAN Alpha protein\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV\n";
+
+/// LOSAT's text of a failed write (`cli::NativeError::write_failure`), also that of a closed pipe.
+const FAILED_WRITE: &str = "BLAST failed to write output\n";
 
 /// The log of the nucleotide build, its time, output directory and seconds masked (NCBI's
 /// `-logfile` log of the probe).
@@ -52,13 +63,6 @@ impl Drop for TempDir {
     }
 }
 
-/// A pipe whose reader is closed.
-fn closed_pipe() -> Stdio {
-    let (reader, writer) = std::io::pipe().unwrap();
-    drop(reader);
-    writer.into()
-}
-
 /// `losat makeblastdb` in `dir` with `words`, its standard output `stdout`.
 fn makeblastdb(dir: &Path, words: &[&str], stdout: Stdio) -> Output {
     makeblastdb_with(dir, words, stdout, Stdio::piped())
@@ -68,9 +72,9 @@ fn makeblastdb(dir: &Path, words: &[&str], stdout: Stdio) -> Output {
 /// `stderr`.
 fn makeblastdb_with(dir: &Path, words: &[&str], stdout: Stdio, stderr: Stdio) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    command.current_dir(dir);
+    empty_home(&mut command, dir);
     command
-        .current_dir(dir)
-        .env("HOME", dir)
         .arg("makeblastdb")
         .args(words)
         .stdin(Stdio::null())
@@ -148,8 +152,12 @@ fn a_closed_pipe_at_the_first_line_makes_no_file() {
         ]
         .concat();
         let output = makeblastdb(&tmp.0, &words, closed_pipe());
-        assert_eq!(output.status.code(), Some(0), "{name}");
-        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{name}");
+        assert_eq!(output.status.code(), Some(6), "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            FAILED_WRITE,
+            "{name}"
+        );
         assert!(names(&tmp.0.join("p")).is_empty(), "{name}");
     }
 }
@@ -164,8 +172,8 @@ fn an_old_database_of_the_name_is_left_as_it_was() {
     let before = snapshot(&tmp.0.join("p"));
     assert!(before.iter().any(|(name, _, _)| name == "d.nsq"));
     let output = makeblastdb(&tmp.0, &[&words[..], &["t"]].concat(), closed_pipe());
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(6));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), FAILED_WRITE);
     assert!(snapshot(&tmp.0.join("p")) == before);
 }
 
@@ -204,8 +212,8 @@ fn a_logfile_that_is_the_closed_pipe_makes_no_file() {
         "/dev/stdout",
     ];
     let output = makeblastdb(&tmp.0, &words, closed_pipe());
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(6));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), FAILED_WRITE);
     assert!(names(&tmp.0.join("p")).is_empty());
 }
 
@@ -214,7 +222,8 @@ fn a_logfile_that_is_the_closed_pipe_makes_no_file() {
 // still open) meets the closed pipe. NCBI makeblastdb 2.17.0 is ended by SIGPIPE there, and its
 // file streams lose what their buffers hold: the volume's files are empty (line RG item T8b,
 // `remaining-gaps-20261112/T/t8b/part3`, nucleotide and protein, versions 4 and 5). LOSAT ends
-// there with exit status 0 and drops those bytes too (`writedb::ofstream::end_at_closed_pipe`).
+// there with `BLAST failed to write output` and exit status 6 (「Q-RGT-PIPE=A」, 2026-12-04) and
+// drops those bytes too (`writedb::ofstream::end_at_closed_pipe`).
 // NCBI's ended process also leaves LMDB's lock files, which no destructor removes, and so does
 // LOSAT's run (line RG item T8c). With one sequence the volume is not made before that line, and
 // neither program leaves a file.
@@ -245,14 +254,13 @@ fn a_reader_gone_before_the_sequences_leaves_the_volume_empty() {
     ] {
         let dir = TempDir::new(name);
         let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        command.current_dir(&dir.0);
+        empty_home(&mut command, &dir.0);
         command
-            .current_dir(&dir.0)
-            .env("HOME", &dir.0)
             .arg("makeblastdb")
             .args(["-in", "-", "-out", "p/d", "-title", "t"])
             .args(words)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         for (variable, _) in std::env::vars_os() {
             let variable = variable.to_string_lossy().into_owned();
@@ -264,23 +272,47 @@ fn a_reader_gone_before_the_sequences_leaves_the_volume_empty() {
                 command.env_remove(variable);
             }
         }
+        let (reader, writer) = std::io::pipe().unwrap();
+        // A writer of the test's own, to wait after it has dropped the reader until no child of
+        // another thread holds a copy of it (`closed_pipe::until_no_reader`). The thread that waits
+        // for the build takes it when the build ends, so that a build that ends before the line
+        // ends the reading too.
+        let probe = std::sync::Mutex::new(Some(writer.try_clone().unwrap()));
+        command.stdout(writer);
         let mut child = command.spawn().expect("run losat makeblastdb");
-        let mut reader = std::io::BufReader::new(child.stdout.take().unwrap());
-        let mut line = String::new();
-        while !line.starts_with("Maximum file size") {
-            line.clear();
-            assert!(
-                reader.read_line(&mut line).unwrap() > 0,
-                "{name}: the log ended"
-            );
-        }
-        drop(reader);
+        // The command holds a copy of the writer.
+        drop(command);
         let mut stdin = child.stdin.take().unwrap();
-        stdin.write_all(input.as_bytes()).unwrap();
-        drop(stdin);
-        let output = child.wait_with_output().unwrap();
-        assert_eq!(output.status.code(), Some(0), "{name}");
-        assert!(output.stderr.is_empty(), "{name}: {:?}", output.stderr);
+        let output = std::thread::scope(|scope| {
+            let build = scope.spawn(|| {
+                let output = child.wait_with_output().unwrap();
+                probe.lock().unwrap().take();
+                output
+            });
+            let mut reader = std::io::BufReader::new(reader);
+            let mut line = String::new();
+            while !line.starts_with("Maximum file size") {
+                line.clear();
+                assert!(
+                    reader.read_line(&mut line).unwrap() > 0,
+                    "{name}: the log ended"
+                );
+            }
+            drop(reader);
+            let taken = probe.lock().unwrap().take();
+            if let Some(probe) = taken {
+                crate::closed_pipe::until_no_reader(&probe);
+            }
+            stdin.write_all(input.as_bytes()).unwrap();
+            drop(stdin);
+            build.join().unwrap()
+        });
+        assert_eq!(output.status.code(), Some(6), "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            FAILED_WRITE,
+            "{name}"
+        );
         let p = dir.0.join("p");
         let Some(volume) = volume else {
             // The output directory, which the build makes before its first line, and nothing in it.
@@ -324,7 +356,8 @@ fn a_reader_gone_before_the_sequences_leaves_the_volume_empty() {
 // maps of `-taxid_map` and `-mask_data`, the inputs' checks, the FASTA reader, the serializer's
 // posts of a title (before the sequence before it is written: `ExtractBioseqDeflines` serializes
 // the definition lines before `AddSequence` publishes the sequence before), the end's error and
-// `~CBuildDatabase`'s messages. LOSAT ends there with exit status 0 and no message, the files
+// `~CBuildDatabase`'s messages. LOSAT ends there with exit status 6 (its text of a failed write
+// meets the closed pipe: no message; 「Q-RGT-PIPE=A」, 2026-12-04, exit status 0 before), the files
 // written before the post as NCBI's ended process leaves them and none after it
 // (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10, version 1.41); an argument error keeps its exit
 // status 1 (version 1.19).
@@ -351,14 +384,15 @@ struct Row {
     name: &'static str,
     words: &'static [&'static str],
     setting: Setting,
-    /// NCBI's exit status (141 is SIGPIPE, which LOSAT gives as 0), except the argument errors
+    /// NCBI's exit status (141 is SIGPIPE, which LOSAT gives as 6), except the argument errors
     /// whose status is LOSAT's 1 where NCBI's is 141 (version 1.19; `-taxid_map` and `-logfile`
     /// that are not accessible among them).
     status: i32,
     /// NCBI's standard output (the log) after its first lines up to `New DB title:  `
     /// (`LOG_HEAD`), its time and seconds masked; empty where NCBI wrote nothing.
     log: &'static str,
-    /// The files NCBI left (name, size, FNV-1a 64): LMDB's by name and size (hash 0), and a file
+    /// The files NCBI left (name, size, FNV-1a 64): LMDB's by name and size (hash 0; on a host of
+    /// other LMDB pages than Linux's, whole pages of the host's size, `lmdb_pages`), and a file
     /// that holds a date or the run's directory (`.nin`, `.njs`, `.naa`) by name only (0, 0).
     files: &'static [(&'static str, u64, u64)],
 }
@@ -541,8 +575,9 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
             .arg("makeblastdb")
             .args(row.words)
             .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", dir)
+            .env("PATH", "/usr/bin:/bin");
+        empty_home(&mut command, dir);
+        command
             .env("TZ", "UTC")
             .env("LC_ALL", "C")
             .env("NCBI_CONFIG_PATH", dir)
@@ -556,7 +591,11 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
             command.env("LLVM_PROFILE_FILE", profile);
         }
         if matches!(row.setting, Setting::Ncbirc | Setting::NcbircReport) {
-            std::fs::write(dir.join(".ncbirc"), "[BLAST]\nBLASTDB=db\ngarbage\n").unwrap();
+            std::fs::write(
+                dir.join(SYSTEM_WIDE_REGISTRY),
+                "[BLAST]\nBLASTDB=db\ngarbage\n",
+            )
+            .unwrap();
         }
         if !matches!(row.setting, Setting::NcbircReport) {
             command.env("BLAST_USAGE_REPORT", "false");
@@ -567,7 +606,7 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
         };
         let output = command.output().expect("run losat makeblastdb");
         let label = row.name;
-        let status = if row.status == 141 { 0 } else { row.status };
+        let status = if row.status == 141 { 6 } else { row.status };
         if output.status.code() != Some(status) {
             failures.push(format!("{label}: exit status {:?}", output.status.code()));
         }
@@ -581,7 +620,7 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
         }
         let mut made = Vec::new();
         files_under(dir, dir, &mut made);
-        made.retain(|(name, _)| !inputs.contains(name) && name != ".ncbirc");
+        made.retain(|(name, _)| !inputs.contains(name) && name != SYSTEM_WIDE_REGISTRY);
         made.sort();
         let names_made: Vec<&str> = made.iter().map(|(name, _)| name.as_str()).collect();
         let names_want: Vec<&str> = row.files.iter().map(|(name, _, _)| *name).collect();
@@ -591,6 +630,13 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
         }
         for ((name, path), &(_, size, hash)) in made.iter().zip(row.files) {
             let bytes = std::fs::read(path).unwrap();
+            if let Some(check) = lmdb_pages_check(name, size, &bytes) {
+                if let Err(difference) = check {
+                    failures.push(format!("{label}: {difference}"));
+                }
+                continue;
+            }
+            let (size, hash) = ncbi_file_on_this_host(MAC_FILES, label, name, path, (size, hash));
             let got = match (size, hash) {
                 (0, 0) => (0, 0),
                 (_, 0) => (bytes.len() as u64, 0),
@@ -603,6 +649,33 @@ fn a_post_on_a_closed_standard_error_ends_the_build_where_ncbis_ends() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// The files of `ROWS` that NCBI's macOS build leaves otherwise than its Linux build
+/// (`mac_file_buffer::ncbi_file_on_this_host`): 4,096 bytes written on a file of 4,096-byte
+/// blocks, all of which NCBI's Linux build holds (below 8,191). `utf8_late_*`: NCBI ends
+/// at the post of the late title (record 6, protein record 5), before `AddSequence` publishes the
+/// record before it, so the volume's sequence file has its first byte (NUL) and records 1-4 (1,601
+/// bytes each, 6,405 in all) or protein records 1-3 (2,001 bytes each, 6,004); the 4,096 bytes are
+/// those of the `utf8_vol` rows' three volumes (one record each, after their NUL), and of
+/// `utf8_vol_p`'s first volume (two records) with the third protein record's first 93 letters.
+const MAC_FILES: &[MacFile] = &[
+    ("utf8_late_n", "d.00.nsq", 6405, 4096, 0x3240_51d0_fcc6_901c),
+    (
+        "utf8_late_n_ps",
+        "d.00.nsq",
+        6405,
+        4096,
+        0x3240_51d0_fcc6_901c,
+    ),
+    ("utf8_late_p", "d.00.psq", 6004, 4096, 0xe8b7_6664_106f_e12e),
+    (
+        "utf8_late_p_v4",
+        "d.00.psq",
+        6004,
+        4096,
+        0xe8b7_6664_106f_e12e,
+    ),
+];
 
 const ROWS: &[Row] = &[
     Row {

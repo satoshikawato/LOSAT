@@ -611,12 +611,9 @@ pub(crate) struct XBlockSubjects {
     x_meta: Option<super::blast_engine::x_subject_meta::XSubjectMeta>,
     encoded: Vec<EncodedProtein>,
     x_lookup_spare: XFlatSpare,
-    /// EXPERIMENT (LOSAT_X_BPLKPAHEAD): the second spare: the vectors of the next block's table,
-    /// allocated or moved here by the block search's thread for the build of that table ahead of its
-    /// block (`blast_engine/x_lookup_ahead.rs`, `x_bp_lookup_spares`).
-    x_lookup_ahead: XFlatSpare,
-    /// Item SC2d-2: the segments of packed appends kept from one flat build to the next
-    /// (`x_bp_segments`).
+    /// Item SC2d-2: the record buffers kept from one flat build to the next (`x_bp_segments`), and
+    /// the lender of `x_lookup_spare`'s hits (`XSegmentPool::dead`, `XDeadHits`): beside the spare,
+    /// dropped with it.
     x_segments: XSegmentPool,
     /// EXPERIMENT (LOSAT_X_BPLKPAHEAD): the vectors and neighbour lists of exact blastp's tables
     /// built ahead of their blocks (`x_bp_aa_spares`); EXPERIMENT (LOSAT_X_BPLKREUSE): or the
@@ -639,7 +636,6 @@ impl XBlockSubjects {
             x_meta: super::blast_engine::x_subject_meta::XSubjectMeta::x_for_block_search(records),
             encoded,
             x_lookup_spare: XFlatSpare::default(),
-            x_lookup_ahead: XFlatSpare::default(),
             x_segments: XSegmentPool::default(),
             x_aa_spares: XAaSpares::default(),
             x_block_words: Vec::new(),
@@ -789,22 +785,10 @@ pub(crate) fn x_bp_lookup_spare<'p>(pool: &SearchPool<'p>) -> Option<&'p XFlatSp
         .map(|subjects| &subjects.x_lookup_spare)
 }
 
-// No NCBI counterpart: buffer reuse between the blocks' lookup tables (`XFlatSpare`).
-/// EXPERIMENT (LOSAT_X_BPLKPAHEAD): the block search's two spares, where LOSAT_X_BPLKPFLAT acts: the
-/// block spare (`x_bp_lookup_spare`) and the second spare, which the build of the next block's table
-/// ahead of that block takes (`blast_engine/x_lookup_ahead.rs`).
-pub(crate) fn x_bp_lookup_spares<'p>(
-    pool: &SearchPool<'p>,
-) -> Option<(&'p XFlatSpare, &'p XFlatSpare)> {
-    x_bp_lookup_spare(pool)?;
-    pool.x_ext::<XBlockSubjects>()
-        .map(|subjects| (&subjects.x_lookup_spare, &subjects.x_lookup_ahead))
-}
-
 // No NCBI counterpart: buffer reuse between the blocks' flat builds (`XSegmentPool`).
-/// Item SC2d-2: the block search's kept segments of packed appends, where its flat tables take spare
-/// vectors (`x_bp_lookup_spare`): each build's appends pass takes them, its stripes pass keeps its own
-/// (every flat build of the block search: a block's, the next block's ahead of it, a query chunk's).
+/// Item SC2d-2: the block search's kept buffers, where its flat tables take spare
+/// vectors (`x_bp_lookup_spare`): each build takes them and keeps its own when within
+/// `X_MAPPED_BYTES`.
 pub(crate) fn x_bp_segments<'p>(pool: &SearchPool<'p>) -> Option<&'p XSegmentPool> {
     x_bp_lookup_spare(pool)?;
     pool.x_ext::<XBlockSubjects>()
@@ -849,31 +833,27 @@ pub(crate) fn x_bp_aa_block_spare<'p>(pool: &SearchPool<'p>) -> Option<&'p XAaSp
         .map(|subjects| &subjects.x_aa_spares)
 }
 
-/// EXPERIMENT (LOSAT_X_BPLKPFLAT, LOSAT_X_BPLKPAHEAD): which build of a block search the lookup query
+/// EXPERIMENT (LOSAT_X_BPLKPFLAT): which build of a block search the lookup query
 /// is for, which decides the spare vectors the pool's build of the flat table takes (`XLookupFlat`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum XLookupFor {
-    /// A block's (or a search's) own build: the block spare.
+    /// A block's (or a search's) own build or its post-prelim build ahead: the block spare.
     Search,
     /// A query chunk of a split batch (`x_query_chunk`): no spare vectors (the kept segments, as
     /// every build).
     QueryChunk,
-    /// The next block's build ahead of it, on a pool task (LOSAT_X_BPLKPAHEAD): the second spare,
-    /// and no vector of the table allocated by the build (`XFlatArgs::x_ahead`).
-    Ahead,
 }
 
 /// EXPERIMENT (LOSAT_X_BPLKPFLAT): the lookup query of blastp-fast's compressed table and what the
-/// pool's build of its flat table gets with the switch (`lookup/x_clut_par.rs`): the block search's
-/// spare vectors, and for BLOSUM62 with `LOSAT_X_BPQBLOCK` the contexts' Karlin blocks as extra tasks
-/// of the build's appends pass, in place of their own pass on the pool (`x_bp_lookup_query`).
+/// pool's build of its flat table gets with the switch (`lookup/x_clut_direct.rs`, `x_clut_par.rs`):
+/// the block search's spare vectors, and for BLOSUM62 with `LOSAT_X_BPQBLOCK` the contexts' Karlin
+/// blocks as extra tasks of the build's appends pass, in place of their own pass on the pool
+/// (`x_bp_lookup_query`).
 pub(crate) struct XLookupFlat<'a> {
     mode: XLkpFlat,
     spare: Option<&'a XFlatSpare>,
-    /// Item SC2d-2: the block search's kept segments of packed appends (`x_bp_segments`).
+    /// Item SC2d-2: the block search's kept record buffers (`x_bp_segments`).
     segments: Option<&'a XSegmentPool>,
-    /// LOSAT_X_BPLKPAHEAD: the build ahead of its block (`XLookupFor::Ahead`).
-    x_ahead: bool,
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -892,9 +872,8 @@ impl<'a> XLookupFlat<'a> {
     /// build (no extra tasks). The spare vectors are the same for every matrix (item SC2d-2): a query
     /// chunk of a split batch (`XLookupFor::QueryChunk`, a search that ends after its preliminary
     /// stage, inside its block's search, and drops its table there, or gives its vectors to the next
-    /// block's build where it is the block's last table, `XAheadBlock::x_last_table`) takes none. The
-    /// build of the next block's table ahead of it (`XLookupFor::Ahead`, LOSAT_X_BPLKPAHEAD) takes the
-    /// second spare's. Every build takes the block search's kept segments (`x_bp_segments`).
+    /// block's build where it is the block's last table, `XAheadBlock::x_last_table`) takes none.
+    /// Every build takes the block search's kept segments (`x_bp_segments`).
     pub(crate) fn lookup_query<'p: 'a>(
         query_frames: &'a [Vec<QueryFrame>],
         word_size: usize,
@@ -909,13 +888,11 @@ impl<'a> XLookupFlat<'a> {
         let spare = match x_for {
             XLookupFor::Search => x_bp_lookup_spare(pool),
             XLookupFor::QueryChunk => None,
-            XLookupFor::Ahead => x_bp_lookup_spares(pool).map(|(_, ahead)| ahead),
         };
-        let x_ahead = x_for == XLookupFor::Ahead;
         // Item SC2d-2: every flat build of the block search takes the kept segments, a query chunk's
-        // too (its build is the only one running: the next block's build starts at the block's last
-        // table, `XAheadBlock::x_last_table`), so no chunk writes fresh pieces while the segments of
-        // the build before stay resident.
+        // too (its build is the only one running: the next block's build starts after the block's
+        // last preliminary stage, `XAheadBlock::x_last_table`), so no chunk writes fresh pieces
+        // while the segments of the build before stay resident.
         let segments = x_bp_segments(pool);
         if matrix != ScoringMatrix::Blosum62 {
             let (query, locations, contexts) =
@@ -930,7 +907,6 @@ impl<'a> XLookupFlat<'a> {
                 mode,
                 spare,
                 segments,
-                x_ahead,
                 #[cfg(all(
                     feature = "parallel",
                     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -946,7 +922,6 @@ impl<'a> XLookupFlat<'a> {
         if mode != XLkpFlat::Off && x_bp_qblock().is_some() {
             let (mut flat, query, locations, contexts) =
                 Self::with_karlin_tasks(query_frames, word_size, mode, spare);
-            flat.x_ahead = x_ahead;
             flat.segments = segments;
             return (flat, query, locations, contexts);
         }
@@ -955,7 +930,6 @@ impl<'a> XLookupFlat<'a> {
             mode,
             spare,
             segments,
-            x_ahead,
             #[cfg(all(
                 feature = "parallel",
                 any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -991,10 +965,25 @@ impl<'a> XLookupFlat<'a> {
             mode,
             spare,
             segments: None,
-            x_ahead: false,
             karlin: Some(karlin),
         };
         (flat, query, locations, contexts)
+    }
+
+    // No NCBI counterpart: flat-build arguments when continuing an already-prepared letter-window
+    // after an in-build block cut (`x_lookup_ahead.rs`), where Karlin blocks are already filled.
+    pub(crate) fn reuse_args<'p>(pool: &SearchPool<'p>) -> XFlatArgs<'p> {
+        let mode = x_lkpflat_mode_for_pool(pool);
+        if x_bplkpflat_mode() != XLkpFlat::Off {
+            crate::utils::xreach::x_reach!("LOSAT_X_BPLKPFLAT", mode != XLkpFlat::Off);
+        }
+        XFlatArgs {
+            mode,
+            spare: x_bp_lookup_spare(pool),
+            segments: x_bp_segments(pool),
+            extra: None,
+            appends: 0,
+        }
     }
 
     // No NCBI counterpart: the arguments of the build (`x_bp_build_compressed_lookup`).
@@ -1019,7 +1008,6 @@ impl<'a> XLookupFlat<'a> {
             spare: self.spare,
             segments: self.segments,
             extra,
-            x_ahead: self.x_ahead,
             appends,
         }
     }

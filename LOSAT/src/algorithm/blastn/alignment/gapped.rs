@@ -769,18 +769,23 @@ pub fn extend_gapped_heuristic_with_scratch(
         // No NCBI counterpart: debug print (LOSAT_DEBUG_COORDS, read once);
         // it does not change any value NCBI computes.
         if crate::utils::xenv::debug_coords_is_ok() {
-            eprintln!("[COORDS] dp_start: qs={}, ss={}", qs, ss);
-            eprintln!(
+            crate::report::ostream::diag_line!("[COORDS] dp_start: qs={}, ss={}", qs, ss);
+            crate::report::ostream::diag_line!(
                 "[COORDS] dp_left: q_consumed={}, s_consumed={}",
-                left_q_consumed, left_s_consumed
+                left_q_consumed,
+                left_s_consumed
             );
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[COORDS] dp_right: q_consumed={}, s_consumed={}",
-                right_q_consumed, right_s_consumed
+                right_q_consumed,
+                right_s_consumed
             );
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[COORDS] dp_final: q={}-{}, s={}-{}",
-                final_q_start, final_q_end, final_s_start, final_s_end
+                final_q_start,
+                final_q_end,
+                final_s_start,
+                final_s_end
             );
         }
 
@@ -880,18 +885,23 @@ pub fn extend_gapped_heuristic_with_scratch(
     // No NCBI counterpart: debug print (LOSAT_DEBUG_COORDS, read once);
     // it does not change any value NCBI computes.
     if crate::utils::xenv::debug_coords_is_ok() {
-        eprintln!("[COORDS] seed: qs={}, ss={}, len={}", qs, ss, seed_len);
-        eprintln!(
+        crate::report::ostream::diag_line!("[COORDS] seed: qs={}, ss={}, len={}", qs, ss, seed_len);
+        crate::report::ostream::diag_line!(
             "[COORDS] left: q_consumed={}, s_consumed={}",
-            left_q_consumed, left_s_consumed
+            left_q_consumed,
+            left_s_consumed
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[COORDS] right: q_consumed={}, s_consumed={}",
-            right_q_consumed, right_s_consumed
+            right_q_consumed,
+            right_s_consumed
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[COORDS] final: q={}-{}, s={}-{}",
-            final_q_start, final_q_end, final_s_start, final_s_end
+            final_q_start,
+            final_q_end,
+            final_s_start,
+            final_s_end
         );
     }
 
@@ -2561,7 +2571,7 @@ pub(crate) fn extend_gapped_heuristic_with_traceback_with_scratch(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4609-4647
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4683-4712
     if debug_traceback {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[COORDS_TRACEBACK] start=({}, {}) left=q{} s{} score={} ops={} left_ops={} right=q{} s{} score={} ops={} right_ops={} final=q{}..{} s{}..{} total_score={} trimmed_ops={} final_ops={}",
             qs,
             ss,

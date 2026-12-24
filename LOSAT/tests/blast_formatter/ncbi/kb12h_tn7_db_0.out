@@ -1,0 +1,360 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12g_tn7.fna
+           4 sequences; 2,610 total letters
+
+
+
+Query= no own record
+
+Length=250
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+z1 other                                                              289     5e-102
+p1 prot 300                                                           94.0    6e-29 
+
+
+>z1 other
+Length=1000
+
+ Score = 289 bits (739),  Expect = 5e-102, Method: Compositional matrix adjust.
+ Identities = 233/248 (94%), Positives = 233/248 (94%), Gaps = 0/248 (0%)
+ Frame = +1
+
+Query  1    MKRKRXXVFFQEARNRKKNQFEPLFTFFAKMLAWQkrmkrkrxxvffkkLEIVKKINLSL  60
+            MKRKR  VFFQEARNRKKNQFEPLFTFFAKMLAWQKRMKRKR  VFFKKLEIVKKINLSL
+Sbjct  1    MKRKR**VFFQEARNRKKNQFEPLFTFFAKMLAWQKRMKRKR**VFFKKLEIVKKINLSL  180
+
+Query  61   FLLFLQKCsrgkngxngkgskffsrssksxkksIXASFYIFLYEKFILssksxkksIXAS  120
+            FLLFLQKCSRGKNG NGKGSKFFSRSSKS KKSI ASFYIFLYEKFILSSKS KKSI AS
+Sbjct  181  FLLFLQKCSRGKNG*NGKGSKFFSRSSKS*KKSI*ASFYIFLYEKFILSSKS*KKSI*AS  360
+
+Query  121  FCIFLYEKVILssksxkkmkikPVYFTCLIPSESIDLXHSFKRKCMKSSIYVLQFEKLNS  180
+            FCIFLYEKVILSSKS KKMKIKPVYFTCLIPSESIDL HSFKRKCMKSSIYVLQFEKLNS
+Sbjct  361  FCIFLYEKVILSSKS*KKMKIKPVYFTCLIPSESIDL*HSFKRKCMKSSIYVLQFEKLNS  540
+
+Query  181  TNNLXKKCFXSALFLHTLFLKTXSQTHIREiifyyliyihifEKSSFTIXYIHRYVERDY  240
+            TNNL KKCF SALFLHTLFLKT SQTHIREIIFYYLIYIHIFEKSSFTI YIHRYVERDY
+Sbjct  541  TNNL*KKCF*SALFLHTLFLKT*SQTHIREIIFYYLIYIHIFEKSSFTI*YIHRYVERDY  720
+
+Query  241  TSFSMIQL  248
+            TSFSMIQL
+Sbjct  721  TSFSMIQL  744
+
+
+ Score = 73.6 bits (179),  Expect = 3e-19, Method: Compositional matrix adjust.
+ Identities = 52/56 (93%), Positives = 52/56 (93%), Gaps = 0/56 (0%)
+ Frame = +3
+
+Query  9    FFQEARNRKKNQFEPLFTFFAKMLAWQkrmkrkrxxvffkkLEIVKKINLSLFLLF  64
+            FFQEARNRKKNQFEPLF FFAKMLAWQKRMKRKR  VFFKKLEIVKKINLSLFL F
+Sbjct  135  FFQEARNRKKNQFEPLFAFFAKMLAWQKRMKRKR**VFFKKLEIVKKINLSLFLHF  302
+
+
+ Score = 16.2 bits (30),  Expect = 2.3, Method: Compositional matrix adjust.
+ Identities = 7/8 (88%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = +3
+
+Query  94   IXASFYIF  101
+            I ASFYIF
+Sbjct  60   I*ASFYIF  83
+
+
+ Score = 15.4 bits (28),  Expect = 4.2, Method: Compositional matrix adjust.
+ Identities = 5/6 (83%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = +3
+
+Query  205  QTHIRE  210
+             THIRE
+Sbjct  654  HTHIRE  671
+
+
+ Score = 14.2 bits (25),  Expect = 9.5, Method: Compositional matrix adjust.
+ Identities = 6/6 (100%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = +3
+
+Query  50   LEIVKK  55
+            LEIVKK
+Sbjct  396  LEIVKK  413
+
+
+>p1 prot 300
+Length=300
+
+ Score = 94.0 bits (232),  Expect = 6e-29, Method: Compositional matrix adjust.
+ Identities = 4/68 (6%), Positives = 4/68 (6%), Gaps = 0/68 (0%)
+ Frame = +1
+
+Query  1    MKRKRXXVFFQEARNRKKNQFEPLFTFFAKMLAWQkrmkrkrxxvffkkLEIVKKINLSL  60
+                 XX                                   XX                
+Sbjct  1    XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX  180
+
+Query  61   FLLFLQKC  68
+                    
+Sbjct  181  XXXXXXXX  204
+
+
+ Score = 58.2 bits (139),  Expect = 2e-15, Method: Compositional matrix adjust.
+ Identities = 0/27 (0%), Positives = 0/27 (0%), Gaps = 0/27 (0%)
+ Frame = +3
+
+Query  9    FFQEARNRKKNQFEPLFTFFAKMLAWQ  35
+                                       
+Sbjct  135  XXXXXXXXXXXXXXXXXXXXXXXXXXX  215
+
+
+ Score = 35.0 bits (79),  Expect = 4e-07, Method: Compositional matrix adjust.
+ Identities = 0/19 (0%), Positives = 0/19 (0%), Gaps = 0/19 (0%)
+ Frame = +2
+
+Query  50  LEIVKKINLSLFLLFLQKC  68
+                              
+Sbjct  38  XXXXXXXXXXXXXXXXXXX  94
+
+
+ Score = 16.2 bits (30),  Expect = 1.6, Method: Compositional matrix adjust.
+ Identities = 1/8 (13%), Positives = 1/8 (13%), Gaps = 0/8 (0%)
+ Frame = +3
+
+Query  94   IXASFYIF  101
+             X      
+Sbjct  60   XXXXXXXX  83
+
+
+
+Lambda      K        H
+   0.333    0.142    0.423 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 161756
+
+
+Query= prot 300
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+z1 other                                                              336     9e-120
+p1 prot 300                                                           94.0    2e-28 
+
+
+>z1 other
+Length=1000
+
+ Score = 336 bits (861),  Expect = 9e-120, Method: Compositional matrix adjust.
+ Identities = 283/300 (94%), Positives = 283/300 (94%), Gaps = 0/300 (0%)
+ Frame = +1
+
+Query  1    MKRKRXXVFFQEARNRKKNQFEPLFTFFAKMLAWQkrmkrkrxxvffkkLEIVKKINLSL  60
+            MKRKR  VFFQEARNRKKNQFEPLFTFFAKMLAWQKRMKRKR  VFFKKLEIVKKINLSL
+Sbjct  1    MKRKR**VFFQEARNRKKNQFEPLFTFFAKMLAWQKRMKRKR**VFFKKLEIVKKINLSL  180
+
+Query  61   FLLFLQKCsrgkngxngkgskffsrssksxkksIXASFYIFLYEKFILssksxkksIXAS  120
+            FLLFLQKCSRGKNG NGKGSKFFSRSSKS KKSI ASFYIFLYEKFILSSKS KKSI AS
+Sbjct  181  FLLFLQKCSRGKNG*NGKGSKFFSRSSKS*KKSI*ASFYIFLYEKFILSSKS*KKSI*AS  360
+
+Query  121  FCIFLYEKVILssksxkkmkikPVYFTCLIPSESIDLXHSFKRKCMKSSIYVLQFEKLNS  180
+            FCIFLYEKVILSSKS KKMKIKPVYFTCLIPSESIDL HSFKRKCMKSSIYVLQFEKLNS
+Sbjct  361  FCIFLYEKVILSSKS*KKMKIKPVYFTCLIPSESIDL*HSFKRKCMKSSIYVLQFEKLNS  540
+
+Query  181  TNNLXKKCFXSALFLHTLFLKTXSQTHIREiifyyliyihifEKSSFTIXYIHRYVERDY  240
+            TNNL KKCF SALFLHTLFLKT SQTHIREIIFYYLIYIHIFEKSSFTI YIHRYVERDY
+Sbjct  541  TNNL*KKCF*SALFLHTLFLKT*SQTHIREIIFYYLIYIHIFEKSSFTI*YIHRYVERDY  720
+
+Query  241  TSFSMIQLXLFNFNQihlifhniixyfiisiqyqTFSILIFFLNLYCFDIFLMLEIVFYI  300
+            TSFSMIQL LFNFNQIHLIFHNII YFIISIQYQTFSILIFFLNLYCFDIFLMLEIVFYI
+Sbjct  721  TSFSMIQL*LFNFNQIHLIFHNII*YFIISIQYQTFSILIFFLNLYCFDIFLMLEIVFYI  900
+
+
+ Score = 73.6 bits (179),  Expect = 5e-19, Method: Compositional matrix adjust.
+ Identities = 52/56 (93%), Positives = 52/56 (93%), Gaps = 0/56 (0%)
+ Frame = +3
+
+Query  9    FFQEARNRKKNQFEPLFTFFAKMLAWQkrmkrkrxxvffkkLEIVKKINLSLFLLF  64
+            FFQEARNRKKNQFEPLF FFAKMLAWQKRMKRKR  VFFKKLEIVKKINLSLFL F
+Sbjct  135  FFQEARNRKKNQFEPLFAFFAKMLAWQKRMKRKR**VFFKKLEIVKKINLSLFLHF  302
+
+
+ Score = 16.2 bits (30),  Expect = 3.4, Method: Compositional matrix adjust.
+ Identities = 7/8 (88%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = +3
+
+Query  94   IXASFYIF  101
+            I ASFYIF
+Sbjct  60   I*ASFYIF  83
+
+
+ Score = 15.8 bits (29),  Expect = 4.8, Method: Compositional matrix adjust.
+ Identities = 5/6 (83%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = +3
+
+Query  205  QTHIRE  210
+             THIRE
+Sbjct  654  HTHIRE  671
+
+
+>p1 prot 300
+Length=300
+
+ Score = 94.0 bits (232),  Expect = 2e-28, Method: Compositional matrix adjust.
+ Identities = 4/68 (6%), Positives = 4/68 (6%), Gaps = 0/68 (0%)
+ Frame = +1
+
+Query  1    MKRKRXXVFFQEARNRKKNQFEplftffakmLAWQkrmkrkrxxvffkkLEIVKKINLSL  60
+                 XX                                   XX                
+Sbjct  1    XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX  180
+
+Query  61   FLLFLQKC  68
+                    
+Sbjct  181  XXXXXXXX  204
+
+
+ Score = 58.2 bits (139),  Expect = 3e-15, Method: Compositional matrix adjust.
+ Identities = 0/27 (0%), Positives = 0/27 (0%), Gaps = 0/27 (0%)
+ Frame = +3
+
+Query  9    ffqEARNRKKNQFEPLFTFFAKMLAwq  35
+                                       
+Sbjct  135  XXXXXXXXXXXXXXXXXXXXXXXXXXX  215
+
+
+ Score = 35.0 bits (79),  Expect = 4e-07, Method: Compositional matrix adjust.
+ Identities = 0/19 (0%), Positives = 0/19 (0%), Gaps = 0/19 (0%)
+ Frame = +2
+
+Query  50  leivKKINLSlfllflqkc  68
+                              
+Sbjct  38  XXXXXXXXXXXXXXXXXXX  94
+
+
+ Score = 16.2 bits (30),  Expect = 2.4, Method: Compositional matrix adjust.
+ Identities = 1/8 (13%), Positives = 1/8 (13%), Gaps = 0/8 (0%)
+ Frame = +3
+
+Query  94   IXAsfyif  101
+             X      
+Sbjct  60   XXXXXXXX  83
+
+
+ Score = 14.6 bits (26),  Expect = 7.0, Method: Composition-based stats.
+ Identities = 0/6 (0%), Positives = 0/6 (0%), Gaps = 0/6 (0%)
+ Frame = +2
+
+Query  119  ASFCIF  124
+                  
+Sbjct  176  XXXXXX  193
+
+
+
+Lambda      K        H
+   0.333    0.142    0.423 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 161756
+
+
+Query= prot 300 minus
+
+Length=300
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+z2 other minus                                                        629     0.0  
+p2 prot 300 minus                                                     186     3e-64
+
+
+>z2 other minus
+Length=1100
+
+ Score = 629 bits (1621),  Expect = 0.0, Method: Compositional matrix adjust.
+ Identities = 299/300 (99%), Positives = 299/300 (99%), Gaps = 0/300 (0%)
+ Frame = -2
+
+Query  1    THTHTIFIHCSPRSLXLHRTMDSPISCYNRLASQIFITIADSQSANESSFLVGTHCILHS  60
+            THTHTIFIHCSPRSL LHRTMDSPISCYNRLASQIFITIADSQSANESSFLVGTHCILHS
+Sbjct  1000 THTHTIFIHCSPRSL*LHRTMDSPISCYNRLASQIFITIADSQSANESSFLVGTHCILHS  821
+
+Query  61   FGPLIRGADNETADDVVDVKAFIDDPSLKPKGNNLEVAVRVYTGDDCLNYENQTEDIISS  120
+            FGPLIRGADNETADDVVDVKAFIDDPSLKPKGNNLEVAVRVYTGDDCLNYENQTEDIISS
+Sbjct  820  FGPLIRGADNETADDVVDVKAFIDDPSLKPKGNNLEVAVRVYTGDDCLNYENQTEDIISS  641
+
+Query  121  EKKKLEKAAYENKRRAATSIECDTLNSPYPKDNILLNGKGQASTRSIVMSIAGHTTLNDR  180
+            EKKKLEKAAYENKRRAATSIECDTLNSPYPKDNILLNGKGQASTRSIVMSIAGHTTLNDR
+Sbjct  640  EKKKLEKAAYENKRRAATSIECDTLNSPYPKDNILLNGKGQASTRSIVMSIAGHTTLNDR  461
+
+Query  181  WSANNNFEKSDDMQFYTRGEGEKRTPAIIARIDTLFRSNREKEMCADAIRLDMESGAFYW  240
+            WSANNNFEKSDDMQFYTRGEGEKRTPAIIARIDTLFRSNREKEMCADAIRLDMESGAFYW
+Sbjct  460  WSANNNFEKSDDMQFYTRGEGEKRTPAIIARIDTLFRSNREKEMCADAIRLDMESGAFYW  281
+
+Query  241  VVMPKIPATKDELTCLAMTIDWGQFGNTFCKSGRHFMVQLPKFTTANSYSGLENILSKLK  300
+            VVMPKIPATKDELTCLAMTIDWGQFGNTFCKSGRHFMVQLPKFTTANSYSGLENILSKLK
+Sbjct  280  VVMPKIPATKDELTCLAMTIDWGQFGNTFCKSGRHFMVQLPKFTTANSYSGLENILSKLK  101
+
+
+ Score = 25.4 bits (54),  Expect = 0.004, Method: Compositional matrix adjust.
+ Identities = 30/105 (29%), Positives = 40/105 (38%), Gaps = 19/105 (18%)
+ Frame = +3
+
+Query  118  ISSEKKKLEKAAYENKRRAATSIECD---TLNSPYPKDNILLNGKGQASTRSIVMSIAGH  174
+            ISS+  KL  A + + R    +I+      L  P+P  +IL  G G+        SI   
+Sbjct  423  ISSDFSKLLFALHLSLRVVCPAIDITIDRVLACPFPFRSILSLG*GELRVSH---SILVA  593
+
+Query  175  TTLNDRWSANNNFEKSDDM-------------QFYTRGEGEKRTP  206
+              L    +A +NF  SDDM               YTR    K  P
+Sbjct  594  ALLLFS*AAFSNFFFSDDMISSVWFS*FKQSSPVYTRTATSKLLP  728
+
+
+>p2 prot 300 minus
+Length=300
+
+ Score = 186 bits (472),  Expect = 3e-64, Method: Compositional matrix adjust.
+ Identities = 1/90 (1%), Positives = 1/90 (1%), Gaps = 0/90 (0%)
+ Frame = -1
+
+Query  1    THTHTIFIHCSPRSLXLHRTMDSPISCYNRLASQIFITIADSQSANESSFLVGTHCILHS  60
+                           X                                            
+Sbjct  270  XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX*XXXXXXXXXXXXXXX  91
+
+Query  61   FGPLIRGADNETADDVVDVKAFIDDPSLKP  90
+                                          
+Sbjct  90   XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX  1
+
+
+
+Lambda      K        H
+   0.333    0.142    0.423 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 161756
+
+
+  Database: in/kb12g_tn7.fna
+    Posted date:  Dec 5, 2026  7:35 AM
+  Number of letters in database: 2,610
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

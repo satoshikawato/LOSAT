@@ -84,13 +84,12 @@ async function nextGate(gates: Array<() => void>): Promise<void> {
 function makeData(store = new MemoryBlockStore()) {
   let tok = 0;
   const data = new DataService({
-    store,
+    session: { store, cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `t-${++tok}`,
-    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
   });
   return { data, store };
 }

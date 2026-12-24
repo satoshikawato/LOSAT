@@ -379,7 +379,10 @@ fn blastx_and_tblastn_refuse_one_id_after_the_records_messages() {
     let (nucleotides, protein) = (hyphen(NUCLEOTIDES), hyphen(PROTEIN));
     let nucleotide_title = "same1 x ACGTACGTACGTACGTACGTACGT";
     let protein_title = "same1 t ACDEFGHIKLMNPQRSTVWYACDEFGHIKLMNPQRSTVWYACDEFGHIKLMN";
-    let hyphens = "CFastaReader: Hyphens are invalid and will be ignored around line 2\n";
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let hyphens = losat::wording::losat_text(
+        "CFastaReader: Hyphens are invalid and will be ignored around line 2\n",
+    );
     let nucleotide_warning = "FASTA-Reader: Title ends with at least 20 valid nucleotide characters.  Was the sequence accidentally put in the title line?\n";
     let protein_warning = "FASTA-Reader: Title ends with at least 50 valid amino acid characters.  Was the sequence accidentally put in the title line?\n";
     for (program, query, subject) in [
@@ -597,14 +600,17 @@ fn a_subject_without_a_first_defline_ends_with_the_input_error_of_get_all_seqs()
             }
         }
         let got = search(&bad_query, &clean_subject, "6", "1");
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert_eq!(
             got,
             (
                 1,
                 String::new(),
-                "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
-                 around line 1\n"
-                    .to_string()
+                losat::wording::losat_text(
+                    "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
+                     around line 1\n"
+                )
+                .into_owned()
             ),
             "{program} query"
         );
@@ -761,10 +767,12 @@ fn blastx_reads_its_query_before_the_search_as_the_search_does() {
     };
     for threads in ["1", "4"] {
         for (query, line) in &no_defline {
-            let message = format!(
+            // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+            let message = losat::wording::losat_text(&format!(
                 "LOSAT query error: CFastaReader: Input doesn't start with a defline or comment \
                  around line {line}\n"
-            );
+            ))
+            .into_owned();
             for outfmt in ["5", "11", "15", "16"] {
                 let (status, stdout, stderr) = search(query, outfmt, threads, None);
                 assert_eq!(

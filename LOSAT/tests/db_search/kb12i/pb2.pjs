@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pb2",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pb2.faa",
+  "number-of-letters": 40,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T07:15:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49550,
+  "bytes-to-cache": 147,
+  "files": [
+    "pb2.pdb",
+    "pb2.phr",
+    "pb2.pin",
+    "pb2.pog",
+    "pb2.pos",
+    "pb2.pot",
+    "pb2.psq",
+    "pb2.ptf",
+    "pb2.pto"
+  ]
+}

@@ -354,6 +354,30 @@ class WalkTests(unittest.TestCase):
             self.assertIs(contexts["c.rs"].test, False)
             self.assertNotIn("c.rs", sources)
 
+    def test_a_test_module_may_take_a_file_from_outside_the_tree_and_code_may_not(self) -> None:
+        # A unit test shares a support file under LOSAT/tests/ with the test targets (#[path]
+        # leaving src/): the walk does not follow it. Code that leaves the tree, or a missing file
+        # inside it, still stops the walk.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "src"
+            write(root, "tests/support/mod.rs", "mod never_read;\n")
+            write(src, "lib.rs", "#[cfg(test)]\nmod a_tests;\n")
+            write(src, "a_tests.rs", '#[path = "../tests/support/mod.rs"]\nmod support;\n')
+            _, contexts, existing = ratchet.walk_modules(src)
+            self.assertEqual(set(contexts), {"lib.rs", "a_tests.rs"})
+            self.assertEqual(existing, {"lib.rs", "a_tests.rs"})
+            write(src, "a_tests.rs", '#[path = "../tests/gone.rs"]\nmod support;\n')
+            self.assertEqual(set(ratchet.walk_modules(src)[1]), {"lib.rs", "a_tests.rs"})
+            for lib, missing in (
+                ('#[path = "../tests/support/mod.rs"]\nmod support;\n', "support"),
+                ('#[cfg(test)]\n#[path = "gone.rs"]\nmod inside;\n', "inside"),
+            ):
+                write(src, "lib.rs", lib)
+                with self.subTest(missing), self.assertRaises(ValueError) as caught:
+                    ratchet.walk_modules(src)
+                self.assertIn(f"no file found for `mod {missing};`", str(caught.exception))
+
     def test_a_file_that_is_not_utf8_is_named(self) -> None:
         # A bare UnicodeDecodeError names no file: the walk, `parsed` and the list name it.
         with tempfile.TemporaryDirectory() as tmp:

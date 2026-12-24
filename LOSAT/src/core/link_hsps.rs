@@ -204,10 +204,11 @@ pub(crate) fn calculate_link_hsp_cutoffs(
     let gap_prob = BLAST_GAP_PROB;
     let gap_decay_rate = BLAST_GAP_DECAY_RATE;
     let mut query_length = avg_query_length;
+    // NCBI's `Int4` subject length, widened (`SubjectPos`): the same below 2^31.
     let (mut subject_length, db_length) = if subject_translated {
-        ((subject_length / 3) as i32, db_length / 3)
+        (subject_length / 3, db_length / 3)
     } else {
-        (subject_length as i32, db_length)
+        (subject_length, db_length)
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/ncbi_math.c:437-441 (`BLAST_Nint` rounds
     // half away from zero and converts to `long`)
@@ -220,14 +221,15 @@ pub(crate) fn calculate_link_hsp_cutoffs(
     let expected = (kbp.k * query_length as f64 * subject_length as f64).glibc_ln() / kbp.h;
     let expected_length = (expected + if expected >= 0.0 { 0.5 } else { -0.5 }) as i64 as i32;
     query_length = (query_length - expected_length).max(1);
-    subject_length = (subject_length - expected_length).max(1);
-    let y_variable = if db_length > subject_length as i64 {
+    subject_length = (subject_length - i64::from(expected_length)).max(1);
+    let y_variable = if db_length > subject_length {
         (db_length as f64 / subject_length as f64).glibc_ln() * kbp.k / gap_decay_rate
     } else {
-        ((subject_length + expected_length) as f64 / subject_length as f64).glibc_ln() * kbp.k
+        ((subject_length + i64::from(expected_length)) as f64 / subject_length as f64).glibc_ln()
+            * kbp.k
             / gap_decay_rate
     };
-    let search_sp = query_length as i64 * subject_length as i64;
+    let search_sp = query_length as i64 * subject_length;
     let mut x_variable = 0.25 * y_variable * search_sp as f64;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:1061-1072
     // The `(Int4)` of `floor(log(x) / Lambda)` is NCBI's x86-64 conversion
@@ -917,7 +919,7 @@ fn link_frame(
                 num,
                 nodes[best].xsum[LARGE],
                 query_length,
-                subject_length,
+                i64::from(subject_length),
                 eff_searchsp,
                 gap_decay_divisor(gap_decay_rate, num as usize),
             )
@@ -934,7 +936,7 @@ fn link_frame(
                 num0,
                 nodes[b0].xsum[SMALL],
                 query_length,
-                subject_length,
+                i64::from(subject_length),
                 eff_searchsp,
                 gap_decay_divisor(gap_decay_rate, num0 as usize),
             );

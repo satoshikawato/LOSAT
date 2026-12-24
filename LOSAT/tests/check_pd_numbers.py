@@ -3,16 +3,19 @@
 
 No NCBI counterpart: this checks LOSAT's own decision records in docs/product_decisions/.
 
-Several work lines add entries to the same record on the same day, and each takes the next
+Several work lines added entries to the same record on the same day, and each took the next
 version and the next exception number by hand. On 2026-11-21, two pull requests into dev both
 wrote `PD-LOSAT-NCBI-DEFECTS` 1.68 = "approved exception 20" (#1451, #1460), after two earlier
 races that day (exception 18 and 1.63, then 1.66 to 1.68). Each time Git stopped the second pull
 request with a conflict in the version list. A conflict resolved by keeping both entries, or an
 entry added where it does not conflict, would leave two entries with one number. This check
-fails then.
+fails then. A new entry is now a fragment of the record, named by its pull request's number
+(docs/product_decisions/README.md; `check_decision_fragments.py`), and the version lists of the
+records' files take no new entry; this check keeps them well-formed when an entry is edited.
 
-For each `PD-*.md` in docs/product_decisions/, it reads the header's `- Date:` field (the
-version list) and its `- Version:` field, and fails when:
+For each `PD-*.md` in docs/product_decisions/ (not the fragments in its `PD-*.d/`
+directories), it reads the header's `- Date:` field (the version list) and its `- Version:`
+field, and fails when:
 - a version appears twice in the version list;
 - the versions of the list do not increase from first to last;
 - the last version of the list is not the `- Version:` field's;
@@ -46,6 +49,7 @@ FIELD_RE = re.compile(r"^- ([A-Z][A-Za-z ]*):")
 VERSION_FIELD_RE = re.compile(r"^- Version:\s*(\d+(?:\.\d+)+)")
 ENTRY_RE = re.compile(r"(?<![\w.])(\d+\.\d+),?\s+(?:\d{4}-\d{2}-\d{2}\b|the same day\b)")
 EXCEPTION_RE = re.compile(r"\bexception (\d+),")
+FRAGMENTS_HINT = "the record's fragment <record>.d/<pull request number>.md (docs/product_decisions/README.md)"
 
 
 @dataclass(frozen=True)
@@ -146,7 +150,7 @@ def check_record(path: Path, display: Path) -> list[Finding]:
                     display,
                     line_no,
                     f"version {number} appears twice in the version list (also line {seen[number]}); "
-                    "renumber the later entry after the last one on dev",
+                    f"a new entry goes into {FRAGMENTS_HINT}",
                 )
             )
         else:
@@ -181,7 +185,7 @@ def check_record(path: Path, display: Path) -> list[Finding]:
                         display,
                         line_no,
                         f"exception {number} is introduced twice in the version list (also line "
-                        f"{introduced[number]}); renumber the later one after the last one on dev",
+                        f"{introduced[number]}); a new exception goes into {FRAGMENTS_HINT}",
                     )
                 )
             else:

@@ -416,9 +416,10 @@ fn a_damaged_mask_column_is_ncbi_s_error() {
             stdout.ends_with("\n\nBLASTDB Version: 4\n"),
             "{name}: {stdout}"
         );
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert_eq!(
             String::from_utf8_lossy(&stderr),
-            format!("LOSAT database error: {message}\n"),
+            losat::wording::losat_text(&format!("LOSAT database error: {message}\n")),
             "{name}"
         );
         assert_eq!(code, 2, "{name}");
@@ -428,9 +429,10 @@ fn a_damaged_mask_column_is_ncbi_s_error() {
             &config.0,
         );
         assert!(stdout.is_empty(), "{name}");
+        // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
         assert_eq!(
             String::from_utf8_lossy(&stderr),
-            format!("Error: [blastdbcmd] {message}\n"),
+            losat::wording::losat_text(&format!("Error: [blastdbcmd] {message}\n")),
             "{name}"
         );
         assert_eq!(code, 1, "{name}");
@@ -467,9 +469,12 @@ fn damaged_metadata_and_masks_are_ncbi_s_errors() {
     patched[key..key + 2].copy_from_slice(b"11");
     fs::write(&index, patched).unwrap();
     let (_, stderr, code) = blastdbcmd(&["-db", &db, "-info"], &config.0);
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
     assert_eq!(
         String::from_utf8_lossy(&stderr),
-        "LOSAT database error: CSeqDBColumn: Error; duplicate metadata key.\n"
+        losat::wording::losat_text(
+            "LOSAT database error: CSeqDBColumn: Error; duplicate metadata key.\n"
+        )
     );
     assert_eq!(code, 2);
 

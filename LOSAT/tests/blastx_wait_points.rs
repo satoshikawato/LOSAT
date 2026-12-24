@@ -431,6 +431,20 @@ fn size_limit_run(
         ncbi_err.len() < ncbi_limit || limit == ncbi_limit,
         "{id}: NCBI's standard error is cut at its limit: freeze the row at another limit"
     );
+    // NCBI's standard error cut at its limit is the start of NCBI's text for an exception that
+    // nothing catches (`report::ostream::TERMINATE_TEXT`), which LOSAT writes in its words: the
+    // words of NCBI's whole text, cut at LOSAT's limit.
+    if ncbi_err.len() == ncbi_limit {
+        const TERMINATE_TEXT: &[u8] = b"terminate called after throwing an instance of \
+'std::__ios_failure'\n  what():  basic_ios::clear: iostream error\n";
+        assert!(
+            TERMINATE_TEXT.starts_with(&ncbi_err),
+            "{id}: NCBI's standard error cut at its limit is not its text for an exception \
+             that nothing catches"
+        );
+        expected_err = temp_support::expected_losat_bytes(TERMINATE_TEXT.to_vec());
+        expected_err.truncate(limit);
+    }
     let dir = temp_support::unique_dir(id);
     let query_file = dir.path().join("query.fna");
     std::fs::write(&query_file, query).expect("query file");

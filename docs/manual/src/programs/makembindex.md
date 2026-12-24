@@ -56,7 +56,7 @@ The index of the default `-nmer 12` has 64 MB of word table in every volume, wha
 
 ## Differences from NCBI BLAST+
 
-None in the files or the messages of a normal run.
+None in the files or the messages of a normal run. When an index file, the `-stat` file or the output of `-show_filters` cannot be written (a full disk, a pipe whose reader has closed it), LOSAT ends with `BLAST failed to write output` (exit status 6), where NCBI ends with exit status 0 or the signal (141). See [Differences from NCBI BLAST+](../differences.md#a-write-that-fails-a-closed-pipe-memory).
 
 ## What LOSAT refuses
 

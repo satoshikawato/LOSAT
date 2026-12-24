@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "sdB",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "sdB",
+  "number-of-letters": 160,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-06T19:10:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49659,
+  "bytes-to-cache": 250,
+  "files": [
+    "sdB.pdb",
+    "sdB.phr",
+    "sdB.pin",
+    "sdB.pog",
+    "sdB.pos",
+    "sdB.pot",
+    "sdB.psq",
+    "sdB.ptf",
+    "sdB.pto"
+  ]
+}

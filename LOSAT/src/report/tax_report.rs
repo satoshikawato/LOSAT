@@ -245,19 +245,21 @@ pub struct TaxDefline {
 }
 
 impl TaxDefline {
-    /// The definition line of a `-subject` record read without `-parse_deflines`: its Bioseq has
-    /// the local id `Subject_N` (`local_id`) and no `Blast-def-line`, so its title is the
-    /// generated one of the record's title `title`.
+    /// The definition line of a `-subject` record read without `-parse_deflines` (or of a Bioseq
+    /// of a blast_formatter request shown as one): its Bioseq has the local id `Subject_N`
+    /// (`local_id`) and no `Blast-def-line`, so its title is its Bioseq's generated title
+    /// `generated` (flags 0: `generate_defline` of a record's title, `BioseqTitles` of a whole
+    /// Bioseq), and its taxid 0: the report never reads a Bioseq's own BioSource or Org-ref.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:911-929
-    pub fn of_record(local_id: &[u8], title: &[u8], protein: bool) -> Self {
+    pub fn of_record(
+        local_id: &[u8],
+        generated: Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>,
+        protein: bool,
+    ) -> Self {
         TaxDefline {
             label: local_id.to_vec(),
-            title: generated_title(
-                title,
-                protein,
-                &crate::report::defline::BioseqFacts::default(),
-            ),
+            title: title_of(generated, protein),
             taxid: 0,
         }
     }
@@ -310,7 +312,19 @@ pub(crate) fn generated_title(
     protein: bool,
     ids: &crate::report::defline::BioseqFacts,
 ) -> TaxTitle {
-    match crate::report::defline::generate_bioseq_defline(title, protein, false, ids) {
+    title_of(
+        crate::report::defline::generate_bioseq_defline(title, protein, false, ids),
+        protein,
+    )
+}
+
+/// The report's title of a Bioseq whose `GenerateDefline` (flags 0) gave `generated`
+/// (`generated_title`, `ParsedSubject::tax_deflines`).
+pub(crate) fn title_of(
+    generated: Result<crate::report::defline::Defline, crate::report::defline::UnknownEncoding>,
+    protein: bool,
+) -> TaxTitle {
+    match generated {
         Ok(defline) if protein && defline.reads_past_end => TaxTitle::Refused {
             reason: concat!("has a title ", crate::report::defline::punctuation_title!()).into(),
             shown_only: false,
@@ -349,8 +363,9 @@ pub trait TaxSubjects {
     /// (`db_subject::HitLoads::thrown`), or at every load where a file of the taxonomy database
     /// does not open and the load looks a positive taxid up
     /// (`SubjectTable::with_loads_that_throw`), or gives an empty handle (a database sequence
-    /// whose Bioseq the scope does not get, `ParsedSubject::scope_finds_none`): the report leaves
-    /// its HSPs out (`organism_report`).
+    /// whose Bioseq the scope does not get, `ParsedSubject::scope_finds_none`, also where the
+    /// lookup gives another sequence first, `ParsedSubject::scope_finds_none_of_other`): the
+    /// report leaves its HSPs out (`organism_report`).
     fn throws(&self, _subject: usize) -> bool {
         false
     }
@@ -462,6 +477,13 @@ impl std::error::Error for TaxReportStop {}
 pub enum TaxPlain<'a> {
     /// A `-subject` record: its local id `Subject_N` and title.
     Record { local_id: &'a [u8], title: &'a [u8] },
+    /// A Bioseq of a blast_formatter request shown as a `-subject` record: its local id, its title
+    /// descriptor's text and the titles that NCBI generates of the whole Bioseq.
+    Bioseq {
+        local_id: &'a [u8],
+        title: &'a [u8],
+        titles: &'a crate::report::defline::BioseqTitles,
+    },
     /// The database sequence `oid`: its stored title, the name of its source (from which
     /// NCBI makes an empty title, `algorithm::common::database::source_name`) and its taxid.
     Stored {
@@ -487,8 +509,18 @@ impl TaxSource<'_> {
     fn deflines(&self, protein: bool) -> Vec<TaxDefline> {
         match (self.parsed, self.plain) {
             (Some(subject), _) => subject.tax_deflines(protein),
-            (None, TaxPlain::Record { local_id, title }) => {
-                vec![TaxDefline::of_record(local_id, title, protein)]
+            (None, TaxPlain::Record { local_id, title }) => vec![TaxDefline::of_record(
+                local_id,
+                crate::report::defline::generate_defline(title, protein, false),
+                protein,
+            )],
+            (
+                None,
+                TaxPlain::Bioseq {
+                    local_id, titles, ..
+                },
+            ) => {
+                vec![TaxDefline::of_record(local_id, titles.get(false), protein)]
             }
             (
                 None,
@@ -511,7 +543,7 @@ impl TaxSource<'_> {
         match (self.parsed, self.plain) {
             (Some(subject), _) => subject.first_source_taxid().is_some(),
             (None, TaxPlain::Stored { taxid, .. }) => taxid > 0,
-            (None, TaxPlain::Record { .. }) => false,
+            (None, TaxPlain::Record { .. } | TaxPlain::Bioseq { .. }) => false,
         }
     }
 
@@ -519,10 +551,12 @@ impl TaxSource<'_> {
     fn name(&self) -> SubjectName {
         match (self.parsed, self.plain) {
             (_, TaxPlain::Stored { oid, .. }) => SubjectName::Database(oid),
-            (Some(subject), TaxPlain::Record { .. }) => SubjectName::Record(
-                String::from_utf8_lossy(&subject.alignment_fasta()).into_owned(),
-            ),
-            (None, TaxPlain::Record { title, .. }) => {
+            (Some(subject), TaxPlain::Record { .. } | TaxPlain::Bioseq { .. }) => {
+                SubjectName::Record(
+                    String::from_utf8_lossy(&subject.alignment_fasta()).into_owned(),
+                )
+            }
+            (None, TaxPlain::Record { title, .. } | TaxPlain::Bioseq { title, .. }) => {
                 SubjectName::Record(String::from_utf8_lossy(title).into_owned())
             }
         }
@@ -653,9 +687,9 @@ impl TaxSubjects for SubjectTable<'_> {
             || self
                 .loads
                 .is_some_and(|loads| loads.thrown(subject).is_some())
-            || self
-                .parsed(subject)
-                .is_some_and(crate::report::db_subject::ParsedSubject::scope_finds_none)
+            || self.parsed(subject).is_some_and(|parsed| {
+                parsed.scope_finds_none() || parsed.scope_finds_none_of_other()
+            })
     }
 
     fn meets_lineless_line(&self, subject: usize) -> bool {

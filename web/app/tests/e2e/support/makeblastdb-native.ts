@@ -80,11 +80,13 @@ export function maskedOf(written: Written): string[] {
 }
 
 /**
- * The native run (masked) that the browser's run (masked) is: the one of `natives` (the runs just before and just after
- * the browser's) equal to it, or the first, to show the difference.
+ * The native run (masked) that the browser's run (masked) is, line by line: each line (the status, a stream, a file) the
+ * line of one of `natives` (the runs just before and just after the browser's) equal to it, or the first's, to show the
+ * difference. The minute may turn inside the browser's run, between two files that store the time (the database's
+ * `.pin` and the mask data's `.paa`), so that its files match the run before in part and the run after in part.
  */
 export function asNative(browser: readonly string[], natives: readonly (readonly string[])[]): readonly string[] {
-  return natives.find((native) => JSON.stringify(native) === JSON.stringify(browser)) ?? natives[0]!;
+  return natives[0]!.map((line, i) => natives.find((native) => native[i] === browser[i])?.[i] ?? line);
 }
 
 /** The names and bytes of the files in a tar archive (ustar, with pax `path` records). */

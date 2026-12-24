@@ -22,7 +22,6 @@ import { StorageRefusedError, StorageUnsupportedError, TMP_DIRECTORY, type OpfsA
 interface SyncAccessHandle {
   write(buffer: BufferSource, options?: { at?: number }): number;
   truncate(size: number): void;
-  flush(): void;
   close(): void;
 }
 
@@ -156,11 +155,10 @@ export class OpfsBlockStore implements BlockStore {
       seal: async () => {
         if (live() && block.state === 'full') throw new StorageFullError();
         const h = openHandle();
-        try {
-          h.flush();
-        } catch (error) {
-          throw isStorageFull(error) ? asStorageFull(error) : error;
-        }
+        // Closed without flush(), which is the disk's fsync: a block lives only as long as its session, whose data the next
+        // tab removes once this one has ended (session.ts), so nothing reads it back after a crash, and the closed file
+        // gives what was written. On a busy disk an fsync took up to 3.6 s, and a run's blocks (five, six with a custom
+        // -outfmt) kept it on "finalizing" for 5 s and more (Chromium, storage.spec.ts; line WUX's dwfix notes, 2026-12-06).
         h.close();
         block.handle = undefined;
         block.state = 'sealed';

@@ -55,8 +55,8 @@ use crate::algorithm::tblastx::blast_extend::DiagStruct;
 use crate::algorithm::tblastx::lookup::compressed::CompressedLookupBackboneCell;
 use crate::algorithm::tblastx::lookup::compressed::{
     compressed_pv_test, compressed_reciprocal_divide, compute_compressed_index_u8,
-    BlastCompressedAaLookupTable, CompressedBackbonePayload, COMPRESSED_HITS_CELL_MASK,
-    COMPRESSED_HITS_PER_BACKBONE_CELL, COMPRESSED_HITS_PER_OVERFLOW_CELL,
+    BlastCompressedAaLookupTable, COMPRESSED_HITS_CELL_MASK, COMPRESSED_HITS_PER_BACKBONE_CELL,
+    COMPRESSED_HITS_PER_OVERFLOW_CELL,
 };
 
 /// No NCBI counterpart: the buffers of the fused loop, reused across subjects (NCBI copies the hits
@@ -109,30 +109,20 @@ fn x_cell_hits(
     let cell = &lookup.backbone[index];
     dest[0] = cell.query_offset;
     if numhits <= COMPRESSED_HITS_PER_BACKBONE_CELL + 1 {
-        let CompressedBackbonePayload::Inline(query_offsets) = &cell.payload else {
-            unreachable!("NCBI BLAST small compressed cell uses inline storage");
-        };
-        dest[1..1 + COMPRESSED_HITS_PER_BACKBONE_CELL].copy_from_slice(query_offsets);
+        dest[1..1 + COMPRESSED_HITS_PER_BACKBONE_CELL].copy_from_slice(&cell.payload);
         return numhits;
     }
-    let CompressedBackbonePayload::Overflow {
-        query_offsets,
-        head,
-    } = &cell.payload
-    else {
-        unreachable!("NCBI BLAST large compressed cell uses overflow storage");
-    };
-    dest[1] = query_offsets[0];
-    dest[2] = query_offsets[1];
+    dest[1] = cell.payload[0];
+    dest[2] = cell.payload[1];
     let overflow = &lookup.overflow_cells;
     let first_cell_entries = (numhits - 3) & COMPRESSED_HITS_CELL_MASK;
-    let mut curr_cell = head.expect("NCBI BLAST compressed overflow head must exist");
+    let mut curr_cell = cell.overflow_head();
     let mut written = 3;
     if first_cell_entries != 0 {
         dest[written..written + COMPRESSED_HITS_PER_OVERFLOW_CELL]
             .copy_from_slice(&overflow[curr_cell].query_offsets);
         written += first_cell_entries;
-        let Some(next) = overflow[curr_cell].next else {
+        let Some(next) = overflow[curr_cell].next_cell() else {
             debug_assert_eq!(written, numhits);
             return written;
         };
@@ -142,7 +132,7 @@ fn x_cell_hits(
         dest[written..written + COMPRESSED_HITS_PER_OVERFLOW_CELL]
             .copy_from_slice(&overflow[curr_cell].query_offsets);
         written += COMPRESSED_HITS_PER_OVERFLOW_CELL;
-        let Some(next) = overflow[curr_cell].next else {
+        let Some(next) = overflow[curr_cell].next_cell() else {
             break;
         };
         curr_cell = next;

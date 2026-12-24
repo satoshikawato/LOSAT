@@ -276,9 +276,10 @@ fn a_strategy_of_a_database_is_a_run_of_db() {
 }
 
 /// The database that a strategy names is read by the run (line WQA D26 review r2, M4; line RG-F
-/// item F2f `StrategyReads`): with `-logfile` naming a file, its files (index, sequence, GI
-/// index) are the run's read files, which `-logfile` may not name, as the command line's check
-/// counts them; the argv's `-db` overrides it.
+/// item F2f `StrategyReads`): with `-logfile` naming a file, its files (index, sequence) are the
+/// run's read files, which `-logfile` may not name, as the command line's check counts them, and
+/// not the GI index, whose two files the volume does not have (line WQA D41); the argv's `-db`
+/// overrides it.
 #[test]
 fn a_strategys_database_files_are_read_by_the_run() {
     let text = std::fs::read_to_string(format!("{}/ss/blastn.db.ss", fixtures())).unwrap();
@@ -302,9 +303,10 @@ fn a_strategys_database_files_are_read_by_the_run() {
         "-logfile",
         "run.log",
     ];
-    for name in ["/arch_snucl.nin", "/arch_snucl.nsq", "/arch_snucl.nni"] {
+    for name in ["/arch_snucl.nin", "/arch_snucl.nsq"] {
         assert!(reads(&words, name), "{name}");
     }
+    assert!(!reads(&words, "/arch_snucl.nni"));
     let overridden = [
         "blastn",
         "-import_search_strategy",

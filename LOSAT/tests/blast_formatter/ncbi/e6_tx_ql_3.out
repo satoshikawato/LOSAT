@@ -1,0 +1,119 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/e6rc.fa
+           4 sequences; 1,400 total letters
+
+
+
+Query= AB000011.1 s1 in gb
+
+Length=400
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+AB000099.1 s1 reverse complement                                      227     2e-64  1
+AB000011.1 s1 in gb                                                   227     2e-64  1
+AB000012.1 s2 in gb                                                   211     1e-59  1
+AB000013.2 s3 in gb                                                   83.5    4e-21  1
+
+
+
+For reading frame +1 of query sequence:
+
+AB000011.1  22   VVDAYEFCDRPRVNETKSRQDHCGKSSQLGIVRAIRYP*VDTVSCPPYTVMRHWICQQC*  201
+AB000099.1  379  ......................................*....................*  200
+AB000012.1  22   .............H............*...........*..............R.....*  201
+
+AB000011.1  202  APPFLEI*VGGGGRRLWLVVALAPNWRCSLPKR  300
+AB000099.1  199  .......*.........................  101
+AB000012.1  202  ......N*.........................  300
+AB000013.2  2    .......*.........................  100
+
+For reading frame +2 of query sequence:
+
+AB000011.1  23   WWTLMSFVIDHGSMRQSRDKTIVVKVRSWVLSEQSAILK*TRSRAHHILL*DIGFASNVK  202
+AB000099.1  378  .......................................*..........*.........  199
+AB000012.1  23   ..........................S............S..........*.........  202
+
+AB000011.1  203  RRHF*RFRlevvvdDCG*SWRWHPIGVVHSLN  298
+AB000099.1  198  ....*............*..............  103
+AB000012.1  203  ....*.I..........*.*............  298
+AB000013.2  3    ....*............*..............  98
+
+For reading frame +3 of query sequence:
+
+AB000011.1  21   SGGRL*VL**TTGQ*DKVETRPLW*KFAVGYCPSNPLSLSRHGLVPTIYCYETLDLPAML  200
+AB000099.1  380  .....*..**....*.........*...................................  201
+AB000012.1  24    ....*..**...P*.........*.L..........................*......  200
+
+AB000011.1  201  SAAISRDLGWRWWSTTVVSRGAGTQLALFTP*T  299
+AB000099.1  200  ...............................*.  102
+AB000012.1  201  ......E.............S..........*.  299
+AB000013.2  1    ...............................*.  99
+
+For reading frame -1 of query sequence:
+
+AB000011.1  298  V*GVNNANWVPAPRLTTVVDHHLQPKSLEMAALNIAGKSNVS*QYMVGTRPCLLKDSGLL  119
+AB000099.1  103  .*........................................*.................  282
+AB000012.1  298  .*..........L............N.............Y..*.........R.......  119
+AB000013.2  98   .*..............................                              3
+
+AB000011.1  118  GQYPTANFYHNGLVSTLSH*PVVYHKTHKRPP  23
+AB000099.1  283  ...................*............  378
+AB000012.1  118  ...................G............  23
+
+For reading frame -2 of query sequence:
+
+AB000011.1  300  AFRE*TTPIGCQRHD*PQsstttsNLNL*KWRRLTLLANPMSHNSIWWARDRVYLRIADC  121
+AB000099.1  101  ....*..........*............*...............................  280
+AB000012.1  300  ....*........Y.*..........I.*........................D......  121
+AB000013.2  100  ....*..........*............*....                             2
+
+AB000011.1  120  SDNTQLRTFTTMVLSRLCLIDPWSITKLISVHH  22
+AB000099.1  281  .................................  379
+AB000012.1  120  ......L............M.............  22
+
+For reading frame -3 of query sequence:
+
+AB000011.1  299  RLGSEQRQLGASATTNHSRRPPPPT*ISRNGGA*HCWQIQCLITVYGGHETVST*G*RIA  120
+AB000011.1  388                                          ..GA.SPRYG.T..*       344
+AB000099.1  102  .........................*.......*....................*.*...  281
+AB000099.1  13                                           ..GA.SPRYG.T..*       57
+AB000012.1  299  .........................*F......*.....L..............*.*...  120
+AB000012.1  388                                          ..VA.SPRYG.T..*       344
+AB000013.2  99   .........................*.......                             1
+AB000013.2  188                                          ..GA.SPRYG.T..*       144
+
+AB000011.1  119  RTIPNCELLPQWSCLDFVSLTRGLSQNS*ASTT  21
+AB000099.1  282  ............................*....  380
+AB000012.1  119  ......*............W........*....  21
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 30248
+
+
+  Database: in/e6rc.fa
+    Posted date:  Nov 30, 2026  8:40 AM
+  Number of letters in database: 1,400
+  Number of sequences in database:  4
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

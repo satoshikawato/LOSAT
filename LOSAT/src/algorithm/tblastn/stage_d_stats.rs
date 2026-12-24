@@ -318,7 +318,7 @@ pub(super) fn local_parameters_for_blocks(
                 params,
                 gumbel,
                 query_length as i32,
-                hit_subject_length,
+                i64::from(hit_subject_length),
             )
         } else {
             cutoff_score(

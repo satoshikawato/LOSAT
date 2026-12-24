@@ -45,14 +45,14 @@ The three `maskinfo_*` files are the input of `makeblastdb -mask_data`. The algo
 
 ## Differences from NCBI BLAST+
 
-None that change the output of a normal run. A byte outside visible ASCII in `-masking_options` or in an id read with `-parse_seqids` is written as `#`, with NCBI's error message for each byte, as NCBI writes it. When the reader of the output closes a pipe early, LOSAT stops at once with exit status 0, where NCBI ends with the signal (141). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md).
+None that change the output of a normal run. A byte outside visible ASCII in `-masking_options` or in an id read with `-parse_seqids` is written as `#`, with NCBI's error message for each byte, as NCBI writes it. When the reader of the output closes a pipe early, LOSAT stops at once and ends with `BLAST failed to write output` (exit status 6), as the search programs do, where NCBI ends with the signal (141). See [the decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md).
 
 ## What LOSAT refuses
 
 `convert2blastmask` runs every option of `-help`. It stops with an error in these cases:
 
 - Masking information that LOSAT's writer cannot write as NCBI does.
-- A failed write of a `maskinfo_*` output. A failed write of `interval` goes on silently, as in NCBI.
+- A failed write of a `maskinfo_*` output. A failed write of `interval` goes on as in NCBI and ends with `BLAST failed to write output` (exit status 6), where NCBI ends with 0.
 - A nucleotide FASTA record that NCBI packs into a piece of 4,294,967,293 bases or more (such as 4,294,967,293 letters of `A`, `C`, `G` and `T` in a row), where NCBI crashes. Other records of 4,294,967,296 letters or more are read as NCBI reads them.
 
 See [What LOSAT refuses](../refusals.md).

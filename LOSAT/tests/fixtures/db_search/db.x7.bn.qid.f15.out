@@ -1,0 +1,223 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastn",
+      "version": "BLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/of1/bnqid"
+      },
+      "params": {
+        "expect": 10,
+        "sc_match": 2,
+        "sc_mismatch": -3,
+        "gap_open": 5,
+        "gap_extend": 2,
+        "filter": "L;m;"
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_1",
+          "query_title": "bnq query",
+          "query_len": 300,
+          "query_masking": [
+            {
+              "from": 150,
+              "to": 174
+            }
+          ],
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "Query_1",
+                  "title": "bnq query"
+                }
+              ],
+              "len": 300,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 427.783,
+                  "score": 473,
+                  "evalue": 4.27318e-124,
+                  "identity": 299,
+                  "query_from": 2,
+                  "query_to": 300,
+                  "query_strand": "Plus",
+                  "hit_from": 2,
+                  "hit_to": 300,
+                  "hit_strand": "Plus",
+                  "align_len": 299,
+                  "gaps": 0,
+                  "qseq": "GTATATTCGGACTTGGCCTATCCACACAAGCGGTATTGAGGTGGAACGTTAGCGTTTGGTACTGTCGGCACGTACGCCTCGTGAGGCATACAACATTTTTCGTATCCGCGAGCATAAATGTTTCTAGCGTTTCCAGTTTTGACGGTACAtttttttttttttttttttttttttGCGGATGATGCAGCACTCTTCAGACCGGAAGCCGTCACGCCAACTCGACGACCCTAGGATTTATATTGCACAGTTGGGGTCACACGCTGGGTGTAAGAGATATTCCGCGTGTCCCTGAACCTCTC",
+                  "hseq": "GTATATTCGGACTTGGCCTATCCACACAAGCGGTATTGAGGTGGAACGTTAGCGTTTGGTACTGTCGGCACGTACGCCTCGTGAGGCATACAACATTTTTCGTATCCGCGAGCATAAATGTTTCTAGCGTTTCCAGTTTTGACGGTACATTTTTTTTTTTTTTTTTTTTTTTTTGCGGATGATGCAGCACTCTTCAGACCGGAAGCCGTCACGCCAACTCGACGACCCTAGGATTTATATTGCACAGTTGGGGTCACACGCTGGGTGTAAGAGATATTCCGCGTGTCCCTGAACCTCTC",
+                  "midline": "|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "other_rec",
+                  "accession": "other_rec",
+                  "title": "other"
+                }
+              ],
+              "len": 194,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 235.724,
+                  "score": 260,
+                  "evalue": 1.49544e-66,
+                  "identity": 138,
+                  "query_from": 13,
+                  "query_to": 151,
+                  "query_strand": "Plus",
+                  "hit_from": 192,
+                  "hit_to": 50,
+                  "hit_strand": "Minus",
+                  "align_len": 143,
+                  "gaps": 4,
+                  "qseq": "CTTGGCCTATCCACACAAGCGGTATTGAGGTGGAACGTTAGCGTTTGGTACTGTCGGCACGTACGCCTCGTGAGGC----ATACAACATTTTTCGTATCCGCGAGCATAAATGTTTCTAGCGTTTCCAGTTTTGACGGTACAt",
+                  "hseq": "CTTGGCCTATCCACACAAGCGGTATTGAGGTGGAACGTTAGCGTTTGGTACTGTCGGCACGTACGCCTCGTGAGGCATGGATACAACATATTTCGTATCCGCGAGCATAAATGTTTCTAGCGTTTCCAGTTTTGACGGTACAT",
+                  "midline": "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||    ||||||||| |||||||||||||||||||||||||||||||||||||||||||||||||||||"
+                },
+                {
+                  "num": 2,
+                  "bit_score": 46.3705,
+                  "score": 50,
+                  "evalue": 1.49941e-09,
+                  "identity": 25,
+                  "query_from": 176,
+                  "query_to": 200,
+                  "query_strand": "Plus",
+                  "hit_from": 25,
+                  "hit_to": 1,
+                  "hit_strand": "Minus",
+                  "align_len": 25,
+                  "gaps": 0,
+                  "qseq": "GCGGATGATGCAGCACTCTTCAGAC",
+                  "hseq": "GCGGATGATGCAGCACTCTTCAGAC",
+                  "midline": "|||||||||||||||||||||||||"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 494,
+            "hsp_len": 11,
+            "eff_space": 136408,
+            "kappa": 0.41,
+            "lambda": 0.625,
+            "entropy": 0.78
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "blastn",
+      "version": "BLASTN 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "tests/db_search/of1/bnqid"
+      },
+      "params": {
+        "expect": 10,
+        "sc_match": 2,
+        "sc_mismatch": -3,
+        "gap_open": 5,
+        "gap_extend": 2,
+        "filter": "L;m;"
+      },
+      "results": {
+        "search": {
+          "query_id": "Query_2",
+          "query_title": "bnq2 second query",
+          "query_len": 160,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "Query_1",
+                  "title": "bnq query"
+                }
+              ],
+              "len": 300,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 262.775,
+                  "score": 290,
+                  "evalue": 5.54673e-75,
+                  "identity": 136,
+                  "query_from": 1,
+                  "query_to": 160,
+                  "query_strand": "Plus",
+                  "hit_from": 101,
+                  "hit_to": 260,
+                  "hit_strand": "Plus",
+                  "align_len": 160,
+                  "gaps": 0,
+                  "qseq": "TCGTATCCGCGAGCATAAATGTTTCTAGCGTTTCCAGTTTTGACTGTACATCTAACGACCGATCATGGGGCGGCAGCGGATGACGCAGCACTCTTCAGACCGGAAGCCGTCACGCCAACTCGACGACCCCAGGATTTATATTGCACAGTTGGGGTCACAC",
+                  "hseq": "TCGTATCCGCGAGCATAAATGTTTCTAGCGTTTCCAGTTTTGACGGTACATTTTTTTTTTTTTTTTTTTTTTTTTGCGGATGATGCAGCACTCTTCAGACCGGAAGCCGTCACGCCAACTCGACGACCCTAGGATTTATATTGCACAGTTGGGGTCACAC",
+                  "midline": "|||||||||||||||||||||||||||||||||||||||||||| |||||| |         |  |         |||||||| ||||||||||||||||||||||||||||||||||||||||||||| ||||||||||||||||||||||||||||||"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "other_rec",
+                  "accession": "other_rec",
+                  "title": "other"
+                }
+              ],
+              "len": 194,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 168.098,
+                  "score": 185,
+                  "evalue": 3.28131e-46,
+                  "identity": 97,
+                  "query_from": 1,
+                  "query_to": 100,
+                  "query_strand": "Plus",
+                  "hit_from": 100,
+                  "hit_to": 1,
+                  "hit_strand": "Minus",
+                  "align_len": 100,
+                  "gaps": 0,
+                  "qseq": "TCGTATCCGCGAGCATAAATGTTTCTAGCGTTTCCAGTTTTGACTGTACATCTAACGACCGATCATGGGGCGGCAGCGGATGACGCAGCACTCTTCAGAC",
+                  "hseq": "TCGTATCCGCGAGCATAAATGTTTCTAGCGTTTCCAGTTTTGACGGTACATCTAACGACCAATCATGGGGCGGCAGCGGATGATGCAGCACTCTTCAGAC",
+                  "midline": "|||||||||||||||||||||||||||||||||||||||||||| ||||||||||||||| |||||||||||||||||||||| ||||||||||||||||"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 2,
+            "db_len": 494,
+            "hsp_len": 11,
+            "eff_space": 70328,
+            "kappa": 0.41,
+            "lambda": 0.625,
+            "entropy": 0.78
+          }
+        }
+      }
+    }
+  }
+]
+}

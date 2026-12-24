@@ -399,18 +399,7 @@ fn disc_two_hit_stage_on_strips_equals_one_scan() {
                     serial_hits.len(),
                     counts.skipped
                 );
-                let key = |h: &UngappedHit| {
-                    (
-                        h.context_idx,
-                        h.seed_q_off,
-                        h.seed_s_off,
-                        h.qs,
-                        h.qe,
-                        h.ss,
-                        h.se,
-                        h.score,
-                    )
-                };
+                let key = |h: &UngappedHit| (h.context_idx, h.seed_q_off, h.seed_s_off, h.k1, h.k2);
                 let serial_keys: Vec<_> = serial_hits.iter().map(key).collect();
                 for threads in 1..=8usize {
                     let pool = rayon::ThreadPoolBuilder::new()
@@ -813,18 +802,7 @@ fn disc_two_hit_array_stage_on_strips_equals_one_scan() {
                     serial_hits.len(),
                     counts.skipped
                 );
-                let key = |h: &UngappedHit| {
-                    (
-                        h.context_idx,
-                        h.seed_q_off,
-                        h.seed_s_off,
-                        h.qs,
-                        h.qe,
-                        h.ss,
-                        h.se,
-                        h.score,
-                    )
-                };
+                let key = |h: &UngappedHit| (h.context_idx, h.seed_q_off, h.seed_s_off, h.k1, h.k2);
                 let state = |levels: &[DiagStruct], lens: &[u8]| {
                     (
                         levels
@@ -1076,20 +1054,9 @@ impl<T: FoldTable> FoldTable for Traced<'_, T> {
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn hit_keys(hits: &[UngappedHit]) -> Vec<(u32, u32, u32, i32, i32, u32, u32, i32)> {
+fn hit_keys(hits: &[UngappedHit]) -> Vec<(u32, u32, u32, u64, u64)> {
     hits.iter()
-        .map(|h| {
-            (
-                h.context_idx,
-                h.seed_q_off,
-                h.seed_s_off,
-                h.qs,
-                h.qe,
-                h.ss,
-                h.se,
-                h.score,
-            )
-        })
+        .map(|h| (h.context_idx, h.seed_q_off, h.seed_s_off, h.k1, h.k2))
         .collect()
 }
 
@@ -1778,7 +1745,7 @@ fn a_chunk_whose_ranges_step_back_goes_to_the_chains() {
 struct MapFold {
     trace: Vec<latest::Event>,
     state: latest::MapState,
-    hits: Vec<(u32, u32, u32, i32, i32, u32, u32, i32)>,
+    hits: Vec<(u32, u32, u32, u64, u64)>,
     counts: (u64, u64),
     out: (Vec<u64>, Vec<(u64, u32)>, Vec<u16>, u64),
     extensions: u64,

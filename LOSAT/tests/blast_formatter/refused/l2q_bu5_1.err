@@ -1,0 +1,1 @@
+Error: -outfmt 1 to 4 with a protein alignment whose query id names a nucleotide query sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's alignments (it mixes the nucleotide sequence's rows with protein rows there, and crashes)

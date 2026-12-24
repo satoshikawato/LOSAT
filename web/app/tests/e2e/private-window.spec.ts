@@ -34,8 +34,8 @@
 // "Run 1 failed: The operation is insecure. A failed run keeps no results." The engine's host opened BroadcastChannels
 // on the page and in its workers to link its thread workers and the keeper of their memory to the page, and Firefox
 // refuses them there; they are MessageChannels now (packages/losat/src/infra/engine-worker/link.ts).
-import { rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, openApp } from './support/browser';
@@ -122,7 +122,17 @@ test('a site whose data the browser blocks keeps results in memory, with no note
 
 // A number and its unit stay on one line (line WQA's sweep, D9, 2026-11-19): at 390 px the note broke
 // "(at most 512" / "MB)". The size is joined to its unit by a no-break space, so that at no width of a
-// phone's screen (the widths below, the note's text reflowed at each) do its two words fall on two lines.
+// phone's screen, 280 to 520 px, do its two words fall on two lines. The old sweep resized the window to every fourth
+// width and read the note at each: 122 calls, each resize a layout and a paint of the whole page, which in WebKit on a
+// busy machine went over the test's 30 s (WUX-WMF-PWIN, 2026-12-23). Now the media queries of the page's style sheets
+// split those widths into bands, runs of widths across which each query holds or fails alike (mediaBands). The window
+// takes the first and the last width of each band, and at the last the page reflows the note's text at each width that
+// the band's windows give the note, a pixel apart (noteInWindow). Whether a media query holds changes only where a band
+// ends. What else could change the note within a band (a container query, a length in vw, a class that a script sets)
+// shows at the band's two ends, where the test checks that the note's styles are the same and that the note grows by
+// each pixel that the window grows, unless it comes and goes between the two.
+const PHONE_WINDOWS = { narrowest: 280, widest: 520, height: 844 } as const;
+
 test("the storage note's size and its unit never fall on two lines", async ({ context }) => {
   await context.route('**/assets/data-worker-*.js', async (route) => {
     const response = await route.fetch();
@@ -135,23 +145,133 @@ test("the storage note's size and its unit never fall on two lines", async ({ co
   const page = await openApp(context);
   await expectMemoryNote(page, REFUSED_NOTE, 'SecurityError');
   const note = page.getByTestId('storage-memory-note');
-  for (let width = 280; width <= 520; width += 4) {
-    await page.setViewportSize({ width, height: 844 });
-    const lines = await note.evaluate((element) => {
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  const { queries, bands } = await page.evaluate(mediaBands, PHONE_WINDOWS);
+  const broken: ReturnType<typeof noteInWindow>['broken'] = [];
+  for (const { first, last, holds } of bands) {
+    await page.setViewportSize({ width: first, height: PHONE_WINDOWS.height });
+    const atFirst = await note.evaluate(noteInWindow, { queries });
+    expect(atFirst.holds, `the media queries that hold in a window ${first} px wide`).toEqual(holds);
+    await page.setViewportSize({ width: last, height: PHONE_WINDOWS.height });
+    const atLast = await note.evaluate(noteInWindow, { queries, from: { window: first, width: atFirst.width } });
+    expect(atLast.holds, `the media queries that hold in a window ${last} px wide`).toEqual(holds);
+    expect(atLast.changed, `the note's styles that differ between windows ${first} and ${last} px wide`).toEqual([]);
+    const growth = `the pixels that the note grows by from a window ${first} px wide to one ${last} px wide`;
+    expect(atLast.width - atFirst.width, growth).toBe(last - first);
+    broken.push(...atLast.broken);
+  }
+  expect(broken, 'the widths of the window at which "512 MB" is not on one line (lines 0: not found)').toEqual([]);
+});
+
+/**
+ * In the page: the runs of window widths from `narrowest` to `widest` (each window `height` px high) across which each
+ * media query of the page's style sheets holds or fails alike, and the queries that hold in each run. An empty frame
+ * of each width, as high as the window, answers the queries as a window of that width does.
+ */
+function mediaBands({ narrowest, widest, height }: { narrowest: number; widest: number; height: number }) {
+  const queries = new Set<string>();
+  const rules: CSSRule[] = [];
+  const read = (sheet: CSSStyleSheet) => {
+    queries.add(sheet.media.mediaText);
+    rules.push(...sheet.cssRules);
+  };
+  [...document.styleSheets, ...document.adoptedStyleSheets].forEach(read);
+  // The rules inside @media, @supports, @layer, @container and style rules (nested): the loop reaches those it adds.
+  for (const rule of rules) {
+    if (rule instanceof CSSMediaRule) queries.add(rule.media.mediaText);
+    if (rule instanceof CSSImportRule && rule.styleSheet !== null) read(rule.styleSheet);
+    if ('cssRules' in rule) rules.push(...(rule as CSSGroupingRule).cssRules);
+  }
+  queries.delete('');
+  const frame = document.createElement('iframe');
+  frame.style.cssText = `position: fixed; top: 0; left: 0; height: ${height}px; border: 0; visibility: hidden`;
+  document.body.append(frame);
+  try {
+    const view = frame.contentWindow!;
+    const bands: { first: number; last: number; holds: string[] }[] = [];
+    for (let width = narrowest; width <= widest; width++) {
+      frame.style.width = `${width}px`;
+      if (view.innerWidth !== width || view.innerHeight !== height) {
+        throw new Error(`a frame ${width} × ${height} px has a view ${view.innerWidth} × ${view.innerHeight} px`);
+      }
+      const holds = [...queries].filter((query) => view.matchMedia(query).matches);
+      const band = bands.at(-1);
+      if (band !== undefined && band.holds.join('\n') === holds.join('\n')) band.last = width;
+      else bands.push({ first: width, last: width, holds });
+    }
+    return { queries: [...queries], bands };
+  } finally {
+    frame.remove();
+  }
+}
+
+/**
+ * In the page: the storage note in the window as it is now, its width and which of `queries` hold. Without `from`, it
+ * keeps on the note its styles: those of the note (less its margins and place) and of each element in it, with their
+ * pseudo-elements, less the sizes that the layout gives, and the note's text. With `from` (this window or a narrower
+ * one, and the note's width in it), it gives the styles that differ from those kept, and each width of the window from
+ * `from.window` to this one at which "512 MB" is not on one line, or at which the note did not take its width (`took`:
+ * the width it had): the note's text reflowed at each width from `from.width` to its own, a pixel apart. The note is
+ * left as it was.
+ */
+function noteInWindow(
+  element: Element,
+  { queries, from }: { queries: string[]; from?: { window: number; width: number } },
+) {
+  const note = element as HTMLElement & { keptStyles?: Map<string, string> };
+  const width = note.getBoundingClientRect().width;
+  const holds = queries.filter((query) => matchMedia(query).matches);
+  // Left out: the sizes that the layout gives, the note's own margins and place, and custom properties (they show where
+  // a property uses them).
+  const sized = new Set(['width', 'height', 'inline-size', 'block-size', 'transform-origin', 'perspective-origin']);
+  const placed = /^(margin|inset|top|right|bottom|left)(-|$)/;
+  const leftOut = (name: string, own: boolean) =>
+    name.startsWith('--') || sized.has(name.replace(/^-webkit-(logical-)?/, '')) || (own && placed.test(name));
+  const styles = new Map([['text', note.textContent ?? '']]);
+  for (const [index, box] of [note, ...note.querySelectorAll('*')].entries()) {
+    for (const pseudo of ['', '::before', '::after', '::first-line', '::first-letter', '::marker']) {
+      const style = getComputedStyle(box, pseudo || null);
+      for (const name of style) {
+        if (leftOut(name, index === 0 && pseudo === '')) continue;
+        styles.set(`${index}${pseudo} ${name}`, style.getPropertyValue(name));
+      }
+    }
+  }
+  const broken: { window: number; lines: number; took?: number }[] = [];
+  if (from === undefined) {
+    note.keptStyles = styles;
+    return { width, holds, changed: [] as string[], broken };
+  }
+  const kept = note.keptStyles ?? new Map<string, string>();
+  delete note.keptStyles;
+  const changed = [...new Set([...kept.keys(), ...styles.keys()])]
+    .filter((key) => kept.get(key) !== styles.get(key))
+    .map((key) => `${key}: ${kept.get(key)} -> ${styles.get(key)}`);
+  note.style.boxSizing = 'border-box';
+  try {
+    for (let reflow = from.width; reflow <= width; reflow++) {
+      note.style.width = `${reflow}px`;
+      let lines = 0;
+      const walker = document.createTreeWalker(note, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
         const found = /512[\s\u00a0]MB/.exec(node.textContent ?? '');
         if (found === null) continue;
         const range = document.createRange();
         range.setStart(node, found.index);
         range.setEnd(node, found.index + found[0].length);
-        return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+        lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+        break;
       }
-      return 0;
-    });
-    expect(lines, `lines of "512 MB" at ${width} px`).toBe(1);
+      const took = note.getBoundingClientRect().width;
+      if (lines !== 1 || took !== reflow) {
+        broken.push({ window: from.window + reflow - from.width, lines, ...(took === reflow ? {} : { took }) });
+      }
+    }
+  } finally {
+    note.style.removeProperty('width');
+    note.style.removeProperty('box-sizing');
   }
-});
+  return { width, holds, changed, broken };
+}
 
 test('a normal window whose storage fails keeps results in memory, and is not told it is a private window', async ({
   browserName,
@@ -159,12 +279,14 @@ test('a normal window whose storage fails keeps results in memory, and is not to
 }) => {
   const [folder, errorName] = STORAGE_FOLDER[browserName];
   const dir = test.info().outputPath('profile');
-  // The project's launch options (WebKit's launcher) come with `playwright`, as in support/profile.ts.
-  const options = { baseURL: test.info().project.use.baseURL! };
-  await (await playwright[browserName].launchPersistentContext(dir, options)).close();
-  await rm(join(dir, folder), { recursive: true, force: true });
+  // A new profile with a file where the folder for the sites' storage goes: the browser makes the rest of the profile
+  // and cannot make that folder. Each browser fails with the same error, word for word, as in a profile that it made
+  // itself and whose folder was then replaced by a file, which needed a start of the browser only to make the profile
+  // (WUX-WMF-PWIN, 2026-12-23: with that second start the test went over its 30 s in WebKit on a busy machine).
+  await mkdir(dirname(join(dir, folder)), { recursive: true });
   await writeFile(join(dir, folder), '');
-  const window = await playwright[browserName].launchPersistentContext(dir, options);
+  // The project's launch options (WebKit's launcher) come with `playwright`, as in support/profile.ts.
+  const window = await playwright[browserName].launchPersistentContext(dir, { baseURL: test.info().project.use.baseURL! });
   // Where the storage is not in the profile, the Data worker gets the refusal that a storage that fails gives.
   if (browserName === 'webkit' && process.platform === 'darwin') {
     await window.route('**/assets/data-worker-*.js', async (route) => {

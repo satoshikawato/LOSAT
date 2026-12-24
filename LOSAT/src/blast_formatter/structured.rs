@@ -351,6 +351,9 @@ struct HeldIter<'n> {
     /// The query's ids and title: owned by an iteration held for a later flush (`held_iters`),
     /// borrowed from the object's query (`stale_queries`) by one written at once.
     seq_id: Option<Cow<'n, ParsedSeqId>>,
+    /// The results' query id (`StaleQuery::result_id`, `CSearchResults::GetSeqId`), which its
+    /// Seq-aligns' query ids are (`HeldPlace::aligns_conflicted`); owned or borrowed as `seq_id`.
+    result_id: Option<Cow<'n, ParsedSeqId>>,
     /// The shown query's `-subject` location (`StaleQuery::location`), owned or borrowed as
     /// `seq_id`.
     location: Option<Cow<'n, ParsedSeqId>>,
@@ -476,6 +479,7 @@ impl HeldReport {
     fn made<'n>(self, len: i32, hits: Vec<HeldHit<'n>>, data: HitData) -> HeldIter<'n> {
         HeldIter {
             seq_id: self.seq_id.map(Cow::Owned),
+            result_id: self.result_id.map(Cow::Owned),
             location: self.location.map(Cow::Owned),
             id: Cow::Owned(self.id),
             title: Cow::Owned(self.title),
@@ -1637,8 +1641,13 @@ impl Document {
                     self.held_iters.push(report);
                     continue;
                 }
-                let conflicted =
-                    query_scope.conflicted(q_stale.seq_id.as_ref(), q_stale.location.as_deref());
+                let location = q_stale.location.as_deref();
+                let place = HeldPlace::of(
+                    &query_scope,
+                    [q_stale.seq_id.as_ref(), location],
+                    [q_stale.result_id(), location],
+                    false,
+                );
                 self.head.report_data()?;
                 let mut data = std::mem::take(&mut self.hit_data);
                 let hits = maker.fill_hits(
@@ -1646,11 +1655,12 @@ impl Document {
                     &object_subjects,
                     &mut tax_printer,
                     Some(&mut first_load),
-                    conflicted,
+                    place.aligns_conflicted,
                     &mut data,
                 )?;
                 let iter = HeldIter {
                     seq_id: q_stale.seq_id.as_ref().map(Cow::Borrowed),
+                    result_id: q_stale.result_id().map(Cow::Borrowed),
                     location: q_stale.location.as_deref().map(Cow::Borrowed),
                     id: Cow::Borrowed(&q_stale.id),
                     title: Cow::Borrowed(&q_stale.title),
@@ -1661,10 +1671,6 @@ impl Document {
                     result,
                     hits,
                     data,
-                };
-                let place = HeldPlace {
-                    joins_held: false,
-                    conflicted,
                 };
                 let run = self.head.xml_run();
                 self.hit_data = write_held(
@@ -2771,14 +2777,16 @@ fn flush_held_iters(
         return Ok(());
     }
     head.report_data()?;
-    let conflicted =
-        query_scope.conflicted(iters[0].seq_id.as_deref(), iters[0].location.as_deref());
+    // The report's one query is the first held iteration's shown query (`HeldPlace::of`).
+    let query = [iters[0].seq_id.as_deref(), iters[0].location.as_deref()];
+    let places: Vec<HeldPlace> = (iters.iter().enumerate())
+        .map(|(idx, iter)| {
+            let own = [iter.result_id.as_deref(), iter.location.as_deref()];
+            HeldPlace::of(query_scope, query, own, idx > 0)
+        })
+        .collect();
     let run = head.xml_run();
-    for (idx, iter) in iters.into_iter().enumerate() {
-        let place = HeldPlace {
-            joins_held: idx > 0,
-            conflicted,
-        };
+    for (iter, place) in iters.into_iter().zip(places) {
         write_held(iter, place, &run, writer, buf, output, diag)?;
     }
     buf.clear();
@@ -3560,9 +3568,47 @@ fn made_at_error(
 struct HeldPlace {
     /// It joins the report held before it (`XmlQuery::joins_held`).
     joins_held: bool,
-    /// Its query's ids conflict in NCBI's scope (`QueryScope::conflicted`): its `Hit`s are the
-    /// unloaded subject's (`XmlHit::unloaded`).
-    conflicted: bool,
+    /// The lookup of the report's query (its shown query's location, `HeldIter::seq_id`, of the
+    /// first held iteration: NCBI's report data holds one query) conflicts in NCBI's scope
+    /// (`QueryScope::conflicted`): its `query_id` is the location's Seq-id, without a title.
+    query_conflicted: bool,
+    /// The lookups of its Seq-aligns' query id (`HeldIter::result_id`, its own) conflict
+    /// (`QueryScope::conflicted`): its `Hit`s are the unloaded subject's (`XmlHit::unloaded`),
+    /// whose HSPs are the `catch`'s.
+    aligns_conflicted: bool,
+}
+
+impl HeldPlace {
+    // NCBI reference (598d8ae6): c++/include/algo/blast/format/data4xml2format.hpp:151-152
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:131-150, 582-596
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:443-466
+    /// The place of a `Search` of a report (`joins_held`: after the report's first) in the scope
+    /// `scope`: each `Search` looks the report's one query `query` up (its shown query's Seq-id
+    /// and `-subject` location, of the first held iteration: the report data's `m_Query`), each
+    /// HSP its own Seq-align's query id, which is its iteration's `own` (the results' query id,
+    /// whose Seq-aligns a result holds, and its location), each by
+    /// [`QueryScope::conflicted`] (cell `PC_15` of review 8 M-1 of line RG-F3 item WKF-L3, NCBI
+    /// BLAST+ 2.17.0, rc 0, twice: in a report of `lcl|5` and `lcl|"5"`, the first `Search`'s
+    /// HSPs are the `catch`'s, the second's aligned, its Seq-aligns' query id bound by the
+    /// flushing object's prefetch). The same ids look up the same answer once.
+    fn of(
+        scope: &QueryScope<'_, '_>,
+        query: [Option<&ParsedSeqId>; 2],
+        own: [Option<&ParsedSeqId>; 2],
+        joins_held: bool,
+    ) -> Self {
+        let query_conflicted = scope.conflicted(query[0], query[1]);
+        let aligns_conflicted = if own == query {
+            query_conflicted
+        } else {
+            scope.conflicted(own[0], own[1])
+        };
+        HeldPlace {
+            joins_held,
+            query_conflicted,
+            aligns_conflicted,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:750-760
@@ -3583,7 +3629,6 @@ fn write_held(
     output: &mut Output<'_>,
     diag: &mut Diag,
 ) -> Result<HitData> {
-    let conflicted = place.conflicted;
     let HeldIter {
         id,
         title,
@@ -3597,8 +3642,12 @@ fn write_held(
         ..
     } = iter;
     let xml_query = XmlQuery {
-        id: if conflicted { &fasta_id } else { &id },
-        title: if conflicted { &[] } else { &title },
+        id: if place.query_conflicted {
+            &fasta_id
+        } else {
+            &id
+        },
+        title: if place.query_conflicted { &[] } else { &title },
         len,
         stats,
         message: hits.is_empty().then_some(b"No hits found".as_slice()),
@@ -3637,7 +3686,7 @@ fn write_held(
         // Each `Hit` is dropped once written.
         for h in hits {
             let mut hit = XmlHit::of(&h.names, h.slen);
-            if conflicted {
+            if place.aligns_conflicted {
                 hit.unloaded = true;
             }
             sink.hit(&hit, |hsp_sink| {
@@ -3944,9 +3993,9 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
     /// report takes them: `Document::object`), its taxonomy notes (`taxonomy`), then its HSPs
     /// (`collect_group_hsps`). The making stops at the `Hit` that raises NCBI's exception that the
     /// report catches, its lookup's (`SubjectNames::lookup_throws`, before any HSP) or an HSP's
-    /// (`HeldHit::thrown`), as NCBI's does. `conflicted`: the query's ids conflict in NCBI's scope
-    /// (`QueryScope::conflicted`), so that its `Hit`s are the unloaded subject's (`XmlHit::unloaded`)
-    /// and read no alignment.
+    /// (`HeldHit::thrown`), as NCBI's does. `conflicted`: the lookups of its Seq-aligns' query id
+    /// conflict in NCBI's scope (`HeldPlace::aligns_conflicted`), so that its `Hit`s are the
+    /// unloaded subject's (`XmlHit::unloaded`) and read no alignment.
     fn fill_hits<'n>(
         &mut self,
         groups: &[HitGroup<'r, usize>],

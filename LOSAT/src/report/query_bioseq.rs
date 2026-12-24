@@ -4098,11 +4098,12 @@ pub trait CaughtLengthRead {
     /// record, `HeldLetters::length`, as `ParsedSubject::read_length` gives it for a sequence with
     /// parsed Seq-ids): NCBI's scope reads
     /// the length of the Bioseq that it holds for the Seq-align id, else asks its loaders in their
-    /// order, the domain database's first ([`Self::domain_length`]). Where that gives none or
-    /// `read`, `read`; else what the scope of the report's batch holds for `id` decides (`held`,
-    /// asked only then): the Bioseq that a prefetch of the batch or an earlier round's PSSM loaded
-    /// from `-db`, `read`; nothing, the domain database's length; refused in `program`'s words
-    /// where LOSAT does not tell which.
+    /// order, the domain database's first ([`Self::domain_length`]). So what the scope of the
+    /// report's batch holds for `id` comes first (`held`): the Bioseq that a prefetch of the batch
+    /// or an earlier round's PSSM loaded from `-db`, `read`, and the domain database is not asked;
+    /// else, where the domain database gives none or `read`, `read`; else, where the scope holds
+    /// nothing, the domain database's length; refused in `program`'s words where LOSAT does not
+    /// tell which.
     fn light<'i>(
         &self,
         id: &dyn Fn() -> std::borrow::Cow<'i, crate::seqid::ParsedSeqId>,
@@ -4114,11 +4115,15 @@ pub trait CaughtLengthRead {
             return Ok(read);
         }
         let id = id();
+        let held = held(&id);
+        if held == HeldBioseq::Loaded {
+            return Ok(read);
+        }
         let domain = match self.domain_length(&id, program)? {
             Some(domain) if domain != read => domain,
             _ => return Ok(read),
         };
-        match held(&id) {
+        match held {
             HeldBioseq::Loaded => Ok(read),
             HeldBioseq::Nothing => Ok(domain),
             HeldBioseq::Untold(why) => {
@@ -4295,9 +4300,10 @@ impl HeldBioseq {
     /// `fetch` reads its length (`read`: how the report reads its subjects, `None` where LOSAT
     /// does not know it; `fetch`: which rows of the report read the subject,
     /// `TabularSpec::subject_fetch`; `first_round`: the report is of its batch's first round;
-    /// `pssm_read`: an earlier round of the query read the sequence for its PSSM, as one of its
-    /// inclusion set (`IterationState::ever_found`); `before`: the prefetch that runs in the
-    /// batch's scope before the report besides its own, [`PrefetchBefore`]).
+    /// `pssm_read`: whether an earlier round of the query read the sequence for its PSSM, as one
+    /// of its inclusion set (`IterationState::ever_found`); `before`: the prefetch that runs in
+    /// the batch's scope before the report besides its own, [`PrefetchBefore`]; each of the last
+    /// two asked only where it decides).
     /// The PSSM of a round reads the aligned subject of each Hit that it includes through the
     /// run's scope (`PsiBlastComputePssmFromAlignment` takes it, and
     /// `CPsiBlastInputData::x_GetSubjectSequence` reads each subject by its Seq-align id there),
@@ -4312,13 +4318,13 @@ impl HeldBioseq {
         read: Option<crate::report::db_subject::ReportRead>,
         fetch: crate::report::tabular::SubjectFetch,
         first_round: bool,
-        pssm_read: bool,
-        before: PrefetchBefore,
+        pssm_read: impl Fn() -> bool,
+        before: impl FnOnce() -> PrefetchBefore,
     ) -> Self {
         match read {
-            _ if pssm_read => HeldBioseq::Loaded,
-            None => HeldBioseq::Untold("the query batch's prefetch is unknown"),
             Some(read) if !read.one_by_one => HeldBioseq::Loaded,
+            _ if pssm_read() => HeldBioseq::Loaded,
+            None => HeldBioseq::Untold("the query batch's prefetch is unknown"),
             Some(read) if read.prefetch_fails => {
                 HeldBioseq::Untold("the prefetch of the query batch's reported sequences fails")
             }
@@ -4328,7 +4334,7 @@ impl HeldBioseq {
             Some(_) if !first_round => HeldBioseq::Untold(
                 "the prefetch or report of an earlier round of the query batch may have loaded it",
             ),
-            Some(_) => match before {
+            Some(_) => match before() {
                 PrefetchBefore::None => HeldBioseq::Nothing,
                 PrefetchBefore::Db(db) if db.one_by_one && !db.prefetch_fails => {
                     HeldBioseq::Nothing

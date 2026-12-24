@@ -74,6 +74,20 @@ pub(crate) enum SetKey {
 }
 
 impl SetKey {
+    /// The key of a database sequence: its parsed Seq-align id (`alignment_id`), else its OID
+    /// (`oid`, asked only then): the keys of the rounds' sets (`SubjectKeys::key` of
+    /// `blastp::blast_engine::psi_round`) and of the tabular rows that look a subject up in them
+    /// (`blastp::tabular::TabularSubjects::Database`).
+    pub(crate) fn of_database(
+        alignment_id: Option<&crate::seqid::model::ParsedSeqId>,
+        oid: impl FnOnce() -> u32,
+    ) -> Self {
+        match alignment_id {
+            Some(id) => SetKey::Id(id.clone()),
+            None => SetKey::Index(oid()),
+        }
+    }
+
     /// The Seq-align id of an index key (`gnl|BL_ORD_ID|oid`, as NCBI names a database sequence
     /// without parsed Seq-ids; a `-subject` record's key is never compared with a parsed id: the
     /// keys of `-subject` records are their indices, with `-parse_deflines` too, whose reader
@@ -207,9 +221,10 @@ pub(crate) struct IterationState {
     done: u32,
     previous: InclusionSet,
     current: InclusionSet,
-    /// The union of every set that `Advance` took (`ever_found`), which NCBI's state does not
-    /// keep: shared by the state's copies (each round's `PsiRoundIo` holds one), so that a copy
-    /// does not copy its keys, and grown by the keys that a set adds alone.
+    /// The union of every set that `Advance` took before a round that follows it (`ever_found`,
+    /// whose reader is that round), which NCBI's state does not keep: shared by the state's copies
+    /// (each round's `PsiRoundIo` holds one), so that a copy does not copy its keys, and grown by
+    /// the keys that a set adds alone; the set after which no round follows adds none.
     ever: std::sync::Arc<InclusionSet>,
 }
 
@@ -258,16 +273,20 @@ impl IterationState {
     }
 
     /// `Advance` (`x_ThrowExceptionOnLogicError` is never reached: the driver advances only
-    /// while `go`).
+    /// while `go`). The union of the sets (`ever_found`) takes `set` only where another round
+    /// follows ([`Self::goes_after`]), the only round that reads it: so a run of one round, or the
+    /// last round of a run, gathers nothing.
     pub(crate) fn advance(&mut self, set: InclusionSet) {
         debug_assert!(self.go());
-        let added: Vec<SetKey> = set
-            .iter()
-            .filter(|key| !self.ever.contains(*key))
-            .cloned()
-            .collect();
-        if !added.is_empty() {
-            std::sync::Arc::make_mut(&mut self.ever).extend(added);
+        if self.goes_after(&set) {
+            let added: Vec<SetKey> = set
+                .iter()
+                .filter(|key| !self.ever.contains(*key))
+                .cloned()
+                .collect();
+            if !added.is_empty() {
+                std::sync::Arc::make_mut(&mut self.ever).extend(added);
+            }
         }
         self.previous = std::mem::replace(&mut self.current, set);
         self.done += 1;
@@ -289,7 +308,8 @@ impl IterationState {
     /// The inclusion sets of every round before the current one, joined: the subjects whose
     /// Bioseqs the PSSMs of those rounds read through the scope that the query's rounds keep
     /// (`PsiBlastComputePssmFromAlignment` reads each included Hit's aligned subject there,
-    /// `CPsiBlastInputData::x_GetSubjectSequence`).
+    /// `CPsiBlastInputData::x_GetSubjectSequence`). Read by a round that runs (`go`): after the
+    /// last `Advance` it lacks that last set ([`Self::advance`]).
     pub(crate) fn ever_found(&self) -> &InclusionSet {
         &self.ever
     }

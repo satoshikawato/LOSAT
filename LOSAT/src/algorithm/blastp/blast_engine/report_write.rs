@@ -2342,10 +2342,13 @@ pub(super) fn write_custom_tabular(
             taxonomy: &taxonomy,
             loads: view.hit_loads,
             caught: &caught,
+            // The union of the earlier rounds' sets, in a round after one with a set
+            // (`psi_found_before`), which a row looks its subject up in where that decides.
             pssm_read: view
                 .psi_found_before
                 .as_ref()
-                .map_or(&[][..], |found| found.pssm_read.as_slice()),
+                .and(reports.psi_round)
+                .map(|io| io.state.ever_found()),
             before,
             domain_loads,
             seen: listed_titles

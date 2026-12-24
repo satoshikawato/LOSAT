@@ -1130,7 +1130,7 @@ hit's row where the reports read their subjects one by one, and makes it a Biose
 prefetch loads them (`report::db_subject::HitLoads::anchored_bioseq_in`). The so pair (rows `.pf1.so.1`) is one
 Bioseq read one by one, its rows mixed, where the prefetch makes it two (rows `.so.1`); so is BLASTN's rep pair (rows
 `.pf1.rep.1`, `.rep.1`).
-One call whose query batches do both (line WPUB SORT22B; rows `db.sortjoin.tblastx.mix.b1000.1`, `.mix.b1300.1`):
+One run whose query batches do both (line WPUB SORT22B; rows `db.sortjoin.tblastx.mix.b1000.1`, `.mix.b1300.1`):
 `ids/make_sortjoin_fasta.py` also writes `ids/nsort_q4.fna`, a query without hits at `-evalue 1e-10` (q0) and three
 copies of `nsort_q.fna` (t1 to t3). With `-out` (device `out-stdout-merged`) the command line writes each query batch
 as a call of its own, and `PRE_FETCH_SEQS_LIMIT=3` with `BATCH_SIZE=1000` or `1300` leaves the prefetch of one batch
@@ -1138,8 +1138,8 @@ on (t1's or t3's): the so pair is two Bioseqs in that query and one in the other
 These rows guard that rule of one batch at a time. They do not guard the numbering of a call's reports
 (`algorithm::tblastx::database::hit_loads`, where a query without hits keeps the numbers of the queries after it): that
 can change rows only where one call writes several batches at its end (`algorithm::tblastx::report_stream::check`: a
-library call whose output is a file, that keeps the hit records, has an observer or writes several formats), and its
-guard is the unit test `a_query_without_hits_keeps_the_numbers_of_the_reports_after_it`.
+library call whose sink is a file the call creates (`OutputSink::File`), that keeps the hit records, has an observer or
+writes several formats), and its guard is the unit test `a_query_without_hits_keeps_the_numbers_of_the_reports_after_it`.
 
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then

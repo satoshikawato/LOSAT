@@ -633,6 +633,27 @@ fn record(name: &str, letters: usize) -> Vec<u8> {
     text
 }
 
+/// The zstd CLI's frame of one compressed block and a Content_Checksum (`zstd -3 --check`) of 4
+/// records `>c0` .. `>c3` of `ACGTTGCA` 100 times, 3,220 bytes; with those bytes.
+fn zstd_cli_frame() -> (Vec<u8>, Vec<u8>) {
+    let hex = concat!(
+        "28b52ffd0458150100903e63300a41434754544743410a3e",
+        "6331323304042d1f81840437244a412aae2401b5245dfc"
+    );
+    let frame = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let text = (0..4)
+        .flat_map(|i| {
+            [format!(">c{i}\n"), "ACGTTGCA".repeat(100), "\n".into()]
+                .concat()
+                .into_bytes()
+        })
+        .collect();
+    (frame, text)
+}
+
 /// `frame` (`windowed_frame`, with a 4-byte Frame_Content_Size) with a 2-byte field in place of
 /// that one, holding `field`: a content size of `field` and 256.
 fn with_two_byte_size(frame: &[u8], field: u16) -> Vec<u8> {
@@ -1149,19 +1170,6 @@ fn zstd_files_cut_short_give_what_makeblastdb_reads() {
     big.extend(b"ACGT".iter().cycle().take(250_000));
     big.push(b'\n');
     let one = record("s1", 30_000);
-    let cli = |text: &str| {
-        (0..text.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-            .collect::<Vec<u8>>()
-    };
-    let cli_text: Vec<u8> = (0..4)
-        .flat_map(|i| {
-            [format!(">c{i}\n"), "ACGTTGCA".repeat(100), "\n".into()]
-                .concat()
-                .into_bytes()
-        })
-        .collect();
     let cases: [((Vec<u8>, Vec<u8>), &[(usize, usize)]); 13] = [
         (
             frame(0, None, &[Block::Raw(&a1), Block::Raw(&a2)]),
@@ -1263,16 +1271,7 @@ fn zstd_files_cut_short_give_what_makeblastdb_reads() {
         ),
         (frame(0, None, &[Block::Raw(&one)]), &[(20_009, 20_000)]),
         (frame(0x04, None, &[Block::Raw(&one)]), &[(30_016, 30_005)]),
-        (
-            (
-                cli(concat!(
-                    "28b52ffd0458150100903e63300a41434754544743410a3e",
-                    "6331323304042d1f81840437244a412aae2401b5245dfc"
-                )),
-                cli_text,
-            ),
-            &[(45, 3220), (23, 0)],
-        ),
+        (zstd_cli_frame(), &[(45, 3220), (23, 0)]),
     ];
     for ((frame, content), cuts) in &cases {
         // The frames whole, but those given a Content_Checksum of 01 02 03 04, never read here.
@@ -1292,6 +1291,90 @@ fn zstd_files_cut_short_give_what_makeblastdb_reads() {
         assert_eq!(checked(Compression::Zstd, bytes), Ok(Vec::new()));
     }
     assert!(checked(Compression::Zstd, b"junk!").is_err());
+}
+
+// LOSAT: a later zstd frame cut short, after one or more whole frames, gives the bytes of the
+// frames before it, then those of the cut frame that libzstd gave out before the end of the file,
+// by the rule of a first frame cut short (`StreamCalls`) from where the frame starts in the file:
+// makeblastdb reads no later frame and builds the first frame's database (`PD-LOSAT-NCBI-DEFECTS`,
+// exception 7, LOSAT reads every frame), and LOSAT reads a later one as makeblastdb's calls of
+// libzstd would go on, their 16 KiB reads at the file's offsets. After frames that gave output a
+// call has 1 byte less room, so an RLE block of 30,000 bytes that ends the file gives 16,383 of
+// them where a first frame gives 16,384 (also after a skippable frame and after two frames), and
+// after a frame of no byte 16,384; a raw block cut at the file's offset 65,536 (frame offset 65,422
+// after a frame of 114 bytes) gives all but 3 bytes, 1 kept back for each 16 KiB read of the file
+// after the first output, one byte later all, and at the file's offset 131,072, in the frame's
+// second block, all but 4; a cut in a frame's header or in a block header
+// gives nothing of that frame; the zstd CLI's frame cut in its compressed block gives nothing of
+// it, cut in its Content_Checksum all of it.
+#[test]
+fn later_zstd_frames_cut_short_give_what_a_first_frame_gives_from_their_start() {
+    let raw = |blocks: &[Block]| windowed_frame(0, WINDOW_LOG_20, None, blocks);
+    let (a1, a2, b1, b2) = (
+        record("a1", 100),
+        record("a2", 100),
+        record("b1", 100),
+        record("b2", 100),
+    );
+    let frame_a1 = raw(&[Block::Raw(&a1)]).0;
+    assert_eq!(frame_a1.len(), 114);
+    let frame_a2 = raw(&[Block::Raw(&a2)]).0;
+    let empty = raw(&[Block::Raw(b"")]).0;
+    let skip4 = skippable_frame(b"skip");
+    let rle = raw(&[
+        Block::Raw(b">s1\n"),
+        Block::Rle(b'A', 30_000),
+        Block::Raw(b"\n"),
+    ]);
+    let mut big = b">r\n".to_vec();
+    big.extend(b"ACGT".iter().cycle().take(250_000));
+    big.push(b'\n');
+    let after_a1 = (frame_a1.clone(), a1.clone());
+    let cases: [((Vec<u8>, Vec<u8>), (Vec<u8>, Vec<u8>), &[(usize, usize)]); 8] = [
+        (
+            after_a1.clone(),
+            raw(&[Block::Raw(&b1), Block::Raw(&b2)]),
+            &[(137, 125), (116, 105), (114, 105), (6, 0), (5, 0), (2, 0)],
+        ),
+        (after_a1.clone(), rle.clone(), &[(17, 16_383), (18, 30_004)]),
+        (
+            ([&frame_a1[..], &frame_a2].concat(), [&a1[..], &a2].concat()),
+            rle.clone(),
+            &[(17, 16_383)],
+        ),
+        (
+            ([&frame_a1[..], &skip4].concat(), a1.clone()),
+            rle.clone(),
+            &[(17, 16_383)],
+        ),
+        ((empty, Vec::new()), rle, &[(17, 16_384)]),
+        (
+            after_a1.clone(),
+            raw(&[
+                Block::Raw(&big[..120_000]),
+                Block::Raw(&big[120_000..240_000]),
+                Block::Raw(&big[240_000..]),
+            ]),
+            &[(65_422, 65_410), (65_423, 65_414), (130_958, 130_942)],
+        ),
+        (after_a1.clone(), zstd_cli_frame(), &[(45, 3220), (23, 0)]),
+        (after_a1, raw(&[Block::Raw(&b1)]), &[(29, 20), (8, 0)]),
+    ];
+    for ((before, before_content), (frame, content), cuts) in &cases {
+        assert_eq!(
+            checked(Compression::Zstd, &[&before[..], frame].concat()),
+            Ok([&before_content[..], content].concat())
+        );
+        for &(cut, given) in *cuts {
+            assert_eq!(
+                checked(Compression::Zstd, &[&before[..], &frame[..cut]].concat()),
+                Ok([&before_content[..], &content[..given]].concat()),
+                "cut at {cut} of {} bytes after {} bytes",
+                frame.len(),
+                before.len()
+            );
+        }
+    }
 }
 
 // LOSAT: the calls of makeblastdb's stream on a frame that the file holds whole leave only the

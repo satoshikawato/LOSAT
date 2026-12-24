@@ -1114,9 +1114,17 @@ Their table (rows `db.sortjoin.<program>.so.6.qcov`, `6 std qcovs qcovus`, line 
 both on the first's rows and `N/A` on the second's: the rows keep a hit's coverage only while their Seq-align id has
 the FASTA string of the row before (`report::tabular::subject_coverage`), and the second's is `gb|JHT00001|`.
 Their query-anchored rows (rows `db.sortjoin.<program>.so.1`, `.so.3`, and `.m1.sh2.1`, `.m1.sh2.3` of the m1
-pair, line WPUB SORT15) are two sequences of the alignment: NCBI loads a Bioseq for each Seq-align id, so the
-first's rows come first and the second's after them, where copies of one record (`psort_ab`, one id) share their
-rows. BLASTN's rows hold one HSP per record, so its four rows show the same either way.
+pair, line WPUB SORT15) are two sequences of the alignment: where the prefetch loads them, NCBI loads a Bioseq for
+each Seq-align id, so the first's rows come first and the second's after them, where copies of one record
+(`psort_ab`, one id) share their rows. BLASTN's rows hold one HSP per record, so its four rows show the same either
+way.
+The same reports with the prefetch off (line WPUB SORT18; rows `db.sortjoin.<program>.pf1.*`, `PRE_FETCH_SEQS_LIMIT=1`
+in their extra_args): read one by one, NCBI's scope loads a hit by its first Seq-align id, and the other subjects
+shown in the hit are that hit's Bioseq, so their HSPs share the hit's rows: the copies of one record in three
+databases (`ids/pjoin_abc`, `ids/njoin_abc`; rows `.pf1.join.1`, `.pf1.join.3`) and the copies that `-sorthits 2`
+puts in one hit (`psort_ab`, `nsort_ab`; rows `.pf1.sh2.3`). LOSAT keeps a subject that the loads give no row of its
+own in the hit's row (`report::pairwise::SectionRows::bioseq`). The so pair (rows `.pf1.so.1`) is one Bioseq read
+one by one, its rows mixed, where the prefetch makes it two (rows `.so.1`).
 
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then

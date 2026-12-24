@@ -4453,6 +4453,103 @@ fn check_notes_one_batchs_find_of_several_queries_in_every_round() {
     }
 }
 
+// Review R4-4 of PR 2011: the first lookup of a sequence (`FirstReports`) is its Seq-align id's,
+// not its ordinal's. deltablast's `-show_domain_hits` adds the domain database to the run's scope
+// (`deltablast_app.cpp:250-257`), and its sections' checks note the domain database's sequences
+// with that database's ordinals: a domain hit `gnl|CDD|29117` (ordinal 1 of the domain database),
+// the id of query 0, is apart from the `-db` sequence `gb|AAQ00002|` of ordinal 1, which queries 1
+// and 2 (one a batch, `.1` then `.2`) find weakly. Its first report is query 1's, whose lookup
+// holds batches 0 and 1 and takes `.1`: NCBI BLAST+ 2.17.0 writes `gb|KCW91004.1|` at both
+// queries of the same form (probe `a1_it2_sdh` of `m90/fx2011ac/r44`, row
+// `db.b5psi.dl.cdd0.it2`); keyed by the ordinal, the domain hit's report made it query 0's,
+// whose batch holds no match, and LOSAT refused.
+#[test]
+fn a_domain_hit_of_a_querys_id_leaves_the_first_lookup_of_the_dbs_sequence_of_its_ordinal() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let batches = [
+        read(b">gnl|CDD|29117 domain\nMKV\n"),
+        read(b">gb|AAQ00002.1| two\nMKV\n"),
+        read(b">gb|AAQ00002.2| three\nMKV\n"),
+    ];
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+    for (start, batch) in batches.iter().enumerate() {
+        scopes.add_batch(batch, &[false], start).unwrap();
+    }
+    let queries = [
+        (believed("gnl|CDD|29117"), &b"domain"[..], 3),
+        (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
+        (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
+    ];
+    let record = records(&queries);
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(1);
+    let writers = FoundWriters {
+        search_reads: SearchReads::Deltablast,
+        ..blastp_writers(vec![FoundWriter::Xml])
+    };
+    // One call's check (`resolve_seen_queries`): its own notes, from the run's first reports.
+    let checked = |seen: &mut FoundShown, subject: &ParsedSubject, query: usize| {
+        check(
+            seen,
+            subject,
+            Named::Database(&oid),
+            (query, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &SeenRun {
+                can_show: true,
+                known: 0..usize::MAX,
+                record: &record,
+                skipped: &no_skipped,
+                protein: true,
+                writers: Some(&writers),
+                shown: Default::default(),
+                taxdb: false,
+                loads_found: false,
+                load_texts: false,
+                found: NOT_COMPARED,
+                other_batches: None,
+            },
+            "DELTABLAST",
+        )
+    };
+    for domain_first in [true, false] {
+        let mut first_reports = FirstReports::default();
+        if domain_first {
+            // Query 0's domain section: its hit of ordinal 1 has query 0's own id.
+            let mut seen = FoundShown::default();
+            let domain = db_record(&[("gnl|CDD|29117", "domain", None)]);
+            checked(&mut seen, &domain, 0).unwrap();
+            assert_eq!(
+                seen.of(0, 1).map(|bioseq| bioseq.tabular_ids()[0].clone()),
+                Some(b"gnl|CDD|29117".to_vec())
+            );
+            first_reports = seen.first_reports().clone();
+        }
+        // Query 1's `-db` call reports the sequence of ordinal 1 first.
+        let mut seen = FoundShown::default();
+        seen.with_first_reports(first_reports);
+        let subject = db_record(&[("gb|AAQ00002|", "subject", None)]);
+        let passed = checked(&mut seen, &subject, 1);
+        assert!(passed.is_ok(), "{domain_first}: {passed:?}");
+        assert_eq!(
+            seen.of(1, 1).map(|bioseq| bioseq.tabular_ids()[0].clone()),
+            Some(b"gb|AAQ00002.1|".to_vec()),
+            "{domain_first}"
+        );
+    }
+}
+
 // Decision KB-84-2011-B1 with outfmt 5 alone (no split walk): outfmt 5's scope finds a later
 // batch's query by the Seq-align id itself (`gb|AAQ00009|`, batch 3, the sequence's own record),
 // which the walk does not hold, as NCBI's scope does not at the reporting batch. The queries that

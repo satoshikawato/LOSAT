@@ -313,6 +313,9 @@ pub struct FoundShown {
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1769-1785
 // NCBI reference (598d8ae6): c++/include/objmgr/impl/scope_info.hpp:569-572
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
+// NCBI reference (598d8ae6): c++/include/objmgr/impl/scope_impl.hpp:136
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1803-1809
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:250-257
 /// The one owner of the rule by which NCBI's scope resolves a reported sequence's Seq-id: at its
 /// first lookup, and kept. NCBI BLAST+ 2.17.0 resolves a Seq-id's Bioseq when the scope first looks
 /// it up (`x_InitBioseq_Info` resolves only at its init or where `NeedsReResolve`, which holds only
@@ -323,22 +326,34 @@ pub struct FoundShown {
 /// later batches take what it resolved. outfmt 5 keeps one scope over the run's batches (each
 /// application reads one batch at a time into it); every other format's scope holds one batch
 /// (`blast_format.cpp` resets it after each batch), so there the first lookup is the batch's own.
-/// By the sequence's ordinal id, the run's earliest searched query whose report holds it
-/// (`first`); [`FoundShown::several_span`] takes the span that the scope holds at that report.
+/// By the scope's key of the sequence's Seq-align id (`ReportedKeys::own`, LOSAT's form of the
+/// handle by which the scope keeps each Seq-id's entry, `TSeq_idMap`, and looks it up,
+/// `x_GetBioseq_Info`), the run's earliest searched query whose report holds it (`first`);
+/// [`FoundShown::several_span`] takes the span that the scope holds at that report. Not by the
+/// ordinal: deltablast's `-show_domain_hits` adds the domain database to the same scope, and its
+/// sections' reports look up the domain database's sequences, whose ordinals are that database's
+/// (a domain hit whose id a query has keeps the `-db` sequence of the same ordinal from its own
+/// first lookup; NCBI BLAST+ 2.17.0 probe `a1_it2_sdh` of `m90/fx2011ac/r44`, row
+/// `db.b5psi.dl.cdd0.it2`), and two ordinals of one Seq-id share the scope's entry.
 /// One record per run: blastp's calls carry it from call to call (`RunRecords::first_reports`),
 /// the other programs' walks hold one [`FoundShown`] for their run's batches, but blastx's holds
 /// one for each of its reader batches (`ReportedSubjects` of `algorithm::blastx::database`).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FirstReports {
-    first: rustc_hash::FxHashMap<u32, usize>,
+    first: rustc_hash::FxHashMap<u64, usize>,
 }
 
 impl FirstReports {
-    /// Notes that the searched query `query` reports the sequence `ordinal`; returns the run's
-    /// earliest query noted for it so far, which is the first report of the sequence where the
-    /// walks reach the queries in order (each program's walk: by batch, and by query in a batch).
-    fn noted(&mut self, ordinal: u32, query: usize) -> usize {
-        let first = self.first.entry(ordinal).or_insert(query);
+    /// Notes that the searched query `query` reports the sequence whose reported keys are `keys`
+    /// (by its Seq-align id's own key); returns the run's earliest query noted for that id so far,
+    /// which is the first report of the sequence where the walks reach the queries in order (each
+    /// program's walk: by batch, and by query in a batch). An id without a scope key (no query's
+    /// id can be its handle) is noted nowhere: its first lookup is this report's.
+    fn noted(&mut self, keys: &crate::seqid::relation::ReportedKeys, query: usize) -> usize {
+        let Some(&key) = keys.own.first() else {
+            return query;
+        };
+        let first = self.first.entry(key).or_insert(query);
         *first = (*first).min(query);
         *first
     }
@@ -951,10 +966,10 @@ impl FoundShown {
             )
     }
 
-    /// Notes that the searched query `query` reports the sequence `ordinal`
+    /// Notes that the searched query `query` reports the sequence whose reported keys are `keys`
     /// ([`FirstReports::noted`]); returns the run's first searched query that reports it.
-    fn first_report(&mut self, ordinal: u32, query: usize) -> usize {
-        self.first_reports.noted(ordinal, query)
+    fn first_report(&mut self, keys: &crate::seqid::relation::ReportedKeys, query: usize) -> usize {
+        self.first_reports.noted(keys, query)
     }
 
     /// The run's first reports noted so far ([`FirstReports`]), which a caller whose calls each
@@ -3774,9 +3789,11 @@ pub(crate) fn check(
         }
         return Ok(());
     };
-    // The first lookup of the sequence in the run (`FirstReports`): noted at every report whose
-    // scope finds a query by its Seq-align id, read where it finds several (`several_span`).
-    let first = seen.first_report(ordinal, query);
+    // The first lookup of the sequence in the run (`FirstReports`, by that Seq-align id: a
+    // `-show_domain_hits` section's domain database sequence is apart from the `-db` sequence of
+    // its ordinal): noted at every report whose scope finds a query by its Seq-align id, read
+    // where it finds several (`several_span`).
+    let first = seen.first_report(keys, query);
     // The refusal of an earlier batch's query compares the noted Bioseq with the sequence's own
     // record in the reports that keep one batch's scope (`FoundWriters::held_effect`; the found
     // query's letters and length count as apart, as LOSAT compares none for such a find). A

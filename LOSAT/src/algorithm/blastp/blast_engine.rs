@@ -11052,7 +11052,9 @@ struct RunRecords {
     refusable: bool,
     /// The run's first reports of the sequences that its scope finds as queries
     /// (`query_bioseq::FirstReports`), which each call's walk reads and adds to
-    /// (`resolve_seen_queries`): psiblast's and deltablast's rounds search one query a call.
+    /// (`resolve_seen_queries`): psiblast's and deltablast's rounds search one query a call, and
+    /// deltablast's `-show_domain_hits` sections, of the same scope, add their domain database's
+    /// sequences (by Seq-align id, apart from the `-db` sequences of the same ordinals).
     first_reports: std::sync::Mutex<crate::report::query_bioseq::FirstReports>,
 }
 

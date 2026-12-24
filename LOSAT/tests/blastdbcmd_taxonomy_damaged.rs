@@ -258,7 +258,7 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("r_badroot", Ncbi::Warns),
     ("r_root_over", Ncbi::Warns),
     ("r_table", Ncbi::Malformed),
-    // root page 0: NCBI never ends; LOSAT stops, `PD-LOSAT-NCBI-DEFECTS exception #9999` (Owner
+    // root page 0: NCBI never ends; LOSAT stops, `PD-LOSAT-NCBI-DEFECTS exception #2321` (Owner
     // 2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXROOT0=A)
     ("r_zero", Ncbi::Malformed),
     // a row whose name is NULL, with a NULL `sql`, fails the load

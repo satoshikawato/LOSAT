@@ -98,7 +98,7 @@
 //!   LOSAT expands the taxids; where the damage reaches the end of the text of the index
 //!   `TaxidInfoCompositeIdx_parent` (the characters [`INDEX_DEF_END`] tests, white space, quotes
 //!   and letter case aside), it expands them through the table plan. The files NCBI distributes do
-//!   not show the difference. An approved difference: `PD-LOSAT-NCBI-DEFECTS #9999` (Owner
+//!   not show the difference. An approved difference: `PD-LOSAT-NCBI-DEFECTS #2321` (Owner
 //!   2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXSQL-PARSE=C).
 //! * A database in WAL mode (header bytes 18/19 equal 2) is refused: the
 //!   write-ahead log is a second file this reader does not see.
@@ -114,7 +114,7 @@
 //!   is a row of `TaxidInfo` finds that taxid as its own child again and again under SQLite, so
 //!   NCBI never finishes; LOSAT fails the query as a damaged file ("\[11\] database disk image is
 //!   malformed"). A taxid that is not a row there has no descendants, in NCBI as here.
-//!   `PD-LOSAT-NCBI-DEFECTS exception #9999` (Owner 2026-12-24 09:4x JST 「すべて推奨通り」:
+//!   `PD-LOSAT-NCBI-DEFECTS exception #2321` (Owner 2026-12-24 09:4x JST 「すべて推奨通り」:
 //!   Q-TAXROOT0=A).
 //! * SQLite's comparison of an index record with the taxid reads the bytes of its first column
 //!   without a test that they lie within the record. Past the record, a record read whole into

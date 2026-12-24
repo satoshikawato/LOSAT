@@ -3362,13 +3362,18 @@ struct XFlatTableVectors<H = i32> {
     pv: Vec<u32>,
 }
 
-impl<H> XFlatTableVectors<H> {
-    /// Of a table's vectors, those an arena would keep (`x_take_arena_sized`), taken; the others
-    /// stay with the caller, which drops them.
+impl<H: XPooledOffset> XFlatTableVectors<H> {
+    /// Of a table's vectors, those an arena would keep (`x_take_arena_sized`), and the hits where
+    /// the pool keeps them whatever their size (`XPooledOffset::KEEPS_MAPPED_HITS`), taken; the
+    /// others stay with the caller, which drops them.
     fn arena_sized(starts: &mut Vec<u32>, hits: &mut Vec<H>, pv: &mut Vec<u32>) -> Self {
         Self {
             starts: x_take_arena_sized(starts),
-            hits: x_take_arena_sized(hits),
+            hits: if H::KEEPS_MAPPED_HITS {
+                std::mem::take(hits)
+            } else {
+                x_take_arena_sized(hits)
+            },
             pv: x_take_arena_sized(pv),
         }
     }
@@ -3413,16 +3418,31 @@ static X_NARROW_FLAT_TABLES: Mutex<XFlatPool<u16>> = Mutex::new(XFlatPool {
 
 /// The pool of the tables of query offsets `Self`.
 trait XPooledOffset: Sized + 'static {
+    /// Whether the pool keeps a table's hits whatever their size, also those glibc maps whatever
+    /// its threshold (which `x_take_arena_sized` leaves to be freed with the table).
+    const KEEPS_MAPPED_HITS: bool;
     fn x_pool() -> &'static Mutex<XFlatPool<Self>>;
 }
 
 impl XPooledOffset for i32 {
+    const KEEPS_MAPPED_HITS: bool = false;
     fn x_pool() -> &'static Mutex<XFlatPool<Self>> {
         &X_FLAT_TABLES
     }
 }
 
+// No NCBI counterpart: memory only (line RG item X M8-FIX-W6HSAP, F2); it changes no value NCBI
+// computes. BLASTX's `u16` fill (`x_bx_buckets_with`) pays for the pages of hits it makes anew by
+// returning its chunks' full blocks (`XHitsDebt`, `XBucketChunks::release_group`), and the run's
+// next build, which takes the same arena from `X_BX_ARENAS`, faults those blocks again. Hits freed
+// with their table (glibc maps them from 32 MiB on) were made anew by every build of a run between
+// that size and the arenas' idle bound (14-16.3 M appends a build at 1-2 threads: +30-40 % minor
+// faults, +0.45-0.81 s system time a run, 3-5 % of the wall time). Kept, the next build lends
+// them, makes no hits anew and returns no block: it faults again neither the kept hits nor the
+// arena, and holds both at its peak, as without the return; the first build of a run, or one with more hits
+// than those kept, still returns them.
 impl XPooledOffset for u16 {
+    const KEEPS_MAPPED_HITS: bool = true;
     fn x_pool() -> &'static Mutex<XFlatPool<Self>> {
         &X_NARROW_FLAT_TABLES
     }

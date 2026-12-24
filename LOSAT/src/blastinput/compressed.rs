@@ -784,10 +784,16 @@ enum ZstdState {
     Between,
     /// A skippable frame: so many bytes of it are still to pass over.
     Skip(u64),
-    /// Inside a frame, up to its first block: the bytes ruzstd lets out are given out, then the
-    /// block is gathered. A frame whose first block is its last ends here; ruzstd has finished
-    /// it with that block. One whose first block is not goes on in `Finishing`, then `Blocks`.
+    /// Inside a frame whose header is read, up to its first block, which is gathered and decoded
+    /// (`ZstdFrames::frames`). A frame whose first block is its last goes on in `OneBlock`; one
+    /// whose first block is not, in `Finishing`, then `Blocks`.
     Frame,
+    /// The current frame's first block was its last: ruzstd has finished the frame with it. Its
+    /// bytes are given out (`ZstdFrames::give_finished`), then its end is checked
+    /// (`ZstdFrames::check_frame`) and the next frame's header read. The state is the result of
+    /// that block's decoding (`decode_blocks`), which the step does not ask ruzstd again
+    /// (`is_finished`, `can_collect`).
+    OneBlock,
     /// The first block of the current frame is decoded and is not the frame's last, its 3-byte
     /// header `header`, `used` bytes with it: `unit` holds `FINISHED`, which ruzstd decodes next,
     /// then `ZstdFrames::calls` takes the frame from its start up to that block
@@ -1328,7 +1334,7 @@ impl ZstdFrames {
     /// size is unknown only where the header has no field), 941-944 (a frame read in one pass)
     /// and 1262-1266 (the streaming decoder): a known size is compared at the frame's end
     ///
-    /// Inlined into both ends of a frame (`ZstdState::Frame`, `ZstdState::Blocks`): out of line,
+    /// Inlined into both ends of a frame (`ZstdState::OneBlock`, `ZstdState::Blocks`): out of line,
     /// its call cost each frame (measured).
     #[inline(always)]
     fn check_frame(&self) -> io::Result<()> {
@@ -1433,6 +1439,21 @@ impl ZstdFrames {
             return Ok(0);
         }
         let count = self.decoder.read(&mut out[..ready])?;
+        self.produced += count as u64;
+        Ok(count)
+    }
+
+    /// The bytes the decoder holds of a frame whose first block was its last, which finished it
+    /// (`ZstdState::OneBlock`), into `out` as far as it reaches. ruzstd's `read` gives all the
+    /// bytes of a finished frame as far as `out` reaches, and none once they are given out
+    /// (`out` is never empty, `Inflater::step`), so such a frame needs no call of
+    /// `can_collect`: its 3 calls a frame cost some 25 instructions each (measured).
+    ///
+    /// ruzstd 0.9.1 reference: src/decoding/frame_decoder.rs:615-627 (`read`: a finished frame
+    /// is read with `read_all`), src/decoding/decode_buffer.rs:241-251 (`read_all`: the smaller
+    /// of the bytes held and the target's length).
+    fn give_finished(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let count = self.decoder.read(out)?;
         self.produced += count as u64;
         Ok(count)
     }
@@ -1549,8 +1570,9 @@ impl ZstdFrames {
     /// One `Inflater::step` of a `.zst` file: the frames, skippable frames and blocks up to the
     /// first output, the end of the file, or the end of `input` (all of it taken). The calls of
     /// ruzstd and their order are those of a reader on a source: `reset` at each frame (a
-    /// skippable frame passed over), then for each block the bytes it lets out (`can_collect`,
-    /// `read`), `check_frame` when the frame is finished, else `decode_blocks` of one block.
+    /// skippable frame passed over), `decode_blocks` of one block at a time, after each the bytes
+    /// it lets out (`read`; before the frame's last block as far as `can_collect` gives,
+    /// `give_out`), and `check_frame` once the frame is finished and its bytes are given out.
     fn step(&mut self, input: &[u8], at_end: bool, out: &mut [u8]) -> io::Result<Progress> {
         let progress = self.frames(input, at_end, out)?;
         self.offset += progress.taken as u64;
@@ -1560,15 +1582,17 @@ impl ZstdFrames {
 
     /// `step` but the counts of the file's bytes taken and given out (`offset`, `written`).
     ///
-    /// Each turn of the loop reads the state once. An arm returns, turns again (`continue`),
-    /// breaks to the decoding of a later block of the current frame (`decode_later_block`, after
-    /// the `match`) with the bytes the decoder holds before that block, or, where no frame is
-    /// begun or a frame or a skippable frame has ended, goes on below the `match` to the next
-    /// frame's header, without another turn. A frame's first block is decoded in its own arm
-    /// (`ZstdState::Frame`): a frame whose first block is its last, held whole by the file, does
-    /// there only what it did before the end of the file was read as makeblastdb reads it, and the
-    /// model of libzstd's calls (`calls`) begins only after a first block that is not the last, or
-    /// at the end of the file. Every frame and input, no size rule.
+    /// Each turn of the loop reads the state once. An arm returns, turns again (`continue`), breaks
+    /// to the decoding of the current frame's first block (`first_block`, after the code of the
+    /// next frame's header) or of a later block (`decode_later_block`, after that) with the bytes
+    /// the decoder holds before it, or, where no frame is begun or a frame or a skippable frame has
+    /// ended, goes on below the `match` to the next frame's header, without another turn; a frame's
+    /// header read goes on to its first block, also without a turn. A frame whose first block is
+    /// its last, held whole by the file, does there only what it did before the end of the file was
+    /// read as makeblastdb reads it, its bytes given out from there (`give_finished`) and its end
+    /// checked in the next step (`ZstdState::OneBlock`), and the model of libzstd's calls (`calls`)
+    /// begins only after a first block that is not the last, or at the end of the file. Every frame
+    /// and input, no size rule.
     fn frames(&mut self, input: &[u8], at_end: bool, out: &mut [u8]) -> io::Result<Progress> {
         let mut taken = 0;
         'turn: loop {
@@ -1577,154 +1601,135 @@ impl ZstdFrames {
             // uses: a copy of the whole state at each turn of the loop cost each frame some 27
             // instructions (measured).
             let before = 'decode_later_block: {
-                match self.state {
-                    ZstdState::Between => {}
-                    ZstdState::Skip(left) => {
-                        let count =
-                            (input.len() - taken).min(usize::try_from(left).unwrap_or(usize::MAX));
-                        taken += count;
-                        let left = left - count as u64;
-                        if left > 0 {
-                            // A skippable frame cut short gives nothing, as libzstd gives nothing
-                            // of it (`StreamCalls`).
-                            if at_end {
-                                return Ok(Progress::ended(taken));
-                            }
-                            self.state = ZstdState::Skip(left);
-                            return Ok(Progress::more(taken));
-                        }
-                    }
-                    ZstdState::OnePass {
-                        requested,
-                        max,
-                        mut end,
-                        mut last,
-                    } => {
-                        // LOSAT: makeblastdb's one pass (`ZSTD_ONE_PASS_LIMIT`), on every frame
-                        // from its own start. The frame is gathered as far as its header and block
-                        // headers give its bytes (`walk_frame`), and no further: the bytes after it
-                        // stay in the input, where the next frame, skippable or not, or the end of
-                        // the file is read as after any frame (`ZstdFrames::unit`). A frame that
-                        // ends within `ZSTD_ONE_PASS_LIMIT` bytes and within the file is read with
-                        // its header made Single_Segment (the Window_Descriptor dropped; the
-                        // Frame_Content_Size field, present, keeps its width), so that ruzstd's
-                        // window, and the largest block, is the frame's content size. A frame that
-                        // does not, or whose bytes ruzstd would refuse (`walk_frame`), keeps the
-                        // window's refusal, before any of its bytes are given out. makeblastdb
-                        // reads only the first frame (`PD-LOSAT-NCBI-DEFECTS`, exception 7); LOSAT
-                        // reads each later one by the same rule.
-                        let whole = loop {
-                            let Some(walked) = walk_frame(&self.unit, end, last) else {
-                                break false;
-                            };
-                            (end, last) = walked;
-                            // The frame's end, or the next block header.
-                            let want = if last { end } else { end + 3 };
-                            if want > ZSTD_ONE_PASS_LIMIT {
-                                break false;
-                            }
-                            if self.unit.len() >= want {
-                                break true;
-                            }
-                            if self.gather(input, &mut taken, |_| want).is_none() {
+                'first_block: {
+                    match self.state {
+                        ZstdState::Between => {}
+                        ZstdState::Skip(left) => {
+                            let count = (input.len() - taken)
+                                .min(usize::try_from(left).unwrap_or(usize::MAX));
+                            taken += count;
+                            let left = left - count as u64;
+                            if left > 0 {
+                                // A skippable frame cut short gives nothing, as libzstd gives
+                                // nothing of it (`StreamCalls`).
                                 if at_end {
-                                    // The end of the file.
+                                    return Ok(Progress::ended(taken));
+                                }
+                                self.state = ZstdState::Skip(left);
+                                return Ok(Progress::more(taken));
+                            }
+                        }
+                        ZstdState::OnePass {
+                            requested,
+                            max,
+                            mut end,
+                            mut last,
+                        } => {
+                            // LOSAT: makeblastdb's one pass (`ZSTD_ONE_PASS_LIMIT`), on every frame
+                            // from its own start. The frame is gathered as far as its header and
+                            // block headers give its bytes (`walk_frame`), and no further: the
+                            // bytes after it stay in the input, where the next frame, skippable or
+                            // not, or the end of the file is read as after any frame
+                            // (`ZstdFrames::unit`). A frame that ends within `ZSTD_ONE_PASS_LIMIT`
+                            // bytes and within the file is read with its header made Single_Segment
+                            // (the Window_Descriptor dropped; the Frame_Content_Size field,
+                            // present, keeps its width), so that ruzstd's window, and the largest
+                            // block, is the frame's content size. A frame that does not, or whose
+                            // bytes ruzstd would refuse (`walk_frame`), keeps the window's refusal,
+                            // before any of its bytes are given out. makeblastdb reads only the
+                            // first frame (`PD-LOSAT-NCBI-DEFECTS`, exception 7); LOSAT reads each
+                            // later one by the same rule.
+                            let whole = loop {
+                                let Some(walked) = walk_frame(&self.unit, end, last) else {
+                                    break false;
+                                };
+                                (end, last) = walked;
+                                // The frame's end, or the next block header.
+                                let want = if last { end } else { end + 3 };
+                                if want > ZSTD_ONE_PASS_LIMIT {
                                     break false;
                                 }
-                                self.state = ZstdState::OnePass {
-                                    requested,
-                                    max,
-                                    end,
-                                    last,
-                                };
-                                return Ok(Progress::more(taken));
-                            }
-                        };
-                        if !whole {
-                            return Err(invalid_zstd(
-                                ruzstd::decoding::errors::FrameDecoderError::WindowSizeTooBig {
-                                    requested,
-                                    max,
-                                },
-                            ));
-                        }
-                        // The frame's header, made Single_Segment, is read below as the next.
-                        self.unit[4] |= 0x20;
-                        self.unit.remove(5);
-                    }
-                    ZstdState::Frame => {
-                        if self.decoder.can_collect() > 0 {
-                            let count = self.decoder.read(out)?;
-                            self.produced += count as u64;
-                            return Ok(Progress::written(taken, count));
-                        }
-                        if !self.decoder.is_finished() {
-                            // The frame's first block: the call of ruzstd's `decode_blocks` on it
-                            // (`decode_block`). A first block that is the frame's last finishes
-                            // the frame, and its bytes are given out in the next turn; one that
-                            // is not begins `calls` from the frame's start (`more_blocks`), its
-                            // 3-byte header read only then.
-                            let checksum = self.checksum;
-                            let Some((finished, used, gathered)) = self.decode_unit(
-                                input,
-                                &mut taken,
-                                |unit| block_len(unit, checksum),
-                                decode_block,
-                            ) else {
-                                if at_end {
-                                    self.cut(ZstdState::Frame, taken);
-                                    continue 'turn;
+                                if self.unit.len() >= want {
+                                    break true;
                                 }
-                                return Ok(Progress::more(taken));
+                                if self.gather(input, &mut taken, |_| want).is_none() {
+                                    if at_end {
+                                        // The end of the file.
+                                        break false;
+                                    }
+                                    self.state = ZstdState::OnePass {
+                                        requested,
+                                        max,
+                                        end,
+                                        last,
+                                    };
+                                    return Ok(Progress::more(taken));
+                                }
                             };
-                            if !finished.map_err(invalid_zstd)? {
-                                if let Some(header) = block_head(input, taken, used, gathered) {
-                                    self.more_blocks(header, used, taken);
-                                }
+                            if !whole {
+                                return Err(invalid_zstd(
+                                    ruzstd::decoding::errors::FrameDecoderError::WindowSizeTooBig {
+                                        requested,
+                                        max,
+                                    },
+                                ));
                             }
-                            continue 'turn;
+                            // The frame's header, made Single_Segment, is read below as the next.
+                            self.unit[4] |= 0x20;
+                            self.unit.remove(5);
                         }
-                        self.check_frame()?;
+                        // The frame's header is read in an earlier step, its first block not
+                        // yet whole there.
+                        ZstdState::Frame => break 'first_block,
+                        ZstdState::OneBlock => {
+                            let count = self.give_finished(out)?;
+                            if count > 0 {
+                                return Ok(Progress::written(taken, count));
+                            }
+                            self.check_frame()?;
+                        }
+                        ZstdState::Blocks => {
+                            // The frame's bytes but its window, all of them after its last block.
+                            let count =
+                                self.give_out(out, if self.last { 0 } else { self.window })?;
+                            if count > 0 {
+                                return Ok(Progress::written(taken, count));
+                            }
+                            if !self.last {
+                                break 'decode_later_block self.decoder.can_collect();
+                            }
+                            self.check_frame()?;
+                        }
+                        ZstdState::Finishing { .. } => break 'decode_later_block 0,
+                        ZstdState::CutBlock { before, .. } => break 'decode_later_block before,
+                        ZstdState::Cut { lost } => {
+                            let count = self.give_out(out, lost)?;
+                            return Ok(if count > 0 {
+                                Progress::written(taken, count)
+                            } else {
+                                Progress::ended(taken)
+                            });
+                        }
                     }
-                    ZstdState::Blocks => {
-                        // The frame's bytes but its window, all of them after its last block.
-                        let count = self.give_out(out, if self.last { 0 } else { self.window })?;
-                        if count > 0 {
-                            return Ok(Progress::written(taken, count));
-                        }
-                        if !self.last {
-                            break 'decode_later_block self.decoder.can_collect();
-                        }
-                        self.check_frame()?;
-                    }
-                    ZstdState::Finishing { .. } => break 'decode_later_block 0,
-                    ZstdState::CutBlock { before, .. } => break 'decode_later_block before,
-                    ZstdState::Cut { lost } => {
-                        let count = self.give_out(out, lost)?;
-                        return Ok(if count > 0 {
-                            Progress::written(taken, count)
-                        } else {
+                    // The next frame's header, skippable or not. The state is set to `Between` only
+                    // where the step returns here, at the end of the input; a header read sets the
+                    // state of what it begins, and an error ends the inflation, whatever the state
+                    // (`Inflater::step` gives it again at every later step).
+                    if self.unit.is_empty() && taken == input.len() {
+                        self.state = ZstdState::Between;
+                        return Ok(if at_end {
                             Progress::ended(taken)
+                        } else {
+                            Progress::more(taken)
                         });
                     }
-                }
-                // The next frame's header, skippable or not. The state is set to `Between` only
-                // where the step returns here, at the end of the input; a header read sets the
-                // state of what it begins, and an error ends the inflation, whatever the state
-                // (`Inflater::step` gives it again at every later step).
-                if self.unit.is_empty() && taken == input.len() {
-                    self.state = ZstdState::Between;
-                    return Ok(if at_end {
-                        Progress::ended(taken)
-                    } else {
-                        Progress::more(taken)
-                    });
-                }
-                let first = !self.reserved;
-                let (result, descriptor, one_pass) =
-                    match self.decode_unit(input, &mut taken, frame_header_len, |decoder, bytes| {
-                        read_header(first, decoder, bytes)
-                    }) {
+                    let first = !self.reserved;
+                    let (result, descriptor, one_pass) = match self.decode_unit(
+                        input,
+                        &mut taken,
+                        frame_header_len,
+                        |decoder, bytes| read_header(first, decoder, bytes),
+                    ) {
                         Some((Ok(unit), ..)) => unit,
                         Some((Err(refused), ..)) => return Err(refused.into()),
                         None => {
@@ -1738,43 +1743,78 @@ impl ZstdFrames {
                             return Ok(Progress::more(taken));
                         }
                     };
-                match (result, one_pass) {
-                    (Ok(()), _) => {
-                        self.reserved = true;
-                        self.state = ZstdState::Frame;
-                        self.checksum = descriptor & 0x04 != 0;
-                        self.descriptor = descriptor;
-                        self.produced = 0;
+                    match (result, one_pass) {
+                        (Ok(()), _) => {
+                            self.reserved = true;
+                            self.state = ZstdState::Frame;
+                            self.checksum = descriptor & 0x04 != 0;
+                            self.descriptor = descriptor;
+                            self.produced = 0;
+                        }
+                        (
+                            Err(ruzstd::decoding::errors::FrameDecoderError::ReadFrameHeaderError(
+                                ruzstd::decoding::errors::ReadFrameHeaderError::SkipFrame {
+                                    length,
+                                    ..
+                                },
+                            )),
+                            _,
+                        ) => {
+                            self.state = ZstdState::Skip(u64::from(length));
+                            continue 'turn;
+                        }
+                        (
+                            Err(ruzstd::decoding::errors::FrameDecoderError::WindowSizeTooBig {
+                                requested,
+                                max,
+                            }),
+                            Some(frame),
+                        ) => {
+                            // The frame from its start, its header first: `unit` holds no byte
+                            // after the header that ruzstd read (`ZstdFrames::unit`).
+                            debug_assert!(self.unit.is_empty());
+                            self.state = ZstdState::OnePass {
+                                requested,
+                                max,
+                                end: frame.len(),
+                                last: false,
+                            };
+                            self.unit = frame;
+                            continue 'turn;
+                        }
+                        (Err(error), _) => return Err(invalid_zstd(error)),
                     }
-                    (
-                        Err(ruzstd::decoding::errors::FrameDecoderError::ReadFrameHeaderError(
-                            ruzstd::decoding::errors::ReadFrameHeaderError::SkipFrame {
-                                length,
-                                ..
-                            },
-                        )),
-                        _,
-                    ) => self.state = ZstdState::Skip(u64::from(length)),
-                    (
-                        Err(ruzstd::decoding::errors::FrameDecoderError::WindowSizeTooBig {
-                            requested,
-                            max,
-                        }),
-                        Some(frame),
-                    ) => {
-                        // The frame from its start, its header first: `unit` holds no byte
-                        // after the header that ruzstd read (`ZstdFrames::unit`).
-                        debug_assert!(self.unit.is_empty());
-                        self.state = ZstdState::OnePass {
-                            requested,
-                            max,
-                            end: frame.len(),
-                            last: false,
-                        };
-                        self.unit = frame;
-                    }
-                    (Err(error), _) => return Err(invalid_zstd(error)),
                 }
+                // The frame's first block, right after its header or in a later step: the call of
+                // ruzstd's `decode_blocks` on it (`decode_block`). A first block that is the
+                // frame's last finishes the frame (`ZstdState::OneBlock`), and its bytes are given
+                // out from here, its end in the next step; one that is not begins `calls` from
+                // the frame's start (`more_blocks`), its 3-byte header read only then.
+                let checksum = self.checksum;
+                let Some((finished, used, gathered)) = self.decode_unit(
+                    input,
+                    &mut taken,
+                    |unit| block_len(unit, checksum),
+                    decode_block,
+                ) else {
+                    if at_end {
+                        self.cut(ZstdState::Frame, taken);
+                        continue 'turn;
+                    }
+                    return Ok(Progress::more(taken));
+                };
+                if !finished.map_err(invalid_zstd)? {
+                    if let Some(header) = block_head(input, taken, used, gathered) {
+                        self.more_blocks(header, used, taken);
+                    }
+                    continue 'turn;
+                }
+                self.state = ZstdState::OneBlock;
+                let count = self.give_finished(out)?;
+                if count > 0 {
+                    return Ok(Progress::written(taken, count));
+                }
+                // A frame of no byte: its end in the next turn.
                 continue 'turn;
             };
             // A later block of the current frame, the call of ruzstd's `decode_blocks` on a block

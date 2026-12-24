@@ -50,6 +50,7 @@ use crate::report::archive::read::{seq_align_id, Stop};
 use crate::report::db_subject::{pass_pieces, HitLoad, LoadsBefore, ParsedSubject, ScopeWalk};
 use crate::report::defline::BioseqTitles;
 use crate::report::query_anchored::aln_vec::AlnMap;
+use crate::report::serial::asn_types::read::SeqIdsRead;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign::Strand;
@@ -137,6 +138,9 @@ pub(super) struct ObjectInputs<'a> {
     /// no database name (`x_CreateSubjectBioseq`'s static `subj_index`: `-subject` archives with
     /// `BL2SEQ_LEGACY` set), kept across the objects.
     pub(super) subject_index: &'a std::cell::Cell<u32>,
+    /// What the reader saw of the object's Seq-ids (`archive::read::Search::seq_ids`), which
+    /// [`load_names`] asks before it walks the Seq-aligns' ids.
+    pub(super) seq_ids: SeqIdsRead,
 }
 
 impl ObjectInputs<'_> {
@@ -1066,22 +1070,27 @@ fn start_handles(
 /// subject's id of a Seq-align of the sets `sets` of `alignments`. Such a lookup weak-matches
 /// across every text tree of NCBI's one Seq-id mapper, each giving its name alone unless it holds
 /// an unpacked accession of that prefix then (line RG-KB item 12i-d2). One test per id, and none
-/// without a database.
+/// without a database. The Seq-aligns' ids are the object's: they are walked only where the
+/// reader saw a `pir` or `prf` Seq-id in it (`seq_ids`, `SeqIdsRead::pir_or_prf`), which no other
+/// object does; a query location's ids are its database sequence's (`database_query`), each
+/// tested.
 pub(super) fn load_names(
     database: bool,
     queries: &[QueryEntry<'_>],
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
+    seq_ids: SeqIdsRead,
 ) -> bool {
     database
         && (queries
             .iter()
             .flat_map(|query| &query.located_ids)
             .any(asks_name_blockers)
-            || sets
-                .iter()
-                .flat_map(|set| iter_set(&alignments[set.clone()], false))
-                .any(|align| (0..2).any(|row| align.seq_id(row).is_ok_and(asks_name_blockers))))
+            || seq_ids.pir_or_prf()
+                && sets
+                    .iter()
+                    .flat_map(|set| iter_set(&alignments[set.clone()], false))
+                    .any(|align| (0..2).any(|row| align.seq_id(row).is_ok_and(asks_name_blockers))))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:231-246
@@ -1252,7 +1261,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         sets: &[std::ops::Range<usize>],
         alignments: &[V<'_>],
     ) -> ScopeBioseqs<'b, 'r> {
-        let load_names = load_names(inputs.database.is_some(), queries, sets, alignments);
+        let load_names = load_names(
+            inputs.database.is_some(),
+            queries,
+            sets,
+            alignments,
+            inputs.seq_ids,
+        );
         Self::new(queries, subjects, inputs.loaders, load_names)
     }
 
@@ -2753,6 +2768,12 @@ pub(super) struct Subjects<'db> {
     /// The subjects that `index_unread` admitted, whose load neither the loaders nor the handles
     /// have noted: their first read notes it (`subject_index`).
     unnoted: FxHashSet<usize>,
+    /// Whether a Seq-align subject id found a database subject made for another id
+    /// (`ParsedSubject::alignment_id`, `subject_index`): only then can a hit's description line
+    /// be another than the one of the subject kept for its sequence
+    /// (`ParsedSubject::describes_hit_of`, true for the subject's own id), which the pairwise
+    /// report refuses (`pairwise::refuse_hit_of_another_line`).
+    other_ids: bool,
 }
 
 impl<'db> Subjects<'db> {
@@ -2760,6 +2781,12 @@ impl<'db> Subjects<'db> {
     /// Bioseq: `source_facts`).
     pub(super) fn nucleotide(&self, s_idx: usize) -> bool {
         self.facts[s_idx].0
+    }
+
+    /// Whether a Seq-align subject id found a database subject made for another id: when not,
+    /// every hit's id is its subject's own (`other_ids`).
+    pub(super) fn found_by_other_ids(&self) -> bool {
+        self.other_ids
     }
 
     /// The subject index of the Seq-align subject id `id` where an id equal to it was found
@@ -2833,7 +2860,7 @@ impl<'db> Subjects<'db> {
         let (source, _) = inputs
             .loaders
             .unregistered(|| self.source_of(inputs, scope, id))?;
-        let index = self.subject_index(inputs, scope, source, Note::Unread)?;
+        let index = self.subject_index(inputs, scope, id, source, Note::Unread)?;
         self.unread_at.insert(id.clone(), index);
         Ok(index)
     }
@@ -3100,7 +3127,7 @@ impl<'db> Subjects<'db> {
         load_noted: bool,
     ) -> Result<usize> {
         let note = if load_noted { Note::Noted } else { Note::Load };
-        let index = self.subject_index(inputs, scope, source, note)?;
+        let index = self.subject_index(inputs, scope, id, source, note)?;
         let key_at = self.keys.len();
         self.key_at.insert(id.clone(), key_at);
         self.keys.push((id.clone(), index));
@@ -3111,11 +3138,13 @@ impl<'db> Subjects<'db> {
     /// The subject index of the sequence `source`: a database sequence that no subject is yet is
     /// a load of the object, in the order of NCBI's loads (`LoaderRun::note_source`), whose
     /// handles the scope notes as `note` says; a subject that `index_unread` admitted is loaded
-    /// at its first read.
+    /// at its first read. The Seq-align subject id `id` that found `source` is noted where it is
+    /// not the subject's own (`other_ids`).
     fn subject_index(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
         source: SubjectSource,
         note: Note,
     ) -> Result<usize> {
@@ -3124,7 +3153,7 @@ impl<'db> Subjects<'db> {
             if note != Note::Unread && !self.unnoted.is_empty() && self.unnoted.remove(&index) {
                 Self::note(inputs, scope, &self.sources[index], note);
             }
-            return Ok(index);
+            return Ok(self.found_by(index, id));
         }
         let facts = source_facts(inputs, scope, &source)?;
         match note {
@@ -3139,7 +3168,20 @@ impl<'db> Subjects<'db> {
         self.by_sequence.insert(sequence, self.sources.len());
         self.sources.push(source);
         self.facts.push(facts);
-        Ok(self.sources.len() - 1)
+        Ok(self.found_by(self.sources.len() - 1, id))
+    }
+
+    /// The subject index `index`, which the Seq-align subject id `id` found: noted in
+    /// `other_ids` where it is a database subject made for another id.
+    fn found_by(&mut self, index: usize, id: &ParsedSeqId) -> usize {
+        if let SubjectSource::Database {
+            header: ReportedHeader::Parsed(subject),
+            ..
+        } = &self.sources[index]
+        {
+            self.other_ids |= subject.alignment_id() != id;
+        }
+        index
     }
 
     /// The load of the subject `source` in the loaders and, as `note` says, its ids in the
@@ -4878,7 +4920,7 @@ pub(super) fn located_loads(
     queries: &[QueryEntry<'_>],
     subjects: &[Bioseq<'_>],
 ) -> Result<(Vec<usize>, Vec<u8>)> {
-    let load_names = load_names(inputs.database.is_some(), queries, &[], &[]);
+    let load_names = load_names(inputs.database.is_some(), queries, &[], &[], inputs.seq_ids);
     let scope = ScopeBioseqs::new(queries, subjects, inputs.loaders, load_names);
     let mut lookups = QueryLookups::new();
     let mut found = Subjects::default();

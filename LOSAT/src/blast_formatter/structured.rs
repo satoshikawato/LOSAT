@@ -66,6 +66,7 @@ use crate::report::pairwise::Ancillary;
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_warnings::{HitPosts, PartCarry};
 use crate::report::record::ProgramType;
+use crate::report::serial::asn_types::read::SeqIdsRead;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign::Strand;
@@ -499,6 +500,8 @@ pub(super) struct ObjectArgs<'a> {
     /// The run's index of outfmt 7's subjects (`tabular::ObjectInputs::subject_index`), which the
     /// scope's inputs carry.
     pub(super) subject_index: &'a std::cell::Cell<u32>,
+    /// What the reader saw of the object's Seq-ids (`tabular::ObjectInputs::seq_ids`).
+    pub(super) seq_ids: SeqIdsRead,
 }
 
 /// Publication reference string by BLAST task (`s_GetBlastPublication`).
@@ -875,6 +878,7 @@ impl Document {
             loaders: args.loaders,
             iteration: args.iteration,
             subject_index: args.subject_index,
+            seq_ids: args.seq_ids,
         };
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
         // The queries of a `seq-loc-list` are the sequences that NCBI's scope gives for their
@@ -954,8 +958,13 @@ impl Document {
         // before the object's first byte where none (`shown_or_refused`), of one ask of each
         // query's ids (`QueryEntry::seq_ids`): object 1's query Bioseqs' as `open` asked them
         // (`Obj1Queries`), else as the scope asks them here.
-        let load_names =
-            super::tabular::load_names(inputs.database.is_some(), &queries, sets, alignments);
+        let load_names = super::tabular::load_names(
+            inputs.database.is_some(),
+            &queries,
+            sets,
+            alignments,
+            inputs.seq_ids,
+        );
         let (scope, shown_by_result) = match obj1 {
             Some(Obj1Queries { ids, shown }) => (
                 ScopeBioseqs::with_query_ids(

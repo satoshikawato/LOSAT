@@ -168,17 +168,8 @@ fn query_letters_past_the_query_end_show_the_gap_character() {
             (rows.0.as_bytes(), rows.1.as_bytes())
         );
         // The query's row reads past its record's end (`PastEnd`).
-        let past_end = displayed_rows_into(
-            &hsp,
-            whole(query.seq()),
-            (subject.seq().len(), false),
-            letters,
-            &mut Vec::new(),
-            &mut Vec::new(),
-        )
-        .unwrap();
         assert_eq!(
-            past_end,
+            PastEnd::of(&hsp, whole(query.seq()), subject.seq().len()),
             PastEnd {
                 query: true,
                 subject: false
@@ -310,7 +301,7 @@ fn rows_into_reused_buffers_equal_displayed_rows() {
             letters,
         )
         .unwrap();
-        let past_end = displayed_rows_into(
+        displayed_rows_into(
             &hsp,
             whole(query.seq()),
             (subject.seq().len(), false),
@@ -321,7 +312,10 @@ fn rows_into_reused_buffers_equal_displayed_rows() {
         .unwrap();
         assert_eq!((q.clone(), s.clone()), once);
         // Rows within their letters: no `-` of them is a residue (`shown_rows_gaps` scans none).
-        assert_eq!(past_end, PastEnd::default());
+        assert_eq!(
+            PastEnd::of(&hsp, whole(query.seq()), subject.seq().len()),
+            PastEnd::default()
+        );
     }
 }
 
@@ -346,17 +340,8 @@ fn a_subject_range_past_the_letters_is_an_error_unless_held() {
     let (q, s) = rows(true).unwrap();
     assert_eq!((q.as_slice(), s.as_slice()), (&b"CCGGT"[..], &b"CCG--"[..]));
     // The subject's row reads past the holder's end (`PastEnd`).
-    let past_end = displayed_rows_into(
-        &hsp,
-        whole(query.seq()),
-        (holder.seq().len(), true),
-        letters,
-        &mut Vec::new(),
-        &mut Vec::new(),
-    )
-    .unwrap();
     assert_eq!(
-        past_end,
+        PastEnd::of(&hsp, whole(query.seq()), holder.seq().len()),
         PastEnd {
             query: false,
             subject: true
@@ -481,7 +466,7 @@ fn a_database_subjects_gap_code_letter_is_a_residue_of_its_row() {
         ]),
     );
     let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
-    let past_end = displayed_rows_into(
+    displayed_rows_into(
         &found,
         whole(b"ACGTACGT"),
         (subjects.len(0), subjects.held(0)),
@@ -490,6 +475,7 @@ fn a_database_subjects_gap_code_letter_is_a_residue_of_its_row() {
         &mut subject_row,
     )
     .unwrap();
+    let past_end = PastEnd::of(&found, whole(b"ACGTACGT"), subjects.len(0));
     assert_eq!(
         (query_row.as_slice(), subject_row.as_slice(), past_end),
         (&b"ACGT-ACG"[..], &letters[..], PastEnd::default())

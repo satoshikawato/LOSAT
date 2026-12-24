@@ -276,7 +276,7 @@ pub(crate) fn xml_rows_into(
     subjects: SubjectLetters<'_>,
     query_row: &mut Vec<u8>,
     subject_row: &mut Vec<u8>,
-) -> Result<PastEnd> {
+) -> Result<()> {
     let query = queries
         .record(hsp.q_idx as usize)
         .context("BLASTN HSP of an unknown query")?;
@@ -312,11 +312,11 @@ pub(crate) fn found_rows_into(
     found: &[u8],
     query_row: &mut Vec<u8>,
     subject_row: &mut Vec<u8>,
-) -> Result<PastEnd> {
+) -> Result<()> {
     let query = queries
         .record(hsp.q_idx as usize)
         .context("BLASTN HSP of an unknown query")?;
-    let found = found.get(hsp.subject_record_shift()..).unwrap_or_default();
+    let found = found_subject(hsp, found);
     displayed_rows_into(
         hsp,
         query,
@@ -555,21 +555,27 @@ impl Rows<'_> {
             let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
             let past_end = match found {
                 // The found query's letters in the sequence's place (line RG item X7-3).
-                Some(found) => found_rows_into(
-                    hsp,
-                    queries,
-                    found.letters(),
-                    &mut query_row,
-                    &mut subject_row,
-                )?,
-                None => displayed_rows_into(
-                    hsp,
-                    query,
-                    (subject_length, subjects.held(s_idx)),
-                    |from, to| subjects.upper_letters(s_idx, from, to),
-                    &mut query_row,
-                    &mut subject_row,
-                )?,
+                Some(found) => {
+                    found_rows_into(
+                        hsp,
+                        queries,
+                        found.letters(),
+                        &mut query_row,
+                        &mut subject_row,
+                    )?;
+                    PastEnd::of(hsp, query, found_subject(hsp, found.letters()).len())
+                }
+                None => {
+                    displayed_rows_into(
+                        hsp,
+                        query,
+                        (subject_length, subjects.held(s_idx)),
+                        |from, to| subjects.upper_letters(s_idx, from, to),
+                        &mut query_row,
+                        &mut subject_row,
+                    )?;
+                    PastEnd::of(hsp, query, subject_length)
+                }
             };
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1794-1798
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2127-2140
@@ -690,8 +696,7 @@ fn displayed_rows(
 }
 
 /// `displayed_rows` into `query_row` and `subject_row` (cleared first; their capacity is kept),
-/// reversed in place for a minus-strand HSP; and which of them read past their letters' end
-/// (`PastEnd`).
+/// reversed in place for a minus-strand HSP.
 fn displayed_rows_into(
     hsp: &BlastnHsp,
     query: QueryRecord<'_>,
@@ -699,13 +704,19 @@ fn displayed_rows_into(
     subject_letters: impl FnOnce(usize, usize) -> Vec<u8>,
     query_row: &mut Vec<u8>,
     subject_row: &mut Vec<u8>,
-) -> Result<PastEnd> {
-    let past_end = context_rows_into(hsp, query, subject, subject_letters, query_row, subject_row)?;
+) -> Result<()> {
+    context_rows_into(hsp, query, subject, subject_letters, query_row, subject_row)?;
     if hsp.query_frame < 0 {
         reverse_complement_in_place(query_row);
         reverse_complement_in_place(subject_row);
     }
-    Ok(past_end)
+    Ok(())
+}
+
+/// The found query's letters that the rows of `hsp` read in the subject's place: those from the
+/// subject record's shift on (`BlastnHsp::subject_record_shift`; `found_rows_into`).
+fn found_subject<'a>(hsp: &BlastnHsp, found: &'a [u8]) -> &'a [u8] {
+    found.get(hsp.subject_record_shift()..).unwrap_or_default()
 }
 
 /// Which of an HSP's two rows (`displayed_rows_into`) the builder read past the end of the letters
@@ -715,11 +726,28 @@ fn displayed_rows_into(
 /// So can a `-` of the letters read for a row, which hold one only where a database subject's
 /// ambiguity runs hold NCBI4na 0 (`SubjectLetters::gap_letters`; the FASTA reader drops a `-`,
 /// `fasta_reader::reader`'s `HyphenToIgnoreAndWarn`). Every `-` of another row is a gap of the
-/// edit script.
+/// edit script. Only `Rows::list` reads it (outfmt 0's masks), from the HSP's ranges
+/// (`PastEnd::of`): the row builders, which the tabular and XML reports share, compute nothing
+/// for it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PastEnd {
     pub(crate) query: bool,
     pub(crate) subject: bool,
+}
+
+impl PastEnd {
+    /// The rows of `hsp` that `displayed_rows_into` builds past their letters' end: the query's
+    /// when its context reaches outside the record (`ContextSpan`'s `first` or `last`), the
+    /// subject's when the HSP's range ends past the `subject_length` letters read for it (a held
+    /// subject's, or a found query's `found_subject`), where `context_rows_into` fills the row
+    /// with gap characters (`row_letters::shown_subject_row`).
+    pub(crate) fn of(hsp: &BlastnHsp, query: QueryRecord<'_>, subject_length: usize) -> Self {
+        let span = context_span(hsp, query);
+        Self {
+            query: span.first + span.last > 0,
+            subject: hsp.internal_s_end_0 > subject_length,
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:279-300
@@ -736,9 +764,47 @@ pub(crate) struct PastEnd {
 /// Only an HSP that NCBI keeps outside its query context (remaining-gaps X1b-o) reaches past the
 /// searched letters: with `-query_loc` it reads the record's letters outside the interval, and
 /// past the record's end every column is a gap character (X1b-p). A position below 0 never
-/// reaches the rows (`run::left_of_query_refusal`); it would be a gap character too. Also whether
-/// a position was not read (`PastEnd::query`).
-fn context_letters(hsp: &BlastnHsp, query: QueryRecord<'_>) -> (Vec<u8>, bool) {
+/// reaches the rows (`run::left_of_query_refusal`); it would be a gap character too.
+fn context_letters(hsp: &BlastnHsp, query: QueryRecord<'_>) -> Vec<u8> {
+    let ContextSpan {
+        first,
+        last,
+        read: (read_from, read_to),
+        minus,
+    } = context_span(hsp, query);
+    let (qs, qe) = (
+        i64::from(hsp.internal_q_offset_0),
+        i64::from(hsp.internal_q_end_0),
+    );
+    let mut context = Vec::with_capacity((qe - qs).max(0) as usize);
+    context.resize(first, b'-');
+    if read_from < read_to {
+        let letters = &query.letters[read_from as usize..read_to as usize];
+        if minus {
+            let at = context.len();
+            context.extend_from_slice(letters);
+            reverse_complement_in_place(&mut context[at..]);
+        } else {
+            context.extend(letters.iter().map(u8::to_ascii_uppercase));
+        }
+    }
+    context.resize(context.len() + last, b'-');
+    context
+}
+
+/// Where the query letters of an HSP's context offsets lie in the query's record
+/// (`context_letters`): the record positions read (`read`, `[from, to)`; empty when none is) and,
+/// in the context's direction, the number of columns before them (`first`) and after them
+/// (`last`) outside the record, which the row shows as the gap character (`PastEnd::of`).
+struct ContextSpan {
+    first: usize,
+    last: usize,
+    read: (i64, i64),
+    minus: bool,
+}
+
+#[inline]
+fn context_span(hsp: &BlastnHsp, query: QueryRecord<'_>) -> ContextSpan {
     let (qs, qe) = (
         i64::from(hsp.internal_q_offset_0),
         i64::from(hsp.internal_q_end_0),
@@ -757,28 +823,18 @@ fn context_letters(hsp: &BlastnHsp, query: QueryRecord<'_>) -> (Vec<u8>, bool) {
     let below = (to.min(0) - from).max(0) as usize;
     let past = (to - from.max(record_length)).max(0) as usize;
     let (first, last) = if minus { (past, below) } else { (below, past) };
-    let (read_from, read_to) = (from.max(0), to.min(record_length));
-    let mut context = Vec::with_capacity((qe - qs).max(0) as usize);
-    context.resize(first, b'-');
-    if read_from < read_to {
-        let letters = &query.letters[read_from as usize..read_to as usize];
-        if minus {
-            let at = context.len();
-            context.extend_from_slice(letters);
-            reverse_complement_in_place(&mut context[at..]);
-        } else {
-            context.extend(letters.iter().map(u8::to_ascii_uppercase));
-        }
+    ContextSpan {
+        first,
+        last,
+        read: (from.max(0), to.min(record_length)),
+        minus,
     }
-    context.resize(context.len() + last, b'-');
-    (context, first + last > 0)
 }
 
 /// The two rows in the direction of the HSP's query context (cleared first; their capacity is
 /// kept): a minus-strand HSP's rows are still to be reverse-complemented. `subject`: the number of
 /// letters of the subject's letters, and whether they are another sequence's (`held`), which
-/// alone may end before the HSP's range. Returns which rows read past their letters' end
-/// (`PastEnd`).
+/// alone may end before the HSP's range.
 fn context_rows_into(
     hsp: &BlastnHsp,
     query: QueryRecord<'_>,
@@ -786,7 +842,7 @@ fn context_rows_into(
     subject_letters: impl FnOnce(usize, usize) -> Vec<u8>,
     query_row: &mut Vec<u8>,
     subject_row: &mut Vec<u8>,
-) -> Result<PastEnd> {
+) -> Result<()> {
     query_row.clear();
     subject_row.clear();
     let (qs, qe) = (hsp.internal_q_offset_0, hsp.internal_q_end_0);
@@ -800,7 +856,7 @@ fn context_rows_into(
             && (se <= subject_length || held),
         "BLASTN HSP outside its sequences"
     );
-    let (context, query_past_end) = context_letters(hsp, query);
+    let context = context_letters(hsp, query);
     let ungapped = [GapEditOp::Sub((qe - qs) as u32)];
     let ops = hsp.gap_info.as_deref().unwrap_or(&ungapped);
     // A range past the letters' end is that of a subject whose record the writers take from a
@@ -859,10 +915,7 @@ fn context_rows_into(
         q == context.len() && s == subject.len(),
         "BLASTN edit script does not span its HSP"
     );
-    Ok(PastEnd {
-        query: query_past_end,
-        subject: se > subject_length,
-    })
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:878-892

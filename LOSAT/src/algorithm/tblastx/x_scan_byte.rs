@@ -114,7 +114,7 @@
 //! POPCNT, the plain loops for sparse tables on other x86-64 CPUs and in WebAssembly, and changes
 //! nothing elsewhere (aarch64: not timed). `LOSAT_X_TBNSCANBYTE=2` takes the plain loops on any CPU
 //! for every table, `=3` the plain loops for sparse tables on any CPU. A table of another shape,
-//! and without AVX2 and POPCNT a table that is not sparse, is scanned as before (the branch-free
+//! and without AVX2 or POPCNT a table that is not sparse, is scanned as before (the branch-free
 //! scan of `tblastx/x_aascan_bf.rs`). With `LOSAT_X_STATS` set, `main` prints
 //! `[X_STATS] TBNSCANBYTE units= calls= avx2=` (the units scanned this way, their scan calls, and
 //! whether the AVX2 forms ran).

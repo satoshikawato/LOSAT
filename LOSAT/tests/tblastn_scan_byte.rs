@@ -117,7 +117,7 @@ fn earlier_scans(stderr: &str) -> Option<[u64; 2]> {
     line_fields(stderr, "[X_STATS] TBNSCANBF ", ["units", "calls"])
 }
 
-/// Whether the default (and `=1`) takes the plain loops for sparse tables: no AVX2 and POPCNT, on
+/// Whether the default (and `=1`) takes the plain loops for sparse tables: no AVX2 or no POPCNT, on
 /// the targets the rule was timed on.
 fn sparse_default() -> bool {
     !avx2() && cfg!(any(target_arch = "x86_64", target_arch = "wasm32"))

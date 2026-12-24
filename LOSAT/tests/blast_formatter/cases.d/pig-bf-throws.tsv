@@ -24,3 +24,17 @@ pigo_zzz_qba_0	-archive in/pig_zzz_qba.asn -outfmt 0
 pigo_zzz_qba_15	-archive in/pig_zzz_qba.asn -outfmt 15
 pigo_aaa_qm_0	-archive in/pig_aaa_qm.asn -outfmt 0
 pigo_aaa_qm_5	-archive in/pig_aaa_qm.asn -outfmt 5
+# Rows pigo_aaa_qm_6, 7, 15, 18 (session ad-DBID-130, 2026-12-24): the tables write the throwing subject's row after the first one with the first row's subject ids and zero counts (NCBI's tabular keeps the ids of the handle before the empty one), exit status 0; outfmt 15 leaves the query's report (as pig_rps_15) and outfmt 18 writes the organism report's head without rows (as pigo_aaa_qab_18).
+pigo_aaa_qm_6	-archive in/pig_aaa_qm.asn -outfmt 6
+pigo_aaa_qm_7	-archive in/pig_aaa_qm.asn -outfmt 7
+pigo_aaa_qm_15	-archive in/pig_aaa_qm.asn -outfmt 15
+pigo_aaa_qm_18	-archive in/pig_aaa_qm.asn -outfmt 18
+# Rows piglim_*: PRE_FETCH_SEQS_LIMIT=0 (and 1, below the archive's subjects) turns NCBI's prefetch off: no warning, the reads throw; NCBI's standard output is that of the rows with the prefetch on, its standard error that of those rows without the warning (piglim_rps_0_6: LOSAT refuses by name, as pig_rps_6). Records frozen by R/ad130/pigb/f4/freeze.sh of the line's notes (ORACLE, as above).
+piglim_rps_0_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/rpig.asn -outfmt 0
+piglim_rps_0_5	PRE_FETCH_SEQS_LIMIT=0 -archive in/rpig.asn -outfmt 5
+piglim_rps_0_6	PRE_FETCH_SEQS_LIMIT=0 -archive in/rpig.asn -outfmt 6
+piglim_rps_0_15	PRE_FETCH_SEQS_LIMIT=0 -archive in/rpig.asn -outfmt 15
+piglim_rps_1_0	PRE_FETCH_SEQS_LIMIT=1 -archive in/rpig.asn -outfmt 0
+piglim_aaa_qab_0_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qab.asn -outfmt 0
+piglim_aaa_qab_0_15	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qab.asn -outfmt 15
+piglim_aaa_qm_0_6	PRE_FETCH_SEQS_LIMIT=0 -archive in/pig_aaa_qm.asn -outfmt 6

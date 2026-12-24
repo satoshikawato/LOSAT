@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 187] = [
+static REFUSED_ROWS: [RefusedRow; 189] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1185,6 +1185,27 @@ static REFUSED_ROWS: [RefusedRow; 187] = [
         ncbi_status: 255,
         ncbi_err: "Attempt to access NULL pointer",
         losat_err: "at the sacc or saccver of its row",
+    },
+    // A Seq-align subject whose lookup in the database throws on the id itself (gnl|PIG|abc, a
+    // general id of a string tag), at -outfmt 6 (line DBID pig-bf-throws): NCBI's prefetch warns,
+    // its scope gets no Bioseq, and it stops with the same null-pointer exception at the first
+    // row's subject accession, after the row's first field.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "pig_rps_6",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "whose lookup in the database throws on the id itself",
+    },
+    // The same with the prefetch off (`PRE_FETCH_SEQS_LIMIT=0`): no warning before it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "piglim_rps_0_6",
+        kind: "FailedLookup",
+        ncbi_status: 255,
+        ncbi_err: "Attempt to access NULL pointer",
+        losat_err: "whose lookup in the database throws on the id itself",
     },
     // The same archive at -outfmt 0 and 3 with -show_gis (item 6h, review R-6H-1 H-4): the description
     // line of that subject prints a GI that NCBI never sets (blastn: both runs agree here; blastp,

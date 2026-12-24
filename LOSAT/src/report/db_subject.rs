@@ -6418,7 +6418,7 @@ impl ParsedSubject {
     /// where NCBI's description line and its line in place of an alignment are those of each
     /// hit's own id: for the subject's own id they are the subject's (`describes_hit_of`); for
     /// another, `describes_hit_of` compares the lines, blast_formatter's subjects note it
-    /// (`Subjects::found_by_other_ids`, which `refuse_hit_of_another_line` reads) and its pairwise
+    /// (`Subjects::found_by_other_ids`, asked before `refuse_hit_of_another_line`) and its pairwise
     /// report names each Seq-align by its own id (`PlannedQuery::runs_differ`) or gives it a
     /// subject of its own where no Bioseq holds the sequence (`run_parsed`).
     #[inline]

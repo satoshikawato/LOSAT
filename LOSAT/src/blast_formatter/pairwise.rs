@@ -1395,14 +1395,14 @@ pub(super) fn print_object(
         }
         let ended = end.is_some();
         let hits = runs.len();
-        let (held_in_hits, refusal) =
+        let (held_in_hits, mut refusal) =
             hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
                 sorted_hits_join(sort_inputs)
             });
-        let refusal = refusal.and_then(|()| {
+        if refusal.is_ok() && subjects.found_by_other_ids() {
             let gi_shown = formatting.html || formatting.show_gis;
-            refuse_hit_of_another_line(&runs, &run_ids, &subjects, gi_shown)
-        });
+            refusal = refuse_hit_of_another_line(&runs, &run_ids, &subjects.sources, gi_shown);
+        }
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits || refusal.is_err() {
@@ -2839,25 +2839,13 @@ fn hits_of_one_subject(
 /// GI): `CShowBlastDefline` takes each hit's line by its own Seq-align id, the line that LOSAT's
 /// description of the subject does not show (NCBI BLAST+ 2.17.0 on the hits `pir|AB12|` and
 /// `lcl|AB12` of one sequence, line RG-KB item 12i-d2). The `-subject` Bioseqs and the queries
-/// have no definition lines whose choice the id makes. The hits are read ([`refuse_other_lines`]
-/// of the subjects `subjects`' sources) only where an id found a subject made for another id
-/// (`Subjects::found_by_other_ids`): else each hit's id is its subject's own, whose line is the
-/// subject's.
+/// have no definition lines whose choice the id makes: only a hit whose source in `sources`
+/// (`Subjects::sources`) is a database subject is read. `print_object` calls this only where an
+/// id found a subject made for another id (`Subjects::found_by_other_ids`, which it asks first:
+/// a query makes no call where none did); else each hit's id is its subject's own, whose line is
+/// the subject's.
+#[cold]
 fn refuse_hit_of_another_line(
-    runs: &[u32],
-    run_ids: &[&ParsedSeqId],
-    subjects: &Subjects<'_>,
-    gi_shown: bool,
-) -> Result<()> {
-    if !subjects.found_by_other_ids() {
-        return Ok(());
-    }
-    refuse_other_lines(runs, run_ids, &subjects.sources, gi_shown)
-}
-
-/// [`refuse_hit_of_another_line`]'s read of the hits: refused where a hit's source in `sources`
-/// is a database subject that does not describe the hit's id (`ParsedSubject::describes_hit_of`).
-fn refuse_other_lines(
     runs: &[u32],
     run_ids: &[&ParsedSeqId],
     sources: &[SubjectSource],

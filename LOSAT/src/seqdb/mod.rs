@@ -1850,7 +1850,7 @@ pub enum BlobHeld {
 /// The reads of a database at a query block's start ([`SeqDb::reads_mark`]).
 #[derive(Debug)]
 pub struct ReadsMark {
-    utf8_claimed: bool,
+    utf8_claimed: u8,
     scope_utf8_ended: bool,
     title_caches: Option<Box<TitleCaches>>,
 }

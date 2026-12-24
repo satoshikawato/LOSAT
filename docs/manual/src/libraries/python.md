@@ -129,6 +129,14 @@ The errors that LOSAT reports derive from `LosatError`: `error.message_bytes` ho
 - `InputError`: a FASTA input that does not open, or a subject record that the reader refuses. Format-specific `-parse_deflines` subject refusals (ranged Seq-ids in `-outfmt 11`; mixed versioned/unversioned accessions or names with/without accessions elsewhere) raise `SearchError` during that format's search.
 - `SearchError`: search, database, or tool failure, including a refused query record (failing in its batch after `batches` yields or `run_to_file` writes earlier batches, as `-out` does). Multi-format calls fail entirely if any format is refused; rerun without it.
 
+Every exception also carries what the call wrote before it failed, as bytes, apart from the message (empty bytes when it wrote nothing, as for a refused option or an input that does not open):
+
+- `error.diagnostics_bytes`: what the CLI writes to stderr before its error. A search's error follows it on the CLI's stderr: `diagnostics_bytes + message_bytes` when the message is NCBI's, `Error: `, the message and a newline for LOSAT's own refusals. A tool writes its error there itself, so this is its whole stderr. `run` without reports and `batches` give the whole call's diagnostics, earlier batches included.
+- `error.output_bytes`: a tool's stdout, such as the records that `blastdbcmd -entry_batch` found before it ends with status 1 on an ID it does not find; `b""` for searches.
+- `error.reports`: for `run` with reports, one `(outfmt, bytes)` per requested format in the requested order, holding the reports of the query batches before the failure, as the CLI's stdout holds them; `[]` otherwise (`run_to_file` leaves its report in the file).
+
+A Ctrl-C between batches raises a plain `KeyboardInterrupt`, which carries none of these.
+
 ## Recipes
 
 These examples reuse `pylosat`, `search`, `query`, `subject`, and `outcome` from [Quick start](#quick-start) (pass a `Database` instead of `subject` for database searches).

@@ -85,6 +85,20 @@ def losat_fails():
 
 
 @pytest.fixture(scope="session")
+def losat_exit():
+    """Runs `losat <words>`, which ends well or not: its exit status, stdout and stderr."""
+    executable = os.environ.get("LOSAT_BIN")
+    if not executable:
+        pytest.skip("LOSAT_BIN names no losat executable")
+
+    def run(*words: str) -> tuple[int, bytes, bytes]:
+        done = subprocess.run([executable, *words], capture_output=True)
+        return done.returncode, done.stdout, done.stderr
+
+    return run
+
+
+@pytest.fixture(scope="session")
 def command_line(losat):
     """Runs `losat <program> -query <query> -subject <subject> <words>`: stdout and stderr."""
 

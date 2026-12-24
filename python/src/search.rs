@@ -16,8 +16,8 @@ use pyo3::pybacked::PyBackedBytes;
 use pyo3::types::{PyBytes, PyList, PySlice, PyTuple};
 use self_cell::self_cell;
 
-use crate::exception;
 use crate::table::{of_records, HspTable};
+use crate::{exception, Failure, Written};
 
 /// A FASTA input: its bytes, or the name of a file.
 #[derive(FromPyObject)]
@@ -205,10 +205,12 @@ fn slices<'py>(
 }
 
 /// `(reports, hsps, query stats, rounds, diagnostics)` of a search, which `_api.py` turns into an
-/// `Outcome`. The reports need one call of the engine (`run_collect`). Without reports the
-/// search runs one query batch at a time, which gives the same records (`run_batches`), and a
-/// signal stops it between two batches. `phi_pattern`: psiblast's PHI-BLAST pattern file, its
-/// bytes.
+/// `Outcome`. The reports need one call of the engine (`run_collect_written`). Without reports the
+/// search runs one query batch at a time, which gives the same records (`run_batches_written`),
+/// and a signal stops it between two batches. `phi_pattern`: psiblast's PHI-BLAST pattern file,
+/// its bytes. An error carries what the call wrote before it (`Written`): its diagnostics, and
+/// with reports the bytes of each requested format's report, empty for an error before the
+/// search (an input that is not read).
 #[pyfunction]
 #[pyo3(signature = (program, argv, query, subject, formats, phi_pattern=None))]
 pub fn run<'py>(
@@ -221,18 +223,28 @@ pub fn run<'py>(
     phi_pattern: Option<PyBackedBytes>,
 ) -> PyResult<Bound<'py, PyTuple>> {
     let phi_pattern = phi_pattern.map(|bytes| bytes.to_vec());
-    let loaded = py
-        .detach(|| Loaded::read(program, &argv, query, subject, phi_pattern))
-        .map_err(exception)?;
+    let loaded = match py.detach(|| Loaded::read(program, &argv, query, subject, phi_pattern)) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            // Nothing written: each requested report is empty, as the engine's are for an error
+            // before its search.
+            let reports = formats.into_iter().map(|outfmt| (outfmt, Vec::new()));
+            let written = Written {
+                reports: reports.collect(),
+                ..Written::default()
+            };
+            return Err(exception(Failure { error, written }));
+        }
+    };
     if formats.is_empty() {
         return run_typed(py, &loaded);
     }
     let formats: Vec<&str> = formats.iter().map(String::as_str).collect();
     let (outcome, table) = py
         .detach(|| {
-            let outcome = api::run_collect(&loaded.search, loaded.inputs(), &formats)?;
+            let outcome = api::run_collect_written(&loaded.search, loaded.inputs(), &formats)?;
             let table = of_records(&outcome.hsps);
-            Ok((outcome, table))
+            Ok::<_, api::Failed>((outcome, table))
         })
         .map_err(exception)?;
     let reports = outcome
@@ -259,7 +271,8 @@ pub fn run<'py>(
 
 /// The report of `outfmt` written to the file `path`, as the command line's `-out` writes it, with
 /// the side files of outfmt 13 and 14 next to it; returns the bytes that the command line writes
-/// to its standard error. `phi_pattern` as `run`'s.
+/// to its standard error. `phi_pattern` as `run`'s. An error carries the diagnostics written
+/// before it; the report written before it is in the file.
 #[pyfunction]
 #[pyo3(signature = (program, argv, query, subject, outfmt, path, phi_pattern=None))]
 #[allow(clippy::too_many_arguments)]
@@ -274,20 +287,24 @@ pub fn run_to_file<'py>(
     phi_pattern: Option<PyBackedBytes>,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let phi_pattern = phi_pattern.map(|bytes| bytes.to_vec());
-    let diagnostics = py
-        .detach(|| {
-            let loaded = Loaded::read(program, &argv, query, subject, phi_pattern)?;
-            let mut diagnostics = Vec::new();
-            api::run_to_file(
-                &loaded.search,
-                loaded.inputs(),
-                outfmt,
-                &path,
-                &mut diagnostics,
-            )?;
-            Ok(diagnostics)
-        })
-        .map_err(exception)?;
+    let mut diagnostics = Vec::new();
+    let ran = py.detach(|| {
+        let loaded = Loaded::read(program, &argv, query, subject, phi_pattern)?;
+        api::run_to_file(
+            &loaded.search,
+            loaded.inputs(),
+            outfmt,
+            &path,
+            &mut diagnostics,
+        )
+    });
+    if let Err(error) = ran {
+        let written = Written {
+            diagnostics,
+            ..Written::default()
+        };
+        return Err(exception(Failure { error, written }));
+    }
     Ok(PyBytes::new(py, &diagnostics))
 }
 
@@ -298,21 +315,27 @@ type Tool = fn(&[&str], &mut dyn Read, &mut dyn Write, &mut dyn Write) -> Result
 type ToolBytes<'py> = (Bound<'py, PyBytes>, Bound<'py, PyBytes>);
 
 /// `tool` with the command line's words and `input` as its standard input, without the GIL:
-/// what it writes to standard output and to standard error.
+/// what it writes to standard output and to standard error. An error carries both, as the tool
+/// wrote them (its diagnostics end with the error's text).
 fn run_tool<'py>(
     py: Python<'py>,
     argv: Vec<String>,
     input: PyBackedBytes,
     tool: Tool,
 ) -> PyResult<ToolBytes<'py>> {
-    let (output, diagnostics) = py
-        .detach(|| {
-            let words: Vec<&str> = argv.iter().map(String::as_str).collect();
-            let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
-            tool(&words, &mut &*input, &mut output, &mut diagnostics)?;
-            Ok((output, diagnostics))
-        })
-        .map_err(exception)?;
+    let (mut output, mut diagnostics) = (Vec::new(), Vec::new());
+    let ran = py.detach(|| {
+        let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+        tool(&words, &mut &*input, &mut output, &mut diagnostics)
+    });
+    if let Err(error) = ran {
+        let written = Written {
+            diagnostics,
+            output,
+            reports: Vec::new(),
+        };
+        return Err(exception(Failure { error, written }));
+    }
     Ok((PyBytes::new(py, &output), PyBytes::new(py, &diagnostics)))
 }
 
@@ -405,9 +428,12 @@ pub fn blast_formatter<'py>(
     run_tool(py, argv, input, api::run_blast_formatter)
 }
 
-/// `run` without reports.
+/// `run` without reports. An error carries the diagnostics of the batches before it and what its
+/// own batch wrote before it (`Batches::failed_diagnostics`); a signal between two batches
+/// (`KeyboardInterrupt`) carries nothing.
 fn run_typed<'py>(py: Python<'py>, loaded: &Loaded) -> PyResult<Bound<'py, PyTuple>> {
-    let mut batches = api::run_batches(&loaded.search, loaded.inputs()).map_err(exception)?;
+    let mut batches =
+        api::run_batches_written(&loaded.search, loaded.inputs()).map_err(exception)?;
     let mut hsps: Vec<HspRecord> = Vec::new();
     let mut stats = Vec::new();
     let mut rounds = Vec::new();
@@ -417,7 +443,17 @@ fn run_typed<'py>(py: Python<'py>, loaded: &Loaded) -> PyResult<Bound<'py, PyTup
         let Some(batch) = py.detach(|| batches.next()) else {
             break;
         };
-        let mut batch = batch.map_err(exception)?;
+        let mut batch = match batch {
+            Ok(batch) => batch,
+            Err(error) => {
+                diagnostics.extend_from_slice(batches.failed_diagnostics());
+                let written = Written {
+                    diagnostics,
+                    ..Written::default()
+                };
+                return Err(exception(Failure { error, written }));
+            }
+        };
         hsps.append(&mut batch.hsps);
         stats.append(&mut batch.query_stats);
         rounds.append(&mut batch.rounds);
@@ -459,10 +495,15 @@ type BatchRow = (
 );
 
 /// The search of one query batch at a time. Each `next` searches a batch with the GIL released;
-/// dropping the object stops the search, and a signal stops it before the next batch.
+/// dropping the object stops the search, and a signal stops it before the next batch. An error
+/// carries the diagnostics of the call up to it: those of the batches before and what its own
+/// batch wrote before it (`Batches::failed_diagnostics`).
 #[pyclass(frozen, module = "pylosat._pylosat")]
 pub struct Batches {
     running: Mutex<Running>,
+    /// The diagnostics of the batches that `next` returned, which an error carries first. Locked
+    /// after `running`.
+    diagnostics: Mutex<Vec<u8>>,
     query_count: usize,
 }
 
@@ -484,13 +525,14 @@ impl Batches {
             .detach(|| {
                 let loaded = Loaded::read(program, &argv, query, subject, phi_pattern)?;
                 Running::try_new(loaded, |loaded| {
-                    api::run_batches(&loaded.search, loaded.inputs())
+                    api::run_batches_written(&loaded.search, loaded.inputs()).map_err(Failure::from)
                 })
             })
             .map_err(exception)?;
         let query_count = running.borrow_dependent().query_count();
         Ok(Self {
             running: Mutex::new(running),
+            diagnostics: Mutex::new(Vec::new()),
             query_count,
         })
     }
@@ -510,9 +552,22 @@ impl Batches {
         let batch = py
             .detach(|| {
                 let mut running = self.running.lock().expect("a batch panicked");
-                running
-                    .with_dependent_mut(|_, batches| batches.next())
-                    .map(|batch| batch.map(batch_row))
+                let mut before = self.diagnostics.lock().expect("a batch panicked");
+                running.with_dependent_mut(|_, batches| match batches.next()? {
+                    Ok(batch) => {
+                        before.extend_from_slice(&batch.diagnostics);
+                        Some(Ok(batch_row(batch)))
+                    }
+                    Err(error) => {
+                        let mut diagnostics = std::mem::take(&mut *before);
+                        diagnostics.extend_from_slice(batches.failed_diagnostics());
+                        let written = Written {
+                            diagnostics,
+                            ..Written::default()
+                        };
+                        Some(Err(Failure { error, written }))
+                    }
+                })
             })
             .transpose()
             .map_err(exception)?;

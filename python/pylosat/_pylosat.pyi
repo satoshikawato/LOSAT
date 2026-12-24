@@ -12,9 +12,38 @@ class LosatError(Exception):
     message of NCBI's keeps its newlines; LOSAT's own refusals have no `Error: ` and no last
     newline; an input's error, a tool's and that of a start that ends the program are the
     command line's text without its last newlines. Every exception that pylosat raises has
-    `message_bytes`."""
+    `message_bytes`.
+
+    Every exception also carries what its call wrote before the failure, as the engine wrote it
+    and apart from any result. Where the call wrote nothing, as for a failure before it ran (an
+    option that the parser refuses, an input that is not read), the bytes are empty (`b""`, and
+    `b""` in each of `reports`); before an input's error the command line may have written the
+    warnings of its options, which a search that has not started has not. What they hold depends
+    on the call, not on the class of the exception."""
 
     message_bytes: bytes
+    diagnostics_bytes: bytes
+    """What the call wrote to its diagnostics before the failure: what the command line writes to
+    its standard error up to its error (with `-logfile`, a post that the command line writes to
+    that file is not in it, as it is not on its standard error). Of `Search.run` without reports
+    and `Search.batches`, the whole call's, those of the batches before included. A search's error
+    is not in it: the command line writes the error after it, a message of NCBI's as
+    `message_bytes` holds it (`diagnostics_bytes + message_bytes` is then the command line's
+    standard error), LOSAT's own refusal after `Error: ` and with a newline (one with causes in
+    Rust's `Caused by:` form), the other errors with their last newlines. A tool writes its error
+    to its diagnostics: `diagnostics_bytes` is the command line's whole standard error, and
+    `message_bytes` that text without its last newlines (LOSAT's refusal of an option: the
+    refusal without `Error: `)."""
+    output_bytes: bytes
+    """What a tool wrote to its standard output before the failure, as the command line writes it
+    (the records that `blastdbcmd -entry_batch` found before it ends with exit status 1); `b""`
+    for a search."""
+    reports: list[tuple[str, bytes]]
+    """Of `Search.run` with reports: one `(outfmt, bytes)` per requested format, in the requested
+    order, the bytes written to that report before the failure: of a format whose search ran,
+    what the command line's run of that format writes to its standard output up to its end, and
+    `b""` of one whose search did not start. `[]` for the other calls; the report of
+    `Search.run_to_file` is in its file."""
 
 class ArgumentError(LosatError): ...
 class InputError(LosatError): ...

@@ -8575,7 +8575,7 @@ fn search(
                     &args,
                     (subject_source, subject_label, outputs),
                     (database, &batches, &searched_queries, &query_input),
-                    (hits, &mut x_records, observer, &mut x_scores),
+                    (&mut x_records, &mut x_scores),
                     error,
                 ));
             }
@@ -9309,10 +9309,8 @@ fn x_write_block_failure(
         &[FastaRecord],
         &seq_range::QueryInput,
     ),
-    (hits, records, observer, scores): (
-        &mut Option<&mut crate::api::local_blast::HitsSink<'_>>,
+    (records, scores): (
         &mut Option<Vec<PairwiseHit>>,
-        &mut Option<&mut (dyn FormatObserver + Send)>,
         &mut Option<Vec<crate::report::subject_scores::SubjectScores>>,
     ),
     error: anyhow::Error,
@@ -9322,7 +9320,7 @@ fn x_write_block_failure(
         Err(error) => return error,
     };
     if failure.searched_start > 0 {
-        x_hand_block_records(hits, records, observer, scores);
+        x_hand_block_records(&mut outputs.hits, records, &mut outputs.observer, scores);
     }
     match x_write_failed_block_batch(
         args,

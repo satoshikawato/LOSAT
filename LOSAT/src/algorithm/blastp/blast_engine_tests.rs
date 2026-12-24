@@ -4643,6 +4643,7 @@ fn the_archive_queries_are_the_input_records_of_the_first_batch() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let first = |app: BlastpApp, batches: &QueryBatches| match RunRecords::archive_queries(

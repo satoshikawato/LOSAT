@@ -148,8 +148,13 @@ pub(super) fn search_rounds(
                         let mut files = RoundFiles::new(&plan.request, args.app.ncbi_name());
                         let xml2_carries =
                             crate::algorithm::blastp::held_report::HeldCarries::default();
-                        let record_hits =
-                            super::RunRecords::of_run(subject_source.fasta_records(), outputs);
+                        // Its archive queries `Unknown`, as `run_queries`'s: deltablast's
+                        // lookups come in other loops (`RunRecords::archive_queries`).
+                        let record_hits = super::RunRecords::of_run(
+                            subject_source.fasta_records(),
+                            crate::report::db_subject::ArchiveQueries::Unknown,
+                            outputs,
+                        );
                         crate::utils::threading::with_search_pool(
                             args.num_threads,
                             "blastp",

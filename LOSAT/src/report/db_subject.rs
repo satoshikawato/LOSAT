@@ -10515,6 +10515,9 @@ pub struct HitLoads {
     /// that another row has (another sequence's, or a copy's of its record), by key
     /// ([`HitLoads::anchored_row`]): `None` where LOSAT does not merge it as NCBI does.
     rows: std::collections::HashMap<usize, Option<usize>>,
+    /// How the reports read the subjects of their rows of outfmt 1 to 4: which reports' rows their
+    /// batch's prefetch noted ([`HitLoads::anchored_bioseq_in`]).
+    row_reads: RowReads,
     /// Whether the run's formats write the record of the sequence that a load gives for a subject
     /// (`ShownInstead::written`, the record writers of line DBID hr-2a: the tables of outfmt 6,
     /// 7, 10 and 20, BLAST XML, outfmt 13 to 16 and 18; of hr-2b: the pairwise reports, outfmt 0
@@ -10541,6 +10544,49 @@ pub struct HitLoads {
     /// The records of the walk's scopes where the reports are of more than one
     /// ([`HitLoads::scope_of`], the `_in` forms of the per-subject answers).
     scoped: CallScopes,
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
+/// How a call's reports read the subjects of their query-anchored rows (outfmt 1 to 4,
+/// [`HitLoads::anchored_bioseq_in`]): the reports whose batch's prefetch loaded the subjects and
+/// noted the rows ([`HitLoads::note_rows`] with `bulk`), as runs of reports (first, end) in their
+/// order, and whether some report of the call reads its subjects one by one
+/// (`ReportRead::one_by_one`: its prefetch off or failed). A few bytes a call: one run for the
+/// reports of every batch that prefetches, one after another.
+#[derive(Clone, Debug, Default)]
+struct RowReads {
+    prefetched: Vec<(u32, u32)>,
+    one_by_one: bool,
+}
+
+impl RowReads {
+    /// The reports `reports` (one batch's) whose rows their batch's prefetch noted.
+    fn note_prefetched(&mut self, reports: std::ops::Range<usize>) {
+        let (first, end) = (reports.start as u32, reports.end as u32);
+        match self.prefetched.last_mut() {
+            Some(last) if last.1 == first => last.1 = end,
+            _ => self.prefetched.push((first, end)),
+        }
+    }
+
+    /// Whether the batch's prefetch of report `report` loaded its subjects and noted its rows:
+    /// for every report of a call whose prefetch noted rows and none of whose reports reads one
+    /// by one (the number by which a writer names the section's query is not read there), else
+    /// for the reports of those runs, by the call's report numbers (as [`HitLoads::scope_of`]
+    /// reads them).
+    fn prefetched(&self, report: usize) -> bool {
+        if self.prefetched.is_empty() {
+            return false;
+        }
+        if !self.one_by_one {
+            return true;
+        }
+        let at = self
+            .prefetched
+            .partition_point(|&(first, _)| first as usize <= report);
+        at.checked_sub(1)
+            .is_some_and(|at| report < self.prefetched[at].1 as usize)
+    }
 }
 
 /// The definition lines of a database sequence as the database holds them (its header), which a
@@ -11182,6 +11228,7 @@ impl HitLoads {
             FormatThrow::Unread => None,
         };
         loads.writes_shown = run.is_some();
+        loads.row_reads.one_by_one = reports.iter().any(|(read, _)| read.one_by_one);
         // The subjects that a load reads (as themselves or as another sequence: a subject in
         // `loaded` before any load gives another sequence for it was read as itself,
         // `HitLoads::note_shown`), and those counted as loaded that no load reads (`counted`: a
@@ -11379,6 +11426,7 @@ impl HitLoads {
                             }),
                             true,
                         );
+                        loads.row_reads.note_prefetched(report..end);
                     }
                 }
                 if !ended.get() {
@@ -12762,6 +12810,8 @@ impl HitLoads {
                 .into_iter()
                 .filter_map(|(old, row)| Some((key(old)?, row.and_then(&key))))
                 .collect(),
+            // By report: no key to rename.
+            row_reads: self.row_reads,
             writes_shown: self.writes_shown,
             // Only psiblast holds a database search's reports, and its walk is by rank: the
             // renamed walks (BLASTN's, TBLASTX's) make none.
@@ -13106,8 +13156,9 @@ impl HitLoads {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:441-449
     /// The subject whose row the HSPs of the subject `key` join in the query-anchored sections of
     /// outfmt 1 to 4 (`CAlnMix` tells its sequences apart by Bioseq handle, and NCBI's places give
-    /// the Bioseq of a held subject's Seq-align id): `None` for its own row (a subject shown in
-    /// another subject's hit: that hit's row, `pairwise::SectionRows::bioseq`), `Some(Some(other))`
+    /// the Bioseq of a held subject's Seq-align id): `None` where its loads note no row (its own
+    /// Bioseq where its report's batch's prefetch noted the rows, a subject shown in another
+    /// subject's hit read one by one that hit's, [`HitLoads::anchored_bioseq_in`]), `Some(Some(other))`
     /// where its loads give the Bioseq of the subject `other`'s row ([`HitLoads::note_rows`]; one
     /// `other` for every subject of that Bioseq, whose first in a section holds the row there,
     /// `pairwise::SectionRows::row`), `Some(None)` where LOSAT does not merge its rows as NCBI
@@ -13541,6 +13592,27 @@ impl HitLoads {
         match self.entry_in(report, key) {
             None => self.anchored_row(key),
             Some(entry) => entry.and_then(|entry| entry.row),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-788
+    /// The Bioseq of the HSPs of the subject `own` shown in the hit of the subject `head` in the
+    /// query-anchored section of report `report` (outfmt 1 to 4; `own` is `head` for the hit's
+    /// own HSPs), as the subject whose row holds them: the row that its loads note
+    /// ([`HitLoads::anchored_row_in`]); where they note none, its own where it is the hit's
+    /// subject or where the report's batch's prefetch loaded the subjects and noted their rows
+    /// (each Seq-align id handle loads a blob of its own, so a subject that shares no handle with
+    /// another is a Bioseq of its own, [`HitLoads::note_rows`]: a held sequence's rows after the
+    /// hit's), else the hit's (read one by one, NCBI's scope loads a hit by its first Seq-align
+    /// id, and the other subjects shown in the hit are that Bioseq: their HSPs share its rows).
+    /// The one answer of the rows of a section (`pairwise::SectionRows::bioseq`).
+    pub fn anchored_bioseq_in(&self, report: usize, head: usize, own: usize) -> usize {
+        let noted = |key| self.anchored_row_in(report, key).flatten();
+        match noted(own) {
+            Some(row) => row,
+            None if own == head || self.row_reads.prefetched(report) => own,
+            None => noted(head).unwrap_or(head),
         }
     }
 

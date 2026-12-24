@@ -4290,12 +4290,10 @@ impl SectionRows<'_, '_> {
     /// another record's hit is its own Bioseq for NCBI's scope (`db_subject::joins_in_hit`;
     /// whether a subject is one is its own record's: a found query's record in a database
     /// subject's place, `ParsedSubject::of_record`, stands for the one Bioseq that its copies'
-    /// Seq-align id gives, and a holder's is a database sequence's); else the subject whose row
-    /// its loads give (`HitLoads::anchored_row_in`); where they give none, the hit's own subject
-    /// its own, and another subject shown in the hit the hit's (the hit's Bioseq: read one by one,
-    /// a hit's load is that of its first subject alone, `HitLoads::note_rows`, and only the
-    /// prefetch notes a subject of a Bioseq of its own, a Seq-align id of its own handle);
-    /// without loads, the hit's.
+    /// Seq-align id gives, and a holder's is a database sequence's); else the one its loads give
+    /// (`HitLoads::anchored_bioseq_in`: the row they note, else its own where the batch's
+    /// prefetch loaded the subjects, else the hit's where they were read one by one); without
+    /// loads, the hit's.
     fn bioseq(&self, head: u32, own: u32) -> u32 {
         if own != head && crate::report::db_subject::rank_is_record(self.parsed, own as usize) {
             return own;
@@ -4303,15 +4301,7 @@ impl SectionRows<'_, '_> {
         let Some((loads, query)) = self.loads else {
             return head;
         };
-        match loads
-            .anchored_row_in(query, own as usize)
-            .flatten()
-            .and_then(|row| u32::try_from(row).ok())
-        {
-            Some(row) => row,
-            None if own == head => own,
-            None => self.bioseq(head, head),
-        }
+        u32::try_from(loads.anchored_bioseq_in(query, head as usize, own as usize)).unwrap_or(own)
     }
 
     /// The subject whose row holds the HSPs of the Bioseq `bioseq` (`SectionRows::bioseq`) in the

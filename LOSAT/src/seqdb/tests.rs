@@ -2435,6 +2435,70 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
             == format!("Could not find volume or alias file (db.00) referenced in alias file ({name}).").as_bytes()),
         "{error}"
     );
+
+    // PD-LOSAT-NCBI-DEFECTS exception #RESTART (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:877-917
+    // NCBI's look-up restarts a name missing in both along the search path: what that finds
+    // along `BLASTDB` (another database's volume, or an alias file with its volumes) is set
+    // apart (`OldDbFiles::restarted`) and the database is listed without it; what it finds
+    // along the working directory joins the database, as NCBI's does.
+    let (cwd, x) = (root.join("cwd"), root.join("x"));
+    for dir in [&cwd, &x] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    std::fs::write(x.join("db.00.pin"), b"").unwrap();
+    let x_os = x.clone().into_os_string();
+    let restart = |cwd: &Path| {
+        let search = || SearchPath::new(cwd, Some(x_os.as_os_str()), None);
+        super::alias::list_volume_paths(
+            name.as_bytes(),
+            SeqType::Protein,
+            super::alias::LocalCopy::NotedIn(here_bytes),
+            &search,
+            |_| (),
+        )
+        .expect("the alias file is there")
+        .1
+        .unwrap()
+    };
+    let beside = (
+        vec![path(&sub, "db.01").into_bytes()],
+        vec![path(&sub, "db.pal").into_bytes()],
+    );
+    let listed = restart(&cwd);
+    assert_eq!(listed.files, beside);
+    assert!(listed.local_copies.is_empty(), "{:?}", listed.local_copies);
+    assert_eq!(
+        listed.restarted,
+        (vec![path(&x, "db.00").into_bytes()], Vec::new())
+    );
+    // An alias file found so is set apart with its volumes.
+    std::fs::remove_file(x.join("db.00.pin")).unwrap();
+    std::fs::write(x.join("db.00.pal"), b"TITLE t\nDBLIST v\n").unwrap();
+    std::fs::write(x.join("v.pin"), b"").unwrap();
+    let listed = restart(&cwd);
+    assert_eq!(listed.files, beside);
+    assert_eq!(
+        listed.restarted,
+        (
+            vec![path(&x, "v").into_bytes()],
+            vec![path(&x, "db.00.pal").into_bytes()]
+        )
+    );
+    // Found along the working directory: the database's own volume.
+    std::fs::write(cwd.join("db.00.pin"), b"").unwrap();
+    let listed = restart(&cwd);
+    assert_eq!(
+        listed.files,
+        (
+            vec![
+                path(&cwd, "db.00").into_bytes(),
+                path(&sub, "db.01").into_bytes()
+            ],
+            vec![path(&sub, "db.pal").into_bytes()]
+        )
+    );
+    assert_eq!(listed.restarted, Default::default());
 }
 
 #[test]

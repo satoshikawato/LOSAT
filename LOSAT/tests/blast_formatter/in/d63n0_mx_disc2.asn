@@ -458,44 +458,46 @@ C6AD03249AE61B69C2532B5015A0CCBFA89068A5FA30BF92D2F801DC094396727C2A602F6DBA79
           }
         },
         segs disc {
- {
- type partial,
- dim 2,
- segs denseg {
-          dim 2,
-          numseg 1,
-          ids {
-            local str "Query_2",
-            local str "Subject_7"
+          {
+            type partial,
+            dim 2,
+            segs denseg {
+              dim 2,
+              numseg 1,
+              ids {
+                local str "Query_2",
+                local str "Subject_7"
+              },
+              starts {
+                0,
+                50
+              },
+              lens {
+                600
+              },
+              strands {
+                plus,
+                plus
+              }
+            }
           },
-          starts {
-            0,
-            50
-          },
-          lens {
-            600
-          },
-          strands {
-            plus,
-            plus
+          {
+            type partial,
+            dim 2,
+            segs denseg {
+              dim 2,
+              numseg 0,
+              ids {
+                local str "Query_2",
+                local str "Subject_7"
+              },
+              starts {
+              },
+              lens {
+              }
+            }
           }
         }
- },
- {
- type partial,
- dim 2,
- segs denseg {
- dim 2,
- numseg 0,
- ids {
- local str "Query_2",
- local str "Subject_7"
- },
- starts { },
- lens { }
- }
- }
- }
       },
       {
         type partial,

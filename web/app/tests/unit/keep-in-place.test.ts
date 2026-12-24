@@ -737,6 +737,35 @@ describe('the control that the last key was pressed on', () => {
     expect(readerAnchor()).toBe(pressed);
   });
 
+  it('stays the control after the page’s own keeping scrolled the page, change after change', async () => {
+    plotBelow();
+    // A button laid in the page, which a scroll moves.
+    let laid = 342 + win.scrollY;
+    const pressed = element(() => ({ top: laid - win.scrollY, bottom: laid - win.scrollY + 30 }));
+    page.activeElement = pressed;
+    act('keydown');
+    // "Show later matches": the Ranges come above it; then their sections are read, above it too.
+    await keepInPlace(NOWHERE, () => (laid += 900));
+    expect(readerAnchor()).toBe(pressed);
+    await keepInPlace(NOWHERE, () => (laid += 450));
+    expect(scrolls()).toEqual([1900, 2350]);
+    expect(laid - win.scrollY).toBe(342);
+  });
+
+  it('is not the control once a key scrolled the page (an arrow, Page Down): the caller’s place is kept', async () => {
+    plotBelow();
+    const pressed = button({ at: 600 });
+    page.activeElement = pressed;
+    act('keydown');
+    // The arrow's own scroll, 40 px.
+    win.scrollY += 40;
+    expect(readerAnchor()).toBeUndefined();
+    // A section above the Range read comes: the Range read keeps its place.
+    const read = placeAt(10);
+    await keepInPlace(read.place, read.move(310));
+    expect(scrolls()).toEqual([1340]);
+  });
+
   it('comes after the Dot Plot’s place: a key with the focus in the plot keeps its canvas', () => {
     const { canvas, focusable } = plot({ at: 200 });
     Object.assign(focusable, { isConnected: true, getBoundingClientRect: () => ({ top: 650, bottom: 680, left: 0, right: 100 }) });

@@ -2000,6 +2000,23 @@ async function readOnScreen(page: Page): Promise<void> {
   await settledSections(page);
 }
 const scrollOf = (page: Page) => page.evaluate(() => window.scrollY);
+/**
+ * Scrolls `button` into the window until it stays there: the sections that come into view with it are read, and push it
+ * down as they come (the Range being read keeps its place).
+ */
+async function bringIntoView(page: Page, button: Locator): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        await button.scrollIntoViewIfNeeded();
+        await readOnScreen(page);
+        const box = (await button.boundingBox())!;
+        return box.y >= 0 && box.y + box.height <= page.viewportSize()!.height;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+}
 /** `now` is where `was` was, within a px. */
 const samePlace = (now: number, was: number, what: string) => expect.soft(Math.abs(now - was), `${what}: ${was} then ${now}`).toBeLessThanOrEqual(1);
 
@@ -2013,8 +2030,8 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
 
     // Show later, with Enter: the 25 Ranges come above the button.
     const later = page.getByTestId('alignments-show-later');
+    await bringIntoView(page, later);
     await later.focus();
-    await readOnScreen(page);
     const laterTop = await topIn(later);
     await page.keyboard.press('Enter');
     await expect(rangeBlocks(page)).toHaveCount(51);
@@ -2026,8 +2043,8 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
     // the button.
     await lastRangeOfSecond(page, total);
     const earlier = page.getByTestId('alignments-show-earlier');
+    await bringIntoView(page, earlier);
     await earlier.focus();
-    await readOnScreen(page);
     const top = await topIn(earlier);
     const tall = (await earlier.boundingBox())!.height;
     let start = total - 26;
@@ -2071,8 +2088,7 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
     };
 
     const later = page.getByTestId('alignments-show-later');
-    await later.scrollIntoViewIfNeeded();
-    await readOnScreen(page);
+    await bringIntoView(page, later);
     const scroll = await scrollOf(page);
     await click(later);
     await expect(rangeBlocks(page)).toHaveCount(51);
@@ -2081,8 +2097,7 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
 
     await lastRangeOfSecond(page, total);
     const earlier = page.getByTestId('alignments-show-earlier');
-    await earlier.scrollIntoViewIfNeeded();
-    await readOnScreen(page);
+    await bringIntoView(page, earlier);
     // The Range being read: the first whose block starts on the screen.
     const read = await page.evaluate(() => {
       const block = [...document.querySelectorAll<HTMLElement>('[data-testid="alignments"] section.range-block')].find(

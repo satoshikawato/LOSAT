@@ -1086,7 +1086,7 @@ fn a_load_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         let mut lookups = QueryLookups::new();
         for (at, texts) in loads.iter().enumerate() {
             let ids: Vec<ParsedSeqId> = texts.iter().map(|&text| id(text)).collect();
-            let mut entry = QueryEntry::unresolved(&ids[0], false, false);
+            let mut entry = QueryEntry::unresolved(&ids[0], false, None);
             entry.located_ids.clone_from(&ids);
             lookups.rows.push(entry);
             lookups.load(&ids, ScopeSequence::Bioseq(at), LoadedFrom::Row(at));

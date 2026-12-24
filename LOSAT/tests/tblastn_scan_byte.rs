@@ -14,9 +14,9 @@
 //! `[X_STATS] TBNSCANBF` line of the branch-free scan before it. `LOSAT_X_CHAINRUN` (in the strict
 //! set) writes a chain's first pairs as one run in the AVX2 copy; `runs=` counts the scan calls
 //! whose copy did, and `the_chain_runs_change_no_report` compares it with `=0`. `LOSAT_X_LISTSTEP`
-//! (in the strict set) writes a block's candidate list several words a step in the AVX2 candidate
-//! stage; `steps=` counts the scan calls that did, and `the_list_steps_change_no_report` compares it
-//! with `=0`. The same searches check `LOSAT_X_TBNHITSTEP` (in the strict set), the two-hit loop of
+//! (in the strict set) writes a block's candidate list eight words a step by masks in the AVX2
+//! candidate stage; `steps=` counts the scan calls that did, and `the_list_masks_change_no_report`
+//! compares it with `=0`. The same searches check `LOSAT_X_TBNHITSTEP` (in the strict set), the two-hit loop of
 //! the units after the scan (`the_hit_steps_change_no_report`).
 //!
 //! The queries are the first protein of `tests/fasta/PemoMJNVA.faa` (few candidate words, a sparse
@@ -274,13 +274,14 @@ fn the_chain_runs_change_no_report() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83,90 (the presence test of
-// each word). The AVX2 candidate stage lists a block's candidates several words a step
-// (`LOSAT_X_LISTSTEP`, on by default; the unit test `indexes_and_presence_equal_the_rolled_index_and_pv`
-// compares its candidates with the rolled index and `pv`): every search gives the report of `=0`,
-// at one and four threads, with the same scan calls; with AVX2 every call of the default listed in
-// steps (`steps=` = `calls=`), with `=0` none, and without AVX2 nothing changes.
+// each word). The AVX2 candidate stage lists a block's candidates eight words a step by masks
+// (`LOSAT_X_LISTSTEP`, on by default; the unit tests `list_forms_equal_the_presence_bytes_at_every_density`
+// and `indexes_and_presence_equal_the_rolled_index_and_pv` compare its candidates with the presence
+// bytes and the rolled index): every search gives the report of `=0`, at one and four threads,
+// with the same scan calls; with AVX2 every call of the default listed by masks (`steps=` =
+// `calls=`), with `=0` none, and without AVX2 nothing changes.
 #[test]
-fn the_list_steps_change_no_report() {
+fn the_list_masks_change_no_report() {
     for query in queries() {
         let (expected, stderr) = tblastn(query, 1, &[LISTSTEP_OFF]);
         assert!(
@@ -291,7 +292,7 @@ fn the_list_steps_change_no_report() {
         let steps_off = line_fields(&stderr, "[X_STATS] TBNSCANBYTE ", ["steps"]);
         assert!(
             steps_off.is_none_or(|[steps]| steps == 0),
-            "{query:?}: =0 listed in steps"
+            "{query:?}: =0 listed by masks"
         );
         for threads in [1, 4] {
             let (report, stderr) = tblastn(query, threads, &[]);
@@ -309,7 +310,7 @@ fn the_list_steps_change_no_report() {
                 assert_eq!(
                     steps,
                     Some([calls]),
-                    "{query:?}: every call listed in steps"
+                    "{query:?}: every call listed by masks"
                 );
                 assert!(calls > 0, "{query:?}");
             } else {

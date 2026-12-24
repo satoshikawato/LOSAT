@@ -6656,22 +6656,34 @@ Scheduling (each value computed by one thread with the original function; order 
   (0.993-1.020), one BUSCO protein x yeast, nf-core and Galaxy tblastn rows x1.000. None of the six BLASTX rows of the
   downstream-tool set takes the direct loop (`LOSAT_X_REACH`: no `LOSAT_X_BXSCANBYTE` side), so they are unchanged.
 - `LOSAT_X_LISTSTEP=1` tblastn, tblastx, blastx (speed; in the strict set from the pull request that added it, 2026-11-23;
-  `=0` turns it off; `tblastx/x_scan_byte.rs` `list_steps`, `opaque_entry`, `X_LIST_STEP`): the AVX2 candidate stage of the
-  scan on presence bytes (`LOSAT_X_TBNSCANBYTE`'s units, `LOSAT_X_TBXSCANBYTE`'s tables, BLASTX's direct loop under
-  `LOSAT_X_BXSCANBYTE`) lists a block's candidate words eight at a time: the eight presence bytes are read first, then
-  each word's position is written at the entry pointer and the pointer moved on by its byte, passed through an empty
-  `asm!` (no instruction) so that every store keeps the pointer alone as its address; the words after the last whole
-  step one by one; the plain loops (WebAssembly, x86-64 without AVX2) and other CPUs list as before (`list`). Cause
-  removed: listed one word a step, the loop's counter, test and pointer cost as much as the word, and unrolled, LLVM
-  folds the pointer adds into the next stores' addresses (pointer + index), which the workstation's Ice Lake cores issue
-  as two µops instead of one (one protein x the human genome, line FX s2: a four-word count form ran 5.75 instructions
-  per word instead of 7 but issued 7.55 µops per word instead of 6.97 and took x1.075 of the stage's cycles; its stores
-  still used the store address ports, 1.10 against 1.08 µops per word). The candidates and their order are those of
-  `list` (unit tests `indexes_and_presence_equal_the_rolled_index_and_pv` and
-  `x_scan_byte_equals_ncbi_scan_on_random_subjects` with both forms against NCBI's scan; `tests/tblastn_scan_byte.rs`
-  `the_list_steps_change_no_report`: the report of `=0` at one and four threads, and `steps=` in the
-  `[X_STATS] TBNSCANBYTE` line counts the scan calls that listed in steps; `tests/blastx_scan_byte.rs`: the direct loop
-  with `=0` gives the same reports). Where: the AVX2 candidate stage (platform).
+  `=0` turns it off; `tblastx/x_scan_byte.rs` `list_mask`, `X_MASK_POS`, `put_lanes16`, `opaque_entry`, `opaque_bits`,
+  `X_LIST_STEP`): the AVX2 candidate stage of the scan on presence bytes (`LOSAT_X_TBNSCANBYTE`'s units,
+  `LOSAT_X_TBXSCANBYTE`'s tables, BLASTX's direct loop under `LOSAT_X_BXSCANBYTE`) lists a block's candidate words eight
+  at a time by masks: the eight presence bytes of a step are read and summed into the step's mask (bit `j` = word `j`),
+  the positions of the mask's set bits are read from a table of 256 rows (2 KiB), the step's eight entries are written
+  in one 16-byte store at the entry pointer, and the pointer moves on by the mask's population count (POPCNT); the
+  words after the last whole step one by one. The entries past a step's set bits are written too, inside the block's
+  list, and are overwritten by the next steps or lie past the block's count, which bounds every read. The AVX2 forms
+  now ask for AVX2 and POPCNT (every CPU with AVX2 has POPCNT; one without it takes the forms of a CPU without AVX2);
+  the plain loops (WebAssembly, x86-64 without AVX2) and other CPUs list as before (`list`), and `=0` takes `list`
+  with the AVX2 forms too. Cause removed: `list` writes each word's position at the entry pointer and moves the
+  pointer on by the word's presence byte, so every word costs a presence load, a store and a pointer add that the
+  next store's address waits for; the mask form costs one table load, one store and one add per eight words, at any
+  density of candidates. The candidates and their order are those of `list` (unit tests
+  `list_forms_equal_the_presence_bytes_at_every_density`: every density from none to every word, blocks of 1-7 words,
+  tails of 1-7 words, every mask; `mask_positions_are_the_set_bits_of_every_mask`;
+  `indexes_and_presence_equal_the_rolled_index_and_pv` and `x_scan_byte_equals_ncbi_scan_on_random_subjects` with
+  both forms against NCBI's scan; `tests/tblastn_scan_byte.rs` `the_list_masks_change_no_report`: the report of `=0`
+  at one and four threads, and `steps=` in the `[X_STATS] TBNSCANBYTE` line counts the scan calls that listed by
+  masks; `tests/blastx_scan_byte.rs`: the direct loop with `=0` gives the same reports). Where: the AVX2 candidate
+  stage (platform).
+  History. 2026-11-23, the first form (`list_steps`): a step's eight presence bytes read first, then each word's
+  position written at the entry pointer and the pointer moved on by its byte, passed through an empty `asm!` (no
+  instruction) so that every store kept the pointer alone as its address (unrolled, LLVM folds the pointer adds into
+  the next stores' addresses, which the workstation's Ice Lake cores issue as two µops instead of one; one protein x
+  the human genome, line FX s2: a four-word count form ran 5.75 instructions per word instead of 7 but issued 7.55 µops
+  per word instead of 6.97 and took x1.075 of the stage's cycles; its stores still used the store address ports, 1.10
+  against 1.08 µops per word).
   Measured 2026-11-23 on the workstation (2x Xeon Gold 6338, node 1, one core, `-num_threads 1`, against dev f06115840
   built in a tree path of the same length, a warm-up and 5 rounds, arm order rotated; every output the same bytes;
   `v4-FX/results/s2/s2h_*`): one protein x the human genome (`-db`) cycles x0.957 (37.31 -> 35.71 G, 12.13 -> 11.62 s,
@@ -6679,6 +6691,13 @@ Scheduling (each value computed by one thread with the original function; order 
   AP027133 (gencode 4) x1.000; BLASTX of 5 cDNAs and of a 50 kb genomic query x dmel proteins x1.000 and x1.004 with the
   instructions of dev (neither takes the AVX2 candidate stage; the same binary with `=0` x1.001 and x1.001, so the 0.4 %
   is the spread of the rounds, not the stage).
+  2026-12-24, the mask form above replaced `list_steps` (line SPD-TBN probe 1, branch `exp/spd-tbn-probe1` a8727e2f69,
+  form K): on the workstation (node 1, one core, a warm-up and 5 rounds, arms rotated, medians against a dev build;
+  every output the same bytes; max RSS unchanged) one protein x the human genome (`-db`) cycles x0.967 (instructions
+  x0.944), 40 BUSCO proteins x yeast x1.002 (instructions x0.997; the arm with dev's instructions x1.005, the spread of
+  the code's placement), TBLASTX AP027131 x AP027133 (gencode 4, `-subject`) x0.999, ViPTree's TBLASTX of 40
+  Autographivirales genomes (`-db`) about x0.995, BLASTX of a 50 kb genomic query x dmel proteins x1.003 with the
+  instructions of dev (the stage not reached).
 - `LOSAT_X_TBNSCANRESUME=1` tblastn (memory; in the strict set from the pull request that added it, 2026-10-29;
   `=0` turns it off; `tblastx/x_scan_byte.rs` `XScanHeld`, `x_scan_one_range_held`, `tblastn/search_seed.rs`
   `x_scan_unit`, `OFFSET_ARRAY_SIZE`): a unit scanned on presence bytes (`LOSAT_X_TBNSCANBYTE`) keeps the block of

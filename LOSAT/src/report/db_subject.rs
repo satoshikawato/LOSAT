@@ -126,7 +126,7 @@ const _: () = assert!(
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 696);
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 416);
+const _: () = assert!(std::mem::size_of::<ParsedSubject>() == 408);
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
 /// sequence without them has a `general` id of `BL_ORD_ID`, which is neither a text Seq-id nor a

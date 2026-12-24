@@ -131,7 +131,7 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
 
     if (BUILD_HAS_ENGINE) {
       // The rows show NCBI's description table: what NCBI BLAST+ 2.17.0's `psiblast -query q1b_gi.faa -subject q1_subj_ids.faa
-      // -num_iterations 2 -outfmt 0` writes for each round (Score and E value; an E value below 0.0009 has no decimal there).
+      // -num_iterations 2 -outfmt 0` writes for each round (Score and E value; an E value from 1e-180 up to 0.0009 has no decimal there).
       const checkRound = async (round: string, s0Score: string, s0Evalue: string, s0Order?: string) => {
         await expect(roundSelect).toHaveValue(round);
         await expect(page.getByTestId('subject-count')).toHaveText('8 shown');

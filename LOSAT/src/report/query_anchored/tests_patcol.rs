@@ -74,7 +74,7 @@ fn outfmt_2_section(rows: &Rows, subject_starts: &[u32]) -> String {
     let pattern = PatternRow {
         from: 30,
         to: 34,
-        subject_matches: false,
+        subject_matches: &|_| false,
     };
     let data = prepare_rows(&map, 60, QUERY.len(), rows, &pattern).expect("the rows");
     let view = View {

@@ -2361,6 +2361,7 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
         max_start_len,
         write_middle,
         decoration,
+        hit.s_idx,
     )
 }
 
@@ -2430,9 +2431,9 @@ const ROW_LABELS: [&str; 2] = ["Query", "Sbjct"];
 /// (`aln_stop` cast to `int` is -1). `prev_stop` starts at 0 (`vector<int>`).
 ///
 /// `decoration` adds the query's feature (`RowDecoration`; `PlainRows`: none): its row above the
-/// query row of each line that meets it, and below the subject row where the subject's Seq-id
-/// matches the query's (`RowDecoration::subject_feature`), and the labels' width (`maxIdLen`) of
-/// its id where a row has it.
+/// query row of each line that meets it, and below the subject row where the Seq-id of the HSP's
+/// subject `subject` (`Hit::s_idx`) matches the query's (`RowDecoration::subject_feature`), and
+/// the labels' width (`maxIdLen`) of its id where a row has it.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1365-1373
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1518-1521
@@ -2450,6 +2451,7 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
     width: usize,
     mut write_middle: impl FnMut(&mut W, std::ops::Range<usize>) -> io::Result<()>,
     decoration: &D,
+    subject: u32,
 ) -> io::Result<()> {
     let columns = letters[0].len();
     HSP_ROWS.with_borrow_mut(|(segments, rows, buffer)| {
@@ -2471,7 +2473,10 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
         }
         // The query's feature where it meets the HSP on each row (`x_GetQueryFeatureList`: the
         // query's, the subject's of the query's Seq-id), whose id widens the labels.
-        let features = [decoration.feature(rows), decoration.subject_feature(rows)];
+        let features = [
+            decoration.feature(rows),
+            decoration.subject_feature(rows, subject),
+        ];
         let padded: [String; 2];
         let labels: [&str; 2] = match features {
             [None, None] => ROW_LABELS,
@@ -2552,9 +2557,14 @@ pub(crate) trait RowDecoration {
     /// where it has none there.
     fn feature(&self, rows: &super::query_anchored::HspAlnVec) -> Option<(usize, usize)>;
     /// The first and last alignment columns of the feature on the subject's row of the HSP of
-    /// rows `rows`, which has it where its Seq-id matches the query's (`x_GetQueryFeatureList`
-    /// tests every row), `None` where it has none there.
-    fn subject_feature(&self, rows: &super::query_anchored::HspAlnVec) -> Option<(usize, usize)>;
+    /// rows `rows`, an HSP of subject `subject` (`Hit::s_idx`), which has it where that subject's
+    /// Seq-id matches the query's (`x_GetQueryFeatureList` tests every row of the HSP's own
+    /// `CAlnVec`), `None` where it has none there.
+    fn subject_feature(
+        &self,
+        rows: &super::query_anchored::HspAlnVec,
+        subject: u32,
+    ) -> Option<(usize, usize)>;
     /// The query positions `from..=to` (0-based) of the feature, which a query-anchored section
     /// takes to its columns (`query_anchored::write_decorated_section`); `None` without one.
     fn query_positions(&self) -> Option<(u32, u32)>;
@@ -2574,7 +2584,11 @@ impl RowDecoration for PlainRows {
     }
 
     #[inline(always)]
-    fn subject_feature(&self, _rows: &super::query_anchored::HspAlnVec) -> Option<(usize, usize)> {
+    fn subject_feature(
+        &self,
+        _rows: &super::query_anchored::HspAlnVec,
+        _subject: u32,
+    ) -> Option<(usize, usize)> {
         None
     }
 
@@ -7106,6 +7120,7 @@ fn write_tblastx_alignment<W: Write>(
             )
         },
         &PlainRows,
+        hit.hit.s_idx,
     )
 }
 
@@ -8256,6 +8271,7 @@ fn write_tblastn_alignment<W: Write>(
             )
         },
         &PlainRows,
+        hit.hit.s_idx,
     )
 }
 
@@ -8854,6 +8870,7 @@ fn write_blastx_alignment(
             )
         },
         &PlainRows,
+        hit.hit.s_idx,
     )
 }
 

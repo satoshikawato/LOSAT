@@ -300,9 +300,9 @@ fn an_index_of_another_definition_is_planned_as_ncbi_plans_it() {
         let (out, err, rc) = match ncbi {
             Ncbi::Intact => (intact, "", 0),
             Ncbi::T2 => (t2, "", 0),
-            Ncbi::Warns => ("", warns.as_str(), 1),
-            Ncbi::Malformed => ("", malformed.as_str(), 255),
-            Ncbi::NoTable => ("", no_table.as_str(), 255),
+            Ncbi::Warns => ("", &*warns, 1),
+            Ncbi::Malformed => ("", &*malformed, 255),
+            Ncbi::NoTable => ("", &*no_table, 255),
         };
         let got = (
             String::from_utf8_lossy(&output.stdout),

@@ -529,10 +529,12 @@ impl SchemaText {
             out.push((c as u8).to_ascii_lowercase());
             return;
         }
-        let (lead, n): (u32, u32) = match c {
-            ..=0x7ff => (0xc0, 1),
-            ..=0xffff => (0xe0, 2),
-            _ => (0xf0, 3),
+        let (lead, n): (u32, u32) = if c <= 0x7ff {
+            (0xc0, 1)
+        } else if c <= 0xffff {
+            (0xe0, 2)
+        } else {
+            (0xf0, 3)
         };
         out.push((lead | (c >> (6 * n))) as u8);
         for k in (0..n).rev() {

@@ -883,8 +883,8 @@ impl FoundShown {
     /// `.2` then `.1`; deltablast's `-num_iterations` 1 of one batch of both writes `.2` (probes p1, p4, d1
     /// and d3 of `m83/fx2011o/probe_n`). A find of several by the id itself (`weak: false`, a file
     /// that repeats an id) keeps the whole span: NCBI's reader takes such a file and reads the
-    /// repeat as an interval of the earlier record, whose search then fails (deltablast's probe d2
-    /// exits with status 3, psiblast's p5 to p7 crash), and LOSAT refuses it. A single find keeps the span too: the first lookup's rule for a single find
+    /// repeat as an interval of the earlier record; where the repeat is longer than that record the
+    /// search fails (deltablast's probe d2 exits with status 3, and so does LOSAT; psiblast's p5 to p7 crash, where LOSAT refuses). A single find keeps the span too: the first lookup's rule for a single find
     /// of a later batch than the first report's is line RG-XT's (item X7-2h).
     fn several_span<'r>(
         &mut self,

@@ -1840,7 +1840,8 @@ fn write_skipped_alignment<W: Write>(
 pub enum DatabaseHeading<'a> {
     Title(&'a [u8], &'a super::defline::SourceTaxname),
     /// With whether every definition line is shown (`ParsedSubject::heading`), and the generated
-    /// title as the display's walk made it (`SubjectHeading::made`, `ParsedSubject::heading`'s `made`).
+    /// title as the display's walk made it (`SubjectHeading::made`; `ParsedSubject::heading`'s
+    /// `made`), else `None`.
     Parsed(
         &'a crate::report::db_subject::ParsedSubject,
         bool,

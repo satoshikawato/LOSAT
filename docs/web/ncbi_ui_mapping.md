@@ -137,12 +137,12 @@ NCBI の今の結果は、上から操作の行（Edit Search、Save Search、Se
 | 「Download」「Select columns」「Show」、「select all」と行の印、「GenBank」「Graphics」「MSA Viewer」 | なし | 採らない（Download は Outputs、行の選択は S14 で検討） | 抽出（S14）が行の選択を求めれば、その段階で足す |
 | 列 Description（リンク） | 「Description」：outfmt 0 の見出しの題（`results_columns.md`）。行を選ぶとその subject が選ばれ、Alignments・Graphic Summary・Dot Plot が従う | 寄せる | 行は 1 つのボタン（中にリンクを入れない）。選んだ subject の Alignments は同じページの下に出る |
 | 列 Scientific Name、Common Name、Taxid | なし | 採らない | ローカルの FASTA に無い |
-| 列 Max Score、Total Score、Query Cover、E value、Per. Ident | 同じ 5 列、同じ並び。値はエンジンが NCBI の説明表の関数で書いた文字（stream 15、`results_columns.md`） | 採る | 2026-12-22（保守者「4列を先に入れて」）。HSP の数の列「HSPs」はやめた（保守者 同日「これはいらない。」）。数は Alignments の「Number of Matches」、`-max_hsps` の数に達した印「max」もそこに |
+| 列 Max Score、Total Score、Query Cover、E value、Per. Ident | 同じ 5 列、同じ並び。値はエンジンが NCBI の説明表の関数で書いた文字（stream 15、`results_columns.md`）。各列は広い画面では前からの幅（ch）を保ち、その時に一覧に出ている値（選んだ query と round、フィルターの後）と見出しの語（並べ替えの印を付けた最後の語も）のうち最も広いものがそれより広ければ、そこまで広がり、値を切らない（「#」と Length の列も同じ） | 採る | 2026-12-22（保守者「4列を先に入れて」）。HSP の数の列「HSPs」はやめた（保守者 同日「これはいらない。」）。数は Alignments の「Number of Matches」、`-max_hsps` の数に達した印「max」もそこに |
 | 列 Acc. Len | 「Length (nt / aa)」：Run のレコードの長さ | 寄せる | |
 | 列 Accession | 「Subject ID」：outfmt 6 の `sseqid`（最後の列）。列の幅は値に合わせ（10ch から 24ch、長い ID は「…」で切り title に全文）、Description に残りの幅 | 寄せる | データベースの accession ではないので「Subject ID」と呼ぶ。幅は W4b の画面レビュー L8 |
 | （無い） | 「#」：エンジンの順（最初の列、NCBI の印の位置） | LOSAT だけ | |
 | 並べ替え（Accession 以外、既定は E value） | 「#」・Max Score・Total Score・Query Cover・E value・Per. Ident・Length で並べ替え。既定はエンジンの順（`#`） | 寄せる | エンジンの順は outfmt 0 の説明表の順で、NCBI の既定の E value の順と同じ考え（同値の扱いがエンジンのまま）。`-sorthits` を与えた run では outfmt 0 の説明表とアラインメントがその鍵の順になり、エンジンの順（outfmt 6 / 7 の順）とは違う（結果の画面の注意文がそう言う）。Description の並べ替えは採らない（見出しは見えている行の分だけ読む） |
-| 電話の幅 | 大事な列（Subject ID、Max Score、E value、Per. Ident、Query Cover、Total Score）を先に、横に流れるときだけ知らせる（W4 の判断 17） | LOSAT の基準 | |
+| 電話の幅 | 大事な列（Subject ID、Max Score、E value、Per. Ident、Query Cover、Total Score）を先に、横に流れるときだけ知らせる（W4 の判断 17）。数の列の幅は、広い画面の幅（ch）を下限にせず、値と見出しの語に合わせる。390 px では、行の番号が 4 桁まで、Max Score が 5 桁まで、E value が 10 未満（NCBI の表の書き方で 6 文字まで、`2e-151`）なら、最初の 5 列（#、Subject ID、Max Score、E value、Per. Ident）が横に流さずに全部見える（2026-12-22、Chromium・Firefox・WebKit で測った）。それより広い値では早く横に流れるが、値は切らない | LOSAT の基準 | |
 
 ### Graphic Summary
 
@@ -171,7 +171,7 @@ NCBI の今の結果は、上から操作の行（Edit Search、Save Search、Se
 | Score・Expect・Identities・Gaps・Strand（Frame、Method、Positives）の表 | outfmt 0 の節を原文のまま（その中に `Score =`・`Expect =`・`Identities =`・`Gaps =`・`Strand=` / `Frame =` の行）（`detail-section`） | 寄せる | 原文を表に組み直さない |
 | Query / Sbjct の等幅の段 | 同じ（outfmt 0 の原文） | 採る | |
 | 「Related Information」 | なし | 採らない | NCBI のデータベースへのリンク |
-| （無い） | 選んだ HSP の塊に outfmt 6 の行（`detail-row`）、outfmt 0 に無い HSP の理由（`detail-not-in-outfmt0`）、1 文字の HSP の鎖の注（`detail-strand-note`） | LOSAT だけ | W4 の詳細（`hsp-detail`）を選んだ Range の塊に移す |
+| （無い） | 選んだ HSP の塊に outfmt 6 の行（`detail-row`）、1 文字の HSP の鎖の注（`detail-strand-note`）。見出しと節を示せない subject には、その理由（`alignments-not-shown`） | LOSAT だけ | W4 の詳細（`hsp-detail`）を選んだ Range の塊に移す |
 
 多数の HSP（例：5,993 HSP の 1 組）では、塊の Range を選んだ HSP の前後 25 個ずつだけ示し、「Show earlier matches」「Show later matches」で広げる。節の原文は見える所に来た Range だけを読む。
 
@@ -192,7 +192,7 @@ NCBI の Dot Plot は、題「Plot of <query> vs <subject>」とサーバーが�
 
 **描く subject の選び方**（line WR、2026-11-02、DW-35。保守者「Dotplotの対象配列選択の挙動が謎なんだけどこれわかりづらくない？」）：Dot Plot の道具の帯の先頭に「Subject」の select（`dotplot-subject`）。選んだ query の subject を Descriptions と同じ順に「<sseqid> · <長さ> <単位> · <n> HSPs」で並べる。Descriptions の行と同じ選択で、どちらで選んでももう一方が従う。query は今までどおり結果の上の「Results for」で選び、題「Plot of <query> vs <subject>」に両方が出る。以前は Dot Plot のタブに選ぶ所が無く、Hits のタブで最後に選んだ行の subject を描いていた。
 
-LOSAT が足すもの（W4 の判断 18 を保つ）：ズーム（ボタン、+ / −、Ctrl / ⌘ とホイール）、パン（ドラッグ、矢印キー）、HSP の選択（線のクリック、n / p、Alignments の HSP の表）、「Zoom to HSP」「Whole sequences」、`touch-action: pan-y pinch-zoom`。指（WA2-AX-10、WA2-AX-11）では、8 px までの動きは tap、最初の動きが横 > 縦のときだけ pan し、縦は page に任せ、2 本目の指が触れたら drag を捨てる（2 本指は page に任せる）。線の当たりは指で 16 px、mouse で 8 px。新しく、hover で線を太くし、HSP を選ぶ（クリック、Enter）とその HSP のポップアップ（`dotplot-popup`）を出す：outfmt 6 の行の値をそのまま（bit score、E value、identity、query と subject の範囲、翻訳した配列の frame、向き、outfmt 0 に有るか）と「Show alignment」（Alignments のその Range へ）。ポップアップは図の外に置く：stage に popup の最大幅（20rem）と間が入れば canvas の右（高さは選んだ線の見えている部分の中点に合わせ、canvas の高さに収める）、入らなければ図の下（電話の幅、stage と同じ幅の図、canvas より背の高い popup）。図の上には重ねない（WA-RS-02、2026-11-04：以前は線の端の脇に置き、ほかの HSP の線を覆って、そこの click が「Show alignment」に当たった）。NCBI の Dot Plot は画像で popup が無いので、置き方は LOSAT が決めた。ポップアップは Escape と「Close」で閉じ、キーボードとスクリーンリーダーで届く（focus を移し、閉じたら図に戻す）。描き方は層を分ける：格子と HSP の層（色と不透明度ごとにまとめ、線は 1 本ずつ描き、見えない線（表示の外の線、両端が前の線と同じ画素に来る不透明な線）を省く。重なる多数の線を 1 本の path にすると 2〜3 倍遅かった（W4b の B1）。薄い線の重なりはスクリプトの SVG の線と同じく濃くなる）と、hover・選択の層。ズームとパンは 1 フレームに 1 回だけ描き直す。
+LOSAT が足すもの（W4 の判断 18 を保つ）：ズーム（ボタン、+ / −、Ctrl / ⌘ とホイール）、パン（ドラッグ、矢印キー）、HSP の選択（線のクリック、n / p、Alignments の HSP の表）、「Zoom to HSP」「Whole sequences」、`touch-action: pan-y pinch-zoom`。指（WA2-AX-10、WA2-AX-11）では、8 px までの動きは tap、最初の動きが横 > 縦のときだけ pan し、縦は page に任せ、2 本目の指が触れたら drag を捨てる（2 本指は page に任せる）。線の当たりは指で 16 px、mouse で 8 px。新しく、hover で線を太くし、HSP を選ぶ（クリック、Enter）とその HSP のポップアップ（`dotplot-popup`）を出す：outfmt 6 の行の値をそのまま（bit score、E value、identity、query と subject の範囲、翻訳した配列の frame、向き）と「Show alignment」（Alignments のその Range へ）。ポップアップは図の外に置く：stage に popup の最大幅（20rem）と間が入れば canvas の右（高さは選んだ線の見えている部分の中点に合わせ、canvas の高さに収める）、入らなければ図の下（電話の幅、stage と同じ幅の図、canvas より背の高い popup）。図の上には重ねない（WA-RS-02、2026-11-04：以前は線の端の脇に置き、ほかの HSP の線を覆って、そこの click が「Show alignment」に当たった）。NCBI の Dot Plot は画像で popup が無いので、置き方は LOSAT が決めた。ポップアップは Escape と「Close」で閉じ、キーボードとスクリーンリーダーで届く（focus を移し、閉じたら図に戻す）。描き方は層を分ける：格子と HSP の層（色と不透明度ごとにまとめ、線は 1 本ずつ描き、見えない線（表示の外の線、両端が前の線と同じ画素に来る不透明な線）を省く。重なる多数の線を 1 本の path にすると 2〜3 倍遅かった（W4b の B1）。薄い線の重なりはスクリプトの SVG の線と同じく濃くなる）と、hover・選択の層。ズームとパンは 1 フレームに 1 回だけ描き直す。
 
 ## 3. LOSAT だけのものの置き場所
 

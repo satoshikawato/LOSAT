@@ -117,8 +117,10 @@ const lost = computed(() => {
   const archive = archiveOf(props.run);
   return kept.value === undefined && archive !== undefined && 'lost' in archive ? archiveLostParts(archive.lost, props.run) : undefined;
 });
-/** The output of the value being made, or waiting to be. */
-const job = computed(() => app.value.formats?.find((format) => format.runId === props.run.snapshot.runId && format.value === value.value));
+/** The output of the value being made, or waiting to be (not the results screen's alignments, `FormatJobView.alignments`, which is no output). */
+const job = computed(() =>
+  app.value.formats?.find((format) => format.alignments !== true && format.runId === props.run.snapshot.runId && format.value === value.value),
+);
 const refused = computed(() => known.value?.kind === 'refused');
 /** The value is made from the archive and is not made yet, nor being made: Download makes it (line WUX's D-33-2, 2026-12-09). */
 const notMade = computed(() => known.value === undefined && kept.value === undefined && lost.value === undefined && job.value === undefined);

@@ -867,6 +867,14 @@ struct ZstdFrames {
     /// (`ZSTD_CONTENT_SIZE_FIELD`), also one that gives 0, as ruzstd's `content_size` is 0 for a
     /// header without the field too.
     descriptor: u16,
+    /// The bytes of the current frame, from its start, that libzstd may read in one pass
+    /// (`BlockLimit::room`): `ZSTD_ONE_PASS_LIMIT` where its header declares a
+    /// `Frame_Content_Size` of at most that many bytes, else 0. Set with `descriptor`, where the
+    /// frame's header is read, once a frame.
+    pass: u64,
+    /// The current frame's largest block (`block_max`, `BlockLimit::max`). Set with
+    /// `descriptor`, where the frame's header is read, once a frame.
+    max: usize,
     /// Bytes of the current frame given out so far.
     produced: u64,
     /// The decoder has read a frame header and reserved that frame's window. LOSAT: ruzstd
@@ -1042,13 +1050,7 @@ const ZSTD_MAX_BLOCK_SIZE: usize = 128 * 1024;
 /// header: its content's size, 1 for RLE, against the frame's largest block), 1241-1250 (the
 /// RLE block's size refused once decoded)
 fn block_len(unit: &[u8], checksum: bool) -> usize {
-    let Some(header) = unit.first_chunk::<3>() else {
-        return 3;
-    };
-    block_bytes(*header, checksum).map_or_else(
-        || 3 + usize::from(block_header(*header).0 == 1),
-        |(len, _)| len,
-    )
+    BlockLimit::OWN.unit_len(unit, checksum)
 }
 
 /// The bytes of the block whose 3-byte Block_Header is `header` (`block_len`), and whether it is
@@ -1105,7 +1107,8 @@ fn block_max(descriptor: u16, content_size: u64) -> usize {
 /// before a raw or RLE block's content and as it decodes a compressed block, as libzstd does.
 /// Every block of the file passes here once its 3 header bytes are there (`ZstdFrames::step`):
 /// one compare of the block's unit with `room` where the frame may be read in one pass, the
-/// content against the largest block where it may not.
+/// content against the largest block where it may not. The frame's bytes for the one pass and its
+/// largest block come from its header once (`ZstdFrames::frame_limits`).
 ///
 /// zstd 1.5.2 (makeblastdb's libzstd): lib/decompress/zstd_decompress.c:1194-1201 (a block
 /// header's content against `blockSizeMax`), 2022-2038 (the one pass), 876-967
@@ -1122,9 +1125,8 @@ struct BlockLimit {
     /// The content of a block before this one, over the largest block, that the frame holds
     /// within `room` (`ZstdFrames::over`); 0 where none.
     over: usize,
-    /// The frame's `ZstdFrames::descriptor` and content size, which give its largest block.
-    descriptor: u16,
-    content_size: u64,
+    /// The frame's largest block (`ZstdFrames::max`).
+    max: usize,
 }
 
 impl BlockLimit {
@@ -1133,30 +1135,30 @@ impl BlockLimit {
     const OWN: Self = Self {
         room: u64::MAX,
         over: 0,
-        descriptor: 0,
-        content_size: 0,
+        max: 0,
     };
 
     /// Whether the block whose 3-byte header is `header` and whose unit is `len` bytes
     /// (`block_bytes`) is refused from its header.
     #[inline(always)]
     fn refuses(self, header: [u8; 3], len: usize) -> bool {
-        len as u64 > self.room
-            && (self.over > 0
-                || block_content(header) > block_max(self.descriptor, self.content_size))
+        len as u64 > self.room && (self.over > 0 || block_content(header) > self.max)
     }
 
-    /// The unit of the block at the start of `unit` (`block_len`), where its header is whole and
-    /// not refused here; 3 bytes, its header, where it is refused here, so that it is refused as
-    /// soon as the header is there (`ZstdFrames::step`, `refused_block`).
+    /// The unit of the block at the start of `unit` (`block_len`, which is this of `OWN`), where
+    /// its header is whole and not refused here; 3 bytes, its header, where it is refused here, so
+    /// that it is refused as soon as the header is there (`ZstdFrames::step`, `refused_block`).
+    /// The header is read once (`block_bytes`): the unit of a block not refused is the length
+    /// that gave the refusal its compare.
     #[inline(always)]
     fn unit_len(self, unit: &[u8], checksum: bool) -> usize {
-        match unit.first_chunk::<3>() {
-            Some(&header) => match block_bytes(header, checksum) {
-                Some((len, _)) if self.refuses(header, len) => 3,
-                _ => block_len(unit, checksum),
-            },
-            None => 3,
+        let Some(&header) = unit.first_chunk::<3>() else {
+            return 3;
+        };
+        match block_bytes(header, checksum) {
+            Some((len, _)) if !self.refuses(header, len) => len,
+            Some(_) => 3,
+            None => 3 + usize::from(block_header(header).0 == 1),
         }
     }
 
@@ -1174,9 +1176,15 @@ impl BlockLimit {
     /// (`over`).
     #[cold]
     fn refusal(self, header: [u8; 3]) -> io::Error {
-        let max = block_max(self.descriptor, self.content_size);
         let content = block_content(header);
-        block_too_large(if content > max { content } else { self.over }, max)
+        block_too_large(
+            if content > self.max {
+                content
+            } else {
+                self.over
+            },
+            self.max,
+        )
     }
 }
 
@@ -1425,6 +1433,8 @@ impl ZstdFrames {
             unit: Vec::new(),
             checksum: false,
             descriptor: 0,
+            pass: 0,
+            max: 0,
             produced: 0,
             reserved: false,
             calls: StreamCalls::default(),
@@ -1435,23 +1445,31 @@ impl ZstdFrames {
     }
 
     /// `BlockLimit` for the next block of the current frame, which starts `start` bytes after
-    /// the frame's start, after blocks of which one over the largest gives `over`.
+    /// the frame's start, after blocks of which one over the largest gives `over`: from the
+    /// frame's `pass` and `max`, which its header gave once (`frame_limits`).
     #[inline(always)]
     fn limit(&self, start: u64, over: usize) -> BlockLimit {
+        BlockLimit {
+            room: self.pass.saturating_sub(start),
+            over,
+            max: self.max,
+        }
+    }
+
+    /// `pass` and `max` of the frame whose header the decoder has just read, whose
+    /// Frame_Header_Descriptor and the byte after it are `descriptor` (`ZstdFrames::descriptor`),
+    /// from its content size as ruzstd read it: once a frame, where its header is read.
+    #[inline(always)]
+    fn frame_limits(&mut self, descriptor: u16) {
         let content_size = self.decoder.content_size();
-        let pass = if self.descriptor & u16::from(ZSTD_CONTENT_SIZE_FIELD) != 0
+        self.pass = if descriptor & u16::from(ZSTD_CONTENT_SIZE_FIELD) != 0
             && content_size <= ZSTD_ONE_PASS_LIMIT as u64
         {
             ZSTD_ONE_PASS_LIMIT as u64
         } else {
             0
         };
-        BlockLimit {
-            room: pass.saturating_sub(start),
-            over,
-            descriptor: self.descriptor,
-            content_size,
-        }
+        self.max = block_max(descriptor, content_size);
     }
 
     /// LOSAT: the checks of a frame's end that the zstd CLI makes (RFC 8878 3.1.1: the
@@ -1624,7 +1642,7 @@ impl ZstdFrames {
     fn take_block(&mut self, header: [u8; 3], present: usize, decoded: u64) -> bool {
         let (block_type, block_size, last) = block_header(header);
         let content = if block_type == 1 { 1 } else { block_size };
-        if content > block_max(self.descriptor, self.decoder.content_size()) {
+        if content > self.max {
             self.over = content;
         }
         let checksum = if last && self.checksum { 4 } else { 0 };
@@ -1915,6 +1933,7 @@ impl ZstdFrames {
                             self.state = ZstdState::Frame;
                             self.checksum = descriptor & 0x04 != 0;
                             self.descriptor = descriptor;
+                            self.frame_limits(descriptor);
                             self.produced = 0;
                         }
                         (
@@ -1957,13 +1976,15 @@ impl ZstdFrames {
                 // out from here, its end in the next step; one that is not begins `calls` from
                 // the frame's start (`more_blocks`), its 3-byte header read only then.
                 let checksum = self.checksum;
-                // The first block starts after the frame's header, which ruzstd has read.
+                // The first block starts after the frame's header, which ruzstd has read. The
+                // closures take the limit and `checksum` by copy, nothing of the step by reference,
+                // so that they are inlined here, on registers.
                 let limit = self.limit(self.decoder.bytes_read_from_source(), 0);
                 let Some((finished, used, gathered)) = self.decode_unit(
                     input,
                     &mut taken,
-                    |unit| limit.unit_len(unit, checksum),
-                    |decoder, bytes| match limit.refused_block(bytes, checksum) {
+                    move |unit| limit.unit_len(unit, checksum),
+                    move |decoder, bytes| match limit.refused_block(bytes, checksum) {
                         Some(refused) => Err(refused),
                         None => decode_block(decoder, bytes).map_err(invalid_zstd),
                     },
@@ -2002,8 +2023,8 @@ impl ZstdFrames {
             let Some((finished, used, gathered)) = self.decode_unit(
                 input,
                 &mut taken,
-                |unit| limit.unit_len(unit, checksum),
-                |decoder, bytes| match limit.refused_block(bytes, checksum) {
+                move |unit| limit.unit_len(unit, checksum),
+                move |decoder, bytes| match limit.refused_block(bytes, checksum) {
                     Some(refused) => Err(refused),
                     None => decode_block(decoder, bytes).map_err(invalid_zstd),
                 },

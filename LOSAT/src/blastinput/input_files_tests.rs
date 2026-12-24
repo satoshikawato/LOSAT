@@ -182,10 +182,12 @@ fn the_inflated_copy_goes_beside_the_input_first_and_then_under_temp_dir() {
 }
 
 // No NCBI counterpart (line GZ, DECISIONS 5): a compressed name whose bytes are not that
-// format, or are cut short (for `.gz`: where makeblastdb's decompressor fails), is refused
-// with the file's name and the format; a file that does not open keeps NCBI's error. A `.zst`
-// file cut short inside its first frame gives the bytes makeblastdb 2.17.0 reads from it, those
-// libzstd gave out before the cut (`zstd_files_cut_short_give_what_makeblastdb_reads`).
+// format, or a `.gz` file cut short where makeblastdb's decompressor fails, is refused with the
+// file's name and the format; a file that does not open keeps NCBI's error. A `.bz2` or `.zst`
+// file cut short gives the bytes makeblastdb 2.17.0 reads from it, those its decoder gave out
+// before the cut: here none of the bzip2 stream's only block, whose end is cut off, and the
+// zstd raw block's bytes before the cut (`bzip2_files_cut_short_give_what_makeblastdb_reads`,
+// `zstd_files_cut_short_give_what_makeblastdb_reads`).
 #[test]
 fn a_compressed_name_without_that_data_is_refused() {
     for compression in Compression::ALL {
@@ -214,16 +216,21 @@ fn a_compressed_name_without_that_data_is_refused() {
             &format!("cut.fa{}", compression.suffix()),
             &whole[..whole.len() - 12],
         );
-        if compression == Compression::Zstd {
+        if compression == Compression::Gzip {
+            let error = open_file_input(&cut, "subject").unwrap_err().to_string();
+            assert!(error.starts_with("-subject: '"), "{error}");
+        } else {
             let mut read = Vec::new();
             open_file_input(&cut, "subject")
                 .unwrap()
                 .read_to_end(&mut read)
                 .unwrap();
-            assert_eq!(read, &text[..text.len() - 12]);
-        } else {
-            let error = open_file_input(&cut, "subject").unwrap_err().to_string();
-            assert!(error.starts_with("-subject: '"), "{error}");
+            let given: &[u8] = if compression == Compression::Zstd {
+                &text[..text.len() - 12]
+            } else {
+                b""
+            };
+            assert_eq!(read, given, "{compression:?}");
         }
         std::fs::remove_file(&cut).unwrap();
     }

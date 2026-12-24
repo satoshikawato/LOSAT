@@ -482,11 +482,106 @@ fn bzip2_pieces_inflate_as_the_reader_reads() {
         checked(Compression::Bzip2, &bzip2_streams(&[&big])),
         Ok(big)
     );
-    for tail in [&b"junk"[..], b"B", b"BZh9", b"\n"] {
+    // Bytes after the last stream: another magic number fails the read; a stream's header cut
+    // short at the end of the file ends the data with what the streams before it gave
+    // (`bzip2_files_cut_short_give_what_makeblastdb_reads`).
+    for tail in [&b"junk"[..], b"\n"] {
         assert!(checked(Compression::Bzip2, &[&small[..], tail].concat()).is_err());
+    }
+    for tail in [&b"B"[..], b"BZh9"] {
+        assert_eq!(
+            checked(Compression::Bzip2, &[&small[..], tail].concat()),
+            Ok(b">q1\nACGT\n>q2\nTTTT\n".to_vec())
+        );
     }
     assert!(checked(Compression::Bzip2, b">q1\nACGT\n").is_err());
     assert_eq!(words(checked(Compression::Bzip2, b"")), "the file is empty");
+}
+
+/// The plain bytes of a bzip2 fixture, by bzip2's own reader (the reference of the cut files).
+fn bzip2_plain(compressed: &[u8]) -> Vec<u8> {
+    let mut plain = Vec::new();
+    std::io::Read::read_to_end(&mut bzip2::read::BzDecoder::new(compressed), &mut plain).unwrap();
+    plain
+}
+
+// NCBI reference (598d8ae6): c++/src/util/compress/api/bzip2.cpp:770-841, 858-872
+// NCBI reference (598d8ae6): c++/src/util/compress/api/streambuf.cpp:377-441
+// makeblastdb ends a `.bz2` file's data at the end of the file, wherever it falls: libbzip2 is
+// called on the rest of each 16 KiB read of the file, with room for 16,384 bytes of output and
+// 16,383 after the first output, and gives a block's output only once it has decoded the
+// block's last symbol; so a file cut short gives the output of every block whose last symbol
+// lies before the cut, but where the file ends with the byte of that symbol: that block gives
+// only what the room of the call that took the byte held, after what the call first gave of
+// the block before. makeblastdb 2.17.0, probes of 2026-12-23 (line RL4, item
+// compressed-cut-gz-bz2; each database byte for byte the one makeblastdb builds from the plain
+// bytes given): `cut_blocks.fa.bz2` (level 1: nine blocks of 98,146 to 98,165 bytes and a tenth
+// of 76,807, their last symbols in the bytes 2031, 4023, 5968, 8068, 10033, ..., 18122, 19782,
+// counted from 0) cut in the stream's header or the first block's magic gives nothing; at the end of block 1's
+// byte, 16,384 bytes (one call's room); at the end of block 2's, block 1 and the 153 bytes of
+// block 2 that the call which gave block 1's last bytes held; inside block 5, blocks 1-4; in
+// the stream's trailer, all. `one_block.fa.bz2` (level 9, one block of 8,415 bytes) cut at the
+// end of its block's byte gives all of it, which one call's room holds.
+//
+// LOSAT: the streams after the first are read in the same reads and calls (`PD-LOSAT-NCBI-
+// DEFECTS`, makeblastdb exception), so a later stream cut short gives its blocks by the same
+// rule, in rooms of 16,383 bytes and at the places in the reads where it lies; the counts are
+// those of the rule's model (the probe's `model.py`, Python's `bz2` in makeblastdb's calls).
+#[test]
+fn bzip2_files_cut_short_give_what_makeblastdb_reads() {
+    let blocks = fixture("compressed/cut_blocks.fa.bz2");
+    let one = fixture("compressed/one_block.fa.bz2");
+    let (blocks_plain, one_plain) = (bzip2_plain(&blocks), bzip2_plain(&one));
+    assert_eq!(
+        (blocks.len(), blocks_plain.len(), one.len(), one_plain.len()),
+        (19_793, 960_182, 2_419, 8_415)
+    );
+    // The file's length, the plain bytes makeblastdb read from it.
+    for (len, given) in [
+        (2, 0),
+        (4, 0),
+        (7, 0),
+        (2_032, 16_384),
+        (4_024, 98_299),
+        (5_969, 196_597),
+        (8_069, 294_895),
+        (9_050, 392_614),
+        (10_034, 393_193),
+        (19_783, 883_520),
+        (19_784, 960_182),
+        (19_793, 960_182),
+    ] {
+        assert_eq!(
+            checked(Compression::Bzip2, &blocks[..len]),
+            Ok(blocks_plain[..given].to_vec()),
+            "cut_blocks cut to {len} bytes"
+        );
+    }
+    for len in [2_409, 2_419] {
+        assert_eq!(
+            checked(Compression::Bzip2, &one[..len]),
+            Ok(one_plain.clone()),
+            "one_block cut to {len} bytes"
+        );
+    }
+    // `one_block.fa.bz2` whole, then `cut_blocks.fa.bz2` cut short: the bytes of `cut_blocks`
+    // given after those of `one_block`.
+    for (len, given) in [
+        (3, 0),
+        (2_031, 0),
+        (2_032, 16_383),
+        (2_033, 98_146),
+        (4_024, 98_298),
+        (9_050, 392_614),
+        (19_783, 883_808),
+        (19_784, 960_182),
+    ] {
+        assert_eq!(
+            checked(Compression::Bzip2, &[&one[..], &blocks[..len]].concat()),
+            Ok([&one_plain[..], &blocks_plain[..given]].concat()),
+            "one_block, then cut_blocks cut to {len} bytes"
+        );
+    }
 }
 
 // Output past the push buffer for gzip (the other `.gz` cases are those of `tests::gzip`), an

@@ -1,0 +1,149 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+
+
+Conserved Domain Database: dt_f2
+           3 sequences; 1,092 total letters
+
+Database: dbs.faa
+           492 sequences; 341,132 total letters
+
+Results from domain search
+
+
+Query= f1
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:197513 smart00093, SERPIN                                         70.7    5e-21
+
+
+>CDD:197513 smart00093, SERPIN
+Length=359
+
+ Score = 70.7 bits (174),  Expect = 5e-21, Method: Composition-based stats.
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+
+Query  1   QILEVLGFNLTETSEADIHQGFQHLLHLLNRPDSQLELKT  40
+           QILEVLGFNLTETSEADIHQGFQHLLHLLNRPDSQLELKT
+Sbjct  41  QILEVLGFNLTETSEADIHQGFQHLLHLLNRPDSQLELKT  80
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.137    0.381    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 27300
+
+
+Query= f1
+
+Length=40
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 serpin variant a                                                   33.6    3e-05
+s2 serpin variant b                                                   28.6    0.002
+BDU62161.1 wsv026-like protein [Chionoecetes opilio bacilliform v...  19.8    3.0  
+BDT63517.1 wsv188-like protein [Pasiphaea japonica whispovirus]       18.6    8.7  
+
+
+>s1 serpin variant a
+Length=369
+
+ Score = 33.6 bits (75),  Expect = 3e-05, Method: Composition-based stats.
+ Identities = 17/39 (44%), Positives = 22/39 (56%), Gaps = 2/39 (5%)
+
+Query  1   QILEVLGFNLTETSEADIHQGFQHLLHLLNRPDSQLELK  39
+           Q L V GF   +  + +IH+GFQ LL  LN+ D    LK
+Sbjct  48  QRLSVRGFP--KLDDKEIHKGFQALLSALNKVDKGFTLK  84
+
+
+>s2 serpin variant b
+Length=359
+
+ Score = 28.6 bits (62),  Expect = 0.002, Method: Composition-based stats.
+ Identities = 27/40 (68%), Positives = 27/40 (68%), Gaps = 0/40 (0%)
+
+Query  1   QILEVLGFNLTETSEADIHQGFQHLLHLLNRPDSQLELKT  40
+           QI EV GF LT TS AD HQ FQ LL LL RP SQ EL T
+Sbjct  41  QITEVTGFWLTMTSMADRHQPFQQLLQLLWRPLSQTELST  80
+
+
+>BDU62161.1 wsv026-like protein [Chionoecetes opilio bacilliform 
+virus]
+Length=1590
+
+ Score = 19.8 bits (39),  Expect = 3.0, Method: Composition-based stats.
+ Identities = 7/30 (23%), Positives = 11/30 (37%), Gaps = 1/30 (3%)
+
+Query  11   TETSEADIHQGFQHLLHLLNRPDSQLELKT  40
+                 + +HQ FQ L     +   Q  + T
+Sbjct  670  IMNKGSGVHQTFQQLEC-FEKLRKQYFINT  698
+
+
+>BDT63517.1 wsv188-like protein [Pasiphaea japonica whispovirus]
+Length=395
+
+ Score = 18.6 bits (36),  Expect = 8.7, Method: Composition-based stats.
+ Identities = 8/38 (21%), Positives = 17/38 (45%), Gaps = 1/38 (3%)
+
+Query  1    QILEVLGFNLTETSEADIH-QGFQHLLHLLNRPDSQLE  37
+            QI EV  F   + +   IH   +  L+ ++   + + +
+Sbjct  145  QIQEVKSFYAVQQAVEAIHGDVYGELIDVIIPDNEEKQ  182
+
+
+
+Lambda      K        H        a         alpha
+   0.315    0.122    0.283    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0374    0.140     1.90     42.6     43.6 
+
+Effective search space used: 8343800
+
+
+Conserved Domain  Database: dt_f2
+    Posted date:  Sep 7, 2012  3:32 PM
+  Number of letters in database: 1,092
+  Number of sequences in database:  3
+
+  Database: dbs.faa
+    Posted date:  Oct 25, 2026  12:08 AM
+  Number of letters in database: 341,132
+  Number of sequences in database:  492
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

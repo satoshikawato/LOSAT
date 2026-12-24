@@ -3775,6 +3775,20 @@ letters back-translated) writes the same order (`db.dlz.rtpig.tie.f0`, `.f5`). d
 LOSAT's database error (exit status 2; probes in `blastdb-ids-20261021/R/ad129/pig/i1/`, `R/ad129/pigr/` and
 `R/ad130/pigr/`).
 
+Review 1 of the item (B1 and S1, 2026-12-24): deltablast's domain search over an alias whose range moves its ordinal ids off
+its OIDs. `dmx2` holds `dm2`'s RPS files (`.aux .freq .loo .obsr .rps .wcounts`, the same bytes) under the sequence ids
+`lcl|one`, `gnl|PIG|abc` and `lcl|two` (sequence files: `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` of
+`dmx2.faa`), and `dmx2_f3.pal` (`DBLIST dmx2`, `FIRST_OID 3`) keeps OID 2, `lcl|two`, only. `zq.faa` against `pc` with
+`-rpsdb dmx2_f3` (`db.dlz.dlr.mx2.f6`, `.f5`, `.f0` with `-show_domain_hits`) has one domain hit, OID 1, `gnl|PIG|abc`, which
+the range leaves out and the reports name by an ordinal id past the included ones (1 + 1 = 2): NCBI's Seq-align names it by
+its OID's header, and the PSSM input's lookup of `gnl|PIG|abc` throws `CObject_id::GetId`'s exception (exit status 255; outfmt
+0 after the prolog). `-rpsdb dtie_r` (`db.dlz.dlr.tie.f6`, `.f0`) and `dtie_l2.pal` (`DBLIST dtie`, `LAST_OID 2`;
+`db.dlz.dlr.tiel2.f6`) with `qtie.faa`: the three tied hits, one or two of them left out by the range, reach the PSSM input,
+which opens the profile files first, and `dtie` has no `.wcounts` (exit status 3, `Cannot memory map`). The rows
+`db.dlz.dlr.dtf2.*` and `.dtf3.*` take `../delta/dt_f2.pal` and `dt_f3.pal` (`../delta/README.md`). The PR head before the fix
+read the hit list's ordinal id as an OID: `lcl|two`'s PSSM (exit status 0) over `dmx2_f3`, `OID not found` (exit status 1)
+over `dtie_r` and `dtie_l2` (probes in `blastdb-ids-20261021/R/ad131/pigr/rv1/`).
+
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 
 Inputs of the rows `db.x7.s7.*` of `../db_search_manifest/<program>.x7.tsv` (NCBI BLAST+ 2.17.0, 2026-12-04; probes

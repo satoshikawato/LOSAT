@@ -1456,11 +1456,12 @@ fn a_table_view_or_virtual_table_on_page_1_fails_the_schema_load() {
     let tail: Vec<u16> = "*/ TABLE IF NOT EXISTS junk(x)".encode_utf16().collect();
     assert_eq!(at(&[&head, &[0xdc00, 0], &tail]), Step::MakesNothing);
     assert_eq!(at(&[&head, &[0], &tail]), Step::Fails);
-    // a surrogate at the end makes the word before it a name; an odd last byte is dropped
+    // a surrogate at the end makes the word before it a name; an odd last byte is dropped: the
+    // text `CREATE` and a space byte is `CREATE`, not the statement `CREATE ` (a syntax error)
     let index: Vec<u16> = "CREATE INDEX".encode_utf16().collect();
     assert_eq!(at(&[&index, &[0xd800]]), Step::Fails);
-    let mut odd: Vec<u8> = index.iter().flat_map(|u| u.to_le_bytes()).collect();
-    odd.push(b'(');
+    let mut odd: Vec<u8> = "CREATE".encode_utf16().flat_map(u16::to_le_bytes).collect();
+    odd.push(b' ');
     assert_eq!(on_page_1_bytes(Enc::Utf16Le, &odd), Step::Keeps);
     // a column that is not a text or a blob is never a statement
     let text = b"CREATE TABLE t(x)".as_slice();

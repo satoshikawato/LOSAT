@@ -18,6 +18,10 @@
 //! 100-199), step back, and its chunk goes to the chains (`x_pair_seed_disc.rs`
 //! `latest_ranges_ascend`, counted as `back=` on the `[TIMING] x_dc_latest:` line), the other four
 //! take the maps.
+//! EXPERIMENT (LOSAT_X_DCFOLDREG, `x_dc_fold_reg.rs`, also in the strict set): the fold on the maps
+//! with the map in registers. The tests named `dc_fold_reg_*` compare the default with
+//! `LOSAT_X_DCFOLDREG=0` on the same searches (and with `LOSAT_X_FOLDLEAN=0`, whose fold calls
+//! `type_of_word` for every seed) and show that the default took its path wherever the maps did.
 //! This test compares the default with `=0` only and runs no NCBI BLAST+. That the `=0` bytes
 //! equal NCBI's is the business of the fixture suites.
 
@@ -28,6 +32,8 @@ mod reach_support;
 
 const SWITCH: &str = "LOSAT_X_DCLATEST";
 const SWITCH_OFF: (&str, &str) = ("LOSAT_X_DCLATEST", "0");
+const REG: &str = "LOSAT_X_DCFOLDREG";
+const REG_OFF: (&str, &str) = ("LOSAT_X_DCFOLDREG", "0");
 
 fn fasta(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -188,26 +194,37 @@ fn search(
 /// partitioned stage at four, `LOSAT_X_PAIRPARFOLD`), and `=0` records nothing for the switch.
 /// `hits`: whether the report has hits.
 fn check(query: &Path, subject: &Path, args: &[&str], hits: bool) {
+    check_switch((SWITCH, SWITCH_OFF), &[], query, subject, args, hits);
+}
+
+/// `check` for the switch `switch` (its name and its `=0`), with the variables `vars` in both runs.
+fn check_switch(
+    (switch, off): (&str, (&str, &str)),
+    vars: &[(&str, &str)],
+    query: &Path,
+    subject: &Path,
+    args: &[&str],
+    hits: bool,
+) {
     for threads in [1, 4] {
-        let at = format!("{args:?} threads {threads}");
+        let at = format!("{switch} {vars:?} {args:?} threads {threads}");
         let off_reach = reach_support::Reach::new("dclatest-off");
-        let (expected, expected_stderr) = search(
-            query,
-            ("-subject", subject),
-            args,
-            threads,
-            &[SWITCH_OFF, off_reach.var()],
-        );
+        let mut off_vars = vars.to_vec();
+        off_vars.extend([off, off_reach.var()]);
+        let (expected, expected_stderr) =
+            search(query, ("-subject", subject), args, threads, &off_vars);
         assert_eq!(!expected.is_empty(), hits, "{at}: hits");
-        assert_eq!(off_reach.sides(SWITCH), (false, false), "{at}: =0");
+        assert_eq!(off_reach.sides(switch), (false, false), "{at}: =0");
         let reach = reach_support::Reach::new("dclatest");
-        let (report, stderr) = search(query, ("-subject", subject), args, threads, &[reach.var()]);
+        let mut on_vars = vars.to_vec();
+        on_vars.push(reach.var());
+        let (report, stderr) = search(query, ("-subject", subject), args, threads, &on_vars);
         assert!(report == expected, "{at}: default differs");
         assert_eq!(stderr, expected_stderr, "{at}");
         assert_eq!(
-            reach.sides(SWITCH),
+            reach.sides(switch),
             (true, false),
-            "{at}: sides of {SWITCH}"
+            "{at}: sides of {switch}"
         );
         assert!(
             reach.sides("LOSAT_X_PAIRPARDISC").0,
@@ -287,23 +304,35 @@ fn without_timing(stderr: &str) -> Vec<&str> {
 /// the chunks sent to the chains because their ranges step back (`back`) are `sides`, `stages`
 /// and `back`, all in the stage without a pool (`LOSAT_X_BNDCONE`).
 fn check_db(query: &Path, args: &[&str], sides: (bool, bool), stages: u64, back: u64) {
+    check_db_switch((SWITCH, SWITCH_OFF), query, args, sides, stages, back);
+}
+
+/// `check_db` for the switch `switch` (its name and its `=0`).
+fn check_db_switch(
+    (switch, off): (&str, (&str, &str)),
+    query: &Path,
+    args: &[&str],
+    sides: (bool, bool),
+    stages: u64,
+    back: u64,
+) {
     let db = edge1();
     for ungapped in [false, true] {
         let mut args = args.to_vec();
         if ungapped {
             args.push("-ungapped");
         }
-        let at = format!("{args:?}");
+        let at = format!("{switch} {args:?}");
         let off_reach = reach_support::Reach::new("dclatest-db-off");
         let (expected, expected_stderr) = search(
             query,
             ("-db", db.as_path()),
             &args,
             1,
-            &[SWITCH_OFF, off_reach.var()],
+            &[off, off_reach.var()],
         );
         assert!(!expected.is_empty(), "{at}: no hits");
-        assert_eq!(off_reach.sides(SWITCH), (false, false), "{at}: =0");
+        assert_eq!(off_reach.sides(switch), (false, false), "{at}: =0");
         let reach = reach_support::Reach::new("dclatest-db");
         let (report, stderr) = search(
             query,
@@ -318,7 +347,7 @@ fn check_db(query: &Path, args: &[&str], sides: (bool, bool), stages: u64, back:
             without_timing(&expected_stderr),
             "{at}"
         );
-        assert_eq!(reach.sides(SWITCH), sides, "{at}: sides of {SWITCH}");
+        assert_eq!(reach.sides(switch), sides, "{at}: sides of {switch}");
         assert_eq!(
             latest_counts(&stderr),
             (stages, back),
@@ -352,4 +381,39 @@ fn dc_megablast_db_several_subjects() {
     let dir = TestDir::new("db");
     let query = s5_repeats(&dir);
     check_db(&query, &["-dust", "no"], (true, false), 5, 0);
+}
+
+// EXPERIMENT (LOSAT_X_DCFOLDREG): the fold with the map in registers against `=0` at the default
+// window and one above the word length (hits, so extended seeds), in the band (no hit), with
+// LOSAT_X_FOLDLEAN=0 (`type_of_word` for every seed), on a masked subject and `-ungapped`.
+#[test]
+fn dc_fold_reg_subjects() {
+    let dir = TestDir::new("fold-reg");
+    let query = lc874_9800(&dir);
+    let subject = fasta("LC738868.fasta");
+    let reg = (REG, REG_OFF);
+    check_switch(reg, &[], &query, &subject, &[], true);
+    check_switch(reg, &[], &query, &subject, &["-window_size", "24"], true);
+    check_switch(reg, &[], &query, &subject, &["-window_size", "4"], false);
+    check_switch(reg, &[("LOSAT_X_FOLDLEAN", "0")], &query, &subject, &[], true);
+    check_switch(reg, &[], &query, &subject, &["-ungapped"], true);
+    let lower = lc868_lower(&dir);
+    check_switch(reg, &[], &query, &lower, &["-lcase_masking"], true);
+}
+
+// EXPERIMENT (LOSAT_X_DCFOLDREG): on the database edge1 with `-db_soft_mask 11`, the four chunks
+// on the maps take the fold in registers and s5's chunk, whose ranges step back, the chains (the
+// reference side).
+#[test]
+fn dc_fold_reg_db_soft_mask_out_of_order() {
+    let dir = TestDir::new("fold-reg-db");
+    let query = s5_repeats(&dir);
+    check_db_switch(
+        (REG, REG_OFF),
+        &query,
+        &["-db_soft_mask", "11", "-dust", "no"],
+        (true, true),
+        4,
+        1,
+    );
 }

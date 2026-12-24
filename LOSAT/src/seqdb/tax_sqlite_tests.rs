@@ -1340,14 +1340,15 @@ fn a_root_page_stored_as_a_text_or_a_blob_is_the_integer_its_text_starts_with() 
 // --- a root page of 1 in `sqlite_master` (line RL4, item tax-sqlite-table-root-one, 2026-12-23) ---
 
 /// What the schema load does on page 1 with an `sql` column of serial type `t` whose bytes are
-/// `pieces` ([`SqlColumn`], [`CreateWords::page_1`]): a text that is not a `create ` statement
-/// changes nothing.
+/// `pieces` ([`SqlColumn`], [`CreateWords::page_1`]): an empty text changes nothing, and another
+/// text that is not a `create ` statement fails the load on every page ([`Schema::load_row`]).
 fn on_page_1_column(enc: Enc, t: u32, pieces: &mut dyn Iterator<Item = &[u8]>) -> Step {
     let mut sql = SqlColumn::new(enc);
     pieces.for_each(|piece| sql.push(piece));
     match sql.finish(t) {
         Sql::Create(words, _) => words.page_1(),
-        Sql::Empty | Sql::Other => Step::Keeps,
+        Sql::Empty => Step::Keeps,
+        Sql::Other => Step::Fails,
     }
 }
 
@@ -1418,6 +1419,12 @@ fn a_table_view_or_virtual_table_on_page_1_fails_the_schema_load() {
         // a NUL ends the text before the name: a syntax error in the words read, which fails the
         // load on every page (SQLite 3.26.0)
         "CREATE INDEX\0garbage",
+        // another non-empty text, not a `create ` statement, fails the load on every page (SQLite
+        // 3.26.0's src/prepare.c:110-111; line RL4 probes extra_notcreate, an added row of the
+        // text `hello`, and idx_tab: NCBI warns that the taxonomy files are missing)
+        "CREATE\tTABLE t(x)",
+        "CREATE",
+        "hello",
     ] {
         assert_eq!(on_page_1(text), Step::Fails, "{text:?}");
     }
@@ -1436,10 +1443,7 @@ fn a_table_view_or_virtual_table_on_page_1_fails_the_schema_load() {
         "cReAtE tEmPoRaRy TrIgGeR t AFTER INSERT ON TaxidInfo BEGIN SELECT 1; END",
         "CREATE UNIQUE INDEX i ON t(x)",
         "CREATE \u{b}INDEX i ON t(x)",
-        // no `create ` statement: not parsed for page 1
-        "CREATE\tTABLE t(x)",
-        "CREATE",
-        "hello",
+        // an empty text, or one that a NUL starts, makes nothing
         "",
         "\0CREATE TABLE t(x)",
     ] {
@@ -1456,22 +1460,22 @@ fn a_table_view_or_virtual_table_on_page_1_fails_the_schema_load() {
     let tail: Vec<u16> = "*/ TABLE IF NOT EXISTS junk(x)".encode_utf16().collect();
     assert_eq!(at(&[&head, &[0xdc00, 0], &tail]), Step::MakesNothing);
     assert_eq!(at(&[&head, &[0], &tail]), Step::Fails);
-    // a surrogate at the end makes the word before it a name; an odd last byte is dropped: the
-    // text `CREATE` and a space byte is `CREATE`, not the statement `CREATE ` (a syntax error)
+    // a surrogate at the end makes the word before it a name; an odd last byte is dropped: a
+    // text of one space byte is empty, which makes nothing, where the text of one space fails
     let index: Vec<u16> = "CREATE INDEX".encode_utf16().collect();
     assert_eq!(at(&[&index, &[0xd800]]), Step::Fails);
-    let mut odd: Vec<u8> = "CREATE".encode_utf16().flat_map(u16::to_le_bytes).collect();
-    odd.push(b' ');
-    assert_eq!(on_page_1_bytes(Enc::Utf16Le, &odd), Step::Keeps);
-    // a column that is not a text or a blob is never a statement
-    let text = b"CREATE TABLE t(x)".as_slice();
+    assert_eq!(on_page_1_bytes(Enc::Utf16Le, b" "), Step::Keeps);
+    assert_eq!(on_page_1_units(&[0x20]), Step::Fails);
+    // a column that is not a text or a blob is never a statement: its text, a number, fails the
+    // load where the statement of an index would keep page 1
+    let text = b"CREATE INDEX i ON t(x)".as_slice();
     assert_eq!(
         on_page_1_column(Enc::Utf8, 1, &mut std::iter::once(text)),
-        Step::Keeps
+        Step::Fails
     );
     assert_eq!(
         on_page_1_column(Enc::Utf8, 12, &mut std::iter::once(text)),
-        Step::Fails
+        Step::Keeps
     );
 }
 

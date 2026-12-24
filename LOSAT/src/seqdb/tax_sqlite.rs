@@ -56,9 +56,10 @@
 //!   NCBI's form whose table `TaxidInfo` no earlier row made, but where the statement says
 //!   `IF NOT EXISTS`, which makes nothing then. A row with a NULL or empty `sql` makes nothing: one
 //!   named after an index made before sets that index's root page (`sqlite3GetInt32` of the text,
-//!   which fails the load where it gives no integer); one with a NULL `name` fails the load. NCBI's
-//!   sanity check then reads `type` of every row, and `name` of the rows whose type is `index` or
-//!   `table` ([`TaxonomySqlite::open`]);
+//!   which fails the load where it gives no integer); one with a NULL `name` fails the load, and so
+//!   does a row with another non-empty text (one that does not start with `create `, or a number),
+//!   whatever its name. NCBI's sanity check then reads `type` of every row, and `name` of the
+//!   rows whose type is `index` or `table` ([`TaxonomySqlite::open`]);
 //! * the query of [`TaxonomySqlite::descendants`] takes the plan of SQLite's planner ([`Plan`]):
 //!   the index of NCBI's form, on the columns `parent` and `taxid` of `TaxidInfo` ([`IndexDef`]),
 //!   the one loaded last of several; without one, an automatic index on the column `parent` of
@@ -84,23 +85,22 @@
 //!
 //! ## Not reproduced
 //!
-//! * SQLite parses the `sql` of every `sqlite_master` row when it prepares the first statement.
-//!   A non-empty text that does not begin with `CREATE` and a space, or one that SQLite's parser
-//!   or schema builder rejects past the words this reader reads (a text cut short or cut by a NUL
-//!   byte after the name, words after the statement before a `;`, an index on a column that its
-//!   table's statement does not make, an index of another form than NCBI's on a table that no
-//!   earlier row's statement makes, a view that does not parse), fails that load: NCBI warns that
-//!   `-taxids` requires additional data files and goes on without the descendants (a search with no
-//!   taxid filter; `blastdbcmd` with the listed taxids alone, which ends with "Taxonomy ID(s) not
-//!   found", exit status 1, where none of them has a sequence). The texts are not parsed here past
-//!   the first words and the name that [`CreateWords`] reads and the end of the index definition
-//!   ([`IndexDef`]), and the table's statement not past its name: the rowid of `TaxidInfo` is the
-//!   taxid and its second column the parent, as in NCBI's table. So where the file opens here
-//!   LOSAT expands the taxids; where the damage reaches the end of the text of the index
-//!   `TaxidInfoCompositeIdx_parent` (the characters [`INDEX_DEF_END`] tests, white space, quotes
-//!   and letter case aside), it expands them through the table plan. The files NCBI distributes do
-//!   not show the difference. An approved difference: `PD-LOSAT-NCBI-DEFECTS #2321` (Owner
-//!   2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXSQL-PARSE=C).
+//! * SQLite parses the `sql` of every `sqlite_master` row that starts with `create ` when it
+//!   prepares the first statement. A text that SQLite's parser or schema builder rejects past the
+//!   words this reader reads (a text cut short or cut by a NUL byte after the name, words after the
+//!   statement before a `;`, an index on a column that its table's statement does not make, an
+//!   index of another form than NCBI's on a table that no earlier row's statement makes, a view
+//!   that does not parse) fails that load: NCBI warns that `-taxids` requires additional data files
+//!   and goes on without the descendants (a search with no taxid filter; `blastdbcmd` with the
+//!   listed taxids alone, which ends with "Taxonomy ID(s) not found", exit status 1, where none of
+//!   them has a sequence). The texts are not parsed here past the first words and the name that
+//!   [`CreateWords`] reads and the end of the index definition ([`IndexDef`]), and the table's
+//!   statement not past its name: the rowid of `TaxidInfo` is the taxid and its second column the
+//!   parent, as in NCBI's table. So where the file opens here LOSAT expands the taxids; where the
+//!   damage reaches the end of the text of the index `TaxidInfoCompositeIdx_parent` (the characters
+//!   [`INDEX_DEF_END`] tests, white space, quotes and letter case aside), it expands them through
+//!   the table plan. The files NCBI distributes do not show the difference. An approved difference:
+//!   `PD-LOSAT-NCBI-DEFECTS #2321` (Owner 2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXSQL-PARSE=C).
 //! * A database in WAL mode (header bytes 18/19 equal 2) is refused: the
 //!   write-ahead log is a second file this reader does not see.
 //! * SQLite's planner can also take an index of another form on `TaxidInfo` for the join (such as
@@ -1553,9 +1553,9 @@ impl Schema {
     /// load, unless the statement says `IF NOT EXISTS`, which then makes nothing; an index of
     /// NCBI's form on a table that no earlier row made fails it. A row with a NULL or empty `sql`
     /// sets the root page of the index of its name, if there is one, by `sqlite3GetInt32` (a text
-    /// that gives no integer fails the load: "invalid rootpage"); with a NULL name, or a NULL name
-    /// and another text, it fails the load. Another text with a name is not read (module docs,
-    /// "Not reproduced").
+    /// that gives no integer fails the load: "invalid rootpage"); with a NULL name it fails the
+    /// load. Another non-empty text (one that does not start with `create `, or a number) fails
+    /// the load, whatever the name.
     fn load_row(
         &mut self,
         name: Option<Vec<u8>>,
@@ -1565,8 +1565,8 @@ impl Schema {
         let failed = |what: &str| Err(corrupt(&format!("the schema load fails: {what}")).into());
         let (words, ncbi) = match sql {
             Sql::Create(words, ncbi) => (words, ncbi),
-            _ if name.is_none() => return failed("a row without a name or a statement"),
-            Sql::Other => return Ok(()),
+            Sql::Other => return failed("a text that is not a statement"),
+            Sql::Empty if name.is_none() => return failed("a row without a name or a statement"),
             Sql::Empty => {
                 if let Some(&at) = self.index_names.get(&name.unwrap_or_default()) {
                     let Some(page) = root.0 else {

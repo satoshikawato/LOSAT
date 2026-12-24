@@ -263,6 +263,10 @@ const INDEX_CASES: &[(&str, Ncbi)] = &[
     ("r_zero", Ncbi::Malformed),
     // a row whose name is NULL, with a NULL `sql`, fails the load
     ("x_nullname", Ncbi::Warns),
+    // a non-empty text that does not begin with `CREATE` and a space fails the load: the index's,
+    // with a tab after `CREATE`, or that of an added row, `hello` (probes of 2026-12-25)
+    ("i_tab", Ncbi::Warns),
+    ("x_text", Ncbi::Warns),
     // two indexes of NCBI's form, holding the entries of `T2` or of the table: the one loaded
     // last is read (SQLite puts a new index first, and the planner keeps the first of equal costs)
     ("p_extra_before", Ncbi::Intact),

@@ -1235,20 +1235,28 @@ impl<'d> AlnMap<'d> {
             .map(move |seg| (self.aln_start(seg), self.ds.lens[seg]))
     }
 
-    /// The reads of `GetWholeAlnSeqString` of row `row` of a map without an anchor (the tabular
-    /// formats'): `GetSeqString` of each segment that the row is in, in order, from its start to
-    /// its start plus its length less 1 (`seq_from - 1` for a segment of 0 letters, in the
-    /// unsigned `TSeqPos`), in the row's positions (`AlignRow`), given to `read`
-    /// (`aln_seq_string`'s calls of `seq_string`).
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:244-283
+    /// The reads of `GetWholeAlnSeqString` of row `row`: `GetSeqString` of each segment that the
+    /// row is in, in order, from its start to its start plus its length less 1 (`seq_from - 1`
+    /// for a segment of 0 letters, in the unsigned `TSeqPos`), in the row's positions
+    /// (`AlignRow`), given to `read` (`aln_seq_string`'s calls of `seq_string`). A map with an
+    /// anchor (`set_anchor`, the anchored query-anchored views) reads no segment where the anchor
+    /// row has none: there the row's letters are an insertion, which `GetWholeAlnSeqString`
+    /// records without reading them.
     pub(crate) fn seq_string_reads<E>(
         &self,
         row: usize,
         mut read: impl FnMut(u64, u64) -> Result<(), E>,
     ) -> Result<(), E> {
-        debug_assert!(self.anchor.is_none(), "a map without an anchor");
         let width = self.width(row);
         let kind = AlignRow::of(row);
         for seg in 0..self.num_segs {
+            if self
+                .anchor
+                .is_some_and(|anchor| self.ds.starts[seg * self.num_rows + anchor] == DENSEG_GAP)
+            {
+                continue;
+            }
             let start = self.raw_start(row, seg);
             if start >= 0 {
                 let len = self.ds.lens[seg].wrapping_mul(width);

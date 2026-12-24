@@ -1138,6 +1138,8 @@ fn write_pairwise(
             reported.stored_titles(),
             reported.parsed(),
             reported.sources(),
+            // The search skips no HSP (`BlastxDatabaseSubjects`).
+            None,
         )),
     };
     let records_parsed = match shown {
@@ -1372,6 +1374,9 @@ fn write_pairwise(
             sum_stats: options.sum_stats,
             num_descriptions: options.num_descriptions as usize,
             num_alignments: options.num_alignments as usize,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1542
+            // `-subject`'s Seq-loc mapper rewrites the engine's Seq-aligns (`s_RemapToSubjectLoc`).
+            subject_mapper: database.is_none(),
         },
         database,
         records_parsed,
@@ -1911,6 +1916,7 @@ pub(crate) fn write_epilog(
                 sum_stats: options.sum_stats,
                 num_descriptions: options.num_descriptions as usize,
                 num_alignments: options.num_alignments as usize,
+                subject_mapper: shown.pairwise_database().is_none(),
             },
             shown.pairwise_database(),
             options.html.is_some(),

@@ -34,7 +34,6 @@ use crate::blastinput::seq_range::{
     parse_optional_range, record_interval, RangeRole, RecordInterval, SequenceRange,
 };
 use crate::cli::Commands;
-use crate::report::archive::options::RequestKind;
 use crate::report::blast_xml::XmlStats;
 use crate::report::pairwise::SumN;
 use crate::report::PairwiseHit;
@@ -768,29 +767,6 @@ fn call_steps(
     SpanCalls::of_steps(steps)
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:277-279
-// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:217-220
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-133
-// The formatters of the plural names (`x_CheckTaxDB`) and the organism report (outfmt 18) look
-// the taxonomy database up themselves, through the search path of NCBI's databases: a search of
-// records reads the application settings for them, as the command line does, and the search asks
-// where the command line asks (`common::database::subject_taxonomy`).
-/// The `[BLAST] BLASTDB` setting of the call (`start`) when a report of `outputs` (as `app`'s
-/// formatter writes it, `TabularSpec::of_app`) looks every taxid up (the plural names of the
-/// taxonomy database, the organism report); `None` otherwise.
-fn taxdb_setting(
-    outputs: &ReportOutputs<'_>,
-    start: &CallStart,
-    app: RequestKind,
-) -> Option<crate::algorithm::common::database::TaxdbSetting> {
-    let looks_up = crate::algorithm::common::database::outfmts_need_subject_taxdb(
-        outputs.formats.iter().map(|format| format.outfmt),
-        app,
-    );
-    looks_up.then(|| crate::algorithm::common::database::TaxdbSetting::of(&start.settings()))
-}
-
 // NCBI's application layer reads its environment and registry files before its own code runs,
 // and a database is found by them (the `BLASTDB` search path); LOSAT rejects the settings that
 // change the output. A search of records reads them where NCBI's library looks something up
@@ -926,9 +902,11 @@ fn run_local_entry(
             }
         };
     }
+    // The taxonomy database of a `-subject` search's reports: the call's settings, which LOSAT
+    // Web's run gives from its own start (`start::give_subject_taxdb`).
+    start.give_subject_taxdb(&mut command);
     match command {
         Commands::Blastp(mut args) => {
-            args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Blastp);
             // The file of an ungapped search's `-matrix` that NCBI's tables do not have, looked up
             // where the options are resolved, as on the command line (`BlastpArgs::matrix_search`).
             if args.unknown_matrix_name() {
@@ -944,11 +922,9 @@ fn run_local_entry(
             {
                 args.matrix_search = Some(start.settings().matrix_search);
             }
-            args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Tblastn);
             run_local_tblastn(args, query, end, subject, outputs)
         }
         Commands::Blastn(mut args) => {
-            args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Blastn);
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:446-448
             // The counts file of `-window_masker_db` is read from the file system, as on the
             // command line (LOSAT Web's host gives its own source).
@@ -979,11 +955,9 @@ fn run_local_entry(
             if args.scoring_matrix() == crate::algorithm::tblastx::args::TblastxMatrix::Unknown {
                 args.matrix_search = Some(start.settings().matrix_search);
             }
-            args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Tblastx);
             run_local_tblastx(args, query, end, subject, outputs)
         }
         Commands::Blastx(mut args) => {
-            args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Blastx);
             // The file of a `-matrix` that NCBI's tables do not have, looked up after the options
             // are resolved, as on the command line (`ResolvedOptions::find_matrix_file`).
             if args.unknown_matrix_name() {
@@ -992,8 +966,7 @@ fn run_local_entry(
             run_local_blastx(args, query, end, subject, outputs)
         }
         Commands::Psiblast(args) => {
-            let mut args = psiblast_args(args, outputs)?;
-            args.taxdb_setting = taxdb_setting(outputs, start, RequestKind::Psiblast);
+            let args = psiblast_args(args, outputs)?;
             run_local_blastp(args, query, end, subject, "", "", outputs)
         }
         Commands::Rpsblast(_)

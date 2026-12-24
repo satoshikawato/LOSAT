@@ -1513,7 +1513,8 @@ fn subject_taxonomy(
 }
 
 /// The part of `run` after the output is opened: the options, `Query is Empty!`, the formatter
-/// (`make_formatter`), the reading of the queries and the search.
+/// (`make_formatter`), the prologs, the reading of the queries and the search
+/// (`search_after_formatter`).
 fn search_cli(
     mut args: TblastxArgs,
     list: Option<crate::seqdb::DbList>,
@@ -1577,27 +1578,11 @@ fn search_cli(
     // the first batch of queries (`make_formatter`): a search that ends there has read no query
     // record.
     let formatter = make_formatter(&args, &source, outputs)?;
-    // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-178
-    // The records are read here, and their messages are written batch by batch
-    // (`run_in_pool`). What ends the reading (the end of the input, an `eEOF`, a reader
-    // error or LOSAT's rejection of a Seq-id line) comes in the batch that NCBI reads it in,
-    // after the reports of the batches before (`run_in_pool`).
-    // Diagnostic (LOSAT_TIMING): the query FASTA for the common line (utils/xtiming.rs). No NCBI
-    // counterpart.
-    let t_read_fasta = crate::utils::xtiming::clock();
-    let QueryRecords { records, end } = read_queries(&mut query_source);
-    crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);
-    drop(query_source);
-    let reading = match end {
-        QueryEnd::Input => QueryReading::End,
-        QueryEnd::EofError => QueryReading::BlankLines,
-        QueryEnd::Error { error, warnings } => QueryReading::Error { error, warnings },
-    };
+    // The queries are read after the prologs (`search_after_formatter`).
     search_after_formatter(
         args,
         formatter,
-        &records,
-        reading,
+        QueryInputs::Source(query_source),
         query_range,
         source,
         outputs,
@@ -1896,8 +1881,8 @@ fn check_report_formats(
 /// The search of the records handed in by `run_local`'s entries (`run_local_formats`,
 /// `search_database`), read before, after NCBI's checks of the options and the reading of the
 /// subjects: `Query is Empty!` for records without a query, the formatter (`make_formatter`) and
-/// the search (`search_after_formatter`). The command line makes its formatter before it reads its
-/// queries (`search_cli`).
+/// the search (`search_after_formatter`). The command line makes its formatter and writes its
+/// prologs before it reads its queries (`search_cli`).
 fn search(
     args: TblastxArgs,
     query_records: &[FastaRecord],
@@ -1920,8 +1905,7 @@ fn search(
     search_after_formatter(
         args,
         formatter,
-        query_records,
-        reading,
+        QueryInputs::Records(query_records, reading),
         query_range,
         source,
         outputs,
@@ -2041,14 +2025,24 @@ fn make_formatter(
     })
 }
 
-/// The search after its formatter (`formatter`, `make_formatter`), of the queries `query_records`
-/// (read after it by the command line, before it by `search`'s callers): LOSAT's limits and
-/// environment, then the query batches.
+/// The queries of a search (`search_after_formatter`).
+enum QueryInputs<'q> {
+    /// The command line's query input (`search_cli`), read after the prologs.
+    Source(FastaInputSource),
+    /// The records of `search`'s callers, read before, and how their reading ended.
+    Records(&'q [FastaRecord], QueryReading),
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:173-178
+/// The search after its formatter (`formatter`, `make_formatter`), of the queries `queries`:
+/// LOSAT's limits and environment, the subjects as the run searches and shows them, the prologs
+/// (`write_pairwise_prologs`, where NCBI writes them: before its first `GetNextSeqBatch`), the
+/// reading of the command line's queries (a run that ends at the prologs reads none of them, as
+/// NCBI's), then the query batches.
 fn search_after_formatter(
     args: TblastxArgs,
     formatter: Formatter,
-    query_records: &[FastaRecord],
-    reading: QueryReading,
+    queries: QueryInputs<'_>,
     query_range: Option<SequenceRange>,
     source: SubjectSource<'_>,
     outputs: &mut ReportOutputs<'_>,
@@ -2066,20 +2060,6 @@ fn search_after_formatter(
         args.app().name(),
         !matches!(source, SubjectSource::Database(_)),
     )?;
-    // The query range applies to every query record as NCBI's batch reader reads it
-    // (`seq_range::cut_queries`): a record is searched cut, and one whose interval starts
-    // just past its end is a query without data (`run_in_pool`).
-    let input_records = query_records;
-    let (query_records, query_input) = match query_range.as_ref() {
-        Some(range) => {
-            let ranged = cut_queries(query_records, range);
-            (std::borrow::Cow::Owned(ranged.records), ranged.input)
-        }
-        None => (
-            std::borrow::Cow::Borrowed(query_records),
-            QueryInput::whole(query_records),
-        ),
-    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1426
     // `-db`: the database checked once before the first batch (`TblastxDatabase::x_stream`), as a
     // copy of its sequences would be read, and its sequences read where each batch searches them
@@ -2173,6 +2153,51 @@ fn search_after_formatter(
                 },
             },
             &whole_subjects,
+        ),
+    };
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-259
+    // What the run writes before its query batches ends here.
+    if let Some(observer) = outputs.observer.as_deref_mut() {
+        observer.queries_begin();
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:173
+    write_pairwise_prologs(outputs, &args, &run_subjects.shown)?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-178
+    // The command line's records are read here, after the prologs, and their messages are written
+    // batch by batch (`run_in_pool`). What ends the reading (the end of the input, an `eEOF`, a
+    // reader error or LOSAT's rejection of a Seq-id line) comes in the batch that NCBI reads it in,
+    // after the reports of the batches before (`run_in_pool`).
+    let read_records;
+    let (query_records, reading) = match queries {
+        QueryInputs::Source(mut query_source) => {
+            // Diagnostic (LOSAT_TIMING): the query FASTA for the common line (utils/xtiming.rs).
+            // No NCBI counterpart.
+            let t_read_fasta = crate::utils::xtiming::clock();
+            let QueryRecords { records, end } = read_queries(&mut query_source);
+            crate::utils::xtiming::add(crate::utils::xtiming::Phase::ReadFasta, t_read_fasta);
+            drop(query_source);
+            read_records = records;
+            let reading = match end {
+                QueryEnd::Input => QueryReading::End,
+                QueryEnd::EofError => QueryReading::BlankLines,
+                QueryEnd::Error { error, warnings } => QueryReading::Error { error, warnings },
+            };
+            (&read_records[..], reading)
+        }
+        QueryInputs::Records(records, reading) => (records, reading),
+    };
+    // The query range applies to every query record as NCBI's batch reader reads it
+    // (`seq_range::cut_queries`): a record is searched cut, and one whose interval starts
+    // just past its end is a query without data (`run_in_pool`).
+    let input_records = query_records;
+    let (query_records, query_input) = match query_range.as_ref() {
+        Some(range) => {
+            let ranged = cut_queries(query_records, range);
+            (std::borrow::Cow::Owned(ranged.records), ranged.input)
+        }
+        None => (
+            std::borrow::Cow::Borrowed(query_records),
+            QueryInput::whole(query_records),
         ),
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:145-188
@@ -3717,11 +3742,6 @@ fn run_in_pool(
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
     batch_size: Option<u32>,
 ) -> Result<()> {
-    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-259
-    // What the run writes before its query batches ends here.
-    if let Some(observer) = outputs.observer.as_deref_mut() {
-        observer.queries_begin();
-    }
     let query_records = query_runs.records;
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     let input = query_runs.input;
@@ -3774,12 +3794,26 @@ fn run_in_pool(
     // A reader at the end of its input reads no batch (its `End()` is true): the report of no
     // query, the prolog and the epilog (an empty pipe, or `-query -` after `-subject -`).
     let no_batch = query_runs.input_records.is_empty() && matches!(reading, QueryReading::End);
+    // The loop's batch sizes: the running application's fixed size, or BLASTN's application's,
+    // read here, after the prolog and before the loop, where a value of its environment that NCBI
+    // cannot take stops the run (`blastn_app_batch_sizes`).
+    let sizes = match batch_size {
+        Some(size) => LoopBatchSizes::Fixed(size),
+        None => match blastn_app_batch_sizes(db_total_length(&subjects.shown)) {
+            Ok(sizes) => sizes,
+            Err(error) => {
+                reports.write_before_failed_batch(outputs, SearchedBatches::default(), &[])?;
+                return Err(error);
+            }
+        },
+    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3103-3105, 3136 (the length
     // adjustment's tables of a name that the matrix loader read as IDENTITY,
     // raw_scoremat.c:157-161)
     // NCBI 2.17.0 frees arrays that it never set and aborts (`free(): invalid size`, rc 134)
-    // when it sets up a batch; a run without a batch reads no matrix. LOSAT refuses a run with
-    // a batch before its first byte.
+    // when it sets up a batch, after its prolog and the batch sizes; a run without a batch reads
+    // no matrix. LOSAT refuses a run with a batch there, after the prologs (`search_after_formatter`)
+    // and before the first batch's reports.
     if !no_batch && args.scoring_matrix() == TblastxMatrix::Aborts {
         return Err(
             crate::algorithm::tblastx::args::identity_named_matrix_refusal(
@@ -3800,21 +3834,6 @@ fn run_in_pool(
             )
         );
     }
-    // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:173
-    write_pairwise_prologs(outputs, &args, &subjects.shown)?;
-    // The loop's batch sizes: the running application's fixed size, or BLASTN's application's,
-    // read here, after the prolog and before the loop, where a value of its environment that NCBI
-    // cannot take stops the run (`blastn_app_batch_sizes`).
-    let sizes = match batch_size {
-        Some(size) => LoopBatchSizes::Fixed(size),
-        None => match blastn_app_batch_sizes(db_total_length(&subjects.shown)) {
-            Ok(sizes) => sizes,
-            Err(error) => {
-                reports.write_before_failed_batch(outputs, SearchedBatches::default(), &[])?;
-                return Err(error);
-            }
-        },
-    };
     if no_batch {
         return reports.write(outputs, SearchedBatches::default(), &[], true);
     }

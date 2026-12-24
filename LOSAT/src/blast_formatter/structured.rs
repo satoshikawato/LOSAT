@@ -1243,15 +1243,14 @@ impl Document {
                 }
                 // Priority-1 Bioseq from object 1 beats later priority-9 `AddScope` Bioseqs
                 // in XML2/JSON (`blast_formatter.cpp:486`).
-                let resolved = if is_xml2 && !query_scope.obj1.is_empty() {
-                    bioseq
-                        .best_id()
-                        .and_then(|id| find_bioseq_by_id(&query_scope, id))
-                        .unwrap_or(bioseq)
-                } else {
-                    bioseq
-                };
-                entries.push(QueryEntry::new(resolved, self.head.believe));
+                let resolved = (bioseq.best_id())
+                    .filter(|_| is_xml2 && !query_scope.obj1.is_empty())
+                    .and_then(|id| find_bioseq_by_id(&query_scope, id));
+                entries.push(match resolved {
+                    // Of object 1's query data source (`QueryEntry::in_obj1_source`).
+                    Some(obj1) => QueryEntry::new(obj1, self.head.believe).in_obj1_source(),
+                    None => QueryEntry::new(bioseq, self.head.believe),
+                });
             }
             let ids = entries.iter().map(QueryEntry::result_id);
             held_values = HeldValues::flushed(&self.held_iters, last, ids.take(sets.len()));
@@ -2930,12 +2929,13 @@ impl HeldValues {
         });
         kept.zip(&self.sets)
             .filter_map(|((query, location), _)| {
-                let bioseq = match query {
-                    HeldQuery::Earlier(at) => earlier.get(*at),
-                    HeldQuery::Subject(at) => subjects.get(*at).copied(),
+                let entry = match query {
+                    HeldQuery::Earlier(at) => earlier.entry(*at, believe),
+                    HeldQuery::Subject(at) => {
+                        (subjects.get(*at)).map(|b| QueryEntry::new(*b, believe))
+                    }
                     HeldQuery::None => None,
-                };
-                let entry = QueryEntry::new(bioseq?, believe);
+                }?;
                 Some(match location {
                     Some(location) => entry.at_location(location),
                     None => entry,
@@ -3073,26 +3073,45 @@ impl EarlierFound {
             }
             _ => Some((p, *obj1.get(p)?)),
         });
-        EarlierQueries(found.collect())
+        EarlierQueries {
+            found: found.collect(),
+            obj1: obj1.len(),
+        }
     }
 }
 
 /// The query Bioseqs of the objects before an XML2/JSON object 2..N (or an Error object's
 /// re-add) that NCBI's one scope keeps and its lookups find ([`EarlierFound::queries`]), each
-/// with its position in the [`EarlierStore`], in order; none elsewhere.
+/// with its position in the [`EarlierStore`], in order (`found`); none elsewhere. The positions
+/// below `obj1` are object 1's query Bioseqs, whose queries answer first
+/// (`QueryEntry::in_obj1_source`).
 #[derive(Default)]
-struct EarlierQueries<'v>(Vec<(usize, Bioseq<'v>)>);
+struct EarlierQueries<'v> {
+    found: Vec<(usize, Bioseq<'v>)>,
+    obj1: usize,
+}
 
 impl<'v> EarlierQueries<'v> {
     /// The Bioseq at the position `at` of the store, if found.
     fn get(&self, at: usize) -> Option<Bioseq<'v>> {
-        let found = self.0.binary_search_by_key(&at, |&(p, _)| p).ok()?;
-        Some(self.0[found].1)
+        let found = self.found.binary_search_by_key(&at, |&(p, _)| p).ok()?;
+        Some(self.found[found].1)
+    }
+
+    /// The query of the Bioseq at the position `at` of the store, if found: of object 1's query
+    /// data source where `at` is object 1's (`QueryEntry::in_obj1_source`).
+    fn entry(&self, at: usize, believe: bool) -> Option<QueryEntry<'v>> {
+        let entry = QueryEntry::new(self.get(at)?, believe);
+        Some(if at < self.obj1 {
+            entry.in_obj1_source()
+        } else {
+            entry
+        })
     }
 
     /// The position in the store of the found Bioseq `bioseq` (by its place), if any.
     fn at(&self, bioseq: Bioseq<'_>) -> Option<usize> {
-        let found = self.0.iter().find(|(_, b)| b.place() == bioseq.place());
+        let found = self.found.iter().find(|(_, b)| b.place() == bioseq.place());
         found.map(|&(p, _)| p)
     }
 
@@ -3111,9 +3130,9 @@ impl<'v> EarlierQueries<'v> {
         let taken: FxHashSet<usize> = (own.iter().chain(held))
             .filter_map(|entry| Some(entry.bioseq()?.place()))
             .collect();
-        (self.0.iter())
+        (self.found.iter())
             .filter(|(_, bioseq)| !taken.contains(&bioseq.place()))
-            .map(|&(_, bioseq)| QueryEntry::new(bioseq, believe))
+            .filter_map(|&(at, _)| self.entry(at, believe))
             .collect()
     }
 }

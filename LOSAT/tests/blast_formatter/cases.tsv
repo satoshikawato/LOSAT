@@ -4837,6 +4837,21 @@ wkfl3_Sh2_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_Sh2.asn -outfmt 0
 wkfl3_Sh2_0sp	-archive in/wkfl3_Sh2.asn -outfmt 0 -sorthits 1
 wkfl3_Ss_17p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/wkfl3_Ss.asn -outfmt 17
 wkfl3_Ss_17	-archive in/wkfl3_Ss.asn -outfmt 17
+# Rows wkfl3_M3_15 to wkfl3_M3r_14 (agents WKFL3-17f, WKFL3-17f2 and WKFL3-17f3 of review 7 of item WKF-L3, line RG-F3, ad-RG-F3-98/-99, 2026-12-24): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rnu), each run twice with identical bytes, rc 0, stderr empty (the rows of -outfmt 13 and 14 with their -out files). in/wkfl3_M3.asn (blastp -db d_l3, two objects; object 1's queries gb{name AB12} "query gb name AB12" and lq9, object 2's prf{name AB12} "query prf name AB12" and lq9; each object's Seq-align names its query by that id and pir|AB12|); in/wkfl3_M3b.asn adds a copy of object 2 as object 3, in/wkfl3_M3g.asn a copy of object 1, and in/wkfl3_M3r.asn has the two objects in the other order (NCBI's own searches). NCBI's scope asks object 1's query data source (AddBioseq) before the query scope that each later object's AddScope adds, and the first that finds a Bioseq ends the lookup, so object 1's query answers a later object's Seq-align ids first, also by a weak match: every object's report names object 1's query (gb||AB12, in wkfl3_M3r prf||AB12). The build before this fix refused these fourteen rows (rc 1: a subject id that names several query Bioseqs of the request); origin/dev wrote prf||AB12 for object 2 in wkfl3_M3_15 and wkfl3_M3_16.
+wkfl3_M3_15	-archive in/wkfl3_M3.asn -outfmt 15
+wkfl3_M3_16	-archive in/wkfl3_M3.asn -outfmt 16
+wkfl3_M3b_15	-archive in/wkfl3_M3b.asn -outfmt 15
+wkfl3_M3b_16	-archive in/wkfl3_M3b.asn -outfmt 16
+wkfl3_M3r_15	-archive in/wkfl3_M3r.asn -outfmt 15
+wkfl3_M3r_16	-archive in/wkfl3_M3r.asn -outfmt 16
+wkfl3_M3g_15	-archive in/wkfl3_M3g.asn -outfmt 15
+wkfl3_M3g_16	-archive in/wkfl3_M3g.asn -outfmt 16
+wkfl3_M3_13	-archive in/wkfl3_M3.asn -outfmt 13 -out @OUT@/o
+wkfl3_M3_14	-archive in/wkfl3_M3.asn -outfmt 14 -out @OUT@/o
+wkfl3_M3b_13	-archive in/wkfl3_M3b.asn -outfmt 13 -out @OUT@/o
+wkfl3_M3b_14	-archive in/wkfl3_M3b.asn -outfmt 14 -out @OUT@/o
+wkfl3_M3r_13	-archive in/wkfl3_M3r.asn -outfmt 13 -out @OUT@/o
+wkfl3_M3r_14	-archive in/wkfl3_M3r.asn -outfmt 14 -out @OUT@/o
 # Rows kb12id_n_s1_0 to kb12id_n_s1_np6 (line RG-KB item 12i-d, PR #2067, agent ws2067 of ad-RG-KB-65, 2026-12-22): NCBI BLAST+ 2.17.0 blast_formatter on ws (the conda build env_blast; the official release build gave the same bytes), every NCBI run under env -i, prlimit 8 GiB, timeout 60 and unshare -rn, in this directory, by remaining-gaps-20261112/K/kb/m65/ws2067/frz.py. in/kb12id_n_s1.asn is the archive that NCBI BLAST+ 2.17.0 writes for `blastp -query q.faa -subject s1.faa -parse_deflines -outfmt 11` (the same bytes on ws and on the local machine), with the query `>q1` and the -subject records `>lcl|AB12|gb||AB12 name rec` and `>pir|AB12| pir rec`, all three MKVLAAGIVGLLLAAPALAQEKTPEQ: the packed accession of pir|AB12| finds the Bioseq of gb||AB12 by its name alone (no handle of the run holds an unpacked accession of that prefix in the GenBank tree), so the archive lists that Bioseq twice and NCBI writes both alignments with it (gb||AB12). LOSAT gives NCBI's bytes in every format but -outfmt 1 to 4 and 18, which it refuses (refused/, REFUSED_ROWS of tests/masker_fixtures.rs: two hits name one Bioseq under Seq-ids that do not match; line RG-F3 item F-2HIT). Rows kb12id_n_s1_np<f> run with PRE_FETCH_SEQS_LIMIT=0. Each row's bytes are the same in three NCBI runs.
 kb12id_n_s1_0	-archive in/kb12id_n_s1.asn -outfmt 0
 kb12id_n_s1_0h	-archive in/kb12id_n_s1.asn -html -outfmt 0

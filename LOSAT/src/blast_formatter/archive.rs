@@ -1131,6 +1131,7 @@ impl<'r, 'o> Run<'r, 'o> {
                 iteration,
                 subject_index: &self.subject_index,
                 seq_ids: search.seq_ids,
+                seq_loc_list: matches!(request.queries, Queries::SeqLocList(_)),
             };
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
             // The `@PG` line's command line, the run's (`OpenFiles::cmdline_args`): the process's

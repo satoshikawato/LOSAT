@@ -879,19 +879,22 @@ impl Document {
             iteration: args.iteration,
             subject_index: args.subject_index,
             seq_ids: args.seq_ids,
+            seq_loc_list: matches!(request_queries, Queries::SeqLocList(_)),
         };
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
         // The queries of a `seq-loc-list` are the sequences that NCBI's scope gives for their
         // locations (`object_queries`, the one lookup of the pairwise and tabular formats);
-        // query Bioseqs are the request's.
-        let located = matches!(request_queries, Queries::SeqLocList(_));
-        let queries: Vec<QueryEntry<'_>> = if located {
-            object_queries(
+        // query Bioseqs are the request's. With them, whether a query can have located ids, which
+        // alone `load_names` walks: a `seq-loc-list`'s, or object 1's that a later object's query
+        // Bioseqs are (`QueryEntry::kept`).
+        let (queries, locations): (Vec<QueryEntry<'_>>, bool) = if inputs.seq_loc_list {
+            let queries = object_queries(
                 &inputs,
                 request_queries,
                 &subject_bioseqs,
                 STRUCTURED_FORMATS,
-            )?
+            )?;
+            (queries, true)
         } else {
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
             // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
@@ -949,7 +952,7 @@ impl Document {
                 };
                 entries.push(QueryEntry::new(resolved, self.head.believe));
             }
-            entries
+            (entries, obj1_entries.is_some())
         };
         if sets.len() > queries.len() {
             return Err(refused("a result set without its query Bioseq"));
@@ -960,7 +963,7 @@ impl Document {
         // (`Obj1Queries`), else as the scope asks them here.
         let load_names = super::tabular::load_names(
             inputs.database.is_some(),
-            &queries,
+            if locations { queries.as_slice() } else { &[] },
             sets,
             alignments,
             inputs.seq_ids,

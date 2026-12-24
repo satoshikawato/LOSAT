@@ -141,6 +141,10 @@ pub(super) struct ObjectInputs<'a> {
     /// What the reader saw of the object's Seq-ids (`archive::read::Search::seq_ids`), which
     /// [`load_names`] asks before it walks the Seq-aligns' ids.
     pub(super) seq_ids: SeqIdsRead,
+    /// Whether the request's queries are a `seq-loc-list` (`Queries::SeqLocList`): else its
+    /// queries are its query Bioseqs (`object_queries`), none of them a location, so that
+    /// [`ScopeBioseqs::of_object`] walks no query's located ids for [`load_names`].
+    pub(super) seq_loc_list: bool,
 }
 
 impl ObjectInputs<'_> {
@@ -1073,7 +1077,8 @@ fn start_handles(
 /// without a database. The Seq-aligns' ids are the object's: they are walked only where the
 /// reader saw a `pir` or `prf` Seq-id in this object (`seq_ids`, `SeqIdsRead::pir_or_prf`: the fact
 /// of this object alone, which the reader resets per object); a query location's ids are its
-/// database sequence's (`database_query`), each tested.
+/// database sequence's (`database_query`), each tested, and a caller whose queries are no
+/// locations gives none (`ScopeBioseqs::of_object`, `ObjectInputs::seq_loc_list`).
 pub(super) fn load_names(
     database: bool,
     queries: &[QueryEntry<'_>],
@@ -1252,8 +1257,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     }
 
     /// [`new`](Self::new) for the object of `inputs`: with its loaders, and [`load_names`] of its
-    /// database, its queries `queries` and the Seq-aligns of its result sets `sets` of
-    /// `alignments`.
+    /// database, its queries `queries` (`object_queries` of its request: their located ids only
+    /// for a `seq-loc-list`, `ObjectInputs::seq_loc_list`; query Bioseqs have none, so that a
+    /// query costs nothing there) and the Seq-aligns of its result sets `sets` of `alignments`.
     pub(super) fn of_object<'b>(
         inputs: &ObjectInputs<'_>,
         queries: &'b [QueryEntry<'r>],
@@ -1261,9 +1267,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         sets: &[std::ops::Range<usize>],
         alignments: &[V<'_>],
     ) -> ScopeBioseqs<'b, 'r> {
+        debug_assert!(
+            inputs.seq_loc_list || queries.iter().all(|query| query.located_ids.is_empty()),
+            "a query Bioseq of the request has no located ids"
+        );
+        let locations = if inputs.seq_loc_list { queries } else { &[] };
         let load_names = load_names(
             inputs.database.is_some(),
-            queries,
+            locations,
             sets,
             alignments,
             inputs.seq_ids,

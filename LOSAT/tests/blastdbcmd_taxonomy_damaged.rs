@@ -8,9 +8,14 @@
 //! output (`seqdb::tax_sqlite::QueryReadFailure`; probe idxtext_dbcmd of the item, its standard
 //! error frozen as `tests/seqdb/taxsqlite/index_text.blastdbcmd.err`). NCBI is not run here.
 //!
-//! The files `root_*.sqlite3` there are the taxfilter file with a root page in `sqlite_master`
-//! stored as a real or a text (line RL4, item tax-sqlite-rootpage-text, 2026-12-23), of which
-//! SQLite 3.26.0's schema load takes the integer that the column's text starts with.
+//! The files `root_real`, `root_nan` and `root_text_space.sqlite3` there are the taxfilter file
+//! with a root page in `sqlite_master` stored as a real or a text (line RL4, item
+//! tax-sqlite-rootpage-text, 2026-12-23), of which SQLite 3.26.0's schema load takes the integer
+//! that the column's text starts with. The files `root_one_*.sqlite3` are the taxfilter file with
+//! a `sqlite_master` row on root page 1, the page of `sqlite_master` itself (line RL4, item
+//! tax-sqlite-table-root-one, 2026-12-23): the row of the table `TaxidInfo`, an extra table with
+//! and without `IF NOT EXISTS`, and a row named `TaxidInfo` with a NULL `sql` beside the row that
+//! makes the table.
 
 use std::fs;
 use std::path::Path;
@@ -122,4 +127,59 @@ fn a_root_page_stored_as_a_text_without_an_integer_is_0_as_in_ncbi() {
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "");
     assert_eq!(output.status.code(), Some(255));
+}
+
+/// `root_one_*.sqlite3`: the taxfilter file with a `sqlite_master` row whose root page is 1 (line
+/// RL4, item tax-sqlite-table-root-one, 2026-12-23). SQLite 3.26.0's schema load takes a table
+/// made on page 1 for `sqlite_master` itself, which already exists, so the load fails: NCBI warns
+/// that the taxonomy files are missing and finds no taxid, with the standard error of
+/// `root_nan.sqlite3` byte for byte (probes itab1, the table `TaxidInfo` on page 1, and xtab1, an
+/// extra `CREATE TABLE junk(x)` on page 1; exit status 1). Before this LOSAT opened both files.
+#[test]
+fn a_table_on_root_page_1_fails_the_schema_load() {
+    for taxonomy in ["root_one_table.sqlite3", "root_one_extra_table.sqlite3"] {
+        let output = blastdbcmd_with(taxonomy, &["-taxids", "7742", "-outfmt", "%a %T"]);
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            losat::wording::losat_text(include_str!("seqdb/taxsqlite/root_nan.blastdbcmd.err")),
+            "{taxonomy}"
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "", "{taxonomy}");
+        assert_eq!(output.status.code(), Some(1), "{taxonomy}");
+    }
+}
+
+/// `root_one_extra_if_not_exists.sqlite3`: the extra table says `IF NOT EXISTS`, so the statement
+/// makes nothing and the load goes on; NCBI gives the output of the intact file (probe xtabine1:
+/// the standard output of `root_real.sqlite3`, no standard error, exit status 0).
+#[test]
+fn a_table_on_root_page_1_that_may_exist_already_makes_nothing() {
+    let output = blastdbcmd_with(
+        "root_one_extra_if_not_exists.sqlite3",
+        &["-taxids", "7742", "-outfmt", "%a %T"],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        include_str!("seqdb/taxsqlite/root_real.blastdbcmd.out")
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(0));
+}
+
+/// `root_one_null_sql.sqlite3`: the row named `TaxidInfo` has root page 1 and a NULL `sql`, which
+/// makes nothing on any page, and row 1, named `tmaker`, makes the table `TaxidInfo` on page 2
+/// (line RL4 review probe rvnull1, 2026-12-24): NCBI gives the output of the intact file (the
+/// standard output of `root_real.sqlite3`, no standard error, exit status 0).
+#[test]
+fn a_row_named_taxidinfo_on_root_page_1_without_a_statement_reads_as_the_intact_file() {
+    let output = blastdbcmd_with(
+        "root_one_null_sql.sqlite3",
+        &["-taxids", "7742", "-outfmt", "%a %T"],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        include_str!("seqdb/taxsqlite/root_real.blastdbcmd.out")
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(0));
 }

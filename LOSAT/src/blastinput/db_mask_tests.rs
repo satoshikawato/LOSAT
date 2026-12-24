@@ -23,7 +23,7 @@ fn open(names: &[PathBuf]) -> (SeqDb, String) {
         .map(|path| path.to_str().unwrap())
         .collect::<Vec<_>>()
         .join(" ");
-    let mut db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
+    let db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
     db.read_name_records(name.as_bytes(), true).unwrap();
     (db, name)
 }
@@ -47,17 +47,23 @@ fn native(result: Result<impl std::fmt::Debug>) -> (i32, String) {
     )
 }
 
-/// `resolve` with its warnings collected.
+/// The formatter's resolution (`DbMaskOption::resolve_id`, then `DbMaskOption::resolved` of the
+/// records that `open` read) with its warnings collected.
 fn resolve(
     option: &DbMaskOption,
     db: &SeqDb,
     name: &str,
 ) -> (Result<Option<ResolvedMask>>, String) {
     let mut warnings = Vec::new();
-    let resolved = option.resolve(db, name.as_bytes(), "BLASTN", "blastn", &mut |text| {
-        warnings.extend_from_slice(text);
-        Ok(())
-    });
+    let resolved = option
+        .resolve_id(db, name.as_bytes(), "BLASTN", "blastn", &mut |text| {
+            warnings.extend_from_slice(text);
+            Ok(())
+        })
+        .and_then(|id| {
+            id.map(|(id, key)| option.resolved(db, id, key, "BLASTN"))
+                .transpose()
+        });
     (resolved, String::from_utf8(warnings).unwrap())
 }
 
@@ -698,7 +704,7 @@ fn each_name_s_masked_using_line_comes_from_its_own_record() {
         ]
     );
     // Records read without the tables (another program's search) have none to give.
-    let mut plain = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
+    let plain = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
     plain.read_name_records(name.as_bytes(), false).unwrap();
     assert!(matches!(
         plain.name_mask_details(11),

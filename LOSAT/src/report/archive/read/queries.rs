@@ -133,7 +133,7 @@ impl Text {
 /// `s_ImportQueries` of a `bioseq-set` (`set`, of type `Bioseq-set`): the FASTA text NCBI writes,
 /// each entry of the set in turn, into `text`.
 pub fn render_queries(set: V<'_>, mut text: Text) -> Result<Rendered, RenderError> {
-    let mut stream = FastaOstream::default();
+    let mut stream = FastaOstream::new("query");
     for entry in set.field(member::bioseq_set::SEQ_SET).items() {
         stream.write_entry(entry, &mut text)?;
     }
@@ -157,7 +157,7 @@ pub fn render_subjects(
     mut text: Text,
 ) -> Result<Rendered, RenderError> {
     for (index, value) in bioseqs.iter().enumerate() {
-        let mut stream = FastaOstream::default();
+        let mut stream = FastaOstream::new("subject");
         let sequence = stream.write_title(Bioseq::of(*value))?;
         let id = format!(">lcl|Subject_{}", index + 1);
         let line = stream
@@ -188,13 +188,16 @@ pub fn render_subjects(
 }
 
 /// `CFastaOstream` with the constructor's flags: the definition line being written, and
-/// `m_PreviousWholeIds`, the handles of the ids written so far.
-#[derive(Default)]
+/// `m_PreviousWholeIds`, the handles of the ids written so far; with the part of the strategy
+/// whose Bioseqs it writes, which LOSAT's refusals of a Bioseq name.
 struct FastaOstream {
     /// The definition line of the Bioseq being written ([`FastaOstream::write_title`]).
     line: Vec<u8>,
     /// The keys of the `CSeq_id_Handle`s of the ids written ([`mask_handle_key`]).
     previous_whole_ids: HashSet<Vec<u8>>,
+    /// `query` (the query set, [`render_queries`]) or `subject` (the subject Bioseqs,
+    /// [`render_subjects`]).
+    role: &'static str,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2933-2944
@@ -238,10 +241,19 @@ const OUT_OF_RANGE: ThrowSite = ThrowSite {
 };
 
 impl FastaOstream {
+    /// A stream of no ids written yet, of the Bioseqs of `role`.
+    fn new(role: &'static str) -> Self {
+        Self {
+            line: Vec::new(),
+            previous_whole_ids: HashSet::new(),
+            role,
+        }
+    }
+
     /// `Write(entry)`: the entry's Bioseqs in the order of `CBioseq_CI`.
     fn write_entry(&mut self, entry: V<'_>, text: &mut Text) -> Result<(), RenderError> {
         let bioseqs = entry_bioseqs(entry)?;
-        check_entry_ids(&bioseqs)?;
+        check_entry_ids(&bioseqs, self.role)?;
         for bioseq in bioseqs {
             let sequence = self.write_title(bioseq)?;
             text.extend(&self.line)?;
@@ -264,7 +276,7 @@ impl FastaOstream {
                 "CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length",
             )));
         };
-        let title = title_descriptor(bioseq)?;
+        let title = title_descriptor(bioseq, self.role)?;
         if title.is_none()
             && matches!(
                 inst.field(member::seq_inst::REPR).int(),
@@ -274,9 +286,10 @@ impl FastaOstream {
             // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:4022-4028
             // The generator's titles of segmented and map Bioseqs (`x_SetTitleFromSegSeq`,
             // `x_SetTitleFromMap`) are not modelled.
-            return Err(RenderError::Unsupported(
-                "a segmented or map query Bioseq without a title".into(),
-            ));
+            return Err(RenderError::Unsupported(format!(
+                "a segmented or map {} Bioseq without a title",
+                self.role
+            )));
         }
         self.write_seq_title(title, &ids, protein)?;
         // The reader reads a `TSeqPos` without a sign.
@@ -300,7 +313,7 @@ impl FastaOstream {
         protein: bool,
     ) -> Result<(), RenderError> {
         for id in ids {
-            let key = handle_key(id)?;
+            let key = handle_key(id, self.role)?;
             if let Some(key) = key {
                 if !self.previous_whole_ids.insert(key) {
                     let mut text = Vec::new();
@@ -348,7 +361,10 @@ impl FastaOstream {
         // A title is a VisibleString (the reader keeps 0x20 to 0x7E), whose encoding
         // `NStr::HtmlDecode` always tells.
         .map_err(|_| {
-            RenderError::Unsupported("a query title whose encoding NCBI cannot tell".into())
+            RenderError::Unsupported(format!(
+                "a {} title whose encoding NCBI cannot tell",
+                self.role
+            ))
         })?;
         let mut safe_title = generated.text;
         for byte in &mut safe_title {
@@ -373,9 +389,9 @@ impl FastaOstream {
 pub(crate) const MOL_AA: i64 = 3;
 
 /// The key of the `CSeq_id_Handle` of `id` (`None`: a handle of its own, equal to no other), or
-/// the refusal of a `giim` id, whose handle depends on the ids made before it.
-fn handle_key(id: &ParsedSeqId) -> Result<Option<Vec<u8>>, RenderError> {
-    mask_handle_key(id).map_err(|_| RenderError::Unsupported("a giim Seq-id in the queries".into()))
+/// the refusal of a `giim` id of a `role` Bioseq, whose handle depends on the ids made before it.
+fn handle_key(id: &ParsedSeqId, role: &str) -> Result<Option<Vec<u8>>, RenderError> {
+    mask_handle_key(id).map_err(|_| RenderError::Unsupported(format!("a giim Seq-id of a {role}")))
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1410
@@ -429,8 +445,9 @@ const DUPLICATE_BIOSEQ_ID: ThrowSite = ThrowSite {
 /// `AddTopLevelSeqEntry` of the entry: its Bioseqs' ids are indexed in order by their handles, and
 /// an id already indexed throws, its message spelling each id as its handle's `AsString()`. That is
 /// the id's own FASTA text where [`handle_fasta_is_own`] says so (`d_set_dup`: `lcl|query_2` after
-/// `lcl|Query_2`); elsewhere it can come from an id of another entry: refused.
-fn check_entry_ids(bioseqs: &[Bioseq<'_>]) -> Result<(), RenderError> {
+/// `lcl|Query_2`); elsewhere it can come from an id of another entry: refused. The refusals name
+/// the `role` of the Bioseqs.
+fn check_entry_ids(bioseqs: &[Bioseq<'_>], role: &str) -> Result<(), RenderError> {
     let ids: Vec<Vec<&ParsedSeqId>> = bioseqs
         .iter()
         .map(|bioseq| bioseq.ids().collect())
@@ -438,7 +455,7 @@ fn check_entry_ids(bioseqs: &[Bioseq<'_>]) -> Result<(), RenderError> {
     let mut seen: HashMap<Vec<u8>, usize> = HashMap::new();
     for (index, own) in ids.iter().enumerate() {
         for &id in own {
-            let Some(key) = handle_key(id)? else {
+            let Some(key) = handle_key(id, role)? else {
                 continue;
             };
             let Some(&first) = seen.get(&key) else {
@@ -542,8 +559,9 @@ fn is_original_id_type(kind: &[u8]) -> bool {
 /// gives `TSA: tsa title, mRNA sequence`), `source`, `genbank` and `embl` (keywords), `comment`,
 /// `pdb`, and the `Unverified`, `Unreviewed` and `AutodefOptions` user objects. A user object whose type is a string other than `CFastaReader`
 /// (the reader's own, which NCBI's exports carry) or an original id is refused with them; one
-/// typed by a number is read by neither. The other descriptors are read by neither.
-fn title_descriptor(bioseq: Bioseq<'_>) -> Result<Option<&[u8]>, RenderError> {
+/// typed by a number is read by neither. The other descriptors are read by neither. The refusals
+/// name the `role` of the Bioseq (`FastaOstream::role`).
+fn title_descriptor<'a>(bioseq: Bioseq<'a>, role: &str) -> Result<Option<&'a [u8]>, RenderError> {
     for (variant, desc) in bioseq.descriptors() {
         match variant {
             "user" => {
@@ -551,7 +569,7 @@ fn title_descriptor(bioseq: Bioseq<'_>) -> Result<Option<&[u8]>, RenderError> {
                     let kind = kind.str();
                     if kind != b"CFastaReader" && !is_original_id_type(kind) {
                         return Err(RenderError::Unsupported(format!(
-                            "a query's user object of type {}",
+                            "a {role}'s user object of type {}",
                             String::from_utf8_lossy(kind)
                         )));
                     }
@@ -559,7 +577,7 @@ fn title_descriptor(bioseq: Bioseq<'_>) -> Result<Option<&[u8]>, RenderError> {
             }
             "molinfo" | "source" | "genbank" | "embl" | "comment" | "pdb" => {
                 return Err(RenderError::Unsupported(format!(
-                    "a query's {variant} descriptor"
+                    "a {role}'s {variant} descriptor"
                 )));
             }
             _ => {}
@@ -847,7 +865,7 @@ fn letters_in(
         }
         let Some(end) = position.checked_add(piece.length()) else {
             return Err(RenderError::Unsupported(
-                "a delta query Bioseq whose segments pass 2^32 letters".into(),
+                "a delta Bioseq whose segments pass 2^32 letters".into(),
             ));
         };
         let needed = end.min(length) - position;
@@ -944,7 +962,7 @@ fn seq_map_error(message: &str) -> RenderError {
 /// The refusal of a segment of another Bioseq.
 fn far_pointer() -> RenderError {
     RenderError::Unsupported(
-        "a query Bioseq made of other Bioseqs (seg, ref or a delta's location)".into(),
+        "a Bioseq made of other Bioseqs (seg, ref or a delta's location)".into(),
     )
 }
 
@@ -1038,7 +1056,7 @@ fn data_letters(
             )));
         }
         return Err(RenderError::Unsupported(
-            "a packed query Seq-data that ends inside its last byte before the Bioseq's length (NCBI reads past the data)"
+            "a packed Seq-data that ends inside its last byte before the Bioseq's length (NCBI reads past the data)"
                 .into(),
         ));
     }

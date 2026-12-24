@@ -747,7 +747,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             kept_at(align_ids.seq_id(1).unwrap()),
             Ok(Some(Finds::One(1)))
         );
-        assert_eq!(scope.resolved.len(), 2);
+        assert_eq!(scope.looked.resolved().count(), 2);
         // A Seq-align whose query is not its location's handle (`gb|AB000001.1|NAMEX`): its
         // row's lookup comes after the location's, which takes S1 as above (the build before
         // refused it).
@@ -1602,8 +1602,8 @@ fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
     assert_eq!(rows.find(held, s1), one(1));
     // With it (`Pa_6`): each family's first resolved by the data source, then kept.
     let mut prefetched = scope();
-    assert!(!prefetched.find_by_source(held, &OwnKeys::of(s2), s2));
-    assert!(!prefetched.find_by_source(held, &OwnKeys::of(s1), s1));
+    assert!(!prefetched.find_by_source(held, s2));
+    assert!(!prefetched.find_by_source(held, s1));
     assert_eq!(prefetched.find(held, s2), one(1));
     assert_eq!(prefetched.find(held, s1), one(0));
     // A run of query Bioseqs: an id that the query data source holds binds no `-subject` Bioseq

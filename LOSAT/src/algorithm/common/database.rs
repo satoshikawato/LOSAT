@@ -5549,7 +5549,7 @@ fn check_seqids(db: &SeqDb, settings: &ApplicationSettings, program: &str) -> Re
 
 /// LOSAT's refusal of two parsed subjects that follow each other in the hit list of query
 /// `query`, whose Seq-align ids match (`report::db_subject::joined_in_reports`) and that are not
-/// copies of one record (`joins_as_copy`): NCBI's XML, XML2, JSON and outfmt 0 reports show
+/// copies of one record (`joins_as_copy`): NCBI's outfmt 0 to 4, XML, XML2 and JSON reports show
 /// their alignments as one hit, and its tabular `qcovs` and `qcovus` the coverage of both on the
 /// first row (`N/A` on the other), which LOSAT does only for copies. `subjects` gives the ordinal
 /// id and the parsed subject of each HSP list of the hit list, in its order, as the writer joins
@@ -5583,18 +5583,18 @@ pub(crate) fn refuse_joined_hits<'a>(
 /// (`report::db_subject::joined_in_reports`) and that are not copies of one record
 /// (`joins_as_copy`): NCBI's outfmt 0 to 4 reports, which read the sorted Seq-aligns, show their
 /// alignments as one hit, which LOSAT does only for copies (`refuse_joined_hits` refuses such
-/// subjects that follow each other in the search's order). `hsps`: each HSP of the query's hit
-/// list that the report shows with its subject's key, in the order of the rows, with its values
-/// `scores` (as the program's model of the report's reads passes them to
-/// `QueryGroup::read_order`); `subject` gives the ordinal id and the parsed subject of a key as
-/// the writer joins it (`QuerySections::joins`: the record of its holder where the reports write
-/// one, `report::shown_bioseq::Written`, else its own; `None` for a sequence without parsed
-/// Seq-ids); `oids` the OIDs, by which the refusal names
-/// them. The sort's hits are the writer's (`QueryGroup::sorted_neighbours`); nothing is read
-/// where `sort` sorts nothing. One check answers for every pairwise format of a run: NCBI sorts
-/// the hits first and then each hit's HSPs, and reads `-sorthsps` for outfmt 0 only, so the hits
-/// that outfmt 0 to 4 put next to each other follow from `-sorthits` alone; where only
-/// `-sorthsps` is given, that order is the search's, which `refuse_joined_hits` checks.
+/// subjects that follow each other in the search's order). `hsps`: each HSP of the query's hit list
+/// that the report shows with its subject's key, in the order of the rows, with its values `scores`
+/// (as the program's model of the report's reads passes them to `QueryGroup::read_order`);
+/// `subject` gives the ordinal id and the parsed subject of a key as the writer joins it
+/// (`QuerySections::joins`: the record of its holder where the reports write one,
+/// `report::shown_bioseq::Written`, else its own; `None` for a sequence without parsed Seq-ids);
+/// `oids` the OIDs, by which the refusal names them. The sort's hits are the writer's
+/// (`QueryGroup::sorted_neighbours`); nothing is read where `sort` sorts nothing. One check answers
+/// for every pairwise format of a run: NCBI sorts the hits first and then each hit's HSPs, and
+/// reads `-sorthsps` for outfmt 0 only, so the hits that outfmt 0 to 4 put next to each other
+/// follow from `-sorthits` alone; where only `-sorthsps` is given, that order is the search's,
+/// which `refuse_joined_hits` checks.
 pub(crate) fn refuse_sorted_joined_hits<'a, T>(
     query: usize,
     hsps: impl IntoIterator<Item = (u32, T)>,
@@ -5663,13 +5663,13 @@ pub(crate) fn pruned_kept<T, E>(
 }
 
 /// The number of HSP lists of a hit list (query `query`; `subjects` and `oids`, as
-/// `refuse_joined_hits` takes them, but each subject with its own record: the cut is counted
-/// before the reports' loads, which give the holders) that its cut to `max_target_seqs` subjects
-/// keeps, as NCBI's
-/// formatter cuts it (`pruned_kept`): following Seq-aligns whose Seq-align ids match count as
-/// those of one subject. A copy of one record that follows another (`joins_as_copy`) is kept with
-/// it; two other parsed subjects that the count reaches with matching Seq-align ids are LOSAT's
-/// refusal. psiblast cuts its traceback hit lists so, which are longer than `-max_target_seqs`.
+/// `refuse_joined_hits` takes them, but each subject with its own record: the cut is counted before
+/// the reports' loads, which give the holders) that its cut to `max_target_seqs` subjects keeps, as
+/// NCBI's formatter cuts it (`pruned_kept`): following Seq-aligns whose Seq-align ids match count
+/// as those of one subject. A copy of one record that follows another (`joins_as_copy`) is kept
+/// with it; two other parsed subjects that the count reaches with matching Seq-align ids are
+/// LOSAT's refusal. psiblast cuts its traceback hit lists so, which are longer than
+/// `-max_target_seqs`.
 pub(crate) fn joined_cut<'a>(
     query: usize,
     max_target_seqs: usize,
@@ -5960,7 +5960,7 @@ pub(crate) struct ParsedShown {
     /// ids and title.
     pub(crate) structured: bool,
     /// The formats that show the alignments of following hits whose Seq-align ids match as one
-    /// hit, outfmt 0, 5 and 13 to 16, and the tabular formats that count their coverage as one,
+    /// hit, outfmt 0 to 5 and 13 to 16, and the tabular formats that count their coverage as one,
     /// with `qcovs` or `qcovus` (`TabularNeeds::joins_subjects`; `refuse_joined_hits`). The
     /// coverage groups the Seq-aligns by their ids without reading a Bioseq
     /// (`CBlastFormatUtil::InsertSubjectScores`).

@@ -843,20 +843,20 @@ impl ReportedSubjects {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:286-291
-    /// The reported sequences of the batches `batches` (one query batch: the results of
-    /// one search), with their hit lists renamed from ordinal ids to ranks, from their titles
+    /// The reported sequences of the batches `batches` (one query batch: the results of one
+    /// search), with their hit lists renamed from ordinal ids to ranks, from their titles
     /// (`titles`, `read_titles`), before any report of the batch: a title LOSAT does not show as
     /// NCBI is its refusal (with `tabular`, `tabular_subject_id`; with `pairwise`,
-    /// `check_shown_protein_title`). A sequence with parsed Seq-ids has LOSAT's refusals of `ParsedSubject::fetched`, of
-    /// `shared::check_shown_parsed_subject` (with `pairwise`), of `shared::refuse_joined_hits`
-    /// (with `joined`: outfmt 0, 5 and 13 to 16) and of `ParsedSubject::tabular_ids` (with
-    /// `tabular_reads`, and `ParsedSubject::check_printed_word` of the ids it prints, `words`).
-    /// `tabular`: a tabular report, which takes every reported sequence's ids
-    /// (`tabular_ids`); `tabular_reads`: one whose fields read the sequence found by the
-    /// subject's Seq-align id (`report::tabular::reads_subject`), the only kind that refuses the
-    /// ids. `structured`: outfmt 5 or 13 to 16, which read the Bioseq. `taxonomy`: whether the
-    /// report writes the sequences' taxids or their names (13 to 16, a table of taxonomy fields;
-    /// `ParsedSubject::fetched`).
+    /// `check_shown_protein_title`). A sequence with parsed Seq-ids has LOSAT's refusals of
+    /// `ParsedSubject::fetched`, of `shared::check_shown_parsed_subject` (with `pairwise`), of
+    /// `shared::refuse_joined_hits` (with `joined`: outfmt 0 to 5, 13 to 16 and a table with
+    /// `qcovs` or `qcovus`) and of `ParsedSubject::tabular_ids` (with `tabular_reads`, and
+    /// `ParsedSubject::check_printed_word` of the ids it prints, `words`). `tabular`: a tabular
+    /// report, which takes every reported sequence's ids (`tabular_ids`); `tabular_reads`: one
+    /// whose fields read the sequence found by the subject's Seq-align id
+    /// (`report::tabular::reads_subject`), the only kind that refuses the ids. `structured`: outfmt
+    /// 5 or 13 to 16, which read the Bioseq. `taxonomy`: whether the report writes the sequences'
+    /// taxids or their names (13 to 16, a table of taxonomy fields; `ParsedSubject::fetched`).
     /// `prefetched`: whether the batch's prefetch reads the subjects
     /// (`shared::prefetches_subjects`, and the batch's Seq-aligns do not outnumber a positive
     /// `PRE_FETCH_SEQS_LIMIT`, `shared::prefetch_off`), which where no report reads their Bioseqs

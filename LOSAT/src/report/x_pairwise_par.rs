@@ -413,10 +413,11 @@ impl<'h> QueryGroup<'h> {
     /// the rows exist (`blast_formatter`'s Std-seg Seq-aligns that do not convert): the HSPs
     /// `s_idxs` (each one's subject, in the order of the rows) with their values `scores`, grouped
     /// as [`Self::new`] groups the rows (`joins`) and sorted and joined as [`Self::sort`] sorts and
-    /// joins them (`sort`, `tblastx`), as the groups in their order, each the indices of its HSPs (into `s_idxs`) in
-    /// their order, and the first HSP of which the sort read what does not read (its alignment
-    /// length while it is unconverted, or the range of a row that does not read), with what it
-    /// read (`hit_sort::SortedHits::unconverted_read`); `None` where `sort` sorts nothing.
+    /// joins them (`sort`, `tblastx`), as the groups in their order, each the indices of its HSPs
+    /// (into `s_idxs`) in their order, and the first HSP of which the sort read what does not read
+    /// (its alignment length while it is unconverted, or the range of a row that does not read),
+    /// with what it read (`hit_sort::SortedHits::unconverted_read`); `None` where `sort` sorts
+    /// nothing.
     pub(crate) fn sorted_reads(
         s_idxs: &[u32],
         scores: &[super::hit_sort::HspScores],
@@ -475,11 +476,11 @@ impl<'h> QueryGroup<'h> {
     /// subject as the report's rows name it, in the order of the rows, are grouped as
     /// [`Self::new`] groups the rows (`joins`), and the groups and each group's HSPs put in the
     /// order of `-sorthits` and `-sorthsps` (`reading.sort`, TBLASTX's `tblastx`) and joined as
-    /// [`Self::sort`] puts and joins them, by the same `sort_query_hits` of the HSPs' values (`scores`, read
-    /// only where the sort sorts: the row's `HspScores::of`); of those hits, the description
-    /// lines show those of `described_subjects` (the counts of `reading.shown`; `found_before`:
-    /// psiblast's previous round's set, its two-part table), the alignments the first ones
-    /// (`aligned`): the writer's own answers on the same groups.
+    /// [`Self::sort`] puts and joins them, by the same `sort_query_hits` of the HSPs' values
+    /// (`scores`, read only where the sort sorts: the row's `HspScores::of`); of those hits, the
+    /// description lines show those of `described_subjects` (the counts of `reading.shown`;
+    /// `found_before`: psiblast's previous round's set, its two-part table), the alignments the
+    /// first ones (`aligned`): the writer's own answers on the same groups.
     pub(crate) fn read_order<T>(
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,

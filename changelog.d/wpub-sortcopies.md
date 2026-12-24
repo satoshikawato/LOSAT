@@ -8,19 +8,21 @@
   it (each ID finds its own sequence in the database), and that the sort puts next to each other,
   are now refused with a message that names them. NCBI BLAST+ shows the alignments of both under
   one description line there; before, LOSAT showed each sequence as its own hit, without a word.
-- BLASTP and BLASTX database searches with `-outfmt` 0, 5 or 13 to 16: a database sequence whose
-  ID NCBI BLAST+ finds as another sequence (such as `gb|X00001|` after `gb|X00001.1|` with the same
-  letters), and that comes right after that sequence in the hits, is now shown in one hit with it,
-  with that sequence's names, as in NCBI BLAST+ and as BLASTN, TBLASTN and TBLASTX already showed
-  it. Before, BLASTP and BLASTX refused the search.
+- BLASTP and BLASTX database searches: a database sequence whose ID NCBI BLAST+ finds as another
+  sequence (such as `gb|X00001|` after `gb|X00001.1|` with the same letters), and that comes right
+  after that sequence in the hits, is now shown as NCBI BLAST+ shows it: in one hit with that
+  sequence, under that sequence's names (`-outfmt` 0 to 5 and 13 to 16), with its rows after that
+  sequence's rows in the query-anchored reports (`-outfmt` 1 to 4), and with `N/A` in `qcovs` and
+  `qcovus` on its rows in the tables (`-outfmt` 6, 7 and 10). Before, BLASTP and BLASTX refused
+  these searches. BLASTN, TBLASTN and TBLASTX already showed such a sequence in one hit in
+  `-outfmt` 0, 5 and 13 to 16.
 - Tabular reports (`-outfmt` 6, 7 and 10) with `qcovs` or `qcovus`: a database sequence whose ID
   NCBI BLAST+ finds as another sequence (such as `gb|X00001|` after `gb|X00001.1|`), and that
   comes right after that sequence in the hits, now shows `N/A` in these columns on its rows, as in
   NCBI BLAST+; the rows of the first show the coverage of both. Before, BLASTN, TBLASTN and
-  TBLASTX showed that coverage on the second sequence's rows too, and BLASTP and BLASTX refused
-  the search.
+  TBLASTX showed that coverage on the second sequence's rows too.
 - Query-anchored reports (`-outfmt` 1 to 4): two such database sequences shown in one
   hit (such as `gb|X00001.1|` and `gb|X00001|` with the same letters, right after each other in
   the hits or put next to each other by `-sorthits`) now show the first sequence's rows, then the
   second's, as in NCBI BLAST+. Before, BLASTP, BLASTX, TBLASTN and TBLASTX mixed the rows of the
-  two, and BLASTP and BLASTX refused such a search without `-sorthits`.
+  two.

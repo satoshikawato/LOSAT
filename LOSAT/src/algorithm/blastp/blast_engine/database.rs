@@ -5745,30 +5745,31 @@ impl ListedTitles<'_> {
         crate::report::pairwise::stored_source(&self.sources, rank as u32)
     }
 
-    /// LOSAT's refusals of the subjects with parsed Seq-ids that the reports of the kinds asked
-    /// for do not write as NCBI, before any format is written: a subject that NCBI's formatters
-    /// cannot find by its Seq-align id where a format reads its Bioseq (`fetched`: outfmt 0, 5,
-    /// 6, 7, 13 to 16; `ParsedSubject::fetched`), two of them that follow each
-    /// other in a hit list with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written,
-    /// but for copies of one record, which those reports show in one hit (`joined`,
+    /// LOSAT's refusals of the subjects with parsed Seq-ids that the reports of the kinds asked for
+    /// do not write as NCBI, before any format is written: a subject that NCBI's formatters cannot
+    /// find by its Seq-align id where a format reads its Bioseq (`fetched`: outfmt 0 to 5, 13 to 16
+    /// and a table whose fields read the subject, `BlastpReport::reads_subjects`;
+    /// `ParsedSubject::fetched`), two of them that follow each other in a hit list with matching
+    /// Seq-align ids where outfmt 0 to 5, 13 to 16 or a table with `qcovs` or `qcovus` is written,
+    /// but for copies of one record, which those reports show in one hit and whose coverage those
+    /// tables count as one (`joined`, as `report_prep::check_answer_reports` sets it;
     /// `shared::refuse_joined_hits`; each subject with the record that the writer joins by,
     /// `written_subject`: its holder's where the reports write one), and a word of a title made
-    /// from the taxids that a table
-    /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
-    /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or
-    /// their names, 13 to 16, a table of taxonomy fields and the organism report; a subject whose
-    /// handle is empty, every one but the organism report).
-    /// `hit_lists` are in the order of the reports. `loads`: what the reports do at each
-    /// subject's `Hit` (`hit_loads`, the one answer: a `Hit` that throws, a subject that no
-    /// report loads, one for which NCBI's places give another sequence); `domain`: by rank
-    /// (ascending), the records of deltablast's domain sequences that NCBI's scope gives for
-    /// subjects before `-db`'s loader is asked (`domain_shown`), which take the holders' place.
-    /// Returns, by rank, the records of the holders and domain sequences that the reports write
-    /// for subjects (`shown_record`), whose own checks are made here in each scope whose reports
-    /// read the subject (`HitLoads::record_scopes`, `keep_shown`): those of every scope and those
-    /// of some query batches only (`ShownRecords`); `holder_tables`: what the
-    /// tables read of a holder besides its record (`shared::HolderTables`); `writers`: the call's
-    /// reports as line RG item X7 sorts them (`shared::ShownHolders`).
+    /// from the taxids that a table prints (`words`, `ParsedSubject::check_printed_word`). `reads`:
+    /// what the formats that read a subject's Bioseq write of it
+    /// (`report::db_subject::BioseqReads`: its taxids or their names, 13 to 16, a table of taxonomy
+    /// fields and the organism report; a subject whose handle is empty, every one but the organism
+    /// report). `hit_lists` are in the order of the reports. `loads`: what the reports do at each
+    /// subject's `Hit` (`hit_loads`, the one answer: a `Hit` that throws, a subject that no report
+    /// loads, one for which NCBI's places give another sequence); `domain`: by rank (ascending),
+    /// the records of deltablast's domain sequences that NCBI's scope gives for subjects before
+    /// `-db`'s loader is asked (`domain_shown`), which take the holders' place. Returns, by rank,
+    /// the records of the holders and domain sequences that the reports write for subjects
+    /// (`shown_record`), whose own checks are made here in each scope whose reports read the
+    /// subject (`HitLoads::record_scopes`, `keep_shown`): those of every scope and those of some
+    /// query batches only (`ShownRecords`); `holder_tables`: what the tables read of a holder
+    /// besides its record (`shared::HolderTables`); `writers`: the call's reports as line RG item
+    /// X7 sorts them (`shared::ShownHolders`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_parsed_reports(
         &self,

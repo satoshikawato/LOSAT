@@ -3,17 +3,25 @@
 // is closed at every visit, so nothing is kept of who has read it. Its words: application/tutorial-words.ts.
 import { ref, useId } from 'vue';
 import { stepParts, TUTORIAL_STEPS, TUTORIAL_TITLE } from '../application/tutorial-words';
+import { holdFocus } from './useKeepFocus';
 
 defineEmits<{ close: [] }>();
 const titleId = useId();
 const title = ref<HTMLElement>();
-defineExpose({ showHeading: () => title.value?.focus() });
+/** The heading takes the focus as the panel opens, only while it holds it (holdFocus): a click on it focuses nothing. */
+defineExpose({
+  showHeading: () => {
+    if (title.value === undefined) return;
+    title.value.scrollIntoView({ block: 'nearest' });
+    holdFocus(title.value);
+  },
+});
 </script>
 
 <template>
   <section class="page-part" :aria-labelledby="titleId" data-testid="getting-started-panel">
     <div class="page-part-head">
-      <h2 :id="titleId" ref="title" tabindex="-1">{{ TUTORIAL_TITLE }}</h2>
+      <h2 :id="titleId" ref="title">{{ TUTORIAL_TITLE }}</h2>
       <button type="button" class="link" data-testid="getting-started-close" @click="$emit('close')">Close</button>
     </div>
     <ol>

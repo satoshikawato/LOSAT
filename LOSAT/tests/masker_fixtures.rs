@@ -925,7 +925,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 189] = [
+static REFUSED_ROWS: [RefusedRow; 194] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2624,6 +2624,59 @@ static REFUSED_ROWS: [RefusedRow; 189] = [
         ncbi_err: "",
         losat_err: "description id longer than 65 bytes",
     },
+    // A BLASTX archive (`-ungapped -window_size 0`, line WQA item D64-x5) whose query-anchored
+    // section holds an HSP of length 0 among the aligned subjects whose segment NCBI's merge frees
+    // while it still reads it (PD-LOSAT-NCBI-DEFECTS rule 3, 1.39): NCBI crashes (SIGSEGV) after
+    // the program line that its stream flushed; LOSAT refuses before the object's first byte, in
+    // the words of the search's refusal (`report::pairwise::unported_anchored_free`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "x2g_p0127_1nd0",
+        kind: "AnchoredFree",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "x2g_p0127_1nd0s3",
+        kind: "AnchoredFree",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
+    },
+    // The same free in the archive of a `-subject` search, which NCBI's blast_formatter reads
+    // without that search's Seq-loc mapper, and in a query whose description table takes the
+    // archive's own values (`seq_hspnum`), so that it reads no range before the merge.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "bx_es2_1nd0",
+        kind: "AnchoredFree",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "x2g_ord_h1_1n1a5",
+        kind: "AnchoredFree",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "a one-hit ungapped alignment of length 0 among the alignments shown",
+    },
+    // A query-anchored group (`-outfmt 1`) whose subject row's Bioseq holds fewer letters than it
+    // declares and whose reads of the display's first step do not throw (line WQA item D64-x5,
+    // review r4 N1): NCBI writes the group, reading each inserted stretch's letters for the lines
+    // that show it; LOSAT's writer reads the letters whole and refuses before the object's first
+    // byte (`pairwise::rows_unread`, `letters_refusal`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "bp_ins1900_c3050_1",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a sequence whose letters NCBI BLAST+'s alignment display cannot read",
+    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.
@@ -2637,11 +2690,17 @@ fn refused_row(program: &str, name: &str) -> &'static RefusedRow {
 impl RefusedRow {
     /// The beginning (after `Error: `) and a text of LOSAT's message of a refusal of the row's
     /// kind (blast_formatter's `refusals::Refusal::reason`, the database reader's refusal of a
-    /// sequence header, `ParsedHeader`, the report's `SortColumnRefusal`, and the query-anchored
-    /// merge's refusal of a query row of the other molecule, `MergeQueryRow`), which no message of
+    /// sequence header, `ParsedHeader`, the report's `SortColumnRefusal`, the query-anchored
+    /// merge's refusal of a query row of the other molecule, `MergeQueryRow`, and BLASTX's refusal
+    /// of a section whose merge NCBI frees a segment in, `AnchoredFree`), which no message of
     /// another kind has.
     fn kind_words(&self) -> (&'static str, &'static str) {
         match self.kind {
+            // `report::pairwise::unported_anchored_free`, the search's words.
+            "AnchoredFree" => (
+                "BLASTX -ungapped -window_size 0 with -outfmt 1 to 4: ",
+                ", which LOSAT does not support",
+            ),
             "Database" => (
                 "the database '",
                 "' of the BLAST archive cannot be opened here; NCBI BLAST+ then asks NCBI's servers",

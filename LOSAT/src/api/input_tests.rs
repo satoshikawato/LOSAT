@@ -118,11 +118,31 @@ fn inputs_default_names_are_query_and_subject() {
     assert_eq!((named.query_name, named.subject_name), ("q.faa", "s.faa"));
 }
 
+/// What a search of `inputs` that writes the format `number` meets of `run::check_inputs`: a
+/// refusal of the records before the search (its text), or the refusal that ends the query records
+/// that the call searches (`run::CallQueries`, line RG-XT item lib-refusal-order-fmt: the text of
+/// the reader's error on the refused query, `QueryEnd::Error`), with the number of the queries
+/// before it.
+fn call_refusal(
+    search: &Search,
+    inputs: Inputs<'_>,
+    number: i32,
+) -> Result<(), (String, Option<usize>)> {
+    let queries = crate::api::run::check_inputs(search, inputs, &[number])
+        .map_err(|(refusal, _)| (refusal.to_string(), None))?;
+    let searched = queries.of(inputs);
+    match searched.end() {
+        ReadingEnd::Error(error) => Err((error.to_string(), Some(searched.query.len()))),
+        ReadingEnd::Input | ReadingEnd::BlankLines { .. } => Ok(()),
+    }
+}
+
 // Line RG-XT item X7-6: a query whose Seq-id a subject record holds with other letters. The
 // reading keeps the ids that found it (`InputRecords::id_scope`, which `read_search_inputs` no
 // longer refuses); `read_inputs`, whose records leave those ids, refuses it, and so does a search
-// of the records without them where their subjects find it (`api::run::check_inputs`), not where
-// they do not.
+// of the records without them where their subjects find it (`api::run::check_inputs`: the end of
+// the call's query records, which keep the queries before it; line RG-XT item
+// lib-refusal-order-fmt), not where they do not.
 #[test]
 fn a_query_found_as_a_subject_keeps_the_ids_of_its_reading() {
     let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
@@ -142,18 +162,16 @@ fn a_query_found_as_a_subject_keeps_the_ids_of_its_reading() {
     let error = read_inputs(&search, query, subject).unwrap_err();
     assert!(matches!(error, Error::Input(_)), "{error:?}");
     assert_eq!(error.to_string(), refusal);
-    // The net: the records without the ids of their reading.
+    // The net: the records without the ids of their reading; the refused query is the first.
     let check = |inputs: Inputs<'_>| {
-        crate::api::run::check_inputs(
+        call_refusal(
             &search,
             inputs,
-            &[crate::blastinput::app::output_format::TABULAR],
+            crate::blastinput::app::output_format::TABULAR,
         )
-        .map_err(|(refusal, _)| refusal)
     };
     let lost = check(Inputs::new(&records.query, &records.subject)).unwrap_err();
-    assert!(matches!(lost, Error::Input(_)), "{lost:?}");
-    assert_eq!(lost.to_string(), refusal);
+    assert_eq!(lost, (refusal.to_string(), Some(0)));
     assert!(check(records.inputs()).is_ok());
     let (_, others) = read_inputs(&search, b"", b">lcl|k3 s\nMKTAYIAKQR\n").unwrap();
     assert!(check(Inputs::new(&records.query, &others)).is_ok());
@@ -173,13 +191,16 @@ fn a_query_found_as_a_subject_keeps_the_ids_of_its_reading() {
 // weakly, a `pir` accession for a query's name), and of two queries with one id the order
 // decides (the first one's record is theirs: the subject's own record first is one record with
 // it, a record of other letters first is refused); not the subject's own record, nor records of
-// generated ids.
+// generated ids. The refusal ends the call's query records at the refused query (line RG-XT item
+// lib-refusal-order-fmt): a query of another id before it is kept in them (a search meets the end
+// in the refused query's batch, which is not searched: `reader_end_tests.rs`).
 #[test]
 fn two_readings_refuse_what_one_reading_refuses() {
     let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
     let subject: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n";
     let other: &[u8] = b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n";
     let (same_first, other_first) = ([subject, other].concat(), [other, subject].concat());
+    let distinct_first = [&b">lcl|k2 d\nMKTAYIAKQRQISFVKSHFSRQ\n"[..], other].concat();
     let weak: [&[u8]; 2] = [
         b">pir||KCWEAK q\nMKTAYIAKQRQISFVKSHFSRQ\n",
         b">pir|KCWEAK| s\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n",
@@ -188,29 +209,30 @@ fn two_readings_refuse_what_one_reading_refuses() {
         b">\nMKTAYIAKQRQISFVKSHFSRQ\n",
         b">\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEV\n",
     ];
-    let cases: [(&[u8], &[u8], bool); 6] = [
-        (other, subject, true),
-        (subject, subject, false),
-        (&same_first, subject, false),
-        (&other_first, subject, true),
-        (weak[0], weak[1], true),
-        (generated[0], generated[1], false),
+    // The query, the subject, and the queries before the refused query (none: no refusal).
+    let cases: [(&[u8], &[u8], Option<usize>); 7] = [
+        (other, subject, Some(0)),
+        (subject, subject, None),
+        (&same_first, subject, None),
+        (&other_first, subject, Some(0)),
+        (&distinct_first, subject, Some(1)),
+        (weak[0], weak[1], Some(0)),
+        (generated[0], generated[1], None),
     ];
     for (query, subject, refused) in cases {
         let context = String::from_utf8_lossy(query);
         let one = read_inputs(&search, query, subject).map(|_| ());
         let (queries, _) = read_inputs(&search, query, b"").unwrap();
         let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
-        let two = crate::api::run::check_inputs(
+        let two = call_refusal(
             &search,
             Inputs::new(&queries, &subjects),
-            &[crate::blastinput::app::output_format::TABULAR],
-        )
-        .map_err(|(refusal, _)| refusal);
-        assert_eq!(one.is_err(), refused, "{context}: {one:?}");
+            crate::blastinput::app::output_format::TABULAR,
+        );
+        assert_eq!(one.is_err(), refused.is_some(), "{context}: {one:?}");
         assert_eq!(
-            two.map_err(|error| error.to_string()),
-            one.map_err(|error| error.to_string()),
+            two,
+            one.map_err(|error| (error.to_string(), refused)),
             "{context}"
         );
     }
@@ -249,7 +271,8 @@ fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
 // the gap's run (`X` in a protein record, `N` in a nucleotide one) are one record, as NCBI's reader
 // makes one raw Bioseq of both: one reading runs them (before: `read_inputs` refused the query, as
 // its reader marked the gap apart from its run), so do two readings, and its scope finds no other
-// record. A gap of another length is another record, refused by both in one text.
+// record. A gap of another length is another record, refused by both in one text (two readings:
+// the end of the call's query records at that query, `call_refusal`).
 #[test]
 fn a_gap_and_its_run_are_one_record() {
     use crate::blastinput::app::output_format::TABULAR;
@@ -272,8 +295,7 @@ fn a_gap_and_its_run_are_one_record() {
         let two = |query: &[u8], subject: &[u8]| {
             let (queries, _) = read_inputs(&search, query, b"").unwrap();
             let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
-            crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects), &[TABULAR])
-                .map_err(|(refusal, _)| refusal.to_string())
+            call_refusal(&search, Inputs::new(&queries, &subjects), TABULAR)
         };
         for (query, subject) in [(gapped, run), (run, gapped), (gapped, gapped)] {
             let context = format!("{program}: {}", String::from_utf8_lossy(query));
@@ -289,7 +311,7 @@ fn a_gap_and_its_run_are_one_record() {
             assert_eq!(two(query, subject), Ok(()), "{context}");
         }
         let one = read_inputs(&search, gapped, other).map(|_| ());
-        let one = one.map_err(|error| error.to_string());
+        let one = one.map_err(|error| (error.to_string(), Some(0)));
         assert!(one.is_err(), "{program}");
         assert_eq!(two(gapped, other), one, "{program}");
     }
@@ -299,7 +321,8 @@ fn a_gap_and_its_run_are_one_record() {
 // (`two_readings_refuse_what_one_reading_refuses`): of two queries of one id the first one's
 // record is theirs (the gapped record first is one record with the subject of its run, a record
 // of other letters first is refused), a weak find is refused whatever the letters, and records
-// of generated ids are never one record; one reading and two readings alike.
+// of generated ids are never one record; one reading and two readings alike (two readings: the
+// end of the call's query records at the refused query, here the first, `call_refusal`).
 #[test]
 fn a_gapped_record_s_other_finds_are_those_of_its_run() {
     use crate::blastinput::app::output_format::TABULAR;
@@ -328,13 +351,11 @@ fn a_gapped_record_s_other_finds_are_those_of_its_run() {
         let one = read_inputs(&search, query, subject).map(|_| ());
         let (queries, _) = read_inputs(&search, query, b"").unwrap();
         let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
-        let two =
-            crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects), &[TABULAR])
-                .map_err(|(refusal, _)| refusal);
+        let two = call_refusal(&search, Inputs::new(&queries, &subjects), TABULAR);
         assert_eq!(one.is_err(), refused, "{context}: {one:?}");
         assert_eq!(
-            two.map_err(|error| error.to_string()),
-            one.map_err(|error| error.to_string()),
+            two,
+            one.map_err(|error| (error.to_string(), Some(0))),
             "{context}"
         );
     }
@@ -386,16 +407,15 @@ fn a_cut_record_is_marked_with_its_whole_letters() {
         let context = String::from_utf8_lossy(subject);
         let one = read_inputs(&search, whole, subject).map(|_| ());
         let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
-        let two = crate::api::run::check_inputs(
+        let two = call_refusal(
             &search,
             Inputs::new(&cut, &subjects),
-            &[crate::blastinput::app::output_format::TABULAR],
-        )
-        .map_err(|(refusal, _)| refusal);
+            crate::blastinput::app::output_format::TABULAR,
+        );
         assert_eq!(one.is_err(), refused, "{context}: {one:?}");
         assert_eq!(
-            two.map_err(|error| error.to_string()),
-            one.map_err(|error| error.to_string()),
+            two,
+            one.map_err(|error| (error.to_string(), Some(0))),
             "{context}"
         );
     }

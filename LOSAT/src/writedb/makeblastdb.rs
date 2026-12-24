@@ -1142,8 +1142,13 @@ fn copy_input_databases(
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
     // The reader of the input makes its search path when it opens the input, after
     // `BuildDatabase::new` has removed the old database: a link on the path or the current
-    // directory that the removal deletes is no longer followed (`normalize_path`).
-    let search = SearchPath::from_environment(registry_blastdb);
+    // directory that the removal deletes is no longer followed (`normalize_path`), and the files
+    // that the removal kept are absent, as NCBI's removal leaves them
+    // (`BuildDatabase::kept_files`, PD-LOSAT-NCBI-DEFECTS exception #2199-2): an input whose
+    // volumes NCBI's removal unlinked as the working directory's volumes of the old database is
+    // not found, as NCBI's check and open do not find it.
+    let search =
+        SearchPath::from_environment(registry_blastdb).without_files(db.kept_files().clone());
     for &name in names {
         let mut lines = Vec::new();
         let opened = SeqDb::open_in_cerr(name, seqtype, &search, &mut lines);
@@ -1429,8 +1434,10 @@ fn add_asn_and_close(
 // quotes, so for an output path with such a character makeblastdb ends here with
 // exit status 2 ("No alias or index file found ...") after every successful
 // build. Apart from that the resolution follows NCBI's rules, the volume of the
-// same name in the current directory included. For the same reason the `dbname`
-// of the metadata is the file name of the one path.
+// same name in the current directory included, except one that the removal
+// before the build kept where NCBI's removal unlinks it (PD-LOSAT-NCBI-DEFECTS
+// exception #2199-2: NCBI's open does not find it, nor does this one). For the
+// same reason the `dbname` of the metadata is the file name of the one path.
 /// The end of `x_BuildDatabase` after a successful build: resolves the new
 /// database and writes its metadata file.
 fn open_new_database(
@@ -1455,7 +1462,15 @@ fn open_new_database(
     // only where the answer depends on it (`SearchPath::find_db`): the name is not rooted, the
     // working directory is not read, or the database is not there.
     let search = || SearchPath::from_environment(registry_blastdb);
-    let located = match SeqDb::locate_one_name_metadata(new_db, output_dbname, seqtype, &search) {
+    // The files that the removal of the old database kept are absent, as NCBI's removal leaves
+    // them (`BuildDatabase::kept_files`).
+    let located = match SeqDb::locate_one_name_metadata(
+        new_db,
+        output_dbname,
+        seqtype,
+        db.kept_files(),
+        &search,
+    ) {
         Ok(located) => located,
         Err(error) => return Err(MakedbError::Database(error)),
     };

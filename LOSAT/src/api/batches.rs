@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::error::Error;
-use super::input::{Inputs, RankedInputs, ReadingEnd};
+use super::input::{Inputs, QueryEnd, RankedInputs, ReadingEnd};
 use super::local_blast::{
     FormatObserver, FormatOutput, FoundSubject, HspIndex, OutputSink, ReportOutputs,
     ReportedSubject,
@@ -211,9 +211,13 @@ pub struct Batches<'a> {
     next_query: usize,
     /// Searched queries (non-skipped) in the batches before `next_query`, numbering `run_scopes`.
     searched_before: usize,
-    /// Whether the end of the query records (`Inputs::query_end`: blank lines or a reader error)
-    /// is still to come: in the batch that reads past the last record, or in a batch of its own
-    /// when the last batch reached its size.
+    /// The end of the query records that the call gives them (`run::CallQueries`: a query of
+    /// records of two readings that the subjects find as a record with other contents), in place
+    /// of their own (`Inputs::query_end`); `None`: their own.
+    call_end: Option<QueryEnd>,
+    /// Whether the end of the query records (`call_end`, `Inputs::query_end`: blank lines or a
+    /// reader error) is still to come: in the batch that reads past the last record, or in a batch
+    /// of its own when the last batch reached its size.
     end_pending: bool,
     hsps_before: usize,
     searched_one: bool,
@@ -259,23 +263,9 @@ pub struct Batches<'a> {
 pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches<'a>, Error> {
     let mut start_messages = Vec::new();
     let mut start = CallStart::new(search, inputs, &mut start_messages)?;
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:534-543 (the PSSM's query
-    // searched without a `CBlastInput`, cited at `blastp::blast_engine::search_pssm_query`)
-    // A PSSM or alignment query (`Inputs::pssm`, `Inputs::msa`) is one batch of its own: NCBI
-    // reads no query batches then.
-    let lengths_of = |inputs: Inputs<'_>| -> Vec<usize> {
-        match inputs.query_file {
-            Some(_) => vec![0],
-            None => inputs
-                .query
-                .iter()
-                .map(|record| record.seq().len())
-                .collect(),
-        }
-    };
     if start.dry_run() {
-        let lengths = lengths_of(inputs);
         let log = start.take_log();
+        let lengths = query_lengths(inputs);
         return Ok(Batches {
             search,
             inputs,
@@ -287,6 +277,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
             lengths,
             next_query: 0,
             searched_before: 0,
+            call_end: None,
             end_pending: false,
             hsps_before: 0,
             searched_one: false,
@@ -303,15 +294,17 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
     // (`Batches::ranked`).
     let (_rank, ranked) = start.rank(search, &inputs)?;
     let call_inputs = ranked.inputs(inputs);
-    // The queries as the call's reading goes on after a failed rank of a `gi` (`RankedInputs::of`).
-    let lengths = lengths_of(call_inputs);
-    // The batches' search writes the tabular format (`Batches::search_batch`), not the archive.
-    check_inputs(
+    // The batches' search writes the tabular format (`Batches::search_batch`), not the archive;
+    // the batches hold the end that the call gives the query records (`CallQueries`), of the
+    // queries as the call's reading goes on after a failed rank of a `gi` (`RankedInputs::of`).
+    let queries = check_inputs(
         search,
         call_inputs,
         &[crate::blastinput::app::output_format::TABULAR],
     )
     .map_err(|(refusal, _)| refusal)?;
+    let (call_inputs, call_end) = queries.into_parts(call_inputs);
+    let lengths = query_lengths(call_inputs);
     let command = start.command_ref();
     // A PSSM query is one batch, whose size NCBI does not read (`BATCH_SIZE`; tblastn_app.cpp:
     // 208-221 reads it for a FASTA query only).
@@ -329,7 +322,11 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
         .collect::<Vec<bool>>();
     let run_scopes = run_scopes(search, call_inputs, command);
     let count = batch_count(search, call_inputs);
-    let end_pending = inputs.query_file.is_none() && !call_inputs.end().is_input();
+    let end_pending = inputs.query_file.is_none()
+        && !call_end
+            .as_ref()
+            .map_or(call_inputs.end(), ReadingEnd::from)
+            .is_input();
     Ok(Batches {
         search,
         inputs,
@@ -341,6 +338,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
         count,
         next_query: 0,
         searched_before: 0,
+        call_end,
         end_pending,
         hsps_before: 0,
         searched_one: false,
@@ -352,6 +350,22 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
         dry_run: false,
         pssm_versions: Default::default(),
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:534-543 (the PSSM's query
+// searched without a `CBlastInput`, cited at `blastp::blast_engine::search_pssm_query`)
+/// The letters of each query record of `inputs`, which size the batches (`Batches::lengths`): a
+/// PSSM or alignment query (`Inputs::pssm`, `Inputs::msa`) is one batch of its own, one query of
+/// no letters, as NCBI reads no query batches then.
+fn query_lengths(inputs: Inputs<'_>) -> Vec<usize> {
+    match inputs.query_file {
+        Some(_) => vec![0],
+        None => inputs
+            .query
+            .iter()
+            .map(|record| record.seq().len())
+            .collect(),
+    }
 }
 
 /// NCBI's scope of the run's queries under `-parse_deflines` with `-subject`
@@ -483,8 +497,10 @@ fn program_name(search: &Search) -> &'static str {
 }
 
 impl Batches<'_> {
-    /// How many queries the inputs hold (the records, or the one sequence of a PSSM or alignment
-    /// file, `Inputs::pssm`, `Inputs::msa`): with `Batch::query_indices`, how far the search is.
+    /// How many queries the call searches (the records of the inputs, up to a query of records of
+    /// two readings that the call refuses, `run::CallQueries`; or the one sequence of a PSSM or
+    /// alignment file, `Inputs::pssm`, `Inputs::msa`): with `Batch::query_indices`, how far the
+    /// search is.
     pub fn query_count(&self) -> usize {
         self.lengths.len()
     }
@@ -526,7 +542,12 @@ impl Batches<'_> {
         let _rank = crate::seqid::rank::enter(self.start.gi_rank());
         let call_inputs = self.ranked.inputs(self.inputs);
         let ends_reading = reads_on && range.end == self.lengths.len();
-        let batch_query_end = call_inputs.query_end.filter(|_| ends_reading);
+        let batch_query_end = self
+            .call_end
+            .as_ref()
+            .map(ReadingEnd::from)
+            .or(call_inputs.query_end)
+            .filter(|_| ends_reading);
         if ends_reading {
             self.end_pending = false;
         }

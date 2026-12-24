@@ -7743,6 +7743,25 @@ pub(crate) struct TaxdbRun {
     /// that the model of the call's loads keeps apart from the run's, by answer
     /// ([`TaxdbRun::as_answer_run`]).
     answer_runs: std::sync::Mutex<Vec<(usize, AnswerRun)>>,
+    /// The posts of NCBI's warning of a UTF8String header in the runs alone of the call's formats
+    /// (`FormatUtf8Posts`), which deltablast's domain database shares with `-db`'s
+    /// ([`TaxdbRun::share_format_utf8_of`]).
+    format_utf8: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<FormatUtf8Posts>>>,
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+/// NCBI's warning of a UTF8String header in the runs alone of the call's formats, where it is
+/// posted once per process (`ERR_POST_X_ONCE`) for either database of deltablast's
+/// `-show_domain_hits` (`-db` and the domain database, one process): whether a read whose post
+/// the run of every format makes has posted it (`search`: the domain search's,
+/// [`TaxdbRun::note_search_utf8_post`]), and the formats, by index among the call's, whose run
+/// alone posted it at a load of its own before (`formats`: those of an other answer of NCBI's
+/// `s_PreFetchSeqs`, [`TaxdbRun::as_answer_run`]). A run of those formats posts nothing after
+/// either (line WQA's walk F2, piece (d), point 4 (b), probe4 of 2026-12-25).
+#[derive(Default)]
+struct FormatUtf8Posts {
+    search: bool,
+    formats: std::collections::BTreeSet<usize>,
 }
 
 /// What of a run's lookups and loads the order of its batches' prefetches decides, for NCBI's run
@@ -9177,10 +9196,16 @@ impl TaxdbRun {
     /// the warning unless one of its loads did before, and a load of it whose warning names the
     /// same member writes no text (the call's post, which every format's run is counted to hold,
     /// stands for it; `Utf8RunState::with_search_post`; open point 2's residual, 2026-12-25).
+    ///
+    /// `formats`: the answer's formats, by index among the call's. Their run has posted that
+    /// warning where a read whose post the run of every format makes posted it before (the domain
+    /// search's, [`TaxdbRun::note_search_utf8_post`]) or where a load of their run posted it
+    /// before, also on the other database of deltablast's process (`FormatUtf8Posts`); where this
+    /// run posts it, they have (point 4 (b), 2026-12-25).
     pub(crate) fn as_answer_run<T>(
         &self,
         db: &SeqDb,
-        (answer, search): (usize, Option<&Utf8Read>),
+        (answer, formats, search): (usize, &[usize], Option<&Utf8Read>),
         model: impl FnOnce() -> T,
     ) -> T {
         let mut run = {
@@ -9190,6 +9215,12 @@ impl TaxdbRun {
                 None => AnswerRun::default(),
             }
         };
+        {
+            let posts = self.format_utf8().lock().expect("the formats' UTF8 posts");
+            if posts.search || formats.iter().any(|format| posts.formats.contains(format)) {
+                run.utf8.post();
+            }
+        }
         let search = search.filter(|_| !db.utf8_posted());
         run.utf8
             .with_search_post(search.map(|read| read.path.clone()));
@@ -9197,11 +9228,45 @@ impl TaxdbRun {
         let modelled = model();
         self.swap_run(db, &mut run);
         run.utf8.end_call();
+        if run.utf8.posted() {
+            (self.format_utf8().lock().expect("the formats' UTF8 posts"))
+                .formats
+                .extend(formats);
+        }
         self.answer_runs
             .lock()
             .expect("the answers' runs")
             .push((answer, run));
         modelled
+    }
+
+    /// The posts of NCBI's warning of a UTF8String header in the runs alone of the call's
+    /// formats (`FormatUtf8Posts`).
+    fn format_utf8(&self) -> &std::sync::Arc<std::sync::Mutex<FormatUtf8Posts>> {
+        self.format_utf8.get_or_init(Default::default)
+    }
+
+    // NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+    /// Takes `other`'s posts of NCBI's warning of a UTF8String header in the runs alone of the
+    /// call's formats for this run's (`FormatUtf8Posts`): deltablast's domain database shares
+    /// `-db`'s, as NCBI's process posts the warning once for both (`ERR_POST_X_ONCE`). A run
+    /// that has noted a post keeps its own.
+    pub(crate) fn share_format_utf8_of(&self, other: &TaxdbRun) {
+        let _ = self
+            .format_utf8
+            .set(std::sync::Arc::clone(other.format_utf8()));
+    }
+
+    /// A read whose post of NCBI's warning of a UTF8String header the run of every format makes
+    /// (deltablast's domain search, `-show_domain_hits`) posts it in the call's run: the formats,
+    /// by index among the call's, whose run alone posted it before at a load of its own, whose
+    /// run writes no line of this post (`FormatUtf8Posts`); none where the post is a line of the
+    /// run of every format. The runs alone of the other formats' answers have posted it after
+    /// ([`TaxdbRun::as_answer_run`]).
+    pub(crate) fn note_search_utf8_post(&self) -> Vec<usize> {
+        let mut posts = self.format_utf8().lock().expect("the formats' UTF8 posts");
+        posts.search = true;
+        posts.formats.iter().copied().collect()
     }
 
     /// Swaps the run's state that the order of its prefetches decides with `run`'s
@@ -9228,7 +9293,8 @@ impl TaxdbRun {
     /// refusal of its cache) is kept.
     /// The run's handle stays and writes the texts of opening again at its next lookup
     /// (`LazyTaxDb::restart`), as a new handle would. The runs of the other answers' formats
-    /// ([`TaxdbRun::as_answer_run`]) start again too.
+    /// ([`TaxdbRun::as_answer_run`]) start again too, with what their loads posted
+    /// (`FormatUtf8Posts::formats`).
     pub(crate) fn restart(&self) {
         if let Some(lazy) = self.lazy.get() {
             lazy.restart();
@@ -9245,6 +9311,13 @@ impl TaxdbRun {
         }
         self.load_texts.clear();
         self.answer_runs.lock().expect("the answers' runs").clear();
+        if let Some(posts) = self.format_utf8.get() {
+            posts
+                .lock()
+                .expect("the formats' UTF8 posts")
+                .formats
+                .clear();
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313

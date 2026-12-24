@@ -2107,6 +2107,72 @@ fn a_later_formats_receiver_leaves_its_prefetch_warning_to_the_searchs_read_of_a
     }
 }
 
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:349-380
+// deltablast -show_domain_hits posts NCBI's warning of a UTF8String header once per process for
+// either database: the domain search's read of q_serpin's domain hit on deltatest_utf8 (OID 0, a
+// UTF8String title) posts it in every format's run, and outfmt 6's (or 0's) prefetch of q0's
+// `gb|DUP00001.1|` hit, which resolves to pdo_none's OID 0 (a UTF8String title), in their runs
+// alone (NCBI BLAST+ 2.17.0, -db "pdo_none pds", -evalue 1e-5 -max_target_seqs 1: q0 then q_serpin
+// with BATCH_SIZE=1 one (803.10) in outfmt 6 (the first batch's prefetch) and in outfmt 8 (the
+// second batch's domain search); -db dbs with q_serpin alone one in outfmt 6, 8 and 11; line WQA's
+// walk F2, point 4 (b), 2026-12-25). Where outfmt 6's run posted it first, the domain search's
+// post is no line of its run (`delta_hooks::post_search_utf8`); after the domain search's post,
+// no load of a later format's run, on either database, posts it (`TaxdbRun::as_answer_run`).
+#[test]
+fn a_later_formats_receiver_posts_a_utf8_header_once_with_deltablasts_domain_search() {
+    let test = "a_later_formats_receiver_posts_a_utf8_header_once_with_deltablasts_domain_search";
+    let batched = lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]);
+    let (q0, serpin) = (
+        fixture_letters("tests/db_search/t5/hd_q0.faa"),
+        fixture_letters("tests/db_search/delta/q_serpin.faa"),
+    );
+    let pair = db_search_volumes(&["t5/pdo_none", "t5/pds"]);
+    let dbs = db_search_volumes(&["delta/dbs"]);
+    // The run alone of outfmt 6 posts at a load of its own where q0's batch comes before
+    // q_serpin's.
+    let cases = [
+        (
+            "delta_utf8_q0s.faa",
+            &pair,
+            &[("q0", &q0), ("qserp", &serpin)][..],
+            batched,
+        ),
+        (
+            "delta_utf8_sq0.faa",
+            &pair,
+            &[("qserp", &serpin), ("q0", &q0)][..],
+            false,
+        ),
+        ("delta_utf8_s.faa", &dbs, &[("qserp", &serpin)][..], false),
+    ];
+    for (name, database, records, own_line) in cases {
+        let records: Vec<(&str, &[u8])> = (records.iter())
+            .map(|&(id, letters)| (id, letters.as_slice()))
+            .collect();
+        let query = TempFasta::new(name, &records);
+        let query = query.0.display().to_string();
+        let argv = [
+            "losat",
+            "deltablast",
+            "-query",
+            query.as_str(),
+            "-db",
+            database.as_str(),
+            "-rpsdb",
+            "tests/db_search/delta/deltatest_utf8",
+            "-show_domain_hits",
+            "-evalue",
+            "1e-5",
+            "-max_target_seqs",
+            "1",
+        ];
+        eprintln!("{name} BATCH_SIZE=1: {batched}");
+        assert_receivers_as_alone(&argv, &["8", "6"], Some(own_line));
+        assert_receivers_as_alone(&argv, &["8", "0"], None);
+    }
+}
+
 /// blastp's command line of q0 (`t5/hd_q0.faa`) on `database` with NCBI's rows' `-evalue 1e-5
 /// -max_target_seqs 1` (`a_later_formats_receiver_holds_the_texts_of_its_reads_as_its_run_alone`).
 fn later_reads_argv(database: &str) -> [&str; 10] {

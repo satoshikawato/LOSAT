@@ -557,7 +557,7 @@ impl DeltaRun {
         queries: &[CddQuery<'_>],
         range_length: Option<usize>,
         pool: &crate::utils::threading::SearchPool<'_>,
-        diagnostics: &mut (dyn std::io::Write + Send),
+        (diagnostics, later_warnings): (&mut (dyn std::io::Write + Send), Option<&mut [Vec<u8>]>),
         archive: Option<&crate::report::archive::ArchiveHandle>,
         main_database: Option<&database::BlastpDatabase>,
     ) -> Result<Vec<CddDomains>> {
@@ -642,10 +642,12 @@ impl DeltaRun {
                         .location_of(hsp_list.oid)
                         .and_then(|at| seqdb.take_utf8_post_at(at))
                     {
-                        let posts = crate::report::diag_log::Posts::of_lines(
+                        post_search_utf8(
+                            &side.database,
                             crate::seqid::ber::utf8_string_warning(Some("deltablast"), &path),
-                        );
-                        posts.write(&mut *diagnostics, archive)?;
+                            (&mut *diagnostics, later_warnings),
+                            archive,
+                        )?;
                         if let Some(main_db) = main_database {
                             let _ = main_db.seqdb().take_utf8_post();
                         }
@@ -818,6 +820,34 @@ impl DeltaRun {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:461-466
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+/// The domain search's post of NCBI's warning of a UTF8String header, `lines`, in the call's run
+/// (`diagnostics`, and the archive's): a line of the run of every format, but where the runs alone
+/// of some of the call's formats posted it before at a load of their own (once per process,
+/// `BlastpDatabase::note_search_utf8_post`), a line of the others' runs only, which their
+/// receivers hold (`later_warnings`; the first format's copies what its run writes): LOSAT Web's
+/// stream 3 counts a line of every format's run in each format (line WQA's walk F2, point 4 (b):
+/// NCBI 2.17.0's deltablast -show_domain_hits of hd_q0 then q_serpin, BATCH_SIZE=1, on
+/// `pdo_none pds` and `deltatest_utf8` posts it once in each format alone: outfmt 6 at the first
+/// batch's prefetch, outfmt 8 at the second batch's domain search).
+fn post_search_utf8(
+    domain: &database::BlastpDatabase,
+    lines: Vec<u8>,
+    (diagnostics, later_warnings): (&mut (dyn std::io::Write + Send), Option<&mut [Vec<u8>]>),
+    archive: Option<&crate::report::archive::ArchiveHandle>,
+) -> Result<()> {
+    let posted_alone = domain.note_search_utf8_post();
+    if !posted_alone.is_empty() {
+        for (format, receiver) in later_warnings.into_iter().flatten().enumerate() {
+            if !posted_alone.contains(&format) {
+                receiver.extend_from_slice(&lines);
+            }
+        }
+    }
+    crate::report::diag_log::Posts::of_lines(lines).write(diagnostics, archive)?;
+    Ok(())
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:893-896
 /// The query of the PSSM's Bioseq (`CddPssm::query`) of query record `record`: `CCddInputData`
 /// copies the letters of the domain search's query block (`letters`, NCBIstdaa,

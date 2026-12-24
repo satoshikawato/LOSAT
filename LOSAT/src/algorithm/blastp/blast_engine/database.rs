@@ -593,20 +593,28 @@ impl BlastpDatabase {
 
     /// `model` in the state of NCBI's run alone of the formats of the throw answer `answer`, which
     /// prefetch by the other answer of `s_PreFetchSeqs` than the call's first format, with the
-    /// call's first read of a UTF8String header among the search's own reads, `search`
-    /// (`shared::TaxdbRun::as_answer_run`).
+    /// call's first read of a UTF8String header among the search's own reads, `search`, and the
+    /// answer's formats (`shared::TaxdbRun::as_answer_run`).
     pub(super) fn as_answer_run<T>(
         &self,
-        answer: (usize, Option<&Utf8Read>),
+        answer: (usize, &[usize], Option<&Utf8Read>),
         model: impl FnOnce() -> T,
     ) -> T {
         self.taxdb.as_answer_run(&self.db, answer, model)
     }
 
+    /// The domain search's post of NCBI's warning of a UTF8String header in the call's run: the
+    /// formats whose run alone posted it before (`shared::TaxdbRun::note_search_utf8_post`).
+    pub(super) fn note_search_utf8_post(&self) -> Vec<usize> {
+        self.taxdb.note_search_utf8_post()
+    }
+
     /// Takes `main`'s taxonomy database handle for this database's lookups
     /// (`shared::TaxdbRun::share_taxdb_of`): deltablast's domain database shares `-db`'s, as
-    /// NCBI's process has one.
+    /// NCBI's process has one; so it does the posts of NCBI's warning of a UTF8String header in
+    /// the runs alone of the call's formats (`shared::TaxdbRun::share_format_utf8_of`).
     pub(super) fn share_taxdb_of(&self, main: &BlastpDatabase) {
+        self.taxdb.share_format_utf8_of(&main.taxdb);
         if let Some(search_path) = main.db.search_path() {
             self.taxdb.share_taxdb_of(&main.taxdb, search_path);
         }

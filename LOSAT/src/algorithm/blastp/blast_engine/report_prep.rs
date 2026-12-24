@@ -2042,7 +2042,9 @@ pub(super) fn prefetch_reported_subjects(
             let search = listed_titles
                 .as_ref()
                 .and_then(|titles| titles.utf8.as_ref());
-            let posts = database.as_answer_run((answer, search), || {
+            let formats: Vec<usize> =
+                answer_formats(&answers, format_plans.len(), answer).collect();
+            let posts = database.as_answer_run((answer, &formats, search), || {
                 other_answer_prefetch_posts(
                     prep,
                     (other, &walks[answer]),

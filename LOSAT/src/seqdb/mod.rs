@@ -1280,6 +1280,19 @@ impl Utf8RunState {
             self.posted = true;
         }
     }
+
+    /// Whether this run has posted the warning (once per process), or claimed it for a load of
+    /// it, which writes it (`SeqDb::claim_utf8_post`).
+    pub fn posted(&self) -> bool {
+        self.posted || self.claimed
+    }
+
+    /// This run has posted the warning before its next load: a read whose post the run of every
+    /// format makes came before (a domain search's, deltablast's `-show_domain_hits`), or a load of
+    /// the same run on the other database of its process posted it.
+    pub fn post(&mut self) {
+        self.posted = true;
+    }
 }
 
 /// A contiguous range of sequences inside one volume, as planned by

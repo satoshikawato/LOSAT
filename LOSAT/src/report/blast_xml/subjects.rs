@@ -727,27 +727,37 @@ impl XmlSubjects<'_> {
 // (XML2 and JSON: blastxml2_format.cpp:480-497, the same.)
 /// The HSP lists of a query's hit list `lists` that the XML, XML2 and JSON reports show as one
 /// `Hit` each, in order: ranges of the lists, each of a subject and the subjects that follow it
-/// whose hits it shows (`joins`, `XmlSubjects::joins`; a list of the same subject as the one before goes on its
-/// `Hit`, as an id matches itself). `subject_of` gives the subject of a list, `None` for a list
-/// without HSPs, which shows nothing (it can lie inside a range).
+/// whose Seq-align ids match the FIRST subject's (`joins(first, later)`, `XmlSubjects::joins`), as
+/// NCBI compares each Seq-align's id with the id of its `Hit`'s first Seq-align; a list of the same
+/// subject as the one before goes on its `Hit`, as an id matches itself. Seq-id `Match` is not
+/// transitive (a blank pdb chain matches any chain): for `A`, `blank`, `B` the `Hit`s are
+/// `[A, blank]` and `[B]` (line WQA D63-presort-join; the tabular coverage groups are the same
+/// ranges). `subject_of` gives the subject of a list, `None` for a list without HSPs, which shows
+/// nothing (it can lie inside a range). This is the one owner of the first-id grouping;
+/// `x_pairwise_par::hit_continues` and `x_pairwise_par::shown_subjects` (outfmt 0) and
+/// `common::database::pruned_kept` compare with the previous id, as NCBI's outfmt 0 and its cut.
 pub fn hit_ranges<T>(
     lists: &[T],
     subject_of: impl Fn(&T) -> Option<usize>,
     joins: impl Fn(usize, usize) -> bool,
 ) -> Vec<std::ops::Range<usize>> {
     let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
-    let mut previous: Option<usize> = None;
+    // The first subject of the last range and the subject of its last list.
+    let mut open: Option<(usize, usize)> = None;
     for (index, list) in lists.iter().enumerate() {
         let Some(s_idx) = subject_of(list) else {
             continue;
         };
-        match (ranges.last_mut(), previous) {
-            (Some(range), Some(previous)) if previous == s_idx || joins(previous, s_idx) => {
-                range.end = index + 1
+        match (ranges.last_mut(), open) {
+            (Some(range), Some((first, previous))) if previous == s_idx || joins(first, s_idx) => {
+                range.end = index + 1;
+                open = Some((first, s_idx));
             }
-            _ => ranges.push(index..index + 1),
+            _ => {
+                ranges.push(index..index + 1);
+                open = Some((s_idx, s_idx));
+            }
         }
-        previous = Some(s_idx);
     }
     ranges
 }

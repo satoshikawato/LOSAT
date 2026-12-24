@@ -194,6 +194,25 @@ fn lists_of_joined_subjects_make_one_hit() {
     assert!(hit_ranges(&[None::<usize>], |list| *list, joins).is_empty());
 }
 
+// Line WQA D63-presort-join (NCBI BLAST+ 2.17.0, fix-d63/pj/t3: -subject pdb|1ABC|A, pdb|1ABC|,
+// pdb|1ABC|B; blastxml_format.cpp:465-487): Seq-id `Match` is not transitive (the blank chain
+// matches both chains, the two chains not each other), and a `Hit` takes the subjects whose ids
+// match its FIRST subject's: `[A, blank]` then `[B]`, not one `Hit` of the chain. A list of the
+// subject before goes on, as an id matches itself.
+#[test]
+fn a_hit_takes_the_subjects_that_match_its_first_subject() {
+    // 0 = chain A, 1 = blank chain, 2 = chain B.
+    let joins = |earlier: usize, later: usize| {
+        matches!((earlier, later), (0, 1) | (1, 0) | (1, 2) | (2, 1))
+    };
+    let lists = [Some(0), Some(1), Some(2)];
+    assert_eq!(hit_ranges(&lists, |list| *list, joins), [0..2, 2..3]);
+    let lists = [Some(0), Some(1), Some(1), None, Some(2), Some(2)];
+    assert_eq!(hit_ranges(&lists, |list| *list, joins), [0..3, 4..6]);
+    let lists = [Some(1), Some(0), Some(2)];
+    assert_eq!(hit_ranges(&lists, |list| *list, joins), [0..3]);
+}
+
 // Line RG D1c-1c-b PR 2b (NCBI BLAST+ 2.17.0 probe `D/logs/d1c1cb/probe`, rows db.il.bp.x1.*.15):
 // XML2 and JSON stop at the first definition line without a Seq-id, whose `GetHandle` of the null
 // best id throws before its accession, title, taxid and taxonomy: the descriptions before it stay

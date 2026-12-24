@@ -696,7 +696,7 @@ impl<'n> OutputFolder<'n> {
     // those gone, so the run's later look-ups take them for absent. In the output's folder (the
     // working directory is the output's folder) the run writes its own volumes, which those
     // look-ups must find: a volume there is neither removed nor taken for absent, as on dev.
-    // PD-LOSAT-NCBI-DEFECTS exception #RESTART (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
+    // PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:877-917
     // A name that an alias file names and that is neither in the working directory nor beside
     // the alias file NCBI's look-up restarts along the search path, and its removal unlinks
@@ -1466,7 +1466,7 @@ struct Resolver<'a, 'r> {
 }
 
 // PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
-// PD-LOSAT-NCBI-DEFECTS exception #RESTART (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
+// PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
 /// What the listing of a database for its removal before a build ([`find_volume_paths`],
 /// [`LocalCopy::Noted`]) notes besides its tree: the volumes of the local copy's directory that
 /// NCBI's rule takes first, and the files that NCBI's restart of a name along the search path
@@ -1828,7 +1828,7 @@ impl Resolver<'_, '_> {
                 continue;
             }
 
-            // PD-LOSAT-NCBI-DEFECTS exception #RESTART (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
+            // PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
             // The restart along the search path: the search program's (`resolve_in`), or the
             // removal's own ([`Noted::restart`]). What the removal's restart finds other than by
             // the name's spelling (in a directory of `BLASTDB` or of the registry's entry: a
@@ -2420,7 +2420,7 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 // The only caller is the removal of an existing database before a build
 // (`DeleteBlastDb`), and for that use LOSAT departs from NCBI on purpose in
 // three points (PD-LOSAT-NCBI-DEFECTS exceptions #2199 and #2199-2, at
-// `writedb::build_db::delete_blast_db`, and #RESTART):
+// `writedb::build_db::delete_blast_db`, and #2342):
 //
 // * `db_base` is one name (`resolve_one_name`). NCBI splits it at spaces and
 //   double quotes, fails to resolve the pieces of a path that has one, and
@@ -2453,7 +2453,7 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //   set apart (`OldDbFiles::restarted`): the removal takes of it the files in
 //   the output's folder and keeps the others, which the run's later look-ups
 //   take for absent (`OutputFolder::removal`, PD-LOSAT-NCBI-DEFECTS exception
-//   #RESTART). The old alias file and the volumes beside it are removed, and
+//   #2342). The old alias file and the volumes beside it are removed, and
 //   the build ends with exit status 0 with a new database that opens. Where
 //   the restart finds nothing (no `BLASTDB`: probe P1ctl) the listing fails,
 //   as NCBI's does, and each program ends as NCBI's does then: makeblastdb
@@ -2517,7 +2517,7 @@ pub(super) fn list_volume_paths<T>(
 pub(crate) type VolumePaths<T> = (T, Result<OldDbFiles, SeqDbError>);
 
 // PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
-// PD-LOSAT-NCBI-DEFECTS exception #RESTART (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
+// PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
 /// The files of a database that its removal lists ([`find_volume_paths`]): its volumes beside
 /// the alias files that name them and those alias files (`files`), the volumes of the
 /// current directory (paths without extension) that NCBI's removal takes first for volumes that

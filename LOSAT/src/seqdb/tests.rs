@@ -2436,7 +2436,7 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
         "{error}"
     );
 
-    // PD-LOSAT-NCBI-DEFECTS exception #RESTART (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
+    // PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:877-917
     // NCBI's look-up restarts a name missing in both along the search path: what that finds
     // along `BLASTDB` (another database's volume, or an alias file with its volumes) is set

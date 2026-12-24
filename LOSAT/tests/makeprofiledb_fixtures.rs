@@ -1731,7 +1731,7 @@ fn makeprofiledb_counts_the_new_volumes_not_those_kept_in_the_working_directory(
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1593
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:877-917
-// PD-LOSAT-NCBI-DEFECTS exception #RESTART (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
+// PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
 /// makeprofiledb with `-out b/db` (c1, c2) run in a folder whose `b/db` is an old profile
 /// database of three volumes (c1 c2, c3, c1: `-max_smp_vol 2`) whose `db.00` is missing beside its
 /// alias file and in the working directory (its `.phr`, `.pin` and `.psq` removed), where the
@@ -1742,7 +1742,7 @@ fn makeprofiledb_counts_the_new_volumes_not_those_kept_in_the_working_directory(
 /// `db.00` along the search path) unlinks the files of `x/db.00` with `b`'s old alias file and
 /// volumes `db.01` and `db.02`, and writes that it deleted the database; the new `b/db` opens, of
 /// one volume or of two. LOSAT removes `b`'s old files and keeps `x`'s, byte for byte
-/// (PD-LOSAT-NCBI-DEFECTS exception #RESTART). On dev the listing failed: no line, and the old
+/// (PD-LOSAT-NCBI-DEFECTS exception #2342). On dev the listing failed: no line, and the old
 /// alias file and the volume files of `db.01` and `db.02` stayed (over a new database of one
 /// volume, the old alias file hid it). Without `BLASTDB` (P1ctl) the listing fails, as NCBI's
 /// does: the RPS and LMDB files of the old volumes go, no removal is counted (no line), and the
@@ -1844,7 +1844,7 @@ fn makeprofiledb_keeps_what_the_restart_of_a_missing_volume_finds_along_blastdb(
             (Some(0), stdout.to_string(), stderr.to_string()),
             "{case}"
         );
-        // NCBI unlinks the files of `x/db.00`: PD-LOSAT-NCBI-DEFECTS exception #RESTART.
+        // NCBI unlinks the files of `x/db.00`: PD-LOSAT-NCBI-DEFECTS exception #2342.
         assert!(file_bytes(&x) == other, "{case}: the files of x changed");
         if on_blastdb {
             let new = if volumes == 2 {

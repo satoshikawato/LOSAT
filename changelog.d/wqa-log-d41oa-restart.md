@@ -5,5 +5,5 @@
   0 and the new database opens, whatever its number of volumes; before, LOSAT removed only the
   old LMDB files (makeprofiledb: and its RPS files), and the old alias file hid a new database of
   one volume (makeblastdb ended with exit status 2). The files found along `BLASTDB` are kept,
-  where NCBI BLAST+ 2.17.0 removes them (`PD-LOSAT-NCBI-DEFECTS` exception #RESTART,
-  [record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/RESTART.md)).
+  where NCBI BLAST+ 2.17.0 removes them (`PD-LOSAT-NCBI-DEFECTS` exception #2342,
+  [record](docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.d/2342.md)).

@@ -646,7 +646,7 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
 // working directory that NCBI's removal takes for those an alias file names are kept too
 // (PD-LOSAT-NCBI-DEFECTS exception #2199-2, `delete_blast_db`), and so are the files that NCBI's
 // restart of a volume missing there and beside its alias file finds along `BLASTDB` or the
-// registry's entry outside the output's folder (PD-LOSAT-NCBI-DEFECTS exception #RESTART,
+// registry's entry outside the output's folder (PD-LOSAT-NCBI-DEFECTS exception #2342,
 // `delete_blast_db`): the old alias file and the volumes beside it go, so a new database of one
 // volume is not hidden behind the old alias file. The files kept are absent to the
 // run's later look-ups of the name, as they are to NCBI's run (`create_alias_file`'s open); none

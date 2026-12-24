@@ -2262,7 +2262,7 @@ fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
     assert!(!kept.contains(&b.join("db.01.pin")));
 }
 
-// PD-LOSAT-NCBI-DEFECTS exception #RESTART (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
+// PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
 /// Of the volumes and alias files that the restart of a name found along `BLASTDB` or the
 /// registry's entry (`OldDbFiles::restarted`), the removal takes those in the output's folder,
 /// each once, and keeps the others, which the run's later look-ups take for absent: a volume's

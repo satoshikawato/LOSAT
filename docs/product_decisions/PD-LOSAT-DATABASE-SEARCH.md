@@ -564,7 +564,7 @@ Removal of an existing database and the paths of the output:
   that name. makeblastdb looks the name up along the search path and removes what it finds there
   with the old files; LOSAT removes the old database's own files, keeps those found along
   `BLASTDB` outside the output's folder, and ends with 0 (`PD-LOSAT-NCBI-DEFECTS` exception
-  #RESTART; also `makeprofiledb`).
+  #2342; also `makeprofiledb`).
 - An output file that cannot be created (a directory of its name that the removal of the old
   database could not delete) or written (a full device): LOSAT writes it as makeblastdb does,
   through a model of the `ofstream` of makeblastdb 2.17.0 (the official Linux x64 release,

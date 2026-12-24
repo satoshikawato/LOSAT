@@ -15,7 +15,7 @@
 //! case P1, 2026-12-23, item D41OA-B4-RESTART), NCBI's look-up restarts the name of the volume
 //! missing beside the old alias file along the search path and its removal unlinks the files that
 //! it finds in `x`; LOSAT removes the old database's own files and keeps those of `x`
-//! (PD-LOSAT-NCBI-DEFECTS exception #RESTART). Where no folder of the search path holds it (case
+//! (PD-LOSAT-NCBI-DEFECTS exception #2342). Where no folder of the search path holds it (case
 //! P1ctl), both leave the old alias file.
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1593
@@ -330,7 +330,7 @@ fn a_volume_missing_beside_the_alias_file_but_in_the_working_directory_is_found(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:877-917
-// PD-LOSAT-NCBI-DEFECTS exception #RESTART (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
+// PD-LOSAT-NCBI-DEFECTS exception #2342 (Owner 2026-12-24 09:3x JST 「Q-2224-BX=A Q-DELDB-LONG=A Q-DELDB-MKPDB=A Q-DELDB-RESTART=A Q-DELDB-FRESH=A」: Q-DELDB-RESTART=A)
 /// The replacing build of `tag` (`extra`) from `D2` in the layout of probe P-D41OA-TOTr1 case P1
 /// (2026-12-23, item D41OA-B4-RESTART): the old database's `db.00` is missing beside its alias
 /// file and in the working directory, and the folder `x` of `BLASTDB` holds the volumes `db.00`-
@@ -338,7 +338,7 @@ fn a_volume_missing_beside_the_alias_file_but_in_the_working_directory_is_found(
 /// name `db.00` along the search path, finds `x/db.00`, and its removal unlinks those files with
 /// the old alias file and `b/db.01`, `b/db.02`; the build ends with exit status 0 and the new
 /// `b/db` opens. LOSAT removes `b`'s old files and keeps `x`'s, byte for byte
-/// (PD-LOSAT-NCBI-DEFECTS exception #RESTART): `b` holds `files`, and the new database opens in
+/// (PD-LOSAT-NCBI-DEFECTS exception #2342): `b` holds `files`, and the new database opens in
 /// `b` (`info`). On dev the listing failed, only the LMDB files went: the old alias file hid a
 /// new database of one volume (exit status 2), and a new one of two left `b/db.02` orphaned.
 fn replace_with_a_volume_found_along_blastdb(

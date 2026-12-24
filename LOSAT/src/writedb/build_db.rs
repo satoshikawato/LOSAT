@@ -427,7 +427,7 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //
 // Three departures from `DeleteBlastDb`, all in how the existing database is
 // found (`crate::seqdb::alias::find_volume_paths`), recorded as
-// PD-LOSAT-NCBI-DEFECTS exceptions #2199, #2199-2 and #RESTART (tests:
+// PD-LOSAT-NCBI-DEFECTS exceptions #2199, #2199-2 and #2342 (tests:
 // `tests/makeblastdb_replaced_database.rs`, `tests/makeblastdb_kept_volumes.rs`):
 //
 // * `dbpath` is one database name. NCBI's reader splits the name at spaces
@@ -458,7 +458,7 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   search path, and its removal unlinks what that finds, also another
 //   database's files in a folder of `BLASTDB`. LOSAT restarts it too and
 //   keeps what the restart finds along `BLASTDB` or the registry's entry
-//   outside the output's folder (PD-LOSAT-NCBI-DEFECTS exception #RESTART),
+//   outside the output's folder (PD-LOSAT-NCBI-DEFECTS exception #2342),
 //   which the run's later look-ups take for absent, as NCBI's run finds it
 //   gone; the old alias file and the volumes beside it are removed, so the
 //   new database opens and the build ends with exit status 0, as NCBI's.

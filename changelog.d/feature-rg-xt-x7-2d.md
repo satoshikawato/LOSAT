@@ -14,5 +14,6 @@
   lower-case `iupacaa` letters), a `-subject` record or `-db` sequence found by the display ID of
   its description line now gets the query's title in its description line in rounds that make a
   PSSM as well (before, `-subject` wrote the record's own title and `-db` was refused). Against
-  `-db`, a PSSM read of a sequence found as the query also loads nothing from the database, so a
-  damaged taxonomy database writes no text for that sequence and no longer refuses its PSSM read.
+  `-db`, `psiblast` and `deltablast` rounds that make a PSSM from a database sequence found as the
+  query by its alignment ID now write NCBI BLAST+'s output where a damaged taxonomy database made
+  LOSAT refuse them (LOSAT, as NCBI BLAST+, reads nothing of that sequence from the database).

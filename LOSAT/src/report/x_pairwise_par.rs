@@ -770,7 +770,7 @@ impl<'h> QueryGroup<'h> {
     // Kept out of line: only pairwise reports (outfmt 0 to 4) run it. Inlined, its body made the
     // generic walks that ask for each query's keys (BLASTN's `HitLoads::walk_call` instance in
     // `reported_subjects`) too large to inline, which cost the tabular runs that never call it
-    // about 18 instructions per query (`-outfmt 6` with `-db`).
+    // instructions on every query (about 18 per query in p4ab row sis1, `-outfmt 6` with `-db`).
     #[inline(never)]
     pub(crate) fn read_order<T>(
         hits: impl IntoIterator<Item = (u32, T)>,

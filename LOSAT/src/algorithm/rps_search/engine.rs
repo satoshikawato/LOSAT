@@ -642,7 +642,7 @@ impl RpsRun<'_> {
                 for (context, frame) in query.frames.iter().enumerate() {
                     if frame.valid {
                         units.push((q_idx, context));
-                        longest = longest.max(super::prelim::scan_length(frame.length()));
+                        longest = longest.max(frame.length());
                     }
                 }
             }
@@ -657,6 +657,8 @@ impl RpsRun<'_> {
             }
             remaining.push(std::sync::atomic::AtomicUsize::new(count));
         }
+        // The longest context's length, at most `MAX_DBSEQ_LEN` (one test per volume).
+        let longest = super::prelim::scan_length(longest);
         let searched_units: Vec<std::sync::Mutex<Option<Result<Vec<BlastpPreliminaryHsp>>>>> =
             units.iter().map(|_| std::sync::Mutex::new(None)).collect();
         // The rest of a query's search on this volume, run by the worker that searched its last

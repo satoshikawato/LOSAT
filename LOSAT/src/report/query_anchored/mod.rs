@@ -2123,20 +2123,18 @@ pub(crate) const NO_ROW: Option<LocRow<'static, fn(usize) -> bool>> = None;
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4299-4326
 /// Whether a column of a pairwise hit's shown row `letters` holds a residue as `x_FillLocList`
 /// counts it (`LocRow::residue`): a letter other than the gap character, or the `-` at one of
-/// the columns that `stored` gives (in order: residues that the row shows as `-`,
+/// the columns `stored` (in order: residues that the row shows as `-`,
 /// `PairwiseHit::query_stored_gaps`, `subject_stored_gaps`, `row_letters::shown_gap_columns`).
 /// `x_FillLocList` places a mask by the Seq-align's map (`GetAlnPosFromSeqPos`, from the
 /// Dense-seg's starts and lengths), where those columns are residues of the row whatever the
 /// Bioseq read for it holds. This is the rule for a row whose `-` can be a residue; a row builder
 /// with no stored columns tests `letters[column] != b'-'`, which is this with `stored` empty.
-/// `stored` is asked only at a `-`, so a row whose columns come from a scan (BLASTN's search,
-/// `blastn::pairwise::loc_row`) is scanned only when the test meets its first `-`.
 #[inline(always)]
 pub(crate) fn shown_residue<'a>(
     letters: &'a [u8],
-    stored: impl Fn() -> &'a crate::report::row_letters::ColumnRuns + Copy + 'a,
+    stored: &'a crate::report::row_letters::ColumnRuns,
 ) -> impl Fn(usize) -> bool + Copy + 'a {
-    move |column: usize| letters[column] != b'-' || stored().contains(column as u32)
+    move |column: usize| letters[column] != b'-' || stored.contains(column as u32)
 }
 
 impl<R: Fn(usize) -> bool> LocRow<'_, R> {

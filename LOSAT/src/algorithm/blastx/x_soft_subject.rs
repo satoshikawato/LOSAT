@@ -195,7 +195,7 @@ pub(super) fn x_set_subject_row_masks(
             0,
             LocRow {
                 letters: &letters,
-                residue: crate::report::query_anchored::shown_residue(&letters, move || stored),
+                residue: crate::report::query_anchored::shown_residue(&letters, stored),
                 seq_range: (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
                 plus: true,
                 width: 1,

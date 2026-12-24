@@ -167,6 +167,23 @@ fn query_letters_past_the_query_end_show_the_gap_character() {
             (q.as_slice(), s.as_slice()),
             (rows.0.as_bytes(), rows.1.as_bytes())
         );
+        // The query's row reads past its record's end (`PastEnd`).
+        let past_end = displayed_rows_into(
+            &hsp,
+            whole(query.seq()),
+            (subject.seq().len(), false),
+            letters,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            past_end,
+            PastEnd {
+                query: true,
+                subject: false
+            }
+        );
     }
     let left = outside(1, -4, -1, (0, 3), vec![GapEditOp::Sub(3)]);
     assert_eq!(left.seqalign_query_start(), -4);
@@ -293,7 +310,7 @@ fn rows_into_reused_buffers_equal_displayed_rows() {
             letters,
         )
         .unwrap();
-        displayed_rows_into(
+        let past_end = displayed_rows_into(
             &hsp,
             whole(query.seq()),
             (subject.seq().len(), false),
@@ -303,6 +320,8 @@ fn rows_into_reused_buffers_equal_displayed_rows() {
         )
         .unwrap();
         assert_eq!((q.clone(), s.clone()), once);
+        // Rows within their letters: no `-` of them is a residue (`shown_rows_gaps` scans none).
+        assert_eq!(past_end, PastEnd::default());
     }
 }
 
@@ -326,6 +345,23 @@ fn a_subject_range_past_the_letters_is_an_error_unless_held() {
     assert!(rows(false).is_err());
     let (q, s) = rows(true).unwrap();
     assert_eq!((q.as_slice(), s.as_slice()), (&b"CCGGT"[..], &b"CCG--"[..]));
+    // The subject's row reads past the holder's end (`PastEnd`).
+    let past_end = displayed_rows_into(
+        &hsp,
+        whole(query.seq()),
+        (holder.seq().len(), true),
+        letters,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        past_end,
+        PastEnd {
+            query: false,
+            subject: true
+        }
+    );
 }
 
 #[test]
@@ -333,10 +369,9 @@ fn masked_positions_are_lowercase_in_the_row_direction() {
     let mut row = b"AC-GT".to_vec();
     let mut masks = crate::report::query_anchored::HspMasks::default();
     let shown = subject_mask_seek([(7, 9)].into_iter());
-    let none = ColumnRuns::new();
     set_subject_row_masks(
         &mut masks,
-        loc_row(&row, || &none, (10, 7)),
+        loc_row(&row, &ColumnRuns::new(), (10, 7)),
         &shown,
         crate::report::query_anchored::NO_ROW,
     );
@@ -353,17 +388,24 @@ fn masked_positions_are_lowercase_in_the_row_direction() {
 fn a_mask_past_a_found_row_lies_on_its_gap_characters() {
     let row = b"CCG--";
     let found = hsp(1, (0, 5), (0, 5), None);
-    let (query_stored, subject_stored) = shown_rows_gaps(&found, b"CCGTA", row);
+    let past_end = PastEnd {
+        query: false,
+        subject: true,
+    };
+    let (query_stored, subject_stored) = shown_rows_gaps(&found, b"CCGTA", row, past_end);
     let columns_of = |runs: &ColumnRuns| runs.columns().collect::<Vec<_>>();
     assert_eq!(
         (columns_of(&query_stored), columns_of(&subject_stored)),
         (vec![], vec![3, 4])
     );
+    // A row that its builder read within its letters is not scanned.
+    let (query_stored, subject_stored) = shown_rows_gaps(&found, b"CCGTA", row, PastEnd::default());
+    assert!(query_stored.is_empty() && subject_stored.is_empty());
     let columns = |mask: (usize, usize)| {
         let mut masks = crate::report::query_anchored::HspMasks::default();
         set_subject_row_masks(
             &mut masks,
-            loc_row(row, || &subject_stored, (1, 5)),
+            loc_row(row, &subject_stored, (1, 5)),
             &subject_mask_seek([mask].into_iter()),
             crate::report::query_anchored::NO_ROW,
         );
@@ -387,7 +429,11 @@ fn a_minus_strand_rows_residue_gaps_follow_the_reversed_edit_script() {
         (0, 5),
         Some(vec![GapEditOp::Sub(3), GapEditOp::Del(2)]),
     );
-    let (query_stored, subject_stored) = shown_rows_gaps(&minus, b"--CG-", b"TTG--");
+    let past_end = PastEnd {
+        query: true,
+        subject: true,
+    };
+    let (query_stored, subject_stored) = shown_rows_gaps(&minus, b"--CG-", b"TTG--", past_end);
     assert_eq!(
         (
             query_stored.columns().collect::<Vec<_>>(),

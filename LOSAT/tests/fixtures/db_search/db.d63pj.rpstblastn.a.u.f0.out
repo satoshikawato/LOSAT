@@ -1,0 +1,351 @@
+RPSTBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: a.pn
+           3 sequences; 585 total letters
+
+
+
+Query= nq query one
+
+Length=1200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC record one blank chain                                           197     4e-65
+JHT00002.1 record three                                               132     1e-42
+
+
+>1ABC record one blank chain
+Length=255
+
+ Score = 197 bits (501),  Expect = 4e-65, Method: Composition-based stats.
+ Identities = 97/113 (86%), Positives = 100/113 (88%), Gaps = 0/113 (0%)
+ Frame = +1
+
+Query  262  HLMEDGVSVAHDYWYSKDPFNCKSNWTQVKPMWPHERLSTTTVWQRTSMGFDPHQDEMFI  441
+            H++    + A   WYSKDPFNCKSNWTQVKPM PHERLSTTTVWQRTSMGFD HQDEMFI
+Sbjct  3    HMVPAYFTCARCMWYSKDPFNCKSNWTQVKPMGPHERLSTTTVWQRTSMGFDYHQDEMFI  62
+
+Query  442  LQHESSCHPGQYNDHESIAQLADNHHVRNNELHMFPKFTRPWTFMYWFRGNYK  600
+            LQHESSCHPGQY DHESIAQLADNHHVRNNEL MFPKFTRPWTFMYWFRGNY 
+Sbjct  63   LQHESSCHPGQYWDHESIAQLADNHHVRNNELQMFPKFTRPWTFMYWFRGNYS  115
+
+
+ Score = 171 bits (435),  Expect = 2e-55, Method: Composition-based stats.
+ Identities = 84/101 (83%), Positives = 88/101 (87%), Gaps = 0/101 (0%)
+ Frame = +1
+
+Query  898   SACFLSTCSEAYYCMIPTPHIYGISCEPVRHNYIYHHPKQTEMRMVHSWFETLIPQCWRN  1077
+             +ACFLS CSEAY+CMIPT HIYGI CEPVR NYIYH PKQTE+RMVHS FETLI QCWRN
+Sbjct  140   NACFLSECSEAYHCMIPTYHIYGIDCEPVRQNYIYHQPKQTEVRMVHSGFETLIYQCWRN  199
+
+Query  1078  WLMGYPPGWNIIPIWRDEAASWTHEKVGCEIDWYHWMDEDE  1200
+              LMGYP GWNII IWRDE ASWTH KVGCE DWYHW+DEDE
+Sbjct  200   GLMGYPYGWNIIYIWRDEIASWTHMKVGCERDWYHWVDEDE  240
+
+
+ Score = 16.6 bits (32),  Expect = 2.1, Method: Composition-based stats.
+ Identities = 7/26 (27%), Positives = 13/26 (50%), Gaps = 3/26 (12%)
+ Frame = +3
+
+Query  894  YVCLLPVYLL*SLLLHDPDPAHLRYL  971
+            Y C++P Y +  +   D +P    Y+
+Sbjct  151  YHCMIPTYHIYGI---DCEPVRQNYI  173
+
+
+ Score = 16.2 bits (31),  Expect = 2.5, Method: Composition-based stats.
+ Identities = 5/7 (71%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = -3
+
+Query  985  EPVRKRY  965
+            EPVR+ Y
+Sbjct  166  EPVRQNY  172
+
+
+ Score = 16.2 bits (31),  Expect = 2.8, Method: Composition-based stats.
+ Identities = 7/12 (58%), Positives = 8/12 (67%), Gaps = 2/12 (17%)
+ Frame = -3
+
+Query  658  ACF--PCSDPYH  629
+            ACF   CS+ YH
+Sbjct  141  ACFLSECSEAYH  152
+
+
+ Score = 15.8 bits (30),  Expect = 3.0, Method: Composition-based stats.
+ Identities = 6/7 (86%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = -1
+
+Query  444  QDEHFIL  424
+            QDE FIL
+Sbjct  57   QDEMFIL  63
+
+
+ Score = 15.8 bits (30),  Expect = 3.1, Method: Composition-based stats.
+ Identities = 6/14 (43%), Positives = 8/14 (57%), Gaps = 0/14 (0%)
+ Frame = -2
+
+Query  671  TSARCMFSMFGPIS  630
+            T ARCM+    P +
+Sbjct  10   TCARCMWYSKDPFN  23
+
+
+ Score = 15.8 bits (30),  Expect = 3.3, Method: Composition-based stats.
+ Identities = 5/16 (31%), Positives = 8/16 (50%), Gaps = 0/16 (0%)
+ Frame = -2
+
+Query  887  VSPNRTWQKKPYGFGF  840
+            +S    WQ+   GF +
+Sbjct  40   LSTTTVWQRTSMGFDY  55
+
+
+ Score = 15.5 bits (29),  Expect = 4.1, Method: Composition-based stats.
+ Identities = 4/15 (27%), Positives = 8/15 (53%), Gaps = 0/15 (0%)
+ Frame = +2
+
+Query  602  GIRTKIKNSVIWVRT  646
+            G   ++  + +W RT
+Sbjct  35   GPHERLSTTTVWQRT  49
+
+
+ Score = 15.5 bits (29),  Expect = 4.1, Method: Composition-based stats.
+ Identities = 9/24 (38%), Positives = 12/24 (50%), Gaps = 4/24 (17%)
+ Frame = -1
+
+Query  1104  PTRR--VTHQPVTPALR--DQGFE  1045
+             P R+  + HQP    +R    GFE
+Sbjct  167   PVRQNYIYHQPKQTEVRMVHSGFE  190
+
+
+ Score = 15.5 bits (29),  Expect = 4.8, Method: Composition-based stats.
+ Identities = 5/10 (50%), Positives = 5/10 (50%), Gaps = 0/10 (0%)
+ Frame = +3
+
+Query  723  RYHAVLHRWW  752
+            RYH     WW
+Sbjct  129  RYHLHAFVWW  138
+
+
+ Score = 15.1 bits (28),  Expect = 6.2, Method: Composition-based stats.
+ Identities = 10/27 (37%), Positives = 12/27 (44%), Gaps = 3/27 (11%)
+ Frame = -2
+
+Query  431  SSWCGSKPI---EVRCQTVVVDRRSCG  360
+            S+W   KP+   E    T V  R S G
+Sbjct  26   SNWTQVKPMGPHERLSTTTVWQRTSMG  52
+
+
+ Score = 14.7 bits (27),  Expect = 6.7, Method: Composition-based stats.
+ Identities = 4/14 (29%), Positives = 6/14 (43%), Gaps = 0/14 (0%)
+ Frame = +2
+
+Query  635  WVRTWKTCTWLKLN  676
+            + R W    W + N
+Sbjct  100  FTRPWTFMYWFRGN  113
+
+
+ Score = 14.7 bits (27),  Expect = 7.7, Method: Composition-based stats.
+ Identities = 10/45 (22%), Positives = 13/45 (29%), Gaps = 0/45 (0%)
+ Frame = +2
+
+Query  341  PRLNRCGRTNVCLPPPFGSVPLWVSIRTRMKCSSCSTNLLATRVS  475
+            P    C R       PF     W  ++        ST  +  R S
+Sbjct  6    PAYFTCARCMWYSKDPFNCKSNWTQVKPMGPHERLSTTTVWQRTS  50
+
+
+ Score = 14.7 bits (27),  Expect = 8.1, Method: Composition-based stats.
+ Identities = 8/22 (36%), Positives = 10/22 (45%), Gaps = 0/22 (0%)
+ Frame = +1
+
+Query  982   VRHNYIYHHPKQTEMRMVHSWF  1047
+             VR+N +   PK T       WF
+Sbjct  89    VRNNELQMFPKFTRPWTFMYWF  110
+
+
+ Score = 14.3 bits (26),  Expect = 8.9, Method: Composition-based stats.
+ Identities = 7/19 (37%), Positives = 8/19 (42%), Gaps = 0/19 (0%)
+ Frame = -2
+
+Query  467  GWQEDSCCRMNISSWCGSK  411
+            GW      R  I+SW   K
+Sbjct  207  GWNIIYIWRDEIASWTHMK  225
+
+
+ Score = 14.3 bits (26),  Expect = 9.2, Method: Composition-based stats.
+ Identities = 4/18 (22%), Positives = 10/18 (56%), Gaps = 0/18 (0%)
+ Frame = -3
+
+Query  652  FPCSDPYHRIFYLRTDPI  599
+            + C  P + I+ +  +P+
+Sbjct  151  YHCMIPTYHIYGIDCEPV  168
+
+
+ Score = 14.3 bits (26),  Expect = 9.8, Method: Composition-based stats.
+ Identities = 4/15 (27%), Positives = 7/15 (47%), Gaps = 0/15 (0%)
+ Frame = +2
+
+Query  347  LNRCGRTNVCLPPPF  391
+            L+ C     C+ P +
+Sbjct  144  LSECSEAYHCMIPTY  158
+
+
+ Score = 185 bits (471),  Expect = 9e-61, Method: Composition-based stats.
+ Identities = 94/106 (89%), Positives = 97/106 (92%), Gaps = 0/106 (0%)
+ Frame = +1
+
+Query  1    EPSYTKAMTGAVAHDILLTHYVIFQMFFRYTYCFMVCIGYMPDHEHDQCGTWMSWQDGKI  180
+            EPSYTKAMTGA AHDILLTHYVI QMFFRYTYCFM CIGYMPDHEHD CGTWMSWQDGK 
+Sbjct  11   EPSYTKAMTGAFAHDILLTHYVINQMFFRYTYCFMFCIGYMPDHEHDACGTWMSWQDGKR  70
+
+Query  181  SHQNFAQYTKDMSSMMKKMFALTDVNHHLMEDGVSVAHDYWYSKDP  318
+            SHQNFAQYTKD+SSMMKKMFALT VNHHLMEDGVS AHDY +S+ P
+Sbjct  71   SHQNFAQYTKDVSSMMKKMFALTLVNHHLMEDGVSFAHDYCHSEMP  116
+
+
+ Score = 184 bits (467),  Expect = 3e-60, Method: Composition-based stats.
+ Identities = 88/100 (88%), Positives = 90/100 (90%), Gaps = 0/100 (0%)
+ Frame = +1
+
+Query  601  WDPYEDKKFGDMGPNMENMHLAEVEFVSGFWNEFHKLFYSFDTMLSCTDGGWRWHYTALS  780
+            WDPYEDK FGDMGPN+ENMHLAE EFVSGFW EFHKLFY FDTMLSC DGGWRWH+TALS
+Sbjct  136  WDPYEDKSFGDMGPNVENMHLAEFEFVSGFWWEFHKLFYDFDTMLSCEDGGWRWHHTALS  195
+
+Query  781  VCCRYDCMNFTPAQHPHECPNPNPYGFFCHVLFGETSAMS  900
+            VCC YDCMNFT AQHPHEC NPNPYGF CHVLFGE SAMS
+Sbjct  196  VCCCYDCMNFTYAQHPHECYNPNPYGFNCHVLFGEESAMS  235
+
+
+ Score = 17.4 bits (34),  Expect = 1.1, Method: Composition-based stats.
+ Identities = 7/20 (35%), Positives = 11/20 (55%), Gaps = 0/20 (0%)
+ Frame = -1
+
+Query  150  TALIVFVIRHVTDANHEAVG  91
+            T   +F I ++ D  H+A G
+Sbjct  41   TYCFMFCIGYMPDHEHDACG  60
+
+
+ Score = 16.6 bits (32),  Expect = 1.9, Method: Composition-based stats.
+ Identities = 5/12 (42%), Positives = 7/12 (58%), Gaps = 0/12 (0%)
+ Frame = -2
+
+Query  881  PNRTWQKKPYGF  846
+            P+  +   PYGF
+Sbjct  211  PHECYNPNPYGF  222
+
+
+ Score = 15.8 bits (30),  Expect = 3.7, Method: Composition-based stats.
+ Identities = 6/20 (30%), Positives = 6/20 (30%), Gaps = 0/20 (0%)
+ Frame = -3
+
+Query  1108  CSNPAGNPSASYASTAGSGF  1049
+             C N   N   SY       F
+Sbjct  3     CRNADNNKEPSYTKAMTGAF  22
+
+
+ Score = 14.7 bits (27),  Expect = 7.0, Method: Composition-based stats.
+ Identities = 3/6 (50%), Positives = 6/6 (100%), Gaps = 0/6 (0%)
+ Frame = -3
+
+Query  634  YHRIFY  617
+            +H++FY
+Sbjct  169  FHKLFY  174
+
+
+ Score = 14.3 bits (26),  Expect = 9.6, Method: Composition-based stats.
+ Identities = 3/3 (100%), Positives = 3/3 (100%), Gaps = 0/3 (0%)
+ Frame = +2
+
+Query  728  PCC  736
+            PCC
+Sbjct  1    PCC  3
+
+
+>JHT00002.1 record three
+Length=80
+
+ Score = 132 bits (332),  Expect = 1e-42, Method: Composition-based stats.
+ Identities = 59/70 (84%), Positives = 62/70 (89%), Gaps = 3/70 (4%)
+ Frame = +1
+
+Query  448  HESSCHPGQYNDHESIAQLADNHHVRNNELHMFPKFTRPWTFMYWFRGNYKWDPYEDKKF  627
+            +ESSCHPGQYNDHES+AQLADNHHVRNNEL MFPKFTRPWTFMYW RGNYKWDPYEDKKF
+Sbjct  10   YESSCHPGQYNDHESMAQLADNHHVRNNELLMFPKFTRPWTFMYWIRGNYKWDPYEDKKF  69
+
+Query  628  GDM---GPNM  648
+              M    PN+
+Sbjct  70   KGMRYPSPNV  79
+
+
+ Score = 18.7 bits (37),  Expect = 0.22, Method: Composition-based stats.
+ Identities = 7/20 (35%), Positives = 12/20 (60%), Gaps = 0/20 (0%)
+ Frame = +1
+
+Query  379  TTTVWQRTSMGFDPHQDEMF  438
+            T   W R +  +DP++D+ F
+Sbjct  50   TFMYWIRGNYKWDPYEDKKF  69
+
+
+ Score = 15.6 bits (29),  Expect = 3.2, Method: Composition-based stats.
+ Identities = 4/14 (29%), Positives = 7/14 (50%), Gaps = 0/14 (0%)
+ Frame = +2
+
+Query  635  WVRTWKTCTWLKLN  676
+            + R W    W++ N
+Sbjct  45   FTRPWTFMYWIRGN  58
+
+
+ Score = 14.8 bits (27),  Expect = 4.7, Method: Composition-based stats.
+ Identities = 7/22 (32%), Positives = 9/22 (41%), Gaps = 0/22 (0%)
+ Frame = +1
+
+Query  982   VRHNYIYHHPKQTEMRMVHSWF  1047
+             VR+N +   PK T       W 
+Sbjct  34    VRNNELLMFPKFTRPWTFMYWI  55
+
+
+ Score = 14.8 bits (27),  Expect = 5.0, Method: Composition-based stats.
+ Identities = 5/13 (38%), Positives = 7/13 (54%), Gaps = 0/13 (0%)
+ Frame = -2
+
+Query  914  DRKQADIAEVSPN  876
+            D+K   +   SPN
+Sbjct  66   DKKFKGMRYPSPN  78
+
+
+ Score = 14.4 bits (26),  Expect = 8.1, Method: Composition-based stats.
+ Identities = 8/30 (27%), Positives = 11/30 (37%), Gaps = 8/30 (27%)
+ Frame = +1
+
+Query  1003  HHPKQTEMRMVHSWFETLIPQCWRNWLMGY  1092
+             HH +  E+ M         P+  R W   Y
+Sbjct  32    HHVRNNELLM--------FPKFTRPWTFMY  53
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0466    0.140     1.90     42.6     43.6 
+
+Effective search space used: 178362
+
+
+  Database: a.pn
+    Posted date:  Dec 24, 2026  10:35 PM
+  Number of letters in database: 585
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Window for multiple hits: 40

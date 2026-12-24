@@ -1,0 +1,114 @@
+BLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: anucl
+           3 sequences; 1,755 total letters
+
+
+
+Query= nq query one
+
+Length=1200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC record one blank chain                                           496     1e-143
+JHT00002.1 record three                                               306     1e-86 
+
+
+
+Query_1     1     GAACCGTCTTACACCAAAGCTATGACCGGTGCTGTTGCTCACGATATCCTGCTGACCCAC  60
+1ABC_A      31    .................................T.C........................  90
+
+Query_1     61    TACGTTATCTTCCAGATGTTCTTCCGTTACACCTACTGCTTCATGGTTTGCATCGGTTAC  120
+1ABC_A      91    .........AA..................................T.C............  150
+
+Query_1     121   ATGCCGGATCACGAACACGATCAGTGCGGTACCTGGATGTCTTGGCAGGATGGTAAAATC  180
+1ABC_A      151   .....................GCT.................................CGT  210
+
+Query_1     181   TCTCACCAGAACTTCGCTCAGTACACCAAAGATATGTCTTCTATGATGaaaaaaaTGTTC  240
+1ABC_A      211   .................................G.T........................  270
+
+Query_1     241   GCTCTGACCGATGTTAACCACCACCTGATGGAAGATGGTGTTTCTGTTGCTCACGATTAC  300
+1ABC_A      271   .........CTG.................................T.C............  330
+
+Query_1     301   TGGTACTCTAAAGATCCGTTCAACTGCAAATCTAACTGGACCCAGGTTAAACCGATGTGG  360
+1ABC        46    .........................................................G.T  105
+1ABC_A      331   ..CC.....G..                                                  342
+
+Query_1     361   CCGCACGAACGTCTGTCTACCACCACCGTTTGGCAGCGTACCTCTATGGGTTTCGATCCG  420
+1ABC        106   .........................................................TAC  165
+
+Query_1     421   CACCAGGATGAAATGTTCATCCTGCAGCACGAATCTTCTTGCCACCCGGGTCAGTACAAC  480
+1ABC        166   .........................................................TGG  225
+JHT00002.1  29                                ................................  60
+
+Query_1     481   GATCACGAATCTATCGCTCAGCTGGCTGATAACCACCACGTTCGTAACAACGAACTGCAC  540
+1ABC        226   ...........................................................G  285
+JHT00002.1  61    ..............G...........................................TG  120
+
+Query_1     541   ATGTTCCCGAAATTCACCCGTCCGTGGACCTTCATGTACTGGTTCCGTGGTAACTACAAA  600
+1ABC        286   .........................................................     342
+JHT00002.1  121   ..........................................A.................  180
+
+Query_1     601   TGGGATCCGTACGAAGATAAAAAATTCGGTGATATGGGTCCGAACATGGAAAACATGCAC  660
+1ABC_A      406   .....................TCT.....................G.T............  465
+JHT00002.1  181   ...........................                                   207
+
+Query_1     661   CTGGCTGAAGTTGAATTCGTTTCTGGTTTCTGGAACGAATTCCACAAACTGTTCTACTCT  720
+1ABC_A      466   .........T.C.....................TGG.....................GA.  525
+
+Query_1     721   TTCGATACCATGCTGTCTTGCACCGATGGTGGTTGGCGTTGGCACTACACCGCTCTGTCT  780
+1ABC_A      526   .....................GAA.....................C..............  585
+
+Query_1     781   GTTTGCTGCCGTTACGATTGCATGAACTTCACCCCGGCTCAGCACCCGCACGAATGCCCG  840
+1ABC_A      586   .........T.C.....................TAC.....................TAC  645
+
+Query_1     841   AACCCGAACCCGTACGGTTTCTTCTGCCACGTTCTGTTCGGTGAAACCTCTGCTATGTCT  900
+1ABC        611          ............                                           622
+1ABC_A      646   .....................AA......................GAA............  705
+
+Query_1     901   GCTTGCTTCCTGTCTACCTGCTCTGAAGCTTACTACTGCATGATCCCGACCCCGCACATC  960
+1ABC        421   ...............GAA...............C.................TAC......  480
+
+Query_1     961   TACGGTATCTCTTGCGAACCGGTTCGTCACAACTACATCTACCACCACCCGAAACAGACC  1020
+1ABC        481   .........GA..................G.................G............  540
+1ABC        121                                        ............             132
+1ABC        506                 ............                                    495
+
+Query_1     1021  GAAATGCGTATGGTTCACTCTTGGTTCGAAACCCTGATCCCGCAGTGCTGGCGTAACTGG  1080
+1ABC        541   ...G.T...............G.T...............TAC...............G.T  600
+
+Query_1     1081  CTGATGGGTTACCCGCCGGGTTGGAACATCATCCCGATCTGGCGTGATGAAGCTGCTTCT  1140
+1ABC        601   ...............TAC...............TAC...............ATC......  660
+
+Query_1     1141  TGGACCCACGAAAAAGTTGGTTGCGAAATCGATTGGTACCACTGGATGGATGAAGATGAA  1200
+1ABC        661   .........ATG...............CGT...............G.T............  720
+
+
+Lambda      K        H
+   0.634    0.408    0.912 
+
+Gapped
+Lambda      K        H
+   0.625    0.410    0.780 
+
+Effective search space used: 2026350
+
+
+  Database: anucl
+    Posted date:  Dec 24, 2026  1:39 PM
+  Number of letters in database: 1,755
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 2 -3
+Gap Penalties: Existence: 5, Extension: 2

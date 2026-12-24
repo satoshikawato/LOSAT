@@ -1,0 +1,162 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: anucl
+           3 sequences; 1,755 total letters
+
+
+
+Query= pq query one
+
+Length=400
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC record one blank chain                                           201     1e-66
+
+
+>1ABC record one blank chain
+Length=765
+
+ Score = 201 bits (510),  Expect = 1e-66, Method: Compositional matrix adjust.
+ Identities = 97/113 (86%), Positives = 100/113 (88%), Gaps = 0/113 (0%)
+ Frame = +1
+
+Query  88   HLMEDGVSVAHDYWYSKDPFNCKSNWTQVKPMWPHERLSTTTVWQRTSMGFDPHQDEMFI  147
+            H++    + A   WYSKDPFNCKSNWTQVKPM PHERLSTTTVWQRTSMGFD HQDEMFI
+Sbjct  7    HMVPAYFTCARCMWYSKDPFNCKSNWTQVKPMGPHERLSTTTVWQRTSMGFDYHQDEMFI  186
+
+Query  148  LQHESSCHPGQYNDHESIAQLADNHHVRNNELHMFPKFTRPWTFMYWFRGNYK  200
+            LQHESSCHPGQY DHESIAQLADNHHVRNNEL MFPKFTRPWTFMYWFRGNY 
+Sbjct  187  LQHESSCHPGQYWDHESIAQLADNHHVRNNELQMFPKFTRPWTFMYWFRGNYS  345
+
+
+ Score = 177 bits (449),  Expect = 2e-57, Method: Compositional matrix adjust.
+ Identities = 84/101 (83%), Positives = 88/101 (87%), Gaps = 0/101 (0%)
+ Frame = +1
+
+Query  300  SACFLSTCSEAYYCMIPTPHIYGISCEPVRHNYIYHHPKQTEMRMVHSWFETLIPQCWRN  359
+            +ACFLS CSEAY+CMIPT HIYGI CEPVR NYIYH PKQTE+RMVHS FETLI QCWRN
+Sbjct  418  NACFLSECSEAYHCMIPTYHIYGIDCEPVRQNYIYHQPKQTEVRMVHSGFETLIYQCWRN  597
+
+Query  360  WLMGYPPGWNIIPIWRDEAASWTHEKVGCEIDWYHWMDEDE  400
+             LMGYP GWNII IWRDE ASWTH KVGCE DWYHW+DEDE
+Sbjct  598  GLMGYPYGWNIIYIWRDEIASWTHMKVGCERDWYHWVDEDE  720
+
+
+ Score = 16.5 bits (31),  Expect = 2.4, Method: Compositional matrix adjust.
+ Identities = 4/11 (36%), Positives = 7/11 (64%), Gaps = 0/11 (0%)
+ Frame = +2
+
+Query  364  YPPGWNIIPIW  374
+             PP +  +P+W
+Sbjct  122  LPPPFGSVPLW  154
+
+
+ Score = 15.8 bits (29),  Expect = 3.7, Method: Compositional matrix adjust.
+ Identities = 6/7 (86%), Positives = 6/7 (86%), Gaps = 0/7 (0%)
+ Frame = -1
+
+Query  142  QDEMFIL  148
+            QDE FIL
+Sbjct  189  QDEHFIL  169
+
+
+ Score = 191 bits (484),  Expect = 1e-62, Method: Compositional matrix adjust.
+ Identities = 94/106 (89%), Positives = 97/106 (92%), Gaps = 0/106 (0%)
+ Frame = +1
+
+Query  1    EPSYTKAMTGAVAHDILLTHYVIFQMFFRYTYCFMVCIGYMPDHEHDQCGTWMSWQDGKI  60
+            EPSYTKAMTGA AHDILLTHYVI QMFFRYTYCFM CIGYMPDHEHD CGTWMSWQDGK 
+Sbjct  31   EPSYTKAMTGAFAHDILLTHYVINQMFFRYTYCFMFCIGYMPDHEHDACGTWMSWQDGKR  210
+
+Query  61   SHQNFAQYTKDMSSMMKKMFALTDVNHHLMEDGVSVAHDYWYSKDP  106
+            SHQNFAQYTKD+SSMMKKMFALT VNHHLMEDGVS AHDY +S+ P
+Sbjct  211  SHQNFAQYTKDVSSMMKKMFALTLVNHHLMEDGVSFAHDYCHSEMP  348
+
+
+ Score = 186 bits (472),  Expect = 5e-61, Method: Compositional matrix adjust.
+ Identities = 88/100 (88%), Positives = 90/100 (90%), Gaps = 0/100 (0%)
+ Frame = +1
+
+Query  201  WDPYEDKKFGDMGPNMENMHLAEVEFVSGFWNEFHKLFYSFDTMLSCTDGGWRWHYTALS  260
+            WDPYEDK FGDMGPN+ENMHLAE EFVSGFW EFHKLFY FDTMLSC DGGWRWH+TALS
+Sbjct  406  WDPYEDKSFGDMGPNVENMHLAEFEFVSGFWWEFHKLFYDFDTMLSCEDGGWRWHHTALS  585
+
+Query  261  VCCRYDCMNFTPAQHPHECPNPNPYGFFCHVLFGETSAMS  300
+            VCC YDCMNFT AQHPHEC NPNPYGF CHVLFGE SAMS
+Sbjct  586  VCCCYDCMNFTYAQHPHECYNPNPYGFNCHVLFGEESAMS  705
+
+
+ Score = 17.7 bits (34),  Expect = 0.82, Method: Compositional matrix adjust.
+ Identities = 12/47 (26%), Positives = 17/47 (36%), Gaps = 10/47 (21%)
+ Frame = -3
+
+Query  200  KWDPYEDKKFGDMGPNM----------ENMHLAEVEFVSGFWNEFHK  236
+            + DPY  K +    PN+           +   +E  F SG   E  K
+Sbjct  451  RSDPYHRKIYLRTDPNLPA*PCSDAVWSDPETSETAFQSGSNRERKK  311
+
+
+ Score = 15.0 bits (27),  Expect = 6.9, Method: Compositional matrix adjust.
+ Identities = 5/11 (45%), Positives = 6/11 (55%), Gaps = 0/11 (0%)
+ Frame = +3
+
+Query  345  VHSWFETLIPQ  355
+            +  WF   IPQ
+Sbjct  480  IRFWFLVGIPQ  512
+
+
+>JHT00002.1 record three
+Length=240
+
+ Score = 126 bits (317),  Expect = 2e-40, Method: Compositional matrix adjust.
+ Identities = 57/63 (90%), Positives = 59/63 (94%), Gaps = 0/63 (0%)
+ Frame = +1
+
+Query  150  HESSCHPGQYNDHESIAQLADNHHVRNNELHMFPKFTRPWTFMYWFRGNYKWDPYEDKKF  209
+            +ESSCHPGQYNDHES+AQLADNHHVRNNEL MFPKFTRPWTFMYW RGNYKWDPYEDKKF
+Sbjct  28   YESSCHPGQYNDHESMAQLADNHHVRNNELLMFPKFTRPWTFMYWIRGNYKWDPYEDKKF  207
+
+Query  210  GDM  212
+              M
+Sbjct  208  KGM  216
+
+
+ Score = 18.5 bits (36),  Expect = 0.37, Method: Compositional matrix adjust.
+ Identities = 7/20 (35%), Positives = 12/20 (60%), Gaps = 0/20 (0%)
+ Frame = +1
+
+Query  127  TTTVWQRTSMGFDPHQDEMF  146
+            T   W R +  +DP++D+ F
+Sbjct  148  TFMYWIRGNYKWDPYEDKKF  207
+
+
+
+Lambda      K        H        a         alpha
+   0.325    0.137    0.501    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 178362
+
+
+  Database: anucl
+    Posted date:  Dec 24, 2026  1:39 PM
+  Number of letters in database: 1,755
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

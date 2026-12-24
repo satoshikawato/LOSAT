@@ -1,0 +1,110 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: aprot
+           3 sequences; 585 total letters
+
+
+
+Query= nq query one
+
+Length=1200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC record one blank chain                                           201     1e-66
+JHT00002.1 record three                                               126     2e-40
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1     1     EPSYTKAMTGAVAHDILLTHYVIFQMFFRYTYCFMVCIGYMPDHEHDQCGTWMSWQDGKI  180
+1ABC_A      11    ...........F...........N...........F...........A...........R  70
+
+Query_1     181   SHQNFAQYTKDMSSMMKKMFALTDVNHHLMEDGVSVAHDYWYSKDPFNCKSNWTQVKPMW  360
+1ABC        3                                .MVPAYFTC.RCM...................G  35
+1ABC_A      71    ...........V...........L...........F....CH.EM.                116
+
+Query_1     361   PHERLSTTTVWQRTSMGFDPHQDEMFILQHESSCHPGQYNDHESIAQLADNHHVRNNELH  540
+1ABC        36    ...................Y...................W...................Q  95
+JHT00002.1  10                                 Y..............M..............L  40
+JHT00002.1  50          .FMY.I.GNYKW..YE.KK.                                    69
+
+Query_1     541   MFPKFTRPWTFMYWFRGNYKWDPYEDKKFGDMGPNMENMHLAEVEFVSGFWNEFHKLFYS  720
+1ABC        96    ...................S                                          115
+1ABC_A      136                       .......S.......V.......F.......W.......D  175
+JHT00002.1  41    ..............I..............KG.                              72
+
+Query_1     721   FDTMLSCTDGGWRWHYTALSVCCRYDCMNFTPAQHPHECPNPNPYGFFCHVLFGETSAMS  900
+1ABC        140                                                              N  140
+1ABC_A      176   .......E.......H.......C.......Y.......Y.......N.......E....  235
+
+Query_1     901   ACFLSTCSEAYYCMIPTPHIYGISCEPVRHNYIYHHPKQTEMRMVHSWFETLIPQCWRNW  1080
+1ABC        141   .....E.....H.....Y.....D.....Q.....Q.....V.....G.....Y.....G  200
+
+Query_1     1081  LMGYPPGWNIIPIWRDEAASWTHEKVGCEIDWYHWMDEDE  1200
+1ABC        201   .....Y.....Y.....I.....M.....R.....V....  240
+
+For reading frame +2 of query sequence:
+
+Query_1     635  WVRTWKTCTWLKLN  676
+JHT00002.1  45   FT.P.TFMY.IRG.  58
+
+For reading frame -1 of query sequence:
+
+Query_1  444  QDEHFIL  424
+1ABC     57   ...M...  63
+
+For reading frame -2 of query sequence:
+
+Query_1  881  PNRTWQKKPYGFGFGHSCGC*AGVKFMQS*RQQTDRAV*CQRQPPSVQDSMVSKE*NSLW  702
+1ABC_A   211  .HECYNPN....                                                  222
+
+Query_1  701  NSFQKPETNSTSARCMFSMFGPISPNFLSSYGSHL*LPRNQYMKVHGRVNFGNMCSSLLR  522
+
+Query_1  521  TWWLsas*aids*SLY*PGWQEDSCCRMNISSWCGSKPIEVRCQTVVVDRRSCG  360
+1ABC     207                    ..NIIYIW.DE.A..THM.                   225
+1ABC     26                                 .N.TQV..M.RLST.T.WQ.T.M.  52
+                                                     \              
+                                                     |              
+                                                   GPH
+
+For reading frame -3 of query sequence:
+
+Query_1  661  GACFPCSDPYHRIFY  617
+1ABC     140  N...E..EA..      152
+                  \          
+                  |          
+                 LS
+1ABC_A   169           F.KL..  174
+
+
+Lambda      K        H        a         alpha
+   0.318    0.134    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 178362
+
+
+  Database: aprot
+    Posted date:  Dec 24, 2026  1:39 PM
+  Number of letters in database: 585
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

@@ -1,0 +1,85 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: anucl
+           3 sequences; 1,755 total letters
+
+
+
+Query= nq query one
+
+Length=1200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC record one blank chain                                           499     8e-145
+JHT00002.1 record three                                               309     1e-87 
+
+
+
+Query_1     1    GAACCGTCTTACACCAAAGCTATGACCGGTGCTGTTGCTCACGATATCCTGCTGACCCAC  60
+1ABC_A      31   .................................T.C........................  90
+
+Query_1     61   TACGTTATCTTCCAGATGTTCTTCCGTTACACCTACTGCTTCATGGTTTGCATCGGTTAC  120
+1ABC_A      91   .........AA..................................T.C............  150
+
+Query_1     121  ATGCCGGATCACGAACACGATCAGTGCGGTACCTGGATGTCTTGGCAGGATGGTAAAATC  180
+1ABC_A      151  .....................GCT.................................CGT  210
+
+Query_1     181  TCTCACCAGAACTTCGCTCAGTACACCAAAGATATGTCTTCTATGATGaaaaaaaTGTTC  240
+1ABC_A      211  .................................G.T........................  270
+
+Query_1     241  GCTCTGACCGATGTTAACCACCACCTGATGGAAGATGGTGTTTCTGTTGCTCACGATTAC  300
+1ABC_A      271  .........CTG.................................T.C............  330
+
+Query_1     301  TGGTACTCTAAAGATCCGTTCAACTGCAAATCTAACTGGACCCAGGTTAAACCGATGTGG  360
+1ABC        46   .........................................................G.T  105
+1ABC_A      331  ..CC.....G..-......                                           349
+                                \                                            
+                                |                                            
+                                G
+
+Query_1     361  CCGCACGAACGTCTGTCTACCACCACCGTTTGGCAGCGTACCTCTATGGGTTTCGATCCG  420
+1ABC        106  .........................................................TAC  165
+
+Query_1     421  CACCAGGATGAAATGTTCATCCTGCAGCACGAATCTTCTTGCCACCCGGGTCAGTACAAC  480
+1ABC        166  .........................................................TGG  225
+JHT00002.1  29                               ................................  60
+
+Query_1     481  GATCACGAATCTATCGCTCAGCTGGCTGATAACCACCACGTTCGTAACAACGAACTGCAC  540
+1ABC        226  ...........................................................G  285
+JHT00002.1  61   ..............G...........................................TG  120
+
+Query_1     541  ATGTTCCCGAAATTCACCCGTCCGTGGACCTTCATGTACTGGTTCCGTGGTAACTACAAA  600
+1ABC        286  .........................................................     342
+JHT00002.1  121  ..........................................A.................  180
+
+Query_1     601  TGGGATCCGTACGAAGATAAAAAATTC  627
+JHT00002.1  181  ...........................  207
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 2031618
+
+
+  Database: anucl
+    Posted date:  Dec 24, 2026  1:39 PM
+  Number of letters in database: 1,755
+  Number of sequences in database:  3
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

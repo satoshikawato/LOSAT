@@ -1,0 +1,82 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: anucl
+           3 sequences; 1,755 total letters
+
+
+
+Query= pq query one
+
+Length=400
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+1ABC record one blank chain                                           201     1e-66
+JHT00002.1 record three                                               126     2e-40
+
+
+
+Query_1     1    EPSYTKAMTGAVAHDILLTHYVIFQMFFRYTYCFMVCIGYMPDHEHDQCGTWMSWQDGKI  60
+1ABC_A      31   ...........F...........N...........F...........A...........R  210
+
+Query_1     61   SHQNFAQYTKDMSSMMKKMFALTDVNHHLMEDGVSVAHDYWYSKDPFNCKSNWTQVKPMW  120
+1ABC        7                               .MVPAYFTC.RCM...................G  105
+1ABC_A      211  ...........V...........L...........F....CH.EM.                348
+
+Query_1     121  PHERLSTTTVWQRTSMGFDPHQDEMFILQHESSCHPGQYNDHESIAQLADNHHVRNNELH  180
+1ABC        106  ...................Y...................W...................Q  285
+1ABC        189                       ...H...                                  169
+JHT00002.1  28                                Y..............M..............L  120
+JHT00002.1  148        .FMY.I.GNYKW..YE.KK.                                    207
+
+Query_1     181  MFPKFTRPWTFMYWFRGNYKWDPYEDKKFGDMGPNMENMHLAEVEFVSGFWNEFHKLFYS  240
+1ABC        286  ...................S                                          345
+1ABC_A      406                      .......S.......V.......F.......W.......D  525
+1ABC_A      451                     RS...HR.IYLRTD..LSDPETS.TA.Q..SNR.RK.      311
+                                                     \                       
+                                                     |                       
+                                            PA*PCSDAVW
+JHT00002.1  121  ..............I..............KG.                              216
+
+Query_1     241  FDTMLSCTDGGWRWHYTALSVCCRYDCMNFTPAQHPHECPNPNPYGFFCHVLFGETSAMS  300
+1ABC        418                                                             N  420
+1ABC_A      526  .......E.......H.......C.......Y.......Y.......N.......E....  705
+
+Query_1     301  ACFLSTCSEAYYCMIPTPHIYGISCEPVRHNYIYHHPKQTEMRMVHSWFETLIPQCWRNW  360
+1ABC        421  .....E.....H.....Y.....D.....Q.....Q.....V.....G.....Y.....G  600
+1ABC_A      480                                              IRF..LVG...       512
+
+Query_1     361  LMGYPPGWNIIPIWRDEAASWTHEKVGCEIDWYHWMDEDE  400
+1ABC        601  .....Y.....Y.....I.....M.....R.....V....  720
+1ABC        122     L..PFGSV.L.                            154
+
+
+Lambda      K        H        a         alpha
+   0.325    0.137    0.501    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 178362
+
+
+  Database: anucl
+    Posted date:  Dec 24, 2026  1:39 PM
+  Number of letters in database: 1,755
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

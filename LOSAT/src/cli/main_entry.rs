@@ -573,8 +573,9 @@ fn run_main_entry() -> Result<()> {
 /// settings: the arguments of an `-import_search_strategy` become the import's
 /// (`import::apply`, the one import of the command line, the library API and LOSAT Web), which
 /// are another program's where the running program runs another's strategy. Its warnings go to
-/// the standard error; an error ends the run as the running program's errors end it. Other
-/// arguments are returned as they are.
+/// the standard error; an error ends the run as the running program's errors end it, with
+/// `-outfmt 11` after its error archive (`import::apply_in_run`). Other arguments are returned as
+/// they are.
 fn import_strategy(
     command: Commands,
     start: &crate::blastinput::ncbi_environment::ApplicationStart,
@@ -596,7 +597,14 @@ fn import_strategy(
     if let Err(error) = settings {
         return Err(if blastx { end(error) } else { error });
     }
-    crate::report::archive::read::import::apply(command, None, &mut std::io::stderr()).map_err(end)
+    use crate::report::archive::read::import::{apply_in_run, ErrorArchiveTo, Source};
+    apply_in_run(
+        command,
+        Source::File,
+        &mut std::io::stderr(),
+        ErrorArchiveTo::CommandLine,
+    )
+    .map_err(end)
 }
 
 /// Ends `losat rpsbproc` as its `outcome` says: its own status (`Run`'s or `DryRun`'s

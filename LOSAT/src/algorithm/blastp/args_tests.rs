@@ -832,7 +832,7 @@ fn the_archive_joins_without_pssm_files_or_patterns() {
     }
 }
 
-// A joined archive fails alone (`FormatRefusal::FailsAlone`, `api::archive_rerun`) where the
+// A joined archive fails alone (`FormatRefusal::FailsAlone`, `api::alone`) where the
 // search runs rounds after the first, and keeps failing the call at one round
 // (`BlastpArgs::archive_has_rounds`).
 #[test]
@@ -858,4 +858,33 @@ fn the_archive_has_rounds_where_the_search_runs_more_than_one() {
     ]));
     // Until convergence.
     assert!(has_rounds(&["-num_iterations", "0"]));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1492-1496 (cited at
+// `ResolvedBlastpArgs::seqalign_program_type`): only psiblast's search program makes a
+// Seq-align's `num_ident` of 0 none, which BLAST XML's `catch` then reads back as -1; PHI-BLAST's
+// round 1 searches as `eBlastTypePhiBlastp` and keeps 0 (line DBID-HLB item hlb-o1).
+#[test]
+fn a_phi_blast_calls_seqaligns_keep_a_num_ident_of_0() {
+    use crate::algorithm::phi_search::pattern::PhiPattern;
+    use crate::report::serial::seqalign::read_num_ident;
+    use std::sync::Arc;
+    let cli = parse_cli(["losat", "blastp", "-query", "q.faa", "-subject", "s.faa"]);
+    let TestCommand::Blastp(args) = cli.command;
+    let base = args.resolve().unwrap();
+    let pattern = Arc::new(PhiPattern::compile(b"M-x-Q-Q-x(2)-K").map(Arc::new));
+    let num_ident = |app: BlastpApp, phi: bool, phi_report: bool| {
+        let mut args = base.clone();
+        args.app = app;
+        args.phi = phi.then(|| pattern.clone());
+        args.phi_report = phi_report.then(|| Some(pattern.clone()));
+        read_num_ident(0, args.seqalign_program_type())
+    };
+    // psiblast -phi_pattern: round 1 (PHI-BLAST's search), then the rounds that search with
+    // PSI-BLAST's options under the PHI-BLAST formatter.
+    assert_eq!(num_ident(BlastpApp::Psiblast, true, true), 0);
+    assert_eq!(num_ident(BlastpApp::Psiblast, false, true), -1);
+    assert_eq!(num_ident(BlastpApp::Psiblast, false, false), -1);
+    assert_eq!(num_ident(BlastpApp::Deltablast, false, false), -1);
+    assert_eq!(num_ident(BlastpApp::Blastp, false, false), 0);
 }

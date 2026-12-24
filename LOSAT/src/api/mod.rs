@@ -180,7 +180,7 @@
 //! - The failures: [`Error`]
 //! - The engine's version: [`VERSION`]
 
-pub(crate) mod archive_rerun;
+pub(crate) mod alone;
 mod batches;
 mod describe;
 pub(crate) mod error;

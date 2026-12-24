@@ -1,0 +1,56 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 7 total letters
+
+
+
+Query= c00556_q
+
+Length=16
+
+
+> c00556_s
+Length=7
+
+ Score =  4.2 bits (9),  Expect = 3.7
+ Identities = 0/3 (0%), Positives = 0/3 (0%), Gaps = 0/3 (0%)
+ Frame = +1
+
+Query  1  DSL  9
+             
+Sbjct  1  WRT  3
+
+
+ Score =  4.2 bits (3),  Expect = 3.7
+ Identities = 0/0 (100%), Positives = 0/0 (100%), Gaps = 0/0 (100%)
+
+
+
+Lambda      K        H
+   0.302    0.131    0.308 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 35
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 7
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 2

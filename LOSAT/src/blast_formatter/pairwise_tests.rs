@@ -249,6 +249,16 @@ fn a_blastn_subject_row_past_its_record_keeps_the_mask_on_its_dense_seg_column()
     }
 }
 
+// The columns of one segment of length 0 (`alignment_length`): its `GetAlnStop` is 0 + 0 - 1,
+// which wraps in NCBI's `TSeqPos`, and that stop plus 1 wraps back to 0 (not 2^32 on 64 bits,
+// nor an overflow on 32).
+#[test]
+fn alignment_length_of_a_segment_of_length_0_wraps_to_0() {
+    let ds = PairDenseg::new(&[0, 0], [0], [Strand::Unknown, Strand::Unknown], [1, 1]);
+    let (columns, _, _) = HspScratch::new().columns(&ds).unwrap();
+    assert_eq!(columns, 0);
+}
+
 // `CheckedExtents` holds each subject source's checked letters in 4 bytes a position, 12 bytes a
 // source as dev's `Option<(u32, u32)>`, and gives each position back whole: 0, 2^31, 2^32 - 3,
 // 2^32 - 2, 2^32 - 1, 2^32 + 15 and 2^33 (a range of letters holds no NCBI -1). A range that
@@ -480,6 +490,142 @@ fn translated_rows_show_the_masks_of_their_frame() {
     );
     assert_eq!(hits[0].query_seq.as_deref(), Some("AcdEFGHIKL"));
     assert_eq!(hits[1].query_seq.as_deref(), Some("ACDEFGHIKL"));
+}
+
+// The subject row of a minus-strand BLASTN HSP runs down from its high end (`query_rows`'s
+// `set_row_masks`, `LocRow::of_ends`): a query mask that misses its own row goes through the
+// subject row of the same Seq-id at the columns of its positions counted down from that end,
+// past the row's gap columns; a mask past the row's high end starts at its first column, one past
+// its low end stops at its last (`x_FillLocList`; NCBI BLAST+ 2.17.0's rows bfml_* of
+// tests/blast_formatter). Until RG-KB item bf-minus-loc the row was a plus-strand row of the range
+// high..low, which no mask meets, and the query row stayed in upper case.
+#[test]
+fn blastn_minus_subject_row_takes_the_query_masks_of_its_record() {
+    // The query row holds positions 11..=31, the subject row (a gap at column 5) positions 70 down
+    // to 51 of the same record; the masks (0-based) miss the query row's 10..=30.
+    let (query, subject) = ("ACGTACGTACGTACGTACGTA", "TACGT-ACGTACGTACGTACG");
+    let mut hit = translated_query_hit(query, (11, 31), 1);
+    hit.hit.query_frame = -1;
+    (hit.hit.s_start, hit.hit.s_end) = (70, 51);
+    (hit.query_frame, hit.subject_frame) = (None, None);
+    hit.subject_seq = Some(subject.to_string());
+    let masks = vec![vec![(45, 52), (55, 59), (66, 75)]];
+    let pairs = crate::seqid::relation::RowPairs::of(
+        [(0, 0)],
+        |_| crate::report::seqid::SeqId::Local("Query_1"),
+        |_| crate::report::seqid::SeqId::Local("Query_1"),
+    );
+    let no_masks = HashMap::new();
+    let mut hits = vec![hit];
+    let mut html = Vec::new();
+    crate::algorithm::blastp::blast_engine::set_row_masks(
+        &mut hits,
+        Some(&masks),
+        [&no_masks, &no_masks],
+        &pairs,
+        Some(&mut html),
+    );
+    // 75..=66: columns 0..=3; 59..=55: residues 10..=14, columns 11..=15; 52..=45: residues 17
+    // and the last two, columns 18..=20.
+    assert_eq!(hits[0].query_seq.as_deref(), Some("acgtACGTACGtacgtACgta"));
+    assert_eq!(hits[0].subject_seq.as_deref(), Some(subject));
+    assert_eq!(html.len(), 1);
+}
+
+/// The query row of a BLASTN hit of the rows `query` (positions `q_ends`) and `subject`
+/// (positions `s_ends`, high to low on the minus strand, where `minus`) of the same Seq-id after
+/// `set_row_masks` with the query's masks `masks` (0-based), as `query_rows` sets it.
+fn blastn_query_row_with_masks(
+    (query, q_ends): (&str, (usize, usize)),
+    (subject, s_ends): (&str, (usize, usize)),
+    minus: bool,
+    masks: &[(i32, i32)],
+) -> String {
+    let mut hit = translated_query_hit(query, q_ends, 1);
+    hit.hit.query_frame = if minus { -1 } else { 1 };
+    (hit.hit.s_start, hit.hit.s_end) = s_ends;
+    (hit.query_frame, hit.subject_frame) = (None, None);
+    hit.subject_seq = Some(subject.to_string());
+    let masks = vec![masks.to_vec()];
+    let pairs = crate::seqid::relation::RowPairs::of(
+        [(0, 0)],
+        |_| crate::report::seqid::SeqId::Local("Query_1"),
+        |_| crate::report::seqid::SeqId::Local("Query_1"),
+    );
+    let no_masks = HashMap::new();
+    let mut hits = vec![hit];
+    crate::algorithm::blastp::blast_engine::set_row_masks(
+        &mut hits,
+        Some(&masks),
+        [&no_masks, &no_masks],
+        &pairs,
+        None,
+    );
+    assert_eq!(hits[0].subject_seq.as_deref(), Some(subject));
+    hits.swap_remove(0).query_seq.expect("query row")
+}
+
+// A row built from its ends (`LocRow::of_ends`) meets a mask that ends exactly at its low end or
+// starts exactly at its high end (`IntersectingWith` is inclusive) and no mask one past either
+// end. On the minus strand the high end is the row's first column and the low end its last; on
+// the plus strand the other way round. A row of one residue (`s_start` equal to `s_end`, which
+// `of_ends` calls plus) holds every position that meets it in its one column; the minus strand of
+// such a row, which its ends cannot say, is pinned on `HspMasks::set_row`
+// (`query_anchored::tests::a_one_residue_row_holds_the_same_masks_on_either_strand`; line RG-KB
+// item bf-minus-loc, review rounds 1 LOW-3 and 2 LOW-B).
+#[test]
+fn masks_at_a_subject_rows_ends_meet_it_on_either_strand() {
+    // The query row holds positions 11..=31 (0-based 10..=30), the subject row of the same Seq-id
+    // 51..=71 (0-based 50..=70), down from 71 on the minus strand. The masks miss the query row:
+    // 45..=50 ends at the subject row's low end, 70..=80 starts at its high end, 60..=61 lies
+    // inside it, and 40..=49 and 71..=80 lie one past its ends.
+    let query = ("ACGTACGTACGTACGTACGTA", (11, 31));
+    let subject = "TACGTAACGTACGTACGTACG";
+    let masks = [(45, 50), (70, 80), (60, 61), (40, 49), (71, 80)];
+    // Minus: 80..=70 column 0, 61..=60 columns 9 and 10, 50..=45 column 20.
+    assert_eq!(
+        blastn_query_row_with_masks(query, (subject, (71, 51)), true, &masks),
+        "aCGTACGTAcgTACGTACGTa"
+    );
+    // Plus: 45..=50 column 0, 60..=61 columns 10 and 11, 70..=80 column 20.
+    assert_eq!(
+        blastn_query_row_with_masks(query, (subject, (51, 71)), false, &masks),
+        "aCGTACGTACgtACGTACGTa"
+    );
+    // One residue at position 60 (0-based 59), the query's at 11: only a mask that holds 59 meets
+    // the subject row.
+    let one = |masks: &[(i32, i32)]| {
+        blastn_query_row_with_masks(("A", (11, 11)), ("T", (60, 60)), false, masks)
+    };
+    assert_eq!(one(&[(59, 59)]), "a");
+    assert_eq!(one(&[(55, 70)]), "a");
+    assert_eq!(one(&[(58, 58), (60, 60)]), "A");
+}
+
+// A BLASTX query row of a minus frame, whose ends blast_formatter writes down from the high end
+// (`hsp_core`), counts a mask's positions down from that end, three a residue
+// (`blastx::report::query_row_masks`, `LocRow::of_ends`; the same columns as from the frame's
+// sign). A row that the archive gives no strand (frame 0, ends ascending, which NCBI's programs
+// do not write) counts them up from its low end: NCBI's `IsPositiveStrand` is true for any strand
+// but minus (alnmap.hpp:600-603; it was a minus-strand row before line RG-KB item bf-minus-loc).
+#[test]
+fn a_minus_frame_query_row_counts_its_masks_from_its_high_end() {
+    let masks = [(3, 8, -1), (27, 29, -1), (3, 8, 0)];
+    let mut hits = vec![
+        translated_query_hit("ACDEFGHIKL", (30, 1), -1),
+        translated_query_hit("ACDEFGHIKL", (1, 30), 0),
+    ];
+    blastx_row_masks(
+        &mut hits,
+        &masks,
+        &crate::seqid::relation::RowPairs::default(),
+        None,
+    );
+    // Frame -1, 0-based 0..=29 from 29 down: 8..=3 are nucleotides 21..=26 of the row, residues 7
+    // and 8; 29..=27 residue 0.
+    assert_eq!(hits[0].query_seq.as_deref(), Some("aCDEFGHikL"));
+    // Frame 0, from 0 up: 3..=8, residues 1 and 2.
+    assert_eq!(hits[1].query_seq.as_deref(), Some("AcdEFGHIKL"));
 }
 
 /// A plan of one query whose Seq-aligns are in the runs `align_s_idx`, the sources of `runs` (the
@@ -872,7 +1018,8 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
 }
 
 // The writer reads the other rows that the pre-pass kept (`OtherRows`, by query index, in the
-// queries' order): a query that has some reads its own, every other query none.
+// queries' order; `of_query`, which also reads `UnreadRows`): a query that has some reads its
+// own, every other query none.
 #[test]
 fn the_writer_reads_the_other_rows_kept_for_its_query() {
     let other_rows: OtherRows = vec![
@@ -880,19 +1027,19 @@ fn the_writer_reads_the_other_rows_kept_for_its_query() {
         (4, vec![(SeqKey::Row(2), false), (SeqKey::Row(7), true)]),
     ];
     for q in [0, 2, 3, 5, 9] {
-        assert!(other_rows_of(&other_rows, q).is_empty(), "query {q}");
+        assert!(of_query(&other_rows, q).is_empty(), "query {q}");
     }
-    assert_eq!(other_rows_of(&other_rows, 1), &[(SeqKey::Query, true)]);
+    assert_eq!(of_query(&other_rows, 1), &[(SeqKey::Query, true)]);
     assert_eq!(
-        other_rows_of(&other_rows, 4),
+        of_query(&other_rows, 4),
         &[(SeqKey::Row(2), false), (SeqKey::Row(7), true)]
     );
-    assert!(other_rows_of(&Vec::new(), 0).is_empty());
+    assert!(of_query::<(SeqKey, bool)>(&[], 0).is_empty());
 }
 
 /// The query rows of the other molecule than the subjects' or the section's rows' that the
 /// pre-pass keeps for a query (`validate_object_hits`) reach its section's writer
-/// (`other_rows_of`): the query-anchored report of a BLASTP archive whose Seq-align's query id
+/// (`of_query`): the query-anchored report of a BLASTP archive whose Seq-align's query id
 /// names a nucleotide query sequence, and of a BLASTN archive whose names a protein one, gives
 /// NCBI's bytes (the rows `l2q_bpng2_1` and `l2q_bnpg1_1` of tests/blast_formatter/cases.tsv, with
 /// LOSAT's version statement; NCBI BLAST+ 2.17.0).
@@ -1458,4 +1605,47 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
     // Found by its other id.
     plan.run_ids[1] = &NM;
     assert!(plan.runs_differ(&[gi, record]));
+}
+
+// Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `rows_unread` is true where a
+// row's read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the
+// exception of NCBI's sequence vector, which the display's `catch` takes) and false where every
+// row reads, which its caller refuses (`letters_refusal`, the refusal's one owner); a row of no
+// Bioseq of the request is not read.
+#[test]
+fn rows_unread_is_false_where_every_row_reads() {
+    use crate::report::serial::seqalign::Strand;
+    let nucleotide = |id: &str, length: usize, held: usize| {
+        format!(
+            "seq {{ id {{ local str \"{id}\" }}, inst {{ repr raw, mol na, length {length}, \
+             seq-data iupacna \"{}\" }} }}",
+            "ACGT".repeat(held / 4)
+        )
+    };
+    let (value, count) =
+        parse_query_bioseqs(&[nucleotide("whole", 240, 240), nucleotide("cut", 1500, 400)]);
+    let queries = query_entries_of(&value, count);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let letters = LetterCache::new(PAIRWISE_FORMATS);
+    let pair = PairDenseg::new(&[100, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);
+    let denseg = Denseg::pair(
+        [SeqKey::Query, SeqKey::Subject(0)],
+        pair.stored_starts(),
+        pair.lens(),
+        pair.strands,
+        pair.widths,
+        pair.first_minus,
+    );
+    let mut buffers = MapBuffers::default();
+    let aln = AlnMap::new_in(&denseg, &mut buffers).expect("a two-row Dense-seg");
+    let unread = |keys: [Option<usize>; 2]| {
+        rows_unread(&letters, &aln, &scope, |row| {
+            keys[row].map(BioseqKey::Query)
+        })
+        .expect("no refusal")
+    };
+    assert!(!unread([Some(0), Some(0)]));
+    assert!(unread([Some(0), Some(1)]));
+    assert!(unread([Some(1), None]));
+    assert!(!unread([Some(0), None]));
 }

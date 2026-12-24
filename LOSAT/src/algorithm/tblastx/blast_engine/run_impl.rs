@@ -1082,31 +1082,13 @@ fn write_run_error_archive(
     archive: Option<&crate::report::archive::ArchiveHandle>,
     error: &anyhow::Error,
 ) {
-    let Some(handle) = archive else {
-        return;
-    };
-    // `-outfmt "11 qseqid"`: NCBI's `PrintErrorArchive` stops at the number before it opens `-out`.
-    if !handle.error_archive_enabled() {
-        return;
-    }
-    let Some(lines) = super::super::archive::error_lines(error, true) else {
-        return;
-    };
-    if let Ok(out_file) = open_out_file(args) {
-        let mut report = crate::cli::ReportStream::of_cli(
-            out_file,
-            args.app().ncbi_name(),
-            crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-            None,
-        );
-        let _ = crate::report::archive::write_error_archive_after_post(
-            handle,
-            error,
-            &lines,
-            &mut report,
-        );
-        let _ = report.finish(Ok(()));
-    }
+    crate::report::archive::write_run_error_archive(
+        archive,
+        error,
+        args.out.as_deref(),
+        args.app().ncbi_name(),
+        &args.outfmt,
+    );
 }
 
 /// The `-out` file, created (`-`: standard output).
@@ -3001,6 +2983,8 @@ fn write_tblastx_outputs(
                             Some(database) => database.reported.sources.clone(),
                             None => Vec::new(),
                         },
+                        // The search's HSPs skip none (`TblastxPairwiseReport::subject_oids`).
+                        subject_oids: None,
                         sum_stats: args.sum_stats(),
                     };
                     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:166-168
@@ -4618,8 +4602,9 @@ fn read_batch_titles(
             // prefetch's loads, except in the batch's own posts, which its failure writes: a stop
             // of the prefetch comes before every load that posts (`shared::TitlePosts`), and the
             // failures before it before any load.
-            let titled = match database.batch_title_parts(aligned(), utf8.is_some(), title_prefetch)
-            {
+            // Whether the batch posted it on the diagnostics (not for the archive alone).
+            let utf8_posted = utf8.as_ref().is_some_and(Posts::has_text);
+            let titled = match database.batch_title_parts(aligned(), utf8_posted, title_prefetch) {
                 Ok(titled) => titled,
                 Err(error) => return refused(outputs, done, warnings, error),
             };
@@ -4646,7 +4631,7 @@ fn read_batch_titles(
                     );
                     let titled = match failure.title_posts(
                         &database.db,
-                        utf8.is_some(),
+                        utf8.as_ref().is_some_and(Posts::has_text),
                         args.app().name(),
                     ) {
                         Ok(titled) => titled,

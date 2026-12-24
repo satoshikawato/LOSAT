@@ -264,6 +264,210 @@ fn a_null_matrix_name_stops_the_epilog_after_its_label() {
     assert!(crate::report::ostream::is_report_write_failure(&error));
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280 (cited at
+// `write_gap_penalties`)
+// The `Gap Penalties` line of the epilog of formats 0-4: the existence cost as an `int`, the
+// extension as the stream writes a double, which takes its exponent form from 1000000 on. NCBI
+// BLAST+ 2.17.0 (blastn -db tests/db_search/taxfilter/tfn, -task blastn, dc-megablast and
+// megablast -no_greedy, the same gap open and extension costs): 999999 writes `Extension:
+// 999999`, 1000000 `Extension: 1e+06`, 1234567 `Extension: 1.23457e+06`, 2147483647
+// `Extension: 2.14748e+09`, each with the existence cost whole (rows `db.gpx.*` for 1000000,
+// 1234567 and 2147483647, a probe for 999999). BLASTN's, BLASTP's and BLASTX's epilogs write the
+// line alike (the protein programs take only the costs of their matrix's table, all below
+// 1000000), and BLASTN's half number of a zero extension cost is written as `2.5`.
+#[test]
+fn the_gap_extension_is_written_as_the_stream_writes_a_double() {
+    let blastn_report = |gap_open: i32, gap_extend: i32| BlastnPairwiseReport {
+        intro: BlastnIntro {
+            megablast: false,
+            indexed_megablast: false,
+            matrix_only: false,
+        },
+        database_name: b"tfn".to_vec(),
+        database_num_sequences: 16,
+        database_total_letters: 10_937,
+        database: None,
+        reward: 1,
+        penalty: -2,
+        gap_open,
+        gap_extend,
+        zero_gap_extension_formula: true,
+        window_size: 0,
+        gapped: true,
+        num_descriptions: 500,
+        num_alignments: 250,
+        unsearched: Vec::new(),
+        epilog: true,
+        parsed_subjects: Vec::new(),
+        subject_sources: Vec::new(),
+        subject_oids: None,
+        ancillary: None,
+    };
+    let protein_report = |gap_open: i32, gap_extend: i32| BlastpPairwiseReport {
+        version: "2.17.0+".into(),
+        database_name: b"d".to_vec(),
+        database_num_sequences: 1,
+        database_total_letters: 10,
+        matrix_name: Some("BLOSUM62".into()),
+        gap_open,
+        gap_extend,
+        word_threshold: 11.0,
+        window_size: 40,
+        gapped_karlin: Default::default(),
+        gumbel: None,
+        gapped: true,
+        show_linked_set_size: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        ancillary: None,
+    };
+    let blastx_options = BlastxPairwiseOptions {
+        word_threshold: 12.0,
+        gapped: true,
+        sum_stats: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        subject_mapper: false,
+    };
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    for (gap_open, gap_extend, line) in [
+        (11, 1, "Gap Penalties: Existence: 11, Extension: 1\n"),
+        (
+            999_999,
+            999_999,
+            "Gap Penalties: Existence: 999999, Extension: 999999\n",
+        ),
+        (
+            1_000_000,
+            1_000_000,
+            "Gap Penalties: Existence: 1000000, Extension: 1e+06\n",
+        ),
+        (
+            5,
+            1_000_000,
+            "Gap Penalties: Existence: 5, Extension: 1e+06\n",
+        ),
+        (
+            1_234_567,
+            1_234_567,
+            "Gap Penalties: Existence: 1234567, Extension: 1.23457e+06\n",
+        ),
+        (
+            i32::MAX,
+            i32::MAX,
+            "Gap Penalties: Existence: 2147483647, Extension: 2.14748e+09\n",
+        ),
+    ] {
+        let mut line_only = Vec::new();
+        write_gap_penalties(&mut line_only, gap_open, 2 * i64::from(gap_extend)).unwrap();
+        assert_eq!(text(line_only), line);
+
+        let mut blastn = Vec::new();
+        write_blastn_final_footer(&mut blastn, &blastn_report(gap_open, gap_extend), false)
+            .unwrap();
+        assert!(
+            text(blastn).ends_with(&format!("\nMatrix: blastn matrix 1 -2\n{line}")),
+            "blastn {gap_extend}"
+        );
+
+        let report = protein_report(gap_open, gap_extend);
+        let mut blastp = Vec::new();
+        write_blastp_final_footer(&mut blastp, &report, None, false).unwrap();
+        assert!(
+            text(blastp).ends_with(&format!(
+                "\nMatrix: BLOSUM62\n{line}Neighboring words threshold: 11\n\
+                 Window for multiple hits: 40\n"
+            )),
+            "blastp {gap_extend}"
+        );
+        let mut blastx = Vec::new();
+        write_blastx_epilog(&mut blastx, &report, &blastx_options, None, false).unwrap();
+        assert!(
+            text(blastx).ends_with(&format!(
+                "\nMatrix: BLOSUM62\n{line}Neighboring words threshold: 12\n\
+                 Window for multiple hits: 40\n"
+            )),
+            "blastx {gap_extend}"
+        );
+    }
+
+    // BLASTN's zero extension cost: the reward less twice the penalty, halved (NCBI BLAST+
+    // 2.17.0, -task megablast -gapopen 0 -gapextend 0: `Extension: 2.5`).
+    let mut zero = Vec::new();
+    write_blastn_final_footer(&mut zero, &blastn_report(0, 0), false).unwrap();
+    assert!(text(zero).ends_with("\nGap Penalties: Existence: 0, Extension: 2.5\n"));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280 (cited at
+// `write_gap_penalties`)
+// The extension of the `Gap Penalties` line, a whole or half number, is written from its exact
+// digits (`g_of_halves`) as the stream writes its double: below 1000000 a whole number is its
+// digits, from 1000000 on the exponent form of 6 significant digits, rounded to the nearest and
+// a tie to the even digit as glibc's `printf` rounds (the texts below are glibc 2.39's `%g`
+// of the same doubles; 999999, 1000000, 1234567, 2147483647 and 2.5 are also
+// NCBI BLAST+ 2.17.0's, `the_gap_extension_is_written_as_the_stream_writes_a_double`). A half
+// number up to 2^52 is exact as a double, whose `cpp_default_double` is the same text: every
+// half number up to 50000, the 2001 around each power of ten from 10^5 to 10^15 and pseudo-random
+// ones of every magnitude up to 2^52, with their negatives.
+#[test]
+fn a_half_number_is_written_from_its_digits_as_the_stream_writes_its_double() {
+    let text = |halves: i64| String::from_utf8(g_of_halves(halves).bytes().to_vec()).unwrap();
+    for (halves, line) in [
+        (0, "0"),
+        (1, "0.5"),
+        (2, "1"),
+        (5, "2.5"),
+        (-5, "-2.5"),
+        (199_999, "99999.5"),
+        (200_001, "100000"),
+        (246_913, "123456"),
+        (246_915, "123458"),
+        (1_999_997, "999998"),
+        (1_999_998, "999999"),
+        (1_999_999, "1e+06"),
+        (2_000_000, "1e+06"),
+        (2_000_010, "1e+06"),
+        (2_000_030, "1.00002e+06"),
+        (2_469_130, "1.23456e+06"),
+        (2_469_134, "1.23457e+06"),
+        (2_469_150, "1.23458e+06"),
+        (19_999_970, "9.99998e+06"),
+        (19_999_990, "1e+07"),
+        (4_294_967_294, "2.14748e+09"),
+        (-4_294_967_296, "-2.14748e+09"),
+        (i64::MAX, "4.61169e+18"),
+        (i64::MIN, "-4.61169e+18"),
+    ] {
+        assert_eq!(text(halves), line, "{halves}");
+    }
+
+    let check = |halves: i64| {
+        for halves in [halves, -halves] {
+            assert_eq!(
+                text(halves),
+                cpp_default_double(halves as f64 / 2.0),
+                "{halves}"
+            );
+        }
+    };
+    (0..=100_000).for_each(check);
+    for power in 5..=15 {
+        let halves = 2 * 10i64.pow(power);
+        (halves - 1_000..=halves + 1_000).for_each(check);
+    }
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..50_000 {
+        let shift = 11 + next() % 53;
+        check((next() >> shift) as i64);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:642-649 (`s_SetFlags`,
 // cited at `report::query_anchored`) and c++/src/algo/blast/blastinput/blast_args.cpp:2980-2987
 // (cited at `PairwiseView::report_sort`).
@@ -449,7 +653,7 @@ fn heading_of(title: &[u8]) -> String {
         true,
         &[],
         None,
-        0,
+        (0, AlignIds::NONE),
         &[&hit],
         &[0],
         0..1,
@@ -1929,6 +2133,96 @@ fn html_rows_put_each_mask_of_the_rows_list_in_a_span() {
     assert!(HtmlRowMasks::new(None, 0).of(0).is_none());
 }
 
+// The query masks that a minus-strand BLASTN subject row of the same Seq-id takes (its columns
+// counted down from its high end, `LocRow::of_ends`), on rows that `-line_length 13` splits: a
+// mask across the line break is in lower case on both lines and under `-html` in a span on each
+// (the first line's, which runs past the line, closes at its last letter: `mask_span`,
+// `write_styled`), and the subject row's positions count down across the break. As in NCBI BLAST+
+// 2.17.0's rows bfml_g_0_ll13 and bfml_g_0_html_ll13 of tests/blast_formatter (line RG-KB item
+// bf-minus-loc, review round 1 LOW-3).
+#[test]
+fn a_minus_subject_rows_masks_cross_a_line_break() {
+    use crate::report::query_anchored::LocRow;
+    // Query positions 11..=31, subject positions 71 down to 51 (0-based 70..=50): 75..=66 are
+    // columns 0..=4, 59..=55 columns 11..=15 (across the break after column 12), 52..=45 columns
+    // 18..=20.
+    let (query, subject) = ("ACGTACGTACGTACGTACGTA", "TACGTAACGTACGTACGTACG");
+    let mut masks = crate::report::query_anchored::HspMasks::default();
+    masks.set_row(
+        0,
+        0,
+        LocRow::of_ends(query.as_bytes(), |_: usize| true, (11, 31), 1),
+        Some(LocRow::of_ends(
+            subject.as_bytes(),
+            |_: usize| true,
+            (71, 51),
+            1,
+        )),
+        [(45, 52, 0), (55, 59, 0), (66, 75, 0)],
+    );
+    let mut lowered = query.as_bytes().to_vec();
+    masks.lower_row(0, &mut lowered);
+    let lowered = String::from_utf8(lowered).unwrap();
+    assert_eq!(lowered, "acgtaCGTACGtacgtACgta");
+    let hit = Hit {
+        length: 21,
+        q_start: 11,
+        q_end: 31,
+        s_start: 71,
+        s_end: 51,
+        query_frame: -1,
+        gap_info: None,
+        ..make_hit()
+    };
+    let config = PairwiseConfig {
+        program: "blastn".into(),
+        line_length: 13,
+        ..PairwiseConfig::default()
+    };
+    let rows = |masks: Option<&crate::report::query_anchored::HspMasks>| {
+        let mut output = Vec::new();
+        write_alignment_with_sequences(
+            &mut output,
+            &hit,
+            &lowered,
+            subject,
+            Default::default(),
+            masks,
+            &config,
+            &PlainRows,
+        )
+        .unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let of_label = |text: &str, label: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| line.starts_with(label))
+            .map(String::from)
+            .collect()
+    };
+    let text = rows(None);
+    assert_eq!(
+        of_label(&text, "Query"),
+        ["Query  11  acgtaCGTACGta  23", "Query  24  cgtACgta  31"]
+    );
+    assert_eq!(
+        of_label(&text, "Sbjct"),
+        ["Sbjct  71  TACGTAACGTACG  59", "Sbjct  58  TACGTACG  51"]
+    );
+    const OPEN: &str = "<font color=\"#000000\">";
+    const CLOSE: &str = "</font>";
+    let html = rows(Some(&masks));
+    assert_eq!(
+        of_label(&html, "Query"),
+        [
+            format!("Query  11  {OPEN}acgta{CLOSE}CGTACG{OPEN}ta{CLOSE}  23"),
+            format!("Query  24  {OPEN}cgt{CLOSE}AC{OPEN}gta{CLOSE}  31"),
+        ]
+    );
+    // The spans are all that `-html` adds.
+    assert_eq!(html.replace(OPEN, "").replace(CLOSE, ""), text);
+}
+
 // Line PS item PS7c (review B3): the HSP whose values the description table and `-sorthits`'
 // identity show is the first that raises the highest bit score from 0 (`GetSeqAlignSetCalcParams`):
 // a first HSP of a NaN or negative bit score does not hide a later one above 0, and a subject
@@ -2019,7 +2313,7 @@ fn later_part_html_posts_wait_for_first_shown_hsp_with_class_n() {
                 false,
                 &[],
                 Some(&[0]),
-                0,
+                (0, AlignIds::NONE),
                 &hits,
                 &indices,
                 part.clone(),
@@ -2140,7 +2434,7 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
                     false,
                     &[],
                     Some(&[0]),
-                    0,
+                    (0, AlignIds::NONE),
                     &hits,
                     &indices,
                     part.clone(),
@@ -2153,7 +2447,7 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
                 write_subject_alignments_part(
                     &mut out,
                     None,
-                    0,
+                    (0, AlignIds::NONE),
                     &[],
                     b"a0_r2",
                     false,
@@ -2296,6 +2590,182 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
         true,
     )
     .unwrap();
+}
+
+/// A database report that blast_formatter could not convert (`PairwiseConfig::unconverted`, so
+/// every program's `-html` Dense-segs read the subjects' Seq-id texts,
+/// `QuerySections::alignment_id_texts`) whose subject 0 has the parsed id `gb|AB000001.1|` and
+/// whose subject 1 (OID 9) none: the texts of both as NCBI's Seq-align ids give them
+/// (`IdTextsDatabase::check`). Also `psiblast_round`'s test.
+pub(super) struct IdTextsDatabase {
+    pub(super) config: PairwiseConfig,
+    pub(super) report: BlastpPairwiseReport,
+    pub(super) database: PairwiseDatabase,
+    pub(super) parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>,
+    pub(super) oids: [u32; 2],
+    pub(super) loads: crate::report::db_subject::HitLoads,
+}
+
+impl IdTextsDatabase {
+    pub(super) fn new() -> Self {
+        let exception = crate::ncbi_exception::NcbiException::new(
+            crate::ncbi_exception::ThrowSite::generated("eTest"),
+            "unconverted",
+        );
+        let accession = crate::seqid::model::TextseqId {
+            accession: Some(b"AB000001".to_vec()),
+            version: Some(1),
+            ..Default::default()
+        };
+        IdTextsDatabase {
+            config: PairwiseConfig {
+                unconverted: Some(Box::new(exception)),
+                ..Default::default()
+            },
+            report: BlastpPairwiseReport {
+                version: String::new(),
+                database_name: Vec::new(),
+                database_num_sequences: 2,
+                database_total_letters: 600,
+                matrix_name: Some("BLOSUM62".into()),
+                gap_open: 11,
+                gap_extend: 1,
+                word_threshold: 11.0,
+                window_size: 40,
+                gapped_karlin: Default::default(),
+                gumbel: None,
+                gapped: true,
+                show_linked_set_size: false,
+                num_descriptions: 500,
+                num_alignments: 250,
+                ancillary: None,
+            },
+            database: PairwiseDatabase::new(Vec::new()),
+            parsed: vec![
+                Some(Arc::new(
+                    crate::report::db_subject::ParsedSubject::no_bioseq(
+                        crate::seqid::ParsedSeqId::Genbank(accession),
+                    ),
+                )),
+                None,
+            ],
+            oids: [5, 9],
+            loads: crate::report::db_subject::HitLoads::default(),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2145-2154
+    /// `GetSeqIdString` without and with the version of each subject's Seq-align id: the parsed
+    /// `AB000001` and `AB000001.1`, the general id `BL_ORD_ID:9` (no version) of the sequence
+    /// without parsed Seq-ids.
+    pub(super) fn check(
+        &self,
+        program: &str,
+        sections: &impl crate::report::x_pairwise_par::QuerySections,
+    ) {
+        let texts = |a: &[u8], b: &[u8]| Some([a.to_vec(), b.to_vec()]);
+        assert_eq!(
+            sections.alignment_id_texts(0),
+            texts(b"AB000001", b"AB000001.1"),
+            "{program}"
+        );
+        assert_eq!(
+            sections.alignment_id_texts(1),
+            texts(b"BL_ORD_ID:9", b"BL_ORD_ID:9"),
+            "{program}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
+// The `-html` Dense-segs of an unconverted blast_formatter report pass over a subject by its
+// Seq-align id's texts (`html_links_densegs`): every program reads them of the database's
+// subjects as BLASTN and TBLASTN do, a sequence without parsed Seq-ids `BL_ORD_ID:<oid>` (not
+// `Subject_N`) and, for BLASTX, a parsed one its parsed id (BLASTX had read the `-subject`
+// records, none in a `-db` report). PSIBLAST's round: `psiblast_round`'s test. Line WQA D64-x5t.
+#[test]
+fn blastp_tblastx_blastx_id_texts_name_database_subjects_by_their_seq_align_ids() {
+    let fixture = IdTextsDatabase::new();
+    let IdTextsDatabase {
+        config,
+        report,
+        database,
+        parsed,
+        oids,
+        loads,
+    } = &fixture;
+    fixture.check(
+        "blastp",
+        &BlastpSections {
+            config,
+            queries: &[],
+            query_titles: &[],
+            report,
+            query_gapped_k: None,
+            database: Some(database),
+            parsed_subjects: parsed,
+            subject_sources: &[],
+            subject_oids: Some(oids),
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads,
+            found: FoundRecords::default(),
+        },
+    );
+    let tblastx_report = TblastxPairwiseReport {
+        database_name: Vec::new(),
+        database_num_sequences: 2,
+        database_total_letters: 600,
+        matrix_name: Some("BLOSUM62".into()),
+        word_threshold: 13.0,
+        window_size: 40,
+        num_descriptions: 500,
+        num_alignments: 250,
+        unsearched: Vec::new(),
+        epilog: false,
+        parsed_subjects: parsed.clone(),
+        subject_sources: Vec::new(),
+        subject_oids: Some(Arc::from(&oids[..])),
+        sum_stats: true,
+    };
+    fixture.check(
+        "tblastx",
+        &TblastxSections {
+            config,
+            queries: &[],
+            report: &tblastx_report,
+            database: Some(database),
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads,
+        },
+    );
+    let options = BlastxPairwiseOptions {
+        word_threshold: 12.0,
+        gapped: true,
+        sum_stats: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        subject_mapper: false,
+    };
+    let titles: [Arc<[u8]>; 2] = [Arc::from(&b"t0"[..]), Arc::from(&b"t1"[..])];
+    fixture.check(
+        "blastx",
+        &BlastxSections {
+            config,
+            options: &options,
+            queries: &[],
+            subject_labels: &[],
+            report,
+            query_gapped_k: None,
+            database: Some((database, &titles, parsed, &[], Some(oids))),
+            records_parsed: &[],
+            record_titles: &[],
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads,
+        },
+    );
 }
 
 // Review 1 of line DBID hr-2b, H-1 (probe `R/ad41/hr2br/bin/rprobe.py`, `blastp.F4n3.pf.1`): five
@@ -2834,4 +3304,85 @@ fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
         text.contains("Strand=Plus/Plus"),
         "blastn missing Strand: {text:?}"
     );
+}
+
+#[test]
+fn skipped_alignment_lines_name_each_seq_align_id_where_held() {
+    // NCBI BLAST+ 2.17.0 on an archive whose Seq-aligns of one run name `lcl|ab`, `lcl|AB`,
+    // `lcl|ab` (an untitled `lcl|ab` of a database): the lines in place of the alignments name
+    // `ab`, `AB`, `ab` (row 6hd_l81_0); a report that holds no ids names the subject's.
+    use crate::seqid::model::ObjectId;
+    let local = |text: &[u8]| crate::seqid::ParsedSeqId::Local(ObjectId::Str(text.to_vec()));
+    let held = [(0u32, local(b"ab")), (1, local(b"AB")), (2, local(b"ab"))];
+    let lines = |align_ids: AlignIds<'_>| {
+        let mut out = Vec::new();
+        for hsp in 0..3 {
+            write_skipped_alignment(&mut out, (align_ids, hsp), b"subject").unwrap();
+        }
+        String::from_utf8(out).unwrap()
+    };
+    let line = |id: &str| {
+        format!("Sequence with id {id} no longer exists in database...alignment skipped\n")
+    };
+    assert_eq!(
+        lines(AlignIds(&held)),
+        [line("ab"), line("AB"), line("ab")].concat()
+    );
+    assert_eq!(lines(AlignIds::NONE), line("subject").repeat(3));
+    // A stretch of equal ids is held once, by its first HSP.
+    let stretch = [(0u32, local(b"ab")), (2, local(b"AB"))];
+    assert_eq!(
+        lines(AlignIds(&stretch)),
+        [line("ab"), line("ab"), line("AB")].concat()
+    );
+}
+
+// NCBI 2.17.0 (manifest row db.hlb.px.self.0: psiblast -parse_deflines -phi_pattern
+// tests/fixtures/phi/nglst.pat with tests/db_search/hlbpx/q65.faa as query and subject, outfmt
+// 0) puts the pattern row below the Sbjct row too where the subject's Seq-id matches the query's
+// (`x_GetQueryFeatureList` tests every row, `x_DisplayRowDataSet` writes a subject row's feature
+// after it); a subject of another Seq-id has the query's row alone.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4352
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1534-1537
+#[test]
+fn a_phi_blast_subject_of_the_query_s_seq_id_has_its_own_pattern_row() {
+    use super::psiblast_round::phi_round::PatternRow;
+    let letters = "SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRIISKYSG";
+    let hit = Hit {
+        length: 65,
+        q_start: 1,
+        q_end: 65,
+        s_start: 1,
+        s_end: 65,
+        ..make_hit()
+    };
+    let rows = |subject_matches| {
+        let mut output = Vec::new();
+        write_alignment_with_sequences(
+            &mut output,
+            &hit,
+            letters,
+            letters,
+            Default::default(),
+            None,
+            &PairwiseConfig::default(),
+            &PatternRow {
+                from: 30,
+                to: 34,
+                subject_matches,
+            },
+        )
+        .unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let pattern = format!("pattern{}*****{}\n", " ".repeat(36), " ".repeat(25));
+    let first = &letters[..60];
+    let query = format!("Query    1   {first}  60\n             {first}\n");
+    let subject = format!("Sbjct    1   {first}  60\n");
+    let second = "\nQuery    61  SKYSG  65\n             SKYSG\nSbjct    61  SKYSG  65\n\n";
+    assert_eq!(
+        rows(true),
+        format!("{pattern}{query}{subject}{pattern}{second}")
+    );
+    assert_eq!(rows(false), format!("{pattern}{query}{subject}{second}"));
 }

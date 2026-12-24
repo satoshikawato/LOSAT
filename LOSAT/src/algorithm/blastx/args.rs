@@ -178,9 +178,9 @@ pub struct BlastxArgs {
     pub(crate) strategy: Option<crate::report::archive::strategy::StrategyExport>,
     /// The `[BLAST] BLASTDB` setting through which a `-subject` search's tabular reports look for
     /// the taxonomy database (`common::database::subject_taxonomy`), which a search of records of
-    /// the library (`api::run`) reads from the call's application settings when a report looks
-    /// every taxid up; `None` elsewhere (the command line passes its settings, LOSAT Web has no
-    /// files). Not a public option.
+    /// the library (`api::run`) or of LOSAT Web (`web/adapter`) takes from its run's application
+    /// settings (`api::start::give_subject_taxdb`); `None` on the command line, which passes its
+    /// settings. Not a public option.
     pub taxdb_setting: Option<crate::algorithm::common::database::TaxdbSetting>,
     /// The settings by which a search of the library or of LOSAT Web looks up the file of an
     /// unknown matrix (`ResolvedOptions::find_matrix_file`), from its run's application start: set
@@ -632,8 +632,8 @@ pub struct ResolvedOptions {
     /// Whether `taxdb.bti` is on NCBI's search path, for a `tabular` field list that shows a
     /// plural name of the taxonomy database (its formatters warn without it) or the organism
     /// report; set where the command line asks (`native::run`; `-db`: the database's search
-    /// path, `-subject`: NCBI's, `common::database::subject_taxonomy`), by the library's searches
-    /// too. False otherwise, and in LOSAT Web, which has no files.
+    /// path, `-subject`: NCBI's, `common::database::subject_taxonomy`), by the searches of the
+    /// library and of LOSAT Web too (with their run's settings). False otherwise.
     pub taxdb_found: bool,
     /// The taxonomy database of a `-subject` search's organism report (outfmt 18), set with
     /// `taxdb_found` (`common::database::SubjectTaxdb`); `None` otherwise.
@@ -649,9 +649,9 @@ pub struct ResolvedOptions {
     /// RPSTBLASTN's search (`BlastxArgs::rpstblastn`): the run is RPSTBLASTN's, whose reports name
     /// it; `None` in every BLASTX run.
     pub(crate) rpstblastn: Option<std::sync::Arc<dyn RpsTblastnSearch>>,
-    /// The database masking as the formatter resolved it (`DbMaskOption::resolve`, in
-    /// `native::run` and `local::run_local_database`; series NP, M4b); `None` before, and for a
-    /// search without it.
+    /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `native::run` and
+    /// `local::run_local_database`; series NP, M4b); `None` before, and for a search without it.
     pub db_mask: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// The running application (`BlastxArgs::app`): its names prefix the run's diagnostics
     /// (`app_name`) and are those of LOSAT's refusals (`ProgramName::refusal`, `Program::name`).

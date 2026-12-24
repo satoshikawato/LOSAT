@@ -49,6 +49,11 @@ pub struct PsiblastArgs {
     /// The ids of the search's records under `-parse_deflines`: the library's reading
     /// (`api::set_id_scope`), carried to blastp's arguments (`into_blastp_args`).
     pub id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// The application settings through which a `-subject` search's reports look for the
+    /// taxonomy database: a search of records of the library or of LOSAT Web
+    /// (`api::start::give_subject_taxdb`), carried to blastp's arguments (`into_blastp_args`,
+    /// `BlastpArgs::taxdb_setting`); `None` on the command line. Not a public option.
+    pub taxdb_setting: Option<crate::algorithm::common::database::TaxdbSetting>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:234-238
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:303-307
     // psiblast's arguments include `CGenericSearchArgs` (psiblast_args.cpp:66-67). The value is
@@ -189,7 +194,7 @@ pub struct PsiblastArgs {
     /// library's query batches, none in the later ones (`api::batches`).
     pub pssm_check: crate::algorithm::psiblast::pssm::PssmCheckScope,
     /// Where the run's PSSM files go (`PsiblastPssmOptions::run_files`): the file system, but in
-    /// the rerun of a joined archive, which keeps none (`api::archive_rerun::rerun_command`). Not
+    /// the rerun of a joined archive, which keeps none (`api::alone::rerun_command`). Not
     /// a public option.
     pub(crate) pssm_run_files: crate::report::run_files::RunFiles,
 }
@@ -214,6 +219,7 @@ impl PsiblastArgs {
             html: args.flag("html"),
             parse_deflines: args.flag("parse_deflines"),
             id_scope: None,
+            taxdb_setting: None,
             searchsp: args.given_option("searchsp")?,
             sum_stats: args.given_option("sum_stats")?,
             evalue: args.given_option("evalue")?,
@@ -357,7 +363,7 @@ impl PsiblastArgs {
             strategy: None,
             request_inputs,
             app: BlastpApp::Psiblast,
-            taxdb_setting: None,
+            taxdb_setting: self.taxdb_setting,
             matrix_search: None,
             db_handler_writes: Default::default(),
             inclusion_ethresh: Some(self.inclusion_ethresh),

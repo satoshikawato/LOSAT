@@ -1339,18 +1339,60 @@ fn the_handles_of_every_text_tree_are_kept_only_for_a_name_lookup_of_a_database(
         seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
     };
     let located = |text: &str| [QueryEntry::unresolved(&id(text), false, false)];
-    assert!(load_names(true, &located("pir|AB12|"), &[], &[]));
-    assert!(load_names(true, &located("prf|AB12|"), &[], &[]));
-    assert!(!load_names(false, &located("pir|AB12|"), &[], &[]));
-    assert!(!load_names(true, &located("pir|ABCDE12|"), &[], &[]));
-    assert!(!load_names(true, &located("lcl|zzq"), &[], &[]));
-    assert!(!load_names(true, &located("gb|AB12|"), &[], &[]));
-    assert!(!load_names(true, &[], &[], &[]));
+    // (No Seq-align: the reader's fact decides nothing.)
+    let names = |database, queries: &[QueryEntry<'_>]| {
+        load_names(database, queries, &[], &[], SeqIdsRead::ANY)
+    };
+    assert!(names(true, &located("pir|AB12|")));
+    assert!(names(true, &located("prf|AB12|")));
+    assert!(!names(false, &located("pir|AB12|")));
+    assert!(!names(true, &located("pir|ABCDE12|")));
+    assert!(!names(true, &located("lcl|zzq")));
+    assert!(!names(true, &located("gb|AB12|")));
+    assert!(!names(true, &[]));
     let queries = located("pir|AB12|");
     let open = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), true);
     assert!(open.keeps_handles());
     let shut = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
     assert!(!shut.keeps_handles());
+}
+
+/// Line RG-KB item 12i-d2: `load_names` walks the Seq-aligns' ids where the reader saw a `pir` or
+/// `prf` Seq-id in their object (`SeqIdsRead`, `ObjectStream::seq_ids_read`): a Seq-align of a
+/// subject `pir|AB12|` asks the handles, read alone or after an object without one (whose
+/// reader's fact skips the walk, as none of its ids is one), and one of `gb|AB12|` does not.
+#[test]
+fn load_names_walks_the_seq_aligns_where_the_reader_saw_a_pir_or_prf_id() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_text_reader::SliceSource;
+    use crate::report::serial::asn_types::read::ObjectStream;
+    use crate::report::serial::asn_types::table::named;
+    let align = |subject: &str| {
+        format!(
+            "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, \
+             ids {{ local str \"Query_1\", {subject} }}, starts {{ 0, 0 }}, lens {{ 10 }} }} }}\n"
+        )
+    };
+    let text = [
+        align("gb { accession \"AB12\" }"),
+        align("pir { accession \"AB12\" }"),
+        align("prf { accession \"AB12\" }"),
+    ]
+    .concat();
+    let mut stream = ObjectStream::text(SliceSource::new(text.as_bytes()), Names::TEST);
+    let mut asks = Vec::new();
+    for _ in 0..3 {
+        let value = stream.read_object(named::SEQ_ALIGN).0.expect("a Seq-align");
+        let seen = stream.seq_ids_read();
+        let alignments = [V::new(named::SEQ_ALIGN, &value)];
+        let names = load_names(true, &[], &[0..1], &alignments, seen);
+        assert_eq!(
+            names,
+            load_names(true, &[], &[0..1], &alignments, SeqIdsRead::ANY)
+        );
+        asks.push((seen.pir_or_prf(), names));
+    }
+    assert_eq!(asks, [(false, false), (true, true), (true, true)]);
 }
 
 // NCBI's formatter adds each query Bioseq to its scope alone (`Queries::bioseqs`), so the taxid

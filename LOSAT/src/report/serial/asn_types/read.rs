@@ -409,6 +409,36 @@ fn update<I: Input>(inp: I, class: u16, member: &'static Member) -> Read<Value> 
     (value.map_err(ReadError::from), reader.posts.sink)
 }
 
+/// What the reader saw of the Seq-ids that it kept in an object (`ObjectStream::seq_ids_read`): a
+/// reader of the object that looks for a Seq-id of one kind among those of a part of it asks this
+/// first, and walks that part only where the object holds one of that kind. Its one producer is
+/// the reader's Seq-id value (`TypedReader::shared_id`), so that it holds for every Seq-id value
+/// of the object: an object read in another way, or made, has [`SeqIdsRead::ANY`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SeqIdsRead {
+    /// Whether a Seq-id kept is a `pir` or `prf` Seq-id (`ParsedSeqId::Pir`, `ParsedSeqId::Prf`).
+    pir_or_prf: bool,
+}
+
+impl SeqIdsRead {
+    /// The fact of an object whose Seq-ids no reader saw: any kind may be there.
+    pub(crate) const ANY: SeqIdsRead = SeqIdsRead { pir_or_prf: true };
+    /// The fact of an object without Seq-ids, before its first one is read.
+    const NONE: SeqIdsRead = SeqIdsRead { pir_or_prf: false };
+
+    /// Notes the Seq-id `id`, kept in the object.
+    fn note(&mut self, id: &ParsedSeqId) {
+        self.pir_or_prf |= matches!(id, ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_));
+    }
+
+    /// Whether a Seq-id of the object can be a `pir` or `prf` Seq-id: when not, none is (a lookup
+    /// of the object's ids that only such an id makes, `seqid::relation::asks_name_blockers`,
+    /// needs no walk of them).
+    pub(crate) fn pir_or_prf(self) -> bool {
+        self.pir_or_prf
+    }
+}
+
 /// Objects one after another from one input (`ObjectStream::read_object`), each read by a new
 /// state of NCBI's stream at the byte after the last one the object before it took (NCBI gives the
 /// bytes its stream did not use back when an object ends, `CIStreamBuffer::Close`,
@@ -600,6 +630,11 @@ impl<I: Input> ObjectStream<I> {
         self.reader.null_element
     }
 
+    /// What the reader saw of the Seq-ids kept in the last object read (`read_object`).
+    pub(crate) fn seq_ids_read(&self) -> SeqIdsRead {
+        self.reader.seq_ids
+    }
+
     /// Enables single-pass detection of `AutodefOptions` `User-object` descriptors inside
     /// `CSeq_descr::PostRead` for subsequent [`read_object`](Self::read_object) calls.
     ///
@@ -730,6 +765,9 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>, C: Classes = No
     /// element stated as `NULL`, `next_element`): when not, no part of it holds one
     /// (`view::V::holds_null_element` is false for each, `ObjectStream::null_element_read`).
     null_element: bool,
+    /// What the reader saw of the Seq-ids kept in the object being read (`shared_id`,
+    /// `ObjectStream::seq_ids_read`).
+    seq_ids: SeqIdsRead,
     /// Whether `CSeq_descr::PostRead` notes any `AutodefOptions` `User-object` in the object being
     /// read (`ObjectStream::track_autodef` / `ObjectStream::saw_autodef`).
     track_autodef: bool,
@@ -1396,6 +1434,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
             outer: None,
             open: Vec::new(),
             null_element: false,
+            seq_ids: SeqIdsRead::NONE,
             track_autodef: false,
             saw_autodef: false,
             utf8_once: Utf8TagOnce::default(),
@@ -1443,6 +1482,7 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
         self.held_elements.clear();
         self.recent_ids = [None, None];
         self.null_element = false;
+        self.seq_ids = SeqIdsRead::NONE;
         self.saw_autodef = false;
         self.root = NO_TYPE;
     }
@@ -1610,10 +1650,13 @@ impl<I: Input, P: PostSink, C: Classes> TypedReader<I, P, C> {
     /// its query and subject in each segment (a Std-seg in its `ids` and in each `loc`, a
     /// Dense-seg in its `ids`), each segment one after the other: the object holds each Seq-id
     /// once, where a Seq-id each took 30 % of a tblastx archive's object (line RG-F3, item M-F3).
+    /// A new one is noted in the object's [`SeqIdsRead`] (a shared one was, as the last two are
+    /// the object's own: `start_object`).
     fn shared_id(&mut self, id: ParsedSeqId) -> Arc<ParsedSeqId> {
         if let Some(seen) = self.recent_ids.iter().flatten().find(|seen| ***seen == id) {
             return Arc::clone(seen);
         }
+        self.seq_ids.note(&id);
         let id = Arc::new(id);
         let [newest, _] = std::mem::take(&mut self.recent_ids);
         self.recent_ids = [Some(Arc::clone(&id)), newest];

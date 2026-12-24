@@ -944,10 +944,10 @@ fn a_hit_described_by_another_line_than_its_subjects_is_refused() {
         },
         SubjectSource::NoBioseq(kcd8_gi_subject()),
     ];
-    assert!(refuse_hit_of_another_line(&[0, 0], &[&pir, &local], &sources, false).is_err());
-    assert!(refuse_hit_of_another_line(&[0], &[&local], &sources, false).is_err());
-    assert!(refuse_hit_of_another_line(&[0, 1], &[&pir, &local], &sources, false).is_ok());
-    assert!(refuse_hit_of_another_line(&[1, 0], &[&local, &pir], &sources, false).is_ok());
+    assert!(refuse_other_lines(&[0, 0], &[&pir, &local], &sources, false).is_err());
+    assert!(refuse_other_lines(&[0], &[&local], &sources, false).is_err());
+    assert!(refuse_other_lines(&[0, 1], &[&pir, &local], &sources, false).is_ok());
+    assert!(refuse_other_lines(&[1, 0], &[&local, &pir], &sources, false).is_ok());
     let by_local = ParsedSubject::of_seq_align_id(
         DeflineSet {
             deflines: vec![
@@ -964,8 +964,8 @@ fn a_hit_described_by_another_line_than_its_subjects_is_refused() {
         ordinal: 0,
         header: ReportedHeader::Parsed(Arc::new(by_local)),
     }];
-    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &name], &of_local, false).is_ok());
-    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &pir], &of_local, false).is_err());
+    assert!(refuse_other_lines(&[0, 0], &[&local, &name], &of_local, false).is_ok());
+    assert!(refuse_other_lines(&[0, 0], &[&local, &pir], &of_local, false).is_err());
     // Rows kb12id2_al10_np0: one line, which does not hold the second id `pir|ABCDE12|`: NCBI's
     // `GetDisplayIds` takes that last line for it too, with the GI 0, so both hits show the line
     // `ABCDE12 other loc`; a GI of the line, which `-show_gis` and `-html` show, is the first
@@ -986,13 +986,11 @@ fn a_hit_described_by_another_line_than_its_subjects_is_refused() {
     };
     let without_gi = of_one_line(vec![local.clone(), id("gb||ABCDE12")]);
     for gi_shown in [false, true] {
-        assert!(
-            refuse_hit_of_another_line(&[0, 0], &[&local, &other], &without_gi, gi_shown).is_ok()
-        );
+        assert!(refuse_other_lines(&[0, 0], &[&local, &other], &without_gi, gi_shown).is_ok());
     }
     let with_gi = of_one_line(vec![id("gi|7"), local.clone(), id("gb||ABCDE12")]);
-    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &other], &with_gi, false).is_ok());
-    assert!(refuse_hit_of_another_line(&[0, 0], &[&local, &other], &with_gi, true).is_err());
+    assert!(refuse_other_lines(&[0, 0], &[&local, &other], &with_gi, false).is_ok());
+    assert!(refuse_other_lines(&[0, 0], &[&local, &other], &with_gi, true).is_err());
 }
 
 fn kcd8_gi_subject() -> Arc<ParsedSubject> {

@@ -3987,14 +3987,21 @@ pub(crate) mod tests {
                 &std::fs::read(format!("{root}/tests/fixtures/outfmt0/{id}.err"))
                     .unwrap_or_default(),
             );
-            // The run's other formats (outfmt 0, 6 and 7 and the archive, `outputs`), in the order
-            // in which it writes them (`search_groups`: those above 4 first, the archive last of
-            // them, then those up to 4), add to stream 3 the lines of their formatting handler that
-            // it does not hold yet (`search_all`, `Diagnostics::warnings`): the CLI's `-sorthsps`
-            // line of a format other than 0 and its `-num_descriptions`, `-line_length` and
-            // `-sorthits` lines of a format above 4 (`handler_warnings`, blast_args.cpp:2947-2989),
-            // which the argv's own standard error holds only where its format warns of them too,
-            // as `a_completed_run_gives_the_argv_s_standard_error_first` pins it.
+            // The run's other formats (outfmt 0, 6 and 7 and the archive, `outputs`) add to stream
+            // 3 the lines of their formatting handler that it does not hold yet (`search_all`,
+            // `Diagnostics::warnings`): the CLI's `-num_descriptions`, `-line_length` and
+            // `-sorthits` lines of a format above 4, its `Examining 5 or more matches` line of a
+            // format whose hit list size is below 5 and its `-sorthsps` line of a format other
+            // than 0 (`handler_warnings`, blast_args.cpp:2947-2989), which the argv's own standard
+            // error holds only where its format warns of them too, as
+            // `a_completed_run_gives_the_argv_s_standard_error_first` pins it. Here those of the
+            // formats above 4 come first (the archive last of them), then the archive's posts,
+            // then those of format 0. `search_all` adds them search by search, the argv's own
+            // first (`once(own).chain(others)`), each search's formats above 4 before format 0
+            // (`search_groups`): the same order, except that format 0's lines come before those of
+            // a later search where format 0 shares a search with the argv's format or with a
+            // format above 4 (`hit_list_size`); there format 0's one line, the few-matches line, is
+            // held already, as the format before it in that search has the same hit list size.
             let (program, command, requested) = parse_run(&words).unwrap();
             let others: Vec<Output> = outputs(program, &requested)
                 .into_iter()

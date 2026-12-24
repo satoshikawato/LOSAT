@@ -2110,7 +2110,8 @@ const X_CLAIM_SPINS: u32 = 1 << 12;
 // caller waits for the parts others still run without taking other work of the pool (a part is
 // short, and a job taken while waiting, such as another batch's search, could hold the caller far
 // longer than the part; the scope's own wait at its end, for a helper that claimed nothing, can
-// still run one). A part that panics still counts as ended, and the scope raises its panic.
+// still run one). A part that panics still counts as ended, and the scope raises its panic. On a
+// build board (`x_clut_par.rs`) the parts are posted there instead, without tasks of the pool.
 /// `f(part)` for each part, its results in part order: the partitioned build of
 /// EXPERIMENT (LOSAT_X_BXBUILDPAR) and TBLASTN's lean build on a pool (`x_build_lean_in`).
 #[cfg(all(
@@ -2133,35 +2134,47 @@ fn x_claimed<T: Send, R: Send>(parts: Vec<T>, f: &(dyn Fn(T) -> R + Sync)) -> Ve
     let results: Vec<std::sync::Mutex<Option<R>>> =
         (0..n).map(|_| std::sync::Mutex::new(None)).collect();
     let (next, ended) = (AtomicUsize::new(0), AtomicUsize::new(0));
-    let work = || loop {
-        let i = next.fetch_add(1, Ordering::Relaxed);
-        if i >= n {
-            return;
-        }
-        let _ended = Ended(&ended);
-        let part = x_pool_lock(&slots[i])
-            .take()
-            .expect("each part claimed once");
-        let result = f(part);
-        *x_pool_lock(&results[i]) = Some(result);
-    };
-    rayon::in_place_scope(|scope| {
-        for _ in 1..n.min(rayon::current_num_threads()) {
-            scope.spawn(|_| work());
-        }
-        work();
-        let mut spins = 0u32;
-        while ended.load(Ordering::Acquire) < n {
-            // A part is short; past a bound the helper running it was likely preempted (more
-            // threads than CPUs), so give the CPU away instead of spinning through its timeslice.
-            if spins < X_CLAIM_SPINS {
-                spins += 1;
-                std::hint::spin_loop();
-            } else {
-                std::thread::yield_now();
+    // Returns whether it claimed a part.
+    let work = || {
+        let mut claimed = false;
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= n {
+                return claimed;
             }
+            claimed = true;
+            let _ended = Ended(&ended);
+            let part = x_pool_lock(&slots[i])
+                .take()
+                .expect("each part claimed once");
+            let result = f(part);
+            *x_pool_lock(&results[i]) = Some(result);
         }
-    });
+    };
+    // On a build board (BLASTX's flow across chunks, `x_clut_par.rs`) the parts go to the board's
+    // joiners, and the board waits for those that took one.
+    if !crate::algorithm::tblastx::lookup::compressed::x_clut_direct::x_take_on_board(&work) {
+        rayon::in_place_scope(|scope| {
+            for _ in 1..n.min(rayon::current_num_threads()) {
+                scope.spawn(|_| {
+                    work();
+                });
+            }
+            work();
+            let mut spins = 0u32;
+            while ended.load(Ordering::Acquire) < n {
+                // A part is short; past a bound the helper running it was likely preempted (more
+                // threads than CPUs), so give the CPU away instead of spinning through its
+                // timeslice.
+                if spins < X_CLAIM_SPINS {
+                    spins += 1;
+                    std::hint::spin_loop();
+                } else {
+                    std::thread::yield_now();
+                }
+            }
+        });
+    }
     results
         .into_iter()
         .map(|result| {

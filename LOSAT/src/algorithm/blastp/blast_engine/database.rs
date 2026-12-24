@@ -148,16 +148,17 @@ impl<V: Copy> BlockRecord<V> {
 /// (`ResolvedBlastpArgs::db`: the `-db` value without white space at its ends).
 pub(super) struct BlastpDatabase {
     db: SeqDb,
-    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
-    /// database: a total that is not positive reads the length of OID 0 there, the one read of
-    /// it (line RG T8n).
-    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of this run, opened at the first name asked for (outfmt 15 and 16,
     /// and the batches' prefetch of outfmt 0, 5, 6 and 7).
     taxdb: shared::TaxdbRun,
     /// The program that LOSAT's refusals name: BLASTP or PSIBLAST (`BlastpApp::name`).
     program: &'static str,
+    /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
+    /// the check of the database's Seq-ids, whose only effect here is LOSAT's refusal, and the
+    /// numbers the statistics read (`SeqDb::statistics`: a total that is not positive reads the
+    /// length of OID 0 there, line RG T8n).
+    formatter_reads: shared::FormatterReads,
     /// rpsblast: the search units of the database and their statistics, built once per run where
     /// the database opens (`rps_hooks::with_units`); `None` for every other search.
     rps_units: Option<crate::algorithm::rps_search::volumes::RpsUnits>,
@@ -549,7 +550,7 @@ impl BlastpDatabase {
                 // The checks above refuse every load that gives another record than the one that
                 // its call wrote (`HeldHitCheck`): a refused load (`HitLoad::Refused`), which gives
                 // the subject's own record, comes only where the call wrote that record too
-                // (`HeldHit::written` None, `db_subject::held_unordered`).
+                // (`HeldHit::written` None).
                 if making.is_some() && made.thrown.is_none() && HeldRecord::written(load) != kept {
                     return Err(refused(
                         "gives, where NCBI BLAST+ makes the held report of -outfmt 13 to 16, \
@@ -651,28 +652,33 @@ impl BlastpDatabase {
     }
 
     /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
-    /// with the command line's errors, which name `program`.
+    /// with the command line's errors, which name `program`. The formatter's opening of each name
+    /// and its reads are made too (`open_at_formatter`, `read_at_formatter`), as a search makes
+    /// them before it searches.
     #[cfg(test)]
     pub(super) fn open(
         name: impl AsRef<[u8]>,
         settings: &ApplicationSettings,
         program: &'static str,
     ) -> Result<Self> {
-        Self::open_restricted(
+        let database = Self::open_restricted(
             name.as_ref(),
             settings,
             program,
             None,
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
-            true,
-        )
+        )?;
+        database.open_at_formatter(None, program, None, None, &mut std::io::sink())?;
+        database.read_at_formatter()?;
+        Ok(database)
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
     /// line, and with the id of the database mask `mask` checked (`-db_soft_mask`,
     /// `-db_hard_mask`; series NP, M4b) (`shared::restrict_database`, whose warnings go to
-    /// `diagnostics`; the formatter's lines where the run makes one, `formatter`).
+    /// `diagnostics`). No name is opened again (`open_at_formatter`) and no header is read: the
+    /// search reads the first headers where NCBI makes its formatter (`read_at_formatter`).
     pub(super) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
@@ -680,36 +686,68 @@ impl BlastpDatabase {
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
-        formatter: bool,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Protein, settings, program)?;
-        // A database with parsed Seq-ids (line DBID): BLASTP (ID2a) and psiblast read it.
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            diagnostics,
-            settings,
-            program,
-            program,
-            formatter,
-        )?;
-        // The statistics, with the setup's read of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, program))?;
+        shared::restrict_database(&mut db, name, list, mask, diagnostics, program, program)?;
         Ok(Self {
             db,
-            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::default(),
             program,
+            formatter_reads: shared::FormatterReads::of(settings),
             rps_units: None,
             rps_state: Default::default(),
             finds_before: Default::default(),
             shown_before: Default::default(),
         })
+    }
+
+    /// The formatter's opening of each name of the database, with the database masking `option`
+    /// (`shared::open_names_at_formatter`; line D35-E1 step 3b; `app`: the running application,
+    /// the prefix of its warnings): its warnings and lines go to `diagnostics` (as messages of the
+    /// archive `archive`), and the masking's program options to `archive` and `strategy`. Every
+    /// search of the database that makes a formatter makes it, masked or not, before it asks for
+    /// the names' records (`pairwise_database`); deltablast's domain search, which makes none, at
+    /// its opening (`open_names_without_formatter`).
+    pub(super) fn open_at_formatter(
+        &self,
+        option: Option<&crate::blastinput::db_mask::DbMaskOption>,
+        app: &str,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+        strategy: Option<&crate::report::archive::strategy::StrategyExport>,
+        diagnostics: &mut dyn std::io::Write,
+    ) -> Result<Option<crate::blastinput::db_mask::ResolvedMask>> {
+        shared::open_names_at_formatter(
+            &self.db,
+            &self.name,
+            option,
+            self.program,
+            app,
+            archive,
+            strategy,
+            diagnostics,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
+    /// The opening of each name of the database (`SeqDb::read_name_records`, with the names' masks
+    /// where the search has a database mask, `masks`) of a search that makes no formatter:
+    /// deltablast's domain search (`CDeltaBlast::x_FindDomainHits`, `delta_hooks::open_side`),
+    /// right after its opening (`open_restricted`): the records its reports read, its error
+    /// (`shared::database_error`), not its lines, which only a formatter's opening writes (probe
+    /// O4-6 of line RG-F3).
+    pub(super) fn open_names_without_formatter(&self, masks: bool) -> Result<()> {
+        let read = self.db.read_name_records(&self.name, masks);
+        self.db.take_name_cerr();
+        read.map_err(|error| shared::database_error(error, self.program))
+    }
+
+    /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
+    /// the check of its Seq-ids; a database with parsed Seq-ids, line DBID: BLASTP (ID2a) and
+    /// psiblast read it): once, right after the search's check of the XInclude formats
+    /// (`search`), or where deltablast opens its domain database (`delta_hooks::open_side`).
+    pub(super) fn read_at_formatter(&self) -> Result<()> {
+        self.formatter_reads.read(&self.db, self.program)
     }
 
     /// The opened database: rpsblast reads its volume's path and its profiles' consensus
@@ -754,9 +792,21 @@ impl BlastpDatabase {
         self.db.min_length()
     }
 
-    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`).
+    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`), as read at the
+    /// formatter (`read_at_formatter`).
     pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.statistics
+        self.formatter_reads.statistics()
+    }
+
+    /// The numbers the statistics read (`SeqDb::statistics`), read now, with the error of their
+    /// read of OID 0: rpsblast's search units, built where the database opens
+    /// (`rps_hooks::with_units`, as each volume's own, `RpsUnit::of_volume`). A protein
+    /// database's length of OID 0 is its index's, so this opens no file that NCBI's formatter
+    /// does not; every other reader takes the statistics read at the formatter (`statistics`).
+    pub(super) fn statistics_at_open(&self) -> Result<crate::seqdb::DbStatistics> {
+        self.db
+            .statistics()
+            .map_err(|error| shared::database_error(error, self.program))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-906
@@ -6152,8 +6202,9 @@ impl ListedTitles<'_> {
     /// call): `prefetch` tells by query whether its batch loads one by one
     /// (`BatchPrefetch::report_read`); the `Hit`s are those that `blast_xml::write_blastp_xml`
     /// makes, of the lists with HSPs. `run`: what the run's formats do after a subject whose
-    /// lookup throws (the call's answer, `FormatThrow::of_outfmts` and `FormatThrow::of_search`;
-    /// every subject is loaded where it writes nothing, `FormatThrow::run`), at the rows that load
+    /// lookup throws (the answer `answer` of the run's formats, each format's as its run alone,
+    /// `report_prep::run_answers`; every subject is loaded where it writes nothing,
+    /// `FormatThrow::run`), at the rows that load
     /// it (by the HSPs' identities, the Seq-align's `num_ident`, as `fetched_ranks`).
     /// A pairwise run (outfmt 0 to 4) reads of query `query` what its writer reads,
     /// `pairwise_reads(query)` (by rank), asked where its batch reads one by one. The reports come

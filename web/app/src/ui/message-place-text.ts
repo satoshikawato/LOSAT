@@ -21,6 +21,24 @@ export interface PlacePart {
 }
 
 /**
+ * A sentence of the page in parts, with each option name in it (a word that starts with a hyphen and a letter,
+ * `-db_gencode`) a part of its own, so that the page shows it unbroken: the approved difference of Run details broke
+ * "-db_gencode" after its hyphen at 390 px. Values that start with a hyphen (`-3`) stay words.
+ */
+export function sentenceParts(text: string): readonly PlacePart[] {
+  const parts: PlacePart[] = [];
+  let at = 0;
+  for (const match of text.matchAll(/(^|\s)(-[A-Za-z][\w-]*)/g)) {
+    const start = match.index + match[1]!.length;
+    if (start > at) parts.push({ text: text.slice(at, start) });
+    parts.push({ text: match[2]!, option: true });
+    at = start + match[2]!.length;
+  }
+  if (at < text.length) parts.push({ text: text.slice(at) });
+  return parts;
+}
+
+/**
  * Why the formats made from a run's archive, and 11, cannot be had (`archiveOf`'s `lost`; WUX-3 design §5.2), in parts: the
  * storage was full, or the engine could not write the archive, with where its error is (`placeParts`).
  */

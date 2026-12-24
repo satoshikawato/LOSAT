@@ -29,7 +29,7 @@ use super::search_program::{blast_type, program_type, ProgramType};
 use super::{Options, PROGRAM};
 use crate::algorithm::common::database::{
     database_error, database_error_of, list_warning_line, open_search_database, pairwise_database,
-    TaxdbRun,
+    two_id_lists_error, TaxdbRun,
 };
 use crate::blastinput::app::{
     engine_error, options_error_bytes, output_format, prefetch_seqs_limit, xinclude_check_for,
@@ -1802,25 +1802,13 @@ fn is_set(list: &Option<Vec<i32>>) -> bool {
 }
 
 /// `CSearchDatabase::SetNegativeGiList`'s refusal of options that give a taxid list and a
-/// negative one, before any database is opened.
+/// negative one, before any database is opened (`two_id_lists_error`).
 fn taxid_lists_checked(options: &BuiltOptions) -> anyhow::Result<()> {
     if is_set(&options.taxid_list) && is_set(&options.negative_taxid_list) {
-        let exception = NcbiException::new(SET_NEGATIVE_GI_LIST, ID_LISTS);
-        return Err(NativeError::exception(&exception).into());
+        return Err(two_id_lists_error());
     }
     Ok(())
 }
-
-/// Where `CSearchDatabase::SetNegativeGiList` throws.
-const SET_NEGATIVE_GI_LIST: ThrowSite = ThrowSite {
-    file: "src/algo/blast/api/uniform_search.cpp",
-    line: 127,
-    kind: "CBlastException::eInvalidArgument",
-    function: Some("ncbi::blast::CSearchDatabase::SetNegativeGiList"),
-};
-
-/// The message of `SET_NEGATIVE_GI_LIST`.
-const ID_LISTS: &str = "Cannot have more than one type of id list filtering.";
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:364-387
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:285-297

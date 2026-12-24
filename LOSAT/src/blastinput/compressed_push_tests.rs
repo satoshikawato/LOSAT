@@ -1299,14 +1299,14 @@ fn zstd_files_cut_short_give_what_makeblastdb_reads() {
 // makeblastdb reads no later frame and builds the first frame's database (`PD-LOSAT-NCBI-DEFECTS`,
 // exception 7, LOSAT reads every frame), and LOSAT reads a later one as makeblastdb's calls of
 // libzstd would go on, their 16 KiB reads at the file's offsets. After frames that gave output a
-// call has 1 byte less room, so an RLE block of 30,000 bytes that ends the file gives 16,383 of
-// them where a first frame gives 16,384 (also after a skippable frame and after two frames), and
-// after a frame of no byte 16,384; a raw block cut at the file's offset 65,536 (frame offset 65,422
-// after a frame of 114 bytes) gives all but 3 bytes, 1 kept back for each 16 KiB read of the file
-// after the first output, one byte later all, and at the file's offset 131,072, in the frame's
-// second block, all but 4; a cut in a frame's header or in a block header
-// gives nothing of that frame; the zstd CLI's frame cut in its compressed block gives nothing of
-// it, cut in its Content_Checksum all of it.
+// call has 1 byte less room, so a frame of 4 raw bytes and an RLE block of 30,000 that ends the
+// file gives 16,383 bytes where a first frame gives 16,384 (also after a skippable frame and after
+// two frames), and after a frame of no byte 16,384; a raw block cut at the file's offset 65,536
+// (frame offset 65,422 after a frame of 114 bytes) gives all but 3 bytes, 1 kept back for each
+// 16 KiB read of the file after the first, one byte later all, and at the file's offset 131,072, in
+// the frame's second block, all but 4; a cut in a frame's header or in a block header gives nothing
+// of that frame; the zstd CLI's frame cut in its compressed block gives nothing of it, cut in its
+// Content_Checksum all of it.
 #[test]
 fn later_zstd_frames_cut_short_give_what_a_first_frame_gives_from_their_start() {
     let raw = |blocks: &[Block]| windowed_frame(0, WINDOW_LOG_20, None, blocks);

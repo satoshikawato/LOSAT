@@ -1966,7 +1966,18 @@ most 9 in BLOSUM62).
   that profile). `rps_mini_nulname.aux` is `rps_mini.aux` with its first word `BLOSUM62`, a NUL byte and `x` (row
   `db.rps.auxpre.nul.6`: NCBI's matrix name ends at the NUL, review 1 L2 of #2189). `rps_mini_nullead.aux` is a NUL byte
   followed by `rps_mini.aux` (row `db.rps.auxpre.nullead.6`: NCBI's matrix name is empty, and NCBI writes what it writes
-  for `empty.aux`, review 2 L3 of #2189). Line RL4 item aux-numeric-prefix, 2026-12-22.
+  for `empty.aux`, review 2 L3 of #2189). Line RL4 item aux-numeric-prefix, 2026-12-22. DELTABLAST's domain search
+  reads `empty.aux` and `rps_mini_nullead.aux` through `-rpsdb rps_mini` (rows `db.dl.emptyaux.6`,
+  `db.dl.auxpre.nullead.6`, the same database as `-db`: NCBI writes the stderr of row `db.rps.emptyaux.6`). With the
+  queries `../fasta/rps/xoj.faa` (a query of X only, one with an O, a plain one) both files give each query's error
+  followed by its reader's messages, the O warning too, in rpsblast and deltablast alike (rows `db.rps.emptyaux.xoj.6`,
+  `db.rps.auxpre.nullead.xoj.6`, `db.dl.emptyaux.xoj.6`, `db.dl.auxpre.nullead.xoj.6`); deltablast's domain search
+  fails at its set-up also for queries of X only alone (rows `db.dl.emptyaux.allx.6`, `db.dl.emptyaux.x1.6`). With
+  `-parse_deflines` and `../fasta/rps/rep.faa` (`>q1` of 30 letters, then `>q1` of 80) the second query's error is
+  followed by the failure of its read past the first (rows `db.rps.emptyaux.rep.6`, `db.dl.emptyaux.rep.6`), and with
+  `../fasta/rps/nolet_mid.faa` (a record without letters between two plain queries) by `Sequence contains no data`
+  (row `db.dl.emptyaux.nolet_mid.6`): deltablast's domain search fails before its PSSM engine. Line RL4 item
+  deltablast-rpsdb-nomatrix-row, 2026-12-23.
   `rps_mini_k0.aux`, `rps_mini_kneg0.aux`, `rps_mini_kneg.aux` and `rps_mini_knegmax.aux` are `rps_mini.aux` with its
   last K (profile 103) `0`, `-0`, `-4.163980e-02` and `-1e400` (read as the most negative double), and
   `rps_mini_k0all.aux` with every K `0` (rows `db.rps.auxk0*`, `db.rps.auxkneg*`, `db.rpstbn.auxk*`: NCBI searches with

@@ -6984,6 +6984,7 @@ fn psiblast_stop_at_invalid_query(
     // (`QueryBatches::stop_batch`; NCBI 2.17.0 `p9.ps.err.x_pol`, `p9.ps.err.nopsq`); a refusal of
     // LOSAT's writes none.
     batches.stop_batch = error.is::<crate::cli::NativeError>().then_some(span);
+    batches.stop_set_up = None;
     batches.stop = Some((warnings, error));
     // The stop of a batch before LOSAT's refusal of a later batch's two queries with one id
     // replaces it (`QueryBatches::scope_refusal`): NCBI 2.17.0 stops at the query without
@@ -7149,6 +7150,7 @@ fn psiblast_stop_at_pssm_query(
             batches.starts.clear();
             batches.input_done = 0;
             batches.searched_done = 0;
+            batches.stop_set_up = None;
             batches.stop = Some((warnings, abort));
             batches.stop_batch = None;
             // The query's ids never join the scope (`PsiSearch::joins_scope`): no refusal of
@@ -7176,6 +7178,7 @@ fn psiblast_stop_at_pssm_query(
     batches.starts.clear();
     batches.input_done = 0;
     batches.searched_done = 0;
+    batches.stop_set_up = None;
     batches.stop = Some((warnings, stop.error()));
     batches.stop_batch = request;
     batches.scope_refusal = false;
@@ -7954,7 +7957,6 @@ fn search(
             reading,
             batch_size,
             query_scopes,
-            args.strategy.is_some(),
         ),
     };
     // `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT item
@@ -12090,12 +12092,8 @@ fn ungapped_setup_failure(
                 ),
                 None => unknown_matrix_message(
                     &call_in.query_records[first.searched.clone()],
-                    |query| {
-                        call_in
-                            .reports
-                            .query_scopes
-                            .and_then(|scopes| scopes.repeat(first.searched.start + query))
-                    },
+                    call_in.reports.query_scopes,
+                    first.searched.start,
                 ),
             }));
         }
@@ -15616,16 +15614,20 @@ fn report_call(
 }
 
 /// NCBI's error of a query batch whose score block cannot load an unknown `-matrix` name
-/// (`blastx::query_setup::unknown_matrix_message`): the error of each query, then the messages of
+/// (`blastx::query_setup::unknown_matrix_message`), or the empty matrix name of an RPS database's
+/// `.aux` (`rps_hooks::rps_search`, `RpsVolumeError::NoMatrix`: rpsblast's batch and deltablast's
+/// domain search): the error of each query, then the messages of
 /// its reader, as NCBI's `TSearchMessages::ToString` writes them: the O warning of a protein
 /// query and `Sequence contains no data` of a record without letters (`query_messages`), or the
-/// failure of a query's read past its earlier record (`past_first` of the record's place).
+/// failure of a query's read past its earlier record (`scopes`' repeat of the record's place in
+/// the call: `start` is that of `records`' first).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182 (cited at
 /// `blastx::query_setup::unknown_matrix_message`)
 fn unknown_matrix_message(
     records: &[FastaRecord],
-    past_first: impl Fn(usize) -> Option<crate::blastinput::query_batch::RepeatQuery>,
+    scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+    start: usize,
 ) -> String {
     use crate::report::query_warnings::{messages_of, QueryRead};
     crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
@@ -15633,7 +15635,7 @@ fn unknown_matrix_message(
             messages_of(
                 record.seq(),
                 QueryRead::Protein,
-                past_first(query),
+                scopes.and_then(|scopes| scopes.repeat(start + query)),
                 true,
                 false,
                 false,

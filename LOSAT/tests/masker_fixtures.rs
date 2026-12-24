@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 194] = [
+static REFUSED_ROWS: [RefusedRow; 190] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1919,41 +1919,6 @@ static REFUSED_ROWS: [RefusedRow; 194] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "one subject Bioseq in two hits",
-    },
-    // A Disc-seg that the count of `-num_alignments` passes, followed in its hit by Seq-aligns of
-    // that hit (line WQA item D43-discqa): NCBI's query-anchored display shows the Disc-seg's parts
-    // and not the Seq-aligns after it, where LOSAT's writer shows its hits whole.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_d43q_x_std1_3_nd0na2",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a discontinuous Seq-align past -num_alignments followed in its hit",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_d43q_q_split_1_nd0na2",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a discontinuous Seq-align past -num_alignments followed in its hit",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_d43q_q_split_3_nd0na2",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a discontinuous Seq-align past -num_alignments followed in its hit",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_d43q_q_split_3_nd0na2_html",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a discontinuous Seq-align past -num_alignments followed in its hit",
     },
     RefusedRow {
         program: "blast_formatter",

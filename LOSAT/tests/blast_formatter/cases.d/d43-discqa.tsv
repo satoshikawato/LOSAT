@@ -1,6 +1,7 @@
 # D43-discqa (line WQA, 2026-12-24): a discontinuous Seq-align (Disc-seg) that only the alignment display reads, -outfmt 1 to 4
 # (and -html): NCBI BLAST+ 2.17.0 shows each part in its own subject's row at the Disc's place; -num_alignments cuts as its
-# PruneSeqalign (a Disc counts one subject and is always kept). Inputs in/q_*.asn and in/dq2_p2p{0,1}.asn: parts of in/mx_disc
+# PruneSeqalign (a Disc counts one subject and is kept wherever the walk reaches it; the walk can stop inside a run).
+# Inputs in/q_*.asn and in/dq2_p2p{0,1}.asn: parts of in/mx_disc
 # shapes; in/x_std*.asn: blastx Std-seg Seq-aligns of in/bx_subj.asn wrapped as Disc-segs; in/q_oq*.asn: a part of another query.
 d43q_q_one_1_nd0	-archive in/q_one.asn -num_descriptions 0 -outfmt 1
 d43q_q_one_2_nd0	-archive in/q_one.asn -num_descriptions 0 -outfmt 2
@@ -82,7 +83,7 @@ d43q_q_s3s7_1_nd0na1	-archive in/q_s3s7.asn -num_descriptions 0 -num_alignments 
 d43q_x_std1_1_nd0	-archive in/x_std1.asn -num_descriptions 0 -outfmt 1
 d43q_x_std1_3_nd0	-archive in/x_std1.asn -num_descriptions 0 -outfmt 3
 d43q_x_std1_3_nd0_html	-archive in/x_std1.asn -num_descriptions 0 -outfmt 3 -html
-refused_d43q_x_std1_3_nd0na2	-archive in/x_std1.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_x_std1_3_nd0na2	-archive in/x_std1.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
 d43q_x_std1_3_nd0na3	-archive in/x_std1.asn -num_descriptions 0 -num_alignments 3 -outfmt 3
 d43q_x_std1_3_def	-archive in/x_std1.asn -outfmt 3
 d43q_x_std2_3_nd0	-archive in/x_std2.asn -num_descriptions 0 -outfmt 3
@@ -94,8 +95,8 @@ d43q_q_oq3_1_nd0	-archive in/q_oq3.asn -num_descriptions 0 -outfmt 1
 d43q_q_oq3_3_nd0	-archive in/q_oq3.asn -num_descriptions 0 -outfmt 3
 d43q_q_oq1m_3_nd0	-archive in/q_oq1m.asn -num_descriptions 0 -outfmt 3
 d43q_q_oq1m_3_nd0_html	-archive in/q_oq1m.asn -num_descriptions 0 -outfmt 3 -html
-refused_d43q_q_split_1_nd0na2	-archive in/q_split.asn -num_descriptions 0 -num_alignments 2 -outfmt 1
-refused_d43q_q_split_3_nd0na2	-archive in/q_split.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_q_split_1_nd0na2	-archive in/q_split.asn -num_descriptions 0 -num_alignments 2 -outfmt 1
+d43q_q_split_3_nd0na2	-archive in/q_split.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
 d43q_q_split_3_nd0na3	-archive in/q_split.asn -num_descriptions 0 -num_alignments 3 -outfmt 3
 d43q_q_split_3_nd0	-archive in/q_split.asn -num_descriptions 0 -outfmt 3
-refused_d43q_q_split_3_nd0na2_html	-archive in/q_split.asn -num_descriptions 0 -num_alignments 2 -outfmt 3 -html
+d43q_q_split_3_nd0na2_html	-archive in/q_split.asn -num_descriptions 0 -num_alignments 2 -outfmt 3 -html

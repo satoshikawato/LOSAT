@@ -1,0 +1,45 @@
+# Queries of one accession under several handles (rows `db.ppn.*`)
+
+Line RG-XT item pp-names-distinct-bioseq (2026-12-22). Each query file holds two or three records whose
+Seq-ids share the accession `KCW99999.1` (in no database) and differ in name, alternative, tree or version
+presence, or are the same handle; the rows run them with `-parse_deflines` against `../kb12c/kcp` and
+`../kb12c/kcn`, or against the two subjects `s.faa` / `s.fna` (`-subject`).
+
+- `qp_<shape>.faa` (protein) and `qn_<shape>.fna` (nucleotide): record 1 holds the letters of `kcb9` then
+  those of `KCW91010.1` of the KB 12c databases (320 aa / 960 nt); record 2 those of `KCW91010.1` then 40
+  random residues (120 random bases; seed 20261222); a record 3 the first 3/8 of record 1 reversed. A
+  record searched with its own letters hits `KCW91010.1` (`s_kcw`) from its first letter; one read in
+  record 1's letters hits `kcb9` (`s_kcb9`).
+- Shapes (the ids of records 1, 2 and 3): `names` `gb|X.1|KCNA`, `gb|X.1|KCNB`; `nameoff` `gb|X.1|KCNA`,
+  `gb|X.1|`; `nameon` `gb|X.1|`, `gb|X.1|KCNB`; `embname` `gb|X.1|KCNA`, `emb|X.1|KCNA`; `dbjnames`
+  `gb|X.1|KCNA`, `dbj|X.1|KCNB`; `reft` `gb|X.1|`, `ref|X.1|`; `refnames` `ref|X.1|NA`, `ref|X.1|NB`;
+  `spnames` `sp|X.1|NA_HUMAN`, `sp|X.1|NB_HUMAN`; `unver` `gb|X|KCNA`, `gb|X|KCNB`; `three` `gb|X.1|KCNA`,
+  `gb|X.1|KCNB`, `gb|X.1|KCNB`; `nameback` `gb|X.1|KCNA`, `gb|X.1|KCNB`, `gb|X.1|KCNA`; `ncase`
+  `gb|X.1|KCNA`, `gb|X.1|kcna`; `emb` `gb|X.1|`, `emb|X.1|`; `fxhash` (2026-12-24, the reader's handle store)
+  `gb|X.1|ppn________________________________________0s3a1vys__________`,
+  `gb|X.1|ppn________gn3pyic8avzdu2x1________________y2z__7_l__________`: two names whose handle keys
+  (`seqid::mask_handle::mask_handle_key`) share their 64-bit `FxHash` (rustc-hash 2.1.4 `hash_bytes`: the
+  names differ in the key's third 16-byte block, and in the fifth by the difference that the third left in
+  the hash's state, which cancels it), the letters of `names` (X = `KCW99999`).
+- `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
+
+NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape but `ncase` and
+`emb`, whose two ids are one Seq-id handle (the name without case; `gb|` and `emb|` of an accession that packs
+share the GenBank tree); a record 3 repeats the first earlier record with its handle.
+
+## Inputs of the P4 A/B (no manifest row reads them)
+
+- `many_acc.fa`: 10,000 records with one accession Seq-id each, `gb|KCZnnnnn.1|` and
+  `sp|Qnnnnn|Nnnnnn_HUMAN` in turn (nnnnn = the record's number from 00000), so that each adds a handle to
+  the reader's store of its scope (`seqid::relation::QueryHandles`); `-db` without outfmt 5 holds one batch
+  of them at a time, `-subject` all of them for the run, and blastn's megablast batch all 10,000 at once.
+- `many_multi.fa`: 10,000 records `gi|N|gb|KCZnnnnn.1|` (N = 100000 + nnnnn), the reader's path of a record
+  with several ids.
+- `many_names.fa` (2026-12-24, review 4 of the item, F9): 10,000 records whose handles are longer, in turn
+  `gb|KCZnnnnn.1|NnnnnnLONGLOCUSX` (a name of 16 letters, GenBank's longest LOCUS), `gb|KCZnnnnn.1|` with a
+  name of 24 letters and `tr|A0A0Knnnnn|A0A0Knnnnn_HUMAN` (UniProt TrEMBL's form), the letters of `many_acc.fa`:
+  a scope of the run (`-subject`) keeps each form through the search.
+- Each record holds 12 random letters of `ACGT`, which blastp and blastn read alike (Python
+  `random.Random(20261223)`, `many_acc.fa` first). NCBI BLAST+ 2.17.0 reads both files without a message
+  (blastp `-db ../kb12c/kcp` and `-subject s.faa`, blastn `-db ../kb12c/kcn`; `-parse_deflines`, exit 0), and
+  `many_names.fa` too (blastn `-subject s.fna`, blastx `-subject s.faa`).

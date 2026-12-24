@@ -467,7 +467,7 @@ fn scan_xml_titles(
         xml_matrix.is_none(),
         query_scopes,
         (subject_finds, earlier.as_ref()),
-        &mut |deliver| {
+        &mut |deliver, scopes| {
             reader_batches(
                 query_records,
                 query_end,
@@ -477,7 +477,7 @@ fn scan_xml_titles(
                 keep_whole,
                 0,
                 parse_deflines,
-                count.clone(),
+                (count.clone(), scopes),
                 deliver,
                 &mut |_| Ok(()),
             )
@@ -529,18 +529,19 @@ fn batch_shown<'a>(
     }
 }
 
-/// The reader batches of `query_records` as BLASTX's reader makes them (`input_source::BatchCutter`,
-/// the command line's too), given to `deliver` in order: a record's messages (`warn`), then the
-/// record. `query_range` (`-query_loc`) cuts each record to its interval (its whole letters kept
-/// with `keep_whole`, the archive's); the skipped records are kept for the batch's scope
-/// (`FastaRecord::skipped`) with `keep_skipped` (`input_source::QueryStream::keep_skipped`). Under
-/// `-parse_deflines` (`count`) each record counts as NCBI's reader counts it
-/// (`query_batch::BatchCount`). After the records comes `end`, as BLASTX's reader meets it after
-/// the last record it read (`input_source::QueryStream::read_batches`): a reader error stops the
-/// reading in the batch being read, after the messages of its records and of the record the
-/// reader failed on, so that batch is never delivered (line WQA's D10, 2026-11-19); blank lines
-/// alone, an input without a record, are a batch without a query (NCBI's `Empty
-/// CBlastQueryVector`).
+/// The reader batches of `query_records` as BLASTX's reader makes them
+/// (`input_source::BatchCutter`, the command line's too), given to `deliver` in order: a record's
+/// messages (`warn`), then the record. `query_range` (`-query_loc`) cuts each record to its
+/// interval (its whole letters kept with `keep_whole`, the archive's); the skipped records are kept
+/// for the batch's scope (`FastaRecord::skipped`) with `keep_skipped`
+/// (`input_source::QueryStream::keep_skipped`). Under `-parse_deflines` (`count`) each record
+/// counts as NCBI's reader counts it (`query_batch::BatchCount`), asking the run's scope of the
+/// scopes that the batches join (`input_source::CutSettings::scopes`). After the records comes
+/// `end`, as BLASTX's reader meets it after the last record it read
+/// (`input_source::QueryStream::read_batches`): a reader error stops the reading in the batch being
+/// read, after the messages of its records and of the record the reader failed on, so that batch is
+/// never delivered (line WQA's D10, 2026-11-19); blank lines alone, an input without a record, are
+/// a batch without a query (NCBI's `Empty CBlastQueryVector`).
 fn reader_batches(
     query_records: &[fasta_reader::FastaRecord],
     end: &QueryEnd,
@@ -550,8 +551,11 @@ fn reader_batches(
     keep_whole: bool,
     around: usize,
     keep_skipped: bool,
-    count: Option<crate::blastinput::query_batch::BatchCount>,
-    deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
+    (count, scopes): (
+        Option<crate::blastinput::query_batch::BatchCount>,
+        Option<&super::input_source::ScopesCell>,
+    ),
+    deliver: super::input_source::Deliver<'_>,
     warn: &mut dyn FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
     let mut cutter = BatchCutter::new(CutSettings {
@@ -563,6 +567,7 @@ fn reader_batches(
         hold_skipped: false,
         batch_size,
         count,
+        scopes,
         blank_batch: true,
     });
     for record in query_records {
@@ -942,6 +947,9 @@ fn write_run(
     let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
                     warn: &mut dyn FnMut(&[u8]) -> Result<()>|
      -> Result<()> {
+        // NCBI's count of the records, with the scopes' span, program and name (a statement of
+        // its own: the scopes are borrowed again as each batch joins them).
+        let count = crate::blastinput::query_batch::BatchCount::of(query_scopes.borrow().as_ref());
         reader_batches(
             query_records,
             query_end,
@@ -951,13 +959,8 @@ fn write_run(
             keep_whole,
             around,
             keep_skipped,
-            crate::blastinput::query_batch::BatchCount::of_search(
-                parse_deflines,
-                database.is_none(),
-                xml,
-                "BLASTX",
-            ),
-            &mut |queries| batch_take.deliver_views(queries, deliver),
+            (count, Some(&query_scopes)),
+            &mut |queries, counted| batch_take.deliver_views(queries, counted, deliver),
             warn,
         )
     };
@@ -1406,6 +1409,7 @@ fn write_run(
         &|diagnostics: &mut dyn Write, results: &Result<Vec<BatchResults>>| {
             batch_take.search_started(diagnostics, results)
         },
+        archive,
     )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:297-297
     // The first format that is still written writes the warnings of the epilogs. They are not
@@ -1630,24 +1634,12 @@ fn search_database(
         &args.db_filter,
         database.list_gis(),
         database.list_taxids(),
-        &database.statistics(),
+        database.db.request_numbers(),
         false,
         args.searchsp.is_some_and(|space| space != 0),
         args.dbsize.is_some_and(|size| size > 0),
         args.app().name(),
     )?;
-    crate::algorithm::common::database::check_formats_report_sums(
-        || database.pairwise_database(),
-        outputs
-            .formats
-            .iter_mut()
-            .map(|format| (format.outfmt, &mut format.refusal)),
-        args.app().name(),
-    )?;
-    // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above) end the
-    // call here, before the search, as each one's run alone ended with its refusal
-    // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
-    outputs.end_if_all_failed()?;
     for options in &mut resolved {
         options.query_range = query_range;
         options.filtered_empty = database.filtered_empty();
@@ -1679,15 +1671,31 @@ fn search_database(
     }
     // The letters of a reader batch (`native::run_inner`).
     let batch_size = app::query_batch_size(BATCH_SIZE as u32)? as usize;
-    // The formatter resolves the database masking before its other work (`native::run_inner`).
-    if let Some(option) = args.db_mask.option() {
-        let mask = database.resolve_mask_option(
-            &option,
-            args.app_name(),
-            archive,
-            args.strategy.as_ref(),
-            &mut *outputs.diagnostics,
-        )?;
+    // The formatter resolves the database masking and opens each name of the database again
+    // before its other work (`native::run_inner`; line D35-E1 step 3b).
+    let option = args.db_mask.option();
+    let mask = database.open_at_formatter(
+        option.as_ref(),
+        args.app_name(),
+        archive,
+        args.strategy.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
+    // LOSAT's refusal of the `-db` list's sums that the report formats 0 to 4 print, right after
+    // the formatter's opening of each name, where NCBI computes them (`native::run_inner`).
+    // Formats that have all failed alone at it end the call here, before the search, as each
+    // one's run alone ended with its refusal (`ReportOutputs::end_if_all_failed`; line RG item
+    // X7-2h PR 1, docs check FC2H-7 3).
+    crate::algorithm::common::database::check_formats_report_sums(
+        || database.pairwise_database(),
+        outputs
+            .formats
+            .iter_mut()
+            .map(|format| (format.outfmt, &mut format.refusal)),
+        args.app().name(),
+    )?;
+    outputs.end_if_all_failed()?;
+    if option.is_some() {
         if let Some(mask) = &mask {
             // Once per word and window of the formats' options (they are the same search's).
             let mut checked: Vec<(i32, i32)> = Vec::new();
@@ -1706,6 +1714,9 @@ fn search_database(
     // NCBI's error of an XInclude format without a file name, where the command line gives it
     // (`native::run_inner`, blastx_app.cpp:251).
     outputs.xinclude_check(args.out.as_deref())?;
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database
+    // (`BlastxDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
+    database.read_at_formatter()?;
     app::check_search_environment(args.app().name(), false)?;
     let pairwise = database.pairwise_database_masked(
         resolved

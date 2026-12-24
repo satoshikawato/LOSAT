@@ -1437,24 +1437,12 @@ fn open_search_database(
                 &args.db_filter,
                 database.list_gis(),
                 database.list_taxids(),
-                &database.statistics(),
+                database.db.request_numbers(),
                 true,
                 args.searchsp.is_some_and(|space| space != 0),
                 args.dbsize.is_some_and(|size| size > 0),
                 args.app().name(),
             )?;
-            crate::algorithm::common::database::check_formats_report_sums(
-                || database.pairwise_database(),
-                outputs
-                    .formats
-                    .iter_mut()
-                    .map(|format| (format.outfmt, &mut format.refusal)),
-                args.app().name(),
-            )?;
-            // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above)
-            // end the call here, before the search, as each one's run alone ended with its refusal
-            // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
-            outputs.end_if_all_failed()?;
             Some(database)
         }
         None => None,
@@ -1961,21 +1949,45 @@ fn search(
     // (`check_report_formats`: `xinclude_check`), as the other format checks of each
     // requested format.
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
-    // `blastinput::db_mask::DbMaskOption::resolve`)
+    // `algorithm::common::database::open_names_at_formatter`)
     // The formatter resolves the database masking (`-db_soft_mask`, `-db_hard_mask`; series NP,
-    // M4b PR 2) before its other work: its warning (one message of the archive) or its database
-    // error; the archive and the search strategy write the result's program options.
-    let db_mask = match (&source, args.db_mask.option()) {
-        (SubjectSource::Database(database), Some(option)) => database.resolve_mask_option(
-            &option,
-            args.app().ncbi_name(),
-            args.archive.as_ref(),
-            args.strategy.as_ref(),
-            outputs.diagnostics,
-        )?,
+    // M4b PR 2) and opens each name of the database again (line D35-E1 step 3b) before its other
+    // work: its warning (one message of the archive), its lines, its database errors; the archive
+    // and the search strategy write the result's program options. Then LOSAT's refusal of the
+    // `-db` list's sums that the report formats 0 to 4 print, which NCBI computes at that opening
+    // (`GetBlastDbInfo`; before step 3b, at the open, an empty query ended at it in place of
+    // `Query is Empty!`): formats that have all failed alone at it end the call here, before the
+    // search, as each one's run alone ended with its refusal (`ReportOutputs::end_if_all_failed`;
+    // line RG item X7-2h PR 1, docs check FC2H-7 3).
+    let db_mask = match &source {
+        SubjectSource::Database(database) => {
+            let option = args.db_mask.option();
+            let mask = database.open_at_formatter(
+                option.as_ref(),
+                args.app().ncbi_name(),
+                args.archive.as_ref(),
+                args.strategy.as_ref(),
+                &mut *outputs.diagnostics,
+            )?;
+            crate::algorithm::common::database::check_formats_report_sums(
+                || database.pairwise_database(),
+                outputs
+                    .formats
+                    .iter_mut()
+                    .map(|format| (format.outfmt, &mut format.refusal)),
+                args.app().name(),
+            )?;
+            outputs.end_if_all_failed()?;
+            mask
+        }
         _ => None,
     };
     check_report_formats(outputs, args.out.as_deref(), args.app())?;
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database
+    // (`TblastxDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
+    if let SubjectSource::Database(database) = &source {
+        database.read_at_formatter()?;
+    }
     // LOSAT's refusals of the masked search (`-db_hard_mask`) come where NCBI starts the search,
     // after its checks.
     if let (SubjectSource::Database(database), Some(mask)) = (&source, db_mask.as_ref()) {
@@ -2989,6 +3001,8 @@ fn write_tblastx_outputs(
                             Some(database) => database.reported.sources.clone(),
                             None => Vec::new(),
                         },
+                        // The search's HSPs skip none (`TblastxPairwiseReport::subject_oids`).
+                        subject_oids: None,
                         sum_stats: args.sum_stats(),
                     };
                     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:166-168
@@ -3957,6 +3971,7 @@ fn x_pipe_plan(
     let mut reading_ended = false;
     let mut input_start = 0;
     while input_start < input.input_lengths.len() || (reads_past_records && !reading_ended) {
+        // The plan's count alone: no scopes take its batches.
         let (input_end, reached_size) = BatchCount::next_batch(
             count.as_mut(),
             &|record| input_records[record].believed_shared(),
@@ -3964,6 +3979,7 @@ fn x_pipe_plan(
             &input.skipped,
             input_start,
             batch_size,
+            None,
         );
         if count.as_ref().is_some_and(BatchCount::met_earlier) {
             break;
@@ -4462,8 +4478,8 @@ fn unreadable_batch_error(
     crate::algorithm::common::database::batch_read_error(error)
 }
 
-/// The batch's records join the run's scopes (`QueryScopes::add_batch`, `start` its first searched
-/// query): LOSAT's refusal of the batch (`run_batch_loop`), and whether, with
+/// The batch's records join the run's scopes (`QueryScopes::add_counted_batch`, `start` its first
+/// searched query): LOSAT's refusal of the batch (`run_batch_loop`), and whether, with
 /// `-export_search_strategy` (`export`), the refused batch is one whose set-up NCBI fails after its
 /// request (`QueryScopes::view_failing_batch`): its repeats join the scopes, so that the views hold
 /// them and the request is written, and the set-up's error comes after (`refused_batch_error`).
@@ -4473,12 +4489,15 @@ fn add_batch_to_scopes(
     skipped: &[bool],
     start: usize,
     export: bool,
+    counted: Option<crate::blastinput::query_batch::CountedBatch>,
 ) -> (Option<anyhow::Error>, bool) {
     let mut scopes = query_scopes.borrow_mut();
     let Some(scopes) = scopes.as_mut() else {
         return (None, false);
     };
-    let refusal = scopes.add_batch(records, skipped, start).err();
+    let refusal = scopes
+        .add_counted_batch(records, skipped, start, counted)
+        .err();
     let viewed = export
         && refusal
             .as_ref()
@@ -4606,8 +4625,9 @@ fn read_batch_titles(
             // prefetch's loads, except in the batch's own posts, which its failure writes: a stop
             // of the prefetch comes before every load that posts (`shared::TitlePosts`), and the
             // failures before it before any load.
-            let titled = match database.batch_title_parts(aligned(), utf8.is_some(), title_prefetch)
-            {
+            // Whether the batch posted it on the diagnostics (not for the archive alone).
+            let utf8_posted = utf8.as_ref().is_some_and(Posts::has_text);
+            let titled = match database.batch_title_parts(aligned(), utf8_posted, title_prefetch) {
                 Ok(titled) => titled,
                 Err(error) => return refused(outputs, done, warnings, error),
             };
@@ -4634,7 +4654,7 @@ fn read_batch_titles(
                     );
                     let titled = match failure.title_posts(
                         &database.db,
-                        utf8.is_some(),
+                        utf8.as_ref().is_some_and(Posts::has_text),
                         args.app().name(),
                     ) {
                         Ok(titled) => titled,
@@ -4870,6 +4890,7 @@ fn run_batch_loop(
             &input.skipped,
             input_start,
             sizes.current(),
+            query_scopes.borrow().as_ref(),
         );
         let std::ops::Range { start, end } = input.searched_in(input_start..input_end);
         let reading_ends_here =
@@ -4938,6 +4959,8 @@ fn run_batch_loop(
             &input.skipped[input_start..input_end],
             start,
             args.strategy.is_some(),
+            // What the batch's count read of its records, which the add takes (read once).
+            count.as_mut().map(BatchCount::take_counted),
         );
         // The `-subject` records that the run's scope finds as a query with other contents, once
         // the batch's records joined it (line RG-XT item X7-6): LOSAT's refusal of one comes where

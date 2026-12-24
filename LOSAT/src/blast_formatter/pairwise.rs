@@ -1876,8 +1876,8 @@ pub(super) fn print_object(
 /// pairwise view (`view`, outfmt 0: each alignment's heading), but in the merged view of outfmt 1
 /// to 4 only under `-html` for a hit whose row in that view has a local id (`merged_row_ids`: the
 /// id through which the view first reached the hit's Bioseq; a self-hit that the view adds without
-/// `fPreserveRows`, TBLASTX's and BLASTX's of a minus query frame, has no row of its own), whose
-/// taxid its rows ask; else it loads the subject alone (`sources` in the scope
+/// `fPreserveRows`, TBLASTX's and BLASTX's of a minus query frame with letters, has no row of its
+/// own), whose taxid its rows ask; else it loads the subject alone (`sources` in the scope
 /// `scope`, `LoaderRun::note_subjects_read`).
 fn note_shown_subjects_read(
     written: &[PlannedQuery<'_>],
@@ -2269,8 +2269,8 @@ fn shown_aligns(
 /// aligned to itself copies that id, and the merged Dense-seg takes its rows' ids. A self-hit
 /// (`PlannedQuery::self_runs`), whose Bioseq is the block query's, has that extra row only where
 /// a shown Seq-align of it is added with `fPreserveRows` (`merge_adds_rows`); one added otherwise
-/// (TBLASTX's, `tblastx`, and BLASTX's of a minus query frame) puts its subject row on the
-/// query's own row, and a self-hit with no other has no row of its own. Its row has the id by
+/// (TBLASTX's, `tblastx`, and BLASTX's of a minus query frame with letters) puts its subject row on
+/// the query's own row, and a self-hit with no other has no row of its own. Its row has the id by
 /// which the first shown Seq-align names the query in its query row, not the id by which its own
 /// Seq-align names the subject; a subject's other row is that of the first Seq-align whose query
 /// row (`PlannedQuery::hsp_queries`) or subject row names its Bioseq.
@@ -2314,7 +2314,8 @@ fn merged_row_ids<'a>(
 /// (`query_anchored::AddFlags::of`, the rule of the merged section's `Hsps::add_flags`): not
 /// under TBLASTX (`tblastx`), nor where the Dense-seg that the view makes of it
 /// (`CreateDensegFromStdseg`) has the first width 3 and a minus first strand (BLASTX in a minus
-/// query frame). A Seq-align whose Dense-seg the view cannot make (it throws there) adds none.
+/// query frame with letters; an HSP of length 0 has no widths). A Seq-align whose Dense-seg the
+/// view cannot make (it throws there) adds none.
 fn merge_adds_rows(align: &ReadAlign<'_>, tblastx: bool) -> bool {
     let first = if tblastx {
         Some((1, false))
@@ -4744,8 +4745,9 @@ fn refuse_anchored_aborts(
     // another query row before this check, so every key here is `Query`.
     let query_of = |hsp: usize| hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2061-2072
-    // NCBI merges TBLASTX's HSPs with `fForceTranslation`, every other program's with
-    // `fPreserveRows`: the section of the object's own writer tells whether NCBI aborts.
+    // NCBI merges TBLASTX's HSPs, and BLASTX's of a minus query frame that have letters, without
+    // `fPreserveRows`, every other HSP with it (`AddFlags::of`, which the section's
+    // `Hsps::add_flags` reads): the section of the object's own writer tells whether NCBI aborts.
     let aborts = match rows {
         _ if !has_self_hit => false,
         Some(Translated::Tblastx) => section_aborts(

@@ -21,7 +21,9 @@
 //! each merged and written on its own, under `For reading frame <f> of query sequence:` when more
 //! than one group has HSPs (`write_section`). BLASTN's, BLASTP's and TBLASTN's are all in the
 //! first group, added with `fPreserveRows`; TBLASTX's with `fForceTranslation`, and BLASTX's of a
-//! minus frame with `fNegativeStrand`, which `Add` reads as `fForceTranslation` (`AddFlags`).
+//! minus frame with `fNegativeStrand`, which `Add` reads as `fForceTranslation` (`AddFlags`), but
+//! for an HSP of length 0, which has no widths (`HspStrands::no_widths`: the first group, with
+//! `fPreserveRows`).
 
 mod aln_mix;
 pub(crate) mod aln_vec;

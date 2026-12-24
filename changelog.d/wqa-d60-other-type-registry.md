@@ -13,7 +13,7 @@
   `-subject` sequence only where the report reads binary definition lines that it holds (the description table, the
   alignments of `-outfmt 0`, those of `-outfmt` 1 to 4 only with `-html` for a hit whose row there has a local id
   (the id by which that view first reached its sequence; for a self-hit, the query's id; a self-hit that this view
-  adds without keeping its rows apart, TBLASTX's and BLASTX's in a minus query frame, has no row of its own there),
-  the tabular
-  `sall*` id, title and taxonomy fields, the XML, JSON and organism reports; not the prefetch nor SAM); a hit whose
-  subject no sequence holds (a local or SRA id) builds none, as in NCBI BLAST+ 2.17.0.
+  adds without keeping its rows apart, TBLASTX's and BLASTX's in a minus query frame (but for an HSP of length 0),
+  has no row of its own there), the tabular `sall*` id, title and taxonomy fields, the XML, JSON and organism
+  reports; not the prefetch nor SAM); a hit whose subject no sequence holds (a local or SRA id) builds none, as in
+  NCBI BLAST+ 2.17.0.

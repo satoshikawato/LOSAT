@@ -24,15 +24,16 @@
 //! One Bioseq on both rows (line RG T3c fix 1). A subject that is the query's own Bioseq
 //! (`Hsps::set_query_bioseq`: one record read as the query and as a subject under
 //! `-parse_deflines`; in BLASTX, a database sequence whose Seq-id names the query's record) is,
-//! with `fPreserveRows` (BLASTP, BLASTN, BLASTX), the query's `m_AnotherRow`: a sequence of its
-//! own. With `fForceTranslation` (TBLASTX) `Add` makes no other row, so the HSP's
-//! two rows are the query's one `CAlnMixSeq` (`Mix::add`): no sequence is then in every Dense-seg
-//! as often as the mix has Dense-segs (no single refseq, `Mix::merge`), the record's subject
-//! positions are placed on the query's own row or, from the second such HSP on, on its extra rows
-//! (`Mix::merge_match`), and the rows after the first of that sequence are shown as the subject
-//! (`Mix::create_denseg`). A merge that NCBI's code stops with an exception (`CAlnException`,
-//! which `DisplaySeqalign` does not catch) is `MixError::NcbiThrows`, with NCBI's exception
-//! (`X_MERGE_START_ITERATOR`, `BUILD_INFINITE_LOOP`).
+//! with `fPreserveRows` (BLASTP, BLASTN, TBLASTN, and BLASTX of a plus query frame or of length 0),
+//! the query's `m_AnotherRow`: a sequence of its own. With `fForceTranslation` (TBLASTX, and BLASTX
+//! of a minus query frame with letters, `fNegativeStrand`: `super::AddFlags::of`) `Add` makes no
+//! other row, so the HSP's two rows are the query's one `CAlnMixSeq` (`Mix::add`): no sequence is
+//! then in every Dense-seg as often as the mix has Dense-segs (no single refseq, `Mix::merge`), the
+//! record's subject positions are placed on the query's own row or, from the second such HSP on, on
+//! its extra rows (`Mix::merge_match`), and the rows after the first of that sequence are shown as
+//! the subject (`Mix::create_denseg`). A merge that NCBI's code stops with an exception
+//! (`CAlnException`, which `DisplaySeqalign` does not catch) is `MixError::NcbiThrows`, with NCBI's
+//! exception (`X_MERGE_START_ITERATOR`, `BUILD_INFINITE_LOOP`).
 //!
 //! A query whose Bioseq is not a protein (line PS, PS15b-2 fix 1): the PSSM query of the molecule
 //! `other` of psiblast, whose Dense-segs are those of a protein query and protein subjects, is a

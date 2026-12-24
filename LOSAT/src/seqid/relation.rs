@@ -671,6 +671,10 @@ pub(crate) struct ScopeIndex {
     /// The handle trees (bit `1 << tree`) of the Bioseqs added with a name and nothing else
     /// (`only_name_tree`): the only trees whose name-alone keys find one here (`weak_keys_in`).
     only_name_trees: u32,
+    /// Whether a Bioseq added a kind key (`for_each_kind_key`: a text Seq-id's): the only keys
+    /// that a weak key finds, so where none is, [`ScopeIndex::found_weakly`] makes no weak key
+    /// (review 3 of PR #2182, M2 (i)).
+    kind_keys: bool,
     /// Each own key that more than one Bioseq of a Bioseq add holds
     /// ([`ScopeIndex::add_first_unless_repeated`], [`ScopeIndex::add_bioseq_keys`]) with those
     /// Bioseqs in their order, noted where the key turns several, so that the Bioseqs that hold an
@@ -954,6 +958,7 @@ impl ScopeIndex {
     /// Notes in `shared_own` that the Bioseq `item` holds the own key `key`, where it held
     /// `before` (what [`ScopeIndex::note`] gave): of another first Bioseq, the key turns or is
     /// several.
+    #[inline]
     fn note_shared(&mut self, key: u64, before: Option<Held>, item: usize) {
         let Some(first) = before.map(|before| (before >> 1) as usize) else {
             return;
@@ -1031,7 +1036,20 @@ impl ScopeIndex {
 
     /// What [`ScopeIndex::add_keys`] adds of `id` beside its own keys: its name kind and its weak
     /// keys (`for_each_kind_key`), for the Bioseq `item`.
+    ///
+    /// An id that is not a text Seq-id adds nothing here: it has no name kind
+    /// (`name_kind_bit`) and no kind key (`version_keys`, `for_each_name_held_key` ask
+    /// `textseq` first), so its adds make none (review 3 of PR #2182, M2 (ii)).
+    #[inline]
     fn add_kinds(&mut self, item: usize, id: &ParsedSeqId) {
+        if id.textseq().is_some() {
+            self.add_text_kinds(item, id);
+        }
+    }
+
+    /// [`ScopeIndex::add_kinds`] of a text Seq-id.
+    fn add_text_kinds(&mut self, item: usize, id: &ParsedSeqId) {
+        self.kind_keys = true;
         let held = held_by(item);
         let name_kind = name_kind_bit(id);
         self.name_kinds |= name_kind;
@@ -1108,12 +1126,17 @@ impl ScopeIndex {
 
     /// What the ids that `id` matches weakly find (`weak_keys_with`, of a lookup whose handles'
     /// unpacked accessions are `blockers`): `finds_with` where no own key of `id` finds a Bioseq
-    /// ([`ScopeIndex::finds_itself`] is `None`). The weak keys are made only here.
+    /// ([`ScopeIndex::finds_itself`] is `None`). The weak keys are made only here, and only where
+    /// the index holds a kind key (`kind_keys`): a weak key finds only those, so elsewhere none
+    /// is found (as exactly as the 64-bit keys tell ids apart: [`ScopeIndex`]).
     pub(crate) fn found_weakly(
         &self,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> Option<Finds> {
+        if !self.kind_keys {
+            return None;
+        }
         let mut weak = Vec::new();
         weak_keys_in(id, blockers, self.only_name_trees, &mut weak);
         self.found(&weak)
@@ -1206,6 +1229,7 @@ impl ScopeIndex {
     fn extend(&mut self, other: &ScopeIndex, offset: usize) {
         self.name_kinds |= other.name_kinds;
         self.only_name_trees |= other.only_name_trees;
+        self.kind_keys |= other.kind_keys;
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));
         }

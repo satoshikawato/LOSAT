@@ -606,6 +606,35 @@ fn the_holders_of_an_own_key_are_kept_where_it_turns_several() {
     assert!(records.shared_own.is_empty());
 }
 
+// Review 3 of PR #2182 (line WQA-AR item D75), M2 (i) and (ii): an index of ids that are not text
+// Seq-ids holds no kind key (their adds make none), so a text Seq-id's weak lookup there makes no
+// key and finds nothing, as a lookup of its weak keys does; a text Seq-id's add opens it again.
+#[test]
+fn an_index_without_kind_keys_finds_nothing_weakly() {
+    let mut index = ScopeIndex::default();
+    for (item, text) in ["lcl|AB000001", "gnl|db|AB000001", "gi|5"]
+        .iter()
+        .enumerate()
+    {
+        let each = id(text);
+        index.add_keys(item, OwnKeys::of(&each).keys(), &each);
+    }
+    assert!(!index.kind_keys);
+    let sought = id("gb|AB000001");
+    let mut weak = Vec::new();
+    weak_keys(&sought, &mut weak);
+    assert!(!weak.is_empty());
+    assert_eq!(index.found_weakly(&sought, NameBlockers::Unknown), None);
+    assert_eq!(index.found(&weak), None);
+    let text = id("gb|AB000001.1");
+    index.add_keys(3, OwnKeys::of(&text).keys(), &text);
+    assert!(index.kind_keys);
+    assert_eq!(
+        index.found_weakly(&sought, NameBlockers::Unknown),
+        Some(Finds::One(3))
+    );
+}
+
 // Fix 18 of PR #1936 (line DBID): the test of a repeated Bioseq (now
 // `ScopeIndex::add_first_unless_repeated`) asks an earlier Bioseq equal to an added one by the own
 // keys of its first id alone (`ScopeIndex::finds_itself`),

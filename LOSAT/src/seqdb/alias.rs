@@ -1535,19 +1535,18 @@ impl Resolver<'_, '_> {
         if self.search.is_none() {
             return base.to_vec();
         }
-        let (mut name, _) = self.normal_dir(dir_name(base));
-        name.push(SEPARATOR);
-        name.extend_from_slice(base_name(base));
-        name
+        let (dir, _) = self.normal_dir(dir_name(base));
+        joined_name(dir, base_name(base))
     }
 
     /// [`normalize_path_settled`] of `dir`: the result of the same bytes earlier in this resolution
     /// ([`Self::normal_dirs`]), else read from a settled directory that holds it where there is
     /// one ([`normalize_path_from`]): the directory of the name being expanded
     /// ([`Self::settled_dir`]), else the working directory's ([`SearchPath::settled_cwd`]).
-    fn normal_dir(&mut self, dir: &[u8]) -> (Vec<u8>, bool) {
-        if let Some(known) = self.normal_dirs.get(dir) {
-            return known.clone();
+    fn normal_dir(&mut self, dir: &[u8]) -> (&[u8], bool) {
+        if self.normal_dirs.contains_key(dir) {
+            let (normal, settled) = &self.normal_dirs[dir];
+            return (normal.as_slice(), *settled);
         }
         let cwd = self.search.and_then(SearchPath::settled_cwd);
         let normal = [self.settled_dir.as_deref(), cwd]
@@ -1555,8 +1554,8 @@ impl Resolver<'_, '_> {
             .flatten()
             .find_map(|settled| normalize_path_from(settled, dir))
             .unwrap_or_else(|| normalize_path_settled(dir));
-        self.normal_dirs.insert(dir.to_vec(), normal.clone());
-        normal
+        let (normal, settled) = self.normal_dirs.entry(dir.to_vec()).or_insert(normal);
+        (normal.as_slice(), *settled)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:203-222
@@ -1775,6 +1774,15 @@ impl Resolver<'_, '_> {
         }
         Ok(())
     }
+}
+
+/// The name `base` in the directory `dir`, joined by one separator.
+fn joined_name(dir: &[u8], base: &[u8]) -> Vec<u8> {
+    let mut name = Vec::with_capacity(dir.len() + 1 + base.len());
+    name.extend_from_slice(dir);
+    name.push(SEPARATOR);
+    name.extend_from_slice(base);
+    name
 }
 
 fn push_unique(names: &mut Vec<Vec<u8>>, name: Vec<u8>) -> usize {
@@ -2128,11 +2136,9 @@ pub(super) fn resolve_in_recording(
         // file; its directory is normalised and its base name loses the extension.
         let resolved_path = resolver.alias_path(&resolved);
         let resolved_path = path_bytes(&resolved_path);
-        let (mut resolved_name, settled) = resolver.normal_dir(dir_name(&resolved_path));
-        settled_dirs.push(settled.then_some(resolved_name.len()));
-        resolved_name.push(SEPARATOR);
-        resolved_name.extend_from_slice(remove_extn(base_name(&resolved_path)));
-        resolved_names.push(resolved_name);
+        let (dir, settled) = resolver.normal_dir(dir_name(&resolved_path));
+        settled_dirs.push(settled.then_some(dir.len()));
+        resolved_names.push(joined_name(dir, remove_extn(base_name(&resolved_path))));
     }
 
     // The common prefix of the resolved names, cut back to a whole directory

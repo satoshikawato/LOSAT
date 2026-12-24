@@ -5591,8 +5591,8 @@ fn row_ranges(align: &ReadAlign<'_>, ds: Option<&PairDenseg>) -> [(usize, usize)
 /// reads, only a Dense-seg's subject row of length 0 at position 0 ends at 2^64 - 1
 /// (`seqalign_read::denseg_range`: start + 0 - 1; a query row's end is its `TSeqPos`, a
 /// Std-seg's, discontinuous segments' and Dense-diags' ends lie below 2^64 - 1), whose end plus 1
-/// wraps to 0: the sorts read the least end of the row, 0, as NCBI's `min(GetSeqStart,
-/// GetSeqStop)` of its `TSeqPos` range (0, 2^32 - 1).
+/// wraps to 0: the sorts read the least end of the row, 0, as NCBI's sorts read the lesser of
+/// `GetSeqStart` and `GetSeqStop` of its `TSeqPos` range (0, 2^32 - 1).
 fn row_range(align: &ReadAlign<'_>, row: usize, ds: Option<&PairDenseg>) -> Option<(usize, usize)> {
     align.row_range_of(row, ds).ok().map(one_based)
 }

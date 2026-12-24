@@ -1663,8 +1663,8 @@ fn sorts_read_the_ranges_of_a_seq_align_as_stored() {
 // ranges that `ReadAlign::row_range_of` reads, only a Dense-seg's subject row of length 0 at
 // position 0 ends at 2^64 - 1 (`seqalign_read::denseg_range`: start + 0 - 1), whose end plus 1
 // (`one_based`) wraps to 0 instead of overflowing: the sorts read its least end, 0, as NCBI's
-// `min(GetSeqStart, GetSeqStop)` of its `TSeqPos` range (0, 2^32 - 1). Its columns wrap back to 0
-// (`alignment_length`), NCBI's `GetAlignmentLength`.
+// sorts read the lesser of `GetSeqStart` and `GetSeqStop` of its `TSeqPos` range (0, 2^32 - 1).
+// Its columns wrap back to 0 (`alignment_length`), NCBI's `GetAlignmentLength`.
 #[test]
 fn a_dense_seg_row_of_length_0_at_0_reads_without_an_overflow() {
     use crate::report::serial::asn_input::Names;

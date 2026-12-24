@@ -17,17 +17,18 @@
   sequence (such as `gb|X00001|` after `gb|X00001.1|` with the same letters), and that comes right
   after that sequence in the hits, is now shown as NCBI BLAST+ shows it: in one hit with that
   sequence, under that sequence's names (`-outfmt` 0 to 5 and 13 to 16), with its rows after that
-  sequence's rows in the query-anchored reports (`-outfmt` 1 to 4), and with `N/A` in `qcovs` and
-  `qcovus` on its rows in the tables (`-outfmt` 6, 7 and 10) that show a field of the subject
-  sequence (such as `sseqid`, also in `std`, `stitle`, `slen` or `sseq`). Before, BLASTP and
-  BLASTX refused these searches. BLASTN, TBLASTN and TBLASTX already showed such a sequence in one
-  hit in `-outfmt` 0, 5 and 13 to 16.
-- Tabular reports (`-outfmt` 6, 7 and 10) with `qcovs` or `qcovus` and a field of the subject
-  sequence (such as `sseqid`): a database sequence whose ID NCBI BLAST+ finds as another sequence
-  (such as `gb|X00001|` after `gb|X00001.1|`), and that comes right after that sequence in the
-  hits, now shows `N/A` in these columns on its rows, as in NCBI BLAST+; the rows of the first show
-  the coverage of both. Before, BLASTN, TBLASTN and TBLASTX showed that coverage on the second
-  sequence's rows too.
+  sequence's rows in the query-anchored reports (`-outfmt` 1 to 4) where the prefetch loads the
+  sequences, and with `N/A` in `qcovs` and `qcovus` on its rows in the tables (`-outfmt` 6, 7 and
+  10) with a field that reads the subject sequence (its IDs, title, length, letters or taxonomy,
+  such as `sseqid`, also in `std`, `stitle`, `slen` or `sseq`; the coordinates `sstart` and `send`
+  alone do not). Before, BLASTP and BLASTX refused these searches. BLASTN, TBLASTN and TBLASTX
+  already showed such a sequence in one hit in `-outfmt` 0, 5 and 13 to 16.
+- Tabular reports (`-outfmt` 6, 7 and 10) with `qcovs` or `qcovus` and a field that reads the
+  subject sequence (such as `sseqid`; `sstart` and `send` alone do not): a database sequence whose
+  ID NCBI BLAST+ finds as another sequence (such as `gb|X00001|` after `gb|X00001.1|`), and that
+  comes right after that sequence in the hits, now shows `N/A` in these columns on its rows, as in
+  NCBI BLAST+; the rows of the first show the coverage of both. Before, BLASTN, TBLASTN and TBLASTX
+  showed that coverage on the second sequence's rows too.
 - Query-anchored reports (`-outfmt` 1 to 4): two such database sequences shown in one hit (such
   as `gb|X00001.1|` and `gb|X00001|` with the same letters, right after each other in the hits or
   put next to each other by `-sorthits`) now show the first sequence's rows, then the second's, as

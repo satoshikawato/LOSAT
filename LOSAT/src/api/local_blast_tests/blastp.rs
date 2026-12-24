@@ -2272,11 +2272,11 @@ fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
     );
 }
 
-// Two tabular formats that one answer writes (one throw and both prefetching: the same columns
-// with and without qcovs) where one of them refuses alone: database sequences 6 and 7 of
-// pfound_v5 (gb|DDD00004| and gb|DDD00004.1|) follow each other in query 1's hits with Seq-align
-// ids that the columns with qcovs count as one sequence (`refuse_joined_hits`; manifest row
-// db.id.blastp.joined.qcovs.6.reject), and the columns without it write them. Each format writes
+// Two tabular formats that one answer writes (one throw and both prefetching: the default columns
+// and two that read nothing of the subject) where one of them refuses alone: database sequence 3
+// of pfound_v5 (emb|BBB00002.1|, after gb|BBB00002.1|) has a Seq-align id for which NCBI writes
+// the record of database sequence 2 in the columns that read the subject (manifest row
+// db.id.blastp.found.ge.7.reject), and the columns without them write it. Each format writes
 // or refuses as alone, in both orders, as the pair of two answers (outfmt 6 and 0) does (line RG
 // item X7-2h, L2-ONEANSWER; until then the one-answer path of `check_call_reports` failed the
 // whole call).
@@ -2289,19 +2289,13 @@ fn formats_of_one_answer_write_or_refuse_as_alone() {
             "-db",
             "tests/db_search/ids/pfound_v5",
             "-query",
-            "tests/db_search/ids/pfound_q4.faa",
+            "tests/db_search/ids/pfound_q2.faa",
             "-evalue",
             "1e-20",
         ];
-        assert_formats_as_alone(
-            &argv,
-            &[("6 qseqid evalue", false), ("6 qseqid evalue qcovs", true)],
-        );
-        assert_formats_as_alone(
-            &argv,
-            &[("6 qseqid evalue qcovs", true), ("6 qseqid evalue", false)],
-        );
-        assert_formats_as_alone(&argv, &[("6", false), ("0", true)]);
+        assert_formats_as_alone(&argv, &[("6 qseqid evalue", false), ("6", true)]);
+        assert_formats_as_alone(&argv, &[("6", true), ("6 qseqid evalue", false)]);
+        assert_formats_as_alone(&argv, &[("6 qseqid evalue", false), ("0", true)]);
     }
 }
 

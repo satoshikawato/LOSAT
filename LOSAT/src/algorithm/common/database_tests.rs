@@ -633,103 +633,37 @@ fn the_cut_counts_following_entries_of_one_subject_once() {
 
 // Line DBID N3: in NCBI's order of pjoin_abc's hits (r1 of c, r6, r1 of b and a, r2, r4,
 // r3 of b and a; `make_join_fasta.py`) the cut to N subjects keeps the copies that follow a
-// kept subject (psiblast, `PruneSeqalign`), and the hits show them in one hit; pfound_v5's
-// pair 4 (gb|DDD00004| then gb|DDD00004.1|) is refused where the count reaches it.
+// kept subject (psiblast, `PruneSeqalign`). Line WQA D63-presort-join: pfound_v5's pair 4
+// (gb|DDD00004| then gb|DDD00004.1|), whose Seq-align ids match but which are no copies,
+// counts as one subject too, as NCBI's cut compares each Seq-align's id with the one before.
 #[test]
-fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
+fn copies_and_other_matching_ids_count_as_one_subject_in_the_cut() {
     let s = parsed_subjects("pjoin_abc");
     let order = [7u32, 6, 3, 0, 1, 5, 4, 2];
-    let hits = || {
-        order
-            .iter()
-            .map(|&ordinal| Some((ordinal, &s[ordinal as usize])))
-    };
+    let hits = || order.iter().map(|&ordinal| Some(&s[ordinal as usize]));
     for (max, kept) in [(1, 1), (2, 2), (3, 4), (4, 5), (5, 6), (6, 8), (7, 8)] {
-        assert_eq!(
-            joined_cut(
-                0,
-                max,
-                hits(),
-                crate::seqdb::OidMap::unrestricted(),
-                "PSIBLAST"
-            )
-            .unwrap(),
-            kept,
-            "{max}"
-        );
+        assert_eq!(joined_cut(max, hits()), kept, "{max}");
     }
-    assert_eq!(
-        joined_cut(
-            0,
-            0,
-            hits(),
-            crate::seqdb::OidMap::unrestricted(),
-            "PSIBLAST"
-        )
-        .unwrap(),
-        0
-    );
-    refuse_joined_hits(0, hits(), crate::seqdb::OidMap::unrestricted(), "BLASTP").unwrap();
+    assert_eq!(joined_cut(0, hits()), 0);
     // A subject without parsed Seq-ids between copies parts them.
-    let parted = [Some((3, &s[3])), None, Some((0, &s[0]))];
-    assert_eq!(
-        joined_cut(
-            0,
-            1,
-            parted,
-            crate::seqdb::OidMap::unrestricted(),
-            "PSIBLAST"
-        )
-        .unwrap(),
-        1
-    );
+    let parted = [Some(&s[3]), None, Some(&s[0])];
+    assert_eq!(joined_cut(1, parted), 1);
     let f = parsed_subjects("pfound_v5");
     let pair = f
         .iter()
-        .enumerate()
-        .filter(|(_, subject)| subject.alignment_fasta().starts_with(b"gb|DDD00004"))
-        .map(|(ordinal, subject)| Some((ordinal as u32, subject)))
+        .filter(|subject| subject.alignment_fasta().starts_with(b"gb|DDD00004"))
+        .map(Some)
         .collect::<Vec<_>>();
     assert_eq!(pair.len(), 2);
-    let error = refuse_joined_hits(
-        1,
-        pair.clone(),
-        crate::seqdb::OidMap::unrestricted(),
-        "BLASTP",
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(
-        error.contains("but are not copies of one record"),
-        "{error}"
-    );
-    // The cut to one subject reaches the second of the pair: NCBI would keep both.
-    let error = joined_cut(
-        1,
-        1,
-        pair.clone(),
-        crate::seqdb::OidMap::unrestricted(),
-        "PSIBLAST",
-    )
-    .unwrap_err()
-    .to_string();
-    assert!(
-        error.contains("the cut to -max_target_seqs 1 counts"),
-        "{error}"
-    );
+    assert!(!crate::report::db_subject::joins_as_copy(
+        pair[0].unwrap(),
+        pair[1].unwrap()
+    ));
+    // The cut to one subject keeps both, as NCBI's.
+    assert_eq!(joined_cut(1, pair.clone()), 2);
     // A cut that ends before the pair does not reach it.
-    let before = [Some((7, &s[7]))].into_iter().chain(pair);
-    assert_eq!(
-        joined_cut(
-            1,
-            1,
-            before,
-            crate::seqdb::OidMap::unrestricted(),
-            "PSIBLAST"
-        )
-        .unwrap(),
-        1
-    );
+    let before = [Some(&s[7])].into_iter().chain(pair);
+    assert_eq!(joined_cut(1, before), 1);
 }
 
 /// The residues between the two sentinel bytes.

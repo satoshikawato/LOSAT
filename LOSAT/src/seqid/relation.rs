@@ -2446,10 +2446,10 @@ impl FormBlocks {
         length[used] = len as u8;
         used += 1;
         let need = used + form.len();
-        if !self
+        if self
             .blocks
             .last()
-            .is_some_and(|block| block.capacity() - block.len() >= need)
+            .is_none_or(|block| block.capacity() - block.len() < need)
         {
             self.blocks.push(Vec::with_capacity(need.max(self.len / 8)));
         }
@@ -2507,10 +2507,10 @@ impl FormBlocks {
         if other.len == 0 {
             return None;
         }
-        if !self
+        if self
             .blocks
             .last()
-            .is_some_and(|block| block.capacity() - block.len() >= other.len)
+            .is_none_or(|block| block.capacity() - block.len() < other.len)
         {
             self.blocks
                 .push(Vec::with_capacity(other.len.max(self.len / 8)));

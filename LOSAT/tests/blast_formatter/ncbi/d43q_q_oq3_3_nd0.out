@@ -1,0 +1,121 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           9 sequences; 5,420 total letters
+
+
+
+Query= nh1 random query without hits
+
+Length=300
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1521961
+
+
+Query= mq1 query matching several subjects
+
+Length=600
+
+
+
+Query_2    1    TTCCCCCAGTATCTCGTCCTCGAATGTAGATCGATCTAGCCCTCCAAACTTATACGATGC  60
+Subject_9  51   ..........................A.................................  110
+
+Query_2    61   TCACTGTCGTACCTAAACGCCTCCGTCGAGCAGAAGCTTGTTTGACAGTTCGCGAGCCTG  120
+Subject_9  111  ............................................................  170
+
+Query_2    121  TATTGAGGTCGTGTCGTTCTGCGAGGCCGTCTGTAACAGCTCGTTGCAAGAAATGGGCAT  180
+Subject_9  171  ............................................................  230
+
+Query_2    181  TCGTGCCTTTCGGCGTTCTTCACTAAGTAGAGAGTGCCATAAGCGCTATCCATCGGGACC  240
+Subject_9  231  ...G........................................................  290
+
+Query_2    241  GAACCCAATCGCCGAGTCGCACTACTACTACCTGGGATAGCCAGGGATTAAGCGGGATGC  300
+Subject_9  291  ...........T................................................  350
+
+Query_2    301  CAGTTCCTACCGCATAACCCGAGCTCAATTACCGTCTAGCCTCATCCCTCCGCACCCTTA  360
+Subject_9  351  ............................................................  410
+
+Query_2    361  CGGGTCAAATAGCAGCGGAGCGACGTCGGCTAAGCCATAGGTCCAAACCCGGAATATAGT  420
+Subject_9  411  ..................T.........................................  470
+
+Query_2    421  TTGGGAGCAACGGAGGCCTTAGATAAGTTTGCAGTCAGTTGAAAACTCTAAAGCCAATGC  480
+Subject_9  471  ....................G.......................................  530
+
+Query_2    481  CGCTAGCTTAAGGGCGAAAGTTCGTCGTGGCTGCCGCCGACTCAGTAATATTAAACACGC  540
+Subject_9  531  ............................................................  590
+
+Query_2    541  ACGGCCAAGACGTGATGTGCGCAGCCTTCGCGAAGCCTAAGGGCGAGAGTCCACATTTTG  600
+Subject_9  591  ............................................................  650
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1521961
+
+
+Query= mq3 query matching msF on the minus strand
+
+Length=300
+
+
+
+Query_3    1    TTTTGTGTTTACGTGTTGACGTCGAGACAAGGGCAACGTGTTACGTGCGCCCGTGACCTG  60
+Subject_7  51   ..CCCCCAG..TC.CG.CCTCGAAT..AG.TC.ATCTAGCCCT.CAAACTTATACGATGC  110
+
+Query_3    61   TTGGACAGCCTGACGTGGCACTGTTATTCGGACCCCCCCGTCATTCTCTATAACCAGCCC  120
+Subject_7  111  .CACTGTCGTACCTAAACGC..CCGTCGA.C.GAAG.TT..TTGA.AG.TCGCGAGC.TG  170
+
+Query_3    121  AGTGTATCGCCCCACAGTGGGGTGTTCTCGGGGTTATGGTCAATACTGATATAACAAGAA  180
+Subject_7  171  TA.TG.GGT.GTGT.GT.CT.CGAGG.CGTCT..A.CA.CTCG.TGCA.G.A.TGGGC.T  230
+
+Query_3    181  AGCAGGCCAAGTCACGAATTTGTCGAGGAGGTTGCCACATGAGATGCGCACAAGTGCCGA  240
+Subject_7  231  TCGG.C.TTTCGGCGTTC..CACTA..T..AGA.TGC...A..CGCTATC..TCG.GACC  290
+
+Query_3    241  CACCCGGTGG  250
+Subject_7  291  G.A..CAATC  300
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1521961
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 5,420
+  Number of sequences in database:  9
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

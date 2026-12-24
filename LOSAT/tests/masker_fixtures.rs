@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 187] = [
+static REFUSED_ROWS: [RefusedRow; 190] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1885,13 +1885,40 @@ static REFUSED_ROWS: [RefusedRow; 187] = [
         ncbi_err: "",
         losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
     },
+    // A part of a Disc-seg that only the alignment display reads whose subject Bioseq is also that
+    // of another hit the display shows (line WQA item D43-discqa): NCBI's query-anchored rows are
+    // per Bioseq (`CAlnMix`), which puts the part and the other hit side by side in one row.
     RefusedRow {
         program: "blast_formatter",
-        name: "refused_qa1_disc_matrix_only",
+        name: "refused_d43q_q_s7s1_1_nd0",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "a discontinuous Seq-align that NCBI BLAST+'s description table does not read",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43q_q_s7s1_3_nd0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43q_q_s7s1_3_nd0_html",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43q_p2p1_3_nd0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
     },
     RefusedRow {
         program: "blast_formatter",

@@ -1,0 +1,176 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set.
+           9 sequences; 5,420 total letters
+
+
+
+Query= nh1 random query without hits
+
+Length=300
+
+
+***** No hits found *****
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1521961
+
+
+Query= mq1 query matching several subjects
+
+Length=600
+
+
+
+Query_2    1    TTCCCCCAGTATCTCGTCCTCGAATGTAGATCGATCTAGCCCTCCAAACTTATACGATGC  60
+Subject_9  51   ..........................A.................................  110
+Subject_3  1    ..TGA.AGTGCG.GA.G.AGTATTGAGGTCGTATCG.TCTG.GAGGCTGGCTGTAACA..  60
+Subject_7  51   ..........................A.................................  110
+Subject_1  51   ..........................A.................................  110
+Subject_8  630  .............G...A.A.............T........G.........C.......  571
+Subject_2  630  .............G...A.A.............T........G.........C.......  571
+Subject_4  41   ........................................A...................  100
+
+Query_2    61   TCACTGTCGTACCTAAACGCCTCCGTCGAGCAGAAGCTTGTTTGACAGTTCGCGAGCCTG  120
+Subject_9  111  ............................................................  170
+Subject_3  61   ..GTA.CAAG.AA.CGG.ATTCGT.CTTTT.G.CGTTC.TCAAT.AGAAGA.T.T...AT  120
+Subject_7  111  ............................................................  170
+Subject_1  111  ............................................................  170
+Subject_8  570  ..CA.........................A..............................  511
+Subject_2  570  ..CA.........................A..............................  511
+Subject_4  101  ..............T.............................................  160
+
+Query_2    121  TATTGAGGTCGTGTCGTTCTGCGAGGCCGTCTGTAACAGCTCGTTGCAAGAAATGGGCAT  180
+Subject_9  171  ............................................................  230
+Subject_3  121  A.GC.TCA..CCTCG.GA.C.AACCCAATCGCCG..TC..A.TCCTACTACCTG..TT.G  180
+Subject_7  171  ............................................................  230
+Subject_1  171  ............................................................  230
+Subject_8  510  ............................................................  451
+Subject_2  510  ............................................................  451
+Subject_4  161  ...........A................................................  220
+
+Query_2    181  TCGTGCCTTTCGGCGTTCTTCACTAAGTAGAGAGTGCCATAAGCGCTATCCATCGGGACC  240
+Subject_9  231  ...G........................................................  290
+Subject_3  181  C..G.GA..AA.CGCGATG...A.GCC..CC..A.AA.CCGG..T.A..TACCGTC..G.  240
+Subject_7  231  ...G........................................................  290
+Subject_1  231  ...G........................................................  290
+Subject_8  450  ...............C.............A..............................  391
+Subject_2  450  ...............C.............A..............................  391
+Subject_4  221  ..A.................                                          240
+
+Query_2    241  GAACCCAATCGCCGAGTCGCACTACTACTACCTGGGATAGCCAGGGATTAAGCGGGATGC  300
+Subject_9  291  ...........T................................................  350
+Subject_3  241  CTCAT.CC..CG.ACCCTTACGGTTC.AACAGCA.CGG...G.C.TCGGCTAA.CCC.TG  300
+Subject_7  291  ...........T................................................  350
+Subject_1  291  ...........T................................................  350
+Subject_8  390  ......C............................................A........  331
+Subject_2  390  ......C............................................A........  331
+
+Query_2    301  CAGTTCCTACCGCATAACCCGAGCTCAATTACCGTCTAGCCTCATCCCTCCGCACCCTTA  360
+Subject_9  351  ............................................................  410
+Subject_3  301  GTCCCAACC.G.A...TAGTTT.GCACCAACAGAGGCGTTGGATA.GTCTGCAGT.AG.G  360
+Subject_7  351  ............................................................  410
+Subject_1  351  ............................................................  410
+Subject_8  330  ....C......A...................................G...........C  271
+Subject_2  330  ....C......A...................................G...........C  271
+Subject_4  500  ..........T.................................................  441
+
+Query_2    361  CGGGTCAAATAGCAGCGGAGCGACGTCGGCTAAGCCATAGGTCCAAACCCGGAATATAGT  420
+Subject_9  411  ..................T.........................................  470
+Subject_3  361  AAAAA.TCTC.AGCCAATCC..CTAG.TTA                                390
+Subject_7  411  ..................T.........................................  470
+Subject_1  411  ..................T.........................................  470
+Subject_8  270  .........A...............................C...............T..  211
+Subject_2  270  .........A...............................C...............T..  211
+Subject_4  440  ............A........................................G......  381
+
+Query_2    421  TTGGGAGCAACGGAGGCCTTAGATAAGTTTGCAGTCAGTTGAAAACTCTAAAGCCAATGC  480
+Subject_9  471  ....................G.......................................  530
+Subject_7  471  ....................G.......................................  530
+Subject_1  471  ....................G.......................................  530
+Subject_8  210  .....G..G........................A.........T................  151
+Subject_2  210  .....G..G........................A.........T................  151
+Subject_4  380  ............................................................  321
+
+Query_2    481  CGCTAGCTTAAGGGCGAAAGTTCGTCGTGGCTGCCGCCGACTCAGTAATATTAAACACGC  540
+Subject_9  531  ............................................................  590
+Subject_7  531  ............................................................  590
+Subject_1  531  ............................................................  590
+Subject_8  150  ..............T.C...C......C............................G...  91
+Subject_2  150  ..............T.C...C......C............................G...  91
+Subject_4  320  A...........T.......                                          301
+
+Query_2    541  ACGGCCAAGACGTGATGTGCGCAGCCTTCGCGAAGCCTAAGGGCGAGAGTCCACATTTTG  600
+Subject_9  591  ............................................................  650
+Subject_7  591  ............................................................  650
+Subject_1  591  ............................................................  650
+Subject_8  90   ..C.....................G..................A.G..........C...  31
+Subject_2  90   ..C.....................G..................A.G..........C...  31
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1521961
+
+
+Query= mq3 query matching msF on the minus strand
+
+Length=300
+
+
+
+Query_3    3    TTGTGTTTACGTGTTGACGTCGAGACAAGGGCAACGTGTTACGTGCGCCCGTGACCTGTT  62
+Subject_6  428  .................................G..........................  369
+
+Query_3    63   GGACAGCCTGACGTGGCACTGTTATTCGGACCCCCCCGTCATTCTCTATAACCAGCCCAG  122
+Subject_6  368  .......T...............T.......G...........A................  309
+
+Query_3    123  TGTATCGCCCCACAGTGGGGTGTTCTCGGGGTTATGGTCAATACTGATATAACAAGAAAG  182
+Subject_6  308  .C....................C...................................C.  249
+
+Query_3    183  CAGGCCAAGTCACGAATTTGTCGAGGAGGTTGCCACATGAGATGCGCACAAGTGCCGACA  242
+Subject_6  248  ..........AC..........C............AG.........T.............  189
+
+Query_3    243  CCCGGTGGCTGTACCAATACGCAGCCTGCCGACAGTTCTTCAGGAGGTGTAAGATGTT  300
+Subject_6  188  ...................G......................................  131
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 1521961
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 5,420
+  Number of sequences in database:  9
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

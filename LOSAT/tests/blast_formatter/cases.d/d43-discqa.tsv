@@ -1,0 +1,101 @@
+# D43-discqa (line WQA, 2026-12-24): a discontinuous Seq-align (Disc-seg) that only the alignment display reads, -outfmt 1 to 4
+# (and -html): NCBI BLAST+ 2.17.0 shows each part in its own subject's row at the Disc's place; -num_alignments cuts as its
+# PruneSeqalign (a Disc counts one subject and is always kept). Inputs in/q_*.asn and in/dq2_p2p{0,1}.asn: parts of in/mx_disc
+# shapes; in/x_std*.asn: blastx Std-seg Seq-aligns of in/bx_subj.asn wrapped as Disc-segs; in/q_oq*.asn: a part of another query.
+d43q_q_one_1_nd0	-archive in/q_one.asn -num_descriptions 0 -outfmt 1
+d43q_q_one_2_nd0	-archive in/q_one.asn -num_descriptions 0 -outfmt 2
+d43q_q_one_3_nd0	-archive in/q_one.asn -num_descriptions 0 -outfmt 3
+d43q_q_one_4_nd0	-archive in/q_one.asn -num_descriptions 0 -outfmt 4
+d43q_q_one_1_nd0na2	-archive in/q_one.asn -num_descriptions 0 -num_alignments 2 -outfmt 1
+d43q_q_one_3_nd0na2	-archive in/q_one.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_q_one_3_nd0_html	-archive in/q_one.asn -num_descriptions 0 -outfmt 3 -html
+d43q_q_one_3_def	-archive in/q_one.asn -outfmt 3
+d43q_q_two7_1_nd0	-archive in/q_two7.asn -num_descriptions 0 -outfmt 1
+d43q_q_two7_3_nd0	-archive in/q_two7.asn -num_descriptions 0 -outfmt 3
+d43q_q_two7_3_nd0na2	-archive in/q_two7.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_q_two7_3_nd0_html	-archive in/q_two7.asn -num_descriptions 0 -outfmt 3 -html
+d43q_q_two7_3_def	-archive in/q_two7.asn -outfmt 3
+refused_d43q_q_s7s1_1_nd0	-archive in/q_s7s1.asn -num_descriptions 0 -outfmt 1
+refused_d43q_q_s7s1_3_nd0	-archive in/q_s7s1.asn -num_descriptions 0 -outfmt 3
+d43q_q_s7s1_3_nd0na2	-archive in/q_s7s1.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+refused_d43q_q_s7s1_3_nd0_html	-archive in/q_s7s1.asn -num_descriptions 0 -outfmt 3 -html
+d43q_q_s7s1_3_def	-archive in/q_s7s1.asn -outfmt 3
+d43q_q_s3s7_1_nd0	-archive in/q_s3s7.asn -num_descriptions 0 -outfmt 1
+d43q_q_s3s7_3_nd0	-archive in/q_s3s7.asn -num_descriptions 0 -outfmt 3
+d43q_q_s3s7_3_nd0na2	-archive in/q_s3s7.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_q_s3s7_3_nd0_html	-archive in/q_s3s7.asn -num_descriptions 0 -outfmt 3 -html
+d43q_q_s3s7_3_def	-archive in/q_s3s7.asn -outfmt 3
+d43q_q_minus_1_nd0	-archive in/q_minus.asn -num_descriptions 0 -outfmt 1
+d43q_q_minus_2_nd0	-archive in/q_minus.asn -num_descriptions 0 -outfmt 2
+d43q_q_minus_3_nd0	-archive in/q_minus.asn -num_descriptions 0 -outfmt 3
+d43q_q_minus_4_nd0	-archive in/q_minus.asn -num_descriptions 0 -outfmt 4
+d43q_q_minus_1_nd0na2	-archive in/q_minus.asn -num_descriptions 0 -num_alignments 2 -outfmt 1
+d43q_q_minus_3_nd0na2	-archive in/q_minus.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_q_minus_3_nd0_html	-archive in/q_minus.asn -num_descriptions 0 -outfmt 3 -html
+d43q_q_minus_3_def	-archive in/q_minus.asn -outfmt 3
+d43q_q_scored_1_nd0	-archive in/q_scored.asn -num_descriptions 0 -outfmt 1
+d43q_q_scored_3_nd0	-archive in/q_scored.asn -num_descriptions 0 -outfmt 3
+d43q_q_scored_3_nd0na2	-archive in/q_scored.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_q_scored_3_nd0_html	-archive in/q_scored.asn -num_descriptions 0 -outfmt 3 -html
+d43q_q_scored_3_def	-archive in/q_scored.asn -outfmt 3
+d43q_q_nested_1_nd0	-archive in/q_nested.asn -num_descriptions 0 -outfmt 1
+d43q_q_nested_3_nd0	-archive in/q_nested.asn -num_descriptions 0 -outfmt 3
+d43q_q_nested_3_nd0na2	-archive in/q_nested.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_q_nested_3_nd0_html	-archive in/q_nested.asn -num_descriptions 0 -outfmt 3 -html
+d43q_q_nested_3_def	-archive in/q_nested.asn -outfmt 3
+d43q_q_dendiag_1_nd0	-archive in/q_dendiag.asn -num_descriptions 0 -outfmt 1
+d43q_q_dendiag_3_nd0	-archive in/q_dendiag.asn -num_descriptions 0 -outfmt 3
+d43q_q_dendiag_3_nd0na2	-archive in/q_dendiag.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_q_dendiag_3_nd0_html	-archive in/q_dendiag.asn -num_descriptions 0 -outfmt 3 -html
+d43q_q_dendiag_3_def	-archive in/q_dendiag.asn -outfmt 3
+d43q_q_unknown_1_nd0	-archive in/q_unknown.asn -num_descriptions 0 -outfmt 1
+d43q_q_unknown_3_nd0	-archive in/q_unknown.asn -num_descriptions 0 -outfmt 3
+d43q_q_unknown_3_nd0na2	-archive in/q_unknown.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_q_unknown_3_nd0_html	-archive in/q_unknown.asn -num_descriptions 0 -outfmt 3 -html
+d43q_q_unknown_3_def	-archive in/q_unknown.asn -outfmt 3
+d43q_q_gap_1_nd0	-archive in/q_gap.asn -num_descriptions 0 -outfmt 1
+d43q_q_gap_3_nd0	-archive in/q_gap.asn -num_descriptions 0 -outfmt 3
+d43q_q_gap_3_nd0na2	-archive in/q_gap.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_q_gap_3_nd0_html	-archive in/q_gap.asn -num_descriptions 0 -outfmt 3 -html
+d43q_q_gap_3_def	-archive in/q_gap.asn -outfmt 3
+d43q_d_1_nd0	-archive in/disc.asn -num_descriptions 0 -outfmt 1
+d43q_d_2_nd0	-archive in/disc.asn -num_descriptions 0 -outfmt 2
+d43q_d_3_nd0	-archive in/disc.asn -num_descriptions 0 -outfmt 3
+d43q_d_4_nd0	-archive in/disc.asn -num_descriptions 0 -outfmt 4
+d43q_d_3_nd0_html	-archive in/disc.asn -num_descriptions 0 -outfmt 3 -html
+d43q_rp0_2	-archive in/disc_rp0.asn -outfmt 2
+d43q_rp0_3	-archive in/disc_rp0.asn -outfmt 3
+d43q_rp0_4	-archive in/disc_rp0.asn -outfmt 4
+d43q_rp0_1_html	-archive in/disc_rp0.asn -outfmt 1 -html
+d43q_glob_1	-archive in/disc_global.asn -outfmt 1
+d43q_glob_3	-archive in/disc_global.asn -outfmt 3
+d43q_two_3_nd0	-archive in/disc_two.asn -num_descriptions 0 -outfmt 3
+d43q_after_3_nd0	-archive in/disc_after.asn -num_descriptions 0 -outfmt 3
+d43q_q2_1_nd0	-archive in/disc_q2.asn -num_descriptions 0 -outfmt 1
+d43q_q2_3_nd0	-archive in/disc_q2.asn -num_descriptions 0 -outfmt 3
+d43q_p2p1_3_nd0na1	-archive in/dq2_p2p1.asn -num_descriptions 0 -num_alignments 1 -outfmt 3
+refused_d43q_p2p1_3_nd0	-archive in/dq2_p2p1.asn -num_descriptions 0 -outfmt 3
+d43q_p2p0_3_nd0na1	-archive in/dq2_p2p0.asn -num_descriptions 0 -num_alignments 1 -outfmt 3
+d43q_p2p0_1_nd0na1	-archive in/dq2_p2p0.asn -num_descriptions 0 -num_alignments 1 -outfmt 1
+d43q_q_one_3_nd0na1	-archive in/q_one.asn -num_descriptions 0 -num_alignments 1 -outfmt 3
+d43q_q_s3s7_1_nd0na1	-archive in/q_s3s7.asn -num_descriptions 0 -num_alignments 1 -outfmt 1
+d43q_x_std1_1_nd0	-archive in/x_std1.asn -num_descriptions 0 -outfmt 1
+d43q_x_std1_3_nd0	-archive in/x_std1.asn -num_descriptions 0 -outfmt 3
+d43q_x_std1_3_nd0_html	-archive in/x_std1.asn -num_descriptions 0 -outfmt 3 -html
+d43q_x_std1_3_nd0na2	-archive in/x_std1.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_x_std1_3_nd0na3	-archive in/x_std1.asn -num_descriptions 0 -num_alignments 3 -outfmt 3
+d43q_x_std1_3_def	-archive in/x_std1.asn -outfmt 3
+d43q_x_std2_3_nd0	-archive in/x_std2.asn -num_descriptions 0 -outfmt 3
+d43q_x_std2_3_nd0na1	-archive in/x_std2.asn -num_descriptions 0 -num_alignments 1 -outfmt 3
+d43q_x_std23_1_nd0	-archive in/x_std23.asn -num_descriptions 0 -outfmt 1
+d43q_x_std23_3_nd0	-archive in/x_std23.asn -num_descriptions 0 -outfmt 3
+d43q_q_oq1_3_nd0	-archive in/q_oq1.asn -num_descriptions 0 -outfmt 3
+d43q_q_oq3_1_nd0	-archive in/q_oq3.asn -num_descriptions 0 -outfmt 1
+d43q_q_oq3_3_nd0	-archive in/q_oq3.asn -num_descriptions 0 -outfmt 3
+d43q_q_oq1m_3_nd0	-archive in/q_oq1m.asn -num_descriptions 0 -outfmt 3
+d43q_q_oq1m_3_nd0_html	-archive in/q_oq1m.asn -num_descriptions 0 -outfmt 3 -html
+d43q_q_split_1_nd0na2	-archive in/q_split.asn -num_descriptions 0 -num_alignments 2 -outfmt 1
+d43q_q_split_3_nd0na2	-archive in/q_split.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_q_split_3_nd0na3	-archive in/q_split.asn -num_descriptions 0 -num_alignments 3 -outfmt 3
+d43q_q_split_3_nd0	-archive in/q_split.asn -num_descriptions 0 -outfmt 3
+d43q_q_split_3_nd0na2_html	-archive in/q_split.asn -num_descriptions 0 -num_alignments 2 -outfmt 3 -html

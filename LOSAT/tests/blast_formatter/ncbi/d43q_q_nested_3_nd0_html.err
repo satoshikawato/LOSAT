@@ -1,0 +1,3 @@
+Error: NCBI C++ Exception:
+    T0 "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/objtools/align_format/showalign.cpp", line 2049: Error: (CException::eUnknown) BLASTFORMAT::ncbi::align_format::CDisplaySeqalign::DisplaySeqalign() - Input Seq-align should be Denseg, Stdseg or Dendiag!
+

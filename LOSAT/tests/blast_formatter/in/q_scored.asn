@@ -472,7 +472,7 @@ C6AD03249AE61B69C2532B5015A0CCBFA89068A5FA30BF92D2F801DC094396727C2A602F6DBA79
               },
               {
                 id str "bit_score",
-                value real { 900, 10, 0 }
+                value real { 9, 10, 2 }
               },
               {
                 id str "num_ident",

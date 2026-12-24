@@ -4662,6 +4662,46 @@ impl ListedTitles<'_> {
         shared::PrefetchSubject::unflipped(self.listed.ordinals[rank], self.parsed_subject(rank))
     }
 
+    /// The posts of the prefetch of the batch of `lists` (its hit lists) and `queries`
+    /// ([`ListedTitles::batch_prefetch`]), its failure named as the run's
+    /// ([`ListedTitles::prefetch_failure`]): of the reported ranks of `lists`, or psiblast's of
+    /// `traceback` (the batch's whole traceback hit lists, whose Seq-align ids NCBI's map counts),
+    /// of which the prefetch reads [`ListedTitles::prefetched_ranks`] by `walk` (`taxids`: the
+    /// taxonomy database is found). The one form of the call's prefetch
+    /// (`report_prep::prefetch_reported_subjects`) and of the run alone of the formats of another
+    /// answer of `s_PreFetchSeqs` (`report_prep::other_answer_prefetch_posts`; line WQA's walk F2,
+    /// piece (d)).
+    pub(super) fn batch_prefetch_posts(
+        &self,
+        database: &BlastpDatabase,
+        before: impl IntoIterator<Item = (usize, usize)>,
+        (lists, traceback): (&[Option<BlastpHitList>], Option<&[usize]>),
+        (taxids, walk): (bool, &HitLoads),
+        queries: &shared::PrefetchQueries<'_>,
+    ) -> Result<crate::report::diag_log::Posts> {
+        match traceback {
+            Some(traceback) => {
+                let prefetched =
+                    self.prefetched_ranks(database, traceback, (taxids, walk), queries)?;
+                self.batch_prefetch(
+                    database,
+                    before,
+                    (traceback.iter().copied(), Some(&prefetched)),
+                    queries,
+                )
+                .map_err(|error| self.prefetch_failure(database, error, lists, Some(traceback)))
+            }
+            None => self
+                .batch_prefetch(
+                    database,
+                    before,
+                    (Self::reported_ranks(lists), None),
+                    queries,
+                )
+                .map_err(|error| self.prefetch_failure(database, error, lists, None)),
+        }
+    }
+
     /// NCBI's prefetch of a query batch's subjects of ranks `ranks` on standard error
     /// (`shared::batch_prefetch`): the taxonomy texts of `prefetch_messages`, then the warning
     /// where the prefetch fails at a subject whose lookup fails (a protein has no strand); the

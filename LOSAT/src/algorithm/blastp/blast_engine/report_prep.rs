@@ -1774,66 +1774,37 @@ pub(super) fn prefetch_reported_subjects(
                             .batch;
                         // A subject that the batch's scope finds as a query
                         // (`ListedTitles::seen`) is neither looked up nor loaded by its prefetch.
-                        let queries = crate::algorithm::common::database::PrefetchQueries::new(
-                            batch.searched.start,
-                            number,
+                        let queries = batch_prefetch_queries(
+                            (&batch.searched, number),
                             &scope,
-                        )
-                        .after_xml_reports(xml_before.as_ref())
-                        .where_reports_unchanged_by_load_throws(reports_unchanged_by_load_throws)
-                        .finding(titles.seen(), batch.searched.clone());
-                        let messages = match psiblast_prefetched.as_ref() {
-                            Some(ranks) => {
-                                // NCBI's map counts the whole traceback hit lists, of which the
-                                // prefetch reads those of `prefetched_ranks` (review of the merge of
-                                // line DBID pfoff-9, L1).
-                                let traceback = ranks[batch.searched.clone()].concat();
-                                let prefetched = titles.prefetched_ranks(
-                                    database,
-                                    &traceback,
-                                    (prefetch_taxids, hit_loads),
-                                    &queries,
-                                )?;
-                                titles
-                                    .batch_prefetch(
-                                        database,
-                                        loaded(batch.searched.start, false),
-                                        (traceback.iter().copied(), Some(&prefetched)),
-                                        &queries,
-                                    )
-                                    .map_err(|error| {
-                                        titles.prefetch_failure(
-                                            database,
-                                            error,
-                                            lists,
-                                            Some(&traceback),
-                                        )
-                                    })?
-                            }
-                            None => {
-                                // With or without `taxdb.bti`: `batch_prefetch` writes the texts
-                                // of the subject's own lookup, never those of a holder that NCBI's
-                                // places give (`ListedTitles::check_prefetched`).
-                                if prefetch_only {
-                                    titles.check_prefetched(
-                                        database,
-                                        batch.searched.start,
-                                        lists,
-                                        (number, hit_loads),
-                                    )?;
-                                }
-                                titles
-                                    .batch_prefetch(
-                                        database,
-                                        loaded(batch.searched.start, false),
-                                        (database::ListedTitles::reported_ranks(lists), None),
-                                        &queries,
-                                    )
-                                    .map_err(|error| {
-                                        titles.prefetch_failure(database, error, lists, None)
-                                    })?
-                            }
-                        };
+                            xml_before.as_ref(),
+                            reports_unchanged_by_load_throws,
+                            titles.seen(),
+                        );
+                        // NCBI's map counts the whole traceback hit lists, of which the prefetch
+                        // reads those of `prefetched_ranks` (review of the merge of line DBID
+                        // pfoff-9, L1).
+                        let traceback = psiblast_prefetched
+                            .as_ref()
+                            .map(|ranks| ranks[batch.searched.clone()].concat());
+                        // With or without `taxdb.bti`: `batch_prefetch` writes the texts of the
+                        // subject's own lookup, never those of a holder that NCBI's places give
+                        // (`ListedTitles::check_prefetched`).
+                        if prefetch_only && traceback.is_none() {
+                            titles.check_prefetched(
+                                database,
+                                batch.searched.start,
+                                lists,
+                                (number, hit_loads),
+                            )?;
+                        }
+                        let messages = titles.batch_prefetch_posts(
+                            database,
+                            loaded(batch.searched.start, false),
+                            (lists, traceback.as_deref()),
+                            (prefetch_taxids, hit_loads),
+                            &queries,
+                        )?;
                         // The rows of a batch whose reports load one by one open it with each query's
                         // reads (below).
                         if prefetch_taxids && !one_by_one && !held_reads {
@@ -2566,41 +2537,42 @@ fn other_answer_prefetch_posts(
             .report_read(span.start, prep.ranges.batch_base())
             .batch;
         let queries =
-            crate::algorithm::common::database::PrefetchQueries::new(span.start, number, &scope)
-                .where_reports_unchanged_by_load_throws(unchanged)
-                .finding(titles.seen(), span.clone());
+            batch_prefetch_queries((&span, number), &scope, None, unchanged, titles.seen());
+        let traceback = own
+            .psiblast_prefetched
+            .map(|ranks| ranks[span.clone()].concat());
         // No batch before the stop stops: no load before it is read (`LoadedBefore`).
-        let before = std::iter::empty::<(usize, usize)>();
-        let messages = match own.psiblast_prefetched {
-            Some(ranks) => {
-                let traceback = ranks[span.clone()].concat();
-                let prefetched =
-                    titles.prefetched_ranks(database, &traceback, (taxids, walk), &queries)?;
-                titles
-                    .batch_prefetch(
-                        database,
-                        before,
-                        (traceback.iter().copied(), Some(&prefetched)),
-                        &queries,
-                    )
-                    .map_err(|error| {
-                        titles.prefetch_failure(database, error, lists, Some(&traceback))
-                    })?
-            }
-            None => titles
-                .batch_prefetch(
-                    database,
-                    before,
-                    (database::ListedTitles::reported_ranks(lists), None),
-                    &queries,
-                )
-                .map_err(|error| titles.prefetch_failure(database, error, lists, None))?,
-        };
+        let messages = titles.batch_prefetch_posts(
+            database,
+            std::iter::empty::<(usize, usize)>(),
+            (lists, traceback.as_deref()),
+            (taxids, walk),
+            &queries,
+        )?;
         if !messages.is_empty() {
             posts.push((span.start, messages));
         }
     }
     Ok(posts)
+}
+
+/// The queries of the prefetch of the batch `span` (its number `number` in the run's record, its
+/// scope `scope`) that a model of the prefetch's reads asks: after the outfmt 5 reports before it
+/// (`xml_before`), where the reports are unchanged by a load's throw (`unchanged`), finding the
+/// subjects that the batch's scope finds as queries (`seen`), which its prefetch neither looks up
+/// nor loads. The one form of the call's prefetch (`prefetch_reported_subjects`) and of the run
+/// alone of the formats of another answer of `s_PreFetchSeqs` (`other_answer_prefetch_posts`).
+fn batch_prefetch_queries<'q>(
+    (span, number): (&Range<usize>, Option<usize>),
+    scope: &'q dyn Fn() -> crate::seqid::relation::QueryIndex,
+    xml_before: Option<&'q crate::algorithm::common::database::XmlReportsBefore<'q>>,
+    unchanged: bool,
+    seen: crate::report::query_bioseq::FoundFrom<'q>,
+) -> crate::algorithm::common::database::PrefetchQueries<'q> {
+    crate::algorithm::common::database::PrefetchQueries::new(span.start, number, scope)
+        .after_xml_reports(xml_before)
+        .where_reports_unchanged_by_load_throws(unchanged)
+        .finding(seen, span.clone())
 }
 
 /// The formats (by position in the run's format list of `formats` formats) of the answer `answer`

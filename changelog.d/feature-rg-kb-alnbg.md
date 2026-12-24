@@ -8,6 +8,5 @@
   at its ends the report stops with NCBI's error, as before. Previously, LOSAT refused these
   archives.
 - `losat blast_formatter`: in `-outfmt 0`, the lower-case masking of a row that starts with a gap
-  (an archive of a `-use_sw_tback` search) or with such a segment now falls on the masked
-  residues, as NCBI BLAST+ 2.17.0 shows it; before, it fell as many columns to the left as the
-  row has blanks at its start.
+  (an archive of a `-use_sw_tback` search) now falls on the masked residues, as NCBI BLAST+ 2.17.0
+  shows it; before, it fell as many columns to the left as the row has blanks at its start.

@@ -1622,11 +1622,20 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
     assert!(plan.runs_differ(&[gi, record]));
 }
 
-/// `prune_end` of Seq-aligns given by their subjects: `Some(n)` a Seq-align of the subject
-/// `gi|n`, `None` one of discontinuous segments.
+/// The Seq-aligns that `Prune` takes of Seq-aligns given by their subjects: `Some(n)` a Seq-align
+/// of the subject `gi|n`, `None` one of discontinuous segments. Past the first that it does not
+/// take, it takes none (the set is a prefix, `PlannedQuery::shown_end`).
 fn pruned(subjects: &[Option<i64>], number: usize) -> usize {
     let ids: Vec<Option<ParsedSeqId>> = subjects.iter().map(|s| s.map(ParsedSeqId::Gi)).collect();
-    prune_end(ids.iter().map(Option::as_ref), number)
+    let mut prune = Prune::new(number);
+    let taken = ids
+        .iter()
+        .map(Option::as_ref)
+        .take_while(|&id| prune.take(id))
+        .count();
+    assert!(ids.iter().skip(taken).all(|id| !prune.take(id.as_ref())));
+    assert_eq!(prune.end, taken);
+    taken
 }
 
 // NCBI's alignment display takes a Seq-align of discontinuous segments wherever its count reaches
@@ -1634,7 +1643,7 @@ fn pruned(subjects: &[Option<i64>], number: usize) -> usize {
 // over it (NCBI BLAST+ 2.17.0: with `-num_alignments 1` it shows Subject_9's run and the Disc-seg
 // after it, line WQA item D43-discqa, rows q_one_3_nd0na1, D_3_na1).
 #[test]
-fn prune_end_keeps_discontinuous_segments_as_ncbi_prune_seqalign() {
+fn prune_keeps_discontinuous_segments_as_ncbi_prune_seqalign() {
     // A Disc-seg after the cut is never reached.
     assert_eq!(pruned(&[Some(1), Some(2), None], 1), 1);
     // A Disc-seg right after the last run is kept; the run of its own subject after it is not.
@@ -1666,7 +1675,7 @@ fn prune_end_keeps_discontinuous_segments_as_ncbi_prune_seqalign() {
 // Without discontinuous segments `PruneSeqalign` cuts at the first Seq-align of the run
 // `-num_alignments` (a run opens where an id does not match the one before).
 #[test]
-fn prune_end_without_discontinuous_segments_is_the_runs_cut() {
+fn prune_without_discontinuous_segments_is_the_runs_cut() {
     let subjects = [Some(1), Some(1), Some(2), Some(3), Some(3), Some(1)];
     let align_s_idx = [0usize, 0, 1, 2, 2, 3];
     for number in 0..6 {

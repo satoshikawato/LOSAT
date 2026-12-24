@@ -114,3 +114,39 @@ d43q_a11_x9_1_na1	-archive in/a11_x9.asn -outfmt 1 -num_alignments 1
 d43q_a11_x9_3_nd0na1	-archive in/a11_x9.asn -num_descriptions 0 -num_alignments 1 -outfmt 3
 d43q_kb12id_n_s1_1_na1	-archive in/kb12id_n_s1.asn -outfmt 1 -num_alignments 1
 d43q_kb12id_n_s1_3_nd0na1	-archive in/kb12id_n_s1.asn -num_descriptions 0 -num_alignments 1 -outfmt 3
+# Rows of in/x_bh1.asn and in/x_bm1.asn (review r2 N2): in/d43n_broken.asn (blastx: Subject_1, Subject_1, Subject_2, Subject_2, Subject_3 whose second Std-seg names Query_9, Subject_3) with one Seq-align wrapped as a one-part Disc-seg: x_bh1 = S1, S1, S2, Disc(S2), S3 broken, S3; x_bm1 = S1, S1, S2, S2, Disc(S3), S3 broken. With -num_alignments 3 (or 2) the Disc-seg counts one subject and NCBI's PruneSeqalign stops before the broken Std-seg, which no part of the report reads: the report goes on with Query_2; with 4 the display converts it and throws. -outfmt 0 refuses the Disc-seg that only the display reads (line WQA item D44).
+# Rows of in/disc_hspnum.asn, in/disc_hspnum_s2.asn, in/disc_ds_qcovus.asn and in/ds_disc_qcovus.asn (review r2 L2; the inputs of cases.tsv's refused_pw_disc_hspnum on) in -outfmt 1 to 4: a Disc-seg whose scores the description table reads.
+d43q_x_bh1_1_nd0na3	-archive in/x_bh1.asn -num_descriptions 0 -num_alignments 3 -outfmt 1
+d43q_x_bh1_2_nd0na3	-archive in/x_bh1.asn -num_descriptions 0 -num_alignments 3 -outfmt 2
+d43q_x_bh1_3_nd0na3	-archive in/x_bh1.asn -num_descriptions 0 -num_alignments 3 -outfmt 3
+d43q_x_bh1_4_nd0na3	-archive in/x_bh1.asn -num_descriptions 0 -num_alignments 3 -outfmt 4
+d43q_x_bh1_3_nd0na3_html	-archive in/x_bh1.asn -num_descriptions 0 -num_alignments 3 -outfmt 3 -html
+d43q_x_bh1_3_nd0na2	-archive in/x_bh1.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_x_bh1_3_nd0na4	-archive in/x_bh1.asn -num_descriptions 0 -num_alignments 4 -outfmt 3
+d43q_x_bh1_3_def	-archive in/x_bh1.asn -outfmt 3
+refused_d43q_x_bh1_0_nd0na3	-archive in/x_bh1.asn -num_descriptions 0 -num_alignments 3 -outfmt 0
+d43q_x_bm1_1_nd0na3	-archive in/x_bm1.asn -num_descriptions 0 -num_alignments 3 -outfmt 1
+d43q_x_bm1_2_nd0na3	-archive in/x_bm1.asn -num_descriptions 0 -num_alignments 3 -outfmt 2
+d43q_x_bm1_3_nd0na3	-archive in/x_bm1.asn -num_descriptions 0 -num_alignments 3 -outfmt 3
+d43q_x_bm1_4_nd0na3	-archive in/x_bm1.asn -num_descriptions 0 -num_alignments 3 -outfmt 4
+d43q_x_bm1_3_nd0na3_html	-archive in/x_bm1.asn -num_descriptions 0 -num_alignments 3 -outfmt 3 -html
+d43q_x_bm1_3_nd0na2	-archive in/x_bm1.asn -num_descriptions 0 -num_alignments 2 -outfmt 3
+d43q_x_bm1_3_nd0na4	-archive in/x_bm1.asn -num_descriptions 0 -num_alignments 4 -outfmt 3
+d43q_x_bm1_3_def	-archive in/x_bm1.asn -outfmt 3
+refused_d43q_x_bm1_0_nd0na3	-archive in/x_bm1.asn -num_descriptions 0 -num_alignments 3 -outfmt 0
+d43q_disc_hspnum_1	-archive in/disc_hspnum.asn -outfmt 1
+d43q_disc_hspnum_2	-archive in/disc_hspnum.asn -outfmt 2
+d43q_disc_hspnum_3	-archive in/disc_hspnum.asn -outfmt 3
+d43q_disc_hspnum_4	-archive in/disc_hspnum.asn -outfmt 4
+d43q_disc_hspnum_s2_1	-archive in/disc_hspnum_s2.asn -outfmt 1
+d43q_disc_hspnum_s2_2	-archive in/disc_hspnum_s2.asn -outfmt 2
+d43q_disc_hspnum_s2_3	-archive in/disc_hspnum_s2.asn -outfmt 3
+d43q_disc_hspnum_s2_4	-archive in/disc_hspnum_s2.asn -outfmt 4
+d43q_disc_ds_qcovus_1	-archive in/disc_ds_qcovus.asn -outfmt 1
+d43q_disc_ds_qcovus_2	-archive in/disc_ds_qcovus.asn -outfmt 2
+d43q_disc_ds_qcovus_3	-archive in/disc_ds_qcovus.asn -outfmt 3
+d43q_disc_ds_qcovus_4	-archive in/disc_ds_qcovus.asn -outfmt 4
+d43q_ds_disc_qcovus_1	-archive in/ds_disc_qcovus.asn -outfmt 1
+d43q_ds_disc_qcovus_2	-archive in/ds_disc_qcovus.asn -outfmt 2
+d43q_ds_disc_qcovus_3	-archive in/ds_disc_qcovus.asn -outfmt 3
+d43q_ds_disc_qcovus_4	-archive in/ds_disc_qcovus.asn -outfmt 4

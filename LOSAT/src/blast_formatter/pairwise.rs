@@ -313,7 +313,7 @@ struct PlannedQuery<'a> {
     align_s_idx: Vec<u32>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1556
     /// Without a sort, the Seq-aligns that NCBI's alignment display takes under `-num_alignments`
-    /// (`aligns[..shown_end]`, `PruneSeqalign`, `prune_end`): the runs before `-num_alignments`,
+    /// (`aligns[..shown_end]`, `PruneSeqalign`, `Prune`): the runs before `-num_alignments`,
     /// and a Disc-seg that the count reaches past them.
     shown_end: usize,
     /// The end of the run inside which NCBI's alignment display ends (`shown_end` after a Disc-seg
@@ -1236,6 +1236,8 @@ pub(super) fn print_object(
         let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
         // The Seq-aligns that the report never converts (`PlannedQuery::placeholders`).
         let mut placeholders = Placeholders::new();
+        // The Seq-aligns that NCBI's alignment display takes (`PlannedQuery::shown_end`).
+        let mut prune = Prune::new(formatting.counts.num_alignments);
         let mut mask_check =
             MaskIdCheck::new(pairwise.masks.get(q).map(Vec::as_slice), !set.is_empty());
         // The hits that the report reads (and so loads), known before the lookups.
@@ -1306,7 +1308,7 @@ pub(super) fn print_object(
                     end = display_end(
                         (&aligns, &align_s_idx),
                         runs.len() - 1,
-                        formatting.counts.num_alignments,
+                        prune.end,
                         tblastx,
                         &mut placeholders,
                     );
@@ -1371,12 +1373,14 @@ pub(super) fn print_object(
             }
             has_disc |= is_disc;
             display_disc |= display_only;
+            // Whether NCBI's alignment display takes the Seq-align (its `PruneSeqalign` set).
+            let shown = prune.take((!is_disc).then_some(id));
             // The description table's and the alignment display's reads of a Std-seg.
             if let Err(error) = plan_std_align(
                 &align,
                 (align_s_idx.len(), s_idx),
                 (sort, view, tblastx),
-                (num_descriptions, formatting.counts.num_alignments),
+                (num_descriptions, shown),
                 (&mut unconverted, &mut range_failed, &mut end),
                 &mut failed,
             ) {
@@ -1472,13 +1476,13 @@ pub(super) fn print_object(
                 end = display_end(
                     (&aligns, &align_s_idx),
                     runs.len() - 1,
-                    formatting.counts.num_alignments,
+                    prune.end,
                     tblastx,
                     &mut placeholders,
                 );
             }
         }
-        let shown_end = shown_end(&aligns, formatting.counts.num_alignments);
+        let shown_end = prune.end;
         let parts = plan_disc_parts(
             (&aligns, &align_s_idx, shown_end, display_disc),
             (&runs, &run_ids, first_query_id),
@@ -2288,19 +2292,24 @@ fn described_sources(
 // NCBI reference (598d8ae6): c++/include/objtools/align_format/showdefline.hpp:80
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1527-1530
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1556
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1911-1915
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2009
 /// The reads of a Std-seg Seq-align `align` (the query's `at`-th, in its run `s_idx`) as
-/// `print_object`'s plan meets it (`sort`, `view`, `tblastx`, `-num_descriptions`,
-/// `-num_alignments`): under a sort, which reads every Seq-align, `sorted_std_reads` (into
-/// `failed`, for `sorted_conversions`); else where the description table reads its run
-/// (`table_reads`), the stops of its ranges (`std_range_stops`; the run's first only,
-/// `range_failed`), then its conversion to a Dense-seg (a failure kept in `unconverted`); past
-/// the table, the alignment display's conversion, whose first exception ends the report (`end`).
+/// `print_object`'s plan meets it (`sort`, `view`, `tblastx`, `-num_descriptions`, and whether
+/// NCBI's alignment display takes it, `shown`: its set is `PruneSeqalign`'s, `Prune`): under a
+/// sort, which reads every Seq-align, `sorted_std_reads` (into `failed`, for
+/// `sorted_conversions`); else where the description table reads its run (`table_reads`), the
+/// stops of its ranges (`std_range_stops`; the run's first only, `range_failed`), then its
+/// conversion to a Dense-seg (a failure kept in `unconverted`); past the table, the alignment
+/// display's conversion of a Seq-align that it takes, whose first exception ends the report
+/// (`end`); the display reads no other.
 /// An error ends the report after the deferred tables before it (`catch_up_tables`).
 fn plan_std_align(
     align: &ReadAlign<'_>,
     (at, s_idx): (usize, usize),
     (sort, view, tblastx): (ReportSort, PairwiseView, bool),
-    (num_descriptions, num_alignments): (usize, usize),
+    (num_descriptions, shown): (usize, bool),
     (unconverted, range_failed, end): (
         &mut Option<Stop>,
         &mut bool,
@@ -2330,17 +2339,14 @@ fn plan_std_align(
         match converted {
             Ok(_) => {}
             Err(ReadStop::Stop(Stop::Exception(exception))) if display_only => {
-                if view != PairwiseView::Pairwise && s_idx < num_alignments {
+                if view != PairwiseView::Pairwise && shown {
                     return Err(refused(
                         "a query-anchored report (1 to 4) of a tblastx archive with a Std-seg \
                          Seq-align that converts to a Dense-seg only without tblastx's \
                          translation",
                     ));
                 }
-                if end.is_none()
-                    && s_idx < num_alignments
-                    && !super::archive::is_serial_exception(&exception)
-                {
+                if end.is_none() && shown && !super::archive::is_serial_exception(&exception) {
                     *end = Some((at, exception));
                 }
             }
@@ -2348,10 +2354,10 @@ fn plan_std_align(
             Err(ReadStop::Stop(stop)) => *unconverted = Some(stop),
             Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
         }
-    } else if end.is_none() && unconverted.is_none() && s_idx < num_alignments {
-        // Past the description table, the alignment display converts each Seq-align as it
-        // reaches it: the first that throws ends the report there, the later ones are never
-        // converted. A stop of another kind is `validate_object_hits`'s.
+    } else if end.is_none() && unconverted.is_none() && shown {
+        // Past the description table, the alignment display converts each Seq-align of its
+        // pruned set (`shown`) as it reaches it: the first that throws ends the report there, the
+        // later ones are never converted. A stop of another kind is `validate_object_hits`'s.
         if let Err(ReadStop::Stop(Stop::Exception(exception))) = align.dense_seg(tblastx) {
             if !super::archive::is_serial_exception(&exception) {
                 *end = Some((at, exception));
@@ -3491,7 +3497,7 @@ fn validate_object_hits<'r>(
         for entry in pq.display_aligns() {
             let (i, align, s_idx, row) = (entry.at, entry.align(), entry.rank(), entry.row());
             // The Seq-aligns from the first that does not convert are never converted, or those
-            // of `placeholders` (under a sort, or of a run past `-num_alignments`).
+            // of `placeholders` (under a sort, or past NCBI's alignment display, `display_end`).
             if pq.never_converted(i).is_some() {
                 continue;
             }
@@ -4161,50 +4167,59 @@ fn disc_display_refusal() -> anyhow::Error {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1014-1040
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1556
-/// How many of a query's Seq-aligns, in their order, NCBI's alignment display takes under
+/// The walk of NCBI's alignment display over a query's Seq-aligns, in their order, under
 /// `-num_alignments` `number` (`PruneSeqalign`), from the subject id of each (`GetSeq_id` of row 1,
-/// `None` for discontinuous segments). A Seq-align of discontinuous segments counts one subject,
-/// is taken wherever the walk reaches it and is passed over by the ids' comparison; any other
-/// counts one where it is the first such or its id does not `Match` that of the one such before
-/// it, and the walk stops before it where the count passes `number`.
-fn prune_end<'i>(
-    subject_ids: impl IntoIterator<Item = Option<&'i ParsedSeqId>>,
+/// `None` for discontinuous segments): the plan's one producer of the display's set
+/// (`PlannedQuery::shown_end`, `plan_std_align`, `display_end`). A Seq-align of discontinuous
+/// segments counts one subject, is taken wherever the walk reaches it and is passed over by the
+/// ids' comparison; any other counts one where it is the first such or its id does not `Match`
+/// that of the one such before it, and the walk stops before it where the count passes `number`.
+/// Without discontinuous segments the set ends at the first Seq-align of the run `number` (a run
+/// opens where an id does not match the one before).
+struct Prune<'i> {
     number: usize,
-) -> usize {
-    let mut previous: Option<&ParsedSeqId> = None;
-    let mut num_align = 0usize;
-    let mut end = 0;
-    for subject_id in subject_ids {
-        match subject_id {
-            None => num_align += 1,
-            Some(id) => {
-                if previous.is_none_or(|previous| compare(id, previous) != Sic::Yes) {
-                    num_align += 1;
-                }
-                if num_align > number {
-                    break;
-                }
-                previous = Some(id);
-            }
-        }
-        end += 1;
-    }
-    end
+    previous: Option<&'i ParsedSeqId>,
+    num_align: usize,
+    /// The Seq-aligns taken so far (all of them before the first that is not).
+    end: usize,
+    stopped: bool,
 }
 
-/// `PlannedQuery::shown_end` of a query's Seq-aligns `aligns` under `-num_alignments`
-/// `num_alignments`: `prune_end` of their subject ids. Without discontinuous segments that is the
-/// first Seq-align of the run `num_alignments` (a run opens where an id does not match the one
-/// before).
-fn shown_end(aligns: &[ReadAlign<'_>], num_alignments: usize) -> usize {
-    prune_end(
-        aligns.iter().map(|align| match align.variant() {
-            "disc" => None,
-            // Read in the plan (a Seq-align whose ids do not read ends the query before it).
-            _ => align.seq_id(1).ok(),
-        }),
-        num_alignments,
-    )
+impl<'i> Prune<'i> {
+    fn new(number: usize) -> Self {
+        Prune {
+            number,
+            previous: None,
+            num_align: 0,
+            end: 0,
+            stopped: false,
+        }
+    }
+
+    /// Walks the next Seq-align, of subject id `subject_id`: whether the display takes it.
+    fn take(&mut self, subject_id: Option<&'i ParsedSeqId>) -> bool {
+        if self.stopped {
+            return false;
+        }
+        match subject_id {
+            None => self.num_align += 1,
+            Some(id) => {
+                if self
+                    .previous
+                    .is_none_or(|previous| compare(id, previous) != Sic::Yes)
+                {
+                    self.num_align += 1;
+                }
+                if self.num_align > self.number {
+                    self.stopped = true;
+                    return false;
+                }
+                self.previous = Some(id);
+            }
+        }
+        self.end += 1;
+        true
+    }
 }
 
 /// The runs (`align_s_idx`, a query's Seq-aligns' runs in their order) of the Seq-aligns before
@@ -4487,7 +4502,7 @@ fn plan_disc_parts<'a, 'db, 'r>(
                     &part,
                     (at, 0),
                     (sort, view, tblastx),
-                    (0, 1),
+                    (0, true),
                     (&mut None, &mut false, &mut part_end),
                     &mut SortFailures::default(),
                 )?;
@@ -4513,31 +4528,33 @@ fn plan_disc_parts<'a, 'db, 'r>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1541
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1817-1824,1941-1948
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1556
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1911-1915
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2009
 /// Where NCBI's alignment display ends in the run `run` of a query's Seq-aligns `aligns` (their
 /// runs `align_s_idx`), a run with a Std-seg Seq-align whose ranges or conversion to a Dense-seg
 /// do not read (`std_range_stops`, `ReadAlign::dense_seg`) where the description table reads none
 /// of its segments (`table_reads`: its first Seq-align gives the table its values, or the query
-/// has no table): the display converts each Seq-align as it reaches it, without a range first,
-/// and the first that throws ends the report there (`PlannedQuery::end`; a stop of another kind
-/// is `validate_object_hits`'). `None` where each conversion passes. Past `-num_alignments` no
-/// part of NCBI's report reads the run's segments (NCBI BLAST+ 2.17.0 writes the report of the
-/// same archive without the Std-seg that does not read, line WQA item D43, review r6b's M1):
-/// its Seq-aligns are never converted (`placeholders`; where the description table runs, the
-/// run's first gives it its `seq_` scores, `unconverted_hit`), and `None`. `aligns` are the
-/// query's Seq-aligns up to the run's last, with their runs.
+/// has no table): the display converts each Seq-align of its pruned set (`aligns[..shown_end]`,
+/// `Prune`) as it reaches it, without a range first, and the first that throws ends the report
+/// there (`PlannedQuery::end`; a stop of another kind is `validate_object_hits`'). `None` where
+/// each conversion passes. No part of NCBI's report reads the segments of the run's Seq-aligns
+/// past that set (NCBI BLAST+ 2.17.0 writes the report of the same archive without the Std-seg
+/// that does not read, line WQA item D43, review r6b's M1; with a Disc-seg before it that the
+/// prune counts, line WQA item D43-discqa, review r2's N2): they are never converted
+/// (`placeholders`; where the description table runs, the run's first gives it its `seq_`
+/// scores, `unconverted_hit`). `aligns` are the query's Seq-aligns up to the run's last, with
+/// their runs.
 fn display_end(
     (aligns, align_s_idx): (&[ReadAlign<'_>], &[u32]),
     run: usize,
-    num_alignments: usize,
+    shown_end: usize,
     tblastx: bool,
     placeholders: &mut Placeholders,
 ) -> Option<(usize, crate::ncbi_exception::NcbiException)> {
     let from = align_s_idx.partition_point(|&s_idx| (s_idx as usize) < run);
-    if run >= num_alignments {
-        placeholders.extend((from..aligns.len()).map(|at| (at, None)));
-        return None;
-    }
-    aligns[from..]
+    let shown = shown_end.clamp(from, aligns.len());
+    let end = aligns[from..shown]
         .iter()
         .enumerate()
         .find_map(|(at, align)| match align.dense_seg(tblastx) {
@@ -4547,7 +4564,11 @@ fn display_end(
                 Some((from + at, exception))
             }
             _ => None,
-        })
+        });
+    if end.is_none() {
+        placeholders.extend((shown..aligns.len()).map(|at| (at, None)));
+    }
+    end
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531

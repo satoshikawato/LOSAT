@@ -271,8 +271,6 @@ direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	file-create	1	1
 direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	stderr	1	1	
 direct-io	LOSAT/src/algorithm/psiblast/pssm.rs	stdout	1	1	
 direct-io	LOSAT/src/algorithm/tblastx/stage_dump.rs	file-create	1	1	
-direct-io	LOSAT/src/api/local_blast.rs	file-create	1	1	
-direct-io	LOSAT/src/api/local_blast.rs	stdout	1	1	
 direct-io	LOSAT/src/blastdb_aliastool/work.rs	file-create	2	2	
 direct-io	LOSAT/src/blastdbcmd/retrieve.rs	closed-pipe	1	1	
 direct-io	LOSAT/src/blastinput/input_files.rs	file-create	1	1	
@@ -297,6 +295,8 @@ direct-io	LOSAT/src/ncbi_app/mod.rs	closed-pipe	4	4
 direct-io	LOSAT/src/ncbi_app/mod.rs	stderr	1	1	
 direct-io	LOSAT/src/report/archive/strategy.rs	file-create	1	1	
 direct-io	LOSAT/src/report/blast_xml2/files.rs	file-create	4	4	
+direct-io	LOSAT/src/report/outputs.rs	file-create	1	1	
+direct-io	LOSAT/src/report/outputs.rs	stdout	1	1	
 direct-io	LOSAT/src/rpsbproc/mod.rs	closed-pipe	2	2	
 direct-io	LOSAT/src/rpsbproc/mod.rs	file-create	1	1	
 direct-io	LOSAT/src/rpsbproc/mod.rs	stderr	3	2	fix/rg-t-tool-own-output-write-failure (rpsbproc's `closed_end`: LOSAT's text of a failed write on standard error itself, without `cerr`'s tie, whose buffers a closed pipe loses as NCBI's process ended by SIGPIPE loses them; `write_stderr_bytes` would tie first and meet the closed pipe again; Owner 2026-12-04 Q-RGT-PIPE=A)

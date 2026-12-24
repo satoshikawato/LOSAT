@@ -18,9 +18,8 @@ use std::sync::Arc;
 /// The id of a query or a subject as the tabular reports write it: its bytes, exactly, also those
 /// that are not UTF-8 (a title read from a Latin-1 file, for example). Today it holds the columns
 /// `qaccver` and `saccver` (outfmt 7's `query acc.ver` and `subject acc.ver`) in
-/// [`HspRecord::query_id`](crate::api::HspRecord::query_id) and
-/// [`subject_id`](crate::api::HspRecord::subject_id); a subject for which NCBI writes no `saccver`
-/// (its lookup fails) has the id that `subject_id` describes.
+/// `HspRecord::query_id` and `subject_id` (the library API's `api::HspRecord`); a subject for which
+/// NCBI writes no `saccver` (its lookup fails) has the id that `subject_id` describes.
 ///
 /// Cloning is cheap; it does not copy the bytes.
 ///

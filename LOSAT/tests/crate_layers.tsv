@@ -29,7 +29,6 @@ api::alone	losat
 api::batches	losat
 api::describe	losat
 api::error	losat
-api::id	losat
 api::input	losat
 api::local_blast	losat
 api::parts	losat
@@ -175,6 +174,7 @@ report::html_ids	core
 report::log_inputs	losat
 report::ostream	core
 report::outfmt6	core
+report::outputs	core
 report::pairwise	core
 report::query_anchored	core
 report::query_bioseq	core

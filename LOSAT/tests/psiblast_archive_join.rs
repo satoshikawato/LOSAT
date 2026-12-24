@@ -8,7 +8,7 @@
 //! formatting options whose handler warnings differ by format, as the archive saves those of
 //! `-outfmt 11` alone); with `LOSAT_X_PSIARCH=0`, and where the rule does not hold, the archive
 //! has a search of its own. After the first round the joined archive stops where its own run may
-//! differ from the shared search, and runs alone from there (`api::archive_rerun`,
+//! differ from the shared search, and runs alone from there (`api::alone`,
 //! `blast_engine::archive_reads`; `ROUNDS`).
 //!
 //! The properties under test: the grouping follows the rule (so the joined search runs where it
@@ -1153,7 +1153,7 @@ fn the_archive_joining_a_search_changes_no_output() {
     assert_eq!(cuts(&joined, 0, 0), after_after);
     assert_eq!(cuts(&joined, 0, 3), after_after);
     // Rounds after the first: the archive joins too, and stops where its own run may differ
-    // (Q-PSIARCH-ROUNDS=A, `api::archive_rerun`).
+    // (Q-PSIARCH-ROUNDS=A, `api::alone`).
     assert_eq!(cuts(&joined, 1, 0), after_after);
     assert_eq!(cuts(&joined, 1, 3), after_after);
     // `-line_length`: joined after format 6 and after format 0, whose handler lines are not the

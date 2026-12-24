@@ -4403,24 +4403,29 @@ Scheduling (each value computed by one thread with the original function; order 
   `LOSAT_X_PAIRPARDISCARR`, any thread count, with or without `LOSAT_X_PAIRPARFOLD`'s partitions and
   `LOSAT_X_SEEDPIECE`'s pieces; in the strict set from the pull request that added it, 2026-11-25:
   `LOSAT_X_DCEMITHOIST=0` turns it off) hands each word's run of that scan to one loop per run
-  (`blast_engine/x_pair_seed_disc.rs` `scan_strip_disc_csr_hoist`, `DcPairs`, argument in its comment) instead of
-  calling `seed_of_pair` for every pair. `seed_of_pair` read for every pair what is fixed for the strip or the word:
-  the lookup width and the word length through the table (equal for a table with templates, so its word extension
-  never runs there), `s_range` through a reference, the form of the query's context index (`LOSAT_X_CTXO1`'s
-  `Div` or `Blocks`, chosen per offset and its fields read again), the subject's bound test, and a strip list's
-  length and capacity for each push. Now the form is made once per strip as a value (`x_ctx_o1::CtxO1::x_view`,
-  the same arithmetic) and chosen once per run, each form with its own loop, the subject's bound is tested once
-  per word, the context is read without a bounds check (the index answers below the number of contexts it was made
-  of, checked equal to the contexts' count once per strip), and a strip's list makes room for the whole run once
-  and writes its length after it (`SeedOut::x_push_run`); a word's presence bit is not tested again (every word in
-  the ring passed it). The pairs, the seeds and their order are `seed_of_pair`'s; a piece's cut (`Cut::fit`,
-  `Cut::run_cold`, which keeps `seed_of_pair`) is the same. `LOSAT_X_REACH` records the switch's side once per
-  strip: its own where the strip reads a CSR, the reference where it walks chains (two templates, or a table
-  below the CSR's size rule). The unit test `the_hoisted_emit_gives_the_seeds_of_seed_of_pair` compares the
-  seeds of both scans in order on CSR tables of random queries (strips cut anywhere, words at the ends of strips
-  and of the subject, masked subjects, query sets with each context form, and seed pieces of 1 to 7 seeds that
-  stop inside runs), `x_ctx_o1`'s tests the forms' values with `get` at every offset, and
-  `LOSAT/tests/blastn_dc_emit_hoist.rs` the reports with `=0`'s at 1 and 4 threads on a CSR table.
+  (`blast_engine/x_pair_seed_disc.rs` `scan_strip_disc_csr`'s `HOIST` instance, `DcPairs`, argument in its
+  comment) instead of calling `seed_of_pair` for every pair. `seed_of_pair` read for every pair what is fixed for
+  the strip or the word: the lookup width and the word length through the table (equal for a table with
+  templates, so its word extension never runs there), `s_range` through a reference, the form of the query's
+  context index (`LOSAT_X_CTXO1`'s `Div` or `Blocks`, chosen per offset and its fields read again), the
+  subject's bound test, and a strip list's length and capacity for each push. Now the form is made once per strip
+  as a value (`x_ctx_o1::CtxO1::x_view`, the same arithmetic) and chosen once per run, each form with its own
+  loop, the subject's bound is tested once per word, the context is read without a bounds check (the index
+  answers below the number of contexts it was made of, checked equal to the contexts' count once per strip), and
+  a strip's list makes room for the whole run once and writes its length after it (`SeedOut::x_push_run`); a
+  word's presence bit is not tested again (every word in the ring passed it). The pairs, the seeds and their
+  order are `seed_of_pair`'s; a piece's cut (`Cut::fit`, `Cut::run_cold`, which keeps `seed_of_pair`) is the
+  same. `LOSAT_X_REACH` records the switch's side once per strip: its own where the strip reads a CSR, the
+  reference where it walks chains (two templates, or a table below the CSR's size rule). The unit test
+  `the_hoisted_emit_gives_the_seeds_of_seed_of_pair` compares `DcPairs::run` with `seed_of_pair` pair by pair
+  (every field of every seed, in order) on random runs and edge offsets for every form of the context index
+  (`Div`, `Blocks` with and without ranks, crowded `Blocks`, the runs, the table, the binary search past the
+  contexts) and words at the subject's end; `the_hoisted_csr_scan_gives_the_seeds_and_stops_of_the_csr_scan`
+  the scans of both instances on CSR tables (strips of 1 to 33 per subject, masked subjects, four context
+  forms, and seed pieces of 1 to 7 seeds that stop inside runs, with each piece's stop); `x_ctx_o1`'s tests the
+  forms' values with `get` at every offset; and `LOSAT/tests/blastn_dc_emit_hoist.rs` the reports with `=0`'s
+  on a CSR table at 1 and 4 threads (seed pieces of the default size and of 2 seeds, and the partitions' lists)
+  and on chains.
   Evidence: TODO-AB.
 - `LOSAT_X_DCLATEST=1` (BLASTN `-task dc-megablast`, and megablast given template options, wherever
   `LOSAT_X_PAIRPARDISC`'s stage of the diagonal hash runs: a query block over 8000 letters, a subject searched

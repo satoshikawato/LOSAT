@@ -73,7 +73,7 @@ hold PR #2184's own changes):
 | `unvq_vers_1` | the same, outfmt 1 | exit status 0, empty stderr; the subject rows `NP_1.1   1` (line 63) and `NP_1.1   56` (line 67) have none, the other subject row has one (line 62) |
 | `db_unvq_vers_0` | `ref\|NP_1\|`, `-db` of `ref\|NP_1.1\|` (LOSAT `makeblastdb -parse_seqids`), outfmt 0 | exit status 0, empty stderr; `unvq_vers_0`'s output but for the database lines |
 | `verq_unvs_0`, `db_verq_unvs_0` | `ref\|NP_1.1\|`, `-subject` or `-db` of `ref\|NP_1\|`, outfmt 0 | exit status 1 and LOSAT's refusal (the scope shows the subject as the query), as on dev |
-| `sp_tr_0`, `gb_tpg_0`, `gb_emb_0` | `sp\|\|NAMEA_HUMAN` with `-subject` `tr\|\|NAMEA_HUMAN`; `gb\|AB000001\|` with `-subject` `tpg\|AB000001.1\|` or `emb\|AB000001.1\|`; outfmt 0 | exit status 0, empty stderr; `qrep_0`'s output but for the names |
+| `sp_tr_0`, `gb_tpg_0`, `gb_emb_0` | `sp\|\|NAMEA_HUMAN` with `-subject` `tr\|\|NAMEA_HUMAN`; `gb\|AB000001\|` with `-subject` `tpg\|AB000001.1\|` or `emb\|AB000001.1\|`; outfmt 0 | exit status 0, empty stderr; `qrep_0`'s output but for the names (and, in `gb_tpg_0`, `TPA: ` before the subject's title in its two alignment headings) |
 
 `match_pairs/exit.txt` holds the exit statuses, `match_pairs/<run>.stdout` and `.stderr` (where not empty) the output.
 

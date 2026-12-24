@@ -3,15 +3,18 @@
 // moved what is below it, the Dot Plot among it, by as much. The browsers' own scroll anchoring is not in WebKit, and is
 // left out for the Alignments (styles.css), so the page keeps the place itself, the same in every browser.
 //
-// One place is kept for every change: the reader's place when the reader is at a part of the page that keeps one (the Dot
-// Plot: the pointer over it, or the focus in it, with its canvas on the screen), or else at the control that their last
-// key was pressed on (while it has the focus and is on the screen); else the place the change's caller gives (the
-// Alignments: the Range being read). So the plot does not move from under the pointer as a Range above it is read, nor
-// as a subject chosen in it brings its heading, and a jump to the Alignments (the focus leaves the plot) keeps the Range
-// jumped to, not the plot (2026-12-05); and a key press of "Show earlier matches" or "Show later matches" leaves the
-// button, its ring and its Tab where they were, as the Ranges it brings come under or above it (2026-12-24: the Range
-// being read was kept, and the button went 5,000 to 10,000 px out of the view). A later keeping of what grows above the
-// place by itself (a size change, with no change of the store) would keep the same place.
+// One place is kept for every change: the reader's place when the reader is at a part of the page that keeps one (the
+// Dot Plot: the pointer over it, or the focus in it, with its canvas on the screen), or else at the control that their
+// last key was pressed on (while it has the focus and is on the screen); else the place the change's caller gives (the
+// Alignments: the Range being read, which is the place the last keeping kept while nothing moved it since). So the plot
+// does not move from under the pointer as a Range above it is read, nor as a subject chosen in it brings its heading,
+// and a jump to the Alignments (the focus leaves the plot) keeps the Range jumped to, not the plot (2026-12-05); and a
+// key press of "Show earlier matches" or "Show later matches" leaves the button, its ring and its Tab where they were,
+// as the Ranges it brings come under or above it (2026-12-24: the Range being read was kept, and the button went 5,000
+// to 10,000 px out of the view); and a mouse press of "Show earlier matches" leaves the Range being read where it was
+// as the sections of the Ranges it brought above it are read (each reading kept the first of them on the screen, and
+// the Range being read went 942 px down, out of the view). A later keeping of what grows above the place by itself (a
+// size change, with no change of the store) would keep the same place.
 
 import { nextTick } from 'vue';
 import { pressHeld, scrollToDraw, scrollUnit } from './press-hold';
@@ -173,10 +176,25 @@ function onScreen(element: Element): boolean {
 /** The keeping that waits for the page's update: one at a time, as two would scroll the page twice for one change. */
 let keeping: Promise<void> | undefined;
 /**
- * What the last keeping kept: the reader's anchor (nothing: the caller's place), where it kept it in the window (`aim`),
- * where it left it, and the page's scroll then; nothing where the page's top or end stopped it (scrollToDraw).
+ * What the last keeping kept: the reader's anchor (nothing: the caller's place), the place that measures it, where it
+ * kept it in the window (`aim`), where it left it, and the page's scroll then; nothing where the page's top or end
+ * stopped it (scrollToDraw).
  */
-let last: { anchor: Element | undefined; aim: number; left: number; scroll: number } | undefined;
+let last: { anchor: Element | undefined; place: Place; aim: number; left: number; scroll: number } | undefined;
+
+/**
+ * The caller's place that the last keeping kept, while nothing moved it since: the page is where that keeping left it,
+ * and so is the place (no scroll, no change kept by no keeping); else nothing (no keeping, the reader's place kept, the
+ * page's top or end stopped it). The reader did not move: what they read is where they read it, though the change
+ * brought something else onto the screen beside it (the Ranges that "Show earlier matches" brings start on the screen
+ * above the Range being read; 2026-12-24: a keeping of each of their sections read kept the first of them, and the Range
+ * being read went 942 px down, out of the view). A change that keeps no place leaves it the place kept.
+ */
+export function placeKept(): Place | undefined {
+  if (last === undefined || last.anchor !== undefined) return undefined;
+  if (last.scroll !== scrollingElement().scrollTop || last.place() !== last.left) return undefined;
+  return last.place;
+}
 
 /**
  * Applies `change` and keeps the reader's place (readerAnchor), else what `place` measures, where it was: once Vue has
@@ -227,7 +245,7 @@ export function keepInPlace(place: Place, change: () => void): Promise<void> {
     // The page's own scroll is not the reader's: a key's act stays where it was pressed, as the page left it.
     if (act?.scroll === from) act.scroll = page.scrollTop;
     const left = kept();
-    if (left !== undefined && reached) last = { anchor, aim, left, scroll: page.scrollTop };
+    if (left !== undefined && reached) last = { anchor, place: kept, aim, left, scroll: page.scrollTop };
   })();
   keeping = keep;
   return keep;

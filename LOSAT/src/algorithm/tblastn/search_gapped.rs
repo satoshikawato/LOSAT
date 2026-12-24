@@ -837,6 +837,10 @@ struct XQueryFrames {
     total_query_length: i32,
     query_sequence: Vec<u8>,
     init_context_offsets: Vec<i32>,
+    /// PROBE (`search_init::X_C7`, LOSAT_TBNC7_BUILD): the context form of the word finder's
+    /// query (`init_context_offsets` over `query_sequence`), made once per query set and read by
+    /// every finder of every thread (`XTwoHit::x_with_contexts`).
+    contexts: super::search_init::XContextForm,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1241-1256
@@ -883,12 +887,15 @@ fn x_query_frames_of(query_frames: Vec<QueryFrame>, queries: &[&[u8]]) -> Result
         init_context_offsets.push(i32::try_from(query_sequence.len())?);
         query_sequence.extend_from_slice(&frame.aa_seq[1..]);
     }
+    let contexts =
+        super::search_init::XContextForm::of_build(&init_context_offsets, query_sequence.len());
     Ok(XQueryFrames {
         query_frames,
         context_offsets,
         total_query_length,
         query_sequence,
         init_context_offsets,
+        contexts,
     })
 }
 
@@ -1248,6 +1255,8 @@ fn x_preliminary_protein_hsps_by_unit<
                 profile.word_size,
             )
         };
+        // PROBE (LOSAT_TBNC7_BUILD): the query set's context form, made once (`XQueryFrames`).
+        let two_hit = two_hit.x_with_contexts(x_frames.contexts.contexts());
         UnitState {
             two_hit: S::x_two_hit(two_hit),
             pairs,

@@ -1840,3 +1840,294 @@ fn diagonals_negative_exit_and_pairs_with_entry_above_hit() {
         "one-hit at offset -10 on unwritten 0 must be skipped"
     );
 }
+
+/// PROBE (`X_C7`): the context offsets of TBLASTN query sets of `lengths` letters (each context
+/// is its query and a sentinel) and the length of their concatenated query.
+fn x_c7_offsets(lengths: &[usize]) -> (Vec<i32>, usize) {
+    let mut offsets = Vec::with_capacity(lengths.len());
+    let mut span = 0usize;
+    for &length in lengths {
+        offsets.push(span as i32);
+        span += length + 1;
+    }
+    (offsets, span)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:211-242
+// PROBE (`X_C7`): every context form of the probe gives, at every offset of the concatenated
+// query, the context and context offset of the binary search (`XCtxSearch`, the code before the
+// probe): one query, many short queries (8-aa peptides, beyond the experiment's 1,024 contexts),
+// 1-aa and empty queries (a context of two or one offsets: 32 or 64 boundaries in a 64-offset
+// block), random mixes of 1 to 2,000 letters, 3,000 contexts, contexts that start on 16- and
+// 64-offset block edges, a batch near the 20,000-letter batch size, and a query longer than the
+// coarse table of `XContextTable::new` (shift 1 and 2).
+#[test]
+fn x_c7_every_context_form_gives_the_binary_searchs_context_at_every_offset() {
+    let mut seed = 0x6a09_e667_u64;
+    let mut next = move |bound: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) as usize) % bound
+    };
+    let mut shapes: Vec<Vec<usize>> = vec![
+        vec![1],
+        vec![300],
+        vec![8; 2_500],
+        vec![1; 300],
+        vec![0; 100],
+        vec![0, 3, 0, 0, 5, 1, 0, 64, 0],
+        vec![5; 3_000],
+        vec![63; 40],
+        vec![15; 100],
+        vec![62, 0, 63, 127, 1, 64, 63],
+        vec![240; 83],
+        vec![30_000],
+        vec![40_000, 2, 9],
+    ];
+    for _ in 0..6 {
+        let count = 1 + next(60);
+        shapes.push((0..count).map(|_| 1 + next(2_000)).collect());
+    }
+    // a batch near 20,000 letters of short and long queries
+    let mut batch = Vec::new();
+    let mut letters = 0;
+    while letters < 19_900 {
+        let length = if next(4) == 0 {
+            1 + next(1_500)
+        } else {
+            1 + next(30)
+        };
+        letters += length + 1;
+        batch.push(length);
+    }
+    shapes.push(batch);
+    for lengths in &shapes {
+        let (offsets, span) = x_c7_offsets(lengths);
+        let blocks = x_c7_blocks(&offsets, span);
+        let forms: Vec<XContextForm> = (1..=3)
+            .map(|arm| XContextForm::of_arm(arm, &offsets, span))
+            .collect();
+        for q in 0..span as i32 {
+            let expected = XCtxSearch.context_with_start(&offsets, q);
+            assert_eq!(expected.0, XCtxSearch.context(&offsets, q));
+            for (arm, form) in forms.iter().enumerate() {
+                let XContextForm::Table(table) = form else {
+                    panic!("arm {} is a table", arm + 1);
+                };
+                assert_eq!(
+                    table.context_with_start(&offsets, q),
+                    expected,
+                    "arm {} lengths {:?} offset {q}",
+                    arm + 1,
+                    &lengths[..lengths.len().min(12)]
+                );
+                assert_eq!(table.context(&offsets, q), expected.0);
+            }
+            assert_eq!(
+                x_c7_word_context(&offsets, &blocks, q),
+                expected.0,
+                "arm 4 lengths {:?} offset {q}",
+                &lengths[..lengths.len().min(12)]
+            );
+            assert_eq!(
+                XCtxBlocks(&blocks).context_with_start(&offsets, q),
+                expected
+            );
+            assert_eq!(XCtxBlocks(&blocks).context(&offsets, q), expected.0);
+        }
+    }
+    // arm 0 and an empty query set
+    assert!(matches!(
+        XContextForm::of_arm(0, &[0, 5], 9),
+        XContextForm::Search
+    ));
+    let XContextForm::Table(empty) = XContextForm::of_arm(1, &[], 4) else {
+        panic!("arm 1 is a table");
+    };
+    assert_eq!(empty.in_span_with_start(3).0, 0);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:211-242
+// PROBE (`X_C7`): an offset below 0 is never read past the table silently (the finder's words
+// start inside its query).
+#[test]
+#[should_panic]
+fn x_c7_a_table_refuses_an_offset_below_its_query() {
+    let (offsets, span) = x_c7_offsets(&[10, 20]);
+    let XContextForm::Table(table) = XContextForm::of_arm(2, &offsets, span) else {
+        panic!("arm 2 is a table");
+    };
+    let _ = table.in_span_with_start(-1);
+}
+
+/// PROBE (`X_C7`): a BLOSUM62 finder of word size 3 on `(query, offsets, x_dropoffs, cutoffs)`
+/// with the context form `contexts`.
+fn x_c7_finder<'a>(
+    (query, offsets, x_dropoffs, cutoffs): (&'a [u8], &'a [i32], &'a [i32], &'a [i32]),
+    contexts: XContexts<'a>,
+    window: i32,
+    packed: bool,
+) -> XTwoHit<'a> {
+    XTwoHit::x_with_layout(
+        packed,
+        None,
+        query,
+        offsets,
+        x_dropoffs,
+        cutoffs,
+        ScoringMatrix::Blosum62,
+        window,
+        3,
+    )
+    .x_with_contexts(contexts)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-606,715-810
+// PROBE (`X_C7`): the word finder of a query set of many queries (short peptides to 300 letters,
+// a different x-drop and cutoff per context, so that a wrong context changes the hits) gives with
+// every context form the hits and the diagonal table of the binary search: the two-hit loops
+// (`pairs`, `x_pairs_bf` on both layouts), the one-hit loop of window 0 (`x_pairs_one_hit`) and
+// that of a window below 0 (`x_pairs_one_hit_negative`). The blocks of arm 4 run in the finder
+// only in that arm's build (`x_ctx_dispatch!`); the other builds run the binary search for them.
+#[test]
+fn x_c7_every_context_form_gives_the_finders_hits_and_table() {
+    let mut seed = 0xbb67_ae85_u64;
+    let mut next = move |bound: usize| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((seed >> 33) as usize) % bound
+    };
+    const RESIDUES: &[u8] = b"ACDEFGHIKLMNPQRSTVWY";
+    fn random(length: usize, next: &mut dyn FnMut(usize) -> usize) -> Vec<u8> {
+        (0..length).map(|_| RESIDUES[next(20)]).collect()
+    }
+    let queries: Vec<Vec<u8>> = (0..90)
+        .map(|i| {
+            let length = match i % 5 {
+                0 => 8,
+                1 => 1 + next(12),
+                2 => 20 + next(60),
+                3 => 60 + next(240),
+                _ => 1 + next(40),
+            };
+            random(length, &mut next)
+        })
+        .collect();
+    let set: Vec<&[u8]> = queries.iter().map(Vec::as_slice).collect();
+    let (query, offsets) = x_concatenated(&set);
+    let x_dropoffs: Vec<i32> = (0..offsets.len()).map(|i| 10 + (i % 7) as i32).collect();
+    let cutoffs: Vec<i32> = (0..offsets.len()).map(|i| 14 + (i % 9) as i32).collect();
+    let mut units = Vec::new();
+    for _ in 0..24 {
+        let mut unit = random(next(30), &mut next);
+        for _ in 0..2 + next(4) {
+            let source = &queries[next(queries.len())];
+            let start = next(source.len());
+            let end = (start + 8 + next(60)).min(source.len());
+            for &residue in &source[start..end] {
+                unit.push(if next(100) < 12 {
+                    RESIDUES[next(20)]
+                } else {
+                    residue
+                });
+            }
+            unit.extend(random(next(20), &mut next));
+        }
+        units.push(encode_tblastn_lookup_query(&unit, None, false).aa_seq[1..=unit.len()].to_vec());
+    }
+    let span = query.len();
+    let forms: Vec<XContextForm> = (0..=4)
+        .map(|arm| XContextForm::of_arm(arm, &offsets, span))
+        .collect();
+    let sides = (
+        query.as_slice(),
+        offsets.as_slice(),
+        x_dropoffs.as_slice(),
+        cutoffs.as_slice(),
+    );
+    let unit_pairs: Vec<_> = units
+        .iter()
+        .map(|unit| x_word_pairs(&query, unit))
+        .collect();
+    // (loop, hits, table) of each form
+    let run = |form: &XContextForm| {
+        let mut runs: Vec<(&str, Vec<InitHsp>, Vec<(i32, bool)>)> = Vec::new();
+        for (name, window, packed, bf) in [
+            ("pairs", 40, false, false),
+            ("bf pair", 40, false, true),
+            ("bf packed", 40, true, true),
+        ] {
+            let mut two_hit = x_c7_finder(sides, form.contexts(), window, packed);
+            let mut hits = Vec::new();
+            for (unit, pairs) in units.iter().zip(&unit_pairs) {
+                if bf {
+                    two_hit.x_pairs_bf(1, 0, unit, pairs, &mut hits);
+                } else {
+                    two_hit.pairs(1, 0, unit, pairs, &mut hits);
+                }
+                two_hit.exit(unit.len() as i32);
+            }
+            runs.push((name, hits, two_hit.x_table()));
+        }
+        let mut one_hit = x_c7_finder(sides, form.contexts(), 0, false);
+        let mut hits = Vec::new();
+        for (unit, pairs) in units.iter().zip(&unit_pairs) {
+            one_hit
+                .x_pairs_one_hit(
+                    crate::algorithm::tblastn::score::MatrixScore,
+                    1,
+                    0,
+                    unit,
+                    pairs,
+                    &mut hits,
+                )
+                .unwrap();
+            one_hit.exit(unit.len() as i32);
+        }
+        runs.push(("one hit", hits, one_hit.x_table()));
+        let negative = x_c7_finder(sides, form.contexts(), -40, false);
+        let mut table = NegDiagonals::new(query.len() - 1, -40);
+        let mut hits = Vec::new();
+        for (unit, pairs) in units.iter().zip(&unit_pairs) {
+            negative
+                .x_pairs_one_hit_negative(
+                    &mut table,
+                    crate::algorithm::tblastn::score::MatrixScore,
+                    1,
+                    0,
+                    unit,
+                    pairs,
+                    &mut hits,
+                )
+                .unwrap();
+            table.exit(unit.len() as i32);
+        }
+        let cells = table.cells.iter().map(|&cell| (cell, false)).collect();
+        runs.push(("negative", hits, cells));
+        runs
+    };
+    let reference = run(&forms[0]);
+    // the case reaches the loops' extensions and saves hits in many contexts
+    for (name, hits, _) in &reference {
+        let contexts: std::collections::BTreeSet<usize> = hits
+            .iter()
+            .map(|hit| XCtxSearch.context(&offsets, hit.q_seed as i32))
+            .collect();
+        assert!(
+            hits.len() >= 20 && contexts.len() >= 10,
+            "{name}: {} hits in {} contexts",
+            hits.len(),
+            contexts.len()
+        );
+    }
+    for (arm, form) in forms.iter().enumerate().skip(1) {
+        let runs = run(form);
+        for ((name, hits, table), (_, expected_hits, expected_table)) in runs.iter().zip(&reference)
+        {
+            assert_eq!(hits, expected_hits, "arm {arm} {name}: hits");
+            assert_eq!(table, expected_table, "arm {arm} {name}: table");
+        }
+    }
+}

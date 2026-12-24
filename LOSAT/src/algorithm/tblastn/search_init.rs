@@ -273,6 +273,202 @@ impl crate::algorithm::common::diag_entry::DiagTable for TbnPairRing<'_> {
     }
 }
 
+// PROBE (LOSAT_TBNC7_BUILD, read when the crate is compiled; scratch branch exp/spd-tbn-c7probe of
+// line SPD-TBN, design TBN/design/C7.md): the context of a word's query offset in TBLASTN's word
+// finder. Arm 0 (unset or empty) = the binary search over the context offsets (`partition_point`,
+// the code before the probe); 1 = the shared `XContextTable` (`common/x_context_table.rs`, also
+// blastp's, blastx's and TBLASTX's) built by `XContextTable::new`; 2 = that table with 64-offset
+// blocks (`with_shift(.., 6)`); 3 = with 16-offset blocks (`with_shift(.., 4)`); 4 = the u16 block
+// table of experiment f93ab2318a (`x_c7_blocks`, its rules kept, the two-hit loop only). The table
+// is built once per query set (`XQueryFrames`, shared by every thread) and handed to each finder
+// (`XTwoHit::x_with_contexts`); a loop over one pairs array picks its form once (`x_ctx_dispatch!`).
+// Every form gives the binary search's context at every offset of the concatenated query
+// (`search_init_tests.rs`, `x_c7_*`), so no value NCBI computes changes.
+/// PROBE: the arm of this build (module text above).
+const X_C7: u32 = x_c7_arm(option_env!("LOSAT_TBNC7_BUILD"));
+
+/// The arm of `LOSAT_TBNC7_BUILD`: `0`-`4`, unset or empty = 0; another value stops the build.
+const fn x_c7_arm(value: Option<&str>) -> u32 {
+    match value {
+        None => 0,
+        Some(text) => match text.as_bytes() {
+            [] => 0,
+            [digit @ b'0'..=b'4'] => (*digit - b'0') as u32,
+            _ => panic!("LOSAT_TBNC7_BUILD must be 0, 1, 2, 3 or 4"),
+        },
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:211-242
+/// PROBE (`X_C7`): the context form of a query set, made once from the finder's context offsets
+/// (`offsets`, the first at 0, each next one after a sentinel) and the length of its concatenated
+/// query (`span`): the binary search (arm 0), the shared table (arms 1-3) or the experiment's
+/// blocks (arm 4).
+pub(super) enum XContextForm {
+    Search,
+    Table(crate::algorithm::common::x_context_table::XContextTable),
+    Blocks(Vec<u16>),
+}
+
+impl XContextForm {
+    /// The form of this build's arm.
+    pub(super) fn of_build(offsets: &[i32], span: usize) -> Self {
+        Self::of_arm(X_C7, offsets, span)
+    }
+
+    /// The form of arm `arm` (tests make every arm in one build).
+    pub(super) fn of_arm(arm: u32, offsets: &[i32], span: usize) -> Self {
+        use crate::algorithm::common::x_context_table::XContextTable;
+        debug_assert!(offsets.first().is_none_or(|&first| first == 0));
+        match arm {
+            0 => Self::Search,
+            1 => Self::Table(XContextTable::new(offsets, span)),
+            2 => Self::Table(XContextTable::with_shift(offsets, span, 6)),
+            3 => Self::Table(XContextTable::with_shift(offsets, span, 4)),
+            _ => Self::Blocks(x_c7_blocks(offsets, span)),
+        }
+    }
+
+    /// What a finder holds of it.
+    pub(super) fn contexts(&self) -> XContexts<'_> {
+        match self {
+            Self::Search => XContexts::Search,
+            Self::Table(table) => XContexts::Table(table),
+            Self::Blocks(blocks) => XContexts::Blocks(blocks),
+        }
+    }
+}
+
+/// PROBE (`X_C7`): the context form a finder reads (`XContextForm::contexts`).
+#[derive(Clone, Copy)]
+pub(super) enum XContexts<'a> {
+    Search,
+    Table(&'a crate::algorithm::common::x_context_table::XContextTable),
+    Blocks(&'a [u16]),
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_query_info.c:211-242
+/// PROBE (`X_C7`): the context of a query offset `q` of the finder (NCBI's `BSearchContextInfo`:
+/// the last context whose offset is at most `q`), from the finder's context offsets `offsets`.
+pub(super) trait XCtxOf: Copy {
+    /// The context of `q`.
+    fn context(self, offsets: &[i32], q: i32) -> usize;
+    /// The context of `q` and its offset (`offsets[context]`).
+    fn context_with_start(self, offsets: &[i32], q: i32) -> (usize, i32);
+}
+
+/// The binary search (arm 0, the code before the probe).
+#[derive(Clone, Copy)]
+pub(super) struct XCtxSearch;
+
+impl XCtxOf for XCtxSearch {
+    #[inline(always)]
+    fn context(self, offsets: &[i32], q: i32) -> usize {
+        offsets.partition_point(|&offset| offset <= q) - 1
+    }
+
+    #[inline(always)]
+    fn context_with_start(self, offsets: &[i32], q: i32) -> (usize, i32) {
+        let context = offsets.partition_point(|&offset| offset <= q) - 1;
+        (context, offsets[context])
+    }
+}
+
+impl XCtxOf for &crate::algorithm::common::x_context_table::XContextTable {
+    #[inline(always)]
+    fn context(self, _offsets: &[i32], q: i32) -> usize {
+        self.in_span(q)
+    }
+
+    #[inline(always)]
+    fn context_with_start(self, _offsets: &[i32], q: i32) -> (usize, i32) {
+        self.in_span_with_start(q)
+    }
+}
+
+/// The experiment's blocks (arm 4): the two-hit loop's lookup (`context_with_start`) only; the
+/// one-hit loops' (`context`) is the binary search, as in f93ab2318a.
+#[derive(Clone, Copy)]
+pub(super) struct XCtxBlocks<'a>(&'a [u16]);
+
+impl XCtxOf for XCtxBlocks<'_> {
+    #[inline(always)]
+    fn context(self, offsets: &[i32], q: i32) -> usize {
+        XCtxSearch.context(offsets, q)
+    }
+
+    #[inline(always)]
+    fn context_with_start(self, offsets: &[i32], q: i32) -> (usize, i32) {
+        let context = x_c7_word_context(offsets, self.0, q);
+        (context, offsets[context])
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:554-574
+// PROBE arm 4: experiment f93ab2318a's `context_blocks` as it is (its four rules kept). For each
+// block of 64 query positions, the context at the block start and its last position inside the
+// block, packed in 16 bits; a block with two or more inner boundaries holds u16::MAX (the binary
+// search). Only for 2..=1024 contexts with the first at 0, and at most 16 blocks per query.
+/// PROBE arm 4: the experiment's block table (empty = the binary search everywhere).
+pub(super) fn x_c7_blocks(offsets: &[i32], len: usize) -> Vec<u16> {
+    if !(2..=1024).contains(&offsets.len()) || offsets[0] != 0 {
+        return Vec::new();
+    }
+    let count = len.div_ceil(64).min(16 * offsets.len());
+    let mut blocks = Vec::with_capacity(count);
+    let mut index = 0;
+    for block in 0..count {
+        let start = (block * 64) as i32;
+        while offsets.get(index + 1).is_some_and(|&x| x <= start) {
+            index += 1;
+        }
+        let end = start + 64;
+        if offsets.get(index + 2).is_some_and(|&x| x < end) {
+            blocks.push(u16::MAX);
+        } else {
+            let next = offsets.get(index + 1).copied().unwrap_or(end).min(end);
+            blocks.push(((index as u16) << 6) | (next - start - 1) as u16);
+        }
+    }
+    blocks
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:554-574
+/// PROBE arm 4: the experiment's `word_context`: a packed value equal to the escape marker, and a
+/// block past the table, also go through the binary search.
+#[inline(always)]
+pub(super) fn x_c7_word_context(offsets: &[i32], blocks: &[u16], q: i32) -> usize {
+    match blocks.get((q as usize) >> 6) {
+        Some(&cell) if cell != u16::MAX => {
+            (cell >> 6) as usize + usize::from((q as u16 & 63) > (cell & 63))
+        }
+        _ => offsets.partition_point(|&offset| offset <= q) - 1,
+    }
+}
+
+/// PROBE (`X_C7`): runs `$body` with `$ctx` bound to the finder's context form (`XContexts`),
+/// matched once for a loop over one pairs array. The blocks of arm 4 are code only in that arm's
+/// build (`X_C7 == 4`), so the code of the other arms is the form a PR would have: the binary
+/// search and the table.
+macro_rules! x_ctx_dispatch {
+    ($contexts:expr, |$ctx:ident| $body:expr) => {
+        match $contexts {
+            XContexts::Table(table) => {
+                let $ctx = table;
+                $body
+            }
+            XContexts::Blocks(blocks) if X_C7 == 4 => {
+                let $ctx = XCtxBlocks(blocks);
+                $body
+            }
+            _ => {
+                let $ctx = XCtxSearch;
+                $body
+            }
+        }
+    };
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:516-547
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
 // XTwoHit is the two-hit pass of NCBI's word finder with its own diagonal array per (frame, chunk)
@@ -290,6 +486,9 @@ pub(super) struct XTwoHit<'a> {
     diagonals: Diagonals,
     pub query_sequence: &'a [u8],
     pub context_offsets: &'a [i32],
+    /// PROBE (`X_C7`): the context form of the query set (`x_with_contexts`); the binary search
+    /// over `context_offsets` unless the caller hands another.
+    contexts: XContexts<'a>,
     pub x_dropoffs: &'a [i32],
     pub cutoff_scores: &'a [i32],
     pub matrix: ScoringMatrix,
@@ -508,6 +707,7 @@ impl<'a> XTwoHit<'a> {
             diagonals,
             query_sequence,
             context_offsets,
+            contexts: XContexts::Search,
             x_dropoffs,
             cutoff_scores,
             matrix,
@@ -517,6 +717,13 @@ impl<'a> XTwoHit<'a> {
             x_ungap_matrix,
             x_around: None,
         }
+    }
+
+    /// PROBE (`X_C7`): the finder that finds its words' contexts in `contexts` (made from this
+    /// finder's `context_offsets` and query, `XContextForm`).
+    pub(super) fn x_with_contexts(mut self, contexts: XContexts<'a>) -> Self {
+        self.contexts = contexts;
+        self
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:300-306
@@ -719,9 +926,10 @@ impl<'a> XTwoHit<'a> {
         // The cells are taken out for the loop over them and put back (a move of the vector).
         let mut entries =
             std::mem::replace(&mut self.diagonals.entries, XDiagCells::Pair(Vec::new()));
-        match &mut entries {
+        x_ctx_dispatch!(self.contexts, |ctx| match &mut entries {
             XDiagCells::Packed(cells) => self.pairs_on(
                 walks,
+                ctx,
                 cells,
                 frame,
                 chunk_offset,
@@ -731,6 +939,7 @@ impl<'a> XTwoHit<'a> {
             ),
             XDiagCells::Pair(cells) => self.pairs_on(
                 walks,
+                ctx,
                 cells,
                 frame,
                 chunk_offset,
@@ -738,7 +947,7 @@ impl<'a> XTwoHit<'a> {
                 pairs,
                 hits,
             ),
-        }
+        });
         self.diagonals.entries = entries;
     }
 
@@ -748,9 +957,10 @@ impl<'a> XTwoHit<'a> {
     /// 2.26 million such calls).
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    fn pairs_on<C: super::x_tbn_hitbf::XDiagCell, W: XUngapWalks>(
+    fn pairs_on<C: super::x_tbn_hitbf::XDiagCell, W: XUngapWalks, X: XCtxOf>(
         &self,
         walks: W,
+        ctx: X,
         cells: &mut [C],
         frame: i8,
         chunk_offset: u32,
@@ -788,8 +998,9 @@ impl<'a> XTwoHit<'a> {
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:560-579:
             // Unsigned comparison matches NCBI's Uint4 query offset check when diff exceeds q.
-            let context = self.context_offsets.partition_point(|&offset| offset <= q) - 1;
-            if (q.wrapping_sub(diff) as u32) < self.context_offsets[context] as u32 {
+            // PROBE (`X_C7`): the context and its offset from the finder's form (`XCtxOf`).
+            let (context, context_start) = ctx.context_with_start(self.context_offsets, q);
+            if (q.wrapping_sub(diff) as u32) < context_start as u32 {
                 cell.set_last_hit(s.wrapping_add(diagonals.offset));
                 continue;
             }
@@ -1038,9 +1249,11 @@ impl<'a> XTwoHit<'a> {
         pairs: &[crate::algorithm::tblastx::blast_aascan::BlastOffsetPair],
         hits: &mut Vec<InitHsp>,
     ) {
-        if super::x_tbn_hitbf::x_hit_steps() {
-            self.x_pairs_bf_with::<C, W, true>(
+        let steps = super::x_tbn_hitbf::x_hit_steps();
+        x_ctx_dispatch!(self.contexts, |ctx| if steps {
+            self.x_pairs_bf_with::<C, W, _, true>(
                 walks,
+                ctx,
                 cells,
                 frame,
                 chunk_offset,
@@ -1049,8 +1262,9 @@ impl<'a> XTwoHit<'a> {
                 hits,
             )
         } else {
-            self.x_pairs_bf_with::<C, W, false>(
+            self.x_pairs_bf_with::<C, W, _, false>(
                 walks,
+                ctx,
                 cells,
                 frame,
                 chunk_offset,
@@ -1058,15 +1272,21 @@ impl<'a> XTwoHit<'a> {
                 pairs,
                 hits,
             )
-        }
+        })
     }
 
     /// `x_pairs_bf_on` with the loop `x_tbn_hitbf::x_hits::<C, STEPS>`.
     #[allow(clippy::too_many_arguments)]
     #[inline(always)]
-    fn x_pairs_bf_with<C: super::x_tbn_hitbf::XDiagCell, W: XUngapWalks, const STEPS: bool>(
+    fn x_pairs_bf_with<
+        C: super::x_tbn_hitbf::XDiagCell,
+        W: XUngapWalks,
+        X: XCtxOf,
+        const STEPS: bool,
+    >(
         &self,
         walks: W,
+        ctx: X,
         cells: &mut [C],
         frame: i8,
         chunk_offset: u32,
@@ -1087,6 +1307,7 @@ impl<'a> XTwoHit<'a> {
             if let Some(pair) = pairs.get(done) {
                 self.pairs_on(
                     walks,
+                    ctx,
                     cells,
                     frame,
                     chunk_offset,
@@ -1126,9 +1347,10 @@ impl<'a> XTwoHit<'a> {
         let mut entries =
             std::mem::replace(&mut self.diagonals.entries, XDiagCells::Pair(Vec::new()));
         let around = self.x_around.is_some();
-        let done = match &mut entries {
-            XDiagCells::Packed(cells) if around => self.one_hit_on::<_, _, true>(
+        let done = x_ctx_dispatch!(self.contexts, |ctx| match &mut entries {
+            XDiagCells::Packed(cells) if around => self.one_hit_on::<_, _, _, true>(
                 score,
+                ctx,
                 cells,
                 frame,
                 chunk_offset,
@@ -1136,8 +1358,9 @@ impl<'a> XTwoHit<'a> {
                 pairs,
                 hits,
             ),
-            XDiagCells::Packed(cells) => self.one_hit_on::<_, _, false>(
+            XDiagCells::Packed(cells) => self.one_hit_on::<_, _, _, false>(
                 score,
+                ctx,
                 cells,
                 frame,
                 chunk_offset,
@@ -1145,8 +1368,9 @@ impl<'a> XTwoHit<'a> {
                 pairs,
                 hits,
             ),
-            XDiagCells::Pair(cells) if around => self.one_hit_on::<_, _, true>(
+            XDiagCells::Pair(cells) if around => self.one_hit_on::<_, _, _, true>(
                 score,
+                ctx,
                 cells,
                 frame,
                 chunk_offset,
@@ -1154,8 +1378,9 @@ impl<'a> XTwoHit<'a> {
                 pairs,
                 hits,
             ),
-            XDiagCells::Pair(cells) => self.one_hit_on::<_, _, false>(
+            XDiagCells::Pair(cells) => self.one_hit_on::<_, _, _, false>(
                 score,
+                ctx,
                 cells,
                 frame,
                 chunk_offset,
@@ -1163,7 +1388,7 @@ impl<'a> XTwoHit<'a> {
                 pairs,
                 hits,
             ),
-        };
+        });
         self.diagonals.entries = entries;
         done
     }
@@ -1175,10 +1400,12 @@ impl<'a> XTwoHit<'a> {
     fn one_hit_on<
         S: super::score::TbnScore,
         C: super::x_tbn_hitbf::XDiagCell,
+        X: XCtxOf,
         const AROUND: bool,
     >(
         &self,
         score: S,
+        ctx: X,
         cells: &mut [C],
         frame: i8,
         chunk_offset: u32,
@@ -1201,7 +1428,8 @@ impl<'a> XTwoHit<'a> {
             if diff < 0 {
                 continue;
             }
-            let context = self.context_offsets.partition_point(|&offset| offset <= q) - 1;
+            // PROBE (`X_C7`): the context from the finder's form (`XCtxOf`).
+            let context = ctx.context(self.context_offsets, q);
             // The scanner gives words inside the unit or, for masks stored out of order, before
             // its chunk (the extension on the letters around it), so the extension always runs
             // (`None` is a word past the slices, which NCBI's scan does not give).
@@ -1272,6 +1500,32 @@ impl<'a> XTwoHit<'a> {
         hits: &mut Vec<InitHsp>,
     ) -> anyhow::Result<()> {
         debug_assert!(self.window < 0 && table.window == self.window);
+        x_ctx_dispatch!(self.contexts, |ctx| self.one_hit_negative_on(
+            table,
+            score,
+            ctx,
+            frame,
+            chunk_offset,
+            subject_sequence,
+            pairs,
+            hits,
+        ))
+    }
+
+    /// `x_pairs_one_hit_negative` with the context form `ctx` (`XCtxOf`).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn one_hit_negative_on<S: super::score::TbnScore, X: XCtxOf>(
+        &self,
+        table: &mut NegDiagonals,
+        score: S,
+        ctx: X,
+        frame: i8,
+        chunk_offset: u32,
+        subject_sequence: &[u8],
+        pairs: &[crate::algorithm::tblastx::blast_aascan::BlastOffsetPair],
+        hits: &mut Vec<InitHsp>,
+    ) -> anyhow::Result<()> {
         let word_size = self.word_size;
         let word_size_i32 = word_size as i32;
         for pair in pairs {
@@ -1286,7 +1540,8 @@ impl<'a> XTwoHit<'a> {
             if diff < 0 {
                 continue;
             }
-            let context = self.context_offsets.partition_point(|&offset| offset <= q) - 1;
+            // PROBE (`X_C7`): the context from the finder's form (`XCtxOf`).
+            let context = ctx.context(self.context_offsets, q);
             let result = if s < 0 {
                 self.x_one_hit_around(score, q, s, self.x_dropoffs[context])
             } else {

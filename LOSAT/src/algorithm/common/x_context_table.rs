@@ -89,4 +89,28 @@ impl XContextTable {
         }
         Some((idx, self.starts[idx]))
     }
+
+    /// [`XContextTable::get_with_start`] for an offset the caller holds inside the table
+    /// (`0 <= query_offset < span`: TBLASTN's word finder, whose words start in its concatenated
+    /// query): no `Option` and no span test. An offset below 0 reads past the coarse table and
+    /// panics (its bounds check); one at or past `span` stops a debug build.
+    #[inline(always)]
+    pub(crate) fn in_span_with_start(&self, query_offset: i32) -> (usize, i32) {
+        debug_assert!(
+            usize::try_from(query_offset).is_ok_and(|q| q < self.span),
+            "query offset {query_offset} outside the context table (span {})",
+            self.span
+        );
+        let mut idx = self.coarse[(query_offset as u32 as usize) >> self.shift] as usize;
+        while self.starts[idx + 1] <= query_offset {
+            idx += 1;
+        }
+        (idx, self.starts[idx])
+    }
+
+    /// The context of [`XContextTable::in_span_with_start`] without its frame base.
+    #[inline(always)]
+    pub(crate) fn in_span(&self, query_offset: i32) -> usize {
+        self.in_span_with_start(query_offset).0
+    }
 }

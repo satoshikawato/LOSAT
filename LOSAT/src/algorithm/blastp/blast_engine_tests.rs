@@ -1001,7 +1001,9 @@ fn x_context_table_matches_the_binary_search_at_every_offset() {
         let span = base as usize + 1;
         let bounds = blastp_context_lookup_bounds(&contexts);
         let frame_bases: Vec<i32> = contexts.iter().map(|ctx| ctx.frame_base).collect();
+        // shifts 0-4, 6 (64-offset blocks, a TBLASTN probe arm) and `new`
         let tables = (0..5)
+            .chain(std::iter::once(6))
             .map(|shift| {
                 super::super::x_seed_fused::XContextTable::with_shift(&frame_bases, span, shift)
             })
@@ -1025,6 +1027,13 @@ fn x_context_table_matches_the_binary_search_at_every_offset() {
                 assert_eq!(
                     table.get_with_start(q),
                     Some((idx, contexts[idx].frame_base)),
+                    "lengths {:?} offset {q}",
+                    &lengths[..lengths.len().min(12)]
+                );
+                // the in-span accessor (TBLASTN's word finder)
+                assert_eq!(
+                    table.in_span_with_start(q),
+                    (idx, contexts[idx].frame_base),
                     "lengths {:?} offset {q}",
                     &lengths[..lengths.len().min(12)]
                 );

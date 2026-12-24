@@ -8,12 +8,19 @@ import { holdFocus } from './useKeepFocus';
 defineEmits<{ close: [] }>();
 const titleId = useId();
 const title = ref<HTMLElement>();
-/** The heading takes the focus as the panel opens, only while it holds it (holdFocus): a click on it focuses nothing. */
+/**
+ * The heading takes the focus as the panel opens, only while it holds it (holdFocus): a click on it focuses nothing. It
+ * comes into view as its focus brought it in Firefox: to the middle of the window unless it was all in it, which far down
+ * the page is the page's top, with the header above it. Chromium did the same for a heading out of the window and took
+ * one partly in it to the near edge; WebKit did not scroll to it.
+ */
 defineExpose({
   showHeading: () => {
-    if (title.value === undefined) return;
-    title.value.scrollIntoView({ block: 'nearest' });
-    holdFocus(title.value);
+    const heading = title.value;
+    if (heading === undefined) return;
+    const { top, bottom } = heading.getBoundingClientRect();
+    if (top < 0 || bottom > window.innerHeight) heading.scrollIntoView({ block: 'center' });
+    holdFocus(heading);
   },
 });
 </script>

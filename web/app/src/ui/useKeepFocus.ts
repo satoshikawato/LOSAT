@@ -2,7 +2,7 @@
 // button that another comes in place of. The focus was in the component as the update started and is on the page's body
 // (or nowhere) after it: the button took it away, and the component's `lost` puts it where the page goes on (a button,
 // the parent's `focus-lost`, or `holdFocus` on what stays). A handler that changes the page itself waits for nextTick
-// instead (AppView's dismissResume, MakeDatabase's make, SourceCard's rewrite).
+// instead (MakeDatabase's make, SourceCard's rewrite).
 import { onBeforeUnmount, onBeforeUpdate, onUpdated, type Ref } from 'vue';
 
 interface KeepOptions {

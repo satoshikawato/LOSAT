@@ -450,6 +450,20 @@ test('Try again that goes as another tab downloads counts gives its focus to the
   expect(await focused(page)).toBe('wm-ustat-choose');
 });
 
+// Review FOCUSDEV finding 2 (line WPUB-COLTITLE, 2026-12-24): the row's Clear goes as it is pressed, and the focus on it
+// fell to the page's body; the row keeps it as it keeps Try again's.
+test("the Counts file row's Clear gives its focus to the row's Choose file… (WA2-AX-04)", async ({ page }) => {
+  await openWindowMasker(page);
+  await page.getByTestId('wm-stage-mask').check();
+  await savedCountsRead(page, 'ustat');
+  await page.getByTestId('wm-ustat-file').setInputFiles({ name: 'c.obinary', mimeType: 'application/octet-stream', buffer: Buffer.from('counts') });
+  await expect(page.getByTestId('wm-ustat-chosen')).toContainText('c.obinary');
+  await page.getByTestId('wm-ustat-clear').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('wm-ustat-chosen')).toHaveCount(0);
+  expect(await focused(page)).toBe('wm-ustat-choose');
+});
+
 test('save is refused while another tab downloads the same ID, and cross-tab changes sync across pages', async ({
   context,
   page,

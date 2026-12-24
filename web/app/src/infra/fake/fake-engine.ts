@@ -107,7 +107,7 @@ async function fakeBlastdbcmd(argv: readonly string[], directory: readonly Direc
     const names = seqdbNames(toolOptionValue(argv, '-db') ?? '');
     for (const name of names) {
       if ((await fakeDatabaseOids(name, protein, directory)) === undefined) {
-        return { lines: '', errors: `BLAST Database error: No alias or index file found for ${protein ? 'protein' : 'nucleotide'} database [${name}]\n`, status: 2 };
+        return { lines: '', errors: `LOSAT database error: No alias or index file found for ${protein ? 'protein' : 'nucleotide'} database [${name}]\n`, status: 2 };
       }
     }
     const letters = FAKE_DATABASE.reduce((sum, { length }) => sum + length, 0);
@@ -127,7 +127,7 @@ async function fakeBlastdbcmd(argv: readonly string[], directory: readonly Direc
   for (const name of seqdbNames(toolOptionValue(argv, '-db') ?? '')) {
     const oids = await fakeDatabaseOids(name, protein, directory);
     if (oids === undefined) {
-      return { lines: '', errors: `BLAST Database error: No alias or index file found for ${protein ? 'protein' : 'nucleotide'} database [${name}]\n`, status: 2 };
+      return { lines: '', errors: `LOSAT database error: No alias or index file found for ${protein ? 'protein' : 'nucleotide'} database [${name}]\n`, status: 2 };
     }
     for (const oid of oids) found.add(oid);
   }

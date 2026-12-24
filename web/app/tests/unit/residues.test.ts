@@ -886,7 +886,7 @@ describe('the fake\'s blastdbcmd, as NCBI\'s answers', () => {
     expect((await run(['-db', 'b', ...all], listed(new Uint8Array([0, 0, 0, 0, 0xc0, 0, 0, 0])))).stdout).toBe(`0 500 ${DNA[0]}\n`);
     const { stdout, stderr, status } = await run(['-db', '"my dbs/nt" a0', '-info']);
     expect([stdout.slice(stdout.indexOf('\nVolumes:\n')), stderr, status]).toEqual(['\nVolumes:\n\tmy dbs/nt\n', '', 0]);
-    expect(await run(['-db', 'b', '-info'])).toEqual({ stdout: '', stderr: 'BLAST Database error: No alias or index file found for nucleotide database [b]\n', status: 2 });
+    expect(await run(['-db', 'b', '-info'])).toEqual({ stdout: '', stderr: 'LOSAT database error: No alias or index file found for nucleotide database [b]\n', status: 2 });
   });
 
   it('gives the FASTA of a database without IDs, a range before the definition line', async () => {

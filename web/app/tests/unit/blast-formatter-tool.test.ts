@@ -3,7 +3,7 @@ import { parseToolDescription } from 'losat/domain';
 import type { ToolEngine } from 'losat/ports';
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
 import type { ArchiveReads, EnqueueAllResult, ToolRequest } from '../../src/application/coordinator';
-import { archiveFileName, formatLabel, SAM_TAGS } from '../../src/domain/output-format';
+import { archiveFileName, formatLabel, isFilesFormat, SAM_TAGS, sideFileExtension } from '../../src/domain/output-format';
 import {
   buildBlastFormatterArgv,
   changedBlastFormatterOptionsCount,
@@ -145,7 +145,34 @@ describe('made formats (formatterValues, madeFormatterArgv)', () => {
     const plain = ['blastp', '-query', 'q.faa', '-subject', 's.faa'];
     expect(madeFormatterArgv(plain, archive, '13', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '13', '-out', 'results']);
     expect(madeFormatterArgv(plain, archive, ' 14 ', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '14', '-out', 'results']);
+    expect(madeFormatterArgv(plain, archive, '013', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '013', '-out', 'results']);
     expect(madeFormatterArgv(plain, archive, '10 qseqid sseqid', BF_DESC)).toEqual(['blast_formatter', '-archive', archive, '-outfmt', '10 qseqid sseqid']);
+  });
+});
+
+// REV-NCBICMD5: the FakeEngine compared blast_formatter's -outfmt as text, so `013`, which the engine and the app read as 13
+// (`isFilesFormat`), gave the file of -out instead of the engine's one ZIP file of the files.
+// REV-NCBICMD6 nit: one table of these formats and of the extension of the files that each writes beside -out
+// (`sideFileExtension`), which the names of the inputs read too.
+describe("the FakeEngine's blast_formatter: the files of 13 and 14 as one ZIP file", () => {
+  const directory = [{ name: 'bn.asn', file: new Blob(['x\n']) }];
+  it.each<[string, boolean, string | undefined]>([
+    ['13', true, '.json'],
+    ['14', true, '.xml'],
+    ['013', true, '.json'],
+    ['+14', true, '.xml'],
+    [' 13\t', true, '.json'],
+    ['5', false, undefined],
+    ['130', false, undefined],
+    ['1 3', false, undefined],
+  ])('-outfmt %j: a ZIP file %s', async (value, zip, extension) => {
+    expect(isFilesFormat(value)).toBe(zip);
+    expect(sideFileExtension(value)).toBe(extension);
+    for (const words of [['-outfmt', value], [`-outfmt=${value}`]]) {
+      const run = await new FakeEngine().runTool(['blast_formatter', '-archive', 'bn.asn', ...words, '-out', 'results'], { directory });
+      expect(run.status, words.join(' ')).toBe(0);
+      expect(run.files.map((file) => file.name), words.join(' ')).toEqual([zip ? 'results.zip' : 'results']);
+    }
   });
 });
 

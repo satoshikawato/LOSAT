@@ -37,12 +37,54 @@ pub struct Applied {
     pub database: Option<String>,
 }
 
-/// An import that failed (`apply`): the warnings that the command line has written to its
-/// standard error before the error, and the error's text (`chain_bytes`: with a line end where the
-/// command line writes NCBI's message as it is, without one where it writes `Error: ` before
-/// LOSAT's own refusal), held apart. The two come together only in `after_lines`: LOSAT Web's text
-/// of the failure (`text`) and the library's error (`into_error`).
-#[derive(Debug)]
+/// An import that failed ([`apply`]): the command line's messages (`ImportError`: the warnings
+/// and the error, held apart), the error archive that the command line writes as its output for
+/// the same arguments (NCBI's `PrintErrorArchive`: an `-outfmt` of 11), empty where it writes
+/// none, and NCBI's message of the error. LOSAT Web holds it with the run's import, and each reading
+/// of the argv takes a copy.
+#[derive(Clone, Debug)]
+pub struct Failed {
+    /// The command line's messages: the warnings posted before the error, and the error.
+    pub error: ImportError,
+    /// The command line's output: the error archive, or nothing.
+    pub archive: Vec<u8>,
+    /// NCBI's message of the error (a `NativeError`'s text), which the command line posts where
+    /// the run's messages go (`cli::exit_on_native_error`: the file of TBLASTX's `-logfile`);
+    /// `None` for LOSAT's own refusals, which the command line writes to its standard error alone.
+    pub native: Option<Vec<u8>>,
+}
+
+impl Failed {
+    /// LOSAT's own error `error` (`chain_bytes`, or LOSAT Web's refusal of the strategy's program)
+    /// before or after the import (no `NativeError`), with no warnings before it, for which the
+    /// command line writes no archive.
+    pub fn losat_error(error: Vec<u8>) -> Self {
+        Self {
+            error: ImportError {
+                lines: Vec::new(),
+                error,
+            },
+            archive: Vec::new(),
+            native: None,
+        }
+    }
+
+    /// Whether the command line's run of the arguments writes an output for this failure, its
+    /// error archive (`-outfmt 11`): LOSAT Web's run of the argv is then its outcome, as a search
+    /// that fails is (`validate` passes the argv, `register_inputs` gives handles that hold no
+    /// records, and `run` emits the archive and ends with the error); without one the argv is
+    /// refused with the error, as the command line's run of it writes nothing but the error.
+    pub fn has_output(&self) -> bool {
+        !self.archive.is_empty()
+    }
+}
+
+/// The messages of an import that failed (`apply`): the warnings that the command line has written
+/// to its standard error before the error, and the error's text (`chain_bytes`: with a line end
+/// where the command line writes NCBI's message as it is, without one where it writes `Error: `
+/// before LOSAT's own refusal), held apart. The two come together only in `after_lines`: LOSAT
+/// Web's text of the failure (`text`) and the library's error (`into_error`).
+#[derive(Clone, Debug)]
 pub struct ImportError {
     /// The warnings that the command line has written before the error.
     pub lines: Vec<u8>,
@@ -84,42 +126,51 @@ pub fn import_name(command: &Commands) -> Option<&Path> {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:606-628
 /// `RecoverSearchStrategy` of the arguments `command` (parsed with an `-import_search_strategy`
-/// of any name) over the strategy `bytes`: the engine's import (`import::apply`), the one the
-/// command line runs at the start of its run. The options the command line may give besides
-/// (`-outfmt`, `-num_threads`, `-query_loc` ...) are those that the strategy's import takes from
-/// them, as there. A strategy of another program is that program's arguments where the command
-/// line runs it so (blastn and blastx running a TBLASTX strategy, tblastx a BLASTX or BLASTN one).
-/// The strategy's queries and subjects move out of the arguments into `Applied`: the search
-/// reads them as records and the arguments keep no copy.
+/// of any name) over the strategy `bytes` that the caller holds under that name (`None`: it holds
+/// no file of that name, the command line's file that is not accessible): the engine's import
+/// (`import::apply`), the one the command line runs at the start of its run. The options the
+/// command line may give besides (`-outfmt`, `-num_threads`, `-query_loc` ...) are those that the
+/// strategy's import takes from them, as there. A strategy of another program is that program's
+/// arguments where the command line runs it so (blastn and blastx running a TBLASTX strategy,
+/// tblastx a BLASTX or BLASTN one). The strategy's queries and subjects move out of the arguments
+/// into `Applied`: the search reads them as records and the arguments keep no copy.
 ///
 /// Errors are the command line's messages, apart from the warnings it posts before them
-/// (`ImportError`): a file that is not a strategy is NCBI's error that the strategy cannot be
-/// read, and a strategy of another program that the command line does not run or with a PSSM query
-/// is refused as there.
-pub fn apply(command: Commands, bytes: &[u8]) -> Result<Applied, ImportError> {
+/// (`Failed::error`, an `ImportError`): a file that is not a strategy is NCBI's error that the
+/// strategy cannot be read, and a strategy of another program that the command line does not run
+/// or with a PSSM query is refused as there. The import is the command line's at the start of its
+/// run (`import::apply_in_run`), whose error archive ([`Failed::archive`]) is what the command
+/// line's output of the same arguments holds.
+pub fn apply(command: Commands, bytes: Option<&[u8]>) -> Result<Applied, Failed> {
     use crate::report::archive::read::import;
     #[cfg(test)]
     tests::APPLIED.with(|count| count.set(count.get() + 1));
-    let alone = |error: Vec<u8>| ImportError {
-        lines: Vec::new(),
-        error,
-    };
     if !import::imports(&command) {
-        return Err(alone(
+        return Err(Failed::losat_error(
             b"-import_search_strategy is not supported by this program of LOSAT".to_vec(),
         ));
     }
     // The warnings that the command line posts before a failure (to its standard error) come
     // before the error, as the two come on a terminal.
     let mut posted = Vec::new();
-    let command =
-        import::apply(command, Some(bytes), &mut posted).map_err(|error| ImportError {
+    let mut archive = Vec::new();
+    let command = import::apply_in_run(
+        command,
+        bytes.map_or(import::Source::Missing, import::Source::Bytes),
+        &mut posted,
+        import::ErrorArchiveTo::Bytes(&mut archive),
+    )
+    .map_err(|error| Failed {
+        native: crate::cli::NativeError::caught(&error).map(|native| native.text().into_owned()),
+        error: ImportError {
             lines: posted,
             error: chain_bytes(&error),
-        })?;
+        },
+        archive,
+    })?;
     let text = |held: Option<&std::sync::Arc<import::StrategyText>>| {
         held.map_or(Ok(Vec::new()), |text| text.take())
-            .map_err(|error| alone(chain_bytes(&error)))
+            .map_err(|error| Failed::losat_error(chain_bytes(&error)))
     };
     let run = import_run(&command);
     let queries = text(run.and_then(|run| run.queries.as_ref()))?;
@@ -352,7 +403,8 @@ impl Search {
         // No call has started (`validate` reads its argv so too): the posts of an argument error
         // are the error's.
         let command = self.strategy_command()?;
-        let applied = apply(command, strategy).map_err(ImportError::into_error)?;
+        // The argv has no `-outfmt` (`API_OWNED`): no error archive.
+        let applied = apply(command, Some(strategy)).map_err(|failed| failed.error.into_error())?;
         let records = read_search_inputs(
             program_of(&applied.command).unwrap_or(self.program()),
             &applied.command,

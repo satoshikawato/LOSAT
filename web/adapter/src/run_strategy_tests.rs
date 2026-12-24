@@ -1361,7 +1361,7 @@ const PSSM_OPTIONS: [&str; 2] = ["-out_pssm", "-out_ascii_pssm"];
 /// it wrote of format 0 (stream 0): the prolog of the search of that format, or nothing where no
 /// search of format 0 came before the refusal. A run with `-query` checks its PSSM files where the
 /// command line does, after the searches' prologs and before their first query (decision 2 of
-/// `PD-LOSAT-DATABASE-SEARCH #PROLOG`): NCBI BLAST+ 2.17.0, which goes on with these names, writes
+/// `PD-LOSAT-DATABASE-SEARCH #2337`): NCBI BLAST+ 2.17.0, which goes on with these names, writes
 /// its prolog (psiblast_app.cpp:506) before it reads a query (`GetNextSeqBatch` 515) or a PSSM's
 /// query and before `DoIterations` (517 and 548) writes a PSSM (`SavePssmToFile` 385). A run of a
 /// PSSM (`-in_pssm`, `-in_msa`) still refuses before its formatter and prolog, so its format 0 is

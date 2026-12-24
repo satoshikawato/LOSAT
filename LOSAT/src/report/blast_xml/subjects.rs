@@ -695,10 +695,11 @@ impl XmlSubjects<'_> {
         }
     }
 
-    /// Whether the HSPs of subject `s_idx`, which follows subject `previous` in a hit list, are
-    /// shown in `previous`'s `Hit` (`db_subject::joins_in_hit`): `-subject` records whose
-    /// Seq-align ids (`BelievedIds::best`, the `alignment_id` of `ParsedSubject::of_record`) match
-    /// (`db_subject::joined_in_reports`), or copies of one record of a database. NCBI's scope holds
+    /// Whether the HSPs of subject `s_idx`, which follows in a hit list the `Hit` whose first
+    /// subject is `previous` (`hit_ranges`), are shown in that `Hit` (`db_subject::joins_in_hit`):
+    /// `-subject` records whose Seq-align ids (`BelievedIds::best`, the `alignment_id` of
+    /// `ParsedSubject::of_record`) match (`db_subject::joined_in_reports`), or database sequences
+    /// whose Seq-align ids match, copies of one record or not. NCBI's scope holds
     /// each record, which the batch's prefetch reads by its own id, so its alignments show its own
     /// letters and the hit the names and length of the first record (probes of line DBID item S7,
     /// `blastdb-ids-20261021/R/ad63/s7wk/HANDOVER1.md`; where the reports read the records one by

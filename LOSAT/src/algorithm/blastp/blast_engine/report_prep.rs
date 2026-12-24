@@ -5791,9 +5791,9 @@ pub(super) fn report_values<'a>(
     // `max_target_seqs` subjects that have one (the pairwise report shows at most as many, its
     // numbers of descriptions and alignments).
     // NCBI's cut counts the Seq-aligns of subjects whose Seq-align ids match as those of one
-    // subject (`PruneSeqalign`, cited at `joined_cut`): a copy of one record that follows
-    // another is kept with it; where it keeps another subject for others, the run is LOSAT's
-    // refusal before any format is written. `-subject` records read with `-parse_deflines`
+    // subject (`PruneSeqalign`, cited at `joined_cut`): a subject whose Seq-align id matches that
+    // of the one before it is kept with it, a copy of its record or not (such as `pdb|1ABC|A`
+    // after `pdb|1ABC|`). `-subject` records read with `-parse_deflines`
     // (`records_parsed`) are cut so too: a following record whose Seq-align id matches is kept
     // with the one before it (`records_joined_cut`).
     // The archive holds the results as the search made them: no formatter cuts rpsblast's merged

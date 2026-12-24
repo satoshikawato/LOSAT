@@ -3,8 +3,8 @@
 Rows `db.d63pv.*` (`tests/db_search_manifest/{blastp,blastx,tblastn,blastn,tblastx,psiblast}.d63pv.tsv`). Each database holds three protein records, in OID order
 `pdb|1ABC|` (a blank chain), `gb|JHT00002.1|` and `pdb|1ABC|A`; NCBI's `CPDB_seq_id::Match` takes a blank chain for any
 chain, so the first and third records' Seq-align ids match. They are not neighbours in the search's hit list (the gb record
-scores between them), so LOSAT does not refuse them (`common::database::refuse_joined_hits`), but `-sorthits 2` and `4`
-put them next to each other, and NCBI's description table and alignments join them into one hit.
+scores between them), but `-sorthits 2` and `4` put them next to each other, and NCBI's description table and alignments
+join them into one hit.
 
 - `pv6`: the two pdb records have the same letters (DBID's `pdbb/work/p1/pv6.fa`, line DBID, 2026-12-22).
 - `pv7`: `pv6` with two letters of `pdb|1ABC|A` changed to the query's (`LWKCLN` -> `LWDCLN`, `RPWMGD` -> `RPQMGD`) and

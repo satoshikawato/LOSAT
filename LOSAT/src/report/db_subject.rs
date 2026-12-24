@@ -10974,15 +10974,17 @@ impl HitLoads {
     /// run: its record of the batches, rounds and calls before these reports; [`LoadsBefore::none`]
     /// for the run's first reports), which give the subject itself, another sequence
     /// (`HitLoad::Shown`) or a lookup that throws. The entries make `Hit`s as the XML writers make
-    /// them (`blast_xml::hit_ranges`: a copy of one record that follows another joins its `Hit`,
-    /// `joins_as_copy`; the entries of one subject that follow each other are one). In a report
-    /// that reads one by one, a `Hit` loads its first subject at its first row that loads it: every
-    /// row for the run's `rows` `Every`, the rows of HSPs with identities for `WithIdentities`
+    /// them (`blast_xml::hit_ranges`: a subject whose Seq-align id matches that of the `Hit`'s
+    /// first subject joins it, `joins_in_hit`; the entries of one subject that follow each other
+    /// are one). In a report that reads one by one, a `Hit` loads its first subject at its first
+    /// row of the first's record that loads it, and each other subject that is no copy of that
+    /// record by its own Seq-align id where a row of its own reads it (`HitLoads::load_joined`):
+    /// every row for the run's `rows` `Every`, the rows of HSPs with identities for `WithIdentities`
     /// (`identities(report, entry)`: the largest of the identities of the HSPs of entry `entry` of
     /// report `report`, the Seq-align's `num_ident`, asked only there); a `Hit` none of whose rows
     /// loads it is not loaded and ends nothing (`HitLoad::Unread`, unless another report loads it).
-    /// A `Hit` whose load throws (`lookup_throws` of `parsed(key)`) loads nothing; what comes after
-    /// it is the run's `after` ([`FormatThrow::of_run`]):
+    /// A `Hit` whose load throws (`lookup_throws` of `parsed(key)`) loads nothing more of the first's
+    /// record; what comes after it is the run's `after` ([`FormatThrow::of_run`]):
     /// - `WritesRow` (a table of a field of the subject block, the organism report): each row looks
     ///   its own Seq-align id up, so every subject whose lookup throws throws, every other one
     ///   loads;

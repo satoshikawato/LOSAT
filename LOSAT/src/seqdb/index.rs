@@ -8,13 +8,14 @@
 //! (`IndexFile::entries_at`). Both forms give the same values and the same errors.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::file::{mapped_length, DbFile};
 use super::{SeqDbError, SeqType, VOLUMES_NOT_CONSTRUCTED};
 
-/// Parsed index file: the volume's summary values and its offset arrays. A clone shares the
-/// arrays, or the open file they are read from, with the original (`Volume::open_again`).
+/// Parsed index file: the volume's summary values and its offset arrays. A clone shares the held
+/// arrays with the original; one whose arrays are read from the file opens the file again at its
+/// first read of them (`Volume::open_again`).
 #[derive(Debug, Clone)]
 pub struct IndexFile {
     /// Format version, 4 or 5.
@@ -77,11 +78,44 @@ enum Offsets {
     Read(ReadOffsets),
 }
 
-/// EXPERIMENT (LOSAT_X_DBIDXREAD): the index file the arrays are read from, open once for the
-/// clones of the index file.
-#[derive(Debug, Clone)]
+/// EXPERIMENT (LOSAT_X_DBIDXREAD): the index file the arrays are read from: the volume's, open
+/// with it ([`IndexFile::open`]), or that of a clone (`Volume::open_again`), which opens the
+/// file again at its first read of the arrays, as NCBI's opening of the volume again opens it
+/// (`IndexFile::open_file`): a clone that reads none, as the record of a name of a `-db` list
+/// whose alias files make no scan of its totals, opens none.
+#[derive(Debug)]
 struct ReadOffsets {
-    file: Arc<DbFile>,
+    file: OnceLock<DbFile>,
+}
+
+impl Clone for ReadOffsets {
+    /// The arrays of the same file, which the clone opens again at its first read of them.
+    fn clone(&self) -> Self {
+        Self {
+            file: OnceLock::new(),
+        }
+    }
+}
+
+impl ReadOffsets {
+    /// The open index file at `path`: opened there at the first read of a clone's arrays.
+    #[inline]
+    fn file(&self, path: &Path) -> Result<&DbFile, SeqDbError> {
+        match self.file.get() {
+            Some(file) => Ok(file),
+            None => self.open_again(path),
+        }
+    }
+
+    /// The first opening of a clone's file ([`ReadOffsets::file`]). The clone of a volume is read
+    /// on one thread (the reports' opening of a name alone); were two to read it first at once,
+    /// each would open the file, and the first one stored is used.
+    #[cold]
+    #[inline(never)]
+    fn open_again(&self, path: &Path) -> Result<&DbFile, SeqDbError> {
+        let file = IndexFile::open_file(path)?;
+        Ok(self.file.get_or_init(|| file))
+    }
 }
 
 /// One of the three offset arrays.
@@ -816,9 +850,16 @@ impl IndexFile {
             fixed,
             seqtype,
             Offsets::Read(ReadOffsets {
-                file: Arc::new(file),
+                file: OnceLock::from(file),
             }),
         ))
+    }
+
+    /// Opens the index file at `path` as a volume opens it (`Volume::open`, and the clone of
+    /// its index file at its first read of the arrays): read in OID order, its last 4 KiB page
+    /// read as zeros past the end of the file.
+    pub(super) fn open_file(path: &Path) -> Result<DbFile, SeqDbError> {
+        Ok(DbFile::open(path)?.read_in_order().zero_pad_last_page())
     }
 
     #[cfg(test)]
@@ -890,7 +931,7 @@ impl IndexFile {
                     scratch.resize(out.len() * 4, 0);
                     &mut scratch[..]
                 };
-                read.file.read_exact_at(bytes, at)?;
+                read.file(&self.layout.path)?.read_exact_at(bytes, at)?;
                 decode_words(bytes, out);
             }
         }
@@ -901,7 +942,7 @@ impl IndexFile {
     /// bounds (`Volume::block_bytes`, `Volume::x_read_block_end`, `Volume::read_block`).
     fn changed(&self, region: Region, first: usize, count: usize) -> SeqDbError {
         let path = match &self.offsets {
-            Offsets::Read(read) => read.file.path().to_path_buf(),
+            Offsets::Read(_) => self.layout.path.clone(),
             Offsets::Held(_) => std::path::PathBuf::new(),
         };
         SeqDbError::Format {

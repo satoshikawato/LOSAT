@@ -17,8 +17,8 @@ use super::{SeqBlockResult, SeqDbError, SeqType, XDbIdxRead};
 #[derive(Debug)]
 pub struct Volume {
     base: PathBuf,
-    /// The index file, whose offset arrays (or the open file they are read from) the volume's
-    /// openings for the records of the names of a `-db` list share ([`Volume::open_again`]).
+    /// The index file, whose header and held offset arrays the volume's openings for the records
+    /// of the names of a `-db` list share ([`Volume::open_again`]).
     index: IndexFile,
     seq: OnceLock<DbFile>,
     hdr: OnceLock<DbFile>,
@@ -202,9 +202,7 @@ impl Volume {
         mode: XDbIdxRead,
     ) -> Result<Self, SeqDbError> {
         let index_path = with_extension(base, seqtype, "in");
-        let index_file = DbFile::open(&index_path)?
-            .read_in_order()
-            .zero_pad_last_page();
+        let index_file = IndexFile::open_file(&index_path)?;
         let index = match mode {
             XDbIdxRead::Off => IndexFile::parse(&index_file.read_all()?, seqtype, &index_path)?,
             XDbIdxRead::On => IndexFile::open(index_file, seqtype)?,
@@ -212,8 +210,9 @@ impl Volume {
         Ok(Self::of_index(base, index))
     }
 
-    /// The volume opened again without reading its index file again: as [`Volume::open`] leaves
-    /// it, with no list and no file of its own open.
+    /// The volume opened again without reading the header of its index file again: as
+    /// [`Volume::open`] leaves it, with no list and no file of its own open; an index file whose
+    /// arrays are read from it is opened again at the first read of them, as NCBI opens it again.
     pub(super) fn open_again(&self) -> Self {
         Self::of_index(&self.base, self.index.clone())
     }

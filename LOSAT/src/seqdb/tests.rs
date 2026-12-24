@@ -3968,6 +3968,54 @@ fn only_a_list_keeps_what_its_lmdb_files_list() {
     assert_eq!(file::refused_reads::openings(&lmdb), Some(3));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+/// The record of a name of a `-db` list, opened alone, reads the header of its volume's index file
+/// that the list's opening read (`Volume::open_again`), and opens the file again only where the
+/// name's alias file makes it scan its totals (an id list), whose lengths the arrays of the file
+/// hold, as NCBI's opening of the name opens it again; held arrays are shared and read again from
+/// no file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_name_opened_alone_opens_its_index_file_again_only_for_its_scan() {
+    let idlist = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let dir = temp_dir("names-alone-index");
+    for file in [
+        "g4.pin",
+        "g4.phr",
+        "g4.psq",
+        "g4.psd",
+        "g4.psi",
+        "g4_sqff.pal",
+        "sq_ff.txt",
+    ] {
+        std::fs::copy(idlist.join(file), dir.join(file)).unwrap();
+    }
+    let index = ncbi_dir(&dir).join("g4.pin");
+    file::refused_reads::watch(&index);
+    let name = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let mut openings = 0;
+    for (names, scans) in [(["g4", "g4"], false), (["g4", "g4_sqff"], true)] {
+        let list = names.map(name).join(" ");
+        let mut db = SeqDb::open(&list, SeqType::Protein).unwrap();
+        openings += 1;
+        assert_eq!(
+            file::refused_reads::openings(&index),
+            Some(openings),
+            "{list}: the list's opening"
+        );
+        if scans && !db.volumes()[0].index().holds_offsets() {
+            openings += 1;
+        }
+        db.read_name_records(list.as_bytes(), false).unwrap();
+        assert_eq!(db.name_records().len(), 2, "{list}");
+        assert_eq!(
+            file::refused_reads::openings(&index),
+            Some(openings),
+            "{list}: the records"
+        );
+    }
+}
+
 /// Opens a database as a search program would and prints what a program
 /// would report, for checks by hand against NCBI that need a property of the
 /// process (its current directory, `BLASTDB`, its limit of open files).

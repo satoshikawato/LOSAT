@@ -2008,8 +2008,9 @@ fn records(mut db: SeqDb, value: &str) -> Result<(Shown, Vec<Vec<u8>>), String> 
 }
 
 // The opening of a list of several names has read what the opening of each name alone reads: the
-// records come from there, those of the names opened alone, also when their alias and index files
-// are gone by then (`OpenedNames`).
+// records come from there, those of the names opened alone, also when their alias files are gone by
+// then (`OpenedNames`), and their index files too, but where a name's alias files make it scan its
+// totals (an id list): its opening reads the lengths from its index files again, as NCBI's does.
 #[test]
 fn the_records_of_a_list_are_those_of_its_names_opened_alone() {
     let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
@@ -2053,6 +2054,9 @@ fn the_records_of_a_list_are_those_of_its_names_opened_alone() {
             Ok((shown.clone(), cerr.clone()))
         );
         let id_lists = names.iter().any(|name| name.contains("_sq"));
+        let scans = names
+            .iter()
+            .any(|name| ["_sq", "_tx", "_fr"].iter().any(|list| name.contains(list)));
         let db = open(&value);
         for file in std::fs::read_dir(&dir)
             .unwrap()
@@ -2061,7 +2065,8 @@ fn the_records_of_a_list_are_those_of_its_names_opened_alone() {
             let path = file.unwrap().path();
             let ext = path.extension().and_then(|ext| ext.to_str());
             match ext.filter(|_| path.is_file()) {
-                Some("pal" | "pin") => std::fs::remove_file(&path).unwrap(),
+                Some("pal") => std::fs::remove_file(&path).unwrap(),
+                Some("pin") if !scans => std::fs::remove_file(&path).unwrap(),
                 Some("pdb") if !id_lists => std::fs::write(&path, b"").unwrap(),
                 _ => {}
             }

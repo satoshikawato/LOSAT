@@ -70,6 +70,17 @@ fn batch_failure(error: anyhow::Error) -> std::result::Result<anyhow::Error, any
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
+/// The search's first request of OIDs where its read failed (`search_read`, a sequence file that
+/// cannot be opened, `first_database_read`): it builds the OID list, so the alias files' lines
+/// come before the error (`CallReads::write_failed`); OID 0's length and the subject-length error
+/// come before the request (NCBI 2.17.0, probes of line DBID dlz-alias-sl). Nothing without `-db`.
+fn request_search_oids(search_read: bool, database: Option<&TblastnDatabase>) {
+    if let (true, Some(database)) = (search_read, database) {
+        database.db.set_up_search_oid_list();
+    }
+}
+
 /// The first read of the database `database` (`-db`), where NCBI reads it, in the preliminary
 /// search of the first batch with a valid context (`search`): its stream, or the read's error (a
 /// database without sequences, a Gumbel block's shortest length that leaves no residue, a sequence
@@ -3182,16 +3193,8 @@ fn search(
                     // (`database::batch_read_error`, as TBLASTX's; before item tbn-unr-fold of line
                     // RG series D the refusal stopped the run before the batches' reports).
                     // (The search gives the marker only where the read fails: `stores_error`.)
-                    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
-                    // A read of the search (a sequence file that cannot be opened) follows its
-                    // first request of OIDs, which builds the OID list: the alias files' lines
-                    // come before the error (`CallReads::write_failed`); OID 0's length and the
-                    // subject-length error come before the request (NCBI 2.17.0, probes of line
-                    // DBID dlz-alias-sl).
                     Err(error) if error.is::<super::stage_d_pipeline::DatabaseReadReached>() => {
-                        if let (true, Some(database)) = (search_read, database) {
-                            database.db.set_up_search_oid_list();
-                        }
+                        request_search_oids(search_read, database);
                         let error = stores_error.take().expect("the database's read failure");
                         failed = Some((
                             range,

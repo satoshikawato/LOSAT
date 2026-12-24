@@ -1060,14 +1060,20 @@ impl DbUse {
     }
 
     /// This use on a volume of version 4 (row D35-ORD0): of a `blastdbcmd` run, the lookups of
-    /// the ids before the first that stops a version 4 lookup
-    /// ([`crate::blastdbcmd::EntryLookups::v4`]) in place of every id's; this use for any other
-    /// program. [`DbUse::resolved`] is taken after it.
+    /// the ids before the first that stops a version 4 lookup in place of every id's: where an
+    /// `-entry_batch` without `-get_dups` looks every id up first
+    /// ([`crate::blastdbcmd::EntryLookups::v4`]), else line by line
+    /// ([`crate::blastdbcmd::EntryLookups::v4_by_line`], which a line that its mask algorithm may
+    /// skip does not end); this use for any other program. [`DbUse::resolved`] is taken after it.
     pub(super) fn of_version4(self) -> Self {
         let Reader::BlastDbCmd(mut request) = self.reader else {
             return self;
         };
-        request.entries.all = request.entries.v4;
+        request.entries.all = if request.batch_read && !request.get_dups {
+            request.entries.v4
+        } else {
+            request.entries.v4_by_line
+        };
         Self {
             reader: Reader::BlastDbCmd(request),
             ..self

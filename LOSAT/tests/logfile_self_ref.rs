@@ -3436,6 +3436,27 @@ fn a_logfile_of_blastdbcmd_stopped_at_ordinal_id_zero_is_the_run_s_log() {
         &[],
     );
     assert_refused_and_unchanged(&out, &[(&batch, &before)], "-logfile ids.txt");
+    // Review r1 M-1 of PR #2317: with `-get_dups` a line whose format names a mask algorithm that
+    // g4 lacks is skipped before its id is looked up ("Invalid filtering algorithm ID: 7", then
+    // "Skipped gnl|BL_ORD_ID|0"; blastdbcmd.cpp:456-460), so the run goes on and writes P10102.1,
+    // whose names open `taxdb.bti`: that -logfile is refused.
+    fs::write(dir.join("ids.txt"), format!("{ord0} 7\nP10102.1\n")).unwrap();
+    let out = run_in(
+        &dir,
+        &[
+            "blastdbcmd",
+            "-db",
+            g4,
+            "-entry_batch",
+            "ids.txt",
+            "-get_dups",
+            "-logfile",
+            "taxdb.bti",
+        ],
+        &[],
+    );
+    assert_refused_and_unchanged(&out, &[], "-get_dups, a skipped line: -logfile taxdb.bti");
+    assert_eq!(dir_names(&dir), ["ids.txt"], "-get_dups, a skipped line");
     let _ = fs::remove_dir_all(&dir);
 }
 

@@ -2834,6 +2834,12 @@ fn blastdbcmd_stops_at_ordinal_id_zero_on_a_version4_volume() {
         ("g4", "P20106\n".to_string(), false, true),
         ("g", format!("{ord0}\nP20106\n"), false, true),
         ("g", format!("P20106\n{ord0}\n"), true, true),
+        // Review r1 M-1 of PR #2317: with `-get_dups` a line whose format names a mask algorithm
+        // that g4 lacks is skipped before its lookup (blastdbcmd.cpp:456-460), so its id stops
+        // nothing and P20106 is written; without it every id is looked up first (:399-407).
+        ("g4", format!("{ord0} 7\nP20106\n"), true, true),
+        ("g4", format!("{ord0} 7\nP20106\n"), false, false),
+        ("g4", format!("{ord0} 1-5\nP20106\n"), true, false),
     ] {
         std::fs::write(&batch, &ids).unwrap();
         assert_eq!(
@@ -3197,6 +3203,7 @@ fn a_search_that_stops_at_its_options_reads_nothing_they_name() {
     assert!(refused("blastn", &fmt("6"), &q), "S3 control");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
 
 // PD-LOSAT-NCBI-DEFECTS #2047: a super header whose number of index volumes NCBI's text-mode read
 // leaves partly unset (on Windows a Ctrl-Z, 26 index volumes) is refused before the loader looks

@@ -3287,7 +3287,8 @@ fn own_record(
 /// find of a later batch's query or of several queries, and in a walk alone below of an earlier
 /// batch's) finds what the reporting batch's scope finds, as their command lines alone: no later
 /// batch's query, which only outfmt 5's scope of the run holds, but a query that the later one
-/// hides there (`QueryScopes::batch_of_seq_align_find`; review RV2H-1 B2-1), and of several queries
+/// hides there (`QueryScopes::report_seq_align_find` of `ReportScope::Batch`; review RV2H-1
+/// B2-1), and of several queries
 /// of the run, the batch's one query, or its several, else nothing, as the display id's lookup
 /// finds (`FoundShown::note_described`; review RV2H-2 N2). Where the walk's notes do not hold the
 /// batch's span (`run.known`), a find of several queries stays the run's (`BatchOfFind::Untold`). A
@@ -3340,7 +3341,12 @@ fn seq_align_find(
     }
     let span = scopes.batch_span_of(query);
     let (found, batch) = match batch {
-        BatchOfFind::Later => scopes.batch_of_seq_align_find(query, keys, found),
+        BatchOfFind::Later => scopes.report_seq_align_find(
+            query,
+            crate::blastinput::query_batch::ReportScope::Batch,
+            keys,
+            found,
+        ),
         _ => (found, batch),
     };
     match batch {

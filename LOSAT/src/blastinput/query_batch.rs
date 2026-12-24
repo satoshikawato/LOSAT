@@ -3436,21 +3436,24 @@ impl QueryScopes {
     // new data marks only the unresolved ids of its own Seq-ids for a new resolution)
     /// Whether the run's scope (beside outfmt 5, `with_batch_starts`) answers a find of several
     /// queries for the searched query `query` as the ids of the queries that it holds at the report
-    /// tell it (`batch_of_searched` of the one that NCBI's scope takes): where it holds every query
-    /// of the run already (`whole_run`), or where `query`'s batch is the scope's first, whose
-    /// report's caller gives the queries up to that batch's last (NCBI's reader has read no later
-    /// batch then: `blast_engine::resolve_seen_queries`, a round's call of psiblast and deltablast
-    /// too). Else an earlier batch may have looked the id up when the scope held fewer of the
-    /// queries, and NCBI's scope keeps that lookup's Bioseq for the run, which LOSAT does not
-    /// follow (NCBI BLAST+ 2.17.0, probe of line RG-XT item X7-2g-R3, 2026-12-22: psiblast's
-    /// second batch of `gb|KCW91004.1|` and `gb|KCW91004.2|` shows the first, which the first batch
-    /// found for `gb|KCW91004|`, in outfmt 5, where blastp's one batch shows the second).
+    /// tell it (`batch_of_searched` of the one that NCBI's scope takes): where `query`'s batch is
+    /// the scope's first, whose report's caller gives the queries up to that batch's last (NCBI's
+    /// reader has read no later batch then: `blast_engine::resolve_seen_queries`, a round's call of
+    /// psiblast and deltablast too, and the batch loops of tblastx and blastn, whose holders end at
+    /// the batch's last though `whole_run` holds every query's ids). Past it an earlier batch may
+    /// have looked the id up when the scope held fewer of the queries, and NCBI's scope keeps that
+    /// lookup's Bioseq for the run, which LOSAT does not follow (line RG-XT item
+    /// `scope-first-lookup`): NCBI BLAST+ 2.17.0, probe of line RG-XT item X7-2g-R3, 2026-12-22:
+    /// psiblast's second batch of `gb|KCW91004.1|` and `gb|KCW91004.2|` shows the first, which the
+    /// first batch found for `gb|KCW91004|`, in outfmt 5, where blastp's one batch shows the second;
+    /// probes KBE2 and KBE3 of item x72h-earlier-batch-own-record, 2026-12-24: tblastx with
+    /// `BATCH_SIZE=1` too (`gb|AAQ00009.1|` in both batches, the second's `gb|AAQ00009.2|` not),
+    /// whose scope of outfmt 5 does not hold the later batch's query at the first batch's report
+    /// either (`with_whole_run_of`: the ids are LOSAT's, read ahead, not NCBI's scope then).
     pub(crate) fn several_told(&self, query: usize) -> bool {
-        self.whole_run.is_some()
-            || self
-                .batch_starts
-                .as_ref()
-                .is_some_and(|batches| batches.partition_point(|&(start, _)| start <= query) <= 1)
+        self.batch_starts
+            .as_ref()
+            .is_some_and(|batches| batches.partition_point(|&(start, _)| start <= query) <= 1)
     }
 
     /// Which batch holds the searched query `holder` for a find of the scope of the searched query
@@ -3471,44 +3474,67 @@ impl QueryScopes {
 
     /// `batch_of_find` of `found`, what the scope of the searched query `query` finds by the
     /// display id of a sequence with the scope keys `keys` (`QueryFinds::display_found`), with the
-    /// find that it is of ([`Self::batch_alone_find`] of the display id).
+    /// find that it is of in the scope of one batch, which the description lines keep
+    /// ([`Self::report_find`] of the display id, `ReportScope::Batch`).
     pub(crate) fn batch_of_display_find(
         &self,
         query: usize,
         keys: &crate::seqid::relation::ReportedKeys,
         found: crate::seqid::relation::Found,
     ) -> (crate::seqid::relation::Found, BatchOfFind) {
-        self.batch_alone_find(query, found, |finds| finds.display_found_weakly(keys))
+        self.report_find(query, ReportScope::Batch, found, |finds| {
+            finds.display_found_weakly(keys)
+        })
     }
 
-    /// `batch_of_display_find` of what the scope finds by the Seq-align id of the sequence
-    /// (`QueryFinds::found`): a format whose scope holds one batch beside outfmt 5 finds no later
-    /// batch's query (`report::query_bioseq::check`; line RG item X7-2h, review RV2H-1 B2-1).
-    pub(crate) fn batch_of_seq_align_find(
+    /// [`Self::report_find`] of what the scope finds by the Seq-align id of the sequence
+    /// (`QueryFinds::found`) in the scope that NCBI holds at the report (`scope`): a format whose
+    /// scope holds one batch beside outfmt 5 finds no later batch's query
+    /// (`report::query_bioseq::check`; line RG item X7-2h, review RV2H-1 B2-1), nor does outfmt 5
+    /// itself at that report (line RG-XT item x72h-earlier-batch-own-record).
+    pub(crate) fn report_seq_align_find(
         &self,
         query: usize,
+        scope: ReportScope,
         keys: &crate::seqid::relation::ReportedKeys,
         found: crate::seqid::relation::Found,
     ) -> (crate::seqid::relation::Found, BatchOfFind) {
-        self.batch_alone_find(query, found, |finds| finds.found_weakly(keys))
+        self.report_find(query, scope, found, |finds| finds.found_weakly(keys))
     }
 
-    /// `batch_of_find` of `found`, with the find that it is of: a query that has the id itself in
-    /// another batch hides one that the scope of `query`'s batch alone matches weakly (`weakly`,
-    /// the lookup of that id without the own keys), and that find is given then.
-    fn batch_alone_find(
+    /// `batch_of_find` of `found`, with the find that it is of in the scope that NCBI holds at the
+    /// report of the searched query `query` (`scope`): a query that has the id itself in a batch
+    /// that this scope does not hold (another batch than the reporting one for
+    /// `ReportScope::Batch`, a later one for `ReportScope::Kept`) hides in the run's index one that
+    /// this scope matches weakly (`weakly`, the lookup of that id without the own keys), of a batch
+    /// that it holds, or several, whose batches the index does not tell (`BatchOfFind::Untold`),
+    /// and that find is given then. The one owner of "what the scope that NCBI holds at the report
+    /// finds where the run's index finds a query of a batch that it does not hold" (line RG-XT
+    /// item x72h-earlier-batch-own-record, h/lead119/KBE1/DESIGN.md): the run's index holds the
+    /// queries of every batch read (BLASTP's batches are read before the search, tblastx's and
+    /// blastn's ids from the start, `with_whole_run_of`), NCBI's scope those up to the reporting
+    /// batch (outfmt 5's, kept for the run), or the reporting batch's alone (every other format).
+    /// The keys of the index give a key's first query only: another query of the reporting batch
+    /// that has the id itself is read from the queries' records by `report::query_bioseq`'s check
+    /// (`batch_find`).
+    fn report_find(
         &self,
         query: usize,
+        scope: ReportScope,
         found: crate::seqid::relation::Found,
         weakly: impl FnOnce(
             crate::seqid::relation::QueryFinds<'_>,
         ) -> Option<crate::seqid::relation::Found>,
     ) -> (crate::seqid::relation::Found, BatchOfFind) {
+        let held = |batch: BatchOfFind| match scope {
+            ReportScope::Batch => matches!(batch, BatchOfFind::Reporting | BatchOfFind::Untold),
+            ReportScope::Kept => batch != BatchOfFind::Later,
+        };
         let batch = self.batch_of_find(query, found);
-        if !found.weak() && matches!(batch, BatchOfFind::Earlier | BatchOfFind::Later) {
+        if !found.weak() && !held(batch) {
             if let Some(weak) = weakly(self.of_query(query)) {
                 let of_weak = self.batch_of_find(query, weak);
-                if matches!(of_weak, BatchOfFind::Reporting | BatchOfFind::Untold) {
+                if held(of_weak) {
                     return (weak, of_weak);
                 }
             }
@@ -3599,6 +3625,19 @@ pub(crate) enum BatchOfFind {
     Later,
     /// Not told: several queries (`Found::Several`), each of any batch.
     Untold,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
+/// The scope that NCBI's formatter holds at a report (`QueryScopes::report_seq_align_find`), as
+/// the format's command line alone keeps it (`report::query_bioseq::FoundWriters::span_of`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReportScope {
+    /// One batch's: the queries of the reporting batch (every format but outfmt 5 against a
+    /// database).
+    Batch,
+    /// Outfmt 5's, which the formatter keeps for the run: the queries of the batches up to the
+    /// reporting one, none of a later batch, which NCBI's reader has not read at that report.
+    Kept,
 }
 
 /// `QueryScopes` of the searched queries from `first` (`QueryScopes::numbered_from`).

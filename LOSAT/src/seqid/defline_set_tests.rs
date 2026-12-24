@@ -989,7 +989,8 @@ fn handle_superset_key_writes_the_bytes_of_the_old_writer() {
     ];
     let mut ids: Vec<ParsedSeqId> = Vec::new();
     for text in texts {
-        let parsed = crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+        let raw = crate::seqid::accguide::parse_flags::RAW_TEXT;
+        let parsed = crate::seqid::parse::parse_ids(text.as_bytes(), raw, &mut |_| {})
             .unwrap_or_else(|_| panic!("{text} parses"));
         ids.extend(parsed.into_iter().flatten());
     }

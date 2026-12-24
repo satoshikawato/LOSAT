@@ -2586,10 +2586,17 @@ impl FoundKey {
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct ScopeHandle(Vec<u8>);
 
+impl Borrow<[u8]> for ScopeHandle {
+    fn borrow(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 impl ScopeHandle {
     /// The key of `id`'s handle; `None` where [`FoundKey::of`] is.
     pub(super) fn of(id: &ParsedSeqId) -> Option<Self> {
-        Some(Self::of_found(id, &FoundKey::of(id)?))
+        let mut key = Vec::new();
+        write_handle_key(id, &mut key).then_some(Self(key))
     }
 
     /// The key of `id`'s handle, whose [`FoundKey`] the caller made (`found`).
@@ -2597,18 +2604,37 @@ impl ScopeHandle {
         let ParsedSeqId::Local(tag) = id else {
             return Self(found.0.clone());
         };
-        let mut key = vec![2];
-        match tag {
-            ObjectId::Id(number) => {
-                key.push(b'i');
-                key.extend_from_slice(&number.to_le_bytes());
-            }
-            ObjectId::Str(text) => {
-                key.push(b's');
-                key.extend(text.iter().map(u8::to_ascii_uppercase));
-            }
-        }
+        let mut key = Vec::new();
+        write_local_handle_key(tag, &mut key);
         Self(key)
+    }
+}
+
+/// Writes the [`ScopeHandle`] bytes of `id` into `out` (a local id's own, [`FoundKey`]'s of
+/// another id); returns `false` where [`write_found_key`] does.
+fn write_handle_key(id: &ParsedSeqId, out: &mut Vec<u8>) -> bool {
+    match id {
+        ParsedSeqId::Local(tag) => {
+            write_local_handle_key(tag, out);
+            true
+        }
+        _ => write_found_key(id, out),
+    }
+}
+
+/// Writes the [`ScopeHandle`] bytes of the local tag `tag` into `out`: `2`, then `i` and the
+/// number or `s` and the string without case.
+fn write_local_handle_key(tag: &ObjectId, out: &mut Vec<u8>) {
+    out.push(2);
+    match tag {
+        ObjectId::Id(number) => {
+            out.push(b'i');
+            out.extend_from_slice(&number.to_le_bytes());
+        }
+        ObjectId::Str(text) => {
+            out.push(b's');
+            out.extend(text.iter().map(u8::to_ascii_uppercase));
+        }
     }
 }
 
@@ -5847,18 +5873,18 @@ struct ScopeHeld<'h, 'r> {
 /// ([`PrefetchAligns::held`]).
 #[derive(Default)]
 pub(super) struct KeptAnswers {
-    answers: FxHashMap<FoundKey, ScopeAnswer>,
+    answers: FxHashMap<ScopeHandle, ScopeAnswer>,
 }
 
 impl KeptAnswers {
     /// Whether the scope keeps the handle `key`.
-    pub(super) fn contains(&self, key: &FoundKey) -> bool {
+    pub(super) fn contains(&self, key: &ScopeHandle) -> bool {
         self.answers.contains_key(key)
     }
 
     /// The kept handles `keys`, of answers that a test does not read (none found).
     #[cfg(test)]
-    pub(super) fn of_keys(keys: impl IntoIterator<Item = FoundKey>) -> Self {
+    pub(super) fn of_keys(keys: impl IntoIterator<Item = ScopeHandle>) -> Self {
         KeptAnswers {
             answers: keys.into_iter().map(|key| (key, Ok(None))).collect(),
         }
@@ -5920,20 +5946,22 @@ pub(super) struct SubjectScope {
 /// What [`SubjectScope`] keeps of the Seq-ids that the object's lookups made, in one table (line
 /// RG-F3 item WKF-L3, PERF-2b2: S1 (b) and S3): each distinct Seq-id with its keys, made at its
 /// first lookup (`ids`, [`IdKeys`]), so that no later lookup or reader of it makes them again,
-/// and the state of each handle (`states`, by its [`FoundKey`] in `by_key`, NCBI's
-/// `CSeq_id_Handle` but for a local `id N` and `str "N"`, which it takes as one: the rule of the
-/// lookups that read it, [`HandleState`]). A handle's state, once set, does not change, but the
-/// first turn of `HandleState::queried`, which only the first lookups set.
+/// and the state of each handle (`states`, by its [`ScopeHandle`] in `by_key`, NCBI's
+/// `CSeq_id_Handle`, [`HandleState`]: a local `id N` and `str "N"` are two handles, whose
+/// states NCBI keeps apart; line RG-F3 item WKF-L3, WKFL3-17k: rows `wkfl3_K1IIS_15p0`,
+/// `wkfl3_K2ISS_15` and `wkfl3_K3IIS_15`, NCBI BLAST+ 2.17.0 rc 0, twice). A handle's state, once
+/// set, does not change, but the first turn of `HandleState::queried`, which only the first
+/// lookups set.
 #[derive(Default)]
 struct LookedUp {
     ids: FxHashMap<ParsedSeqId, IdKeys>,
-    by_key: FxHashMap<FoundKey, usize>,
+    by_key: FxHashMap<ScopeHandle, usize>,
     states: Vec<HandleState>,
 }
 
 /// The keys of a Seq-id looked up ([`LookedUp`]), made once: its own keys (`own`, [`OwnKeys::of`]),
-/// its handle's state (`handle`, in `LookedUp::states`; `None` for an id without a [`FoundKey`],
-/// whose each lookup is made again) and the order of its first lookup among the object's Seq-ids
+/// its handle's state (`handle`, in `LookedUp::states`; `None` for an id without a
+/// [`ScopeHandle`], whose each lookup is made again) and the order of its first lookup among the object's Seq-ids
 /// (`seq`, which `HandleState::queried` names).
 #[derive(Clone, Copy)]
 struct IdKeys {
@@ -5968,14 +5996,14 @@ impl LookedUp {
         self.states.reserve(count);
     }
 
-    /// The keys of `id`, made and kept at its first lookup (its [`FoundKey`] bytes written into
-    /// `buf`, which the scope reuses).
+    /// The keys of `id`, made and kept at its first lookup (its [`ScopeHandle`] bytes written
+    /// into `buf`, which the scope reuses).
     fn keys(&mut self, id: &ParsedSeqId, buf: &mut Vec<u8>) -> IdKeys {
         if let Some(&keys) = self.ids.get(id) {
             return keys;
         }
         buf.clear();
-        let handle = write_found_key(id, buf).then(|| self.handle_of_key(buf));
+        let handle = write_handle_key(id, buf).then(|| self.handle_of_key(buf));
         let seq = self.ids.len();
         let keys = IdKeys {
             own: OwnKeys::of(id),
@@ -5986,29 +6014,29 @@ impl LookedUp {
         keys
     }
 
-    /// The state of the handle whose [`FoundKey`] bytes are `key`, made where it has none yet.
+    /// The state of the handle whose [`ScopeHandle`] bytes are `key`, made where it has none yet.
     fn handle_of_key(&mut self, key: &[u8]) -> usize {
         if let Some(&at) = self.by_key.get(key) {
             return at;
         }
         let at = self.states.len();
         self.states.push(HandleState::default());
-        self.by_key.insert(FoundKey(key.to_vec()), at);
+        self.by_key.insert(ScopeHandle(key.to_vec()), at);
         at
     }
 
     /// The state of the handle of `id`, without a key made where a lookup made it (else its
-    /// [`FoundKey`] now: a Seq-id that no lookup of the object made, of a handle that one may).
+    /// [`ScopeHandle`] now: a Seq-id that no lookup of the object made, of a handle that one may).
     fn state(&self, id: &ParsedSeqId) -> Option<&HandleState> {
         let at = match self.ids.get(id) {
             Some(keys) => keys.handle?,
-            None => *self.by_key.get(FoundKey::of(id)?.0.as_slice())?,
+            None => *self.by_key.get(ScopeHandle::of(id)?.0.as_slice())?,
         };
         Some(&self.states[at])
     }
 
     /// The answer kept for each handle, by its key.
-    fn resolved(&self) -> impl Iterator<Item = (&FoundKey, &(ScopeAnswer, u32))> {
+    fn resolved(&self) -> impl Iterator<Item = (&ScopeHandle, &(ScopeAnswer, u32))> {
         (self.by_key.iter())
             .filter_map(|(key, &at)| Some((key, self.states[at].resolved.as_ref()?)))
     }

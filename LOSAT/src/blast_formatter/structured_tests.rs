@@ -197,12 +197,12 @@ fn xml2_readded_subject_scope_conflicts_for_a_location_no_lookup_kept() {
     });
     let ids = ScopeIds::default();
     let unbound = FxHashMap::default();
-    let keys = KeptAnswers::of_keys(FoundKey::of(&gb1));
+    let keys = KeptAnswers::of_keys(ScopeHandle::of(&gb1));
     let readded = QueryScope::new(None, &ids, &unbound, Some(&keys));
     assert!(readded.conflicted(None, Some(&gb3)));
     assert!(!readded.conflicted(None, Some(&gb1)));
     assert!(!readded.conflicted(None, None));
-    let keys = KeptAnswers::of_keys(FoundKey::of(&gb3));
+    let keys = KeptAnswers::of_keys(ScopeHandle::of(&gb3));
     let readded = QueryScope::new(None, &ids, &unbound, Some(&keys));
     assert!(!readded.conflicted(None, Some(&emb3)));
     let before = QueryScope::new(None, &ids, &unbound, None);

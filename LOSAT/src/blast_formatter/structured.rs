@@ -29,8 +29,8 @@ use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
     object_queries, prefetch_handles, prefetch_object, prefetches, row_keys, shown_of, BioseqKey,
-    FoundKey, KeptAnswers, LetterCache, LetterEnd, MadeMaps, ObjectInputs, PrefetchAligns,
-    QueryBinds, QueryEntry, QueryIds, QueryLookups, RowIds, ScopeBioseqs, ScopeHandle, ScopeInputs,
+    KeptAnswers, LetterCache, LetterEnd, MadeMaps, ObjectInputs, PrefetchAligns, QueryBinds,
+    QueryEntry, QueryIds, QueryLookups, RowIds, ScopeBioseqs, ScopeHandle, ScopeInputs,
     SubjectSource, Subjects,
 };
 use super::PROGRAM;
@@ -2300,9 +2300,8 @@ impl ScopeBindings {
         id: &ParsedSeqId,
         scope: &QueryScope<'_, '_>,
     ) -> Option<(ScopeHandle, OwnKeys)> {
-        let found = FoundKey::of(id)?;
-        let key = ScopeHandle::of_found(id, &found);
-        if self.queries.contains_key(&key) || self.answers.contains(&found) {
+        let key = ScopeHandle::of(id)?;
+        if self.queries.contains_key(&key) || self.answers.contains(&key) {
             return None;
         }
         let own = OwnKeys::of(id);
@@ -2403,7 +2402,7 @@ impl<'a, 'k> QueryScope<'a, 'k> {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216, 1115-1126, 2117-2157
     fn conflicted(&self, query_id: Option<&ParsedSeqId>, location: Option<&ParsedSeqId>) -> bool {
         if let (Some(kept), Some(location)) = (self.subject_kept, location) {
-            if !FoundKey::of(location).is_some_and(|key| kept.contains(&key)) {
+            if !ScopeHandle::of(location).is_some_and(|key| kept.contains(&key)) {
                 return true;
             }
         }

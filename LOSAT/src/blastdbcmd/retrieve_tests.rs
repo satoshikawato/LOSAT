@@ -390,7 +390,11 @@ fn a_batch_line_that_its_mask_algorithm_may_skip_ends_no_line_by_line_lookup() {
 // one), any other the mask algorithm id that `NStr::StringToNonNegativeInt` reads.
 #[test]
 fn batch_format_words_read_as_the_run_reads_them() {
-    let words = |format: &[u8], protein| format_words(format, protein).collect::<Vec<_>>();
+    // A function, not a closure: the words borrow the format, which a closure's elided parameter
+    // lifetime cannot return.
+    fn words(format: &[u8], protein: bool) -> Vec<FormatWord<'_>> {
+        format_words(format, protein).collect()
+    }
     assert_eq!(
         words(b"1-5 \tMinus 3", false),
         [

@@ -7,7 +7,8 @@
 //! recursive SQL query per taxid on the SQLite file `taxonomy4blast.sqlite3`.
 //! This module answers the same question without SQLite: it reads the file
 //! format itself (<https://www.sqlite.org/fileformat2.html>), by positioned
-//! reads only, and holds no page in memory between calls.
+//! reads only, and holds no page in memory between calls (it keeps the automatic index of a
+//! file without a usable index, [`TaxonomySqlite::table_plan`]).
 //!
 //! ## What the real file holds (NCBI 2.17.0 swissprot download)
 //!
@@ -45,18 +46,29 @@
 //! checks:
 //!
 //! * the schema load reads the columns `name`, `rootpage` and `sql` of every `sqlite_master` row
-//!   (a NULL `rootpage`, as a real that is not a number reads, fails it) and takes the root page
-//!   as the integer that the text of `rootpage` starts with, whether it is stored as an integer,
-//!   a real, a text or a blob ([`RootColumn`]); a root page of 1 fails it on a row whose `sql`
-//!   makes a table, a view or a virtual table there ([`CreateWords`]), and on the row of the table
-//!   `TaxidInfo` when its `sql` says `IF NOT EXISTS`, which makes nothing on page 1, so that the
-//!   load of the index on the table fails; NCBI's sanity check then reads `type` of every row, and
-//!   `name` of the rows whose type is `index` or `table` ([`TaxonomySqlite::open`]);
-//! * the query of [`TaxonomySqlite::descendants`] seeks the index with SQLite's binary search and
-//!   steps through it entry by entry; the whole key of each entry is read (the end test and the
-//!   rowid, which is the taxid), then its first column. When the root page of the index is 0 or
-//!   below, SQLite takes the index for the table's rowid: the query seeks the taxid among the
-//!   rowids of the table `TaxidInfo` and reads the `parent` of the row it finds;
+//!   in rowid order (a NULL `rootpage`, as a real that is not a number reads, fails it) and takes
+//!   the root page as the integer that the text of `rootpage` starts with, whether it is stored as
+//!   an integer, a real, a text or a blob ([`RootColumn`]). A `sql` that starts with `create ` (any
+//!   case) makes the table or the index that its statement names, by the name in the statement
+//!   and not the row's `name` ([`CreateWords`], [`Schema::load_row`]); the load fails on a syntax
+//!   error in the words up to the name, on a two-part name, on a table, a view or a virtual table
+//!   on page 1 (SQLite takes it for `sqlite_master`), on a name made twice, and on an index of
+//!   NCBI's form whose table `TaxidInfo` no earlier row made, but where the statement says
+//!   `IF NOT EXISTS`, which makes nothing then. A row with a NULL or empty `sql` makes nothing: one
+//!   named after an index made before sets that index's root page (`sqlite3GetInt32` of the text,
+//!   which fails the load where it gives no integer); one with a NULL `name` fails the load. NCBI's
+//!   sanity check then reads `type` of every row, and `name` of the rows whose type is `index` or
+//!   `table` ([`TaxonomySqlite::open`]);
+//! * the query of [`TaxonomySqlite::descendants`] takes the plan of SQLite's planner ([`Plan`]):
+//!   the index of NCBI's form, `ON TaxidInfo(parent,taxid)` ([`IndexDef`]), the one loaded last of
+//!   several; without one, an automatic index on `TaxidInfo(parent)`, which SQLite makes at each
+//!   query from one walk of the table and this reader once ([`TaxonomySqlite::table_plan`]);
+//!   without the table `TaxidInfo`, the query fails when it is prepared ("\[1\] no such table:
+//!   TaxidInfo"). The query seeks the index with SQLite's binary search and steps through it entry
+//!   by entry; the whole key of each entry is read (the end test and the rowid, which is the
+//!   taxid), then its first column. When the root page of the index is 0 or below, SQLite takes the
+//!   index for the table's rowid: the query seeks the taxid among the rowids of the table
+//!   `TaxidInfo` and reads the `parent` of the row it finds;
 //! * every b-tree page the reader steps onto gets the tests SQLite makes when it sets up a page:
 //!   its type, its number of cells against what a page can hold, its chain of free blocks and its
 //!   free space; a failed test is `[11]`, as in SQLite. A cell pointer is taken within the page
@@ -73,48 +85,37 @@
 //!
 //! * SQLite parses the `sql` of every `sqlite_master` row when it prepares the first statement.
 //!   A non-empty text that does not begin with `CREATE` and a space, or one that SQLite's parser
-//!   or schema builder rejects (a text cut short or cut by a NUL byte, words after the statement
-//!   before a `;`, an index on a column that its table's statement does not make or on a table
-//!   that no earlier row's statement makes, a view that does not parse), fails that load: NCBI
-//!   warns that `-taxids` requires additional data files and goes on without the descendants (a
-//!   search with no taxid filter; `blastdbcmd` with the listed taxids alone, which ends with
-//!   "Taxonomy ID(s) not found", exit status 1, where none of them has a sequence). The texts are
-//!   not parsed here past the words [`CreateWords`] reads and the end of the index definition
-//!   (`IndexDef`), so where the file opens here LOSAT expands the taxids or, where the damage
-//!   reaches the end of the text of the index `TaxidInfoCompositeIdx_parent` (the characters
-//!   [`INDEX_DEF_END`] tests, white space, quotes and letter case aside), `descendants` fails
-//!   ("Invalid taxidlist file"). The files NCBI distributes do not show the difference. An
-//!   approved difference: `PD-LOSAT-NCBI-DEFECTS #9999` (Owner 2026-12-24 09:4x JST
-//!   「すべて推奨通り」: Q-TAXSQL-PARSE=C).
+//!   or schema builder rejects past the words this reader reads (a text cut short or cut by a NUL
+//!   byte after the name, words after the statement before a `;`, an index on a column that its
+//!   table's statement does not make, an index of another form than NCBI's on a table that no
+//!   earlier row's statement makes, a view that does not parse), fails that load: NCBI warns that
+//!   `-taxids` requires additional data files and goes on without the descendants (a search with no
+//!   taxid filter; `blastdbcmd` with the listed taxids alone, which ends with "Taxonomy ID(s) not
+//!   found", exit status 1, where none of them has a sequence). The texts are not parsed here past
+//!   the first words and the name that [`CreateWords`] reads and the end of the index definition
+//!   ([`IndexDef`]), and the table's statement not past its name: the rowid of `TaxidInfo` is the
+//!   taxid and its second column the parent, as in NCBI's table. So where the file opens here
+//!   LOSAT expands the taxids; where the damage reaches the end of the text of the index
+//!   `TaxidInfoCompositeIdx_parent` (the characters [`INDEX_DEF_END`] tests, white space, quotes
+//!   and letter case aside), it expands them through the table plan. The files NCBI distributes do
+//!   not show the difference. An approved difference: `PD-LOSAT-NCBI-DEFECTS #9999` (Owner
+//!   2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXSQL-PARSE=C).
 //! * A database in WAL mode (header bytes 18/19 equal 2) is refused: the
 //!   write-ahead log is a second file this reader does not see.
-//! * Only the NCBI index definition `(parent,taxid)` is read (checked on the
-//!   text of its `CREATE INDEX`); anything else is refused by `descendants`.
-//!   The definition of the table is not read: the query of an index whose root
-//!   page is 0 or below reads `TaxidInfo` as NCBI's table, whose rowid is the
-//!   taxid and whose second column is the parent. When the row of the table has
-//!   root page 1 and says `IF NOT EXISTS` and the `sql` of the index is empty,
-//!   SQLite makes neither and NCBI's query fails when it is prepared ("\[1\] no
-//!   such table: TaxidInfo", line RL4 probe tine1_idxempty); here the open fails.
-//! * The table `TaxidInfo` is the `sqlite_master` row named so, and its root page that row's.
-//!   SQLite makes a table from the statement in a row's `sql`, whatever the row's name, and
-//!   nothing from a NULL or empty `sql`; the statements are not read here past the words
-//!   [`CreateWords`] reads, which do not include the name of the table. Where the names and the
-//!   statements disagree, NCBI's result follows the statements: with the statement that makes
-//!   `TaxidInfo` in another row, and the row named `TaxidInfo` on root page 1 saying
-//!   `CREATE TABLE IF NOT EXISTS TaxidInfo`, NCBI reads the file and the open fails here (line RL4
-//!   review probe rvine1); with the row named `TaxidInfo` and no row whose statement makes the
-//!   table (a NULL `sql`, on root page 1 or 2), NCBI's load of the index fails, so it warns that
-//!   the taxonomy files are missing, and the file opens here (probes tnull1, tnull2). tnull1 and
-//!   tnull2 are part of the approved difference `PD-LOSAT-NCBI-DEFECTS #9999`; rvine1 (NCBI
-//!   reads the file, the open fails here) is not, and stays open (line RL4 item
-//!   tax-sqlite-rvine1).
-//! * When the `sqlite_master` row of the index names root page 0 or below, the query of a taxid
-//!   that is a row of `TaxidInfo` finds that taxid as its own child again and again under
-//!   SQLite, so NCBI never finishes; LOSAT fails the query as a damaged file
-//!   ("\[11\] database disk image is malformed"). A taxid that is not a row there
-//!   has no descendants, in NCBI as here. `PD-LOSAT-NCBI-DEFECTS exception #9999` (Owner
-//!   2026-12-24 09:4x JST 「すべて推奨通り」: Q-TAXROOT0=A).
+//! * SQLite's planner can also take an index of another form on `TaxidInfo` for the join (such as
+//!   `ON TaxidInfo(parent)`), where this reader takes the table plan. Both read the same children
+//!   unless the contents of that index differ from the table, which SQLite's `PRAGMA
+//!   integrity_check` reports as a damaged file: line RL4 probe p_parent_t2 (an index
+//!   `ON TaxidInfo(parent)` that holds the entries of another table) gives 2 sequences for
+//!   `blastdbcmd -taxids` in NCBI and 3 in LOSAT. An approved difference:
+//!   `PD-LOSAT-NCBI-DEFECTS #9999` (Owner 2026-12-24 14:34 JST 「Q-TAXIDX-PLAN=A」).
+//! * When the root page of the index, as the schema load takes it (from the index's row, or from a
+//!   later row of its name with a NULL or empty `sql`), is 0 or below, the query of a taxid that
+//!   is a row of `TaxidInfo` finds that taxid as its own child again and again under SQLite, so
+//!   NCBI never finishes; LOSAT fails the query as a damaged file ("\[11\] database disk image is
+//!   malformed"). A taxid that is not a row there has no descendants, in NCBI as here.
+//!   `PD-LOSAT-NCBI-DEFECTS exception #9999` (Owner 2026-12-24 09:4x JST 「すべて推奨通り」:
+//!   Q-TAXROOT0=A).
 //! * SQLite's comparison of an index record with the taxid reads the bytes of its first column
 //!   without a test that they lie within the record. Past the record, a record read whole into
 //!   memory is followed by whatever that memory held, and a record on its page near the end of
@@ -442,8 +443,9 @@ struct Cursor {
 /// The test of the definition of an index, fed the units of its statement ([`SchemaText`]): ASCII
 /// white space and quotes dropped, ASCII in lower case, of which the last characters must be
 /// [`INDEX_DEF_END`] (NCBI's index, `ON TaxidInfo(parent,taxid)`). It answers only whether the
-/// statement has NCBI's form; what SQLite's planner makes of other forms is not read (module docs,
-/// "Not reproduced").
+/// statement has NCBI's form: the query does not use an index of another form, and takes the table
+/// plan where no index has NCBI's form ([`Plan::Table`]), whatever SQLite's planner makes of other
+/// forms (module docs, "Not reproduced").
 struct IndexDef {
     end: VecDeque<u8>,
 }

@@ -1173,7 +1173,8 @@ fn x_pairs_bf_gives_the_hits_and_table_of_pairs() {
             };
             let new_bf = || {
                 let branch_free = new_in(packed);
-                // with the switch on (`x_tbn_ungap`), another matrix takes `x_pairs_bf_of`
+                // with the switch on (`x_tbn_ungap`), every matrix other than BLOSUM62 takes
+                // `x_pairs_bf_of`
                 if crate::utils::xswitch::on("LOSAT_X_TBNUNGAP") {
                     assert_eq!(
                         branch_free.x_ungap_matrix().is_some(),
@@ -1350,15 +1351,40 @@ fn x_byte_table_walks_give_the_reference_hits_and_table() {
             "{matrix:?} X-drops {x_dropoffs:?}: the units must give hits ({found})"
         );
     }
-    // The rule: BLOSUM62 takes its own walks, another matrix the walks with its table; with
-    // the switch off (`LOSAT_X_TBNUNGAP=0`) every matrix takes the reference.
+}
+
+// EXPERIMENT (LOSAT_X_TBNUNGAP): every word finder takes the byte-table walks while the switch is
+// on, and none with `LOSAT_X_TBNUNGAP=0`. A search's matrix is one of `ScoringMatrix::ALL` (the
+// `-matrix` names `ScoringMatrix::from_str` finds; a name that NCBI reads from a file is refused
+// before the search, `args::check_search_limits`), and each of them builds the walks' table:
+// BLOSUM62's own (`build_table`) and every other's (`matrix_table`), so no matrix keeps the
+// reference while the switch is on (no matrix reaches the `expect` of `x_tbn_ungap`).
+#[test]
+fn every_matrix_takes_the_byte_table_walks() {
+    assert!(x_ungapped_fast::build_table().is_some(), "BLOSUM62's table");
     let on = crate::utils::xswitch::on("LOSAT_X_TBNUNGAP");
-    let (b62, b45) = (
-        x_tbn_ungap(ScoringMatrix::Blosum62),
-        x_tbn_ungap(ScoringMatrix::Blosum45),
-    );
-    assert_eq!((b62.0, b62.1.is_some()), (on, false));
-    assert_eq!((b45.0, b45.1.is_some()), (on, on));
+    let query = [0u8, 1, 2, 3, 4, 5, 0];
+    for matrix in ScoringMatrix::ALL {
+        let table = x_ungapped_fast::matrix_table(matrix);
+        assert!(table.is_some(), "{matrix:?}: its table");
+        let (fast, walks) = x_tbn_ungap(matrix);
+        assert_eq!(fast, on, "{matrix:?}: the walks");
+        // BLOSUM62 takes its own walks (`two_hit`), another matrix its own table (`two_hit_of`)
+        let other = on && matrix != ScoringMatrix::Blosum62;
+        assert_eq!(walks.is_some(), other, "{matrix:?}: the table");
+        if let (Some(walks), Some(table)) = (walks, table) {
+            assert!(
+                std::ptr::eq(walks, table),
+                "{matrix:?}: the matrix's own table"
+            );
+        }
+        let two_hit = XTwoHit::with_table(None, &query, &[0], &[16], &[24], matrix, 40, 3);
+        assert_eq!(
+            (two_hit.x_ungap_fast, two_hit.x_ungap_matrix().is_some()),
+            (on, other),
+            "{matrix:?}: the word finder"
+        );
+    }
 }
 
 /// `length` random residues from the generator state `seed`.

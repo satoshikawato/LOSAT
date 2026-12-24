@@ -2,8 +2,9 @@
 // `Make database` on the Subject FASTA (line WUX, WUX-1b): the button, the run while it waits or makes the database, and why
 // the last one was not made. One place for the subject's card (one input) and for the line under the cards (several inputs in
 // Combined). The job shows only beside the subject it is for (sameSubject). While it waits for the engine, it says for what, as a
-// waiting run and output say it (`makeDatabaseWaiting`): a run, an output being made from a run's archive, or the self-test, from
-// the press on (a run asked for while one of them has the engine is queued).
+// waiting run and output say it (`makeDatabaseWaiting`): a run, an output or the descriptions and alignments being
+// made from a run's archive, or the self-test, from the press on (a run asked for while one of them has the engine is
+// queued).
 import { computed, nextTick, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
 import { sameSubject, type SubjectForDatabase } from '../application/draft';
 import type { SubjectDatabase } from '../application/subject-database';

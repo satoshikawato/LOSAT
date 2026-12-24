@@ -838,6 +838,15 @@ describe('the place that the last keeping kept (placeKept)', () => {
     await keepInPlace(read.place, () => (top.at += 900));
     expect(placeKept()).toBeUndefined();
   });
+
+  it('is nothing once the last listening ended: the views that keep places left the page, and what they kept is let go', async () => {
+    const stop = listenToReader();
+    const read = placeAt(386);
+    await keepInPlace(read.place, read.move(800));
+    expect(placeKept()?.()).toBe(386);
+    stop();
+    expect(placeKept()).toBeUndefined();
+  });
 });
 
 describe('topOf', () => {

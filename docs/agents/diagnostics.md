@@ -212,9 +212,12 @@ LOSAT_X_NEWTONEXACT_PROF
   wave; `busy` adds the tasks' times, `longest` each wave's longest task, `latest_start` / `last_end` each wave's
   latest task start / end after the wave began: `longest` near `wall` with `busy` well below `wall x threads` is uneven
   work);
-  `[TIMING] blastx_subject_flow: loops=N tasks=N ahead=N taken=N wall ..` (`LOSAT_X_BXSUBJFLOW`, below: the
+  `[TIMING] blastx_subject_flow: loops=N tasks=N ahead=N taken=N board=N wall ..` (`LOSAT_X_BXSUBJFLOW`, below: the
   subject loops run as a flow, their tasks, those searched ahead of the loop (by a helper, or by the loop's thread while
-  it waited for a helper's task) and those of them the loop took (it searched the others itself at their turn), and
+  it waited for a helper's task) and those of them the loop took (it searched the others itself at their turn), the
+  passes posted on the build board of the flow across chunks, per chunk the pass of its contexts' Karlin blocks and
+  the passes of its table's build (`LOSAT_X_BXCHUNKCROSS` with `LOSAT_X_BXBUILDPAR`, `x_clut_par.rs` `XBuildBoard`;
+  0 for a flow over one chunk or a build in one part), and
   the wall time, which is the batch line's `scan_par`, the hand-over to the sink included);
   `[TIMING] blastx_batch_side:` / `blastx_batch_alone: batches=N query_setup .. setup .. chunks_par .. lookup .. scan_par .. scan_inline .. replay .. chunk_end .. batch_end .. sum ..`
   (the stages of a query batch in the order they run; `side` = batches searched on one thread beside others, times
@@ -382,6 +385,7 @@ export LOSAT_X_BNHLGROW=1
 export LOSAT_X_BNMAPPED=1
 export LOSAT_X_BNPOPCNT=1
 export LOSAT_X_BNPVONCE=1
+export LOSAT_X_BNQGANY=1
 export LOSAT_X_BNQPACK=1
 export LOSAT_X_BNQPARTS=1
 export LOSAT_X_BNRANKONCE=1
@@ -542,6 +546,7 @@ export LOSAT_X_TBXSCANBYTE=1
 export LOSAT_X_TBXSTORE=1
 export LOSAT_X_TBXUNGAPSENT=1
 export LOSAT_X_TBXUNITMASK=256
+export LOSAT_X_WIDEPOOL=1
 ```
 
 Value switches: `LOSAT_X_TBXPREFETCH` (2 to
@@ -2027,9 +2032,11 @@ Rebuilding less:
   of four, against the heaps as the window's start left them), and redoes its matches with per-worker
   scratch and the search's shared SEG store (`SEGSHARE`). A
   query's preliminary list is released after the replay of the window that holds its last match, as the
-  one-thread loop releases it (BPPFREE, BPPCOMPACT). The early termination test is
-  monotone over the replay (once true for a match's E-value, true afterwards), so a match whose test is
-  already true at its window's start is not computed. A match can be ended at all only for a query whose
+  one-thread loop releases it (BPPFREE, BPPCOMPACT). With E-values that are numbers the early
+  termination test is monotone over the replay (once true for a match's E-value, true afterwards), so a
+  match whose test is already true at its window's start is not computed; the replay tests it again and,
+  where it is false (a NaN E-value in the heap can make it so), redoes the match on the calling thread
+  with the code a job runs. A match can be ended at all only for a query whose
   batch's heaps can all be filled (with fresh heaps, the last query of a batch whose queries all have at
   least `max_target_seqs` matches) and with a best E-value above 5 x the cutoff; at a window's start, not
   when a query of its batch whose matches are all replayed has a heap that is not filled, nor among its
@@ -2044,7 +2051,9 @@ Rebuilding less:
   Since line RG X4-mt (2026-11-21) the path also runs the Smith-Waterman redo of `-use_sw_tback` (before, such
   a search ran the one-thread loop at every thread count): a job answers a match's heap test
   (`BlastCompo_HeapWouldInsert` before its first alignment) where the heap at the window's start makes the
-  answer certain, and otherwise stops the match's redo at the test as on FALSE and leaves the test to the
+  answer certain (a FALSE keeps the test's E-value and score; the replay asks the heap again with them
+  and, where it answers TRUE, which only a NaN E-value in the heap can cause, redoes the match on the
+  calling thread), and otherwise stops the match's redo at the test as on FALSE and leaves the test to the
   replay; a FALSE there keeps the job's result (NCBI's), a TRUE stops the replay and carries that match and
   the window's matches after it to the next window, which finishes the match (a continuation, which resumes
   the redo from the state its job kept at the test, so neither the composition adjustment nor the first
@@ -3467,24 +3476,26 @@ Rebuilding less:
   that is proven (it errs towards "may differ"), and it does for the common databases (with and without
   `-parse_seqids`, with taxids, nr, swissprot). The check runs for every archive that shares the reads of its search's
   first format at rounds under the rule (`BlastpArgs::archive_share`, the one owner of that fact for
-  `api::run::joined_archives` and the round driver), whatever the archive's refusal, and for no other archive (one
+  `api::alone::joined_archives_of`, which the library's calls and LOSAT Web's ask, and the round driver), whatever
+  the archive's refusal, and for no other archive (one
   first in its search, `=0`); the refusal decides only what follows "may differ". When it says "may differ" the joined
   archive stops at that boundary (`ArchiveDiverged`, a refusal of that format alone, `FormatRefusal::FailsAlone`: the
   other formats go on; an archive that fails the call, `FailsCall`, which only a caller that shares the search without
   the library's grouping could give it, fails the call there), and the caller (`api::run`, `run_collect`,
-  `api/archive_rerun.rs`) runs the archive alone as one more search and skips the bytes the joined archive already
+  LOSAT Web's `search`, each through `api/alone.rs`) runs the archive alone as one more search and skips the bytes
+  the joined archive already
   wrote (they are those of the archive-alone run), so its bytes are those of `=0`'s archive. That run is the archive's
   call alone: none of the call's other formats (their reads would walk its PSSM's loads out of their order), and the
-  PSSM files it would write are dropped (`archive_rerun::rerun_command`), so a call's PSSM files are those of its
+  PSSM files it would write are dropped (`api::alone::rerun_command`), so a call's PSSM files are those of its
   first search; that call costs what the
   call of two searches cost. Where both settings write a call, its bytes are the same; a call that `=0` refuses
   because LOSAT cannot decide the order of its PSSM's loads may be written joined, where the archive's own reads do
   not depend on that order. With `-subject` the archive shares round 1 and fails alone at round 2 with the archive's
   own error (`Empty reference for CSearchDatabase.`): the other formats go on, and the call ends with that error where
   `=0` runs the archive's own search, after the searches of the formats before it (a search of psiblast's XML, XML2 or
-  JSON between them still runs; `api::run::archive_end_group`); the archive's run alone after a boundary goes there
+  JSON between them still runs; `api::alone::archive_end_group`); the archive's run alone after a boundary goes there
   too. Where several joined archives of a search fail, the call's error is the first to fail, as with `=0`, whose
-  archives' own search stops there (`FormatRefusal::take_refusal`, `api::run::joined_ends`). A PSSM file written,
+  archives' own search stops there (`FormatRefusal::take_refusal`, `api::alone::joined_ends`). A PSSM file written,
   `-phi_pattern` and `-subject` with `-in_pssm` or `-in_msa` keep the archive's own search as before (after outfmt 18
   at rounds, its run alone after the report's search). The CLI writes
   one format per run and does not change. The holders' recount of the walk is not run again on the copy: the archive
@@ -5342,19 +5353,24 @@ Scheduling (each value computed by one thread with the original function; order 
   query order are the serial purges' outputs and the stable score sorts give the serial lists element for element
   (`chunk_prelim_hits` and the subject's final HSPs): the merge of a subject's chunks and `-subject_besthit` see the
   same lists. The owner loop stays (counted as `owner=`) where a stage has fewer than two queries with HSPs or one query
-  holds more than a quarter of its HSPs (a long genome query: E. coli genomes against LC738868), for chunks searched in
-  parallel (subjects above 5 Mb; their traceback still runs per query), with several subjects (the pool searches
-  subjects), on one thread, and on the diagnostic paths (`-verbose`, `LOSAT_DEBUG_BLASTN`, `BLEMIR_DEBUG`,
-  `BLEMIR_DEBUG_WINDOW`, `LOSAT_DEBUG_COORDS`, the blastn trace), which print in the loop's order. With the switch on,
+  holds more than a quarter of its HSPs (a long genome query: E. coli genomes against LC738868), on one thread, on the
+  diagnostic paths (`-verbose`, `LOSAT_DEBUG_BLASTN`, `BLEMIR_DEBUG`, `BLEMIR_DEBUG_WINDOW`, `LOSAT_DEBUG_COORDS`, the
+  blastn trace), which print in the loop's order, and, with `LOSAT_X_BNQGANY=0`, for chunks searched in parallel
+  (subjects above 5 Mb; their traceback still runs per query) and with several subjects (the pool searches subjects).
+  With the switch on,
   the look-ahead and the speculative traceback (also for megablast) act only where the owner loop
   stays. The chunk's ungapped hits are grouped by query in place (counting-sort destinations, 4
   bytes per hit, applied by swaps), so the stage holds no second copy. In the per-query form the `[TIMING]` steps inside
   the stages (`traceback_alignment`, the purge passes, `reevaluate_ambiguities`, the final tree) are sums over the
-  threads, while `gapped_extend` and `traceback_prune` stay the stages' wall times. The one-thread path's instructions
+  threads, while `gapped_extend` and `traceback_prune` stay the stages' wall times; with `LOSAT_X_BNQGANY`, inside
+  subjects searched in parallel (and a long subject's chunk tasks) these two are sums over the threads too, since each
+  call adds its own wall time while other subjects' stages run. The one-thread path's instructions
   did not change (workstation, 1,775 cDNAs: blastn +0.003 %, megablast +0.001 %, dc-megablast -0.4 %).
   `LOSAT_X_STATS`: `[X_STATS] QGROUPPAR prelim= prelim_queries= traceback= traceback_queries=
   owner=` when a stage was planned (`owner=` counts the stages with HSPs that kept the owner loop); with
-  `LOSAT_WASI_THREADS_DEBUG=1`, `[losat-thread-stage] program=blastn stage=prelim_queries|traceback_queries`. Tests: the
+  `LOSAT_WASI_THREADS_DEBUG=1`, `[losat-thread-stage] program=blastn
+  stage=prelim_queries|traceback_queries|traceback_listed` (the last: a `-db` traceback's listed sequences under
+  `LOSAT_X_BNQGANY`). Tests: the
   unit tests of `x_qgroup_par.rs` (the rule and the plan's order, the in-place grouping, slices, `run` serially and on a
   4-thread pool, the pooled stable sort on ties) and `LOSAT/tests/blastn_qgroup_par.rs`
   (off / default equal at 1 and 4 threads for the four tasks, masking and other scores, split query
@@ -5373,6 +5389,46 @@ Scheduling (each value computed by one thread with the original function; order 
   blastn (0.93 -> 0.74, 0.80 -> 0.51 s), x1.00 with megablast, x0.97-0.99 with dc-megablast. With this switch the loop
   was still slower than the default slots of that date at 16-32 threads (31,168 cDNAs, blastn 7.70 against 5.89 s at 16 threads,
   megablast 1.23 against 0.96 s), at 121-250 instead of 287-1,484 MiB.
+- `LOSAT_X_BNQGANY=1` (BLASTN, every task, 2+ threads, `-db`, `-subject` with several records and subjects above 5 Mb;
+  speed; in the strict set from the pull request that added it (perf/paud-d1b-bnqgany, #2078, evidence at the end of
+  this entry): on unless it is `0`)
+  extends `LOSAT_X_QGROUPPAR`'s per-query gapped stages to every subject: also to the subjects that the pool searches in
+  parallel (`use_parallel`: a `-db` search, `-subject` with several records) and to the chunk tasks of a subject above
+  5 Mb (`reuse_prelim_hits` false), whose per-query claim jobs the threads that are idle or wait in a join take
+  (rayon's idle workers, the `-db` stream's waiters, a thread that waits in another join). A `-db` search's traceback
+  hands its listed sequences out from an atomic counter, the sequence with the most kept HSPs first and ties in listed
+  order (`database::traceback_listed` through `x_qgroup_par::run`, `Stage::Listed`), each claim job with one scratch
+  made at its first claim, instead of rayon's parallel iterator over the list; the results are put back at their
+  listed places and walked in listed order, so the hit lists and the first error come in ordinal-id order as before.
+  Why exact: each stage's proof is `LOSAT_X_QGROUPPAR`'s, per chunk and per subject, and does not depend on the thread
+  that runs it; the order in which sequences are traced changes no result (a scratch's history does not). No deadlock:
+  every job on the pool is finite except the look-ahead helpers (`utils/xahead.rs`), which end with their owner's loop,
+  and that loop never waits on the pool (a per-query task runs without helpers). The switch acts only within
+  `LOSAT_X_QGROUPPAR`'s gate (2+ threads, a search pool, not the diagnostic paths: the batch's `x_qgroup_batch`): with
+  `LOSAT_X_BNQGANY=0` or `LOSAT_X_QGROUPPAR=0` the subjects searched in parallel and the chunk tasks keep the owner
+  loop and the traceback keeps the parallel iterator, the form before this switch. Each job of `x_qgroup_par::run`
+  makes its state (tree, alignment scratch) when it takes its first query, on every path (`=0` too: a job that finds
+  every query taken makes none). `LOSAT_X_REACH`: the new side where a batch searches subjects in parallel within the
+  gate (`subject_env`) or a chunk task groups its hits by query (`prelim_hsp_list`), the ref side where a batch within
+  the gate searches one subject at a time. `LOSAT_X_STATS`: the stages it adds count in `QGROUPPAR`'s `prelim=` and
+  `traceback=` (the listed sequences do not count); `LOSAT_WASI_THREADS_DEBUG=1`: `stage=traceback_listed`.
+  `LOSAT_TIMING`: inside subjects searched in parallel `gapped_extend` and `traceback_prune` are sums over the threads
+  (each call adds its own wall time), as noted under `LOSAT_X_QGROUPPAR`. Tests:
+  `x_qgroup_par_tests.rs` (lazy states, nested runs, no hang inside the `-db` stream and the look-ahead helpers),
+  `database_tests.rs` (the traceback by weight against the parallel iterator and the serial loop, the scratch bound,
+  the first error in listed order), `LOSAT/tests/blastn_qgroup_par.rs` and `LOSAT/tests/blastn_db_stream.rs` (the
+  default, `=0` and `LOSAT_X_QGROUPPAR=0` equal to one thread at 2, 4 and 16 threads, with the reach and the counters).
+  Evidence (workstation ws, node 1, 16 physical cores on a timed booking, 2026-12-22; dev 5ef9078c45 against the
+  branch's ce9cafdf9e, m3.py, three rounds with the arm order rotated, wall and max RSS medians; every output equal per
+  case and equal to NCBI's): SISTR's megablast (SIS_full: its whole cgMLST query set against its 80-subject database) at
+  16 threads 2.915 -> 2.518 s (-13.6 %), max RSS 172.2 -> 166.1 MiB (-3.5 %), at 4 threads 3.730 -> 3.481 s (-6.7 %); a
+  pyani-style genome pair (PYA_14100v2696) at 16 threads 10.810 -> 9.320 s (-13.8 %), 68.9 -> 74.8 MiB (+8.6 %);
+  KAP_n_exact_w7 at 16 threads 53.87 -> 53.47 s (-0.7 %), 58.3 -> 43.8 MiB (-24.9 %); ABR_vfdb (many small subjects)
+  at 16 threads unchanged (9 more rounds: 0.225 s in both arms, 38.1 / 37.3 MiB, rounds 37.0-44.3 / 36.2-44.3 MiB).
+  One thread is unchanged (SIS_full 6.604 -> 6.579 s, 122.3 MiB in both): QGROUPPAR's gate keeps `num_threads > 1`,
+  since one thread without it (measured 2026-12-14 on node 1, dev 0037756958 against the probe c58be7c1ec on
+  `origin/wip/paud-d1b-m0`) gained at most 1.3 % of the time (PYA_14100v2696) and rose more in max RSS on every row
+  (+0.8 to +8 %).
 - `LOSAT_X_DIAGLV=1` (in the strict set since 2026-10-17 (perf/perfmb-default-bundle, evidence at the end of this entry): on unless it is `0`)
   blastn, every task, `-subject` and `-db`, with the diagonal hash (query block over 8000 letters): the
   table keeps per bucket an upper bound of the levels of its cells (the largest level an insert wrote since
@@ -6202,9 +6258,15 @@ Scheduling (each value computed by one thread with the original function; order 
   unit path) takes BPUNGAP's walks (`blastp/x_ungapped_fast.rs`: one signed byte per residue pair from
   the 32 x 32 BLOSUM62 table, the bounds from the slice lengths as the reference computes them, so a chunk that
   ends inside a frame stops the walks where it stops the reference's) instead of the matrix-generic
-  `extend_two_hit`; an extension with an X-drop outside 1..=127 runs the reference (`tblastn/search_init.rs`,
-  `x_tbn_ungap`). Conditional: BLOSUM62 (tblastn's default) takes the walks, another `-matrix` (BLOSUM45) keeps
-  the reference (`x_reach!` where the word finder is made). Found by the gate-gap audit (2026-10-19,
+  `extend_two_hit`; an extension with an X-drop outside 1..=127, a word longer than the table takes or a
+  residue code >= 32 runs the reference (`tblastn/search_init.rs`,
+  `x_tbn_ungap`). Every word finder of a matrix takes the walks: BLOSUM62 (tblastn's default) its own table,
+  another `-matrix` the walks with that matrix's table (`x_ungapped_fast::matrix_table`, `two_hit_of`; since
+  #823, 2026-11-05; before it another `-matrix` kept the reference). Until #2071 the switch was
+  conditional, with an `x_reach!` that recorded the side each word finder took when it was made; every matrix
+  of `ScoringMatrix::ALL` has a byte table (unit test `every_matrix_takes_the_byte_table_walks`; a `-matrix`
+  that NCBI reads from a file is refused before the search), so the mark went and the class is `always` (line SPD-TBN,
+  the fold of the conditional switches, release DECISIONS 131). Found by the gate-gap audit (2026-10-19,
   `blastx_shared.md`: tblastn had no counterpart of BPUNGAP); ungapped extension was 13 % of the cycles of a
   short `-subject` search (50 AP027133 proteins x MG1655, local perf). Measured on the workstation (node 0 CPUs
   20-23, HT siblings idle, cores warmed 3 s, one warm-up round + 3 rounds, arm order rotating, medians of the
@@ -7510,8 +7572,9 @@ Scheduling (each value computed by one thread with the original function; order 
   cache: 100-300 kb queries x1.03-1.05 in one or three groups). With fewer groups several threads take the
   one-thread line of the cost rule (`units_gain`, `LOSAT_X_PAIRPARN1`: 5,000 letters), so a search of many
   subjects runs the units there too. A group boundary only decides where the concatenated query is cut, so reports do
-  not change. A group build's blocks of 64 KiB or more take the capacity glibc maps
-  (`x_group_capacity`): batches are built on the pool's threads, and those blocks held the arenas' high water.
+  not change. A group build's blocks of 64 KiB or more took the capacity glibc maps (`x_group_capacity`, until pull
+  request #2039; since then a batch's group tables are carved from its regions, `utils/x_regions.rs`): batches are
+  built on the pool's threads, and those blocks held the arenas' high water.
   Measured 2026-10-31 on the workstation against dev 305acb26 (a node 0 core with its HT sibling idle at 1 thread,
   node 1 CPUs 32-39 at 8, warmed 3 s before every run, arm order rotated, one warm-up round + 8 rounds, medians of the
   per-round ratios, time / max RSS; every report identical between the arms; with this switch come the unit path for
@@ -7848,18 +7911,27 @@ Scheduling (each value computed by one thread with the original function; order 
   `search::search_core` would search two or more chunks of a split query one after another, each with the subject
   flow, which by default is `LOSAT_X_BXCHUNKFLOW`'s in-order case): the chunks run as one flow of tasks across the
   chunks (`x_subject_flow::run_chunks`). Task `c x tasks + t` is task `t` (64 subjects) of chunk `c`; the helpers
-  search up to 16 tasks per thread ahead of the loop's thread across a chunk's end, so they no longer stop at each
-  chunk's end while that thread hands the chunk's last tasks to the sink and sets up the next chunk (before: one
+  search up to 16 tasks per thread ahead of the loop's thread within its chunk (before the switch: one
   `utils::xahead` loop per chunk with 4 tasks per thread ahead, then the next chunk's Karlin blocks and lookup table
-  on that thread alone). The tasks offered are those of the loop thread's chunk and the next one. A chunk's setup
-  (the loop's statements before its subject loop: `score_block`, the lookup table, the loop thread's diagonal
-  table, `subject_parameters`; a function of the chunk alone) is made once, on one thread, by the first thread
-  that needs it or ahead by a helper within 2 x threads tasks of the end of the loop thread's chunk, so at most two
-  chunks' setups are alive at a time. The first chunk's is made before the helpers start, its lookup table in one
-  part per thread (at most 8) on the idle pool (the partitioned build of `LOSAT_X_BXBUILDPAR`); a later one is not
-  built in parts, because a helper waiting at the end of such a build for a part another thread took could run a
-  helper loop not yet started and wait there for the setup it is building. Exactness: a task's value depends on its chunk and subjects alone (the module
-  comment's argument for the diagonal tables holds across chunks), the loop's thread makes the sink calls in the
+  on that thread alone). A chunk's setup (the loop's statements before its subject loop: `score_block`, the lookup
+  table, the check of its diagonal tables' length, `subject_parameters`; a function of the chunk alone; each thread
+  makes its diagonal table when it first searches a task of a chunk of another length) is made by the loop's thread
+  when it reaches the chunk, once it has ended the chunk before, so one chunk's setup is alive at a time. The
+  tasks offered are those of the loop thread's chunk only, offered once its setup is being made: the helpers stop at
+  each chunk's end while the loop's thread hands the chunk's last tasks to the sink, and those that take the next
+  chunk's first tasks wait for its setup. Every chunk's contexts' Karlin blocks (one item per context) and its lookup
+  table, built in one part per thread (at most 8; the partitioned build of `LOSAT_X_BXBUILDPAR`), are passes posted on
+  a build board (`x_clut_par.rs` `XBuildBoard`), whose items the loop's thread and the helpers waiting for the setup
+  take, in place of tasks of the pool, so no helper loop not yet started runs inside the build and waits there for the
+  setup it is building; a helper that finds no item spins a little, then sleeps on the board until a pass is posted or
+  the setup is made. The `board=N` field of the flow's `LOSAT_TIMING` line counts the passes posted, one Karlin pass
+  and the build's passes per chunk (item M8-FIX-DPPX7 of line RG-X, pull
+  request #2229; before it a chunk's setup was made by the first thread that needed it or ahead by a helper within
+  2 x threads tasks of the end of the loop thread's chunk, at most two setups alive at a time, and only the first
+  chunk's table was built in parts, so a split query's later tables were built on one thread; the measurements below
+  are of that form, whose helpers searched across a chunk's end). Exactness: a task's value depends
+  on its chunk and subjects alone (the module comment's argument for the diagonal tables holds
+  across chunks), the loop's thread makes the sink calls in the
   serial loop's order (per chunk `chunk_start`, its subjects, `chunk_end`; a chunk without a valid context gets
   `chunk_start` only), and a setup that fails returns its error after that chunk's `chunk_start`, where the loop met
   it. `LOSAT_X_BXSUBJFLOWSHADOW` compares every task of every chunk (`tests/blastx_subject_flow.rs`: 30,000 letters
@@ -8131,6 +8203,59 @@ Scheduling (each value computed by one thread with the original function; order 
   time before it: cDNAs x scer_pep 0.35 s and 34 MiB at 8 threads instead of 0.35 s and 59 MiB (NCBI 97 MiB), cDNAs
   x 8 yeast proteins (`-subject`) 0.11 s instead of 0.22 s at 32 threads, 800 cDNAs x the same proteins 0.91 s
   instead of 1.01 s at 8 threads.
+- `LOSAT_X_WIDEPOOL=1` (BLASTX, BLASTP, TBLASTN and TBLASTX `-word_size 4`, memory; in the strict set from the
+  pull request that added it, 2026-12-06: on unless `=0` or `LOSAT_X_DEFAULT=0`; its pools keep buffers on 64-bit
+  Linux with glibc only):
+  the joint builder of 4-letter lookup tables (`tblastx/lookup/x_pair_lut_wide.rs`) takes a range's lists as made
+  (`targets`) from a pool shared by all threads (`X_WIDE_LISTS`; idle bound `LOSAT_X_POOLIDLE`, built-in 64 MiB),
+  gives each back at its range's end for the next range of the build's step 2 (4 ranges a thread), and frees the
+  pool's idle buffers when step 2 is done, so that none stays resident through the build's steps 3 and 4 or
+  between builds. Every free of the build, those and the cells' and counts' below, runs on the threads that run the build (no thread of its own).
+  A new `targets` buffer has a room above glibc's largest mmap threshold (`x_unthresholded_capacity`, 32 MiB),
+  since a range does not know the length of its lists before it makes them.
+  The lists' cells by stripe and the counts of step 3 are the build's own, at their own size (as with `=0`), and
+  freed as soon as they are used, before the tables are finished. A lent `targets` buffer that may grow past its
+  room is first forgotten by its pool (`XPool::x_disown`) and then grows as a `Vec` does. With the switch, the full table of
+  BLASTX, BLASTP, TBLASTN and TBLASTX's reference frame loop has its backbone (14 MiB) and overflow (from 1 MiB) as
+  vectors (heap `XStore`s, `utils/x_regions.rs`) at the capacity glibc maps (`x_mapped_capacity`, 32 MiB or more; an
+  overflow under 1 MiB its own size, as without the switch), so that their free leaves glibc's mmap threshold as it
+  is (TBLASTX's group tables carve theirs from their batch's regions, `XRegions`, with the switch or without it):
+  mapped at its own size, the first backbone's free raised the threshold to 14 MiB, the later ones came from the
+  arenas of the threads that built them, and with the lists, cells and counts no longer freed there, glibc did not
+  trim the arenas and the freed backbones stayed resident (BLASTX `-word_size 4`, a MAKER H. sapiens contig x TE
+  proteins at 16 threads, +75 MB; ws node 0, 2026-12-06). A dropped BLASTX or BLASTP full table gives that backbone
+  and overflow to the next build (`X_WIDE_BLOCKS`: one backbone and up to 128 MiB of overflows idle, counted by
+  their touched pages, only once a build of the process has asked for them), which takes them instead of mapping and
+  faulting new ones and grows or shrinks the overflow in place: mapped anew, they cost 3,568 faults a build and a
+  `munmap` at each drop. Against dev (ws node 1, 15 rounds, arm order rotated, medians of the per-round ratios,
+  reports equal; 2026-12-23): BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds, wall 0.906 of dev's
+  at 16 threads and 0.986 at 64, faults 0.33 and 0.36, max RSS 0.83 and 0.71; BLASTP `-word_size 4`, 300 yeast
+  proteins at 8 threads, wall 0.985, max RSS 0.91; TBLASTX `-word_size 4`, 50 cDNAs, wall 1.001 at 8 threads and
+  1.0005 at one (the middle half of the rounds of two equal binaries spans -0.7 to +0.7 % at 8 threads), max RSS
+  0.90 and 0.94; max RSS at or below dev's on ten of the eleven rows, and 64 KiB above it (26.1 MiB, inside the
+  rounds' spread) on a BLASTX search of one cDNA. Address space: a build on T threads holds at most T `targets`
+  buffers at a time, about T x 32 MiB (~0.5 GiB at 16 threads, ~4 GiB at 128), its 4T ranges' cells and
+  one buffer of counts (each at its own size) and the full table's backbone and overflow (32 MiB or more each, the
+  overflow from 1 MiB), all but the table freed by the build's end; only the touched pages are resident.
+  glibc's arenas, which `=0` uses, reserve 64 MiB of address space each, up to 8 per core. Under a limit on address
+  space (`ulimit -v`, a grid engine's `h_vmem`, strict overcommit) that this reservation passes, run with
+  `LOSAT_X_WIDEPOOL=0`: the builds then take `Vec`s of their own and the full table its own size, as before the
+  switch.
+  The ranges and the stripes run on whichever threads of the pool claim them, and the next build's on others; with
+  `=0` each range's buffers are `Vec`s of their own, freed into the glibc arena of the thread that made them, where
+  they stayed resident for that thread only: BLASTX `-word_size 4`, the MAKER example's dpp contig x its TE
+  proteins, 267 MiB at 16 threads against 132 at one (n = 2), 196 at 16 with `MALLOC_MMAP_THRESHOLD_=131072` and
+  205 with `MALLOC_ARENA_MAX=1` (dev c98eaa8789, ws node 0, n = 3 except where said, reports equal; NCBI 231 MiB).
+  With the switch the same search takes 196 MiB at 16 threads against dev's 269 and NCBI's 231, and the MAKER
+  example's H. sapiens contig 242 MiB against 295 and 282 (ws node 1, n = 5, 2026-12-23).
+  Other allocators and wasm keep no idle buffer and get `Vec`'s capacity. `LOSAT_X_STATS=1` prints
+  `[X_STATS] WIDEPOOL pooled= own= lent= kept= reused=` at exit: the joint builds that took the pool's buffers, those
+  that made their own (`=0`), the lists' buffers the pool lent, the backbones and overflows of dropped tables kept for
+  the next build, and those a build took. The tables equal those of `=0` in every field (unit tests
+  `pooled_buffers_give_the_tables_of_vectors_of_their_own` and the others of
+  `tblastx/lookup/x_pair_lut_wide_tests.rs`, `a_dropped_table_s_blocks_go_to_the_next_build` among them); reports:
+  `tests/blastx_unit_cap.rs` (`four_letter_tables_give_the_report_without_their_cap`), `tests/blastp_redo_memory.rs`
+  (`word_size_4_tables_give_their_blocks_to_the_next_block_s_build`).
 - `LOSAT_X_BXCLUTPOOL=1` (BLASTX `-task blastx-fast` and `-word_size 5`, memory; in the strict set from the pull
   request that added it, 2026-11-01: on unless `=0` or `LOSAT_X_DEFAULT=0`): the flat compressed lookup tables are
   built on vectors kept between builds: a table's starts, hits and pv when the table is dropped

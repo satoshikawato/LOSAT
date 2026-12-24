@@ -10,7 +10,7 @@ import { tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { exampleById } from '../../src/domain/examples';
 import { axeViolations } from './support/axe';
-import { BUILD_HAS_ENGINE } from './support/browser';
+import { BUILD_HAS_ENGINE, storageStarted } from './support/browser';
 import { focused, forget, listen, told } from './support/live';
 import { chooseRun, fasta, openFiles, openSearch, paste, program, settled, showDotPlot, submit, waitStatus } from './support/search';
 
@@ -71,6 +71,20 @@ test('a run is told as it goes and when it completes, without the elapsed time; 
   expect(texts).toContainEqual(expect.stringMatching(/^Status: (Preparing|Searching|Organizing results)$/));
   expect(texts.filter((text) => /\d:\d\d/.test(text))).toEqual([]);
   expect(await focused(page)).toBe('results-heading');
+  // The FakeEngine's outfmt 0 holds the alignments of 2 of the 3 subjects: the third's are made from the run's archive
+  // (blast_formatter) when its row comes into view, after the run is told completed, and the notice tells that job as it
+  // goes and how it ends (data-made: none, making, then ready or failed). Those tellings belong to this first showing,
+  // so they end before it is left; a forget before then would count them as told on the showing again. The job is a run
+  // in the queue of the runs: it is given the time of a run (waitStatus).
+  await expect
+    .poll(
+      () =>
+        page
+          .getByTestId('results-notice')
+          .evaluateAll((notices) => notices.map((notice) => notice.getAttribute('data-made')).filter((made) => made === 'none' || made === 'making')),
+      { timeout: 120_000 },
+    )
+    .toEqual([]);
   // A run that the page only shows again (another tab, then back) is not told again.
   await forget(page);
   await page.getByTestId('tab-search').click();
@@ -255,7 +269,7 @@ test('the small example that loads is told by its name, and its button keeps the
 test("Delete of an Example's saved copy leaves with the copy; the focus goes to the set's button", async ({ page }) => {
   await stubSixteenS(page);
   await start(page);
-  const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
+  const backend = await storageStarted(page);
   test.skip(backend !== 'opfs', `Delete is offered for a copy saved in this browser (OPFS); this browser keeps the files in ${backend}`);
   await page.getByTestId(`example-${SIXTEEN_S.id}`).click();
   await settled(page, 'subject');

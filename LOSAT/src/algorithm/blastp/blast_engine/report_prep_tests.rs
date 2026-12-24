@@ -231,6 +231,164 @@ fn the_held_reads_are_those_of_the_first_formats_walk() {
     assert!(!run_held_reads(true, &[]));
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3289-3299
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:534-562
+// Line PS, PS-DLTX-N3c: a round of psiblast's `-in_pssm` hands its held report on to the rounds'
+// epilog in the scope that keeps the PSSM's query (`CallReads::dropped` false; its one report
+// joins the report, so the carried `Hit`s are still held there). Of the `Hit`s that the rounds
+// before handed on, the one whose Seq-align id is the query's (`gb|AB600001.1|`, not a local id,
+// which a generated-id lookup of the batch would miss) is found by the epilog's own lookup
+// (`epilog_found`), the other is not, and the batch's scope is never made. `kept_finds` is what
+// `later_finds` returns where it gives `Some`: a kept scope must give these finds (a `kept_finds`
+// that gives nothing for a kept scope fails the first assert), a dropped one must leave them to the
+// later batch's scope (`None`). `later_finds`' own guard and its call of `kept_finds` are not
+// reached by a unit test (a `ReportPrep` cannot be built in one). Where the call hands nothing on,
+// where an arrival of the call made the carried `Hit`s' report before, or where no `Hit` is
+// carried, nothing is looked up (`no_batch` would panic).
+#[test]
+fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
+    use crate::report::db_subject::{CallReads, HeldHit, HeldKey, ParsedSubject};
+    let gb = |accession: &str| {
+        crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..Default::default()
+        })
+    };
+    let carried = |accession: &str| HeldHit {
+        subject: Some(Arc::new(
+            ParsedSubject::new(crate::seqid::DeflineSet {
+                deflines: vec![crate::seqid::BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![gb(accession)],
+                    ..Default::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )),
+        ordinal: 0,
+        written: None,
+    };
+    let blk = crate::core::psi::KarlinBlk {
+        lambda: 0.3,
+        k: 0.1,
+        h: 0.4,
+    };
+    let pssm = crate::core::psi::PsiPssm {
+        scores: vec![[0; crate::core::blast_util::BLASTAA_SIZE]; 3],
+        gapped: blk,
+        ungapped: blk,
+        diagnostics: crate::core::psi::PsiDiagnostics::default(),
+    };
+    let mut psi = crate::algorithm::pssm_search::PsiSearch::from_engine(
+        &pssm,
+        FastaRecord::new("Query_1", b"q", b"MKV"),
+        Vec::new(),
+    );
+    psi.query_ids = vec![gb("AB600001")];
+    let round = CallReads {
+        held: true,
+        later: true,
+        held_in: vec![carried("XX000001"), carried("AB600001")],
+        joins: vec![true],
+        ..CallReads::default()
+    };
+    let no_batch = || -> MakingScope<'static> { unreachable!("no batch scope is asked") };
+    let nothing: Option<std::collections::HashSet<HeldKey>> = Some(Default::default());
+    assert_eq!(
+        kept_finds(&round, 1, Some(&psi), no_batch),
+        Some(std::collections::HashSet::from([HeldKey::Carried(1)]))
+    );
+    let dropped = CallReads {
+        dropped: true,
+        ..round.clone()
+    };
+    assert_eq!(kept_finds(&dropped, 1, Some(&psi), no_batch), None);
+    for call in [
+        CallReads {
+            later: false,
+            ..round.clone()
+        },
+        CallReads {
+            held: false,
+            ..dropped.clone()
+        },
+        CallReads {
+            joins: vec![false],
+            ..round.clone()
+        },
+        CallReads {
+            held_made_first: true,
+            ..round.clone()
+        },
+        CallReads {
+            held_in: Vec::new(),
+            ..round.clone()
+        },
+    ] {
+        assert_eq!(kept_finds(&call, 1, None, no_batch), nothing, "{call:?}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// Line DBID item s7sort, review 2 note a: BLASTP's model joins two `-subject` records whose
+// Seq-align ids match (`db_subject::records_joined_in_hit`) in one hit, as the writer does
+// (`rank_joins_in_hit`), not only copies of one record: two hits otherwise.
+#[test]
+fn the_pairwise_reads_join_matching_subject_records_in_one_hit() {
+    use crate::algorithm::blastp::hsp::{BlastpHsp, BlastpHspList};
+    let list = |oid: u32, e_value: f64| BlastpHspList {
+        oid,
+        query_index: 0,
+        hsps: vec![BlastpHsp::from_hit(crate::common::Hit {
+            identity: 100.0,
+            length: 10,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 1,
+            q_end: 10,
+            s_start: 1,
+            s_end: 10,
+            e_value,
+            bit_score: 30.0,
+            num_ident: 10,
+            query_frame: 0,
+            query_length: 0,
+            q_idx: 0,
+            s_idx: oid,
+            raw_score: 60,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: None,
+            num_positives: 10,
+        })],
+        best_evalue: e_value,
+    };
+    let mut hit_list = BlastpHitList::new(10);
+    hit_list.update(list(0, 1e-10));
+    hit_list.update(list(1, 1e-9));
+    let reading = crate::report::pairwise::PairwiseReading {
+        sort: crate::report::hit_sort::ReportSort::default(),
+        shown: crate::report::db_subject::Shown {
+            descriptions: 500,
+            alignments: 250,
+        },
+    };
+    let reads = pairwise_read_order(
+        &crate::report::db_subject::records_joined_in_hit(),
+        &[Some(hit_list)],
+        0,
+        &EngineCounts::of_call(false),
+        reading,
+        None,
+    );
+    assert_eq!(reads.hits, [vec![0, 1]]);
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
 // Line DBID item s7v-mts: psiblast's cut to `-max_target_seqs` of the hit lists of `-subject`
 // records read with `-parse_deflines` (`records_joined_cut`) counts a following record whose

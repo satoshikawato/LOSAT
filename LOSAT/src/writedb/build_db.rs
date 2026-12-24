@@ -32,7 +32,7 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::run_files::{MadeFolder, OpenFiles};
 use crate::report::serial::asn_input::Utf8TagOnce;
 use crate::report::serial::asn_types::ReadError;
-use crate::seqdb::alias::{DbFiles, Found};
+use crate::seqdb::alias::{AbsentFiles, FoundOutside, OutputFolder};
 use crate::seqdb::column::MASK_DATA_TITLE;
 use crate::seqdb::{SearchPath, SeqDbError, SeqType};
 use crate::seqid::model::ObjectId;
@@ -93,6 +93,10 @@ pub struct BuildDatabase<'a> {
     /// The path of the database's files: `output_dbname`, or where the run's files place them
     /// (`OpenFiles::place`: LOSAT Web's database outside the run's directory).
     database_path: Vec<u8>,
+    /// The files that the removal of the old database kept and NCBI's removal takes
+    /// ([`delete_blast_db`]), which the open of the new database takes for absent
+    /// (`makeblastdb::open_new_database`).
+    kept: AbsentFiles,
     /// The run's files (`new`), which place the files of the GI masks too.
     files: OpenFiles,
     /// `m_ParseIDs` (`-parse_seqids`).
@@ -422,76 +426,102 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 // existing database of that kind stops the build before anything is removed.
 //
 // Two departures from `DeleteBlastDb`, both in how the existing database is
-// found (`crate::seqdb::alias::find_volume_paths`):
+// found (`crate::seqdb::alias::find_volume_paths`), recorded as
+// PD-LOSAT-NCBI-DEFECTS exceptions #2199 and #2199-2 (tests:
+// `tests/makeblastdb_replaced_database.rs`):
 //
 // * `dbpath` is one database name. NCBI's reader splits the name at spaces
-//   and double quotes, so for an output path with such a character (a
-//   directory `my data`) the call above throws: only the LMDB files removed
-//   before it are gone, the volume files stay, the new files are written over
-//   or beside them (an old alias file then hides the new database), and
-//   makeblastdb ends with exit status 2 when it opens its result. LOSAT
-//   removes the whole existing database of that path and the build ends with
-//   status 0.
+//   and double quotes, so where makeblastdb's absolute output name (the
+//   working directory and `-out`, links in `-out` not resolved) has a double
+//   quote, or a space from the working directory's path (`my data` and
+//   `-out db`), its look-up of the volumes fails and the failure is ignored:
+//   only the LMDB files removed before it are gone, the volume files stay,
+//   the new files are written over or beside them (an old alias file then
+//   hides the new database), and makeblastdb ends with exit status 2 when it
+//   opens its result. LOSAT removes the whole existing database of that path
+//   and the build ends with status 0. A space typed in `-out` itself is
+//   refused at makeblastdb's option check, by NCBI and by LOSAT, before
+//   anything is removed: not a departure.
 // * The volumes that an alias file names are those in the alias file's own
 //   directory. NCBI takes a volume of the same name in the current directory
-//   first, and so removes files that do not belong to the database being
-//   replaced.
+//   first, and so removes files of another database there, which do not
+//   belong to the database being replaced, and leaves the volume files
+//   (index, header, sequence, ISAM, mask, `.pog`) of those volumes of that
+//   one which the new build does not write over orphaned. LOSAT keeps the other
+//   database's files there (PD-LOSAT-NCBI-DEFECTS exception #2199-2), and the
+//   run's later look-ups (of the name, and makeblastdb's open of an input
+//   database) take them for absent, as NCBI's run finds them gone
+//   (`OutputFolder::removal`); a volume that is there only is NCBI's, found, so
+//   the alias file that names it and the volumes beside it are removed.
+//
+// makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
+// database through the same look-up, with its name as typed; the first point
+// is not recorded for it (see "Not part of this exception: makeprofiledb" in
+// the record). It is this one after its RPS files; of its relative `-out`, a
+// database found outside the output's folder keeps its files outside that
+// folder (`FoundOutside::Split`, PD-LOSAT-NCBI-DEFECTS exception #2082).
+// makeblastdb removes the database it finds whole (`FoundOutside::Removed`):
+// its name is from the root (`create_absolute_path`), found by its spelling,
+// except in a working directory that NCBI cannot read, where the relative name
+// is found along `BLASTDB` and NCBI's removal takes that database
+// (tests/makeblastdb_long_cwd.rs).
 /// `DeleteBlastDb`: removes the files of the database `dbpath` (and a directory
 /// of one of their names, with its contents), found along the search path that `search` makes
-/// (`find_volume_paths`); `true` when one was removed.
+/// (`find_volume_paths`), of one found outside the output's folder what the program's rule
+/// `rule` takes; whether one was removed, and the files that NCBI's removal takes and
+/// LOSAT keeps, which the run's later look-ups take for absent
+/// (`OutputFolder::removal`; none, with nothing allocated, where nothing is kept). A database
+/// that the path does not hold, or whose name does not resolve (NCBI's ignored exception), loses
+/// its LMDB files only; one whose files LOSAT cannot list stops the build before anything is
+/// removed.
 pub(crate) fn delete_blast_db(
     dbpath: &[u8],
     is_protein: bool,
+    rule: FoundOutside,
     search: &dyn Fn() -> SearchPath,
-) -> Result<bool, WriteDbError> {
-    let (volumes, alias_files) = match blast_db_files(dbpath, is_protein, search, |_| ()) {
-        Some(((), listed)) => listed?,
-        None => Default::default(),
-    };
-    Ok(remove_blast_db(dbpath, is_protein, &volumes, &alias_files))
-}
-
-/// The database `dbpath` found along the search path that `search` makes, as `DeleteBlastDb`
-/// finds it: what `take` takes from where the name was found (`find_volume_paths`, before the
-/// search path is dropped) and the volumes and alias files that it removes after the LMDB files
-/// of the name ([`remove_blast_db`]), or LOSAT's refusal of a database whose files it cannot
-/// list. `None` where the path does not hold the name, and where the name does not resolve
-/// (NCBI's ignored exception: no file of it is removed).
-pub(crate) fn blast_db_files<T>(
-    dbpath: &[u8],
-    is_protein: bool,
-    search: &dyn Fn() -> SearchPath,
-    take: impl FnOnce(&Found) -> T,
-) -> Option<(T, Result<DbFiles, WriteDbError>)> {
+) -> Result<(bool, AbsentFiles), WriteDbError> {
     let seqtype = if is_protein {
         SeqType::Protein
     } else {
         SeqType::Nucleotide
     };
-    let (taken, listed) = crate::seqdb::alias::find_volume_paths(dbpath, seqtype, search, take)?;
-    let listed = match listed {
-        Ok(listed) => Ok(listed),
-        Err(SeqDbError::Unsupported { path, message }) => Err(WriteDbError::Other(format!(
-            "an existing database is in the way and LOSAT cannot list its files ({}: \
-                 {message}); remove it before building {}",
-            path.display(),
-            String::from_utf8_lossy(dbpath)
-        ))),
-        Err(_) => return None,
+    let found = crate::seqdb::alias::find_volume_paths(dbpath, seqtype, search, |found| {
+        OutputFolder::removing(dbpath, found, rule)
+    });
+    let ((volumes, alias_files), kept) = match found {
+        Some(((mut output, outside), Ok(listed))) => output.removal(listed, outside, seqtype),
+        Some(((_, outside), Err(SeqDbError::Unsupported { path, message }))) => {
+            // N-new-1 of #2082's review: one found outside the output's folder is not this run's
+            // to remove, so the refusal says where it is.
+            let place = if outside {
+                " (it is in a folder of BLASTDB or of the registry's [BLAST] BLASTDB: building \
+                 under another name leaves it as it is)"
+            } else {
+                ""
+            };
+            return Err(WriteDbError::Other(format!(
+                "an existing database is in the way and LOSAT cannot list its files ({}: \
+                 {message}); remove it before building {}{place}",
+                path.display(),
+                String::from_utf8_lossy(dbpath)
+            )));
+        }
+        Some((_, Err(_))) | None => Default::default(),
     };
-    Some((taken, listed))
+    let deleted = remove_blast_db(dbpath, is_protein, &volumes, &alias_files);
+    Ok((deleted, kept))
 }
 
 /// The removals of `DeleteBlastDb` of the database `dbpath`: the LMDB files of the name, then the
 /// files of each volume of `volumes` (`VOLUME_EXTENSIONS`, in NCBI's order), then the alias files
-/// `alias_files` ([`blast_db_files`]); `true` when one was removed.
+/// `alias_files` ([`delete_blast_db`]); `true` when one was removed.
 pub(crate) fn remove_blast_db(
     dbpath: &[u8],
     is_protein: bool,
     volumes: &[Vec<u8>],
     alias_files: &[Vec<u8>],
 ) -> bool {
-    let letter = if is_protein { 'p' } else { 'n' };
+    let letter = if is_protein { b'p' } else { b'n' };
     // `Remove` of a `CFile` is `CDirEntry::Remove` with `eRecursive` (`super::dir_entry`): a
     // directory of the name is removed with its contents, a symbolic link is removed and its
     // target kept.
@@ -501,24 +531,43 @@ pub(crate) fn remove_blast_db(
         num_files_removed += u32::from(removed);
         removed
     };
+    // Every name is made in one buffer, reserved once for the longest path and suffix (an LMDB
+    // file of a volume, `.00.ptf-lock`): a path, then its suffix written over the last one, with
+    // no allocation per name (a volume number of three digits or more grows it).
+    const SUFFIX_ROOM: usize = ".00.p".len() + "tf-lock".len();
+    let longest = volumes.iter().map(Vec::len).fold(dbpath.len(), usize::max);
+    let mut name = Vec::with_capacity(longest + SUFFIX_ROOM);
     for lmdb in LMDB_EXTENSIONS {
-        let named = |suffix: String| [dbpath, suffix.as_bytes()].concat();
-        if !remove(&named(format!(".{letter}{lmdb}"))) {
+        name.clear();
+        name.extend_from_slice(dbpath);
+        name.extend_from_slice(&[b'.', letter]);
+        name.extend_from_slice(lmdb.as_bytes());
+        if !remove(&name) {
             let mut index = 0u32;
             // The removals of the volume files are not counted by NCBI.
-            while dir_entry::remove(&path_of_bytes(&named(format!(
-                ".{}{}.{letter}{lmdb}",
-                index / 10,
-                index % 10
-            )))) {
+            loop {
+                // `.{index / 10}{index % 10}.{letter}{lmdb}`
+                name.truncate(dbpath.len());
+                name.push(b'.');
+                push_decimal(&mut name, index / 10);
+                push_decimal(&mut name, index % 10);
+                name.extend_from_slice(&[b'.', letter]);
+                name.extend_from_slice(lmdb.as_bytes());
+                if !dir_entry::remove(&path_of_bytes(&name)) {
+                    break;
+                }
                 index += 1;
             }
         }
     }
     for file in volumes {
+        name.clear();
+        name.extend_from_slice(file);
+        name.extend_from_slice(&[b'.', letter]);
+        let stem = name.len();
         for extension in VOLUME_EXTENSIONS {
-            let mut name = file.clone();
-            name.extend_from_slice(format!(".{letter}{extension}").as_bytes());
+            name.truncate(stem);
+            name.extend_from_slice(extension.as_bytes());
             remove(&name);
         }
     }
@@ -526,6 +575,14 @@ pub(crate) fn remove_blast_db(
         remove(file);
     }
     num_files_removed != 0
+}
+
+/// Appends the decimal digits of `value` to `name`.
+fn push_decimal(name: &mut Vec<u8>, value: u32) {
+    if value >= 10 {
+        push_decimal(name, value / 10);
+    }
+    name.push(b'0' + (value % 10) as u8);
 }
 
 /// The stream output of a `double` with the default format (six significant digits,
@@ -622,7 +679,9 @@ impl<'a> BuildDatabase<'a> {
         let _ = write!(log, "Sequence type: {mol_type}");
         endl(log)?;
         let search = || SearchPath::from_environment(registry_blastdb);
-        if delete_blast_db(&database_path, is_protein, &search)? {
+        let (deleted, kept) =
+            delete_blast_db(&database_path, is_protein, FoundOutside::Removed, &search)?;
+        if deleted {
             let _ = write!(log, "Deleted existing {mol_type} BLAST database named ")
                 .and_then(|()| log.write_all(&output_dbname));
             endl(log)?;
@@ -652,6 +711,7 @@ impl<'a> BuildDatabase<'a> {
             output_db,
             output_dbname,
             database_path,
+            kept,
             files,
             parse_ids: indices.full,
             taxids: TaxIdSet::default(),
@@ -804,6 +864,11 @@ impl<'a> BuildDatabase<'a> {
     /// (`GetOutputDbName`), or where the run's files placed them.
     pub(crate) fn database_path(&self) -> &[u8] {
         &self.database_path
+    }
+
+    /// The files that the removal of the old database kept ([`Self::kept`]).
+    pub(crate) fn kept_files(&self) -> &AbsentFiles {
+        &self.kept
     }
 
     /// The log stream (`m_LogFile`).

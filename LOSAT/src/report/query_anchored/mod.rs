@@ -104,24 +104,22 @@ impl HspStrands {
     /// of the row's low end (as its rows show, `blast_formatter::pairwise::hsp_core`):
     /// `s_GetStdsegMasterFrame` reads every strand but plus as minus, so the HSP's group is the
     /// minus frame of the row's high end `high` (1-based) in the query's record of `length`
-    /// nucleotides. A row that starts with a gap keeps the minus frame of the record's length
-    /// (`master_frame`; its first interval reads no strand): the frame that the plus frame of the
-    /// row gave is negative only there. NCBI BLAST+ 2.17.0 groups such BLASTX and TBLASTX HSPs
-    /// under -1, -2 and -3.
+    /// nucleotides (`seqalign::minus_frame_of_high_end`). A row that starts with a gap keeps the
+    /// minus frame of the record's length (`master_frame`; its first interval reads no strand):
+    /// the frame that the plus frame of the row gave is negative only there. NCBI BLAST+ 2.17.0
+    /// groups such BLASTX and TBLASTX HSPs under -1, -2 and -3.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:427-438
     pub(crate) fn strandless_query(self, high: usize, length: usize) -> Self {
         if self.query_frame <= 0 {
             return self;
         }
-        let frame = crate::report::tabular_seqalign::frame(
-            high as i64 - 1,
-            crate::report::serial::seqalign::Strand::Minus,
-            length.max(high) as i64,
-            crate::core::subject_pos::AlignRow::Query,
-        );
         Self {
-            query_frame: frame as i8,
+            query_frame: crate::report::serial::seqalign::minus_frame_of_high_end(
+                high,
+                length,
+                crate::core::subject_pos::AlignRow::Query,
+            ),
             ..self
         }
     }
@@ -892,6 +890,17 @@ pub(crate) trait Sequences {
     /// `seqid::relation::row_matches`), as `x_FillLocList` compares a mask's id (its sequence's) with
     /// a row's (`fill_loc_list`); true for one sequence.
     fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool;
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2093-2110
+    /// Whether the display of the merged group `group` (its index in `K_FRAME_CONVERSION`)
+    /// throws at a read of its rows' letters in `x_PrepareRowData` (`GetWholeAlnSeqString` of
+    /// each row on the group's map, `group_map`: no insertion's letters where it is anchored),
+    /// which the group's `try` catches after its heading: NCBI writes nothing more of the group
+    /// (`write_decorated_section`). blast_formatter's archives can have one
+    /// (`ReportSequences::group_unread`); a search's rows always read.
+    fn group_unread(&self, _group: usize) -> bool {
+        false
+    }
 }
 
 /// A mask (`CSeqLocInfo`): its first and last position (inclusive, 0-based, in the record) and its
@@ -969,6 +978,13 @@ pub(crate) trait ReportSequences: Sync {
     /// The Seq-id of query `q_idx` in the Seq-aligns (`FastaRecord::seq_id`), which its masks and
     /// its rows have (`Sequences::rows_match`).
     fn query_seq_id(&self, q_idx: usize) -> crate::report::seqid::SeqId<'_>;
+
+    /// `Sequences::group_unread` of query `q_idx`'s section: blast_formatter's groups whose
+    /// display throws at a read of their rows' letters (its `rows_unread`, asked before the
+    /// object's first byte); none in the searches.
+    fn group_unread(&self, _q_idx: usize, _group: usize) -> bool {
+        false
+    }
 
     /// The Seq-id of subject `s_idx` in the Seq-aligns: a `-subject` record's
     /// (`FastaRecord::seq_id`), a database sequence's Seq-align id (`ParsedSubject::alignment_id`),
@@ -1073,6 +1089,10 @@ impl Sequences for OfQuery<'_> {
             SeqKey::Row(row) => self.sequences.row_seq_id(row),
         };
         a == b || crate::seqid::relation::row_matches(id(a), id(b))
+    }
+
+    fn group_unread(&self, group: usize) -> bool {
+        self.sequences.group_unread(self.q_idx, group)
     }
 }
 
@@ -1291,6 +1311,55 @@ fn merge_error(hsps: &Hsps, error: aln_mix::MixError) -> io::Error {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1206-1208
+/// The map of the merged group `denseg` that the section's display reads: anchored on the
+/// query's row (`AlnMap::set_anchor`) in the anchored views (`anchored`, `View::anchored`:
+/// outfmt 1 and 2, `eMasterAnchored`). One owner for the writer (`write_decorated_section`) and
+/// the check of the groups whose display throws (`unread_groups`).
+fn group_map<'d>(
+    denseg: &'d Denseg,
+    buffers: &'d mut aln_vec::MapBuffers,
+    anchored: bool,
+) -> Result<AlnMap<'d>, &'static str> {
+    let mut map = AlnMap::new_in(denseg, buffers)?;
+    if anchored {
+        map.set_anchor(0)?;
+    }
+    Ok(map)
+}
+
+/// The merged groups of the section of `hsps` (`merge_groups`; each by its index in
+/// `K_FRAME_CONVERSION`) whose display throws at a read of its rows' letters, `reads_throw`
+/// asking it of each group's map (blast_formatter's `rows_unread`, before the object's first
+/// byte): the group then writes its heading alone (`Sequences::group_unread`). The map is the
+/// writer's: anchored on the query's row in the anchored views (`anchored`, outfmt 1 and 2,
+/// `write_decorated_section`), whose display reads no insertion before it writes the group's
+/// lines. None where the merge stops: the writer meets the same merge, whose stops are asked as
+/// `merge_stop`'s.
+pub(crate) fn unread_groups<E>(
+    hsps: &Hsps,
+    anchored: bool,
+    mut reads_throw: impl FnMut(&AlnMap<'_>) -> Result<bool, E>,
+) -> Result<Vec<usize>, E> {
+    let mut unread = Vec::new();
+    if hsps.is_empty() {
+        return Ok(unread);
+    }
+    let Ok((merged, _)) = merge_groups(hsps) else {
+        return Ok(unread);
+    };
+    let mut buffers = aln_vec::MapBuffers::default();
+    for (group, denseg) in &merged {
+        let Ok(map) = group_map(denseg, &mut buffers, anchored) else {
+            continue;
+        };
+        if reads_throw(&map)? {
+            unread.push(*group);
+        }
+    }
+    Ok(unread)
+}
+
 /// The refusal of a section with a query row of the other molecule than the subjects' or the
 /// section's rows' (`Hsps::set_other_query_row`) whose merge NCBI cannot finish (`merge_error`),
 /// asked before the object's first byte as the aborts of `merge_stop` are (blast_formatter's
@@ -1334,6 +1403,12 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
         aln_mix::MixError::NcbiReadsPastEnd => internal("a row's segments ended early"),
         aln_mix::MixError::NcbiWrapsLength => {
             internal("a section whose merge NCBI BLAST+ takes a length below zero in")
+        }
+        aln_mix::MixError::NcbiRunsWithoutEnd => {
+            internal("a section whose merge NCBI BLAST+ does not end in")
+        }
+        aln_mix::MixError::NcbiStepsOffStarts => {
+            internal("a section whose merge NCBI BLAST+ reads or steps outside a row's starts in")
         }
         aln_mix::MixError::NcbiThrows(exception) => exception.into_io_error(),
     }
@@ -1396,15 +1471,17 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
     writer.write_all(b"\n")?;
     let mut buffers = aln_vec::MapBuffers::default();
     for (group, denseg) in &merged {
-        let mut map = AlnMap::new_in(denseg, &mut buffers).map_err(internal)?;
+        let map = group_map(denseg, &mut buffers, view.anchored).map_err(internal)?;
         if num_distinct_frames > 1 {
             writer.write_all(b"For reading frame ")?;
             writer.write_all(K_FRAME_CONVERSION[*group].as_bytes())?;
             writer.write_all(b" of query sequence:\n\n")?;
         }
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1206-1208
-        if view.anchored {
-            map.set_anchor(0).map_err(internal)?;
+        // A group whose display throws at a read of its rows' letters (`x_PrepareRowData`'s
+        // first step) writes its heading alone (`Sequences::group_unread`): the line above where
+        // the section has more than one group, else nothing.
+        if sequences.group_unread(*group) {
+            continue;
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2092-2109
         // (cited at this function)
@@ -1456,11 +1533,22 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
 ///   stops where its stream last flushed), with a read of freed memory where
 ///   `FillUnalignedRegions` replaces the last reference to a segment that `x_CreateDenseg` then
 ///   reads (`aln_mix::MixError::NcbiFreesSegment`: the rows of the widths 3 and 1 can leave a
-///   fill's start on a start of the row), or with a segment length below zero where a match's walk
-///   finds the next start before its own position (`aln_mix::MixError::NcbiWrapsLength`: NCBI then
-///   runs forever or goes on with lengths near 2^32). Those four are NCBI failures without a
-///   checkable valid result (AGENTS.md rule 3), so LOSAT refuses there (`UnreadableMergeRefusal`),
-///   after the bytes of the report before the section, which NCBI writes before its failure.
+///   fill's start on a start of the row, and the merge's cut of a segment after 0 letters frees
+///   it in the same way), with a segment length below zero where a match's walk finds the next
+///   start before its own position (`aln_mix::MixError::NcbiWrapsLength`: NCBI then runs forever
+///   or goes on with lengths near 2^32), without end where a match's walk makes segments of 0
+///   letters and stays where it is (`aln_mix::MixError::NcbiRunsWithoutEnd`), or with a read or
+///   step of a segment's start iterator that is a row's `end()`, a step back before a row's first
+///   start, or a read of a row's `end()` where the walk of a match's second row passes the first
+///   row's last start because a cut written through a segment's start iterator that names another
+///   of its starts on that row left the match's segments there shorter than the match
+///   (`aln_mix::MixError::NcbiStepsOffStarts`). Each of those six
+///   is an NCBI failure without a checkable valid result (AGENTS.md rule 3): undefined behavior
+///   (the read past the end, the free, the iterator outside the starts), a crash, a length that
+///   wraps, or no end. So LOSAT refuses there (`UnreadableMergeRefusal`), after the bytes of the
+///   report before the section, which NCBI writes before its failure. A start iterator at a row's
+///   `end()` that NCBI only stores and compares is no failure: the merge goes on with it to the
+///   section's own end (see `aln_mix::MixError::NcbiStepsOffStarts`).
 ///
 /// The merge reads the HSPs' positions and lengths only (no
 /// `fCalcScore`), so the encoding of the PSSM's sequence plays no part. A PSSM query is never one
@@ -1500,7 +1588,8 @@ pub(crate) fn write_unreadable_section<W: Write + ?Sized>(
 }
 
 /// How NCBI BLAST+ 2.17.0 ends where its merge of the HSPs of a query that its display cannot
-/// read hits undefined behavior, crashes, or wraps a segment length (`write_unreadable_section`).
+/// read hits undefined behavior, crashes, wraps a segment length, runs without end, or reads or
+/// steps outside a row's starts (`write_unreadable_section`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MergeFailure {
     /// `CObjectException` where `Build` reads past the end of a row's starts
@@ -1514,6 +1603,13 @@ pub(crate) enum MergeFailure {
     /// A segment length below zero (`aln_mix::MixError::NcbiWrapsLength`), after which NCBI runs
     /// forever or goes on with lengths near 2^32.
     Wraps,
+    /// A walk that makes segments of 0 letters and does not move
+    /// (`aln_mix::MixError::NcbiRunsWithoutEnd`): NCBI runs at the same memory without end.
+    Endless,
+    /// A read or step of a segment's start iterator that is a row's `end()`, a step back before a
+    /// row's first start, or a read of a row's `end()` by a second row's walk that passes the
+    /// first row's last start (`aln_mix::MixError::NcbiStepsOffStarts`): undefined behavior.
+    OffStarts,
 }
 
 impl MergeFailure {
@@ -1524,6 +1620,8 @@ impl MergeFailure {
             aln_mix::MixError::NcbiNullSecondRow => Some(Self::Crash),
             aln_mix::MixError::NcbiFreesSegment => Some(Self::Freed),
             aln_mix::MixError::NcbiWrapsLength => Some(Self::Wraps),
+            aln_mix::MixError::NcbiRunsWithoutEnd => Some(Self::Endless),
+            aln_mix::MixError::NcbiStepsOffStarts => Some(Self::OffStarts),
             _ => None,
         }
     }
@@ -1570,6 +1668,8 @@ impl std::fmt::Display for UnreadableMergeRefusal {
             MergeFailure::Crash => "crashes",
             MergeFailure::Freed => "reads memory that it has freed",
             MergeFailure::Wraps => "computes a segment length below zero",
+            MergeFailure::Endless => "never ends",
+            MergeFailure::OffStarts => "reads or steps outside a row's starts",
         };
         match &self.of {
             MergeOf::PssmOther(program) => write!(
@@ -1659,7 +1759,10 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
             // the other molecule, `write_unreadable_section`, is never a subject's Bioseq): input
             // that a search does not make.
             Err(
-                error @ (aln_mix::MixError::NcbiReadsPastEnd | aln_mix::MixError::NcbiWrapsLength),
+                error @ (aln_mix::MixError::NcbiReadsPastEnd
+                | aln_mix::MixError::NcbiWrapsLength
+                | aln_mix::MixError::NcbiRunsWithoutEnd
+                | aln_mix::MixError::NcbiStepsOffStarts),
             ) => return Err(unasked_merge_stop(error)),
             Err(aln_mix::MixError::Internal(what)) => return Err(internal(what)),
         }
@@ -1703,7 +1806,9 @@ pub(crate) fn section_frees(hsps: &Hsps) -> io::Result<bool> {
             Err(
                 error @ (aln_mix::MixError::NcbiNullSecondRow
                 | aln_mix::MixError::NcbiReadsPastEnd
-                | aln_mix::MixError::NcbiWrapsLength),
+                | aln_mix::MixError::NcbiWrapsLength
+                | aln_mix::MixError::NcbiRunsWithoutEnd
+                | aln_mix::MixError::NcbiStepsOffStarts),
             ) => return Err(unasked_merge_stop(error)),
             Err(aln_mix::MixError::Internal(what)) => return Err(internal(what)),
         }

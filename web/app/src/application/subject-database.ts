@@ -28,8 +28,8 @@ const STDERR_BYTES = 4096;
  * What the page shows of `Make database`: nothing (`idle`), a database being made of `subject` (`runId` once it is queued,
  * `queued` while its run waits for the engine), or why the last one was not made. The page shows a job only beside the
  * subject it is for (sameSubject), and says what it waits for from the coordinator's state (`runs`) by ui/run-phase.ts
- * `makeDatabaseWaiting`, as a waiting run and output say it: a run, an output being made from an archive, or the self-test,
- * while its run is queued and before it has one.
+ * `makeDatabaseWaiting`, as a waiting run and output say it: a run, an output or the descriptions and alignments
+ * being made from an archive, or the self-test, while its run is queued and before it has one.
  */
 export type SubjectDatabaseState =
   | { readonly status: 'idle' }

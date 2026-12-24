@@ -170,6 +170,35 @@ impl DbFile {
         Self::open_existing(path)
     }
 
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5747-5756
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:3204-3216
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:537-538
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:631-632
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:714-715
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:739-740
+    // NCBI maps the lookup files of a version 5 database (`.pos`/`.nos`, `.pot`/`.not`,
+    // `.pto`/`.nto`) and a seqid list file with `CMemoryFile` itself, outside the reader's atlas,
+    // so `CMemoryFile`'s exception reaches the program as it is (`Error: ` and the report, exit
+    // status 255; blastdbcmd: `Error: [blastdbcmd] ` and its message, exit status 1). Its
+    // constructor first asks for the file's size, which is -1 for a path that is missing or no
+    // regular file (`stat`, as `alias::exists`), and throws there; it then opens and maps the
+    // file (NCBI BLAST+ 2.17.0 with a lookup file of mode 000, or its `open()` or `mmap()` made to
+    // fail, EMFILE included, and with a lookup file that is missing or a directory:
+    // tests/seqdb/expected/unreadable_files.tsv).
+    /// Opens `path` as NCBI's `CMemoryFile` maps a file that NCBI maps outside the reader's atlas:
+    /// a path that is no regular file is the exception of `CMemoryFileMap`'s constructor
+    /// (`seqdb::memory_file_missing`), a file that does not open or whose first byte cannot be read
+    /// that of [`SeqDbError::memory_file_exception`], each [`SeqDbError::Ncbi`]; another error is
+    /// as [`DbFile::open_existing`] gives it.
+    pub(crate) fn open_memory_file(path: &Path) -> Result<Self, SeqDbError> {
+        if !super::alias::exists(path) {
+            return Err(SeqDbError::Ncbi(super::memory_file_missing(
+                &crate::utils::os_bytes::path_bytes(path),
+            )));
+        }
+        Self::open_existing(path).map_err(SeqDbError::into_memory_file_error)
+    }
+
     /// Opens `path`, a file whose caller found it a regular file (`alias::exists`, as
     /// `isam::index_exists` does for both files of an ISAM), for reading: [`DbFile::open`] after
     /// its test, which the file then needs no second time. A file that cannot be opened is

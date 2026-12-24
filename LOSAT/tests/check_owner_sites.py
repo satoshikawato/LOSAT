@@ -200,10 +200,16 @@ found. The check holds no date: it compares counts and reads the policy lines.
 
 `--base <commit>` compares the list with its copy at a pull request's base, read by the names of
 its header's columns (CI passes the base of a pull request into dev and fetches it first; the
-check reads it with `git show` and `git archive` and never fetches). Without it (a local run, a
-push) only `count`, `frozen` and `case` are checked. A list that is not at the base, or a family
-with no policy line there, is not compared, and a NOTE line says so. For each family that is
-compared:
+check reads it with `git show`, `git archive` and `git diff-index` and never fetches). Without it
+(a local run, a push) only `count`, `frozen` and `case` are checked. A list that is not at the
+base, or a family with no policy line there, is not compared, and a NOTE line says so. A file
+renamed since the base (git's rename detection between the base's tree and the files that git
+tracks in the working tree, `git diff-index -M -l0`: a file deleted and a file added that are at
+least half alike; renames only, never copies; `git mv` or `git add` an uncommitted move) is
+compared under its old path: each rule below that reads a row, an exemption or an owners'
+`not-a-site file.rs:Type` row at the base reads the old path's, and the old path names none there
+(they went with the file), so that a renamed file has no more room than it had and a site added
+in the rename fails as one added in place would. For each family that is compared:
 - its policy is `shrink-only` when the base's is (a pull request cannot open a family for itself),
   and a policy line set back from `shrink-only` to `reasons` is refused (it would open the family
   for the next pull request);
@@ -257,7 +263,8 @@ Usage: python3 LOSAT/tests/check_owner_sites.py --root .
        another list. A list that exists and is malformed exits 2.)
 Exit status: 0 clean (STALE and NOTE are printed), 1 UNEXPECTED, or STALE with `--strict`, 2 a
 source file or a list (here, or a header at the base) could not be read or is malformed, the base
-commit is not in the clone (fetch it) or its tree cannot be read, a `mod x;` cannot be followed,
+commit is not in the clone (fetch it), its tree or the renames since it cannot be read (git
+diff-index), a `mod x;` cannot be followed,
 or `ErrorAfterBatchReports` is renamed outside test code (`as`, or `type X = ..`).
 """
 
@@ -1512,12 +1519,49 @@ def columns(text: str, where: str, names: Sequence[str]) -> list[dict[str, str]]
 
 
 class BaseCommit:
-    """A pull request's base commit, read with `git show` and `git archive` only: the check
-    never fetches (CI fetches the commit before it runs the check)."""
+    """A pull request's base commit, read with `git show`, `git archive` and `git diff-index`
+    only: the check never fetches (CI fetches the commit before it runs the check)."""
 
     def __init__(self, root: Path, sha: str) -> None:
         self.root = root
         self.sha = sha
+        self._renames: dict[str, str | None] | None = None  # `renames`, read once
+        self._renamed_to: dict[str, str] = {}  # a renamed file's path at the base -> here
+
+    def renames(self) -> dict[str, str | None]:
+        """The paths that a rename since the base changed, as path here -> path at the base: a
+        renamed file's new path -> its old one, and its old path -> None (the base's rows of the
+        file went with it, so that no two rows here read one row there). Git's rename detection
+        between the base's tree and the files that git tracks in the working tree (`git
+        diff-index -M`: a file deleted and a file added, at least half alike; renames only, never
+        copies, and `-l0`: for any number of files). A diff that git cannot make raises
+        ValueError: a rename missed would compare a moved row with no base row and fail it as a
+        new one."""
+        if self._renames is None:
+            shown = self.git("diff-index", "--name-status", "-z", "-M", "-l0", self.sha, "--")
+            if shown.returncode != 0:  # `-l0`: no limit, so git never skips the detection
+                stderr = shown.stderr.decode("utf-8", "replace").strip()
+                raise ValueError(f"base {self.sha}: the files renamed since it could not be read "
+                                 "with git diff-index -M: "
+                                 f"{stderr or f'exit status {shown.returncode}'}")
+            fields = shown.stdout.decode("utf-8", "replace").split("\0")
+            renames: dict[str, str | None] = {}
+            at = 0
+            while at < len(fields) - 1:  # `status NUL path NUL` (a rename: two paths)
+                status = fields[at][:1]
+                if status == "R":
+                    old, new = fields[at + 1], fields[at + 2]
+                    renames.setdefault(old, None)
+                    renames[new] = old  # a path that is both: its file is here
+                at += 3 if status in ("R", "C") else 2
+            self._renames = renames
+            self._renamed_to = {old: new for new, old in renames.items() if old is not None}
+        return self._renames
+
+    def path_here(self, path: str) -> str:
+        """A path at the base as this tree names its file (the new path of a renamed file)."""
+        self.renames()
+        return self._renamed_to.get(path, path)
 
     def git(self, *args: str) -> subprocess.CompletedProcess[bytes]:
         return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True,
@@ -1600,12 +1644,31 @@ class BaseList:
     rows: dict[Key, Row]
     policies: dict[str, str]  # family -> policy
     exempt: dict[ExemptKey, tuple[int, str]]  # -> (the sites it takes, its reason)
+    renames: Mapping[str, str | None] = field(default_factory=dict)  # `BaseCommit.renames`
+
+    def key_at_base(self, key: Key | ExemptKey) -> Key | ExemptKey | None:
+        """A row's or an exemption's key here (family, file, key or detail) as the base names
+        it: a file renamed since the base is compared with its rows and exemptions at its old
+        path (None: a renamed file's old path, whose rows went with the file)."""
+        name, rel, rest = key
+        then = self.renames.get(rel, rel)
+        return None if then is None else (name, then, rest)
+
+    def row(self, key: Key) -> Row | None:
+        """The base's row of the row `key` here (None: none)."""
+        then = self.key_at_base(key)
+        return None if then is None else self.rows.get(then)
+
+    def spare(self, key: ExemptKey) -> tuple[int, str] | None:
+        """The base's exemption of the exemption `key` here (None: none)."""
+        then = self.key_at_base(key)
+        return None if then is None else self.exempt.get(then)
 
 
 def read_base(base: BaseCommit, path: str) -> BaseList | None:
-    """The list at the base (None: not in it). Its rows are read by the names of the header's
-    columns, and a row, policy line or exemption that does not parse is passed over: the base
-    passed its own check, and a later format must not stop this one."""
+    """The list at the base (None: not in it), with the renames since it. Its rows are read by
+    the names of the header's columns, and a row, policy line or exemption that does not parse
+    is passed over: the base passed its own check, and a later format must not stop this one."""
     text = base.show(path)
     if text is None:
         return None
@@ -1623,7 +1686,7 @@ def read_base(base: BaseCommit, path: str) -> BaseList | None:
         if COUNT_RE.fullmatch(cells[3]) and FROZEN_RE.fullmatch(cells[4]):
             rows.setdefault((cells[0], cells[1], cells[2]),
                             Row(int(cells[3]), int(cells[4]), cells[5].strip()))
-    return BaseList(rows, policies, exempt)
+    return BaseList(rows, policies, exempt, base.renames())
 
 
 def policies_with(listed: Listed, base: BaseList | None) -> dict[str, str]:
@@ -1659,7 +1722,7 @@ def frozen_rises(listed: Listed, base: BaseList, compared: frozenset[str],
     found = []
     for row_key, row in listed.rows.items():
         name, _, key = row_key
-        old = base.rows.get(row_key)
+        old = base.row(row_key)
         was = old.frozen if old else 0
         if name not in compared or row.frozen <= was:
             continue
@@ -1812,7 +1875,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for key, found in counts.items():
         family = FAMILY_BY_NAME[key[0]]
         row = listed.rows.get(key, Row(0, 0, ""))
-        old = base_list.rows.get(key) if base_list and key[0] in compared else None
+        old = base_list.row(key) if base_list and key[0] in compared else None
         instead = go_instead(family)
         name_it = (f"name the pull request (`#<number>`) or branch at the start of the row's "
                    f"column case in {name} (then the NCBI reference, or why the site cannot go "
@@ -1864,7 +1927,8 @@ def main(argv: Sequence[str] | None = None) -> int:
               "new site is one of those listed")
     # The matches an exemption of a shrink-only family takes, against the base's tree.
     for spare, n in used.items():
-        was = used_then.get(spare, 0)
+        then = base_list.key_at_base(spare) if base_list is not None else None
+        was = used_then.get(then, 0) if then is not None else 0  # a renamed file's: its old path
         if n <= was or not any(family.name == spare[0] for family in by_tree):
             continue
         unexpected += 1
@@ -1890,7 +1954,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                   f"base={was}\t{'; '.join(found.sites) if found else '-'}\tfrozen rose above "
                   f"its {was}{at_base}{why}")
         for spare, n in listed.exempt.items():
-            old_spare = base_list.exempt.get(spare) if spare[0] in compared else None
+            old_spare = base_list.spare(spare) if spare[0] in compared else None
             if spare[0] not in compared or n <= (old_spare[0] if old_spare else 0):
                 continue
             if policies[spare[0]] == "shrink-only":

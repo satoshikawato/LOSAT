@@ -128,7 +128,9 @@ its copy at that commit as it compares the list (`compare`): an added `not-a-sit
 `typed` row takes sites out of the count (a `typed` row leaves its name counted only on the
 receivers that hold an owner), so it names its pull request or branch in its `case` cell while the
 family's policy is `reasons` and is refused once it is `shrink-only`; a removed `owner` or `site`
-row is refused (a row that matches nothing may stay).
+row is refused (a row that matches nothing may stay). A `not-a-site file.rs:Type` row at the base
+whose file was renamed since then is read under the file's new path (`name_here`), as the list's
+rows of a renamed file are.
 
 Usage: python3 LOSAT/tests/check_scope_sites.py --root . [--names]
        (prints each counted name of the owners with where it is defined and can be called, then
@@ -1101,8 +1103,9 @@ KIND_NAMES = tuple(kind.name for kind in KINDS)
 # A source file as check_owner_sites.py gives it: `rel` from the repository root, `masked`,
 # `pairs`, `in_test(offset)` and `line(offset)` (its `Text`).
 Source = object
-# A pull request's base as check_owner_sites.py gives it (its `BaseCommit`): `sha`, and
-# `table(path, names)`, the rows of a table at the base by its columns' names (None: not there).
+# A pull request's base as check_owner_sites.py gives it (its `BaseCommit`): `sha`,
+# `table(path, names)`, the rows of a table at the base by its columns' names (None: not there),
+# and `path_here(path)`, a path at the base as this tree names its file (a renamed file's new one).
 Base = object
 Code = tuple[str, str, Callable[[], Source]]  # (file from the repository root, text, loader)
 
@@ -1166,6 +1169,17 @@ def narrowed(rows: Sequence[OwnerRow], at_base: frozenset[tuple[str, str]], poli
     return found
 
 
+def name_here(entry: str, name: str, base: Base) -> tuple[str, str]:
+    """A row of the owners' table at the base as this tree names it: a `not-a-site file.rs:Type`
+    row of a file renamed since the base names the file's new path (its old path then names no
+    base row: the row went with the file)."""
+    block = BLOCK_ENTRY_RE.fullmatch(name)
+    if entry != NOT_A_SITE or block is None:
+        return entry, name
+    here = base.path_here(SRC_PREFIX + block.group(1))  # type: ignore[attr-defined]
+    return entry, f"{under_src(here)}:{block.group(2)}"
+
+
 def compare(root: Path, base: Base, policy: str) -> tuple[list[str], list[str]]:
     """`scope_owners.tsv` against its copy at a pull request's base (read by its columns'
     names), as (findings that fail the check, notes): `narrowed`'s rows under the family's
@@ -1177,7 +1191,8 @@ def compare(root: Path, base: Base, policy: str) -> tuple[list[str], list[str]]:
     if table is None:
         return [], [f"{OWNERS_PATH} is not at the base {sha} (this pull request adds it): its "
                     "rows are not compared with the base"]
-    at_base = frozenset((row.get("entry", ""), row.get("name", "")) for row in table)
+    at_base = frozenset(name_here(row.get("entry", ""), row.get("name", ""), base)
+                        for row in table)
     findings = []
     for change, entry, name in narrowed(rows, at_base, policy):
         if change == "removed":

@@ -535,6 +535,11 @@ def row(n: int | str = 2, frozen: int | str | None = None, case: str = "", key: 
     return ROW.format(key=key, n=n, frozen=n if frozen is None else frozen, case=case)
 
 
+def b_row(n: int | str = 2, frozen: int | str | None = None, case: str = "") -> str:
+    """`row` in b.rs."""
+    return row(n, frozen, case).replace("LOSAT/src/a.rs", "LOSAT/src/b.rs")
+
+
 class Ratchet(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -2062,6 +2067,106 @@ class Base(unittest.TestCase):
                         "may only fall), and this exemption took 2 matches here, 1 in the tree "
                         f"at the base {base} (an exemption above")
                 self.assertEqual(line in out, policy == "shrink-only", out)
+
+    def rename_a(self, text: str = SITE) -> None:
+        """a.rs renamed to b.rs since the base (`git mv`, not committed), b.rs then `text`."""
+        self.src("lib.rs", "pub mod b;\n")
+        git(self.root, "mv", "LOSAT/src/a.rs", "LOSAT/src/b.rs")
+        self.src("b.rs", text)
+
+    def test_a_renamed_file_keeps_its_base_rows(self) -> None:
+        # A row of a file renamed since the base is compared with the base row at the old path:
+        # its excess and its case pass as they would in place (the crate split moves files).
+        base = self.commit_cased()
+        self.rename_a()
+        code, out = self.check_rows([b_row(2, 1, "#1: why")], base)
+        self.assertEqual(code, 0, out)
+        # The old path names no base row: the base row went with the file, so a row left there
+        # (STALE) cannot keep its frozen count beside the moved one.
+        code, out = self.check_rows([row(2, 1, "#1: why"), b_row(2, 1, "#1: why")], base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("UNEXPECTED\tncbi-env\tLOSAT/src/a.rs\tA\tfrozen=1 base=0\t-\tfrozen rose "
+                      f"above its 0 at the base {base}, and the ncbi-env A total of frozen rose "
+                      "from 1 to 2", out)
+        # A file added that is less than half like the deleted one is no rename: a new row.
+        self.src("b.rs", SITE + "".join(f"// line {n} of another file\n" for n in range(40)))
+        code, out = self.check_rows([b_row(2, 1, "#1: why")], base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("UNEXPECTED\tncbi-env\tLOSAT/src/b.rs\tA\tfrozen=1 base=0\t", out)
+
+    def test_a_renamed_file_whose_excess_rose_fails(self) -> None:
+        base = self.commit_cased()
+        self.rename_a(SITE + "fn g() { std::env::var(\"A\"); }\n")
+        code, out = self.check_rows([b_row(3, 1, "#1: why")], base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("UNEXPECTED\tncbi-env\tLOSAT/src/b.rs\tA\tfound=3 listed=3\t", out)
+        self.assertIn(f"2 above the frozen 1, 1 above it at the base {base}, with the base's case "
+                      "(no case of its own)", out)
+        code, out = self.check_rows([b_row(3, 1, "#2: one more")], base)
+        self.assertEqual(code, 0, out)
+
+    def test_a_renamed_file_whose_frozen_rose_fails(self) -> None:
+        base = self.commit_cased()
+        self.rename_a()
+        code, out = self.check_rows([b_row(2, 2, "#1: why")], base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("UNEXPECTED\tncbi-env\tLOSAT/src/b.rs\tA\tfrozen=2 base=1\tLOSAT/src/b.rs:2; "
+                      f"LOSAT/src/b.rs:3\tfrozen rose above its 1 at the base {base}, and the "
+                      "ncbi-env A total of frozen rose from 1 to 2", out)
+
+    def test_a_renamed_files_exemptions_and_owners_rows_follow_it(self) -> None:
+        loop = "fn h() {\n    for b in batches {}\n}\n"
+        owners = "LOSAT/tests/scope_owners.tsv"
+        block = "not-a-site\t{}:Scope\tnot a site\t-\n"
+        write(self.root, owners, SCOPE_OWNERS + block.format("a.rs"))
+        self.src("a.rs", loop)
+        spare = f"{EXEMPT}\t1\tnot query batches"
+        shrink = {"batch-driver": "shrink-only", "scope": "shrink-only"}
+        base = self.commit(tsv([], shrink, [spare]))
+        self.rename_a(loop)
+        moved = spare.replace("a.rs", "b.rs")
+        write(self.root, owners, SCOPE_OWNERS + block.format("b.rs"))
+        code, out = self.against(tsv([], shrink, [moved]), base)
+        self.assertEqual(code, 0, out)  # the exemption takes its 1 loop, as at the base
+        code, out = self.against(tsv([], shrink, [moved.replace("\t1\t", "\t2\t")]), base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("UNEXPECTED\tbatch-driver\tLOSAT/src/b.rs\t#exempt `batches`\tlisted=2 "
+                      "base=1\t-\tbatch-driver is shrink-only: an exemption may not take more", out)
+        # The owners' row left at the old path is an added one.
+        write(self.root, owners, SCOPE_OWNERS + block.format("b.rs") + block.format("a.rs"))
+        code, out = self.against(tsv([], shrink, [moved]), base)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"UNEXPECTED\tscope\t{owners}\tnot-a-site a.rs:Scope\tadded, not at the "
+                      f"base {base}", out)
+        self.assertNotIn("b.rs:Scope", out)
+
+    def test_a_rename_that_git_cannot_diff_exits_2(self) -> None:
+        # An object that the clone lacks (here the base's a.rs, which an inexact rename reads)
+        # stops the check: a rename it missed would fail the moved rows as new ones.
+        base = self.commit_cased()
+        self.rename_a(SITE + "fn g() {}\n")
+        blob = git(self.root, "rev-parse", f"{base}:LOSAT/src/a.rs")
+        (self.root / ".git/objects" / blob[:2] / blob[2:]).unlink()
+        code, out = self.check_rows([b_row(2, 1, "#1: why")], base)
+        self.assertEqual(code, 2, out)
+        self.assertIn(f"owner-site ratchet error: base {base}: the files renamed since it could "
+                      "not be read with git diff-index -M: ", out)
+
+    def test_a_shallow_clone_follows_a_rename(self) -> None:
+        # As in CI: the rename committed, a clone of depth 1, and the base fetched with depth 1.
+        base = self.commit_cased()
+        self.rename_a()
+        self.commit(tsv([b_row(2, 1, "#1: why")]))
+        with tempfile.TemporaryDirectory() as tmp:
+            clone = Path(tmp, "clone")
+            subprocess.run(["git", "clone", "-q", "--depth=1", self.root.as_uri(), str(clone)],
+                           capture_output=True, check=True)
+            code, out = run(clone, None, "--base", base)
+            self.assertEqual(code, 2, out)  # the base is not in the clone yet
+            self.assertIn("fetch it first", out)
+            git(clone, "fetch", "-q", "--no-tags", "--depth=1", "origin", base)
+            code, out = run(clone, None, "--base", base)
+        self.assertEqual(code, 0, out)
 
     def test_a_shallow_clone_with_the_base_fetched_alone(self) -> None:
         # As in CI: a clone of depth 1, and the base commit fetched with depth 1.

@@ -702,3 +702,70 @@ fn a_ranged_subject_of_a_parse_deflines_export_keeps_its_line_and_alignment() {
         assert_eq!(records[3].title, b"sr:5-60");
     }
 }
+
+/// The refusals of a Bioseq that the one writer of queries and subjects (`FastaOstream`) makes
+/// name the part they refuse: a query of the strategy's query set (`render_queries`), a subject
+/// of its subject Bioseqs (`render_subjects`; probe `blastn.more` of line WPUB, 2026-12-21: a
+/// subject with a comment descriptor was refused as "a query's"). A refusal of the letters, which
+/// the formatter's setup of a subject also reads (`check_setup_letters`), names neither, as the
+/// formatter's own map of a Bioseq does not (`seq_vector`).
+#[test]
+fn a_refusal_names_the_query_or_the_subject_it_refuses() {
+    let refusals = |bioseq: &str| {
+        let text = format!("Bioseq-set ::= {{ seq-set {{ seq {{ {bioseq} }} }} }}");
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+        assert!(posts.is_empty(), "{posts:?}");
+        let value = value.unwrap_or_else(|error| panic!("{error:?}"));
+        let set = V::new(named::BIOSEQ_SET, &value);
+        let entry = set
+            .field(member::bioseq_set::SEQ_SET)
+            .item(0)
+            .expect("one entry");
+        let refused = |rendered: Result<Rendered, RenderError>| match rendered {
+            Err(RenderError::Unsupported(part)) => part,
+            other => panic!("{bioseq}: {other:?}"),
+        };
+        (
+            refused(render_queries(set, Text::held())),
+            refused(
+                render_subjects(&[entry.choice().1], false, Text::held())
+                    .map(|(rendered, _)| rendered),
+            ),
+        )
+    };
+    let id = "id { local str \"Subject_1\" }";
+    let raw = "inst { repr raw, mol na, length 4, seq-data iupacna \"ACGT\" }";
+    for (bioseq, query, subject) in [
+        (
+            format!("{id}, descr {{ comment \"c\" }}, {raw}"),
+            "a query's comment descriptor",
+            "a subject's comment descriptor",
+        ),
+        (
+            format!("{id}, descr {{ user {{ type str \"Other\", data {{ }} }} }}, {raw}"),
+            "a query's user object of type Other",
+            "a subject's user object of type Other",
+        ),
+        (
+            format!("{id}, inst {{ repr map, mol na, length 4 }}"),
+            "a segmented or map query Bioseq without a title",
+            "a segmented or map subject Bioseq without a title",
+        ),
+        (
+            format!("id {{ giim {{ id 5 }} }}, {raw}"),
+            "a giim Seq-id of a query",
+            "a giim Seq-id of a subject",
+        ),
+        (
+            format!("{id}, descr {{ title \"t\" }}, inst {{ repr seg, mol na, length 4, ext seg {{ }} }}"),
+            "a Bioseq made of other Bioseqs (seg, ref or a delta's location)",
+            "a Bioseq made of other Bioseqs (seg, ref or a delta's location)",
+        ),
+    ] {
+        assert_eq!(
+            refusals(&bioseq),
+            (query.to_string(), subject.to_string()),
+            "{bioseq}"
+        );
+    }
+}

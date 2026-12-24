@@ -13,13 +13,16 @@ use losat::api::{run, run_collect, run_to_file, validate, Error, Inputs, Program
 
 /// The rows `C.<program>.from.<program>` of `import_cases.tsv` that exit 0 (alone and with the
 /// command line's options).
-const C_ROWS: usize = 51;
+const C_ROWS: usize = 52;
 
 /// The rows `Y.<program>.imp.*`: strategies whose `HitlistSize` (600) the formatting handler keeps.
 const Y_ROWS: usize = 33;
 
 /// The rows `I.*.f11` and `B.*.f11` whose options give no input.
-const F11_ROWS: usize = 37;
+const F11_ROWS: usize = 38;
+
+/// The rows `D.*` whose options give no input: three of each program.
+const D_ROWS: usize = 15;
 
 /// The rows `O.*.only.*`: errors of the arguments of a command line that gives the strategy file
 /// and no input.
@@ -202,10 +205,11 @@ fn a_kept_hit_list_size_leaves_the_formatting_options_of_each_format() {
 /// to the defline's id, and a strategy's subject Bioseqs as the strategy holds them, their
 /// `DefLine` the line that NCBI's reader read, also under `-parse_deflines`
 /// (`I.<program>.sub.pd.f11`, `I.blastn.sub_odd.*`), and those that NCBI's reader read with
-/// `-parse_deflines` from a first word with a range with their Seq-hist alignment, with and
-/// without `-parse_deflines` (`I.<program>.sub_range.*`; line RG-XT unit U11, review RVU11 F1),
-/// where the strategy's Bioseq holds one: NCBI's exports of one line without and with
-/// `-parse_deflines` give the same `DefLine` and title (`I.blastn.sub_tab*.*`, review RVU11C F3).
+/// `-parse_deflines` from a first word with a range with their Seq-hist alignment, with and without
+/// `-parse_deflines` (`I.<program>.sub_range.*`; line RG-XT unit U11, review RVU11 F1), where the
+/// strategy's Bioseq holds one: NCBI's exports of one line without and with `-parse_deflines` give
+/// the same `DefLine` and title (`I.blastn.sub_tab*.*`, review RVU11C F3). A strategy's empty taxid
+/// list stays in the archive's program options (`I.blastn.seqidlist.f11`).
 #[test]
 fn the_archive_of_an_imported_run_holds_its_warnings() {
     let rows: Vec<Row> = rows_named(|name| name.starts_with("I.") || name.starts_with("B."))
@@ -230,9 +234,24 @@ fn the_archive_of_an_imported_run_holds_its_warnings() {
         "I.blastn.sub_tab.pd.f11",
         "I.blastn.sub_tab_pd.f11",
         "I.blastn.sub_tab_pd.pd.f11",
+        "I.blastn.seqidlist.f11",
     ] {
         assert!(rows.iter().any(|row| row.name == name), "{name}");
     }
+    let failed = differing(&rows, &[]);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The archive (outfmt 11) of an imported run lists the strategy's subject Bioseqs as the file has
+/// them (their ids, descriptors and letter coding), with `-parse_deflines` too (the rows `D.*`
+/// that name no `-query`, an input of the library's call).
+#[test]
+fn the_archive_of_an_imported_run_holds_the_strategys_subjects() {
+    let rows: Vec<Row> = rows_named(|name| name.starts_with("D."))
+        .into_iter()
+        .filter(|row| !row.options.iter().any(|word| word == "-query"))
+        .collect();
+    assert_eq!(rows.len(), D_ROWS, "the rows D.*");
     let failed = differing(&rows, &[]);
     assert!(failed.is_empty(), "{failed:#?}");
 }

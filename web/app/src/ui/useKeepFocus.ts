@@ -15,8 +15,9 @@ interface KeepOptions {
 
 /**
  * Calls `lost` after an update of the component that dropped the focus from `within` (its element, as a template ref)
- * to the page's body, or left it on a control that the update made disabled. A component whose focus goes back to one of several places says, as the update starts, where the
- * focus is (`within` as a function of the focused element; undefined: not in the component), and `lost` gets that.
+ * to the page's body, or left it on a control that the update made disabled. A component whose focus goes back to one
+ * of several places says, as the update starts, where the focus is (`within` as a function of the focused element;
+ * undefined: not in the component), and `lost` gets that.
  */
 export function useKeepFocus(within: Readonly<Ref<HTMLElement | null | undefined>>, lost: () => void, options?: KeepOptions): void;
 export function useKeepFocus<Held>(within: (focus: Element) => Held | undefined, lost: (held: Held) => void, options?: KeepOptions): void;

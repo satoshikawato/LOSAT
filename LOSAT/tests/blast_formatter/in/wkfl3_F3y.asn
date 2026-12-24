@@ -6,11 +6,11 @@ Blast4-archive ::= {
       service "plain",
       queries seq-loc-list {
         whole genbank {
-            name "AB12"
-          },
+          name "AB12"
+        },
         whole pir {
-            accession "AB12"
-          }
+          accession "AB12"
+        }
       },
       subject sequences {
         {
@@ -205,8 +205,8 @@ Blast4-archive ::= {
       service "plain",
       queries seq-loc-list {
         whole pir {
-            accession "AB12"
-          }
+          accession "AB12"
+        }
       },
       subject sequences {
         {

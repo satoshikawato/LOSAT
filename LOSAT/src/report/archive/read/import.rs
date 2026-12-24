@@ -712,8 +712,7 @@ pub(crate) struct ImportRun {
     /// `-query` (`open_query`).
     pub(crate) queries: Option<std::sync::Arc<StrategyText>>,
     /// The strategy's subject Bioseqs as FASTA text (`queries::render_subjects`), read in place
-    /// of `-subject` and named in no report (`User specified sequence set.`), with the lines that
-    /// their records keep (`StrategyText::kept_lines`).
+    /// of `-subject` and named in no report (`User specified sequence set.`).
     pub(crate) subjects: Option<std::sync::Arc<StrategyText>>,
     /// The strategy's subject Bioseqs as read, for the archive's request
     /// (`archive::ArchiveRequest::subjects`), where the run may write one (`import_into`).
@@ -880,15 +879,9 @@ impl ImportRun {
 /// temporary file at the import and reads the queries from it), whose handle each open reads from
 /// its start, or the bytes, which a caller that reads records from bytes (the library API and
 /// LOSAT Web) takes (`take`), and which a first open writes to such a file. A run holds no copy of
-/// the text beside the file, as the command line's `-query` holds none beside its file. The
-/// subjects' text comes with the lines that their records keep (`queries::render_subjects`), which
-/// every open gives its reader (`InputFile::with_kept_lines`) and a caller of the bytes takes
-/// (`kept_lines`).
+/// the text beside the file, as the command line's `-query` holds none beside its file.
 #[derive(Debug)]
-pub(crate) struct StrategyText(
-    std::sync::Mutex<Held>,
-    Option<crate::blastinput::fasta_reader::KeptLines>,
-);
+pub(crate) struct StrategyText(std::sync::Mutex<Held>);
 
 /// Where a [`StrategyText`] is.
 #[derive(Debug)]
@@ -900,30 +893,15 @@ enum Held {
 }
 
 impl StrategyText {
-    /// The text `text`, whose records keep `lines` in place of their deflines as read.
-    pub(crate) fn new(
-        text: Rendered,
-        lines: Option<crate::blastinput::fasta_reader::KeptLines>,
-    ) -> Self {
-        Self(
-            std::sync::Mutex::new(match text {
-                Rendered::Bytes(bytes) => Held::Text(bytes),
-                Rendered::File(file) => Held::File(file),
-            }),
-            lines,
-        )
-    }
-
-    /// The lines that the records of the text keep in place of their deflines as read
-    /// (`fasta_reader::FastaInputSource::keep_lines`), for a caller that reads them from the bytes
-    /// (`take`).
-    pub(crate) fn kept_lines(&self) -> Option<crate::blastinput::fasta_reader::KeptLines> {
-        self.1.clone()
+    pub(crate) fn new(text: Rendered) -> Self {
+        Self(std::sync::Mutex::new(match text {
+            Rendered::Bytes(bytes) => Held::Text(bytes),
+            Rendered::File(file) => Held::File(file),
+        }))
     }
 
     /// The text as an input file of the run (`role`: `query` or `subject`), positioned at its
-    /// start, with the lines that its records keep: the first open writes the text to the
-    /// temporary file and drops it.
+    /// start: the first open writes the text to the temporary file and drops it.
     pub(crate) fn open(&self, role: &str) -> Result<crate::blastinput::input_files::InputFile> {
         let mut held = self
             .0
@@ -937,8 +915,7 @@ impl StrategyText {
             Held::File(file) => {
                 let mut copy = file.try_clone()?;
                 copy.seek(std::io::SeekFrom::Start(0))?;
-                Ok(crate::blastinput::input_files::InputFile::from(copy)
-                    .with_kept_lines(self.kept_lines()))
+                Ok(crate::blastinput::input_files::InputFile::from(copy))
             }
             Held::Text(_) | Held::Taken => {
                 anyhow::bail!("the search strategy's {role} sequences were taken as records")
@@ -1021,14 +998,14 @@ impl Start {
                     .iter()
                     .map(|bioseq| V::new(named::BIOSEQ, bioseq))
                     .collect();
-                let (text, lines) = super::queries::render_subjects(
+                let text = super::queries::render_subjects(
                     &values,
                     parse_deflines,
                     strategy_text(self.imported.to_files, "subject")?,
                 )
                 .map_err(|error| render_error(error, program))?;
                 subject_bioseqs = archive.then(|| std::sync::Arc::new(std::mem::take(bioseqs)));
-                Some(std::sync::Arc::new(StrategyText::new(text, lines)))
+                Some(std::sync::Arc::new(StrategyText::new(text)))
             }
             _ => None,
         };
@@ -1039,7 +1016,7 @@ impl Start {
                 .imported
                 .queries
                 .take()
-                .map(|text| std::sync::Arc::new(StrategyText::new(text, None))),
+                .map(|text| std::sync::Arc::new(StrategyText::new(text))),
             subjects,
             subject_bioseqs,
             warnings: self.imported.warnings.clone(),

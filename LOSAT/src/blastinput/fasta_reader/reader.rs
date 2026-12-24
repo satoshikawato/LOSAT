@@ -381,11 +381,6 @@ pub(crate) struct FastaReader<R: Read> {
     /// The defline line as read, kept when the configuration asks for it
     /// (`ReaderConfig::keep_defline`).
     defline: Vec<u8>,
-    /// The lines that the records keep in place of their deflines as read (`keep_lines`), the
-    /// one of index `deflines_read` for the record whose defline is read next.
-    kept_lines: Option<super::KeptLines>,
-    /// The deflines read so far (records begun).
-    deflines_read: usize,
     /// Whether the Bioseq of the record whose defline was read last holds a Seq-hist alignment
     /// (`UncutSource::hist`), when the deflines are kept; the record takes it.
     hist: bool,
@@ -423,8 +418,6 @@ impl<R: Read> FastaReader<R> {
             id_scope: None,
             believed_written: Vec::new(),
             defline: Vec::new(),
-            kept_lines: None,
-            deflines_read: 0,
             hist: false,
             bad_positions: Vec::new(),
             x_pack: false,
@@ -453,19 +446,6 @@ impl<R: Read> FastaReader<R> {
         id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     ) {
         self.id_scope = id_scope.map(|scope| (scope, Box::new([0; 4096])));
-    }
-
-    /// The lines that the records read from now on keep in place of their deflines as read, the
-    /// first for the next record (`FastaInputSource::keep_lines`).
-    pub(crate) fn keep_lines(&mut self, lines: Option<super::KeptLines>) {
-        self.kept_lines = lines;
-        self.deflines_read = 0;
-    }
-
-    /// The line of `kept` that the record of the `at`-th defline read (from 0) keeps in place of
-    /// that defline, with the mark of its Bioseq's Seq-hist alignment; `None` where it keeps its own.
-    fn kept_line(kept: &Option<super::KeptLines>, at: usize) -> Option<&super::KeptLine> {
-        kept.as_ref()?.get(at)
     }
 
     /// EXPERIMENT (LOSAT_X_BNQPACK): pack the letters of the nucleotide records read from now on.
@@ -666,16 +646,11 @@ impl<R: Read> FastaReader<R> {
     /// The `CFastaReader` user object with the raw defline is not output.
     fn parse_def_line(&mut self, defline: &[u8]) {
         self.titles.clear();
-        let at = self.deflines_read;
-        self.deflines_read += 1;
-        let kept = Self::kept_line(&self.kept_lines, at);
-        // A reader without the ids makes no Seq-hist alignment (`fNoParseID`): only a kept line's
-        // Bioseq holds one.
-        self.hist = self.config.keep_defline && kept.is_some_and(|kept| kept.hist);
+        // A reader without the ids makes no Seq-hist alignment (`fNoParseID`).
+        self.hist = false;
         if self.config.keep_defline {
             self.defline.clear();
-            self.defline
-                .extend_from_slice(kept.map_or(defline, |kept| &kept.line[..]));
+            self.defline.extend_from_slice(defline);
         }
         if let Some(text) = plain_title(defline) {
             self.titles.push(LineText {
@@ -693,15 +668,10 @@ impl<R: Read> FastaReader<R> {
             BelievedIds,
         };
         self.titles.clear();
-        let at = self.deflines_read;
-        self.deflines_read += 1;
-        let kept = Self::kept_line(&self.kept_lines, at);
-        let kept_hist = kept.map(|kept| kept.hist);
         self.hist = false;
         if self.config.keep_defline {
             self.defline.clear();
-            self.defline
-                .extend_from_slice(kept.map_or(defline, |kept| &kept.line[..]));
+            self.defline.extend_from_slice(defline);
         }
         let line_number = self.line_number();
         let mut written = Ok(());
@@ -732,8 +702,8 @@ impl<R: Read> FastaReader<R> {
         self.believed_molecule = named_molecule(&parsed.ids);
         // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:633-641
         // The ids of a first word with a range give way to a generated id and the Seq-hist
-        // alignment to them; a kept line's Bioseq holds one where it does, whatever the line read.
-        self.hist = self.config.keep_defline && kept_hist.unwrap_or(parsed.range.is_some());
+        // alignment to them.
+        self.hist = self.config.keep_defline && parsed.range.is_some();
         let written_ids = !parsed.ids.is_empty() && parsed.range.is_none();
         self.believed_written.clear();
         if self.id_scope.is_some() && written_ids {

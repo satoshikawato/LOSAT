@@ -484,16 +484,6 @@ impl<'a> Bioseq<'a> {
             .int()
     }
 
-    /// Whether `inst` holds a `hist` (`Seq-inst.hist`): for a Bioseq of NCBI's FASTA reader, the
-    /// Seq-hist alignment of a first word with a range read as Seq-ids (`CFastaReader::
-    /// PostProcessIDs`).
-    pub(crate) fn has_hist(self) -> bool {
-        self.0
-            .field(member::bioseq::INST)
-            .get(member::seq_inst::HIST)
-            .is_some()
-    }
-
     /// `inst.length`, when set.
     pub(crate) fn length(self) -> Option<i64> {
         self.0

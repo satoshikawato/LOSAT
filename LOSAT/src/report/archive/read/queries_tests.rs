@@ -429,13 +429,13 @@ fn the_setup_reads_a_subject_whole_and_a_row_its_letters() {
 }
 
 /// The subject Bioseqs of a strategy are read from the lines that NCBI's reader made them from
-/// (their `DefLine`, as NCBI's archive of the import writes them whole): a title with `>` keeps it,
-/// the line keeps its control byte and its spaces at the end, and with `-parse_deflines` the
-/// records keep those lines in place of the `lcl|Subject_N` lines that their ids are read from
-/// (NCBI BLAST+ 2.17.0, official build, probe U11C of line RG-XT 2026-12-23: a strategy exported
-/// from these deflines and imported with `-outfmt 11` and `-parse_deflines -outfmt 11`). A Bioseq
-/// without a `DefLine`, or whose `DefLine` does not give its title, is written as `CFastaOstream`
-/// writes it, and keeps the line read.
+/// (their `DefLine`): a title with `>` keeps it, the line keeps its control byte and its spaces at
+/// the end, and with `-parse_deflines` the text of the line follows `lcl|Subject_N`, from which the
+/// reader reads the ids (NCBI BLAST+ 2.17.0, official build, probe U11C of line RG-XT 2026-12-23: a
+/// strategy exported from these deflines, whose reports show NCBI's `>`). A Bioseq without a
+/// `DefLine`, or whose `DefLine` does not give its title, is written as `CFastaOstream` writes it.
+/// The archive of the import writes the Bioseqs themselves (`archive::ArchiveRequest::subjects`,
+/// rows `I.<program>.sub.pd.f11` and `I.blastn.sub_odd.*`), not these records.
 #[test]
 fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
     use crate::seqid::model::{ObjectId, ParsedSeqId};
@@ -478,20 +478,13 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
         .map(|entry| entry.choice().1)
         .collect();
     let lines = |parse_deflines: bool| {
-        let (rendered, kept) =
-            render_subjects(&bioseqs, parse_deflines, Text::held()).expect("the subjects");
-        let kept: Option<Vec<Vec<u8>>> = kept.map(|kept| {
-            // No Bioseq here holds a Seq-hist alignment.
-            assert!(kept.iter().all(|line| !line.hist), "{kept:?}");
-            kept.iter().map(|line| line.line.to_vec()).collect()
-        });
-        (bytes(rendered), kept)
+        bytes(render_subjects(&bioseqs, parse_deflines, Text::held()).expect("the subjects"))
     };
     let own = [
         &b">sn1 a->b, back\\slash and \"q\"  "[..],
         b">sn2 tab\there > beta",
     ];
-    let (text, kept) = lines(false);
+    let text = lines(false);
     assert_eq!(
         String::from_utf8_lossy(&text),
         format!(
@@ -500,8 +493,7 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
             String::from_utf8_lossy(own[1])
         )
     );
-    assert_eq!(kept, None);
-    let (text, kept) = lines(true);
+    let text = lines(true);
     assert_eq!(
         String::from_utf8_lossy(&text),
         ">lcl|Subject_1 sn1 a->b, back\\slash and \"q\"  \nACGT\n\
@@ -511,53 +503,25 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
          >lcl|Subject_5 sn5 aqb\nACGT\n\
          >lcl|Subject_6 sn6 a\nACGT\n"
     );
-    assert_eq!(
-        kept,
-        Some(vec![
-            own[0].to_vec(),
-            own[1].to_vec(),
-            b">lcl|Subject_3 sn3 a_c".to_vec(),
-            b">lcl|Subject_4 sn4 its own".to_vec(),
-            b">lcl|Subject_5 sn5 aqb".to_vec(),
-            b">lcl|Subject_6 sn6 a".to_vec(),
-        ])
-    );
-    // The reader gives each record the line it keeps, its id and title from the line read.
+    // The reader reads each record's id and title from the line written for it.
     let mut source = crate::blastinput::fasta_reader::FastaInputSource::from_bytes(
         &text,
         crate::blastinput::fasta_reader::ReaderConfig::subject("BLASTN", false, false)
             .with_defline(true)
             .with_parse_deflines(true),
     );
-    source.keep_lines(kept.map(|kept| {
-        kept.into_iter()
-            .map(|line| crate::blastinput::fasta_reader::KeptLine {
-                line: line.into_boxed_slice(),
-                hist: false,
-            })
-            .collect::<Vec<_>>()
-            .into()
-    }));
     let records = crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(()))
         .expect("the records");
-    let read: Vec<(Option<&[ParsedSeqId]>, &[u8], &[u8])> = records
+    let read: Vec<(Option<&[ParsedSeqId]>, &[u8])> = records
         .iter()
-        .map(|record| {
-            (
-                record.believed().map(|ids| &ids.ids[..]),
-                &record.title[..],
-                record.archive_defline().unwrap_or_default(),
-            )
-        })
+        .map(|record| (record.believed().map(|ids| &ids.ids[..]), &record.title[..]))
         .collect();
     assert_eq!(read.len(), 6);
     assert_eq!(read[0].1, b"sn1 a->b, back\\slash and \"q\"");
-    assert_eq!(read[0].2, own[0]);
     assert_eq!(read[1].1, b"sn2 tab");
-    assert_eq!(read[1].2, own[1]);
-    assert_eq!(read[2].2, b">lcl|Subject_3 sn3 a_c");
-    // Every record's ids are those of its `lcl|Subject_N` line, also where it keeps its own line.
-    for (at, (ids, _, _)) in read.iter().enumerate() {
+    assert_eq!(read[2].1, b"sn3 a_c");
+    // Every record's ids are those of its `lcl|Subject_N` line.
+    for (at, (ids, _)) in read.iter().enumerate() {
         let subject = format!("Subject_{}", at + 1).into_bytes();
         assert_eq!(
             *ids,
@@ -570,19 +534,18 @@ fn a_strategys_subject_is_read_from_the_line_its_bioseq_was_read_from() {
 /// The subject Bioseqs of a strategy that NCBI's reader read with `-parse_deflines` from first
 /// words with a range (NCBI BLAST+ 2.17.0's export of `blastn -subject <file> -parse_deflines`,
 /// probe U11E of line RG-XT, 2026-12-24): each has the generated id `Subject_N`, the title after
-/// the first word, its line as `DefLine`, and the Seq-hist alignment to the line's id, which NCBI's
-/// archive of the import holds as the strategy does. The import reads each from the text whose
-/// title is the Bioseq's, with and without `-parse_deflines`, and its record keeps the Bioseq's
-/// line and the mark of its alignment, from which the archive's Bioseq writer gives NCBI's
-/// alignment again (review RVU11 F1: the line was not taken as the Bioseq's, so the record read
-/// `CFastaOstream`'s title, kept another line and wrote no alignment). Whether the Bioseq holds one
-/// is its own (review RVU11C F3, probe RVU11C of `>sr:5-60<TAB>sr:5-60`): NCBI's exports of that
-/// line with and without `-parse_deflines` give the same `DefLine` and title, and only the first an
-/// alignment, which the import of each writes or does not.
+/// the first word, its line as `DefLine`, and the Seq-hist alignment to the line's id. The import
+/// reads each from the text whose title is the Bioseq's, with and without `-parse_deflines` (review
+/// RVU11 F1: the line was not taken as the Bioseq's, so the record read `CFastaOstream`'s title).
+/// The records read from that text are not marked: the archive writes the Bioseqs themselves
+/// (`archive::ArchiveRequest::subjects`, `writer::write_read`), each with the alignment where the
+/// strategy's Bioseq holds one and only there (review RVU11C F3, probe RVU11C of
+/// `>sr:5-60<TAB>sr:5-60`: NCBI's exports of that line with and without `-parse_deflines` give the
+/// same `DefLine` and title, and only the first an alignment; rows `I.<program>.sub_range.*`,
+/// `I.blastn.sub_tab*.*`).
 #[test]
-fn a_ranged_subject_of_a_parse_deflines_export_keeps_its_line_and_alignment() {
+fn a_ranged_subject_of_a_parse_deflines_export_is_read_from_its_line() {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-    use crate::report::archive::requests::RequestRecord;
     // The Seq-hist alignment of NCBI's reader (`xCreateAlignment`) of the id `old` with the 0-based
     // start `start` and the length `len` (the minus strand: `strands`).
     let hist = |n: usize, old: &str, start: u32, len: u32, minus: bool| {
@@ -623,12 +586,6 @@ fn a_ranged_subject_of_a_parse_deflines_export_keeps_its_line_and_alignment() {
         .items()
         .map(|entry| entry.choice().1)
         .collect();
-    let own = [
-        &b">sn1:20-50 a->b x"[..],
-        b">sn2:c60-30",
-        b">sr:5-60\tsr:5-60",
-        b">sr:5-60\tsr:5-60",
-    ];
     let alignments = [
         Some(
             r#"hist{assembly{{typepartial,dim2,segsdenseg{dim2,numseg1,ids{localstr"Subject_1",localstr"sn1"},starts{0,19},lens{31}}}}}"#,
@@ -641,6 +598,18 @@ fn a_ranged_subject_of_a_parse_deflines_export_keeps_its_line_and_alignment() {
         ),
         None,
     ];
+    // The archive's subjects: the Bioseqs as the strategy holds them.
+    for (at, bioseq) in bioseqs.iter().enumerate() {
+        let mut buf = Vec::new();
+        let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut buf);
+        crate::report::archive::writer::write_read(&mut enc, *bioseq, &mut |_| {});
+        assert_eq!(enc.error(), None);
+        let written: String = String::from_utf8(buf).unwrap().split_whitespace().collect();
+        match alignments[at] {
+            Some(alignment) => assert!(written.contains(alignment), "{at}: {written}"),
+            None => assert!(!written.contains("hist{"), "{at}: {written}"),
+        }
+    }
     for (parse_deflines, read_text) in [
         (
             false,
@@ -652,49 +621,20 @@ fn a_ranged_subject_of_a_parse_deflines_export_keeps_its_line_and_alignment() {
              >lcl|Subject_3 sr:5-60\tsr:5-60\nACGT\n>lcl|Subject_4 sr:5-60\tsr:5-60\nACGT\n",
         ),
     ] {
-        let (rendered, kept) =
-            render_subjects(&bioseqs, parse_deflines, Text::held()).expect("the subjects");
-        let rendered = bytes(rendered);
+        let rendered =
+            bytes(render_subjects(&bioseqs, parse_deflines, Text::held()).expect("the subjects"));
         assert_eq!(String::from_utf8_lossy(&rendered), read_text);
-        let kept = kept.expect("the lines the records keep");
-        assert_eq!(
-            kept.iter()
-                .map(|line| (&line.line[..], line.hist))
-                .collect::<Vec<_>>(),
-            [
-                (own[0], true),
-                (own[1], true),
-                (own[2], true),
-                (own[3], false)
-            ]
-        );
         let mut source = FastaInputSource::from_bytes(
             &rendered,
             ReaderConfig::subject("BLASTN", false, false)
                 .with_defline(true)
                 .with_parse_deflines(parse_deflines),
         );
-        source.keep_lines(Some(kept));
         let records = read_all(&mut source, &mut |_| Ok(())).expect("the records");
         assert_eq!(records.len(), 4);
         for (at, record) in records.iter().enumerate() {
             assert_eq!(record.local_id, format!("Subject_{}", at + 1));
-            assert_eq!(record.archive_defline(), Some(own[at]));
-            let mut buf = Vec::new();
-            let mut enc = crate::report::serial::asn_text::AsnTextEncoder::new(&mut buf);
-            crate::report::archive::bioseq::write_bioseq(&mut enc, &record.bioseq(false));
-            assert_eq!(enc.error(), None);
-            let written: String = String::from_utf8(buf).unwrap().split_whitespace().collect();
-            match alignments[at] {
-                Some(alignment) => assert!(
-                    written.contains(alignment),
-                    "{parse_deflines} {at}: {written}"
-                ),
-                None => assert!(
-                    !written.contains("hist{"),
-                    "{parse_deflines} {at}: {written}"
-                ),
-            }
+            assert!(!record.archive_hist(), "{parse_deflines} {at}");
         }
         assert_eq!(records[0].title, b"a->b x");
         assert_eq!(records[1].title, b"");

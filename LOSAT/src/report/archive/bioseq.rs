@@ -38,7 +38,7 @@ pub struct BioseqInput<'a> {
     pub protein: bool,
     /// Whether the Bioseq holds the Seq-hist alignment of `defline`'s first word, as the reader
     /// marked the record (`fasta_reader::UncutSource::hist`): one read with the ids from a first
-    /// word with a range, or an imported strategy's subject Bioseq that holds one.
+    /// word with a range.
     pub hist: bool,
 }
 

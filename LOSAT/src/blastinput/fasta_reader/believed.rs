@@ -499,9 +499,9 @@ pub struct RangeHist {
 /// where it is not. Whether a Bioseq holds one is not read from its line: a reader without the ids
 /// (`fNoParseID`) makes none from the same line, and the title does not tell the two readings
 /// apart (`>x:10-40<TAB>x:10-40` gives the title `x:10-40` to both). The reader marks the records
-/// whose Bioseqs hold one (`UncutSource::hist`, also an imported strategy's subject Bioseq that
-/// does, `KeptLine::hist`), and the Bioseq writer of the archive and the strategy calls this for
-/// those with the kept defline (`report::archive::bioseq::write_bioseq`).
+/// whose Bioseqs hold one as it reads them (`UncutSource::hist`), and the Bioseq writer of the
+/// archive and the strategy calls this for those with the kept defline
+/// (`report::archive::bioseq::write_bioseq`).
 pub(crate) fn range_hist(defline: &[u8], protein: bool) -> Option<RangeHist> {
     let parsed = parse_believed_defline(defline, protein, "", 0, &mut |_| {}).ok()?;
     let (start, end) = parsed.range?;

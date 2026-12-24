@@ -21,7 +21,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Seek, Write};
 
-use crate::blastinput::fasta_reader::{KeptLine, KeptLines};
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::defline::bioseq_facts;
 use crate::report::defline::generate_bioseq_defline;
@@ -145,33 +144,22 @@ pub fn render_queries(set: V<'_>, mut text: Text) -> Result<Rendered, RenderErro
 const WIDTH: u32 = 70;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:354-367
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:661-679
 /// The subject Bioseqs of a strategy (`s_ImportSubjects`: each Bioseq searched whole under its
-/// own id and title, and the archive's request holds it as it is, `x_Process_Subject`) as the
-/// FASTA text from which the program's `-subject` reader makes the same records: the Bioseq `i`
-/// (from 0) must have the one local id `Subject_N`, N one more than `i`, that NCBI's reader gives
-/// a subject in place of the defline's ids (NCBI's own exports: without `-parse_deflines`, and with
-/// it for a first word with a range). Its definition line is `>` and the text of the line that
-/// NCBI's reader made the Bioseq from (`own_line`) whose title is the Bioseq's (from the `>`, or
-/// from after the first word where that reader read it as ids), else `>` and its title as
-/// `CFastaOstream` writes it; with `parse_deflines`, `lcl|Subject_<i + 1>` before that text (the
-/// reader parses the id). The records keep the Bioseqs' own lines where they read others, as the
-/// archive's `DefLine`, and the mark of a Bioseq that holds a Seq-hist alignment (`Seq-inst.hist`,
-/// which NCBI's reader makes from a first word with a range read as ids) with its own line, from
-/// which the Bioseq writer gives that alignment (`KeptLine::hist`, `believed::range_hist`): the
-/// [`KeptLines`] returned, the line read where a Bioseq has no own line, `None` where every record
-/// reads its own line and no Bioseq holds an alignment. Whether a Bioseq holds one is its own: the
-/// line and the title do not tell it (NCBI's export of `>x:10-40<TAB>x:10-40` without
-/// `-parse_deflines` has the line and the title of the export with it, and no alignment). Other ids
-/// are not modelled. The text goes into `text`.
+/// own id and title) as the FASTA text from which the program's `-subject` reader makes the same
+/// records: the Bioseq `i` (from 0) must have the one local id `Subject_N`, N one more than `i`,
+/// that NCBI's reader gives a subject in place of the defline's ids (NCBI's own exports: without
+/// `-parse_deflines`, and with it for a first word with a range). Its definition line is `>` and
+/// the text of the line that NCBI's reader made the Bioseq from (`own_line`) whose title is the
+/// Bioseq's (from the `>`, or from after the first word where that reader read it as ids), else
+/// `>` and its title as `CFastaOstream` writes it; with `parse_deflines`, `lcl|Subject_<i + 1>`
+/// before that text (the reader parses the id). The archive of the run writes the Bioseqs
+/// themselves, as the strategy holds them (`archive::ArchiveRequest::subjects`), not the records
+/// read from this text. Other ids are not modelled. The text goes into `text`.
 pub fn render_subjects(
     bioseqs: &[V<'_>],
     parse_deflines: bool,
     mut text: Text,
-) -> Result<(Rendered, Option<KeptLines>), RenderError> {
-    // The lines the records keep, and whether one of them is not the line read or holds a mark.
-    let mut kept: Vec<KeptLine> = Vec::new();
-    let mut differs = false;
+) -> Result<Rendered, RenderError> {
     let mut line = Vec::new();
     for (index, value) in bioseqs.iter().enumerate() {
         let bioseq = Bioseq::of(*value);
@@ -184,9 +172,8 @@ pub fn render_subjects(
             .strip_prefix(id.as_bytes())
             .filter(|rest| matches!(rest.first(), Some(b' ' | b'\n')));
         if let Some(written) = written {
-            let own = own_line(bioseq);
             line.clear();
-            match (&own, parse_deflines) {
+            match (own_line(bioseq), parse_deflines) {
                 (Some(own), false) => {
                     line.push(b'>');
                     line.extend_from_slice(&own.line[own.title_at..]);
@@ -208,13 +195,6 @@ pub fn render_subjects(
                     line.pop();
                 }
             }
-            let own = own.map(|own| own.line);
-            let hist = own.is_some() && bioseq.has_hist();
-            differs |= hist || own.as_ref().is_some_and(|own| *own != line);
-            kept.push(KeptLine {
-                line: own.unwrap_or_else(|| line.clone()).into_boxed_slice(),
-                hist,
-            });
             text.extend(&line)?;
             text.extend(b"\n")?;
         }
@@ -227,8 +207,7 @@ pub fn render_subjects(
             ));
         }
     }
-    let kept = differs.then(|| KeptLines::from(kept));
-    Ok((text.finish()?, kept))
+    text.finish()
 }
 
 /// The line that NCBI's FASTA reader made a Bioseq from (`own_line`), and where in it the text

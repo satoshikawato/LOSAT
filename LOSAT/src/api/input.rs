@@ -583,15 +583,6 @@ pub fn read_search_inputs(
         };
         let mut source = FastaInputSource::from_bytes(bytes, config);
         source.set_id_scope(scope.clone());
-        if role == Role::Subject {
-            // The subjects of an imported strategy keep their Bioseqs' lines, as the command
-            // line's reader of them does (`StrategyText::open`).
-            source.keep_lines(
-                super::strategy::import_run(command)
-                    .and_then(|run| run.subjects.as_ref())
-                    .and_then(|text| text.kept_lines()),
-            );
-        }
         source
     };
     let subject = read_source(source(Role::Subject, subject), Role::Subject)?;

@@ -28,21 +28,6 @@ use stream::LineReader;
 // The record and its public methods: `crate::record` (documented as `api::FastaRecord`).
 pub use crate::record::FastaRecord;
 
-/// The lines that the records of an input keep in place of their deflines as read, one a record
-/// in their order (`FastaInputSource::keep_lines`): those of an imported strategy's subject
-/// Bioseqs (`report::archive::read::queries::render_subjects`).
-pub type KeptLines = std::sync::Arc<[KeptLine]>;
-
-/// The line that a record keeps in place of its defline as read ([`KeptLines`]), and whether its
-/// Bioseq holds the Seq-hist alignment of that line's first word (`UncutSource::hist`): an
-/// imported strategy's subject Bioseq that holds one (`Seq-inst.hist`), whatever the line that its
-/// record is read from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct KeptLine {
-    pub line: Box<[u8]>,
-    pub hist: bool,
-}
-
 /// How an input is read: the molecule, the role's local ID prefix and whether the data
 /// loaders are configured (the Seq-id path of `CBlastInputReader`).
 #[derive(Clone, Copy, Debug)]
@@ -238,9 +223,7 @@ pub struct UncutSource {
     /// read the defline's first word as Seq-ids with a range (`CFastaReader::PostProcessIDs`),
     /// which the Bioseq writer of the archive and the strategy gives from the kept defline
     /// (`believed::range_hist`, `report::archive::bioseq::write_bioseq`). The reader that keeps the
-    /// defline sets it as the record's Bioseq was read: for such a line read under
-    /// `-parse_deflines`, and for an imported strategy's subject Bioseq that holds such an alignment
-    /// (`KeptLine::hist`), whatever the line its record is read from. A line read without the ids
+    /// defline sets it as it reads such a line under `-parse_deflines`. A line read without the ids
     /// gives none, whatever its first word, as NCBI's reader gives none (`fNoParseID`). A query
     /// whose ids repeat an earlier record's takes that record's (`RecordSource::set_hist`,
     /// `query_batch::RepeatQuery::set_up_source_of`): the archive writes the earlier record's
@@ -887,17 +870,11 @@ impl FastaInputSource<crate::blastinput::input_files::InputFile> {
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:291-300
     /// `GetConvertGapsToNs` is set only by the mapper (magicblast).
-    /// The records of an input that holds lines for them to keep (an imported strategy's subjects,
-    /// `InputFile::with_kept_lines`) keep those (`keep_lines`).
     pub fn from_file(
         file: impl Into<crate::blastinput::input_files::InputFile>,
         config: ReaderConfig,
     ) -> Self {
-        let mut file = file.into();
-        let lines = file.take_kept_lines();
-        let mut source = Self::from_stream(FastaStream::from_file(file), config);
-        source.keep_lines(lines);
-        source
+        Self::from_stream(FastaStream::from_file(file), config)
     }
 }
 
@@ -1009,19 +986,6 @@ impl<R: Read> FastaInputSource<R> {
         id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     ) {
         self.reader.set_id_scope(id_scope);
-    }
-
-    // No NCBI counterpart: NCBI searches an imported strategy's subject Bioseqs as they are
-    // (`s_ImportSubjects`); LOSAT reads them from their FASTA text
-    // (`report::archive::read::queries::render_subjects`), whose deflines are not all the lines
-    // the Bioseqs hold.
-    /// The lines that the records keep in place of their deflines as read (`FastaRecord::source`,
-    /// the BLAST archive's `DefLine`), with the mark of their Bioseqs' Seq-hist alignments in place
-    /// of the reading's (`KeptLine::hist`, `UncutSource::hist`), the first for the next record
-    /// read; a record past the last line keeps its own. A record's ids, title and the mark of its
-    /// ids come from the line read.
-    pub(crate) fn keep_lines(&mut self, lines: Option<KeptLines>) {
-        self.reader.keep_lines(lines);
     }
 
     /// The next record (`GetNextSequence`, without the range and strand of

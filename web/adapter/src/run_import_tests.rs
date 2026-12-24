@@ -398,8 +398,9 @@ fn a_registered_strategy_is_the_command_lines_import() {
 /// `I.<program>.sub.pd.f11`, `I.blastn.sub_odd.pd.f11` and, for subjects that NCBI's reader read
 /// with `-parse_deflines` from a first word with a range, with their Seq-hist alignment,
 /// `I.<program>.sub_range.pd.f11`, and where the strategy's Bioseq holds one,
-/// `I.blastn.sub_tab*.pd.f11`; line RG-XT unit U11): the subjects are read with the lines of the
-/// import's text (`read_search_inputs`), not `lcl|Subject_N` and the title.
+/// `I.blastn.sub_tab*.pd.f11`; line RG-XT unit U11): the archive writes the strategy's Bioseqs
+/// themselves (`ArchiveRequest::subjects`, line WPUB #2155), not the records that the search reads
+/// from the `lcl|Subject_N` lines of the import's text.
 #[test]
 fn the_archive_of_a_strategys_subjects_under_parse_deflines_holds_their_own_lines() {
     let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();

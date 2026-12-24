@@ -2195,6 +2195,7 @@ fn a_minus_subject_rows_masks_cross_a_line_break() {
             subject,
             Default::default(),
             masks,
+            &[],
             &config,
             &PlainRows,
         )
@@ -3236,6 +3237,7 @@ fn a_phi_blast_subject_of_the_query_s_seq_id_has_its_own_pattern_row() {
             letters,
             Default::default(),
             None,
+            &[],
             &PairwiseConfig::default(),
             &PatternRow {
                 from: 30,

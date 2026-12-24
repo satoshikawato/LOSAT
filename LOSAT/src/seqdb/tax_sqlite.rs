@@ -3007,13 +3007,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             }
             Plan::Index { index, table } => match u32::try_from(index) {
                 Ok(index_root @ 1..) => {
-                    self.breadth_first(taxid, &mut |cur, kids| self.scan(index_root, cur, kids))
+                    self.breadth_first(taxid, |cur, kids| self.scan(index_root, cur, kids))
                 }
                 _ => self.rowid_plan(table, x),
             },
             Plan::Table(table) => {
                 let index = self.table_plan(table)?;
-                self.breadth_first(taxid, &mut |cur, kids| {
+                self.breadth_first(taxid, |cur, kids| {
                     index.children(cur, kids);
                     Ok(())
                 })
@@ -3022,11 +3022,13 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     }
 
     /// The recursive query of `taxid` breadth first, `children` appending the children of a
-    /// taxid in the plan's order ([`Self::descendants`]).
+    /// taxid in the plan's order ([`Self::descendants`]). Generic, not `dyn`: each plan gets its
+    /// own copy of the loop, its call of the children made directly, as the index plan's loop was
+    /// before the table plan.
     fn breadth_first(
         &self,
         taxid: i32,
-        children: &mut dyn FnMut(i64, &mut Vec<i64>) -> Result<(), ReadError>,
+        mut children: impl FnMut(i64, &mut Vec<i64>) -> Result<(), ReadError>,
     ) -> Result<Vec<i32>, ReadError> {
         let x = i64::from(taxid);
         // The queue and the output are the same list: `nodes[head..]` still to expand.

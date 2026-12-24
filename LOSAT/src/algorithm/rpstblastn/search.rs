@@ -99,9 +99,14 @@ impl RpsTblastnSearch for TranslatedRpsSearch {
             volumes.volumes.len(),
             false,
         );
+        // The files open as each batch's set-up opens them (`search_window`'s `reopen`): with
+        // composition-based statistics the `.freq` file too, in NCBI's order.
         let mut faulty_files = false;
         for &index in &volumes.order {
-            if setup.check(&volumes.volumes[index], false)?.is_err() {
+            if setup
+                .check(&volumes.volumes[index], self.search.requested_cbs > 0)?
+                .is_err()
+            {
                 faulty_files = true;
             }
         }

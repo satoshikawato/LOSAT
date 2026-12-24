@@ -323,6 +323,21 @@ pub(crate) enum VolumeNamed {
     FoundAgain,
 }
 
+/// The name in NCBI's error of a volume's `.freq` file (`rps_dbname`, the name that NCBI's
+/// search opens), for a set-up that opens it: with composition-based statistics
+/// (`fRpsBlastWithCBS`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:76-79
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FreqNamed<'a> {
+    /// The database's name as given (rpsblast's or rpstblastn's `-db` of one volume, deltablast's
+    /// `-rpsdb` of any number): the search opens the database by it.
+    Database(&'a [u8]),
+    /// The volume's recorded path (`recorded_volume_path`): the search opens each volume of
+    /// several by it.
+    Volume,
+}
+
 impl VolumeNamed {
     /// The path that NCBI's errors of the files of the volume `base` name, as the system's
     /// bytes, without extension.
@@ -683,9 +698,9 @@ pub(crate) struct RpsVolumeFiles {
     /// cells are not (`regroup_cells`; never for a table made by makeprofiledb): `cells` and
     /// `overflow` read them in place of the mapped file's.
     regrouped: Option<(Vec<[i32; 4]>, Vec<i32>)>,
-    /// The `.freq` file (frequency ratios), opened by [`Self::open_freq`]: read by `pread`, not
-    /// mapped, so that its pages never count in the resident set (a CDD volume's is 81 MB; the
-    /// redo of a search touches almost all of it), with its length in bytes.
+    /// The `.freq` file (frequency ratios) of a set-up that opens it ([`Self::open_freq`]): read
+    /// by `pread`, not mapped, so that its pages never count in the resident set (a CDD volume's
+    /// is 81 MB; the redo of a search touches almost all of it), with its length in bytes.
     freq: Option<(FreqSource, u64)>,
 }
 
@@ -694,7 +709,15 @@ impl RpsVolumeFiles {
     /// files).
     #[cfg(test)]
     pub(crate) fn open(base: &Path, lengths: &[u32]) -> Result<Self, RpsOpenError> {
-        Self::open_for_in_pool(base, VolumeNamed::AsRecorded, lengths, "RPSBLAST", None, false)
+        Self::open_for_in_pool(
+            base,
+            VolumeNamed::AsRecorded,
+            lengths,
+            "RPSBLAST",
+            None,
+            None,
+            false,
+        )
             .map_err(|fault| match fault {
                 RpsVolumeFault::Files(error) => error,
                 RpsVolumeFault::NoMatrix => RpsOpenError::Refused(
@@ -714,12 +737,14 @@ impl RpsVolumeFiles {
     /// (The `.rps` file's check, rps_aux.cpp:338-348, is the same.)
     /// `program` is the name in LOSAT's refusals; an `.aux` without a matrix name is
     /// `RpsVolumeFault::NoMatrix`, NCBI's engine error of each query (review A of PS12a, N2).
-    /// NCBI's errors of the files name the volume as `named` says.
+    /// NCBI's errors of the files name the volume as `named` says. With `freq` (composition-based
+    /// statistics) the volume's `.freq` file opens too, named in its error as `freq` says.
     pub(crate) fn open_for_in_pool(
         base: &Path,
         named: VolumeNamed,
         lengths: &[u32],
         program: &str,
+        freq: Option<FreqNamed<'_>>,
         pool: Option<&crate::utils::threading::SearchPool<'_>>,
         buffered_loo_check: bool,
     ) -> Result<Self, RpsVolumeFault> {
@@ -728,6 +753,7 @@ impl RpsVolumeFiles {
             named,
             lengths,
             program,
+            freq,
             true,
             false,
             pool,
@@ -745,9 +771,12 @@ impl RpsVolumeFiles {
         named: VolumeNamed,
         lengths: &[u32],
         program: &str,
+        freq: Option<FreqNamed<'_>>,
         regroup: bool,
     ) -> Result<Self, RpsVolumeFault> {
-        Self::open_checking(base, named, lengths, program, false, regroup, None, false)
+        Self::open_checking(
+            base, named, lengths, program, freq, false, regroup, None, false,
+        )
     }
 
     /// `open_for`, the table's hits checked (`check_cells`) when `check_hits`; the cells regrouped
@@ -757,6 +786,7 @@ impl RpsVolumeFiles {
         named: VolumeNamed,
         lengths: &[u32],
         program: &str,
+        freq: Option<FreqNamed<'_>>,
         check_hits: bool,
         regroup: bool,
         pool: Option<&crate::utils::threading::SearchPool<'_>>,
@@ -811,6 +841,11 @@ impl RpsVolumeFiles {
         if rps_magic != RPS_MAGIC_NUM && rps_magic != RPS_MAGIC_NUM_28 {
             return Err(magic_error(".rps").into());
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:594-601
+        // With composition-based statistics NCBI's set-up maps `.freq` right after `.rps`, before
+        // anything reads the `.aux` values or the profiles: its error comes before the score
+        // block's of an `.aux` without a matrix name and before LOSAT's refusals below.
+        let freq = freq.map(|freq| Self::open_freq(base, freq)).transpose()?;
         let refused = |what: &str| {
             RpsOpenError::Refused(format!(
                 "a profile database whose {what} is not supported by LOSAT's {program}"
@@ -916,30 +951,26 @@ impl RpsVolumeFiles {
         if alphabet == 26 {
             files.narrow = Some(files.widen_rows(num_rows));
         }
+        if let Some(freq) = freq {
+            files.take_freq(freq, program)?;
+        }
         Ok(files)
     }
 
     /// Opens the volume's `.freq` file (the frequency ratios of the composition-based
-    /// statistics), after the other files as NCBI does. A missing file, an empty one or a wrong
-    /// magic number is NCBI's error (the file's own text is replaced by the message below, which
-    /// names `rps_dbname`: `database_name`, the `-db` value of a database of one volume, else the
-    /// volume's path; `RpsVolumeSetup::with_database`);
-    /// a file shorter than the rows that the `.rps` offsets name (NCBI reads past it) is
-    /// LOSAT's refusal.
+    /// statistics), right after the `.rps` file as NCBI does (`open_checking`). A missing file, an
+    /// empty one or a wrong magic number is NCBI's error (the file's own text is replaced by the
+    /// message below, which names `rps_dbname`, as `named` says: `RpsVolumeSetup::with_database`).
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:594-601
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:485-499
-    /// The rows start after the header and `num_profiles + 1` offsets, with the profile count
-    /// of the `.rps` file (`freq_header->start_offsets` plus `num_profiles` plus one,
-    /// blast_traceback.c:956-957), and their stride is the `.rps` alphabet.
-    pub(crate) fn open_freq(
-        &mut self,
-        base: &Path,
-        program: &str,
-        database_name: Option<&[u8]>,
-    ) -> Result<(), RpsOpenError> {
-        let shown = database_name.map_or_else(|| recorded_volume_path(base), <[u8]>::to_vec);
-        let missing = || RpsOpenError::Ncbi(freq_ratios_missing_message(&shown));
+    fn open_freq(base: &Path, named: FreqNamed<'_>) -> Result<FreqSource, RpsOpenError> {
+        let missing = || {
+            RpsOpenError::Ncbi(freq_ratios_missing_message(&match named {
+                FreqNamed::Database(name) => name.to_vec(),
+                FreqNamed::Volume => recorded_volume_path(base),
+            }))
+        };
         let mut path = base.as_os_str().to_os_string();
         path.push(".freq");
         let freq = FreqSource::open(&PathBuf::from(path)).map_err(|_| missing())?;
@@ -949,6 +980,17 @@ impl RpsVolumeFiles {
         if magic != RPS_MAGIC_NUM && magic != RPS_MAGIC_NUM_28 {
             return Err(missing());
         }
+        Ok(freq)
+    }
+
+    /// Keeps the `.freq` file that `open_freq` opened, after LOSAT's checks of the other files: a
+    /// file shorter than the rows that the `.rps` offsets name (NCBI reads past it) is LOSAT's
+    /// refusal.
+    ///
+    /// The rows start after the header and `num_profiles + 1` offsets, with the profile count
+    /// of the `.rps` file (`freq_header->start_offsets` plus `num_profiles` plus one,
+    /// blast_traceback.c:956-957), and their stride is the `.rps` alphabet.
+    fn take_freq(&mut self, freq: FreqSource, program: &str) -> Result<(), RpsOpenError> {
         let num_rows = self.offsets()[self.num_profiles] as usize;
         let needed = num_rows
             .checked_mul(self.alphabet * 4)

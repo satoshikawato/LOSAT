@@ -129,6 +129,7 @@ fn the_matrix_name_ends_at_its_first_nul() {
             &[3, 2],
             "RPSBLAST",
             None,
+            None,
             false,
         );
         assert!(matches!(opened, Err(RpsVolumeFault::NoMatrix)), "{text:?}");
@@ -291,6 +292,7 @@ fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
             &[3, 2],
             "RPSBLAST",
             None,
+            None,
             false,
         ),
         Err(RpsVolumeFault::NoMatrix)
@@ -394,6 +396,24 @@ fn write_freq(base: &Path, columns: usize) {
     std::fs::write(base.with_extension("freq"), words(&freq)).unwrap();
 }
 
+/// `RpsVolumeFiles::open` of a set-up with composition-based statistics: the `.freq` file opens
+/// too, named in its error as `named` says.
+fn open_cbs(
+    base: &Path,
+    program: &str,
+    named: FreqNamed<'_>,
+) -> Result<RpsVolumeFiles, RpsVolumeFault> {
+    RpsVolumeFiles::open_for_in_pool(
+        base,
+        VolumeNamed::AsRecorded,
+        &[3, 2],
+        program,
+        Some(named),
+        None,
+        false,
+    )
+}
+
 #[test]
 fn the_freq_rows_have_the_rps_alphabets_stride() {
     let dir = scratch("freq");
@@ -402,8 +422,7 @@ fn the_freq_rows_have_the_rps_alphabets_stride() {
     // 28 columns on both sides: rows as written, ÷ 10^9.
     let base = write_volume(&dir, 28, AUX);
     write_freq(&base, 28);
-    let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-    files.open_freq(&base, "RPSBLAST", None).unwrap();
+    let files = open_cbs(&base, "RPSBLAST", FreqNamed::Volume).unwrap();
     assert!(files.freq_ratios(4, 2, &mut bytes, &mut ratios).unwrap());
     assert_eq!(ratios.len(), 2);
     assert_eq!(ratios[0][0], 4000.0 / 1e9);
@@ -414,8 +433,7 @@ fn the_freq_rows_have_the_rps_alphabets_stride() {
     // starts at integer 26 r of the rows (NCBI's drift), and columns 26 and 27 are 0.0.
     let base = write_volume(&dir, 26, AUX);
     write_freq(&base, 28);
-    let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-    files.open_freq(&base, "RPSBLAST", None).unwrap();
+    let files = open_cbs(&base, "RPSBLAST", FreqNamed::Volume).unwrap();
     assert!(files.freq_ratios(2, 1, &mut bytes, &mut ratios).unwrap());
     let flat: Vec<i32> = (0..7)
         .flat_map(|row| (0..28).map(move |column| row * 1000 + column))
@@ -444,30 +462,80 @@ fn a_missing_or_bad_freq_file_is_ncbis_error_and_a_short_one_is_refused() {
     let text = format!(
         "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
     );
-    let mut files = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-    assert_eq!(
-        files.open_freq(&base, "RPSBLAST", None).err(),
-        Some(RpsOpenError::Ncbi(text.clone().into_bytes()))
-    );
+    let ncbi = |text: String| Some(RpsVolumeFault::Files(RpsOpenError::Ncbi(text.into_bytes())));
+    let open = |program, named| open_cbs(&base, program, named).err();
+    assert_eq!(open("RPSBLAST", FreqNamed::Volume), ncbi(text.clone()));
+    std::fs::write(base.with_extension("freq"), b"").unwrap();
+    assert_eq!(open("RPSBLAST", FreqNamed::Volume), ncbi(text.clone()));
     std::fs::write(base.with_extension("freq"), words(&[7, 2, 0, 4, 7])).unwrap();
-    assert_eq!(
-        files.open_freq(&base, "RPSBLAST", None).err(),
-        Some(RpsOpenError::Ncbi(text.into_bytes()))
-    );
+    assert_eq!(open("RPSBLAST", FreqNamed::Volume), ncbi(text));
     // A database of one volume: its `-db` value as given (`RpsVolumeSetup::with_database`).
     assert_eq!(
-        files.open_freq(&base, "RPSTBLASTN", Some(b"./cdd".as_slice())).err(),
-        Some(RpsOpenError::Ncbi(
-            "./cdd contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against ./cdd.".into()
-        ))
+        open("RPSTBLASTN", FreqNamed::Database(b"./cdd")),
+        ncbi("./cdd contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against ./cdd.".into())
     );
     write_freq(&base, 28);
     let freq = std::fs::read(base.with_extension("freq")).unwrap();
     std::fs::write(base.with_extension("freq"), &freq[..freq.len() - 4]).unwrap();
     assert!(matches!(
-        files.open_freq(&base, "RPSBLAST", None),
-        Err(RpsOpenError::Refused(_))
+        open("RPSBLAST", FreqNamed::Volume),
+        Some(RpsVolumeFault::Files(RpsOpenError::Refused(_)))
     ));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:546-601
+/// With composition-based statistics NCBI's set-up maps the `.freq` file right after `.loo` and
+/// `.rps`, before the `.aux` values are used (the score block of an `.aux` without a matrix name
+/// fails later): a missing or foreign `.freq` is NCBI's error before the `.aux`'s fault and
+/// before LOSAT's refusals of the files; without them the `.freq` is not opened.
+#[test]
+fn the_freq_file_opens_after_the_rps_file_and_before_the_aux_is_read() {
+    let dir = scratch("freqorder");
+    let base = write_volume(&dir, 28, "");
+    let shown = base.display().to_string();
+    let freq_error = Some(RpsVolumeFault::Files(RpsOpenError::Ncbi(
+        format!(
+            "{shown} contains no frequency ratios needed for composition-based statistics.\nPlease disable composition-based statistics when searching against {shown}."
+        )
+        .into_bytes(),
+    )));
+    let open = || open_cbs(&base, "RPSBLAST", FreqNamed::Volume).err();
+    let open_without = || RpsVolumeFiles::open(&base, &[3, 2]).err();
+    // An `.aux` without a matrix name.
+    assert_eq!(open(), freq_error);
+    assert_eq!(
+        RpsVolumeFiles::open_checked(
+            &base,
+            VolumeNamed::AsRecorded,
+            &[3, 2],
+            "RPSBLAST",
+            Some(FreqNamed::Volume),
+            false
+        )
+        .err(),
+        freq_error
+    );
+    std::fs::write(base.with_extension("freq"), words(&[7, 2, 0, 4, 7])).unwrap();
+    assert_eq!(open(), freq_error);
+    write_freq(&base, 28);
+    assert_eq!(open(), Some(RpsVolumeFault::NoMatrix));
+    // An `.aux` that is not NCBI's text (LOSAT's refusal), and `.rps` profiles that LOSAT refuses.
+    std::fs::remove_file(base.with_extension("freq")).unwrap();
+    std::fs::write(base.with_extension("aux"), "BLOSUM62\n").unwrap();
+    assert_eq!(open(), freq_error);
+    assert!(matches!(open_without(), Some(RpsOpenError::Refused(_))));
+    std::fs::write(base.with_extension("aux"), AUX).unwrap();
+    std::fs::write(base.with_extension("rps"), words(&[RPS_MAGIC_NUM_28, 3])).unwrap();
+    assert_eq!(open(), freq_error);
+    assert!(matches!(open_without(), Some(RpsOpenError::Refused(_))));
+    // The `.rps` file's error comes first.
+    std::fs::write(base.with_extension("rps"), words(&[7, 2])).unwrap();
+    assert_eq!(
+        open(),
+        Some(RpsVolumeFault::Files(RpsOpenError::Ncbi(format!(
+            "RPS BLAST profile file ({shown}.rps) is either corrupt or constructed for an incompatible architecture"
+        ).into_bytes())))
+    );
 }
 
 #[test]
@@ -518,6 +586,7 @@ fn an_aux_that_is_a_directory_has_no_token_where_a_directory_opens() {
             VolumeNamed::AsRecorded,
             &[3, 2],
             "RPSBLAST",
+            None,
             None,
             false,
         )
@@ -654,9 +723,15 @@ fn files_checked_in_the_run_open_without_the_check_of_the_hits() {
     let dir = scratch("checked");
     let base = write_volume(&dir, 28, AUX);
     let checked = RpsVolumeFiles::open(&base, &[3, 2]).unwrap();
-    let reopened =
-        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &[3, 2], "RPSBLAST", false)
-            .unwrap();
+    let reopened = RpsVolumeFiles::open_checked(
+        &base,
+        VolumeNamed::AsRecorded,
+        &[3, 2],
+        "RPSBLAST",
+        None,
+        false,
+    )
+    .unwrap();
     assert_eq!(reopened.pv(), checked.pv());
     assert_eq!(reopened.rows(), checked.rows());
     drop((checked, reopened));
@@ -668,15 +743,28 @@ fn files_checked_in_the_run_open_without_the_check_of_the_hits() {
         RpsVolumeFiles::open(&base, &[3, 2]),
         Err(RpsOpenError::Refused(text)) if text.contains(".loo word 5 names a position")
     ));
-    let reopened =
-        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &[3, 2], "RPSBLAST", false)
-            .unwrap();
+    let reopened = RpsVolumeFiles::open_checked(
+        &base,
+        VolumeNamed::AsRecorded,
+        &[3, 2],
+        "RPSBLAST",
+        None,
+        false,
+    )
+    .unwrap();
     assert_ne!(reopened.pv()[0] & (1 << 5), 0);
     drop(reopened);
     // NCBI's own errors of the files stay: a missing .loo.
     std::fs::remove_file(base.with_extension("loo")).unwrap();
     assert!(matches!(
-        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &[3, 2], "RPSBLAST", false),
+        RpsVolumeFiles::open_checked(
+            &base,
+            VolumeNamed::AsRecorded,
+            &[3, 2],
+            "RPSBLAST",
+            None,
+            false
+        ),
         Err(RpsVolumeFault::Files(RpsOpenError::Ncbi(_)))
     ));
 }
@@ -797,14 +885,26 @@ fn cells_not_in_groups_of_buckets_are_regrouped_stably() {
     let (head, run) = cell_hits(&cells[15], overflow).unwrap();
     assert_eq!((head, run), (&[10][..], &[20, G1 + 5, G1 + 7][..]));
     // The reopening of a file checked in the run: regrouped when told so, as it was.
-    let reopened =
-        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &lengths, "RPSBLAST", true)
-            .unwrap();
+    let reopened = RpsVolumeFiles::open_checked(
+        &base,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "RPSBLAST",
+        None,
+        true,
+    )
+    .unwrap();
     assert_eq!(reopened.cells(), files.cells());
     assert_eq!(reopened.overflow(), files.overflow());
-    let raw =
-        RpsVolumeFiles::open_checked(&base, VolumeNamed::AsRecorded, &lengths, "RPSBLAST", false)
-            .unwrap();
+    let raw = RpsVolumeFiles::open_checked(
+        &base,
+        VolumeNamed::AsRecorded,
+        &lengths,
+        "RPSBLAST",
+        None,
+        false,
+    )
+    .unwrap();
     assert!(!raw.is_regrouped());
     assert_eq!(raw.cells().unwrap()[5], [2, G1 + 5, 10, 0]);
     drop((files, reopened, raw));
@@ -861,6 +961,7 @@ fn buffered_loo_check_matches_mapped_check_for_grouped_ungrouped_and_bad_entries
         &lengths,
         "RPSBLAST",
         None,
+        None,
         false,
     )
     .unwrap();
@@ -869,6 +970,7 @@ fn buffered_loo_check_matches_mapped_check_for_grouped_ungrouped_and_bad_entries
         VolumeNamed::AsRecorded,
         &lengths,
         "DELTABLAST",
+        None,
         None,
         true,
     )
@@ -889,6 +991,7 @@ fn buffered_loo_check_matches_mapped_check_for_grouped_ungrouped_and_bad_entries
         &lengths,
         "RPSBLAST",
         None,
+        None,
         false,
     )
     .unwrap();
@@ -897,6 +1000,7 @@ fn buffered_loo_check_matches_mapped_check_for_grouped_ungrouped_and_bad_entries
         VolumeNamed::AsRecorded,
         &lengths,
         "DELTABLAST",
+        None,
         None,
         true,
     )
@@ -915,6 +1019,7 @@ fn buffered_loo_check_matches_mapped_check_for_grouped_ungrouped_and_bad_entries
         &lengths,
         "DELTABLAST",
         None,
+        None,
         false,
     )
     .err()
@@ -924,6 +1029,7 @@ fn buffered_loo_check_matches_mapped_check_for_grouped_ungrouped_and_bad_entries
         VolumeNamed::AsRecorded,
         &lengths,
         "DELTABLAST",
+        None,
         None,
         true,
     )

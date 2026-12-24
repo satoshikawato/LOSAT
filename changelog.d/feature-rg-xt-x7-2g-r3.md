@@ -25,15 +25,18 @@
   and another batch holds a query whose ID the sequence's ID matches weakly (such as
   `gb|X.1|`), with batches separated by `BATCH_SIZE`, a first query long enough to fill a
   batch, or `psiblast` (which searches one query at a time). With `-outfmt 5` in `blastp`,
-  `psiblast` and `tblastx` (also on the command line alone), when the weak query comes first
-  and the record is in a later batch, NCBI BLAST+ 2.17.0 shows `gb|X.1|` for the sequence in
-  the earlier query's report and then shows and searches the later query as `gb|X.1|` (its
-  title and letters), where LOSAT wrote the sequence itself and the later query as itself
-  (exit status 0); LOSAT now refuses the run at the earlier report (exit status 1), as it
-  refuses a later batch's query of the ID that is not the sequence's own record. With the
-  record first and the weak query in the reporting batch, in a LOSAT Web, library or `pylosat`
-  call of `-outfmt 5` with another format such as `6` in `blastp` and `tblastx`, NCBI BLAST+
-  shows the record (the sequence's own bytes) in `-outfmt 5` and `gb|X.1|` in the other
-  format, where LOSAT wrote the sequence itself in both; LOSAT Web now writes `-outfmt 5` and
-  leaves the other format refused with its message, and a library or `pylosat` call fails with
-  that message (each format alone still writes what NCBI BLAST+ writes).
+  `psiblast`, `blastn` and `tblastx` (also on the command line alone), when the weak query
+  comes first and the record is in a later batch, NCBI BLAST+ 2.17.0 shows `gb|X.1|` for the
+  sequence in the earlier query's report and then shows and searches the later query as
+  `gb|X.1|` (its title and letters), where LOSAT wrote the sequence itself in the earlier
+  report and then wrote the later query as itself (`blastp`, `psiblast` and `tblastx`, exit
+  status 0) or refused the run when it read the later batch (`blastn`, on an accession with
+  and without a version, exit status 1); LOSAT now refuses the run at the earlier report,
+  before writing that report (exit status 1), as it refuses a later batch's query of the ID
+  that is not the sequence's own record. With the record first and the weak query in the
+  reporting batch, in a LOSAT Web, library or `pylosat` call of `-outfmt 5` with another
+  format such as `6` in `blastp` and `tblastx`, NCBI BLAST+ shows the record (the sequence's
+  own bytes) in `-outfmt 5` and `gb|X.1|` in the other format, where LOSAT wrote the sequence
+  itself in both; LOSAT Web now writes `-outfmt 5` and leaves the other format refused with
+  its message, and a library or `pylosat` call fails with that message (each format alone
+  still writes what NCBI BLAST+ writes).

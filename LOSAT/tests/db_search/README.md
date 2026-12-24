@@ -3993,10 +3993,16 @@ The inputs of the mixed-molecule rows `db.x73.{bx,tbn,tbx,rtbn}.*` of `../db_sea
   `tbn_{m160,m300,m480}.faa` (tblastn queries of 300/359/480 and 160/300/480 residues of the plus-strand `kco1` and minus-strand
   `kcm1` records, rows `v_p*`/`v_m*`: a clipped slice that is not whole codons), `tbx_short.fna` (tblastx query: a 300-base holder
   of `kco1` and a reporter, rows `v_short`).
+  `tbn_m300seg.faa` (tblastn query `lcl|kcm1 q minus len300 seg`: `tbn_m300.faa` with residues 151-170 replaced by 20 `Q`, a
+  stretch that SEG masks, rows `db.x73.tbn.v_m300seg.*`: a mask that misses the found pair's query row and meets its subject
+  row, past the query's length all fills; line RG-KB review rv2070b LOW-1, 2026-12-24).
 - `kbx73/thr_nqy.fna` (blastx) and `kbx73/thr_qy.faa` (tblastn): `lcl|qb query B`, then `gnl|PIG|x001 other query` with the same
   letters, the nucleotides (protein) of the `t5/ppig1` (`t5/npig1`) record `gnl|PIG|x001`, whose lookup by that id throws (`t5/`
   above): rows `db.x73.{bx,tbn}.thr.f<0-4>.reject` (line RG-KB fx70thr, 2026-12-23; copies of line DBID's `R/ad124/inv/thr/d/nqy.fna`
   and `qy.faa`, the inputs of probe `K/kb/m78/pr70thr`).
+  `kbx73/thr_qy_rev.faa` (tblastn): the same two records in the other order (`gnl|PIG|x001 other query`, then `lcl|qb query B`),
+  rows `db.x73.tbn.thr_rev.b1.f<0-4>.reject` (with `thr_qy.faa`'s rows `db.x73.tbn.thr.b1.*`: `BATCH_SIZE=1`, line DBID review S4,
+  2026-12-24).
 
 ## `psiblast_held_reads/`: an id that two sequences hold, read by psiblast's PSSM in the archive's own run
 

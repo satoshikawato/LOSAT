@@ -1714,7 +1714,7 @@ fn rows_unread_is_false_where_every_row_reads() {
     let (value, count) =
         parse_query_bioseqs(&[nucleotide("whole", 240, 240), nucleotide("cut", 1500, 400)]);
     let queries = query_entries_of(&value, count);
-    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default(), false);
     let letters = LetterCache::new(PAIRWISE_FORMATS);
     let pair = PairDenseg::new(&[100, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);
     let denseg = Denseg::pair(

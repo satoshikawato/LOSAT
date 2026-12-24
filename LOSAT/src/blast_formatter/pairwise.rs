@@ -1750,17 +1750,7 @@ pub(super) fn print_object(
         }
         // Before the swap: `q_run_parsed` holds this query's runs' subjects.
         pq.seq_align_ids(&q_run_parsed, &mut config.seq_align_ids);
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1881, 1950-1981
-        // The loads of the query's subjects whose lookup throws on the id
-        // (`SubjectSource::load_throws`), by run: the writers end the run where the alignments
-        // load one (`x_pairwise_par::alignment_end`) or write NCBI's skipped line in its place,
-        // as the search programs do where the prefetch fails (`AfterThrow`).
-        let q_loads = HitLoads::of_throws(
-            q_run_parsed
-                .iter()
-                .enumerate()
-                .filter_map(|(run, parsed)| Some((run, parsed.as_deref()?.lookup_throws()?))),
-        );
+        let q_loads = thrown_loads(&q_run_parsed);
         swap_run_values(
             (
                 blastn_report.as_mut().filter(|_| swap_blastn),
@@ -1910,6 +1900,21 @@ pub(super) fn print_object(
         (preamble, html),
         error,
     ))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1881, 1950-1981
+/// The loads of a query's subjects whose lookup throws on the id (`SubjectSource::load_throws`),
+/// by run of `run_parsed` (the subjects of the query's runs, `run_values`), for `print_object`:
+/// the writers end the run where the alignments load one (`x_pairwise_par::alignment_end`) or
+/// write NCBI's skipped line in its place, as the search programs do where the prefetch fails
+/// (`AfterThrow`).
+fn thrown_loads(run_parsed: &[Option<Arc<ParsedSubject>>]) -> HitLoads {
+    HitLoads::of_throws(
+        run_parsed
+            .iter()
+            .enumerate()
+            .filter_map(|(run, parsed)| Some((run, parsed.as_deref()?.lookup_throws()?))),
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494

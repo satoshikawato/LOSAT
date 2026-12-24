@@ -2502,10 +2502,12 @@ impl SubjectSource {
     /// The subject of the Seq-align id `id` whose lookup in the database throws `exception` on the
     /// id itself (`LoaderOid::Throws`): NCBI's scope gets no Bioseq for it, as for a subject of
     /// [`SubjectSource::no_bioseq`], and each load of it throws (`ParsedSubject::lookup_throws` of
-    /// `FoundInstead::ThrowsOnId`): the prefetch writes its warning (`Subjects::prefetch`), outfmt 0
-    /// to 4 end where the alignments load it (`pairwise`'s `HitLoads::of_throws`), XML2 and JSON
-    /// leave the query's report there (`SubjectNames::of_lookup_throw`), and the others write the
-    /// empty handle (NCBI BLAST+ 2.17.0, line DBID pig-bf-throws).
+    /// `FoundInstead::ThrowsOnId`): the prefetch writes its warning (`Subjects::prefetch`),
+    /// outfmt 0 to 4 end where the alignments load it (`pairwise`'s `HitLoads::of_throws`), XML2
+    /// and JSON leave the query's report there (`SubjectNames::of_lookup_throw`), the tables write
+    /// the rows of a load that throws (`SubjectValues::thrown`) and end where a row reads it after
+    /// the subject block (`PrePass::row`), and the others write the empty handle (NCBI BLAST+
+    /// 2.17.0, line DBID pig-bf-throws).
     fn thrown(id: &ParsedSeqId, exception: crate::ncbi_exception::NcbiException) -> SubjectSource {
         SubjectSource::NoBioseq(Arc::new(ParsedSubject::no_bioseq(id.clone()).resolved(
             crate::report::db_subject::ScopeResolution {
@@ -5227,6 +5229,9 @@ impl<'p> PrePass<'p, '_, '_> {
         let subject_block = spec.reads_subject_bioseq();
         // A subject that no Bioseq holds: an empty Bioseq handle (`FailedLookup::empty_handle`).
         let no_bioseq = matches!(subjects.sources[s_idx], SubjectSource::NoBioseq(_));
+        // Such a subject whose lookup in the database throws on the id: each load of it throws
+        // that exception (`SubjectSource::load_throws`), at each read of the subject below.
+        let thrown = subjects.sources[s_idx].load_throws();
         let made = &self.made;
         let scope = self.scope;
         let read_length = |key: BioseqKey| match made.map_length(key, key.bioseq(scope)) {
@@ -5273,6 +5278,15 @@ impl<'p> PrePass<'p, '_, '_> {
                 subject: Some(s_idx),
             })
         };
+        // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-529
+        // A read of a subject whose load throws (`thrown`) outside the subject block's `try`: the
+        // exception leaves `SetFields` and the formatting loop, whose `catch` of a serial exception
+        // (the `CInvalidChoiceSelection` of a string tag) ends the run as an invalid archive
+        // (`archive::stop_error`), after the rows before it (probe of line DBID pig-bf-throws,
+        // `R/ad131/pigb/f5/p1`).
+        let thrown_end = |exception: &crate::ncbi_exception::NcbiException| {
+            at_row(super::archive::stop_error(Stop::Exception(exception.clone())))
+        };
         let translated = align.variant() == "std";
         let mut plan = row_plan(align, scores, &ctx).map_err(|stop| match end_of(stop) {
             End::Ncbi(error) if translated => at_row(error),
@@ -5303,6 +5317,12 @@ impl<'p> PrePass<'p, '_, '_> {
             {
                 row.subject_length = read_length(key)?;
             }
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
+        // `slen` of a row without the subject block (a row with it has left above):
+        // `sequence::GetLength` by the Seq-align id loads the subject, outside any `catch`.
+        if let (Some(exception), true) = (thrown, spec.has(TabularField::SubjectLength)) {
+            return Err(thrown_end(exception));
         }
         // `GetDenseg` of discontinuous segments throws where the counts' block opens
         // (`tabular.cpp:932-933`), before `CAlnVec` reads the query row's letters.
@@ -5348,8 +5368,12 @@ impl<'p> PrePass<'p, '_, '_> {
                 // The subject row of a subject that no Bioseq holds throws at its Bioseq handle
                 // (`CAlnVec::GetBioseqHandle`), after the query row's letters and translation,
                 // where the counts' block opens (`RowPlan::rows_plus`; `nident` alone opens it
-                // only with identities).
+                // only with identities). The scope's `GetBioseqHandle` there loads a subject
+                // whose load throws, which throws its exception instead (`thrown_end`).
                 if row == 1 && no_bioseq && plan.rows_plus().is_some() {
+                    if let Some(exception) = thrown {
+                        return Err(thrown_end(exception));
+                    }
                     let exception = crate::report::tabular::unresolved_row(id);
                     return Err(at_row(
                         crate::cli::NativeError::exception(&exception).into(),
@@ -5383,13 +5407,18 @@ impl<'p> PrePass<'p, '_, '_> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1071-1085
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
         // `GetFrame` of a translated alignment reads `GetBioseqLength` of each row on the minus
-        // strand, after `GetWholeAlnSeqString` may have made its sequence map.
+        // strand, after `GetWholeAlnSeqString` may have made its sequence map. Its handle,
+        // `GetBioseqHandle` by the row's Seq-align id, is read on either strand: the subject frame
+        // of a subject whose load throws throws there (`thrown_end`).
         if let Some(strands) = plan.translated_strands() {
             let need = [
                 spec.has_any(&[TabularField::QueryFrame, TabularField::Frames]),
                 spec.has_any(&[TabularField::SubjectFrame, TabularField::Frames]),
             ];
             for (i, key) in [query_key, subject_key].into_iter().enumerate() {
+                if let (1, true, Some(exception)) = (i, need[i], thrown) {
+                    return Err(thrown_end(exception));
+                }
                 if need[i] && strands[i] == Strand::Minus {
                     // `GetBioseqLength` of the null Bioseq handle of a query that the scope does
                     // not give.
@@ -5691,10 +5720,10 @@ pub(super) fn prefetches(limit: Option<i32>, sets: &[std::ops::Range<usize>]) ->
 /// object holds (`ScopeBioseqs::holds_none`; the rows load their subjects); with one after the
 /// loads, for an id of a subject that no Bioseq holds (`SubjectSource::NoBioseq`), whose ids the
 /// database's lookups did not find, and at the load of a subject whose lookup throws
-/// (`SubjectSource::load_throws`, `Subjects::prefetch`). Otherwise the subjects of the Seq-aligns are taken by
-/// `Subjects::prefetch` in the order of NCBI's loads (an unheld id has none) and, where `made` is
-/// given, the sequence maps are made (`prefetch_maps`). Refusals name the run's formats
-/// (`ObjectInputs::formats`).
+/// (`SubjectSource::load_throws`, `Subjects::prefetch`). Otherwise the subjects of the Seq-aligns
+/// are taken by `Subjects::prefetch` in the order of NCBI's loads (an unheld id has none) and,
+/// where `made` is given, the sequence maps are made (`prefetch_maps`). Refusals name the run's
+/// formats (`ObjectInputs::formats`).
 pub(super) fn prefetch_object<'db, 'r>(
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],

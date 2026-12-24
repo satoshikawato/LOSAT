@@ -39,8 +39,10 @@ fn random_letters(rng: &mut Rng, length: usize, other_one_in: usize) -> Vec<u8> 
 }
 
 // The tables of word sizes 5 to 7 of a random query: `i32` (tblastn's builder) and `u16`
-// (BLASTX's), at dense and default thresholds, and sparse ones (threshold 30: under 1 % of the
-// cells hold hits, so the presence bits are made at a larger shift).
+// (BLASTX's), at dense, default and sparse thresholds, and at word sizes 6 and 7 at threshold 100,
+// which no word reaches (no letter pair scores over about 11.5, W with W): the cells of these
+// hold only the query's own words, under 1,500 of the 11,390,626 and the 10,000,001 cells (at
+// most 1 %), so their presence bits are made at the larger shift, 7 (`presence_shifts`).
 fn tables(
     rng: &mut Rng,
 ) -> (
@@ -57,8 +59,9 @@ fn tables(
         (5, 20.0),
         (5, 30.0),
         (6, 21.0),
-        (6, 30.0),
+        (6, 100.0),
         (7, 20.25),
+        (7, 100.0),
     ] {
         let scaled = x_compressed_scaled_threshold(threshold);
         match x_tbn_build_compressed_lookup(word, scaled, &query, &segments) {
@@ -193,9 +196,22 @@ fn check_listings<H: XQueryOffset, const W: usize>(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1182-1222
+// The presence shifts the builders can choose for a table of word size `word` and alphabet size
+// `alphabet` (NCBI's `finalize`; x_clut_block.rs:1671-1674, x_clut_par.rs:2560-2563): 5, and where
+// at most 1 % of the `alphabet^word + 1` cells hold hits, 5 plus `ilog2` of the cells over 8 times
+// `X_TARGET_PV_BYTES`: 5 only at word size 5 (15 letters, 759,376 cells), 5 and 7 at word sizes 6
+// (15 letters) and 7 (10 letters).
+fn presence_shifts(word: usize, alphabet: usize) -> [u32; 2] {
+    let cells = alphabet.pow(word as u32) + 1;
+    let sparse = PV_ARRAY_BTS + ilog2(cells / (8 * X_TARGET_PV_BYTES));
+    [PV_ARRAY_BTS as u32, sparse as u32]
+}
+
 // The portable and both AVX2 listings list the starts NCBI's scan tests (with their indexes and
-// offsets, in order) for word sizes 5 to 7, presence shifts 5 and 7, letters outside the alphabet
-// at every density, block lengths around the vector step's and the block's edges and tails.
+// offsets, in order) for word sizes 5 to 7 at every presence shift the builders can choose
+// (`presence_shifts`), letters outside the alphabet at every density, block lengths around the
+// vector step's and the block's edges and tails.
 #[test]
 fn the_listings_equal_the_starts_ncbi_tests() {
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
@@ -211,13 +227,20 @@ fn the_listings_equal_the_starts_ncbi_tests() {
     for table in narrow.iter().filter(|t| t.word_length == 7) {
         check_listings::<u16, 7>(&mut rng, &query, table, &mut seen);
     }
-    for (word, shift) in [(5, 5), (6, 7)] {
-        assert!(
-            seen.iter().any(|&(w, s, _)| w == word && s == shift),
-            "word size {word} with presence shift {shift}: {seen:?}"
-        );
+    let met: std::collections::BTreeSet<(usize, u32)> =
+        seen.iter().map(|&(w, s, _)| (w, s)).collect();
+    for table in &wide {
+        let word = table.word_length as usize;
+        for shift in presence_shifts(word, table.compressed_alphabet_size as usize) {
+            assert!(
+                met.contains(&(word, shift)),
+                "word size {word} with presence shift {shift}: met {met:?}"
+            );
+        }
     }
-    assert!(seen.iter().any(|&(w, _, _)| w == 7));
+    for (word, alphabet, shifts) in [(5, 15, [5, 5]), (6, 15, [5, 7]), (7, 10, [5, 7])] {
+        assert_eq!(presence_shifts(word, alphabet), shifts, "word size {word}");
+    }
     #[cfg(target_arch = "x86_64")]
     if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt") {
         for form in [X_C6_GATHER, X_C6_LOADS] {

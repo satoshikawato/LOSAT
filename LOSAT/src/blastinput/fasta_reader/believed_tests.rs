@@ -245,7 +245,7 @@ fn the_invalid_letters_message_names_the_molecule_of_the_accession() {
 
 // NCBI BLAST+ 2.17.0, `-subject -parse_deflines` (line RG-XT item subj-pair-other-handle,
 // 2026-12-24: probes of 21 pairs in six programs and outfmt 0, 5, 6 and 11, and of 74 more pairs
-// and sets of three records in BLASTP and BLASTN and outfmt 0, 5, 6 and 11, with the first record
+// and sets of three records in BLASTP and BLASTN and outfmt 0, 6 and 11 (5 for 51 of them), with the first record
 // longer and shorter): what NCBI does with a subject that LOSAT refuses for an id of an earlier
 // record. NCBI reads the subject's letters by its Seq-loc id (the `BestRank` best of its ids) in
 // the earliest record that has that id: where a record read before has the key of an id without

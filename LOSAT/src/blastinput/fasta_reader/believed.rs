@@ -517,7 +517,7 @@ pub(crate) fn generated_ids(id: &str) -> Vec<ParsedSeqId> {
 ///
 /// Probes of line RG-XT item subj-pair-other-handle, 2026-12-24: 21 pairs in BLASTP, BLASTN,
 /// BLASTX, TBLASTN, TBLASTX and PSIBLAST, outfmt 0, 5, 6 and 11; 74 more pairs and sets of three
-/// records in BLASTP and BLASTN, outfmt 0, 5, 6 and 11, with the first record longer and shorter
+/// records in BLASTP and BLASTN, outfmt 0, 6 and 11 (and 5 for 51 of them), with the first record longer and shorter
 /// (`>gi|7` of 320 letters, `>lcl|a` of 160, `>lcl|a|gi|7` of 200: the first in the third's place;
 /// `>lcl|a` of 320, `>gi|7` of 160, `>lcl|a|gi|7` of 200: the error at 160).
 fn subject_pair_reason(

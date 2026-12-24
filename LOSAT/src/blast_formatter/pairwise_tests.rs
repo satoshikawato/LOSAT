@@ -736,7 +736,7 @@ fn one_bioseq_in_two_hits_is_refused_where_ncbi_joins_its_rows_or_hits() {
     };
     let unsorted = ReportSort::default();
     let of = |runs: &[u32], joined: &JoinedBioseqs<'_>, sources: &[SubjectSource], shown, join| {
-        hits_of_one_subject((runs, joined), sources, shown, || join)
+        hits_of_one_subject((runs, joined, usize::MAX), sources, shown, || join)
     };
     let (held, refusal) = of(&runs, &joined, &[], (anchored, unsorted), false);
     assert!(held && refusal.is_err());

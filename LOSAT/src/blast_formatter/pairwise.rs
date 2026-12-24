@@ -531,6 +531,13 @@ impl PlannedQuery<'_> {
         })
     }
 
+    /// Without a sort, the hits (runs) that hold the Seq-aligns of NCBI's alignment display
+    /// (`aligns[..shown_end]`): at most `-num_alignments` where no Disc-seg follows the last of
+    /// those, else up to the Disc-segs that the count passes.
+    fn shown_runs(&self) -> usize {
+        shown_runs(&self.align_s_idx, self.shown_end)
+    }
+
     /// Whether the report never converts the Seq-align `i` of the query (`placeholders`, else
     /// `end` without a sort), and the values that its placeholder carries.
     fn never_converted(&self, i: usize) -> Option<Option<&SortValues>> {
@@ -1429,6 +1436,13 @@ pub(super) fn print_object(
             (sort, view, tblastx),
             &mut end,
         );
+        let anchored_unsorted = view != PairwiseView::Pairwise && !sort.sorts();
+        let parts = parts.and_then(|parts| {
+            if anchored_unsorted {
+                refuse_split_run(&align_s_idx, shown_end)?;
+            }
+            Ok(parts)
+        });
         let parts = match parts {
             Ok(parts) => parts,
             Err(error) => {
@@ -1438,10 +1452,19 @@ pub(super) fn print_object(
         };
         let ended = end.is_some();
         let hits = runs.len();
-        let (held_in_hits, refusal) =
-            hits_of_one_subject((&runs, &joined), &subjects.sources, (view, sort), || {
-                sorted_hits_join(sort_inputs)
-            });
+        // NCBI's query-anchored rows mix only the Seq-aligns that its display shows (without a
+        // sort, those of the runs before `shown_runs`).
+        let mixed_runs = if anchored_unsorted {
+            shown_runs(&align_s_idx, shown_end)
+        } else {
+            usize::MAX
+        };
+        let (held_in_hits, refusal) = hits_of_one_subject(
+            (&runs, &joined, mixed_runs),
+            &subjects.sources,
+            (view, sort),
+            || sorted_hits_join(sort_inputs),
+        );
         // As every error of the plan: the deferred tables before it first (NCBI's table of
         // this query and of the earlier ones comes before the rows or the sort's joins).
         if held_in_hits || refusal.is_err() {
@@ -2737,7 +2760,7 @@ fn write_query_range(
 /// (`SubjectSource::NoBioseq`) has no Bioseq of which NCBI makes rows (its query-anchored display
 /// mixes only the Seq-aligns whose subject a sequence holds), so it is not counted as held.
 fn hits_of_one_subject(
-    (runs, joined): (&[u32], &JoinedBioseqs<'_>),
+    (runs, joined, mixed_runs): (&[u32], &JoinedBioseqs<'_>, usize),
     sources: &[SubjectSource],
     (view, sort): (PairwiseView, crate::report::hit_sort::ReportSort),
     sorted_join: impl FnOnce() -> bool,
@@ -2748,18 +2771,26 @@ fn hits_of_one_subject(
             Some(SubjectSource::NoBioseq(_))
         )
     };
-    let held_in_hits = bioseq_in_hits(
+    let held_hits = || {
         runs.iter()
             .copied()
             .enumerate()
             .chain(joined.hit_sources())
-            .filter(|&(_, source)| held(source)),
-    );
+            .filter(move |&(_, source)| held(source))
+    };
+    let held_in_hits = bioseq_in_hits(held_hits());
     if held_in_hits {
-        return (
-            true,
-            refuse_bioseq_in_hits(view != PairwiseView::Pairwise, sort),
-        );
+        // The query-anchored rows join only the hits that the display shows (`mixed_runs`):
+        // NCBI BLAST+ 2.17.0 shows a Disc-seg's part on a subject whose own hit the
+        // `-num_alignments` cut drops (line WQA item D43-discqa, `q_s7s1` with 2).
+        let mixed = mixed_runs == usize::MAX
+            || bioseq_in_hits(held_hits().filter(|&(hit, _)| hit < mixed_runs));
+        let refusal = if mixed {
+            refuse_bioseq_in_hits(view != PairwiseView::Pairwise, sort)
+        } else {
+            Ok(())
+        };
+        return (true, refusal);
     }
     if sort.sorts() && bioseq_in_hits(runs.iter().copied().enumerate()) && sorted_join() {
         return (
@@ -3868,6 +3899,32 @@ fn shown_end(aligns: &[ReadAlign<'_>], num_alignments: usize) -> usize {
         }),
         num_alignments,
     )
+}
+
+/// The runs (`align_s_idx`, a query's Seq-aligns' runs in their order) of the Seq-aligns before
+/// `shown_end` (`PlannedQuery::shown_runs`).
+fn shown_runs(align_s_idx: &[u32], shown_end: usize) -> usize {
+    shown_end
+        .checked_sub(1)
+        .map_or(0, |last| align_s_idx[last] as usize + 1)
+}
+
+/// Refuses a query-anchored report (without a sort) where NCBI's alignment display ends inside a
+/// run (`shown_end`: a Disc-seg that the count of `-num_alignments` passes, followed by
+/// Seq-aligns of its subject): NCBI shows the Disc-seg and not those, and LOSAT's writer shows
+/// whole hits (`shown_runs`).
+fn refuse_split_run(align_s_idx: &[u32], shown_end: usize) -> Result<()> {
+    let split = shown_end > 0
+        && align_s_idx
+            .get(shown_end)
+            .is_some_and(|&run| run == align_s_idx[shown_end - 1]);
+    if split {
+        return Err(refused(
+            "a discontinuous Seq-align past -num_alignments followed in its hit by Seq-aligns \
+             that NCBI BLAST+'s alignment display does not show",
+        ));
+    }
+    Ok(())
 }
 
 /// The query of the Seq-align query id `query_id` (`ScopeBioseqs::row_query`), for a Seq-align

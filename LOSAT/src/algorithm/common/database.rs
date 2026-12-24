@@ -394,7 +394,7 @@ pub(crate) struct FormatterReads {
     /// (`ApplicationSettings::seq_id_rank_variable`), taken with the settings at the opening.
     rank_variable: Option<&'static str>,
     /// The answers, once `read` has run. A `OnceLock`: the searches that read them hold the
-    /// database shared (BLASTP's `search`, TBLASTN's PSSM search).
+    /// database shared (BLASTP's `make_formatter`, TBLASTN's PSSM search).
     answers: std::sync::OnceLock<FormatterAnswers>,
 }
 

@@ -681,8 +681,8 @@ pub struct ResolvedBlastpArgs {
     /// series NP, M4b).
     pub db_mask: Option<crate::blastinput::db_mask::DbMaskOption>,
     /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
-    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `search`); `None` before, and
-    /// for a search without it.
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `make_formatter`); `None`
+    /// before, and for a search without it.
     pub db_mask_resolved: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// `-dbsize` (`eff_len_options->db_length`; 0 when it is not given).
     pub dbsize: i64,
@@ -804,8 +804,8 @@ pub struct ResolvedBlastpArgs {
     /// `BlastpArgs::batch_scope`.
     pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT
-    /// item X7-6, `query_batch::SubjectFinds`), resolved by `search` after the queries are read;
-    /// `None` in an ordinary run.
+    /// item X7-6, `query_batch::SubjectFinds`), resolved by `search_after_formatter` after the
+    /// queries are read; `None` in an ordinary run.
     pub(crate) subject_finds: Option<std::sync::Arc<crate::blastinput::query_batch::SubjectFinds>>,
     /// `BlastpArgs::id_scope`, which `subject_finds` is resolved in.
     pub(crate) id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,

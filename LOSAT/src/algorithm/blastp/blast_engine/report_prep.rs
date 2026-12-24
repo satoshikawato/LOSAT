@@ -1757,7 +1757,8 @@ pub(super) fn prefetch_reported_subjects(
                 }
             };
             // The batch whose loads the loop makes, whose refusal where NCBI crashes fails it
-            // after the reports of the batches before (`shared::batch_loads_error`, `search`).
+            // after the reports of the batches before (`shared::batch_loads_error`,
+            // `search_after_formatter`).
             let loading = std::cell::Cell::new(0);
             let loads = (|| -> Result<()> {
                 for batch in query_batches {

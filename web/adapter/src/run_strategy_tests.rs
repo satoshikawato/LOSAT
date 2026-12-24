@@ -1360,11 +1360,11 @@ const PSSM_OPTIONS: [&str; 2] = ["-out_pssm", "-out_ascii_pssm"];
 /// a query's report or of a file, and leaves the file `name` of the folder as it is; returns what
 /// it wrote of format 0 (stream 0): the prolog of the search of that format, or nothing where no
 /// search of format 0 came before the refusal. The run checks its PSSM files where the command line
-/// does, after the searches' prologs and before their first query (line WQA-LOG's D35-E1-PROLOG,
-/// its DECISIONS 268 and 270): NCBI BLAST+ 2.17.0, which goes on with these names, writes its prolog
-/// (psiblast_app.cpp:506) before it reads a query (`GetNextSeqBatch` 515) or a PSSM's query and
-/// before `DoIterations` (517 and 548) writes a PSSM (`SavePssmToFile` 385). Formats 6 and 7 have
-/// no prolog.
+/// does, after the searches' prologs and before their first query (decision 2 of
+/// `PD-LOSAT-DATABASE-SEARCH #PROLOG`): NCBI BLAST+ 2.17.0, which goes on with these names, writes
+/// its prolog (psiblast_app.cpp:506) before it reads a query (`GetNextSeqBatch` 515) or a PSSM's
+/// query and before `DoIterations` (517 and 548) writes a PSSM (`SavePssmToFile` 385). Formats 6
+/// and 7 have no prolog.
 fn assert_run_refused(words: &[&str], query: Option<&[u8]>, name: &str, refusal: &str) -> Vec<u8> {
     let on_disk = std::fs::read(name).ok();
     let subject = words

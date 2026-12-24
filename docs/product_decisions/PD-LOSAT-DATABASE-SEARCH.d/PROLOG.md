@@ -2,10 +2,10 @@
 - Entry: blastp, rpsblast, psiblast, deltablast, tblastx and blastn write their prolog, and make
   the checks before it that need no query, before they read their queries, as NCBI BLAST+ 2.17.0
   does; the refusal of a PSSM file that LOSAT cannot write as NCBI does, in psiblast with `-query`
-  and in deltablast, and tblastx's refusals of an IDENTITY-named matrix and of a `BLASTMAT` matrix
-  file follow the prolog, on the command line and in the library (line WQA-LOG item
-  D35-E1-PROLOG; decisions 1 to 4 below, Owner-delegated, standing instruction 2026-09-29,
-  restated 2026-10-07)
+  and in deltablast, follows the prolog on the command line, in the library and in LOSAT Web,
+  and tblastx's refusals of an IDENTITY-named matrix and of a `BLASTMAT` matrix file follow it on
+  the command line and in the library (line WQA-LOG item D35-E1-PROLOG; decisions 1 to 4 below,
+  Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07)
 
 ## Database search: the prolog before the query read (`PD-LOSAT-DATABASE-SEARCH #PROLOG`)
 
@@ -39,7 +39,13 @@ leaves it. A run that goes on reads the same files and writes the same bytes.
    refusal itself is LOSAT's (NCBI goes on); no run that LOSAT accepts changes; its standard output
    prefix moves toward NCBI's. The library's `search` makes the check at the same point, after its
    prologs, so that the command line and the library give the same refusal when a PSSM refusal and
-   a refusal of the masked search or of the environment both apply (both LOSAT's own). Not taken:
+   a refusal of the masked search or of the environment both apply (both LOSAT's own). LOSAT Web
+   runs that `search`: its own refusals of a PSSM name, made in this check
+   (`RunFiles::pssm_refusal`, such as a name of a file of the run's database or of the taxonomy
+   database, or with `-save_each_pssm` a numbered name that is the `-query` file), come after the
+   prolog of the search that makes the check too, where the command line's do. NCBI, which goes
+   on with these names, writes its prolog (`psiblast_app.cpp:506`) before its first PSSM
+   (`SavePssmToFile` is called only within `DoIterations`, 517 and 548). Not taken:
    the part of the check without the query count before the prolog and the numbered part after
    the read (two places for one check); checking each name where it is written (`F` would move
    after the first query's report); reading before the prolog when `-save_each_pssm` is given (a
@@ -57,4 +63,7 @@ Tests: `tests/prolog_before_query_read.rs` (one test for each of blastn, blastp,
 rpsblast, deltablast and tblastx: 4 MiB of query records on a pipe with `-outfmt 0 -out
 /dev/full` end as the run of the same records in a file, with the same exit status and standard
 error, and leave the pipe unread); `tests/tblastx_matrix.rs` and `tests/ncbi_lookup_paths.rs` (the
-refused matrix runs write the prolog of the run without a query first).
+refused matrix runs write the prolog of the run without a query first);
+`web/adapter/src/run_strategy_tests.rs` (LOSAT Web's refused PSSM names: no query's report, and
+where the search of format 0 makes the check, format 0 holds the prolog of the same run with an
+accepted name).

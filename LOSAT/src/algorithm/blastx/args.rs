@@ -648,9 +648,9 @@ pub struct ResolvedOptions {
     /// RPSTBLASTN's search (`BlastxArgs::rpstblastn`): the run is RPSTBLASTN's, whose reports name
     /// it; `None` in every BLASTX run.
     pub(crate) rpstblastn: Option<std::sync::Arc<dyn RpsTblastnSearch>>,
-    /// The database masking as the formatter resolved it (`DbMaskOption::resolve`, in
-    /// `native::run` and `local::run_local_database`; series NP, M4b); `None` before, and for a
-    /// search without it.
+    /// The database masking as the formatter's opening resolved it (`open_names_at_formatter`:
+    /// `DbMaskOption::resolve_id`, then `DbMaskOption::resolved`, in `native::run` and
+    /// `local::run_local_database`; series NP, M4b); `None` before, and for a search without it.
     pub db_mask: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// The running application (`BlastxArgs::app`): its names prefix the run's diagnostics
     /// (`app_name`) and are those of LOSAT's refusals (`ProgramName::refusal`, `Program::name`).

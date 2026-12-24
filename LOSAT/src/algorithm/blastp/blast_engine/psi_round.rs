@@ -79,7 +79,7 @@ pub(super) fn search_rounds(
     // LOSAT_X_PSIARCH: where the rule refuses the archives the reads of the search's first format
     // (`ArchiveShare::Alone`, after the organism report), they stop before anything of the search
     // is written, so that they write nothing of it: the caller runs them alone
-    // (`api::archive_rerun`), or the call fails where an archive fails it.
+    // (`api::alone`), or the call fails where an archive fails it.
     if args.archive_share == Some(ArchiveShare::Alone) {
         stop_archives(outputs, |_| true)?;
     }
@@ -266,7 +266,7 @@ fn start_round_documents(
 }
 
 /// The stop of the archives (outfmt 11) of a search that their own run may not write as it does
-/// (`api::archive_rerun::ArchiveDiverged`), of those at the positions that `holds` takes (the
+/// (`api::alone::ArchiveDiverged`), of those at the positions that `holds` takes (the
 /// archives of a line of a query's rounds, `ArchiveLines`): an archive that fails alone writes no
 /// more of it (`FormatRefusal::FailsAlone`), one that fails the call fails it.
 fn stop_archives(outputs: &mut ReportOutputs<'_>, holds: impl Fn(usize) -> bool) -> Result<()> {
@@ -274,7 +274,7 @@ fn stop_archives(outputs: &mut ReportOutputs<'_>, holds: impl Fn(usize) -> bool)
         if holds(at) && super::blastp_is_archive(format.outfmt) {
             format
                 .refusal
-                .check(Err(crate::api::archive_rerun::ArchiveDiverged.into()))?;
+                .check(Err(crate::api::alone::ArchiveDiverged.into()))?;
         }
     }
     Ok(())
@@ -879,13 +879,18 @@ fn round_call_error(
     // where its other refusals at a query batch come, after what NCBI writes first.
     let database = subject_source.database();
     let utf8 = database.and_then(|database| {
-        failure
-            .utf8
-            .as_ref()?
-            .post(database.seqdb(), Some(args.formatter_app().ncbi_name()))
+        failure.utf8.as_ref()?.run_post(
+            database.seqdb(),
+            Some(args.formatter_app().ncbi_name()),
+            args.archive_prefetches(crate::algorithm::common::database::prefetch_seqs_limit()),
+        )
     });
+    // Whether the read posted the warning on the diagnostics (not for the archive alone).
+    let posted = utf8
+        .as_ref()
+        .is_some_and(crate::report::diag_log::Posts::has_text);
     let titled = match database {
-        Some(database) => database.failed_title_posts(&failure, utf8.is_some())?,
+        Some(database) => database.failed_title_posts(&failure, posted)?,
         None => Default::default(),
     };
     for posts in utf8.iter().chain([&titled, &failure.prefetch_posts]) {
@@ -2874,7 +2879,7 @@ fn run_queries(
                     // The archive that shares the search stops where its own run may differ: what it
                     // wrote of rounds 1 to `round` is its own run's, and it writes nothing more, of
                     // this query or the next (`FormatRefusal::FailsAlone`; the caller runs it alone,
-                    // `api::archive_rerun`), or the call fails (`FailsCall`). The boundary after the
+                    // `api::alone`), or the call fails (`FailsCall`). The boundary after the
                     // last round is one where the PSSM made there is saved
                     // (`-save_pssm_after_last_round`): that PSSM's reads post the archive's messages
                     // after its last round (its error archive at the run's end). No archive shares a

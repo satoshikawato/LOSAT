@@ -8,7 +8,7 @@
 //! formatting options whose handler warnings differ by format, as the archive saves those of
 //! `-outfmt 11` alone); with `LOSAT_X_PSIARCH=0`, and where the rule does not hold, the archive
 //! has a search of its own. After the first round the joined archive stops where its own run may
-//! differ from the shared search, and runs alone from there (`api::archive_rerun`,
+//! differ from the shared search, and runs alone from there (`api::alone`,
 //! `blast_engine::archive_reads`; `ROUNDS`).
 //!
 //! The properties under test: the grouping follows the rule (so the joined search runs where it
@@ -189,10 +189,10 @@ const TAXIDS: Rounds = Rounds {
 /// round a run of the archive alone posts the warning of the UTF8String once, at the second query,
 /// where its Seq-align reads OID 0 (as NCBI BLAST+ 2.17.0's `-outfmt 11` does), while NCBI's
 /// prefetch of outfmt 6 reads OID 0's header for that id at the first query already and posts it
-/// there. The joined search must not let that read of the first format (muted for the archive)
-/// take the post from the archive. LOSAT's psiblast does not post that warning at the first query
-/// yet, so these cases pass also without such a guard; they turn red if the first format's read
-/// comes to post it there and the archive then loses its own.
+/// there, as LOSAT's psiblast does too. The joined search must not let that read of the first
+/// format (muted for the archive) take the post from the archive: the archive keeps its own once
+/// (`SeqDb::take_archive_utf8_post`), and these cases turn red where the first format's read takes
+/// it and the archive loses its own.
 const UTF8_LATER: Rounds = Rounds {
     database: Some("tests/db_search/t5/pdo_none tests/db_search/t5/pds"),
     query: &[
@@ -253,7 +253,7 @@ const HELD_PRF: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 50] = [
+const ROUNDS: [Rounds; 51] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -672,6 +672,19 @@ const ROUNDS: [Rounds; 50] = [
         name: "utf8_post_later_rounds",
         options: &["-evalue", "1e-5", "-num_iterations", "2"],
         reach: (true, true),
+        ..UTF8_LATER
+    },
+    // The same post where the search then fails: the second query's Seq-aligns read OID 0 after
+    // the first query's prefetch posted the warning, then a header that NCBI's read fails on
+    // (`pz_dmg`). The archive of the joined call is the error archive of a call of it alone, with
+    // the warning where its own read posts it (NCBI 2.17.0's `-outfmt 11` alone: 803.10 once,
+    // exit status 255); with `LOSAT_X_PSIARCH=0` the call ends before the archive's own search.
+    Rounds {
+        name: "utf8_post_later_then_search_fails",
+        database: Some(
+            "tests/db_search/t5/pdo_none tests/db_search/t5/pds tests/db_search/t5/pz_dmg",
+        ),
+        end: End::SearchFails("unexpected tag: GeneralString (27)"),
         ..UTF8_LATER
     },
     // PHI-BLAST: the rule refuses, so the archive has its own search.
@@ -1153,7 +1166,7 @@ fn the_archive_joining_a_search_changes_no_output() {
     assert_eq!(cuts(&joined, 0, 0), after_after);
     assert_eq!(cuts(&joined, 0, 3), after_after);
     // Rounds after the first: the archive joins too, and stops where its own run may differ
-    // (Q-PSIARCH-ROUNDS=A, `api::archive_rerun`).
+    // (Q-PSIARCH-ROUNDS=A, `api::alone`).
     assert_eq!(cuts(&joined, 1, 0), after_after);
     assert_eq!(cuts(&joined, 1, 3), after_after);
     // `-line_length`: joined after format 6 and after format 0, whose handler lines are not the

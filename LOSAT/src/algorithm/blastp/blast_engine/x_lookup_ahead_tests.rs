@@ -29,6 +29,11 @@ use crate::algorithm::tblastx::lookup::{x_assert_same_table_as, x_same_table};
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
+use crate::utils::thread_wait_tests::Signal;
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
 use std::path::PathBuf;
 #[cfg(all(
     feature = "parallel",
@@ -141,48 +146,23 @@ enum XFakeAhead {
     TwoPhaseTableFirst,
 }
 
-/// Sets the flag when dropped (also on a panic).
+/// Marks a step in the signal (the second field) when dropped (also on a panic), which wakes its
+/// waiters. The tests' waits (`Signal::wait_until`) block their thread without taking a task of the
+/// pool.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-struct XEndedOnDrop<'a>(&'a std::sync::atomic::AtomicBool);
+struct XEndedOnDrop<'a, T>(&'a Signal<T>, fn(&mut T));
 
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-impl Drop for XEndedOnDrop<'_> {
+impl<T> Drop for XEndedOnDrop<'_, T> {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
+        self.0.update(self.1);
     }
-}
-
-/// Waits on this thread, without taking a task of the pool, until `flag` is set.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-fn x_wait_for(flag: &std::sync::atomic::AtomicBool) {
-    while !flag.load(Ordering::Acquire) {
-        std::thread::yield_now();
-    }
-}
-
-/// `x_wait_for` for at most `seconds`: whether `flag` was set.
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
-fn x_waited_for(flag: &std::sync::atomic::AtomicBool, seconds: u64) -> bool {
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
-    while !flag.load(Ordering::Acquire) {
-        if std::time::Instant::now() > end {
-            return false;
-        }
-        std::thread::yield_now();
-    }
-    true
 }
 
 /// A block loop with fake blocks, as `search` drives the blocks: block b's "table" is `build(b)`
@@ -469,6 +449,8 @@ fn the_build_ahead_is_spawned_once_when_asked() {
 // reaches `X_MAPPED_BYTES` (one hit more than the most below it), it runs in Phase 1's task while
 // `run` goes on. No values where Phase 1 or Phase 2 gives none; a panic of either phase is kept; no
 // outcome where `run` fails before the table comes, or after it while Phase 2 waits for `run`.
+// The test's threads wait on one `Signal` for each case, which gives up only after a minute and
+// then ends every wait of the case, and the test fails.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -476,6 +458,12 @@ fn the_build_ahead_is_spawned_once_when_asked() {
 #[test]
 fn the_two_phase_build_ahead_runs_each_phase_once_and_keeps_its_outcome() {
     use std::sync::atomic::AtomicBool;
+    /// Phase 1 ended, Phase 2 run.
+    #[derive(Default)]
+    struct Steps {
+        ended: bool,
+        second_ran: bool,
+    }
     fn hits_of(next_hits: &usize) -> usize {
         *next_hits
     }
@@ -502,18 +490,15 @@ fn the_two_phase_build_ahead_runs_each_phase_once_and_keeps_its_outcome() {
         ] {
             let what = format!("next hits {next_hits}");
             let (firsts, seconds) = (AtomicUsize::new(0), AtomicUsize::new(0));
-            let (ended, returned, second_ran) = (
-                AtomicBool::new(false),
-                AtomicBool::new(false),
-                AtomicBool::new(false),
-            );
+            let steps = Signal::<Steps>::default();
+            let returned = AtomicBool::new(false);
             let phase1_on = Mutex::new(None);
             let phase2_on = Mutex::new(None);
             let (result, built) = x_run_with_two_phase_ahead(
                 pool,
                 hits_of,
                 || {
-                    let _ended = XEndedOnDrop(&ended);
+                    let _ended = XEndedOnDrop(&steps, |steps| steps.ended = true);
                     *phase1_on.lock().unwrap() = Some(std::thread::current().id());
                     firsts.fetch_add(1, Ordering::Relaxed);
                     Some(next_hits)
@@ -524,21 +509,26 @@ fn the_two_phase_build_ahead_runs_each_phase_once_and_keeps_its_outcome() {
                         returned.load(Ordering::Acquire),
                     ));
                     let value = next + 7 + 10 * seconds.fetch_add(1, Ordering::Relaxed);
-                    second_ran.store(true, Ordering::Release);
+                    steps.update(|steps| steps.second_ran = true);
                     Some(value)
                 },
                 |give| {
                     give(table(vec![0; 4]));
                     give(table(vec![0; 4]));
                     if waits {
-                        x_wait_for(&ended);
+                        steps.wait_until(|steps| steps.ended);
                     } else {
                         // Where Phase 2 does not wait, it runs in Phase 1's task during the block.
+                        steps.wait_until(|steps| steps.second_ran);
                         assert!(
-                            x_waited_for(&second_ran, 30),
+                            steps.read(|steps| steps.second_ran),
                             "{what}: Phase 2 waited for the block"
                         );
                     }
+                    assert!(
+                        !steps.gave_up(),
+                        "{what}: a wait of the test lasted a minute"
+                    );
                     returned.store(true, Ordering::Release);
                     Ok(5)
                 },
@@ -1335,8 +1325,7 @@ fn a_refused_build_ahead_leaves_the_block_to_build_its_own_table() {
                             let _ = x_block.after_prelim(built.table);
                             return Ok(());
                         }
-                        let release = x_hold_other_threads(threads);
-                        let _release = XEndedOnDrop(&release);
+                        let _held = x_hold_other_threads(threads);
                         x_block.lookup_ready(&built.table);
                         let _ = x_block.after_prelim(built.table);
                         if armed != Armed::Nothing {
@@ -1410,27 +1399,56 @@ fn a_refused_build_ahead_leaves_the_block_to_build_its_own_table() {
     .expect("pool");
 }
 
-/// Holds the pool's threads but this one (`threads` in all) in tasks that wait until the returned
-/// flag is set, so that a task spawned on this thread runs only where this thread takes it
-/// (`rayon::yield_local`).
+/// The pool's threads but the caller's, held by `x_hold_other_threads` until this is dropped (also
+/// on a panic); the signal holds the number of threads held and their release. The drop fails the
+/// test if the hold let its threads go before (a held task's wait gave up after a minute): what
+/// the test did after that ran without the hold it asked for.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
-fn x_hold_other_threads(threads: usize) -> Arc<std::sync::atomic::AtomicBool> {
-    let held = Arc::new(AtomicUsize::new(0));
-    let release = Arc::new(std::sync::atomic::AtomicBool::new(false));
+struct XHeldThreads(Arc<Signal<(usize, bool)>>);
+
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+impl Drop for XHeldThreads {
+    fn drop(&mut self) {
+        self.0.update(|(_, release)| *release = true);
+        if !std::thread::panicking() {
+            assert!(
+                !self.0.gave_up(),
+                "the hold let the pool's threads go after a minute"
+            );
+        }
+    }
+}
+
+/// Holds the pool's threads but this one (`threads` in all) in tasks that wait until the returned
+/// hold is dropped, so that a task spawned on this thread runs only where this thread takes it
+/// (`rayon::yield_local`). The waits block (`Signal`) and give up only after a minute: this
+/// thread's wait for the held threads then fails the test, and a hold that has lasted a minute
+/// lets its threads go and fails the test when it is dropped.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_hold_other_threads(threads: usize) -> XHeldThreads {
+    let hold = Arc::new(Signal::<(usize, bool)>::default());
     for _ in 1..threads {
-        let (held, release) = (Arc::clone(&held), Arc::clone(&release));
+        let hold = Arc::clone(&hold);
         rayon::spawn(move || {
-            held.fetch_add(1, Ordering::AcqRel);
-            x_wait_for(&release);
+            hold.update(|(held, _)| *held += 1);
+            hold.wait_until(|&(_, release)| release);
         });
     }
-    while held.load(Ordering::Acquire) + 1 < threads {
-        std::thread::yield_now();
-    }
-    release
+    hold.wait_until(|&(held, _)| held + 1 >= threads);
+    assert!(
+        !hold.gave_up(),
+        "the pool's other threads were not held within a minute"
+    );
+    XHeldThreads(hold)
 }
 
 // Item 3a: blastp-fast's build ahead in two phases with the real phases (Phase 1
@@ -1483,12 +1501,12 @@ fn values_built_in_two_phases_are_the_values_the_block_builds_itself() {
         let (given_starts, given_room) = (given.starts.as_ptr() as usize, given.hits.capacity());
         let next_hits = Mutex::new(None);
         let phase2_on = Mutex::new(None);
-        let (ended, returned) = (AtomicBool::new(false), AtomicBool::new(false));
+        let (ended, returned) = (Signal::<bool>::default(), AtomicBool::new(false));
         let (result, built) = x_run_with_two_phase_ahead(
             &pool,
             XPreparedCompressedBlock::next_hits_len,
             || {
-                let _ended = XEndedOnDrop(&ended);
+                let _ended = XEndedOnDrop(&ended, |ended| *ended = true);
                 let prepared = x_prepare_compressed_block(
                     &args,
                     &records,
@@ -1510,12 +1528,11 @@ fn values_built_in_two_phases_are_the_values_the_block_builds_itself() {
                 x_finish_compressed_block(prepared, &args, &records, &pool)
             },
             |give| {
-                let release = x_hold_other_threads(threads);
-                let _release = XEndedOnDrop(&release);
+                let _held = x_hold_other_threads(threads);
                 give(given);
                 let ran = rayon::yield_local();
                 assert!(
-                    matches!(ran, Some(rayon::Yield::Executed)) && ended.load(Ordering::Acquire),
+                    matches!(ran, Some(rayon::Yield::Executed)) && ended.read(|&ended| ended),
                     "Phase 1 did not run here ({ran:?})"
                 );
                 returned.store(true, Ordering::Release);

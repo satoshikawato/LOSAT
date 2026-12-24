@@ -1999,7 +1999,6 @@ async function readOnScreen(page: Page): Promise<void> {
     .toBe(true);
   await settledSections(page);
 }
-const topIn = (locator: Locator) => locator.evaluate((element) => element.getBoundingClientRect().top);
 const scrollOf = (page: Page) => page.evaluate(() => window.scrollY);
 /** `now` is where `was` was, within a px. */
 const samePlace = (now: number, was: number, what: string) => expect.soft(Math.abs(now - was), `${what}: ${was} then ${now}`).toBeLessThanOrEqual(1);

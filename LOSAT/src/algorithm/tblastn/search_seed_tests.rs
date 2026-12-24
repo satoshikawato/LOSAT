@@ -2281,32 +2281,42 @@ fn c5_plans_from_kept_lists_equal_new_plans() {
     let mut soft = x_test_subject(900);
     soft[100..400].make_ascii_lowercase();
     subjects.push(soft);
+    // The subject as the search gives it to its preliminary stage
+    // (`SubjectLetters::with_search_subject`): a packed subject with lower-case letters searched
+    // with lowercase masking is given as its letters; every other packed subject as its store.
     let plan = |subject: &[u8], packed: bool, mask_lowercase: bool| {
+        use super::super::x_subject_store::{SubjectLetters, XSearchSubject};
         let query: &[u8] = b"MKVLAAGIVGLLLAQWERTYHHNDCFPSMKTAYIAKQRQISFVKSHFSRQ";
         let lookup = std::sync::OnceLock::new();
-        let store = PackedNucleotide::from_subject_letters(subject).expect("letters");
-        let nt = if packed {
-            SubjectNt::Packed(&store)
+        let stores = [PackedNucleotide::from_subject_letters(subject).expect("letters")];
+        let records = [subject];
+        let given = if packed {
+            SubjectLetters::Packed(&stores)
         } else {
-            SubjectNt::Letters(subject)
+            SubjectLetters::Records(&records)
         };
-        x_scan_plan(
-            &[query],
-            nt.into(),
-            1,
-            None,
-            13,
-            mask_lowercase,
-            ScoringMatrix::Blosum62,
-            3,
-            &lookup,
-            &Default::default(),
-            None,
-            None,
-        )
-        .unwrap()
-        .unwrap()
-        .subject
+        given.with_search_subject(0, mask_lowercase, |searched| {
+            let XSearchSubject::Nt(nt) = searched else {
+                unreachable!("letters and stores are not -db streams")
+            };
+            x_scan_plan(
+                &[query],
+                nt.into(),
+                1,
+                None,
+                13,
+                mask_lowercase,
+                ScoringMatrix::Blosum62,
+                3,
+                &lookup,
+                &Default::default(),
+                None,
+                None,
+            )
+            .unwrap()
+            .unwrap()
+            .subject
+        })
     };
     for packed in [false, true] {
         for mask_lowercase in [false, true] {

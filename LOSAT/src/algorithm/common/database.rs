@@ -13436,9 +13436,10 @@ fn load_places(
         .map(|subject| prefetch_load_key(db, subject))
         .collect();
     let mut ordinals = std::collections::HashSet::new();
-    // Each handle (its bytes) with its number, the index of the first subject that has it: first
-    // a sequence's first subject's (which finds the handles that two sequences have, `shared`),
-    // then for a handle that only a sequence seen before has, its first subject's.
+    // Each handle (its bytes) with its number, the index of one subject with those bytes: a
+    // sequence's first subject numbers its handle in the one pass that finds the handles that two
+    // sequences have (`shared`); only a subject of a sequence seen before looks its handle up
+    // again, after it.
     let mut handles: std::collections::HashMap<&[u8], usize> = Default::default();
     let mut shared = std::collections::HashSet::new();
     let mut places = Vec::with_capacity(subjects.len());

@@ -14,8 +14,9 @@
 //! fresh pages that fault. An idle page is reused only where its new user will write it:
 //! - a request takes the closest idle block: the shortest at least as long (its first bytes; the
 //!   rest stays idle), else the longest, grown by `mremap`;
-//! - a request for zeroed bytes hands the taken pages back first (`madvise`, `MADV_DONTNEED`): it
-//!   then holds the pages its user touches, as a fresh mapping does;
+//! - a request for zeroed bytes writes zero over the taken pages that are resident (by
+//!   `/proc/self/pagemap`) and leaves the others, which read zero: no page faults again that its
+//!   user writes, as in a block glibc's `calloc` reuses, and none is made resident;
 //! - a growing `realloc` grows by `mremap` (the pages move without a copy and the new tail stays
 //!   absent until touched, as glibc grows a mapped chunk); only where `mremap` refuses (a block
 //!   over two mappings, idle blocks joined when freed) it takes the idle bytes that follow it, else
@@ -653,8 +654,7 @@ mod large {
         /// the idle list pass it).
         pub(super) fn rss_excess(&mut self, rss: usize, add: usize) -> usize {
             self.h = self.h.max(rss.saturating_sub(self.idle_res));
-            rss.saturating_add(add)
-                .saturating_sub(self.h)
+            add.min(rss.saturating_add(add).saturating_sub(self.h))
                 .min(self.idle_res)
         }
 
@@ -706,25 +706,6 @@ mod large {
         evict_all(pid, excess);
     }
 
-    /// Hands the pages of `[base, base + len)` (this allocator's, owned by the caller) back to
-    /// the kernel: they read zero after it, and are resident only once touched again. Where the
-    /// kernel refuses (locked pages), they are written zero instead.
-    fn drop_pages(base: usize, len: usize) {
-        // SAFETY: private anonymous pages of this allocator that no one else uses; MADV_DONTNEED
-        // on them leaves zero-fill pages.
-        let dropped = unsafe {
-            rustix::mm::madvise(
-                base as *mut std::ffi::c_void,
-                len,
-                rustix::mm::Advice::LinuxDontNeed,
-            )
-        };
-        if dropped.is_err() {
-            // SAFETY: the same pages, writable.
-            unsafe { std::ptr::write_bytes(base as *mut u8, 0, len) };
-        }
-    }
-
     /// Whether a page is in memory by its `/proc/self/pagemap` entry (bit 63;
     /// Documentation/admin-guide/mm/pagemap.rst).
     pub(super) fn present(entry: u64) -> bool {
@@ -734,6 +715,12 @@ mod large {
     /// The resident bytes of the whole pages `[base, base + len)` (this allocator's, owned by the
     /// caller), by `/proc/self/pagemap`; the pages it does not give count resident.
     pub(super) fn resident(pid: u32, base: usize, len: usize) -> usize {
+        scan(pid, base, len, false)
+    }
+
+    /// `resident`, and with `zero` the pages in memory or swapped out (and those
+    /// `/proc/self/pagemap` does not give) are written zero; the others read zero already.
+    fn scan(pid: u32, base: usize, len: usize, zero: bool) -> usize {
         let pg = page();
         let pages = len / pg;
         let mut done = 0;
@@ -756,9 +743,25 @@ mod large {
                 if got == 0 {
                     break;
                 }
-                absent += entries[..got].iter().filter(|&&e| !present(e)).count();
+                for (k, &e) in entries[..got].iter().enumerate() {
+                    let here = present(e);
+                    if !here {
+                        absent += 1;
+                    }
+                    // a swapped-out page (bit 62) holds its last user's bytes too
+                    if zero && (here || e & (1 << 62) != 0) {
+                        // SAFETY: a whole page of the caller's block, writable.
+                        unsafe {
+                            std::ptr::write_bytes((base + (done + k) * pg) as *mut u8, 0, pg)
+                        };
+                    }
+                }
                 done += got;
             }
+        }
+        if zero && done < pages {
+            // SAFETY: the block's pages that pagemap did not give, writable.
+            unsafe { std::ptr::write_bytes((base + done * pg) as *mut u8, 0, (pages - done) * pg) };
         }
         len - absent * pg
     }
@@ -778,19 +781,10 @@ mod large {
             Some(t) => {
                 // the taken pages' resident bytes, read now that they are the caller's (for
                 // `add`, and for the rest of their idle block)
-                let res = if zero && t.rest.is_none() {
-                    0
-                } else {
-                    resident(pid, t.base, t.len)
-                };
-                // a zeroed request hands back what the last user left: it then holds the pages
-                // its user touches, as a fresh mapping does
-                let absent = if zero {
-                    drop_pages(t.base, t.len);
-                    t.len
-                } else {
-                    t.len - res
-                };
+                // a zeroed request writes zero over what the last user left resident: its user
+                // then writes no page that faults, and no page is made resident
+                let res = scan(pid, t.base, t.len, zero);
+                let absent = t.len - res;
                 let p = if t.len < len {
                     // past the block come new pages (zero)
                     let q = grow(t.base, t.len, len);
@@ -831,7 +825,7 @@ mod large {
     /// go).
     fn to_idle(pid: u32, p: usize, len: usize) {
         let res = resident(pid, p, len);
-        let rss = rss_bytes(pid);
+        let rss: Option<usize> = None;
         let (kept, excess) = {
             let mut st = STATE.lock(pid);
             // saturating: a block a forked child inherited from its parent is not in the child's
@@ -875,14 +869,6 @@ mod large {
             to_idle(pid, at + nl, ol - nl);
             return p;
         }
-        let q = grow(at, ol, nl);
-        if !q.is_null() {
-            STATE.lock(pid).went_live(nl - ol);
-            trim_all(pid);
-            // the grown tail is about to be touched
-            rss_trim(pid, nl - ol);
-            return q;
-        }
         let (in_place, taken) = {
             let mut st = STATE.lock(pid);
             match st.take_at(at + ol, nl - ol) {
@@ -890,6 +876,16 @@ mod large {
                 None => (false, st.take_fit(nl)),
             }
         };
+        if taken.is_none() {
+            let q = grow(at, ol, nl);
+            if !q.is_null() {
+                STATE.lock(pid).went_live(nl - ol);
+                trim_all(pid);
+                // the grown tail is about to be touched
+                rss_trim(pid, nl - ol);
+                return q;
+            }
+        }
         let (q, add, held) = match taken {
             Some(t) => {
                 let res = resident(pid, t.base, t.len);

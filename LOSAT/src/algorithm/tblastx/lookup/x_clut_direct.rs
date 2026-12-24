@@ -140,7 +140,7 @@
 use super::*;
 use crate::algorithm::tblastx::scan::OffsetPair;
 use crate::utils::threading::SearchPool;
-use crate::utils::x_mapped::X_MAPPED_BYTES;
+use crate::utils::x_mapped::{x_pool_idle_bytes, XPool, X_MAPPED_BYTES};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -2811,6 +2811,21 @@ fn x_flat_pool<H: XPooledOffset>() -> std::sync::MutexGuard<'static, XFlatPool<H
     H::x_pool().lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The capacity, in entries, of BLASTX's arena of the chunks of its appends (dev's `X_BX_ARENAS`).
+fn x_mapped_record_entries() -> usize {
+    x_mapped_entries::<u32>()
+}
+
+/// The fewest entries of type `T` that glibc maps whatever its dynamic mmap threshold, 0 with
+/// another allocator.
+fn x_mapped_entries<T>() -> usize {
+    if cfg!(all(target_os = "linux", target_env = "gnu")) {
+        X_MAPPED_BYTES / std::mem::size_of::<T>()
+    } else {
+        0
+    }
+}
+
 // No NCBI counterpart: the most entries a worker may have recorded in its `XRecord` first block
 // for that buffer to be kept in `XSegmentPool` across blocks: a quarter of `X_MAPPED_BYTES`
 // (8 MiB) of entries over all `parts` workers.
@@ -4796,12 +4811,39 @@ struct XBucketChunks {
     refused: bool,
 }
 
+// No NCBI counterpart: the idle arenas of `XBucketChunks`, kept between builds.
+/// The idle arenas of BLASTX's bucket fill, shared by all threads (`utils/x_mapped.rs` module
+/// header, idle bound `x_pool_idle_bytes`): a run takes its arena from here and gives it back
+/// when it is dropped, after the fill, so that a build maps, touches and unmaps no arena an earlier
+/// build left. Each mapped once per build (a run per thread, all threads on one table at K = 1),
+/// they cost BLASTX-fast of 800 cDNAs x 8 yeast proteins at 32 threads 1.46 s against 0.86 s with
+/// glibc's arenas reused (node 1, 2026-12-01): each map and unmap waits for every thread's page
+/// faults and stops them (sys 2.73 s against 1.89).
+static X_BX_ARENAS: XPool<u32> = XPool::new(x_pool_idle_bytes);
+
 impl XBucketChunks {
-    /// No buckets' chunks yet, cut from an arena of a chunk's room, which `void_entry` writes
-    /// over; `refused` where the allocator refuses it (its part then makes no appends,
-    /// `x_bx_buckets_with`).
+    /// No buckets' chunks yet, cut from an idle arena of `X_BX_ARENAS`, else from one mapped
+    /// whichever thread fills it (`x_mapped_record_entries`; with another allocator, whose pool
+    /// lends none, one of a chunk's room, which `void_entry` writes over); `refused` where the
+    /// allocator refuses it (its part then makes no appends, `x_bx_buckets_with`).
     fn new(buckets: usize) -> Self {
-        let arena = x_try_with_capacity(X_BX_CHUNK as usize);
+        let first = x_mapped_record_entries();
+        let idle = if first == 0 {
+            None
+        } else {
+            X_BX_ARENAS.take(first)
+        };
+        let arena = match idle {
+            Some(arena) => Ok(arena),
+            // A new arena is asked zeroed and emptied (round 14, G2): it then holds only the pages its
+            // chunks write (`x_try_zeroed`: LOSAT's allocator hands a taken idle block's pages back
+            // first), as a fresh mapping does, so that what `X_BX_ARENAS` counts as touched is what is
+            // resident while it is lent and kept.
+            None => x_try_zeroed::<u32>(first.max(X_BX_CHUNK as usize)).map(|mut arena| {
+                arena.clear();
+                arena
+            }),
+        };
         let refused = arena.is_err();
         Self {
             arena: arena.unwrap_or_default(),
@@ -4829,6 +4871,9 @@ impl XBucketChunks {
         let chunk = self.link.len() as u32;
         let entries = self.arena.len() + X_BX_CHUNK as usize;
         if entries > self.arena.capacity() {
+            // The arena moves: the pool forgets the address it lent it at (`XPool::take`), so that
+            // a buffer at that address later does not inherit its touched bytes.
+            X_BX_ARENAS.x_disown(&self.arena);
             // `resize`'s growth.
             if x_try_reserve(&mut self.arena, X_BX_CHUNK as usize).is_err() {
                 return self.void_entry();
@@ -4916,6 +4961,14 @@ impl XBucketChunks {
             n -= m;
         }
         *cursor = (chunk, at);
+    }
+}
+
+// No NCBI counterpart: the arena goes back to its pool.
+impl Drop for XBucketChunks {
+    /// The arena goes to `X_BX_ARENAS`, which frees it beyond its idle bound.
+    fn drop(&mut self) {
+        X_BX_ARENAS.give(&mut self.arena);
     }
 }
 

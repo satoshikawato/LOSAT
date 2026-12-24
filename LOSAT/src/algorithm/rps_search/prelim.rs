@@ -4,7 +4,7 @@
 //! the sort by score, the e-values and the reap by the preliminary e-value, then the collector's
 //! split into one list per profile (`s_BlastHSPCollectorRun_RPS`) and the query's hit list.
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 
 use super::wordfinder::{word_finder, RpsInitHsp, RpsWordParams, RpsWordScratch};
 use super::ProfileSlice;
@@ -17,6 +17,9 @@ use crate::algorithm::pssm_search::gapalign::{
     pssm_get_start_for_gapped_alignment, pssm_score_only_gapped_alignment, PssmGapScratch,
 };
 use crate::algorithm::pssm_search::prelim::{purge_hsps_with_common_endpoints, score_compare};
+use crate::core::blast_hits::merge_subject_chunk_hsps;
+use crate::core::subject_pos::ChunkOrigin;
+use crate::core::subject_split::{HardSplitState, DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
 use crate::stats::KarlinParams;
 
 /// What the preliminary stage of every query of a volume reads besides the query.
@@ -61,6 +64,9 @@ pub(crate) struct RpsPrelimScratch {
     gap: PssmGapScratch,
     /// A query's HSPs of its contexts, concatenated for `finish` (kept from query to query).
     pub(crate) combined: Vec<BlastpPreliminaryHsp>,
+    /// The merged HSPs of a context cut into chunks, and one chunk's (`search_chunks`).
+    chunk_merged: Vec<BlastpPreliminaryHsp>,
+    chunk_hsps: Vec<BlastpPreliminaryHsp>,
 }
 
 impl RpsPrelimScratch {
@@ -72,6 +78,8 @@ impl RpsPrelimScratch {
             hsps: Vec::new(),
             gap: PssmGapScratch::new(),
             combined: Vec::new(),
+            chunk_merged: Vec::new(),
+            chunk_hsps: Vec::new(),
         }
     }
 }
@@ -109,13 +117,129 @@ fn sort_init_hsps_by_score(init_hsps: &mut [RpsInitHsp]) {
     });
 }
 
+/// The most letters of a context that one scan reads: NCBI cuts a context above `MAX_DBSEQ_LEN`
+/// letters into chunks of at most `MAX_DBSEQ_LEN` ([`RpsPrelim::search_frame`]), so the workers'
+/// diagonal tables need no more (`wordfinder::diag_table_length`).
+pub(crate) fn scan_length(length: usize) -> usize {
+    length.min(MAX_DBSEQ_LEN)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-276,475-591
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2857-3035
+/// The chunk loop of `s_BlastSearchEngineOneContext` on a context of `subject_len` letters with
+/// no masks (its one hard range is the full range): the chunks of `MAX_DBSEQ_LEN` letters that
+/// overlap by `DBSEQ_CHUNK_OVERLAP` (`s_GetNextSubjectChunk`, `core::subject_split`), each
+/// searched alone by `search` (its first letter, its letters and the list to fill with its
+/// HSPs sorted by score, at chunk positions); the HSPs move by the chunk's first letter
+/// (`Blast_HSPListAdjustOffsets`) and join `merged` (`Blast_HSPListsMerge` with the chunk's
+/// overlap, 0 for the first chunk; `hsp_num_max` `INT4_MAX`, gapped: `core::blast_hits::
+/// merge_subject_chunk_hsps`). `merged` ends sorted by score; `incoming` is a buffer.
+pub(crate) fn merge_context_chunks(
+    subject_len: usize,
+    merged: &mut Vec<BlastpPreliminaryHsp>,
+    incoming: &mut Vec<BlastpPreliminaryHsp>,
+    frame: i8,
+    program: &str,
+    mut search: impl FnMut(usize, usize, &mut Vec<BlastpPreliminaryHsp>) -> Result<()>,
+) -> Result<()> {
+    let length = i32::try_from(subject_len)?;
+    let mut split = HardSplitState::default();
+    split.start(subject_len, vec![(0, length)], false);
+    while let Some(chunk) = split.next_chunk(DBSEQ_CHUNK_OVERLAP) {
+        incoming.clear();
+        search(chunk.offset, chunk.letters(), incoming)?;
+        // The chunk's first letter is below the context's length, an `i32`.
+        let offset = chunk.offset as i32;
+        for hsp in incoming.iter_mut() {
+            hsp.subject_start += offset;
+            hsp.subject_end += offset;
+            hsp.gapped_subject_start += offset;
+        }
+        merge_subject_chunk_hsps(
+            merged,
+            incoming,
+            ChunkOrigin::from_index(chunk.offset),
+            chunk.overlap as i32,
+            i32::MAX as usize,
+            true,
+            score_compare,
+        )
+        .map_err(|_| {
+            anyhow!(
+                "a query whose frame {frame} has gapped alignments across the overlap of its chunks of {MAX_DBSEQ_LEN} letters whose merged score is undefined in NCBI BLAST+ 2.17.0 (a query-length sum of 0 or a scaled score out of range) is not supported by LOSAT's {program}"
+            )
+        })?;
+    }
+    Ok(())
+}
+
 impl RpsPrelim<'_> {
     /// The preliminary HSPs of one context of the query on this volume (`subject_seq`: its
     /// letters and the trailing sentinel, `subject->sequence`; `frame`: its frame, 0 for a protein
     /// query), sorted by score, at the end of `out`, as `s_BlastSearchEngineOneContext` gives them
     /// to `Blast_HSPListAppend`; the query's contexts' HSPs are concatenated in the context order
-    /// for `finish`.
+    /// for `finish`. A context above `MAX_DBSEQ_LEN` letters (an RPSTBLASTN query above about
+    /// 15 Mbp; rpsblast refuses such a query before the search) is searched in NCBI's chunks
+    /// ([`Self::search_chunks`]).
     pub(crate) fn search_frame(
+        &self,
+        scratch: &mut RpsPrelimScratch,
+        subject_seq: &[u8],
+        frame: i8,
+        out: &mut Vec<BlastpPreliminaryHsp>,
+    ) -> Result<()> {
+        if subject_seq.len() - 1 > MAX_DBSEQ_LEN {
+            return self.search_chunks(scratch, subject_seq, frame, out);
+        }
+        self.search_chunk(scratch, subject_seq, frame, out)
+    }
+
+    /// [`Self::search_frame`] of a context above `MAX_DBSEQ_LEN` letters: its chunks
+    /// ([`merge_context_chunks`]), each searched by [`Self::search_chunk`] on the context's
+    /// letters from the chunk's first one, with the letter after the chunk (the next residue, or
+    /// the context's sentinel after the last chunk) as its sentinel: NCBI's `subject->sequence`
+    /// of the chunk points into the context's letters.
+    #[cold]
+    #[inline(never)]
+    fn search_chunks(
+        &self,
+        scratch: &mut RpsPrelimScratch,
+        subject_seq: &[u8],
+        frame: i8,
+        out: &mut Vec<BlastpPreliminaryHsp>,
+    ) -> Result<()> {
+        let mut merged = std::mem::take(&mut scratch.chunk_merged);
+        let mut incoming = std::mem::take(&mut scratch.chunk_hsps);
+        merged.clear();
+        let searched = merge_context_chunks(
+            subject_seq.len() - 1,
+            &mut merged,
+            &mut incoming,
+            frame,
+            self.program,
+            |offset, letters, hsps| {
+                self.search_chunk(
+                    scratch,
+                    &subject_seq[offset..=offset + letters],
+                    frame,
+                    hsps,
+                )
+            },
+        );
+        if searched.is_ok() {
+            out.extend_from_slice(&merged);
+        }
+        merged.clear();
+        incoming.clear();
+        scratch.chunk_merged = merged;
+        scratch.chunk_hsps = incoming;
+        searched
+    }
+
+    /// The search of one chunk of a context (the whole context up to `MAX_DBSEQ_LEN` letters):
+    /// [`Self::search_frame`]'s HSPs of the chunk, at chunk positions.
+    #[inline(always)]
+    fn search_chunk(
         &self,
         scratch: &mut RpsPrelimScratch,
         subject_seq: &[u8],
@@ -131,6 +255,8 @@ impl RpsPrelim<'_> {
             hsps,
             gap,
             combined: _,
+            chunk_merged: _,
+            chunk_hsps: _,
         } = scratch;
         init_hsps.clear();
         word_finder(&self.word, word, subject, init_hsps);

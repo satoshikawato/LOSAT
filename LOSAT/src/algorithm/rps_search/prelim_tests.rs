@@ -133,3 +133,123 @@ fn the_context_of_an_offset_is_the_profile_that_holds_it() {
     assert_eq!(context_of(&offsets, 5033), 5);
     assert_eq!(context_of(&offsets, 5034), 5);
 }
+
+fn chunk_hsp(q: (i32, i32), s: (i32, i32), score: i32) -> BlastpPreliminaryHsp {
+    BlastpPreliminaryHsp {
+        query_start: q.0,
+        query_end: q.1,
+        subject_start: s.0,
+        subject_end: s.1,
+        gapped_query_start: q.0 + 10,
+        gapped_subject_start: s.0 + 10,
+        raw_score: score,
+        query_context: 1,
+        query_frame: 0,
+        subject_frame: -2,
+        query_length: 190,
+        q_idx: 0,
+        s_idx: 1,
+    }
+}
+
+/// The chunks searched and the merged HSPs of a context of `length` letters whose first chunk
+/// gives `first` and second chunk gives `second` (chunk positions).
+fn merged_chunks(
+    length: usize,
+    first: Vec<BlastpPreliminaryHsp>,
+    second: Vec<BlastpPreliminaryHsp>,
+) -> (Vec<(usize, usize)>, Vec<BlastpPreliminaryHsp>) {
+    let mut calls = Vec::new();
+    let (mut merged, mut incoming) = (Vec::new(), Vec::new());
+    merge_context_chunks(
+        length,
+        &mut merged,
+        &mut incoming,
+        -2,
+        "RPSTBLASTN",
+        |offset, letters, hsps| {
+            let chunk: &[BlastpPreliminaryHsp] = match calls.len() {
+                0 => &first,
+                1 => &second,
+                _ => &[],
+            };
+            hsps.extend_from_slice(chunk);
+            calls.push((offset, letters));
+            Ok(())
+        },
+    )
+    .unwrap();
+    (calls, merged)
+}
+
+// blast_engine.c:221-276,475-591, blast_hits.c:2857-3035: a context of 5,000,300 letters is
+// searched as [0, 5,000,000) and [4,999,900, 5,000,300); the second chunk's HSPs move by 4,999,900.
+// An HSP of the first chunk that ends past the chunk's start and one of the second that starts in
+// the overlap strip merge into their union when the end diagonal of the one and the start diagonal
+// of the other are less than 10 apart (an ungapped copy across the edge), and stay two HSPs at 12
+// apart (a copy with a gap of 12 in the strip).
+#[test]
+fn a_context_above_max_dbseq_len_is_searched_in_ncbi_chunks_and_merged_across_the_overlap() {
+    let length = MAX_DBSEQ_LEN + 300;
+    // Ends at the first chunk's end on the diagonal 4,999,850.
+    let a = chunk_hsp((0, 150), (4_999_850, 5_000_000), 300);
+    // The same diagonal, from the second chunk's first letter (4,999,900).
+    let b_same = chunk_hsp((50, 190), (0, 140), 280);
+    // 12 diagonals apart (a gap of 12 letters in the subject).
+    let b_gap = chunk_hsp((62, 190), (0, 128), 250);
+
+    let (calls, merged) = merged_chunks(length, vec![a], vec![b_same]);
+    assert_eq!(calls, vec![(0, MAX_DBSEQ_LEN), (4_999_900, 400)]);
+    assert_eq!(merged.len(), 1);
+    let union = merged[0];
+    assert_eq!(
+        (
+            union.query_start,
+            union.query_end,
+            union.subject_start,
+            union.subject_end
+        ),
+        (0, 190, 4_999_850, 5_000_040)
+    );
+    // The density of the two (580 over 290 query letters) times the union's 190.
+    assert_eq!(union.raw_score, 380);
+    assert_eq!(
+        (union.gapped_query_start, union.gapped_subject_start),
+        (10, 4_999_860)
+    );
+
+    let (calls, merged) = merged_chunks(length, vec![a], vec![b_gap]);
+    assert_eq!(calls, vec![(0, MAX_DBSEQ_LEN), (4_999_900, 400)]);
+    let kept: Vec<(i32, i32, i32, i32, i32, i32)> = merged
+        .iter()
+        .map(|hsp| {
+            (
+                hsp.query_start,
+                hsp.query_end,
+                hsp.subject_start,
+                hsp.subject_end,
+                hsp.gapped_subject_start,
+                hsp.raw_score,
+            )
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        vec![
+            (0, 150, 4_999_850, 5_000_000, 4_999_860, 300),
+            (62, 190, 4_999_900, 5_000_028, 4_999_910, 250),
+        ]
+    );
+}
+
+// blast_engine.c:246-259: a context of exactly MAX_DBSEQ_LEN letters is one chunk (the search
+// path of every shorter context), one more letter makes a second chunk of 101 from 4,999,900.
+#[test]
+fn a_context_of_max_dbseq_len_letters_is_one_chunk() {
+    let (calls, _) = merged_chunks(MAX_DBSEQ_LEN, Vec::new(), Vec::new());
+    assert_eq!(calls, vec![(0, MAX_DBSEQ_LEN)]);
+    let (calls, _) = merged_chunks(MAX_DBSEQ_LEN + 1, Vec::new(), Vec::new());
+    assert_eq!(calls, vec![(0, MAX_DBSEQ_LEN), (4_999_900, 101)]);
+    assert_eq!(scan_length(MAX_DBSEQ_LEN + 1), MAX_DBSEQ_LEN);
+    assert_eq!(scan_length(1234), 1234);
+}

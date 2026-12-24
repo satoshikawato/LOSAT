@@ -619,9 +619,10 @@ impl PairwiseEdge {
 /// (`None`: not known): `s_GetFrame` of its start, its high end on the minus strand, which is the
 /// row's frame where the row lies inside the Bioseq. A minus-strand row that runs past the
 /// Bioseq's end (blast_formatter's: a protein Bioseq that NCBI's scope finds for a nucleotide
-/// row, a database record now shorter than the one searched) shows the frame of the `int`
-/// remainder of a negative distance: -1, 0 or +1 (the row keeps the frame of its strand in a
-/// record that ends with it, `blast_formatter::pairwise::hsp_core`).
+/// row, a database record now shorter than the one searched) shows the minus frame of its high
+/// end in the Bioseq (`seqalign::minus_frame_of_high_end`), the frame of the `int` remainder of
+/// a negative distance: -1, 0 or +1 (the row keeps the frame of its strand in a record that ends
+/// with it, `blast_formatter::pairwise::hsp_core`).
 pub(crate) fn shown_frame(
     frame: i8,
     ends: (usize, usize),
@@ -636,22 +637,7 @@ pub(crate) fn shown_frame(
     if high <= length {
         return frame;
     }
-    minus_read_frame(high, length, row)
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-438
-/// `s_GetFrame` of a translated row of `row` read as minus from its high end `high` (1-based) in
-/// its Bioseq of `length` nucleotides, the length not raised to `high`: the frame of a minus row
-/// that `shown_frame` shows past the Bioseq's end (-1, 0 or +1, the `int` remainder of a
-/// negative distance), and the frame that `s_GetStdsegMasterFrame` groups a row of neither
-/// strand under (`query_anchored::HspStrands::strandless_query`), inside the Bioseq or past it.
-pub(crate) fn minus_read_frame(high: usize, length: usize, row: AlignRow) -> i8 {
-    crate::report::tabular_seqalign::frame(
-        high as i64 - 1,
-        crate::report::serial::seqalign::Strand::Minus,
-        length as i64,
-        row,
-    ) as i8
+    crate::report::serial::seqalign::minus_frame_of_high_end(high, length, row)
 }
 
 impl PairwiseHit {
@@ -4588,6 +4574,10 @@ fn query_row_strands(
     query_length: usize,
     strands: super::query_anchored::HspStrands,
 ) -> super::query_anchored::HspStrands {
+    // A search lists none: its HSPs' strands are their rows'.
+    if strandless.is_empty() {
+        return strands;
+    }
     if u32::try_from(hsp).is_ok_and(|hsp| strandless.binary_search(&hsp).is_ok()) {
         strands.strandless_query(hit.hit.q_start.max(hit.hit.q_end), query_length)
     } else {

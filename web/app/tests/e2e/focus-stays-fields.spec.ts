@@ -1,0 +1,212 @@
+// Review FOCUSDEV finding 2 (line WPUB-COLTITLE, 2026-12-24): buttons of the Search form's fields and of the Outputs'
+// Columns go as they are pressed ("Whole record", a database's "Clear", "Clear -no_taxid_expansion", "Exclude record #n",
+// a column's ↑ ↓ ×, and "std", which turns disabled), and the focus on them fell to the page's body (WA2-AX-04): a
+// keyboard user's next Tab started again at the top of the page, and a screen reader said nothing. Each now gives it to
+// the control that takes its place; the next Tab goes on from there. Enter and Space each.
+import { expect, type Locator, type Page } from '@playwright/test';
+import { BUILD_HAS_ENGINE } from './support/browser';
+import { tabForward } from './support/keyboard';
+import { chooseRun, openParameters, openSearch, paste, program, submit, waitStatus } from './support/search';
+import { test } from './support/test';
+
+test.setTimeout(180_000);
+
+const KEYS = ['Enter', 'Space'] as const;
+
+/** The element with the focus: its test ID, else its accessible name of aria-label, else its tag name. */
+const focusedName = (page: Page): Promise<string> =>
+  page.evaluate(() => {
+    const element = document.activeElement as HTMLElement | null;
+    return element?.dataset['testid'] ?? element?.getAttribute('aria-label') ?? element?.tagName ?? '';
+  });
+
+/** Presses `key` on `control`, focused first as Tab would focus it. */
+async function press(page: Page, control: Locator, key: string): Promise<void> {
+  await control.focus();
+  await page.keyboard.press(key);
+}
+
+/** The files of a nucleotide BLAST database `name`, enough for the picker to find it. */
+const database = (name: string) =>
+  ['nin', 'nhr', 'nsq'].map((extension) => ({ name: `${name}.${extension}`, mimeType: 'application/octet-stream', buffer: Buffer.from(extension) }));
+
+/** A nucleotide record of `length` letters of no low complexity (a fixed pseudo-random sequence). */
+function nucleotides(length: number): string {
+  let state = 12345;
+  let text = '';
+  for (let i = 0; i < length; i++) {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    text += 'ACGT'[(state >> 16) & 3];
+  }
+  return text;
+}
+
+test.describe('RegionPicker', () => {
+  test('"Whole record" gives its focus to From', async ({ page }) => {
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', '>q1\nACGTACGTACGTAAACCCGGGTTT\n');
+    await paste(page, 'subject', `>s1\n${'ACGTACGTAC'.repeat(10)}\n`);
+    const whole = page.getByTestId('subject-region-clear');
+    for (const key of KEYS) {
+      await page.getByTestId('subject-region-start').fill('5');
+      await press(page, whole, key);
+      await expect(whole, key).toHaveCount(0);
+      await expect.poll(() => focusedName(page), key).toBe('subject-region-start');
+      await tabForward(page);
+      expect(await focusedName(page), key).toBe('subject-region-stop');
+    }
+  });
+});
+
+test.describe('DatabasePicker', () => {
+  test('the database\'s "Clear" gives its focus to "Choose folder…" (-db and -filtering_db)', async ({ page }) => {
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', '>q\nACGTACGTACGTACGTACGTACGTACGT\n');
+    // Subject "Database" (-db).
+    await page.getByTestId('subject-source-database').check();
+    for (const key of KEYS) {
+      await page.getByTestId('subject-db-files-input').setInputFiles(database('a5'));
+      const clear = page.getByTestId('subject-db-clear');
+      await press(page, clear, key);
+      await expect(clear, key).toHaveCount(0);
+      await expect.poll(() => focusedName(page), `-db ${key}`).toBe('subject-db-choose-folder');
+      await tabForward(page);
+      expect(await focusedName(page), `-db ${key}`).toBe('subject-db-choose-files');
+    }
+    // BLASTN's "Repeats database" (-filtering_db).
+    await page.getByTestId('subject-source-fasta').check();
+    await paste(page, 'subject', '>s1\nACGTACGTACGTACGTACGTACGTACGTACGT\n');
+    await openParameters(page);
+    await page.getByTestId('param-filtering_db').check();
+    for (const key of KEYS) {
+      await page.getByTestId('param-filtering_db-files-input').setInputFiles(database('rep'));
+      const clear = page.getByTestId('param-filtering_db-clear');
+      await press(page, clear, key);
+      await expect(clear, key).toHaveCount(0);
+      await expect.poll(() => focusedName(page), `-filtering_db ${key}`).toBe('param-filtering_db-choose-folder');
+      await tabForward(page);
+      expect(await focusedName(page), `-filtering_db ${key}`).toBe('param-filtering_db-choose-files');
+    }
+  });
+});
+
+test.describe('ParameterField', () => {
+  /** WindowMasker's Taxonomy ID beside -no_taxid_expansion in Database mode: the row's conflict line (WW4). */
+  async function taxidConflict(page: Page): Promise<void> {
+    const wm = page.getByTestId('param-window_masker_db');
+    const by = page.getByTestId('param-window_masker_db-by');
+    await page.getByTestId('subject-source-database').check();
+    await openParameters(page);
+    // -no_taxid_expansion cannot be checked while the row names its counts by a taxonomy ID.
+    if (await wm.isChecked()) await by.selectOption('file');
+    const filters = page.getByTestId('subject-db-filters');
+    if ((await filters.getAttribute('open')) === null) await page.getByTestId('subject-db-filters-toggle').click();
+    await page.getByTestId('db-filter-no_taxid_expansion').check();
+    await page.getByTestId('subject-source-fasta').check();
+    if (!(await wm.isChecked())) await wm.check();
+    await by.selectOption('taxid');
+    await page.getByTestId('param-window_masker_db-taxid').fill('562');
+    await page.getByTestId('subject-source-database').check();
+    await expect(page.getByTestId('param-window_masker_db-no-taxid-conflict')).toBeVisible();
+  }
+
+  test('"Clear -no_taxid_expansion" gives its focus to the row\'s Taxonomy ID box', async ({ page }) => {
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', '>q\nACGTACGTACGTACGTACGTACGTACGT\n');
+    await page.getByTestId('subject-source-database').check();
+    await page.getByTestId('subject-db-files-input').setInputFiles(database('a5'));
+    for (const key of KEYS) {
+      await taxidConflict(page);
+      const clear = page.getByTestId('param-window_masker_db-clear-noexp');
+      await press(page, clear, key);
+      await expect(page.getByTestId('param-window_masker_db-no-taxid-conflict'), key).toHaveCount(0);
+      await expect.poll(() => focusedName(page), key).toBe('param-window_masker_db-taxid');
+      await tabForward(page);
+      expect(await focusedName(page), key).toBe('param-window_masker_db-help-toggle');
+    }
+  });
+});
+
+test.describe('SourceCard', () => {
+  // Only the FakeEngine refuses a record of the query (search.spec.ts's REFUSED_RECORD); the engine accepts it.
+  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's check refuses the record");
+
+  test('"Exclude record #n" gives its focus to the card', async ({ page }) => {
+    await openSearch(page);
+    await program(page, 'blastn');
+    const check = page.getByTestId('query-source-0-check');
+    for (const key of KEYS) {
+      await paste(page, 'query', `>ok ${key}\nACGTACGTACGTAAACCCGGGTTT\n>bad\nACGT!ACGT\n`);
+      await expect(check, key).toHaveAttribute('data-check', 'refused');
+      await press(page, page.getByTestId('query-source-0-exclude-refused'), key);
+      await expect(check, key).toHaveAttribute('data-check', 'ok');
+      await expect.poll(() => focusedName(page), key).toBe('query-source-0');
+      await tabForward(page);
+      expect(await focusedName(page), key).toBe('query-source-0-remove');
+    }
+  });
+});
+
+test.describe('ColumnPicker', () => {
+  /** The columns of the list, in order. */
+  const shown = (page: Page): Promise<string[]> =>
+    page
+      .getByTestId('column-list')
+      .locator('li')
+      .evaluateAll((rows) => rows.map((row) => row.querySelector('code')?.textContent ?? ''));
+  const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+  /** Runs a BLASTN search, and shows its outfmt 6 in Outputs with the columns std, qcovs and evalue. */
+  async function columns(page: Page): Promise<void> {
+    const sequence = nucleotides(600);
+    await openSearch(page);
+    await program(page, 'blastn');
+    await paste(page, 'query', `>q1\n${sequence.slice(100, 400)}\n`);
+    await paste(page, 'subject', `>s1\n${sequence}\n`);
+    await submit(page);
+    await waitStatus(page, 1, 'completed');
+    await chooseRun(page, 1);
+    await page.getByTestId('results-view-outputs').click();
+    await page.getByTestId('output-format').selectOption('6');
+    await page.getByTestId('column-add').selectOption('qcovs');
+    await page.getByTestId('column-add').selectOption('evalue');
+    await expect.poll(() => shown(page)).toEqual(['std', 'qcovs', 'evalue']);
+  }
+
+  /** Presses `name` with `key`: the list becomes `after`, the focus is on `target`, and Tab goes on to `next`. */
+  async function step(page: Page, name: string, key: string, after: readonly string[], target: string, next: string): Promise<void> {
+    const label = `${name}, ${key}`;
+    await press(page, button(page, name), key);
+    await expect.poll(() => shown(page), label).toEqual(after);
+    await expect.poll(() => focusedName(page), label).toBe(target);
+    await tabForward(page);
+    expect(await focusedName(page), label).toBe(next);
+  }
+
+  test("a column's ↑, ↓ and × give their focus to the moved column's button, a row that stays, or \"Add…\"", async ({ page }) => {
+    await columns(page);
+    // ↑: the moved column's ↑, else (at the top) its ↓.
+    await step(page, 'Move evalue up', 'Enter', ['std', 'evalue', 'qcovs'], 'Move evalue up', 'Move evalue down');
+    await step(page, 'Move evalue up', 'Space', ['evalue', 'std', 'qcovs'], 'Move evalue down', 'Remove evalue');
+    // ↓: the moved column's ↓, else (at the end) its ↑.
+    await step(page, 'Move evalue down', 'Enter', ['std', 'evalue', 'qcovs'], 'Move evalue down', 'Remove evalue');
+    await step(page, 'Move evalue down', 'Space', ['std', 'qcovs', 'evalue'], 'Move evalue up', 'Remove evalue');
+    // ×: the × of the row now in its place, else (one column left, no button of the row can be pressed) "Add…".
+    await step(page, 'Remove std', 'Enter', ['qcovs', 'evalue'], 'Remove qcovs', 'Move evalue up');
+    await step(page, 'Remove qcovs', 'Space', ['evalue'], 'column-add', 'column-std');
+  });
+
+  // "std" turns disabled as it is pressed, and stays: the browser takes the focus from it to the page's body only after
+  // the update (Chromium by a timer), which useKeepFocus does not see. Its focus goes to "Add…" once useKeepFocus counts a
+  // control that its update disabled as one that the focus left (ColumnPicker.vue already names "Add…" for it).
+  test.fixme('"std" gives its focus to "Add…"', async ({ page }) => {
+    await columns(page);
+    await step(page, 'std', 'Enter', ['std'], 'column-add', 'output-delimiter');
+    await page.getByTestId('column-add').selectOption('qcovs');
+    await expect.poll(() => shown(page)).toEqual(['std', 'qcovs']);
+    await step(page, 'std', 'Space', ['std'], 'column-add', 'output-delimiter');
+  });
+});

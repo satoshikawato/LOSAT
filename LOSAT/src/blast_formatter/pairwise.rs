@@ -352,7 +352,8 @@ struct PlannedQuery<'a> {
     /// rather than an exception's bytes.
     end: Option<Box<(usize, crate::ncbi_exception::NcbiException)>>,
     /// The first subject (`s_idx`) whose Seq-aligns no part of the report reads (past both
-    /// `-num_descriptions` and `-num_alignments`, without a sort): a Seq-align of those that
+    /// `-num_descriptions` and `-num_alignments`, and past the hits of NCBI's alignment display,
+    /// `shown_runs`, without a sort): a Seq-align of those that
     /// does not convert is never converted (`PairwiseEdge::unconverted`), where it is read
     /// otherwise.
     unread_from: usize,
@@ -1436,7 +1437,7 @@ pub(super) fn print_object(
             (&aligns, &align_s_idx, shown_end, display_disc),
             (&runs, &run_ids, first_query_id),
             (&mut joined, &mut mask_check, &mut row_ids),
-            (&read_hits, &mut subjects, inputs, &scope),
+            (&mut subjects, inputs, &scope),
             (&mut lookups, &scope_inputs, &queries),
             (sort, view, tblastx),
             &mut end,
@@ -1496,7 +1497,7 @@ pub(super) fn print_object(
             parts,
             hits_by_runs,
             end: end.map(Box::new),
-            unread_from,
+            unread_from: unread_from.max(display_runs),
             placeholders,
             query_id: first_query_id,
             run_ids,
@@ -1653,11 +1654,11 @@ pub(super) fn print_object(
     let ReportParts {
         mut blastn_report,
         blastn_queries,
-        blastp_report,
+        mut blastp_report,
         blastp_queries,
         mut tblastx_report,
         tblastx_queries,
-        blastx_options,
+        mut blastx_options,
     } = report_parts(
         &ReportShape {
             program: options.program,
@@ -1768,15 +1769,21 @@ pub(super) fn print_object(
                 &mut q_subject_sources,
             ),
         );
+        let num_alignments = pq.num_alignments(counts.num_alignments);
         let (keep_s_idx_end, align_s_idx_end) = if sort.sorts() || psi_task {
             (usize::MAX, usize::MAX)
         } else {
             // Keep at least one hit when hits exist so `-num_descriptions 0 -num_alignments 0`
             // does not report "No hits found". The runs are the writer's hits
             // (`refuse_writer_groups`).
-            let keep_hits = counts.num_descriptions.max(counts.num_alignments).max(1);
-            (keep_hits.min(pq.hits), counts.num_alignments.min(pq.hits))
+            let keep_hits = counts.num_descriptions.max(num_alignments).max(1);
+            (keep_hits.min(pq.hits), num_alignments.min(pq.hits))
         };
+        set_num_alignments(
+            (blastn_report.as_mut(), tblastx_report.as_mut()),
+            (&mut blastp_report, blastx_options.as_mut()),
+            num_alignments,
+        );
         // Only swap per-query subject metadata into `blastn_report` when `write_query_range`
         // dispatches to `write_blastn_pairwise_report` (not when BLASTX/TBLASTN rows use
         // `blastn_report` solely for the BLASTN epilog and read `q_run_parsed`/`q_subject_sources`).
@@ -2901,7 +2908,8 @@ fn refuse_writer_groups(planned: &[PlannedQuery<'_>], shown: &[SourceShown]) -> 
 /// (`program`: the prolog, the epilog, the genetic codes `codes` and the Std-seg conversion) and
 /// shows each Seq-align by its own rows' widths (NCBI BLAST+ 2.17.0, two archives in one file,
 /// review R-4C-1 of line RG-F3). An object is one search, whose Seq-aligns share their widths:
-/// the first that converts decides (a Std-seg of rows without widths decides nothing). The
+/// the first HSP of the display that converts decides (`display_aligns`: the parts of
+/// discontinuous segments in their place; a Std-seg of rows without widths decides nothing). The
 /// program's writer stays for TBLASTX and psiblast (`keep`). Rows of a translated subject whose
 /// genetic code is 0 (a TBLASTN object under BLASTX, BLASTP or BLASTN) get TBLASTN's writer, whose
 /// display of each HSP stops at that code (`untranslatable`).
@@ -2919,8 +2927,8 @@ fn object_rows(
         .iter()
         .enumerate()
         .find_map(|(q, pq)| {
-            pq.aligns.iter().find_map(|align| {
-                let ds = align.dense_seg(false).ok()?;
+            pq.display_aligns().find_map(|entry| {
+                let ds = entry.align().dense_seg(false).ok()?;
                 match ds.widths {
                     [1, 1] if ds.translated => None,
                     [1, 1] => Some((None, queries[q].nucleotide())),
@@ -3573,7 +3581,7 @@ fn validate_object_hits<'r>(
             refuse_anchored_aborts(
                 view,
                 report_sort,
-                num_alignments,
+                pq.num_alignments(num_alignments),
                 q,
                 (&pq.self_runs, &pq.hsp_queries),
                 (&q_hits, &q_seq),
@@ -3591,7 +3599,7 @@ fn validate_object_hits<'r>(
             refuse_other_row_section(
                 view,
                 report_sort,
-                num_alignments,
+                pq.num_alignments(num_alignments),
                 q,
                 (&q_hits, &q_seq),
                 &q_subject_titles,
@@ -3916,6 +3924,31 @@ fn shown_runs(align_s_idx: &[u32], shown_end: usize) -> usize {
         .map_or(0, |last| align_s_idx[last] as usize + 1)
 }
 
+/// Sets `-num_alignments` of each program's report (the cut of its writer's alignments,
+/// `QueryGroup::aligned`) to the query's (`PlannedQuery::num_alignments`) before its write.
+fn set_num_alignments(
+    (blastn, tblastx): (
+        Option<&mut BlastnPairwiseReport>,
+        Option<&mut TblastxPairwiseReport>,
+    ),
+    (blastp, blastx): (
+        &mut BlastpPairwiseReport,
+        Option<&mut BlastxPairwiseOptions>,
+    ),
+    num_alignments: usize,
+) {
+    if let Some(report) = blastn {
+        report.num_alignments = num_alignments;
+    }
+    if let Some(report) = tblastx {
+        report.num_alignments = num_alignments;
+    }
+    blastp.num_alignments = num_alignments;
+    if let Some(options) = blastx {
+        options.num_alignments = num_alignments;
+    }
+}
+
 /// Refuses a query-anchored report (without a sort) where NCBI's alignment display ends inside a
 /// run (`shown_end`: a Disc-seg that the count of `-num_alignments` passes, followed by
 /// Seq-aligns of its subject): NCBI shows the Disc-seg and not those, and LOSAT's writer shows
@@ -4087,9 +4120,10 @@ impl<'p, 'a> Iterator for DisplayAligns<'p, 'a> {
 /// alignment display shows where only it reads them (`display_disc`): each such Seq-align before
 /// `shown_end` and before the display's `end` is replaced by its parts, one level, in order
 /// (`ExtractSeqalignSetFromDiscSegs`). Each part is read as a Seq-align that only the display
-/// reads: its query row (`row_query`), its subject looked up as the hit of the Seq-align's run
-/// reads it, the masks' ids (`MaskIdCheck`); it is an HSP of that hit shown in its own subject's
-/// row, a sequence other than the run's noted as shown in the hit (`note_bioseq`, for any input).
+/// reads: its query row (`row_query`), its subject looked up (`Subjects::index_of`, also in a
+/// hit past `-num_descriptions` and `-num_alignments`), the masks' ids (`MaskIdCheck`); it is an
+/// HSP of that hit shown in its own subject's row, a sequence other than the run's noted as shown
+/// in the hit (`note_bioseq`, for any input).
 /// Where its subject has a Bioseq (the display skips a part without one before it reads the
 /// part's segments, showalign.cpp:1997-2003), the display throws at a part that is no Dense-seg,
 /// Std-seg or Dense-diag, and at a Std-seg that does not convert (`plan_std_align`): `end` at the
@@ -4102,8 +4136,7 @@ fn plan_disc_parts<'a, 'db, 'r>(
         &mut MaskIdCheck<'a>,
         &mut HashMap<usize, &'a ParsedSeqId>,
     ),
-    (read_hits, subjects, inputs, scope): (
-        &ReadHits,
+    (subjects, inputs, scope): (
         &mut Subjects<'db>,
         &ObjectInputs<'db>,
         &ScopeBioseqs<'_, 'r>,
@@ -4127,7 +4160,9 @@ fn plan_disc_parts<'a, 'db, 'r>(
                 ));
             };
             let row = seq_align_row(scope, query_id, (lookups, scope_inputs, subjects, queries))?;
-            let source = read_hits.index(run, subjects, (inputs, scope), id)?;
+            // Looked up: the display reads each part that it shows, also of a hit past
+            // `-num_descriptions` and `-num_alignments` (`shown_runs`).
+            let source = subjects.index_of(inputs, scope, id)?;
             let source_at = u32::try_from(source).unwrap_or(u32::MAX);
             let (subject, subject_id) = if source_at == runs[run] {
                 (run, run_ids[run])

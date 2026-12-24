@@ -4260,26 +4260,35 @@ fn section_hsps_of(
     };
     let loads = loads.map(|loads| (loads, group_query(group)));
     for &s_idx in aligned {
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
-        if finds_no_bioseq(&shown, s_idx) {
-            continue;
-        }
-        if is_query(s_idx) {
+        let has_bioseq = !finds_no_bioseq(&shown, s_idx);
+        if has_bioseq && is_query(s_idx) {
             hsps.set_query_bioseq(s_idx);
         }
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
         // The row of the subject whose Bioseq this one's loads give, in the section.
         debug_assert!(
-            loads.is_none_or(
-                |(loads, query)| loads.anchored_row_in(query, s_idx as usize) != Some(None)
-            ),
+            !has_bioseq
+                || loads.is_none_or(
+                    |(loads, query)| loads.anchored_row_in(query, s_idx as usize) != Some(None)
+                ),
             "a subject whose row LOSAT does not name is refused before the report"
         );
-        let row = anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx);
+        let row = if has_bioseq {
+            anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx)
+        } else {
+            s_idx
+        };
         for (hit, &hsp) in group.subject_hits[&s_idx]
             .iter()
             .zip(&group.subject_hit_indices[&s_idx])
         {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
+            // The display skips each Seq-align whose own subject has no Bioseq (a hit's, or a
+            // part of discontinuous segments of another subject shown in the hit, `own` below).
+            let own = hit.hit.s_idx;
+            if finds_no_bioseq(&shown, own) {
+                continue;
+            }
             let strands = segments_of(hsp, hit, &mut segments);
             // A query row that is a subject's Bioseq has that subject's row (as a subject does).
             let query = match query_of(hsp) {
@@ -4290,14 +4299,14 @@ fn section_hsps_of(
                 }
                 query => query,
             };
-            // A `-subject` record shown in another record's hit is its own Bioseq for NCBI's
-            // scope (`db_subject::joins_in_hit`): its own row. Whether a subject is one is its
-            // own record's (`parsed`): a found query's record in a database subject's place
-            // (`ParsedSubject::of_record`) stands for the one Bioseq that its copies' Seq-align
-            // id gives, and a holder's is a database sequence's.
-            let own = hit.hit.s_idx;
+            // A `-subject` record shown in another record's hit, and a subject of another Bioseq
+            // that blast_formatter shows in a hit (a part of discontinuous segments), is its own
+            // Bioseq for NCBI's scope (`db_subject::joins_in_hit`): its own row. Whether a
+            // subject is one is its own record's (`parsed`): a found query's record in a database
+            // subject's place (`ParsedSubject::of_record`) stands for the one Bioseq that its
+            // copies' Seq-align id gives, and a holder's is a database sequence's.
             let row = if own != s_idx
-                && crate::report::db_subject::rank_is_record(parsed, own as usize)
+                && crate::report::db_subject::rank_is_own_bioseq(parsed, own as usize)
             {
                 own
             } else {

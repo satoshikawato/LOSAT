@@ -921,7 +921,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 190] = [
+static REFUSED_ROWS: [RefusedRow; 192] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1915,6 +1915,25 @@ static REFUSED_ROWS: [RefusedRow; 190] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_d43q_p2p1_3_nd0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    // The same with a Std-seg part (BLASTX): Subject_3's part in Subject_2's hit, then Subject_3's own
+    // hit (review r1 H3 of line WQA item D43-discqa). The refusal is dev's (line DBID,
+    // `refuse_bioseq_in_hits`).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43q_x_std23_1_nd0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "one subject Bioseq in two hits",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_d43q_x_std23_3_nd0",
         kind: "NotCovered",
         ncbi_status: 0,
         ncbi_err: "",

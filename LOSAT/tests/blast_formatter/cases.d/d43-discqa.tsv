@@ -90,8 +90,8 @@ d43q_x_std1_3_nd0na3	-archive in/x_std1.asn -num_descriptions 0 -num_alignments 
 d43q_x_std1_3_def	-archive in/x_std1.asn -outfmt 3
 d43q_x_std2_3_nd0	-archive in/x_std2.asn -num_descriptions 0 -outfmt 3
 d43q_x_std2_3_nd0na1	-archive in/x_std2.asn -num_descriptions 0 -num_alignments 1 -outfmt 3
-d43q_x_std23_1_nd0	-archive in/x_std23.asn -num_descriptions 0 -outfmt 1
-d43q_x_std23_3_nd0	-archive in/x_std23.asn -num_descriptions 0 -outfmt 3
+refused_d43q_x_std23_1_nd0	-archive in/x_std23.asn -num_descriptions 0 -outfmt 1
+refused_d43q_x_std23_3_nd0	-archive in/x_std23.asn -num_descriptions 0 -outfmt 3
 d43q_q_oq1_3_nd0	-archive in/q_oq1.asn -num_descriptions 0 -outfmt 3
 d43q_q_oq3_1_nd0	-archive in/q_oq3.asn -num_descriptions 0 -outfmt 1
 d43q_q_oq3_3_nd0	-archive in/q_oq3.asn -num_descriptions 0 -outfmt 3

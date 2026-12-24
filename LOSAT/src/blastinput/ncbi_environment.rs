@@ -2194,7 +2194,8 @@ fn preparse_start<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Option<OsString>, bo
 /// diagnostics (`write_config_load`): `cerr`, the `-logfile` file, or nowhere. A configuration
 /// whose `<program>.ini` throws ends the application with exit status 2, after the exception's
 /// report and then the report again (replayed to `cerr` in programs with a `CBlastAppDiagHandler`,
-/// `replays_to_stderr`, and not replayed in segmasker or convert2blastmask, `replays_collected`).
+/// `replays_to_stderr`, and not replayed in segmasker, convert2blastmask or blastdbcheck,
+/// `replays_collected`).
 #[derive(Clone, Debug)]
 pub struct ApplicationStart {
     /// The program whose start this is (the name of its `.ini`).
@@ -2355,16 +2356,21 @@ impl ApplicationStart {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:258-261
+// NCBI reference (598d8ae6): c++/src/app/blastdb/convert2blastmask.cpp:238-241
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1544-1547
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:750-753 (`x_TryMain`, after a failed
 // `x_TryInit` too)
 /// Whether `program`'s application posts again, when it ends after a failed configuration load,
 /// the messages it collected before its diagnostics were set up (the replay of
-/// `write_config_load`): not segmasker or convert2blastmask, whose `Exit` takes the diagnostic
-/// stream away before (NCBI BLAST+ 2.17.0 segmasker, the official release and the conda build,
-/// `-conffile` of a malformed file: the report once, exit status 2; dustmasker writes it twice;
-/// fixtures `conf_malformed`).
+/// `write_config_load`): not segmasker, convert2blastmask or blastdbcheck, whose `Exit` takes the
+/// diagnostic stream away before (NCBI BLAST+ 2.17.0 segmasker, the official release and the
+/// conda build, `-conffile` of a malformed file: the report once, exit status 2; dustmasker
+/// writes it twice; fixtures `conf_malformed`; NCBI BLAST+ 2.17.0 blastdbcheck, the official
+/// release and the conda build, `blastdbcheck.ini` or `-conffile` of a malformed file: the report
+/// once, exit status 2, on the standard error or once in the file of `-logfile`; blastdbcheck's
+/// fixtures `conf_malformed`, `conf_malformed_log`).
 fn replays_collected(program: &str) -> bool {
-    !matches!(program, "segmasker" | "convert2blastmask")
+    !matches!(program, "segmasker" | "convert2blastmask" | "blastdbcheck")
 }
 
 /// Whether `program`'s application gives the messages it collected before its diagnostics were

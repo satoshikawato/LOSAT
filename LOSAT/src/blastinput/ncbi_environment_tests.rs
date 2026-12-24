@@ -1765,14 +1765,12 @@ fn the_command_line_opens_the_file_that_ncbi_opens() {
 }
 
 /// The writes of an application start on the standard error stream and on the file of a
-/// `-logfile` for the three targets, as the command line's entry and blastdbcmd make them.
+/// `-logfile` for the three targets, as the command line's entry and blastdbcmd make them. The
+/// file is in a directory of its own for each call (the tests that call this run at once).
 fn writes_of(start: &ApplicationStart, target: &str) -> (String, String, Option<i32>) {
     let mut stderr = Vec::new();
-    let file = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-ncbi-environment-start-{target}-{}",
-        crate::utils::test_dir::process_id()
-    ));
-    let _ = std::fs::remove_file(&file);
+    let dir = crate::utils::test_dir::TempDir::unique("ncbi-environment-start");
+    let file = dir.join(target);
     let mut diag = match target {
         "stderr" => DiagTarget::Stderr,
         "file" => diag_target(Some(file.as_os_str())),
@@ -1781,7 +1779,6 @@ fn writes_of(start: &ApplicationStart, target: &str) -> (String, String, Option<
     let status = start.write_config_load(&mut diag, &mut stderr).unwrap();
     drop(diag);
     let logged = std::fs::read_to_string(&file).unwrap_or_default();
-    let _ = std::fs::remove_file(&file);
     (String::from_utf8(stderr).unwrap(), logged, status)
 }
 
@@ -1802,12 +1799,12 @@ fn start_of(program: &str, config: ConfigLoad) -> ApplicationStart {
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:669-674 (cited at
 // `ApplicationStart`) and c++/src/algo/blast/api/blast_aux.cpp:1181-1187 (cited at
-// `replays_to_stderr`). tblastx, rpsblast, makeblastdb and blastdbcmd replay the failed
-// configuration report to the target; blastn, blastp, blastx, tblastn, psiblast and deltablast
-// to stderr. The configuration is loaded before the arguments are read (ncbiapp.cpp:413-424,
-// cited at `ApplicationStart`), so deltablast's report is that of its configuration file (its
-// `.ini` or the file of `-conffile`), before it reads `-rpsdb` or a database: the start below is
-// what NCBI's deltablast has there.
+// `replays_to_stderr`). A loaded configuration's messages go to the target in every program,
+// the `CBlastAppDiagHandler` programs' included; where each program writes a failed one is
+// `every_program_writes_a_failed_configuration_as_ncbi_does`. The configuration is loaded before
+// the arguments are read (ncbiapp.cpp:413-424, cited at `ApplicationStart`), so deltablast's
+// report is that of its configuration file (its `.ini` or the file of `-conffile`), before it
+// reads `-rpsdb` or a database: the start below is what NCBI's deltablast has there.
 #[test]
 fn the_start_writes_where_ncbi_writes() {
     let (a, p) = ("A\n", "P\n");
@@ -1820,8 +1817,8 @@ fn the_start_writes_where_ncbi_writes() {
     assert_eq!(writes_of(&failed, "stderr"), (s("P\nP\n"), s(""), Some(2)));
     assert_eq!(writes_of(&failed, "file"), (s(""), s("P\nP\n"), Some(2)));
     assert_eq!(writes_of(&failed, "nowhere"), (s(""), s(""), Some(2)));
-    // The programs with a `CBlastAppDiagHandler`: the report to the target, the replay to
-    // stderr.
+    // The programs with a `CBlastAppDiagHandler`: a loaded configuration's messages to the
+    // target.
     for program in [
         "blastn",
         "blastp",
@@ -1830,16 +1827,8 @@ fn the_start_writes_where_ncbi_writes() {
         "psiblast",
         "deltablast",
     ] {
-        let failed = start_of(program, ConfigLoad::Failed(s(p).into_bytes()));
-        assert_eq!(writes_of(&failed, "stderr"), (s("P\nP\n"), s(""), Some(2)));
-        assert_eq!(writes_of(&failed, "file"), (s(p), s(p), Some(2)));
-        assert_eq!(writes_of(&failed, "nowhere"), (s(p), s(""), Some(2)));
         let loaded = start_of(program, ConfigLoad::Loaded(s(a)));
         assert_eq!(writes_of(&loaded, "file"), (s(""), s(a), None));
-    }
-    for program in ["tblastx", "rpsblast", "makeblastdb", "blastdbcmd"] {
-        let failed = start_of(program, ConfigLoad::Failed(s(p).into_bytes()));
-        assert_eq!(writes_of(&failed, "file"), (s(""), s("P\nP\n"), Some(2)));
     }
     // A refusal at the configuration.
     let mut refused = start_with(ConfigLoad::Loaded(s(a)));
@@ -1850,6 +1839,81 @@ fn the_start_writes_where_ncbi_writes() {
         Err(s("no"))
     );
     assert!(stderr.is_empty());
+}
+
+/// Where a program writes a failed configuration load (NCBI's report, then its replay), for its
+/// target (stderr, the file of `-logfile`, or nowhere with `-logfile /dev/null`): both on the
+/// target (`Twice`), the report on the target and the replay on stderr (`ReplayToStderr`,
+/// `replays_to_stderr`), or the report alone on the target (`Once`, `replays_collected`).
+#[derive(Clone, Copy, Debug)]
+enum FailedLoad {
+    Twice,
+    ReplayToStderr,
+    Once,
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:750-753 (cited at `replays_collected`)
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1544-1547 (cited at
+// `replays_collected`)
+// NCBI BLAST+ 2.17.0, the official release and the conda build, a malformed `-conffile`
+// (2026-12-25, item WQA-LOG-ENVREPLAY): every program of the command line writes the report on
+// stderr and in the file of `-logfile` as its row says; frozen in the fixtures `conf_malformed`
+// of dustmasker, segmasker, convert2blastmask, blast_formatter and blastdbcheck (blastdbcheck's
+// `conf_malformed_log` too) and rpsbproc's `e1c_ini_bad`, `e1c_conf_bad` and `e1c_conf_bad_log`.
+// cleanup-blastdb-volumes.py is NCBI's Python script and has no application start
+// (`main_entry`).
+#[test]
+fn every_program_writes_a_failed_configuration_as_ncbi_does() {
+    use FailedLoad::{Once, ReplayToStderr, Twice};
+    let programs: [(&str, FailedLoad); 21] = [
+        ("blastn", ReplayToStderr),
+        ("blastp", ReplayToStderr),
+        ("blastx", ReplayToStderr),
+        ("tblastn", ReplayToStderr),
+        ("tblastx", Twice),
+        ("psiblast", ReplayToStderr),
+        ("deltablast", ReplayToStderr),
+        ("rpsblast", Twice),
+        ("rpstblastn", Twice),
+        ("makeblastdb", Twice),
+        ("blastdbcmd", Twice),
+        ("dustmasker", Twice),
+        ("segmasker", Once),
+        ("windowmasker", Twice),
+        ("convert2blastmask", Once),
+        ("makembindex", Twice),
+        ("makeprofiledb", Twice),
+        ("rpsbproc", Twice),
+        ("blastdb_aliastool", Twice),
+        ("blastdbcheck", Once),
+        ("blast_formatter", Twice),
+    ];
+    let started: Vec<&str> = crate::utils::entry_names::ENTRY_NAMES
+        .into_iter()
+        .filter(|name| *name != "cleanup-blastdb-volumes.py")
+        .collect();
+    let named: Vec<&str> = programs.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        named, started,
+        "one row per program with an application start"
+    );
+    let (p, pp) = ("P\n", "P\nP\n");
+    for (program, written) in programs {
+        // (stderr, file of `-logfile`) for the targets stderr, a file and nowhere.
+        let want = match written {
+            Twice => [(pp, ""), ("", pp), ("", "")],
+            ReplayToStderr => [(pp, ""), (p, p), (p, "")],
+            Once => [(p, ""), ("", p), ("", "")],
+        };
+        let failed = start_of(program, ConfigLoad::Failed(p.as_bytes().to_vec()));
+        for (target, (stderr, file)) in ["stderr", "file", "nowhere"].into_iter().zip(want) {
+            assert_eq!(
+                writes_of(&failed, target),
+                (stderr.to_string(), file.to_string(), Some(2)),
+                "{program}, target {target}"
+            );
+        }
+    }
 }
 
 /// NCBI's post of a `.ncbirc` with `garbage` on line `line` (the official Linux x64 build;

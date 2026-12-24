@@ -341,7 +341,7 @@ export function madeAlignments(
 ): { readonly argv: readonly string[]; readonly command: readonly (readonly string[])[] } {
   const archiveName = archiveFileName(snapshot);
   const argv = alignmentsFormatterArgv(snapshot.argv, archiveName, alignments, description, snapshot.conffile?.name);
-  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot)) };
+  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot), runCommandInputs(snapshot)) };
 }
 
 /**

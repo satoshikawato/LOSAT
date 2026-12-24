@@ -2571,6 +2571,19 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
     expect(made.command).toEqual(before.command);
     expect(formatCommand(snapshot, made)).toEqual(before.command);
   });
+
+  it("madeAlignments names the run's inputs in its command as madeFormat does (`runCommandInputs`): of two files of one name, the subject is x_1.fa", async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const two = { ...request, query: { file: new File(['>q\nACGT\n'], 'x.fa') }, subject: { file: new File(['>s\nAAAA\n'], 'x.fa') } };
+    const runId = await completedSearch(engine, coordinator, two);
+    const { snapshot } = viewOf(coordinator, runId)!;
+    const description = await coordinator.formatterDescription();
+    const step = madeAlignments(snapshot, 7, description).command[0]!;
+    expect(step.slice(0, 6)).toEqual(['losat', 'blastn', '-query', 'x.fa', '-subject', 'x_1.fa']);
+    expect(step).toEqual(madeFormat(snapshot, '0', description).command[0]);
+    expect((await coordinator.alignments(runId, 7)).command[0]).toEqual(step);
+  });
 });
 
 // Make database follows its run from the step that queues it (subject-database.ts), so the page never takes that run, once it

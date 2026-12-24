@@ -1954,7 +1954,8 @@ test('the Show later and Show earlier matches that bring the last or the first R
 // (keep-in-place.ts: the control that the last key was pressed on, while it has the focus and is on the screen): its ring
 // stays in view, the Ranges that it brings come above or under it, and Tab goes on to the first of them with no scroll.
 // The press that brings the first Range leaves that Range's label where the button was. A press of the mouse keeps what
-// it kept before: the Range being read (Show earlier), the page (Show later).
+// it kept before: the Range being read (Show earlier), also as the sections of the Ranges it brought are read above it,
+// and the page (Show later).
 const ALIGNMENTS_WINDOWS = [
   [1280, 720],
   [390, 844],
@@ -2076,7 +2077,7 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
     samePlace(await scrollOf(page), scroll, 'Tab after Show earlier left: the page');
   });
 
-  test(`a mouse press of Show later matches leaves the page where it was, and of Show earlier matches the Range being read (${width}x${height})`, async ({
+  test(`a mouse press of Show later matches leaves the page where it was, and of Show earlier matches the Range being read, as the sections it brought are read too (${width}x${height})`, async ({
     page,
   }) => {
     test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine gives a subject at most 2 HSPs: one window of Ranges');
@@ -2108,18 +2109,18 @@ for (const [width, height] of ALIGNMENTS_WINDOWS) {
     const earlier = page.getByTestId('alignments-show-earlier');
     await bringIntoView(page, earlier);
     const read = await rangeRead();
-    // The click keeps the Range being read where it was; then the sections of the Ranges it brought onto the screen come,
-    // and each keeps the Range then being read, the first of them that starts on the screen.
+    // The click keeps the Range being read where it was, and so do the sections of the Ranges that it brought onto the
+    // screen above it, read as they come (each kept the first of them that started on the screen: the Range being read
+    // went 942 px down, out of the view).
     const { hold, release } = await holdReads(page);
     await hold();
     await click(earlier);
     await expect(rangeBlocks(page).first()).toHaveAttribute('data-n', String(total - 26 - 25 + 1));
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     samePlace(await topOfRange(read.n), read.top, `Show earlier clicked: Range ${read.n}`);
-    const brought = await rangeRead();
     await release();
     await readOnScreen(page);
-    samePlace(await topOfRange(brought.n), brought.top, `Show earlier clicked, its sections read: Range ${brought.n}`);
+    samePlace(await topOfRange(read.n), read.top, `Show earlier clicked, the sections it brought read: Range ${read.n}`);
   });
 }
 

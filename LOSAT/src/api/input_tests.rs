@@ -607,18 +607,23 @@ fn a_query_that_the_calls_rank_drops_leaves_the_calls_ids() {
     let search = crate::api::validate(program, &["-parse_deflines"]).unwrap();
     let subject: &[u8] = b">lcl|q2 subject\nACGTACGTAC\n";
     let ids = |records: &[FastaRecord]| records[0].believed().unwrap().ids.clone();
-    for (query, kept) in [
-        (&b">lcl|q1 one\nACGT\n>gi|111|lcl|q2 two\n\n>lcl|q3 three\nACGT\n"[..], 2),
-        (&b">lcl|q1 one\nACGT\n>gi|111|lcl|q3 two\nACGT\n>lcl|q2 three\nACGT\n"[..], 1),
-    ] {
+    // (b) The skipped record holds the subject's id; (a) the record after the one that ends the
+    // queries does.
+    let skipped: &[u8] = b">lcl|q1 one\nACGT\n>gi|111|lcl|q2 two\n\n>lcl|q3 three\nACGT\n";
+    let after_end: &[u8] = b">lcl|q1 one\nACGT\n>gi|111|lcl|q3 two\nACGT\n>lcl|q2 three\nACGT\n";
+    for (query, kept) in [(skipped, 2), (after_end, 1)] {
         let records = read_input_records(&search, query, subject).unwrap();
         let reading = records.id_scope.as_deref().expect("-parse_deflines");
         assert!(reading.differs(), "the reading holds every query");
-        let _run = enter(RunRank::new(avoid));
-        let ranked = RankedInputs::of(&records.inputs(), program).unwrap();
+        // The call's run and the command line's are two runs: each makes its own one failed read.
+        let ranked = {
+            let _run = enter(RunRank::new(avoid));
+            RankedInputs::of(&records.inputs(), program).unwrap()
+        };
         let inputs = ranked.inputs(records.inputs());
         assert_eq!(inputs.query.len(), kept);
         // The command line's readers of the run, in one scope: the subjects, then the queries.
+        let _run = enter(RunRank::new(avoid));
         let command_line = std::sync::Arc::new(IdScope::new());
         for (role, bytes) in [(Role::Subject, subject), (Role::Query, query)] {
             let config = reader_config(program, role, None, true).with_parse_deflines(true);

@@ -959,6 +959,21 @@ impl ResolvedBlastpArgs {
             .filter(|_| self.phi_report.is_none())
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/psiblast_args.cpp:123-131
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1492-1496
+    /// The program type of the call's Seq-aligns whose `num_ident` BLAST XML's `catch` reads back
+    /// (`blast_xml::BlastpXml::program_type`, `serial::seqalign::read_num_ident`): the formatter's
+    /// (`formatter_app`, `BlastpApp::program_type`), but none for PHI-BLAST's call (`phi`, psiblast
+    /// `-phi_pattern`'s round 1), whose search's program is `eBlastTypePhiBlastp`, not psiblast's,
+    /// so its `num_ident` of 0 (`EngineCounts::of_call`) stays 0. The rounds after round 1 search
+    /// with PSI-BLAST's options (`phi_rounds`), whose 0 is psiblast's. Not `xml2_program_type`,
+    /// which is the formatter's in every round.
+    pub(crate) fn seqalign_program_type(&self) -> Option<crate::report::record::ProgramType> {
+        self.formatter_app()
+            .program_type()
+            .filter(|_| self.phi.is_none())
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:638-656
     /// The pattern that the reports show (XML2's and JSON's `pattern`): the formatter's, round
     /// 1's, also in the rounds after it (`phi_report`).

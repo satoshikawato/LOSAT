@@ -3159,3 +3159,53 @@ fn skipped_alignment_lines_name_each_seq_align_id_where_held() {
         [line("ab"), line("ab"), line("AB")].concat()
     );
 }
+
+// NCBI 2.17.0 (manifest row db.hlb.px.self.0: psiblast -parse_deflines -phi_pattern
+// tests/fixtures/phi/nglst.pat with tests/db_search/hlbpx/q65.faa as query and subject, outfmt
+// 0) puts the pattern row below the Sbjct row too where the subject's Seq-id matches the query's
+// (`x_GetQueryFeatureList` tests every row, `x_DisplayRowDataSet` writes a subject row's feature
+// after it); a subject of another Seq-id has the query's row alone.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4352
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1534-1537
+#[test]
+fn a_phi_blast_subject_of_the_query_s_seq_id_has_its_own_pattern_row() {
+    use super::psiblast_round::phi_round::PatternRow;
+    let letters = "SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRIISKYSG";
+    let hit = Hit {
+        length: 65,
+        q_start: 1,
+        q_end: 65,
+        s_start: 1,
+        s_end: 65,
+        ..make_hit()
+    };
+    let rows = |subject_matches| {
+        let mut output = Vec::new();
+        write_alignment_with_sequences(
+            &mut output,
+            &hit,
+            letters,
+            letters,
+            Default::default(),
+            None,
+            &PairwiseConfig::default(),
+            &PatternRow {
+                from: 30,
+                to: 34,
+                subject_matches,
+            },
+        )
+        .unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let pattern = format!("pattern{}*****{}\n", " ".repeat(36), " ".repeat(25));
+    let first = &letters[..60];
+    let query = format!("Query    1   {first}  60\n             {first}\n");
+    let subject = format!("Sbjct    1   {first}  60\n");
+    let second = "\nQuery    61  SKYSG  65\n             SKYSG\nSbjct    61  SKYSG  65\n\n";
+    assert_eq!(
+        rows(true),
+        format!("{pattern}{query}{subject}{pattern}{second}")
+    );
+    assert_eq!(rows(false), format!("{pattern}{query}{subject}{second}"));
+}

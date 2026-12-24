@@ -179,6 +179,54 @@ impl RunInputs {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2492-2504
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3810-3820
+/// Whether the search `program` with the arguments `args` stops at an error of its options before
+/// it reads any database, list or query file that they name (line WQA D35, row D35-ARGSTOP): its
+/// `-outfmt` is one that the early read of every search refuses
+/// (`blastinput::app::early_format_choice`, before every option handler), or its handler of the
+/// database arguments reads `-no_taxid_expansion` where a given argument excludes it
+/// (`DbFilterArgs::excluded_flag_read` with `-db`: `blastn -window_masker_taxid` with a taxid
+/// list), before it reads the list. Each is the predicate that the run raises its error from. Such
+/// a run reads its registry files, and with an import the strategy file and the queries that the
+/// import opens before the database arguments ([`collect_stopped_inputs`]). A run's read set is
+/// what it reads before its first stop: where `-logfile` names any other file of its command line,
+/// NCBI writes its error into a new log there, or appends it to the file that is there.
+fn options_stop(program: &str, args: &Args) -> bool {
+    use crate::blastinput::db_filter::DbFilterArgs;
+    let filter = match program {
+        "blastn" | "tblastn" | "tblastx" | "deltablast" => DbFilterArgs::from_args(args).ok(),
+        "blastp" | "blastx" | "psiblast" => DbFilterArgs::from_args_with_ipg(args).ok(),
+        "rpsblast" | "rpstblastn" => None,
+        _ => return false,
+    };
+    let strategy = args.given("export_search_strategy") || args.given("import_search_strategy");
+    let outfmt = args
+        .os_value("outfmt")
+        .map_or(&[][..], OsStr::as_encoded_bytes);
+    crate::blastinput::app::early_format_choice(outfmt, strategy).is_err()
+        || (args.given("db") && filter.is_some_and(|filter| filter.excluded_flag_read()))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3810-3820
+/// The files that a run stopping at its options ([`options_stop`]) has read besides its registry
+/// files: with an import, the strategy file and the queries that the import opens before the
+/// database arguments (`import::before_database`: the strategy's, else `-query`), as the run's
+/// other reads record them (`import::kept_input`); without one, none.
+fn collect_stopped_inputs(args: &Args, supplied: Supplied<'_>, inputs: &mut RunInputs) {
+    if !args.given("import_search_strategy") {
+        return;
+    }
+    for name in ["import_search_strategy", "query"] {
+        if args.given(name) && !supplied.in_memory.contains(&name) {
+            if let Some(value) = args.os_value(name) {
+                push_non_stdin_file(&mut inputs.files, value);
+            }
+        }
+    }
+}
+
 /// What the run of `program` with `words` can open of the files of its databases and of the
 /// taxonomy files beside them: what the program opens ([`DbUse::of_program`]: a search, a tool
 /// that reads the sequences in OID order, makeblastdb's copy, any other tool) and what its options
@@ -407,7 +455,9 @@ fn disk_log_candidates(program: &str, raw_name: &OsStr) -> Vec<PathBuf> {
 /// accept (an argument error, such as an `fPreOpen` key whose file the run's files `files` do not
 /// open, `-h`, `-help`: `ncbi_app::args::Reading::checked`) and `-dryrun`
 /// of a program whose `DryRun` reads nothing (`ncbi_environment::dry_run_reads_inputs`), so only
-/// the registry inputs recorded by `start` apply there too.
+/// the registry inputs recorded by `start` apply there too. A search that stops at an error of its
+/// options before it reads what they name ([`options_stop`]) adds what it read before the stop
+/// alone ([`collect_stopped_inputs`]).
 pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     program: &str,
     words: &[S],
@@ -437,7 +487,10 @@ pub(crate) fn collect_run_inputs<S: AsRef<OsStr>>(
     let Some(reading) = program_reading(program, &read, files) else {
         return inputs;
     };
-    if let Some(args) = reading.checked(files) {
+    let checked = reading.checked(files);
+    if let Some(args) = checked.filter(|args| options_stop(program, args)) {
+        collect_stopped_inputs(args, supplied, &mut inputs);
+    } else if let Some(args) = checked {
         // The run's use reads the options that the run reads (line WQA D35: a run that ends before
         // its reader looks for no taxonomy file).
         let (run_use, lookups) = db_use(program, words);

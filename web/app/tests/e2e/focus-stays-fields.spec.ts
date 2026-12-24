@@ -211,6 +211,19 @@ test.describe('ColumnPicker', () => {
     await step(page, 'Remove sseqid', 'Enter', ['qcovs', 'evalue'], 'Remove evalue', 'column-add');
   });
 
+  test('"Add…" gives its focus to "std" as the last column that it offers is added, and it turns disabled', async ({ page }) => {
+    await columns(page);
+    const add = page.getByTestId('column-add');
+    const offered = await add.locator('option').evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value).filter((value) => value !== ''));
+    for (const name of offered.slice(0, -1)) await add.selectOption(name);
+    await add.focus();
+    await add.selectOption(offered.at(-1)!);
+    await expect(add).toBeDisabled();
+    await expect.poll(() => focusedName(page)).toBe('column-std');
+    await tabForward(page);
+    expect(await focusedName(page)).toBe('output-delimiter');
+  });
+
   // "std" turns disabled as it is pressed, and stays: the browser takes the focus from it to the page's body only after
   // the update (by a timer), and useKeepFocus counts the focus on a control that its update disabled as one that left.
   test('"std" gives its focus to "Add…"', async ({ page }) => {

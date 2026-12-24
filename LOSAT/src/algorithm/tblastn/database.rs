@@ -2056,7 +2056,8 @@ enum RankReads {
     Never,
     /// Its batch's Seq-aligns alone (and the traceback's fetches): the run reaches the batch, but
     /// no load reads the subject: its prefetch is off and the subject's `Hit`s come after the
-    /// run's end or after a `Hit` that threw, or no row reads it (`HitLoad::Unread`).
+    /// run's end or after a `Hit` that threw, or no row reads it and its lookup throws
+    /// (`HitLoad::Unread`).
     SeqAligns,
     /// A load too: the batch's prefetch, or a report's.
     Loaded,
@@ -2068,7 +2069,8 @@ impl RankReads {
     /// `StoredTitle::check_shown_source`): the run's `shown` where a load reads it; where its
     /// batch's Seq-aligns alone read it, their read of its definition line and nothing else (no
     /// report writes a row, a description, a `Hit` or a name of it: its `Hit`s come after the
-    /// run's end or after a `Hit` that threw, or its rows read nothing of it; U10G's KNOWN 1,
+    /// run's end or after a `Hit` that threw, or its rows read nothing of it and its lookup
+    /// throws; U10G's KNOWN 1,
     /// row `db.tchar.tblastn.u10.titlesrc.0`); `None` where the run reads nothing of the subject,
     /// of which LOSAT then refuses nothing.
     fn shown(self, shown: shared::ParsedShown) -> Option<shared::ParsedShown> {

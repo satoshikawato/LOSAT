@@ -416,8 +416,11 @@ fn a_display_id_of_another_batchs_generated_query_id_beside_outfmt_5() {
 // A database sequence whose Seq-align id, its one id, is the id of a query of a later query batch
 // than the one that reports it, read with `-parse_deflines` (by the id itself, `lcl|qz`, or by an id
 // that NCBI BLAST+'s scope takes first, `pir|KCPIR7|`, where the reporting batch's query
-// `pir||KCPIR7` matches it weakly). Outfmt 5 alone keeps the run's scope, which then takes the
-// sequence for that later query, and LOSAT refuses it (decision XT-X7-2c-6); the other formats
+// `pir||KCPIR7` matches it weakly). Outfmt 5 alone keeps the run's scope, which keeps what the
+// sequence's first lookup took for that id (the sequence itself, decision XT-X7-2c-6, or the
+// reporting batch's `pir||KCPIR7`) and searches it in that later query's place (NCBI BLAST+
+// 2.17.0 probe `pir_blastp_b1_f5` of `m87/fx2011x`, also blastn, tblastx and psiblast: the later
+// query is written as `pir||KCPIR7 reporting`), and LOSAT refuses it; the other formats
 // alone keep one batch's scope, which does not hold that query, and write or refuse as that batch
 // alone finds the sequence. A call of outfmt 5 and another format, in either order, judges each
 // format as its run alone (line RG item X7-2h, review RV2H-1 B2-1, F3i). Psiblast reads one query

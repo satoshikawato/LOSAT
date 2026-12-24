@@ -3739,10 +3739,22 @@ pub(crate) fn check(
     // records that the scope holds at the sequence's first lookup (`FoundShown::several_span`,
     // `FirstReports`, decision KB-84-2011-B1),
     // but a `-subject` record's (`OfSeveral::Refused`) and where `several_kept_refused`. Where
-    // outfmt 5's scope finds a later batch's query, which the walk does not hold (as NCBI's scope
-    // does not at the reporting batch), the walk's own find among the held records decides, with
-    // its own weakness (no `expected_weak`; review rv2011n N2): that later query's own record
-    // passes below only where they find nothing (`own_record_of_another_batch`).
+    // outfmt 5's scope finds a later batch's query weakly, which the walk does not hold (as NCBI's
+    // scope does not at the reporting batch), the walk's own find among the held records decides,
+    // with its own weakness (no `expected_weak`; review rv2011n N2). Where it finds the later
+    // query by the Seq-align id itself (`later_own_id`), that query's id is the handle that the
+    // sequence's first lookup resolved (`FirstReports`): NCBI's scope, kept for the run, keeps
+    // that resolution when it adds the later batch (NCBI 2.17.0 scope_impl.cpp:984-1057
+    // `x_ClearCacheOnNewData` resolves again only the handles without a Bioseq; the lookup is the
+    // batch's prefetch, blast_aux.cpp:1111 `LoadSequencesToScope`; blast_format.cpp:2296-2313
+    // keeps the scope for outfmt 5 alone) and searches the Bioseq that it took then in the later
+    // query's place: a query that it held then (`first_held`; probe `pir_blastp_b1_f5` of
+    // `m87/fx2011x`, blastp, blastn, tblastx and psiblast with `BATCH_SIZE=1`: the later query
+    // `pir|KCPIR7| later` is written as `pir||KCPIR7 reporting`), which LOSAT refuses, else the
+    // sequence itself, which passes only as that query's own record (`own_record_of_another_batch`).
+    let later_own_id = batch == BatchOfFind::Later && !found.weak();
+    let first_held = later_own_id
+        .then(|| FirstReports::held_span(first, span.clone(), |query| scopes.batch_span_of(query)));
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read()));
     let kept = several_kept_refused(named, run, batch);
     let noted = (run.shows() && found_load_effect(run, subject).is_none() && !kept).then(|| {
@@ -3764,7 +3776,7 @@ pub(crate) fn check(
             (named.of_several(), to),
         )
     });
-    if noted == Some(Ok(())) {
+    if noted == Some(Ok(())) && !later_own_id {
         if !earlier_batch(
             named,
             run,
@@ -3804,8 +3816,41 @@ pub(crate) fn check(
     // such a report (`EarlierFind::Several`, lead decision ad-RG-XT-78). Every other find keeps
     // the refusal of the batch's scope (`refuse_id_of_a_query`), as outfmt 5 alone does, but that
     // of one query of another batch that is the sequence's own record, which every report shows
-    // as the sequence itself (`own_record_of_another_batch`).
-    if own_record_of_another_batch(named, (subject, ordinal), (found, batch), run.other_batches) {
+    // as the sequence itself (`own_record_of_another_batch`). A later batch's query found by the
+    // Seq-align id itself is that only where no query that NCBI's scope holds at the sequence's
+    // first lookup finds it (`first_held`), else NCBI searches that held query in its place, also
+    // where LOSAT notes the held find (`later_own_id`). The walk reads the held queries that the
+    // caller gives (`run.known`); a held query of an earlier batch than those, the scope's weak
+    // find of an earlier batch or of several queries (`QueryFinds::found_weakly`, which tells no
+    // holders' batches). A first lookup of an earlier call was taken apart by that call's check,
+    // for the same later query: nothing held finds it here.
+    let held_takes_later = first_held.is_some_and(|held| {
+        let known = run.known.clone();
+        if held.end <= known.start {
+            return false;
+        }
+        let walked = held.start.max(known.start)..held.end;
+        let unwalked = held.start < walked.start
+            && scopes
+                .of_query(query)
+                .found_weakly(keys)
+                .is_some_and(|weak| {
+                    matches!(
+                        scopes.batch_of_find(query, weak),
+                        BatchOfFind::Earlier | BatchOfFind::Untold
+                    )
+                });
+        unwalked
+            || !matches!(
+                seen.span_find(walked, known, (&record, run.skipped), |holders| {
+                    holders.found(keys)
+                }),
+                Ok(None)
+            )
+    });
+    if !held_takes_later
+        && own_record_of_another_batch(named, (subject, ordinal), (found, batch), run.other_batches)
+    {
         return Ok(());
     }
     let beside = || matches!(batch, BatchOfFind::Earlier | BatchOfFind::Untold);

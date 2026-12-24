@@ -385,12 +385,17 @@ pub(super) fn print_object(
                     ));
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1035
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
                 // A Bioseq's own definition lines (`ExtractBlastDefline`) are listed as a
-                // database sequence's, by their taxids; a line whose title is unset or empty
-                // takes the Bioseq's generated title (`GenerateDefline`, taxFormat.cpp:967-971),
-                // made by `BioseqRecords::of`, which refuses a title that LOSAT does not make.
-                if let Some(lines) = records.request_deflines(at) {
-                    parsed.push(Some(Arc::clone(lines)));
+                // database sequence's, by their taxids (`TaxPlain::Bioseq`'s lines, `plain`); a
+                // line whose title is unset or empty takes the Bioseq's generated title
+                // (`GenerateDefline`, taxFormat.cpp:967-971), made by `BioseqRecords::of`, which
+                // refuses a title that LOSAT does not make. The skip of an HSP compares the
+                // Seq-align ids, which name the Bioseq whatever ids its lines hold: its parsed
+                // subject is its own record, as that of a Bioseq without lines (two Bioseqs with
+                // the same lines are two subjects).
+                if records.request_deflines(at).is_some() {
+                    parsed.push(records.parsed[at].clone());
                     continue;
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:926,1033-1035
@@ -448,6 +453,7 @@ pub(super) fn print_object(
             local_id: records.records[s].local_id.as_bytes(),
             title: &records.records[s].title,
             titles: records.titles_of(s).unwrap_or(&untitled),
+            lines: records.request_deflines(s).map(Arc::as_ref),
         },
         // No Bioseq to title: its parsed subject (above) gives its lines and its name.
         SubjectSource::NoBioseq(_) => TaxPlain::Record {

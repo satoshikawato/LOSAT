@@ -480,11 +480,16 @@ pub enum TaxPlain<'a> {
     /// A `-subject` record: its local id `Subject_N` and title.
     Record { local_id: &'a [u8], title: &'a [u8] },
     /// A Bioseq of a blast_formatter request shown as a `-subject` record: its local id, its title
-    /// descriptor's text and the titles that NCBI generates of the whole Bioseq.
+    /// descriptor's text and the titles that NCBI generates of the whole Bioseq; or, where it
+    /// carries definition lines that the report lists (`lines`, an `ASN1_BlastDefLine` user
+    /// object), as a database sequence's lines. The lines are not the Bioseq's ids: the skip of an
+    /// HSP compares the subject's Seq-align id, which names the Bioseq (`TaxSource::parsed`, its
+    /// own ids).
     Bioseq {
         local_id: &'a [u8],
         title: &'a [u8],
         titles: &'a crate::report::defline::BioseqTitles,
+        lines: Option<&'a crate::report::db_subject::ParsedSubject>,
     },
     /// The database sequence `oid`: its stored title, the name of its source (from which
     /// NCBI makes an empty title, `algorithm::common::database::source_name`) and its taxid.
@@ -506,10 +511,21 @@ pub struct TaxSource<'a> {
 }
 
 impl TaxSource<'_> {
+    /// The parsed definition lines that the report lists of the subject: those a request's Bioseq
+    /// carries (`TaxPlain::Bioseq`'s `lines`), else its parsed subject's.
+    fn listed(&self) -> Option<&crate::report::db_subject::ParsedSubject> {
+        match self.plain {
+            TaxPlain::Bioseq {
+                lines: Some(lines), ..
+            } => Some(lines),
+            _ => self.parsed,
+        }
+    }
+
     /// The definition lines of the subject as the report shows them (`TaxDefline`), of a protein
     /// (`protein`) or nucleotide subject.
     fn deflines(&self, protein: bool) -> Vec<TaxDefline> {
-        match (self.parsed, self.plain) {
+        match (self.listed(), self.plain) {
             (Some(subject), _) => subject.tax_deflines(protein),
             (None, TaxPlain::Record { local_id, title }) => vec![TaxDefline::of_record(
                 local_id,
@@ -543,17 +559,17 @@ impl TaxSource<'_> {
     /// A `-subject` record is not loaded from a database.
     fn looks_taxid_up(&self) -> bool {
         match (self.parsed, self.plain) {
-            // The definition lines that a request's Bioseq carries: no database loads it.
-            (Some(_), TaxPlain::Bioseq { .. }) => false,
+            // A request's Bioseq, with or without definition lines: no database loads it.
+            (_, TaxPlain::Bioseq { .. }) => false,
             (Some(subject), _) => subject.first_source_taxid().is_some(),
             (None, TaxPlain::Stored { taxid, .. }) => taxid > 0,
-            (None, TaxPlain::Record { .. } | TaxPlain::Bioseq { .. }) => false,
+            (None, TaxPlain::Record { .. }) => false,
         }
     }
 
     /// How LOSAT's refusals name the subject.
     fn name(&self) -> SubjectName {
-        match (self.parsed, self.plain) {
+        match (self.listed(), self.plain) {
             (_, TaxPlain::Stored { oid, .. }) => SubjectName::Database(oid),
             (Some(subject), TaxPlain::Record { .. } | TaxPlain::Bioseq { .. }) => {
                 SubjectName::Record(
@@ -578,7 +594,9 @@ enum SubjectName {
 /// definition lines and names, and the parsed subjects, whose Seq-align ids `Match` where they
 /// hold equal ids (`db_subject::joined_in_reports`).
 pub struct SubjectTable<'p> {
-    subjects: std::collections::HashMap<usize, (Vec<TaxDefline>, SubjectName)>,
+    /// Each subject's lines, name and whether the walk of its listed lines meets a line without
+    /// a Seq-id (`ParsedSubject::tax_walk_meets_lineless_line`).
+    subjects: std::collections::HashMap<usize, (Vec<TaxDefline>, SubjectName, bool)>,
     /// The subjects whose load looks a positive taxid up (`TaxSource::looks_taxid_up`).
     taxid_loads: std::collections::HashSet<usize>,
     /// Whether every load of a database sequence that looks a positive taxid up throws
@@ -618,12 +636,11 @@ impl<'p> SubjectTable<'p> {
                 if source.looks_taxid_up() {
                     taxid_loads.insert(hsp.subject);
                 }
-                if source.parsed.is_some_and(
+                let lineless = source.listed().is_some_and(
                     crate::report::db_subject::ParsedSubject::tax_walk_meets_lineless_line,
-                ) {
-                    any_lineless = true;
-                }
-                (source.deflines(protein), source.name())
+                );
+                any_lineless |= lineless;
+                (source.deflines(protein), source.name(), lineless)
             });
         }
         SubjectTable {
@@ -657,7 +674,7 @@ impl TaxSubjects for SubjectTable<'_> {
     fn deflines(&self, subject: usize) -> &[TaxDefline] {
         self.subjects
             .get(&subject)
-            .map_or(&[], |(lines, _)| lines.as_slice())
+            .map_or(&[], |(lines, ..)| lines.as_slice())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
@@ -675,11 +692,11 @@ impl TaxSubjects for SubjectTable<'_> {
     fn refused(&self, subject: usize, reason: &str) -> anyhow::Error {
         let program = &self.program;
         anyhow::Error::new(TaxReportRefusal(match self.subjects.get(&subject) {
-            Some((_, SubjectName::Database(oid))) => format!(
+            Some((_, SubjectName::Database(oid), _)) => format!(
                 "database sequence {} {reason}; this is not supported by LOSAT's {program}",
                 oid.get()
             ),
-            Some((_, SubjectName::Record(name))) => format!(
+            Some((_, SubjectName::Record(name), _)) => format!(
                 "the subject record {name} {reason}, which is not supported by LOSAT's {program}"
             ),
             None => format!("a subject {reason}; this is not supported by LOSAT's {program}"),
@@ -697,8 +714,9 @@ impl TaxSubjects for SubjectTable<'_> {
     }
 
     fn meets_lineless_line(&self, subject: usize) -> bool {
-        self.parsed(subject)
-            .is_some_and(crate::report::db_subject::ParsedSubject::tax_walk_meets_lineless_line)
+        self.subjects
+            .get(&subject)
+            .is_some_and(|&(.., lineless)| lineless)
     }
 
     fn may_have_lineless_line(&self) -> bool {

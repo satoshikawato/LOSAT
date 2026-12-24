@@ -2449,9 +2449,11 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
         identity: true,
         anchored: true,
     };
-    type Alike = dyn Fn(u32, u32, usize) -> bool;
+    // The gate hands its reading by reference (`&dyn Fn`, of the reference's lifetime): a test's
+    // closure takes it for every lifetime, as the gate's bound asks.
+    type Alike<'a> = dyn Fn(u32, u32, usize) -> bool + 'a;
     let mut asked = Vec::new();
-    let rejoined = |query: usize, alike: &Alike| -> Result<Option<(u32, u32, SortedRegroup)>> {
+    let rejoined = |query: usize, alike: &Alike<'_>| -> Result<Option<(u32, u32, SortedRegroup)>> {
         asked.push(query);
         // `gb|AAA00001.1|` and `gb|AAA00001|` (both titled `t`) read otherwise; a record reads
         // as itself; a subject without parsed ids reads as none.
@@ -2473,7 +2475,7 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
     // The pair that the sorted report groups or names otherwise is refused by name, in the
     // words of the format.
     let refusal = |view, regroup| {
-        let refused = |_: usize, _: &Alike| -> Result<Option<(u32, u32, SortedRegroup)>> {
+        let refused = |_: usize, _: &Alike<'_>| -> Result<Option<(u32, u32, SortedRegroup)>> {
             Ok(Some((3, 0, regroup)))
         };
         refuse_sorted_record_joins(
@@ -2528,7 +2530,7 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
         )),
         "{error}"
     );
-    let unsorted = |_: usize, _: &Alike| -> Result<Option<(u32, u32, SortedRegroup)>> {
+    let unsorted = |_: usize, _: &Alike<'_>| -> Result<Option<(u32, u32, SortedRegroup)>> {
         panic!("asked without a sort")
     };
     refuse_sorted_record_joins(

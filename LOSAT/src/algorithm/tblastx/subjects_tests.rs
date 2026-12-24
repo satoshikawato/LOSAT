@@ -398,3 +398,106 @@ fn frames_of_stored_sequences_are_those_of_their_codes_and_stored_bases() {
         check(Subjects::Stored(&stores), &GeneticCode::from_id(id));
     }
 }
+
+/// PROBE (LOSAT_TBNC8_BUILD): the frames `x_frames_of_packed` makes, with either loop, of the bytes
+/// the search hands it (`PackedNucleotide::packed` of a record packed as read, `XSequence::packed`
+/// of a `-db` sequence) are the subject's preliminary frames (`generate_frames` of the bases
+/// `with_search_bases` gives): records of every IUPAC letter, gaps and both cases, of A, C, G and T
+/// with a run of N, at lengths around the loops' steps, and every sequence of the fixture
+/// databases (ambiguity runs, stored bases flipped under them, several volumes) in blocks of
+/// several and alone, under genetic codes 1, 2, 4 and 11. The frames do not depend on the
+/// database's masks (`-db_hard_mask` changes only what is kept for the letters' frames).
+#[test]
+fn packed_bytes_give_the_preliminary_frames() {
+    use crate::algorithm::common::x_db_stream::XDbStream;
+    use crate::algorithm::tblastx::translation::{x_frames_of_packed, XPackedLoop};
+    use crate::seqdb::{SeqDb, SeqType};
+    let forms = [XPackedLoop::Words, XPackedLoop::Vector];
+    let want = |subjects: Subjects<'_>, oid: usize, table: &GeneticCode| {
+        subjects.with_search_bases(oid, |letters, bases| {
+            generate_frames(bases.unwrap_or(letters), table)
+        })
+    };
+    let mut records = Vec::new();
+    for (i, len) in [0usize, 1, 2, 3, 4, 5, 95, 96, 97, 98, 1000, 200_003]
+        .into_iter()
+        .enumerate()
+    {
+        records.push(letters(
+            i as u64 + 3,
+            len,
+            b"ACGTacgtNnRrYyKkMmSsWwBbDdHhVv-",
+        ));
+        let mut run = letters(i as u64 + 7, len, b"ACGTacgt");
+        if len > 40 {
+            run[10..40].fill(b'N');
+        }
+        records.push(run);
+    }
+    let stores: Vec<PackedNucleotide> = records
+        .iter()
+        .map(|record| PackedNucleotide::from_subject_letters(record).expect("IUPAC"))
+        .collect();
+    let stored = Subjects::Stored(&stores);
+    let ids = [1, 2, 4, 11];
+    for id in ids {
+        let table = GeneticCode::from_id(id);
+        for (oid, store) in stores.iter().enumerate() {
+            let want = want(stored, oid, &table);
+            for form in forms {
+                assert_same(
+                    &x_frames_of_packed(store.packed(), store.len(), &table, form),
+                    &want,
+                    &format!("record {oid} code {id} {form:?}"),
+                );
+            }
+        }
+    }
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut names: Vec<String> = ["seqdb/db/nucl_v4", "seqdb/db/nucl_v5", "seqdb/db/nucl_mv"]
+        .map(String::from)
+        .to_vec();
+    for entry in std::fs::read_dir(tests.join("db_search")).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if let Some(stem) = name.strip_suffix(".nsq") {
+            names.push(format!("db_search/{stem}"));
+        }
+    }
+    let mut ambiguous = 0;
+    for name in &names {
+        let path = tests.join(name);
+        let db = SeqDb::open(path.to_str().unwrap(), SeqType::Nucleotide).unwrap();
+        let (copy, faults) =
+            crate::algorithm::common::database::read_nucleotide_stores(&db, "TBLASTX").unwrap();
+        assert!(faults.is_empty(), "{name}");
+        ambiguous += copy
+            .iter()
+            .filter(|store| !store.ambiguity_runs().is_empty())
+            .count();
+        for max_bytes in [0, 64, u64::MAX] {
+            let stream = XDbStream::new(&db, 1, "TBLASTX")
+                .unwrap()
+                .x_regrid(max_bytes);
+            for id in ids {
+                let table = GeneticCode::from_id(id);
+                for oid in 0..copy.len() {
+                    let want = want(Subjects::Stored(&copy), oid, &table);
+                    for form in forms {
+                        let got = stream
+                            .with_block(oid, |sequence| {
+                                Ok(x_frames_of_packed(
+                                    sequence.packed(),
+                                    sequence.len(),
+                                    &table,
+                                    form,
+                                ))
+                            })
+                            .unwrap();
+                        assert_same(&got, &want, &format!("{name} {oid} code {id} {form:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(ambiguous > 0, "a fixture with ambiguity runs");
+}

@@ -10,7 +10,9 @@ use anyhow::Result;
 
 use crate::algorithm::common::database::AmbiguityFetch;
 use crate::algorithm::common::x_db_stream::{XDbStream, XSequence};
-use crate::algorithm::tblastx::translation::{x_generate_frames_in_windows, QueryFrame};
+use crate::algorithm::tblastx::translation::{
+    x_frames_of_packed, x_generate_frames_in_windows, QueryFrame, X_C8,
+};
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::seqdb::SequenceBlock;
 use crate::sequence::packed_subject::{PackedNucleotide, PackedRef};
@@ -181,13 +183,17 @@ impl<'a> Subjects<'a> {
                     None,
                 )))
             }
+            // PROBE (LOSAT_TBNC8_BUILD): arms 1 and 2 translate the packed bytes (`X_C8`).
             Self::Stored(stores) => {
                 let store = &stores[oid];
-                let frames = x_generate_frames_in_windows(
-                    store.len(),
-                    &mut |from, out| store.bases_into(from, out),
-                    table,
-                );
+                let frames = match X_C8 {
+                    None => x_generate_frames_in_windows(
+                        store.len(),
+                        &mut |from, out| store.bases_into(from, out),
+                        table,
+                    ),
+                    Some(form) => x_frames_of_packed(store.packed(), store.len(), table, form),
+                };
                 Ok(Some((
                     store.len(),
                     frames,
@@ -213,14 +219,23 @@ impl<'a> Subjects<'a> {
                 // A sequence whose ambiguity data cannot be read has no runs here; its letters are
                 // fetched for the re-evaluation, which meets the error (`x_letter_frames`).
                 let unread = stream.ambiguity_unread(oid);
-                let (frames, of_letters) = sequence.with_view(|view| {
-                    let frames = x_generate_frames_in_windows(
-                        view.len(),
-                        &mut |from, out| view.bases_into(from, out),
-                        table,
-                    );
-                    (frames, !hard && !unread && view.ambiguity_runs().is_empty())
-                });
+                // PROBE (LOSAT_TBNC8_BUILD): arms 1 and 2 translate the packed bytes (`X_C8`), the
+                // bytes `bases_into` reads.
+                let (frames, of_letters) = match X_C8 {
+                    None => sequence.with_view(|view| {
+                        let frames = x_generate_frames_in_windows(
+                            view.len(),
+                            &mut |from, out| view.bases_into(from, out),
+                            table,
+                        );
+                        (frames, !hard && !unread && view.ambiguity_runs().is_empty())
+                    }),
+                    Some(form) => {
+                        let frames = x_frames_of_packed(sequence.packed(), length, table, form);
+                        let no_runs = sequence.with_view(|view| view.ambiguity_runs().is_empty());
+                        (frames, !hard && !unread && no_runs)
+                    }
+                };
                 Ok(Some((
                     length,
                     frames,

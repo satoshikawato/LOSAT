@@ -17,7 +17,7 @@ mod x_scan_bf_tests;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1072,1084-1086:
 // Translates compressed subject nucleotide frames via `BLAST_TranslateCompressedSequence`.
 // The subject frames read from tables.
-mod x_subject_translate;
+pub(crate) mod x_subject_translate;
 // EXPERIMENT (LOSAT_X_TBNSTORE): the subjects held packed, their letters made when read.
 mod x_subject_store;
 // The stages over the `-db` stream (`common/x_db_stream.rs`).

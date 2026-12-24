@@ -234,6 +234,103 @@ pub(crate) fn x_generate_frames_in_windows(
     x_frames_in_windows(len, X_FRAME_WINDOW, fill, table)
 }
 
+// No NCBI counterpart: reads the probe's build-time setting; it changes no value NCBI computes.
+/// PROBE (LOSAT_TBNC8_BUILD, read when the crate is compiled; scratch branch exp/spd-tbn-c8probe,
+/// not a switch): how a subject held as 2-bit bases (`Subjects::Stored`, `Subjects::Stream`) is
+/// translated for the preliminary stage. Unset, empty or `0` (`None`): in windows of its letters
+/// (`x_generate_frames_in_windows` over `bases_into`), the code before the probe; `1`: from its
+/// packed bytes with tblastn's kernel (`x_frames_of_packed`), eight codons of a phase from one word;
+/// `2`: the same kernel with its vector loops first (AVX2, else the 128-bit loop, under
+/// LOSAT_X_TBNXLATESIMD and LOSAT_X_TBNXLATE128). The tests run every form in one build. Arm 3 of
+/// the design (arm 2 with the experiment's u16 diagonals and flat chains) is not built: its two
+/// pieces are about 270 lines of `x_tbx_hitbf.rs` and `x_pair_par.rs` (and 108 of
+/// `x_clut_direct.rs`), over the probe's bound.
+pub(crate) const X_C8: Option<XPackedLoop> = c8_arm(option_env!("LOSAT_TBNC8_BUILD"));
+
+/// PROBE (LOSAT_TBNC8_BUILD): the loops of tblastn's kernel that `x_frames_of_packed` runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum XPackedLoop {
+    /// Eight codons of a phase from one big-endian word (`x_phase_words`), then one at a time.
+    Words,
+    /// The vector loop of the CPU first (`x_vector_loop`: AVX2, the 128-bit loop, or none), when
+    /// LOSAT_X_TBNXLATESIMD is on; then the word loop.
+    Vector,
+}
+
+// No NCBI counterpart: reads the probe's build-time setting; it changes no value NCBI computes.
+/// The form of `LOSAT_TBNC8_BUILD` (`X_C8`); another value than `0`-`2` stops the build.
+const fn c8_arm(value: Option<&str>) -> Option<XPackedLoop> {
+    match value {
+        None => None,
+        Some(text) => match text.as_bytes() {
+            [] | [b'0'] => None,
+            [b'1'] => Some(XPackedLoop::Words),
+            [b'2'] => Some(XPackedLoop::Vector),
+            _ => panic!("LOSAT_TBNC8_BUILD must be 0, 1 or 2"),
+        },
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1071-1074,1080-1090
+// `BLAST_GetAllTranslations` translates a 2-bit subject with `BLAST_TranslateCompressedSequence`
+// (blast_util.c:521-553, its fast loop :584-596) over the 64-entry tables of
+// `s_BlastGetTranslationTable` (:999-1037), one per strand. tblastn's kernel does the same from the
+// packed bytes (`tblastn::x_subject_translate::x_phase_residues`): the codons of phase p (bases
+// p, p + 3, ...) are residues 1.. of plus frame p + 1 and, from the last one down, of minus frame
+// `-((len - p) % 3 + 1)`, which has as many ((len - p) / 3); every entry of its tables is
+// `codon_to_aa_ncbistdaa` of the codon's letters (`x_codon_tables`, from `GeneticCode::get`). So
+// every frame is the one `x_frames_in_windows` makes of the bases `bases_into` reads from the same
+// bytes: the frames that exist (`i + 3 <= len`), in the same order, with the same lengths,
+// sentinels and residues.
+/// PROBE (LOSAT_TBNC8_BUILD): the frames `x_generate_frames_in_windows` makes of the `len` bases
+/// of `packed` (ncbi2na, four bases a byte from the high bits, as `PackedNucleotide::packed`),
+/// translated from the packed bytes by tblastn's kernel with the loops of `form`.
+pub(crate) fn x_frames_of_packed(
+    packed: &[u8],
+    len: usize,
+    table: &GeneticCode,
+    form: XPackedLoop,
+) -> Vec<QueryFrame> {
+    use crate::algorithm::tblastn::x_subject_translate::{
+        x_code_tables, x_count_packed_codons, x_phase_residues, x_xlate_simd,
+    };
+    let tables = x_code_tables(table);
+    let simd = form == XPackedLoop::Vector && x_xlate_simd();
+    let count = (0..3).filter(|i| i + 3 <= len).count();
+    let frame_of = |frame: i8, i: usize| {
+        let aa_len = (len - i) / 3;
+        QueryFrame {
+            frame,
+            aa_seq: vec![SENTINEL_BYTE; aa_len + 2],
+            aa_seq_nomask: None,
+            aa_len,
+            orig_len: len,
+            seg_masks: Vec::new(),
+        }
+    };
+    let mut forward: Vec<QueryFrame> = (0..count).map(|i| frame_of(i as i8 + 1, i)).collect();
+    let mut reverse: Vec<QueryFrame> = (0..count).map(|i| frame_of(-(i as i8 + 1), i)).collect();
+    // codons read by the vector loop, and in all (for `[X_STATS] TBNXLATESIMD`)
+    let (mut vector, mut all) = (0, 0);
+    for (phase, plus) in forward.iter_mut().enumerate() {
+        let codons = (len - phase) / 3;
+        let minus = &mut reverse[(len - phase) % 3];
+        vector += x_phase_residues(
+            packed,
+            phase,
+            codons,
+            tables,
+            &mut plus.aa_seq,
+            &mut minus.aa_seq,
+            simd,
+        );
+        all += codons;
+    }
+    x_count_packed_codons(vector, all);
+    forward.append(&mut reverse);
+    forward
+}
+
 fn x_frames_in_windows(
     len: usize,
     window: usize,

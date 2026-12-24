@@ -145,6 +145,8 @@ const TABLES: &[(u8, &[u8; 64])] = &[
 
 pub struct GeneticCode {
     pub table: [u8; 64],
+    /// The code's NCBI id (`-query_gencode`, `-db_gencode`).
+    id: u8,
     /// The code's slot of `DISPLAY_TABLES`.
     display: &'static OnceLock<Box<[u8; 4096]>>,
 }
@@ -164,9 +166,15 @@ impl GeneticCode {
             .position(|(code, _)| *code == id)
             .map(|row| Self {
                 table: *TABLES[row].1,
+                id,
                 display: &DISPLAY_TABLES[row],
             })
             .ok_or_else(|| format!("unsupported genetic code {id}"))
+    }
+
+    /// The code's NCBI id, the one `try_from_id` was given.
+    pub(crate) fn id(&self) -> u8 {
+        self.id
     }
 
     /// No NCBI counterpart: the slot that holds this code's display translation table

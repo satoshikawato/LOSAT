@@ -184,11 +184,11 @@ fn x_subject_ncbi2na(subject: &[u8]) -> Result<Vec<u8>> {
 /// by the three ncbi2na values of the plus strand in sequence order.
 // No NCBI counterpart for the type: the two arrays are NCBI's `translation_table` and
 // `translation_table_rc` (see `x_codon_tables`).
-struct XCodonTables {
+pub(crate) struct XCodonTables {
     /// The codon read on the plus strand.
-    forward: [u8; 64],
+    pub(crate) forward: [u8; 64],
     /// The codon read on the minus strand at the same three bases.
-    reverse: [u8; 64],
+    pub(crate) reverse: [u8; 64],
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:999-1002,1022-1037
@@ -231,6 +231,22 @@ fn x_codon_tables(db_gencode: u8) -> Result<&'static XCodonTables> {
         }
         tables
     }))
+}
+
+/// PROBE (LOSAT_TBNC8_BUILD, `tblastx::translation::x_frames_of_packed`): the two codon tables of
+/// `code` (`x_codon_tables` of its id, made once per process).
+pub(crate) fn x_code_tables(code: &GeneticCode) -> &'static XCodonTables {
+    x_codon_tables(code.id()).expect("the id of a GeneticCode names a genetic code")
+}
+
+// No NCBI counterpart: counter for LOSAT_X_STATS; it does not change any value NCBI computes.
+/// PROBE (LOSAT_TBNC8_BUILD): adds a tblastx subject's codons to `[X_STATS] TBNXLATESIMD`: `vector`
+/// of `all` read by the vector loop.
+pub(crate) fn x_count_packed_codons(vector: usize, all: usize) {
+    if all > 0 && x_stats() {
+        PACKED_CODONS[0].fetch_add(vector as u64, Ordering::Relaxed);
+        PACKED_CODONS[1].fetch_add((all - vector) as u64, Ordering::Relaxed);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1035
@@ -608,7 +624,7 @@ fn x_packed_codon(packed: &[u8], p: usize) -> usize {
 /// EXPERIMENT (LOSAT_X_TBNSTORE): the residues of the `codons` codons at bases `phase`,
 /// `phase + 3`, ...: codon `j` at `plus[1 + j]` (forward table) and `minus[codons - j]` (reverse
 /// table). Returns the codons the vector loop read.
-fn x_phase_residues(
+pub(crate) fn x_phase_residues(
     packed: &[u8],
     phase: usize,
     codons: usize,
@@ -689,7 +705,7 @@ fn x_phase_words<const PHASE: usize>(
 /// EXPERIMENT (LOSAT_X_TBNXLATESIMD): whether a packed subject's frames are read with the
 /// vector loop (AVX2 or the 128-bit loop, `x_vector_loop`; where neither runs the variable
 /// changes nothing); a switch of the strict set, on unless it is `0`.
-fn x_xlate_simd() -> bool {
+pub(crate) fn x_xlate_simd() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_TBNXLATESIMD"))
 }

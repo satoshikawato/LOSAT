@@ -185,3 +185,122 @@ fn test_ncbistdaa_encoding() {
     let frame_stop = &frames_stop[0];
     assert_eq!(frame_stop.aa_seq[1], ncbistdaa::STOP);
 }
+
+/// Every genetic code (`GeneticCode::try_from_id` of the ids it takes).
+fn every_code() -> Vec<GeneticCode> {
+    let codes: Vec<GeneticCode> = (0..=u8::MAX)
+        .filter_map(|id| GeneticCode::try_from_id(id).ok())
+        .collect();
+    assert!(
+        codes.len() >= 25,
+        "the codes of -query_gencode and -db_gencode"
+    );
+    codes
+}
+
+/// PROBE (LOSAT_TBNC8_BUILD): `x_frames_of_packed` with either loop gives the frames the windows
+/// make of the bases of the same bytes (`x_generate_frames_in_windows` over `PackedRef::bases_into`,
+/// the code before the probe): every field of every frame, for every genetic code, every length up
+/// to 200 and the lengths around the steps of the loops (eight codons from one word = 24 bases, 16
+/// codons of the 128-bit loop = 48, 32 of the AVX2 loop = 96) and past one window of letters, from
+/// random bytes that end at the last base or go on after it (a sequence of a database block).
+#[test]
+fn packed_frames_are_the_frames_of_the_windows() {
+    use crate::sequence::packed_subject::PackedRef;
+    let mut state = 11u64;
+    let mut byte = || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (state >> 33) as u8
+    };
+    let mut lengths: Vec<usize> = (0..=200).collect();
+    for step in [24usize, 48, 96] {
+        for k in 3..=12 {
+            lengths.extend((k * step - 3)..=(k * step + 3));
+        }
+    }
+    lengths.sort_unstable();
+    lengths.dedup();
+    lengths.push((3 << 16) + 7);
+    let codes = every_code();
+    for &len in &lengths {
+        for extra in [0usize, 9] {
+            let packed: Vec<u8> = (0..len.div_ceil(4) + extra).map(|_| byte()).collect();
+            let view = PackedRef::x_stored(&packed, len, &[]);
+            // every code below the long length; codes 1, 4 and 11 there
+            let long = len > X_FRAME_WINDOW;
+            for code in codes
+                .iter()
+                .filter(|code| !long || [1, 4, 11].contains(&code.id()))
+            {
+                let want = x_generate_frames_in_windows(
+                    len,
+                    &mut |from, out| view.bases_into(from, out),
+                    code,
+                );
+                for form in [XPackedLoop::Words, XPackedLoop::Vector] {
+                    let what = format!("length {len} extra {extra} code {} {form:?}", code.id());
+                    let got = x_frames_of_packed(&packed, len, code, form);
+                    assert_eq!(got.len(), want.len(), "{what}");
+                    for (g, w) in got.iter().zip(&want) {
+                        assert_eq!(
+                            (g.frame, &g.aa_seq, g.aa_len, g.orig_len),
+                            (w.frame, &w.aa_seq, w.aa_len, w.orig_len),
+                            "{what}"
+                        );
+                        assert!(
+                            g.aa_seq_nomask.is_none() && g.seg_masks.is_empty(),
+                            "{what}"
+                        );
+                        assert!(
+                            w.aa_seq_nomask.is_none() && w.seg_masks.is_empty(),
+                            "{what}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// PROBE (LOSAT_TBNC8_BUILD): the tables of tblastn's kernel for a `GeneticCode` (`x_code_tables`,
+/// by its id) hold, for every genetic code and every codon of A, C, G and T, the residue
+/// `codon_to_aa_ncbistdaa` gives its letters (plus strand) and the letters of its reverse
+/// complement (minus strand), which are the entries of the windows' table (`x_codon_residues`).
+#[test]
+fn kernel_tables_are_the_residues_of_the_letters() {
+    use crate::algorithm::tblastn::x_subject_translate::x_code_tables;
+    for code in every_code() {
+        let tables = x_code_tables(&code);
+        let residues = x_codon_residues(&code);
+        for index in 0..64usize {
+            let bases = [index >> 4, (index >> 2) & 3, index & 3];
+            let letters = bases.map(|base| b"ACGT"[base]);
+            let complement = [b"TGCA"[bases[2]], b"TGCA"[bases[1]], b"TGCA"[bases[0]]];
+            let what = format!("code {} codon {index}", code.id());
+            assert_eq!(
+                tables.forward[index],
+                codon_to_aa_ncbistdaa(&letters, &code),
+                "{what}"
+            );
+            assert_eq!(
+                tables.reverse[index],
+                codon_to_aa_ncbistdaa(&complement, &code),
+                "{what}"
+            );
+            // the ncbi4na masks of A, C, G and T are 1, 2, 4 and 8
+            let mask = |base: usize| 1usize << base;
+            assert_eq!(
+                tables.forward[index],
+                residues[mask(bases[0]) << 8 | mask(bases[1]) << 4 | mask(bases[2])],
+                "{what}"
+            );
+            assert_eq!(
+                tables.reverse[index],
+                residues[mask(3 - bases[2]) << 8 | mask(3 - bases[1]) << 4 | mask(3 - bases[0])],
+                "{what}"
+            );
+        }
+    }
+}

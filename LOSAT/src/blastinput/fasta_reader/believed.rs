@@ -381,7 +381,7 @@ pub(crate) fn duplicate_id(
                 ("query", _) => {
                     "NCBI BLAST+'s scope picks among partial or split id matches".into()
                 }
-                _ => subject_pair_reason(ids, id, &*seen, &fasta).into(),
+                _ => subject_pair_reason(ids, id, &*seen, fasta).into(),
             };
             return Some(anyhow::anyhow!(
                 "two {role} records have the Seq-id {} under -parse_deflines{scope} ({why}); this \

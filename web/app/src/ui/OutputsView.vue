@@ -14,11 +14,12 @@
 // version in place of a search has that text as its one output, "Help" or "Version" (PrintedText; line WQA's D14, 2026-11-20).
 import { computed, onMounted, ref, useId, watch } from 'vue';
 import { runFileOption, type ToolDescription } from 'losat/domain';
-import { formatCommand, madeFormat, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
+import { formatCommand, madeFormat, runCommandInputs, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
 import { formatChoices } from '../application/format-choices';
 import { OutputReader, OutputSaver } from '../application/outputs';
 import { archiveOf, failedOutput, keptOutputOf } from '../application/run-kept';
 import { fromText } from '../domain/input-parts';
+import { commandInputsNote } from '../domain/ncbi-difference';
 import { archiveOutput, isBinaryFormat, outfmtChoices, outfmtValue, outfmtWords, SAM_TAGS, storedOutputOf, tickedTags, type OutfmtWords } from '../domain/output-format';
 import ColumnPicker from './ColumnPicker.vue';
 import CommandText from './CommandText.vue';
@@ -141,6 +142,11 @@ const command = computed(() => {
   if (served !== undefined && served.kind !== 'refused') return formatCommand(props.run.snapshot, served);
   if (kept.value !== undefined) return formatCommand(props.run.snapshot, { kind: 'stored', output: kept.value });
   return description.value === undefined ? [] : madeFormat(props.run.snapshot, value.value, description.value).command;
+});
+/** What to do before the command where it reads an input under a name of its own (`commandInputsNote`). */
+const inputsNote = computed(() => {
+  const { snapshot } = props.run;
+  return command.value.length === 0 ? undefined : commandInputsNote(snapshot.argv, runCommandInputs(snapshot), command.value[0]!);
 });
 /** Where the error of the output shown is, in words, when the run could not write it, as the engine said (it is empty); undefined where it was written. */
 const notWritten = computed(() => {
@@ -266,6 +272,8 @@ watch(
              The steps of a made output's command are joined by `&&` (WUX-3 design §5.4). -->
         Command: <code data-testid="result-command"><template v-for="(step, i) in command" :key="i">{{ i === 0 ? '' : ' && ' }}<CommandText :words="step" /></template></code>
       </p>
+      <!-- An input that the command reads under a name of its own, as Run details says it (REV-NCBICMD2 O1, O2). -->
+      <p v-if="inputsNote" class="muted small" data-testid="result-command-inputs">{{ inputsNote }}</p>
       <!-- Where the command names a file that LOSAT made, the user needs it to run the command (line WQA's D22, 2026-11-23). -->
       <p v-for="made in madeInputs" :key="made.role" class="command" :data-testid="`outputs-${made.role}-file`">
         <OptionName :name="`-${made.role}`" /> {{ made.name }} is {{ made.from }}.

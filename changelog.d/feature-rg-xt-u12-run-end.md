@@ -4,8 +4,9 @@
   (`PRE_FETCH_SEQS_LIMIT=0`), in a report, NCBI BLAST+ 2.17.0 stops the run with exit status 2
   and a database error (in LOSAT's words, `LOSAT database error: DB contains no accession info.`),
   never searching later query batches and never writing reports after the one whose lookup failed.
-  Previously, LOSAT stopped with an error of its own and exit status 1, having written nothing or
-  only the first lines of the report, when a sequence that NCBI BLAST+ never reads had a title
+  Previously, for `blastp` and `psiblast` (and for `tblastx` with prefetch off), LOSAT
+  stopped with an error of its own and exit status 1, having written nothing or only the
+  first lines of the report, when a sequence that NCBI BLAST+ never reads had a title
   LOSAT does not support (a byte outside the printable range `' '` to `'~'`, a UTF8String title, or
   a sequence ID with such a byte): either a sequence reported only by a later query batch (with
   `BATCH_SIZE` or a long query file), or, with prefetch off where a report's lookup fails and ends

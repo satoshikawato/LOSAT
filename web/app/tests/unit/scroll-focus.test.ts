@@ -4,7 +4,7 @@
 // axe's scrollable-region-focusable at 320 px). The browser's ResizeObserver is a stand-in that delivers the entries
 // of the elements it observes.
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import type { DirectiveBinding, ObjectDirective, VNode } from 'vue';
+import type { DirectiveBinding, ObjectDirective } from 'vue';
 import { vScrollFocus } from '../../src/ui/scroll-focus';
 
 /** The one observer of the directive: what it observes, and its callback. */
@@ -59,7 +59,7 @@ function resized(...targets: Box[]): void {
 const hooks = vScrollFocus as ObjectDirective<HTMLElement, string>;
 const binding = (value: string) => ({ value }) as DirectiveBinding<string>;
 /** The node of a box whose text is drawn by elements (OutputText's blocks). */
-const blocks = () => ({ children: [] }) as unknown as VNode;
+const blocks = () => ({ children: [] }) as unknown as Parameters<NonNullable<typeof hooks.updated>>[2];
 const element = (box: Box) => box as unknown as HTMLElement;
 
 function marks(box: Box): (string | null)[] {
@@ -87,11 +87,16 @@ describe('vScrollFocus', () => {
     resized(block);
     expect(marks(box)).toEqual(['0', 'region', 'outfmt 6 output']);
     expect(marks(block)).toEqual([null, null, null]);
-    // Far from the view again, the block has the box's width: the box no longer scrolls.
+    // The marks follow the sizes both ways (a stand-in case): a block that narrows back to the box's width leaves a box
+    // that no longer scrolls.
     block.clientWidth = block.scrollWidth = 280;
     box.scrollWidth = 280;
     resized(block);
     expect(marks(box)).toEqual([null, null, null]);
+    // The box's own size still counts: made lower than its text, it scrolls down.
+    box.clientHeight = 50;
+    resized(box);
+    expect(marks(box)).toEqual(['0', 'region', 'outfmt 6 output']);
     hooks.unmounted!(element(box), binding('outfmt 6 output'), blocks(), null);
   });
 
@@ -124,12 +129,16 @@ describe('vScrollFocus', () => {
     resized(...blocksOfBox);
     expect(looks).toHaveBeenCalledTimes(3);
     expect(marks(box)).toEqual(['0', 'region', 'Warnings']);
-    // An element moved out of the box (before the update that follows) is not the box's: its entry marks nothing.
+    // An element moved out of the box (before the update that follows) is not the box's, nor is the element that holds
+    // it now (which scrolls, so that a look at it would mark it) a box: its entry marks nothing.
     const stray = blocksOfBox[0]!;
     box.hold(blocksOfBox[1]!, blocksOfBox[2]!);
     const other = new Box();
+    other.scrollHeight = 400;
     other.hold(stray);
+    const otherLooks = vi.spyOn(other, 'getAttribute');
     callback!([{ target: stray }]);
+    expect(otherLooks).not.toHaveBeenCalled();
     expect(marks(other)).toEqual([null, null, null]);
     hooks.unmounted!(element(box), binding('Warnings'), blocks(), null);
   });

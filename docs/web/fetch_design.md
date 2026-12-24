@@ -168,8 +168,9 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    検索は待ち行列で待つ。出力は memory に置き、run の一覧・結果・保存領域には何も残さず、どこにも送らない。例の FASTA と表は、押したときに
    読み込む。読み込みを待っている間も、Cancel はすぐに終える。読み込めなかったときは、もう一度 Start を押すことを先に、page の再読み込みを
    後に勧める。画面（`ui/SelfTestPanel.vue`）はフッターの「Test this browser」で開く。始まり・終わり・始められない理由を画面読み上げに
-   1 回ずつ伝え、閉じると取り消す（見えないところでエンジンを占有しない）。待ち行列の検索、run の archive から作る出力、Make database は
-   「Waiting for the self-test」と出す（Make database は押したときから）。
+   1 回ずつ伝え、閉じると取り消す（見えないところでエンジンを占有しない）。待ち行列の検索、run の archive から作る出力、Make database、
+   結果の画面が run の archive から作る subject の見出しと節は「Waiting for the self-test」と出す（Make database は押したときから。見出しと節は
+   「Waiting for the self-test before making …」）。
    画面・中身・例・表のファイルはどれも release の一覧（`/release.json`）に入り、release を保存したブラウザではネットワークなしで動く
    （計画 5.9、`tests/e2e/offline.spec.ts`）。動いている間に「Update」を押すと、読み込み直す前に尋ねる。
 2. **SHA-256 は表に持たない**。RefSeq Targeted Loci は release ごとに変わり（Last-Modified 2026-10-27）、UniProt も release ごとに

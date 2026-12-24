@@ -168,7 +168,7 @@ impl NameTrees {
 
     /// Keeps the top node of the name `name`, whose alias files are `subnodes` and whose volumes
     /// are the entries of the top node of the list (`AliasNode::vol_names`) pushed to
-    /// `NameTrees::volumes` from `first` on, until [`NameTrees::settle`].
+    /// `NameTrees::volumes` from `first` on, until [`NameTrees::place_volumes`].
     fn push(&mut self, name: Vec<u8>, subnodes: Vec<AliasNode>, first: usize) {
         self.names.push(NameNodes {
             name,
@@ -180,7 +180,7 @@ impl NameTrees {
     /// Turns the volumes pushed as entries of `vol_names` (the top node's of the list) into their
     /// places in `volumes` (the database's order, `volumes_in_order`), and orders the names for
     /// [`NameTrees::tree`]. A name given twice gives the same nodes each time: one is kept.
-    fn settle(&mut self, vol_names: &[Vec<u8>], volumes: &[Vec<u8>]) {
+    fn place_volumes(&mut self, vol_names: &[Vec<u8>], volumes: &[Vec<u8>]) {
         for at in &mut self.volumes {
             *at = volumes
                 .binary_search_by(|volume| volume_order(volume, &vol_names[*at]))
@@ -2384,7 +2384,7 @@ pub(super) fn resolve_in_recording(
         }
     }
     let tree = tree_of_names(root, resolved_names.len());
-    alone.settle(&tree.root.vol_names, &tree.volumes);
+    alone.place_volumes(&tree.root.vol_names, &tree.volumes);
     Ok(AliasTree {
         names: alone,
         ..tree

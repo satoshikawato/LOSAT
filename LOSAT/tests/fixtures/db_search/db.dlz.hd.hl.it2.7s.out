@@ -1,0 +1,27 @@
+# DELTABLAST 2.17.0+
+# Query: lcl|zzq other query
+# Database: tests/db_search/dlz/pg2 tests/db_search/dlz/hd/hl
+# Fields: query id, subject id, subject length, evalue
+# 1 hits found
+lcl|zzq	myprof	18	1.32e-11
+# DELTABLAST 2.17.0+
+# Iteration: 1
+# Query: lcl|zzq other query
+# Database: tests/db_search/dlz/pg2 tests/db_search/dlz/hd/hl
+# Fields: query id, subject id, subject length, evalue
+# 3 hits found
+lcl|zzq	Unknown	0	2.12e-10
+lcl|zzq	sp|P00002.1|MAIN2	18	2.15e-10
+lcl|zzq	gi|999	16	3.96e-09
+# DELTABLAST 2.17.0+
+# Iteration: 2
+# Query: lcl|zzq other query
+# Database: tests/db_search/dlz/pg2 tests/db_search/dlz/hd/hl
+# Fields: query id, subject id, subject length, evalue
+# 3 hits found
+lcl|zzq	Unknown	0	8.38e-11
+lcl|zzq	sp|P00002.1|MAIN2	18	9.29e-11
+lcl|zzq	gi|999	16	5.51e-09
+
+Search has CONVERGED!
+# BLAST processed 3 queries

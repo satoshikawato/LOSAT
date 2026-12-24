@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "hl",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "hl",
+  "number-of-letters": 16,
+  "number-of-sequences": 1,
+  "last-updated": "2026-12-25T01:27:00",
+  "number-of-volumes": 1,
+  "bytes-total": 287,
+  "bytes-to-cache": 90,
+  "files": [
+    "hl.phr",
+    "hl.pin",
+    "hl.pnd",
+    "hl.pni",
+    "hl.pog",
+    "hl.psq"
+  ]
+}

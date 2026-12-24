@@ -6531,8 +6531,9 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   database found, its taxonomy names), in the organism report
   (outfmt 18) of a sequence with a taxid when a taxonomy database is found, in SAM (17) where the
   found query's length is not the sequence's or, with `SQ` without `SR`, its letters differ over
-  an HSP (rows `db.x7.bn.tail.f17*`), in psiblast's and deltablast's PSSM of the next round or of
-  `-save_pssm_after_last_round` where its letters differ over an HSP, in deltablast's
+  an HSP (rows `db.x7.bn.tail.f17*`; psiblast's and deltablast's PSSM of the next round or of
+  `-save_pssm_after_last_round` was refused where its letters differ over an HSP until pull request #2303, which
+  reads the found query's letters as NCBI's, `PD-LOSAT-DATABASE-SEARCH #2303`), in deltablast's
   `-show_domain_hits` domain sections (including `-num_iterations` other than `1` with `-outfmt 11`,
   where NCBI formats domain results as pairwise; one-round `-outfmt 11` skips them; rows
   `db.x7.dl.sh.*`) and under `-query_loc` (comparing against the whole input record held in NCBI's

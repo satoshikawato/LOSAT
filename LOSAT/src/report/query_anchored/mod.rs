@@ -1406,6 +1406,12 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
         aln_mix::MixError::NcbiWrapsLength => {
             internal("a section whose merge NCBI BLAST+ takes a length below zero in")
         }
+        aln_mix::MixError::NcbiRunsWithoutEnd => {
+            internal("a section whose merge NCBI BLAST+ does not end in")
+        }
+        aln_mix::MixError::NcbiStepsOffStarts => {
+            internal("a section whose merge NCBI BLAST+ reads or steps outside a row's starts in")
+        }
         aln_mix::MixError::NcbiThrows(exception) => exception.into_io_error(),
     }
 }
@@ -1529,11 +1535,22 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
 ///   stops where its stream last flushed), with a read of freed memory where
 ///   `FillUnalignedRegions` replaces the last reference to a segment that `x_CreateDenseg` then
 ///   reads (`aln_mix::MixError::NcbiFreesSegment`: the rows of the widths 3 and 1 can leave a
-///   fill's start on a start of the row), or with a segment length below zero where a match's walk
-///   finds the next start before its own position (`aln_mix::MixError::NcbiWrapsLength`: NCBI then
-///   runs forever or goes on with lengths near 2^32). Those four are NCBI failures without a
-///   checkable valid result (AGENTS.md rule 3), so LOSAT refuses there (`UnreadableMergeRefusal`),
-///   after the bytes of the report before the section, which NCBI writes before its failure.
+///   fill's start on a start of the row, and the merge's cut of a segment after 0 letters frees
+///   it in the same way), with a segment length below zero where a match's walk finds the next
+///   start before its own position (`aln_mix::MixError::NcbiWrapsLength`: NCBI then runs forever
+///   or goes on with lengths near 2^32), without end where a match's walk makes segments of 0
+///   letters and stays where it is (`aln_mix::MixError::NcbiRunsWithoutEnd`), or with a read or
+///   step of a segment's start iterator that is a row's `end()`, a step back before a row's first
+///   start, or a read of a row's `end()` where the walk of a match's second row passes the first
+///   row's last start because a cut written through a segment's start iterator that names another
+///   of its starts on that row left the match's segments there shorter than the match
+///   (`aln_mix::MixError::NcbiStepsOffStarts`). Each of those six
+///   is an NCBI failure without a checkable valid result (AGENTS.md rule 3): undefined behavior
+///   (the read past the end, the free, the iterator outside the starts), a crash, a length that
+///   wraps, or no end. So LOSAT refuses there (`UnreadableMergeRefusal`), after the bytes of the
+///   report before the section, which NCBI writes before its failure. A start iterator at a row's
+///   `end()` that NCBI only stores and compares is no failure: the merge goes on with it to the
+///   section's own end (see `aln_mix::MixError::NcbiStepsOffStarts`).
 ///
 /// The merge reads the HSPs' positions and lengths only (no
 /// `fCalcScore`), so the encoding of the PSSM's sequence plays no part. A PSSM query is never one
@@ -1573,7 +1590,8 @@ pub(crate) fn write_unreadable_section<W: Write + ?Sized>(
 }
 
 /// How NCBI BLAST+ 2.17.0 ends where its merge of the HSPs of a query that its display cannot
-/// read hits undefined behavior, crashes, or wraps a segment length (`write_unreadable_section`).
+/// read hits undefined behavior, crashes, wraps a segment length, runs without end, or reads or
+/// steps outside a row's starts (`write_unreadable_section`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MergeFailure {
     /// `CObjectException` where `Build` reads past the end of a row's starts
@@ -1587,6 +1605,13 @@ pub(crate) enum MergeFailure {
     /// A segment length below zero (`aln_mix::MixError::NcbiWrapsLength`), after which NCBI runs
     /// forever or goes on with lengths near 2^32.
     Wraps,
+    /// A walk that makes segments of 0 letters and does not move
+    /// (`aln_mix::MixError::NcbiRunsWithoutEnd`): NCBI runs at the same memory without end.
+    Endless,
+    /// A read or step of a segment's start iterator that is a row's `end()`, a step back before a
+    /// row's first start, or a read of a row's `end()` by a second row's walk that passes the
+    /// first row's last start (`aln_mix::MixError::NcbiStepsOffStarts`): undefined behavior.
+    OffStarts,
 }
 
 impl MergeFailure {
@@ -1597,6 +1622,8 @@ impl MergeFailure {
             aln_mix::MixError::NcbiNullSecondRow => Some(Self::Crash),
             aln_mix::MixError::NcbiFreesSegment => Some(Self::Freed),
             aln_mix::MixError::NcbiWrapsLength => Some(Self::Wraps),
+            aln_mix::MixError::NcbiRunsWithoutEnd => Some(Self::Endless),
+            aln_mix::MixError::NcbiStepsOffStarts => Some(Self::OffStarts),
             _ => None,
         }
     }
@@ -1643,6 +1670,8 @@ impl std::fmt::Display for UnreadableMergeRefusal {
             MergeFailure::Crash => "crashes",
             MergeFailure::Freed => "reads memory that it has freed",
             MergeFailure::Wraps => "computes a segment length below zero",
+            MergeFailure::Endless => "never ends",
+            MergeFailure::OffStarts => "reads or steps outside a row's starts",
         };
         match &self.of {
             MergeOf::PssmOther(program) => write!(
@@ -1732,7 +1761,10 @@ pub(crate) fn merge_stop(hsps: &Hsps) -> io::Result<Option<MergeStop>> {
             // the other molecule, `write_unreadable_section`, is never a subject's Bioseq): input
             // that a search does not make.
             Err(
-                error @ (aln_mix::MixError::NcbiReadsPastEnd | aln_mix::MixError::NcbiWrapsLength),
+                error @ (aln_mix::MixError::NcbiReadsPastEnd
+                | aln_mix::MixError::NcbiWrapsLength
+                | aln_mix::MixError::NcbiRunsWithoutEnd
+                | aln_mix::MixError::NcbiStepsOffStarts),
             ) => return Err(unasked_merge_stop(error)),
             Err(aln_mix::MixError::Internal(what)) => return Err(internal(what)),
         }
@@ -1776,7 +1808,9 @@ pub(crate) fn section_frees(hsps: &Hsps) -> io::Result<bool> {
             Err(
                 error @ (aln_mix::MixError::NcbiNullSecondRow
                 | aln_mix::MixError::NcbiReadsPastEnd
-                | aln_mix::MixError::NcbiWrapsLength),
+                | aln_mix::MixError::NcbiWrapsLength
+                | aln_mix::MixError::NcbiRunsWithoutEnd
+                | aln_mix::MixError::NcbiStepsOffStarts),
             ) => return Err(unasked_merge_stop(error)),
             Err(aln_mix::MixError::Internal(what)) => return Err(internal(what)),
         }

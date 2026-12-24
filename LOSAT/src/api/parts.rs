@@ -14,9 +14,11 @@ use super::input::Inputs;
 use super::local_blast::{FoundSubject, ReportedSubject};
 use super::program::Program;
 use super::run::{query_ordinal, records, HspRecord, QueryRounds, QueryStats};
+use super::view::SubjectRow;
 use crate::blastinput::seq_range::SequenceRange;
 use crate::record::FastaRecord;
 use crate::report::blast_xml::XmlStats;
+use crate::report::subject_scores::{SubjectScores, TableRow};
 use crate::report::PairwiseHit;
 
 /// One search call's part of the results.
@@ -36,6 +38,10 @@ struct Part {
     /// PHI-BLAST's pattern occurrence of each HSP of the call's hit list
     /// (`FormatObserver::phi_occurrences`); `None` for a call without a pattern.
     occurrences: Option<Vec<u32>>,
+    /// The values of the description table of each subject of the call's hit list
+    /// (`FormatObserver::subject_scores`); `None` for a call that the observer did not ask for
+    /// them, and for a PHI-BLAST call, which makes none.
+    subject_scores: Option<Vec<SubjectScores>>,
 }
 
 impl Part {
@@ -47,6 +53,7 @@ impl Part {
             database_subjects: None,
             found_subjects: None,
             occurrences: None,
+            subject_scores: None,
         }
     }
 }
@@ -74,6 +81,10 @@ pub(super) struct Finished {
     pub(super) query_stats: Vec<Option<QueryStats>>,
     /// By query record of the inputs: its rounds.
     pub(super) rounds: Vec<QueryRounds>,
+    /// The subjects of `hsps` that have a row in the description table, in the order of their
+    /// first HSPs (`SubjectRow`); empty where the calls handed over no values
+    /// (`FormatObserver::subject_scores`).
+    pub(super) subject_rows: Vec<SubjectRow>,
 }
 
 impl Parts {
@@ -146,13 +157,22 @@ impl Parts {
             .occurrences = Some(occurrences);
     }
 
+    /// `FormatObserver::subject_scores`.
+    pub(super) fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
+        self.parts
+            .last_mut()
+            .expect("a search has a part")
+            .subject_scores = Some(scores);
+    }
+
     /// The records of the parts, from the hit lists that the calls handed over (`hits`, one per
     /// call, in the order of the calls), with `index` counted from `first_index`; the statistics
     /// and rounds of each query of `inputs`, whose searched queries are `ordinals`
     /// (`run::searched_queries`); the query of a PSSM search is the one the search reported
-    /// (`pssm_query`). A search that handed over no hit list has no records. The error is a fault
-    /// of the engine: a search of rounds whose hit lists are not one per round, a PSSM search with
-    /// hits that reported no query.
+    /// (`pssm_query`), and the row of each subject of the records in the description table, where
+    /// the calls handed over the values (`subject_rows`). A search that handed over no hit list
+    /// has no records. The error is a fault of the engine: a search of rounds whose hit lists are
+    /// not one per round, a PSSM search with hits that reported no query.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn finish(
         self,
@@ -182,6 +202,7 @@ impl Parts {
         };
         let mut hsps = Vec::new();
         let mut lengths = Vec::with_capacity(self.parts.len());
+        let mut subject_rows = Vec::new();
         for (part, list) in self.parts.iter().zip(hits) {
             let mut records = records(
                 program,
@@ -202,6 +223,9 @@ impl Parts {
                     .occurrences
                     .as_ref()
                     .and_then(|occurrences| occurrences.get(at).copied());
+            }
+            if let Some(scores) = &part.subject_scores {
+                rows_of_records(scores, list, &records, &mut subject_rows);
             }
             lengths.push(records.len());
             hsps.append(&mut records);
@@ -243,6 +267,34 @@ impl Parts {
             lengths,
             query_stats,
             rounds,
+            subject_rows,
         })
+    }
+}
+
+/// Adds to `rows` the rows of the subjects of one call's records `records`, made of its hit list
+/// `list` (one record per HSP, in its order), in the description table whose values the call
+/// handed over, `scores` (`SubjectScores::of_hits`, by the hit list's query and subject): one
+/// for each run of HSPs of one query and subject that has a row, at its first record.
+fn rows_of_records(
+    scores: &[SubjectScores],
+    list: &[PairwiseHit],
+    records: &[HspRecord],
+    rows: &mut Vec<SubjectRow>,
+) {
+    let by_pair: std::collections::HashMap<(u32, u32), TableRow> = scores
+        .iter()
+        .filter_map(|scores| Some(((scores.q_idx, scores.s_idx), scores.row?)))
+        .collect();
+    let pair = |hit: &PairwiseHit| (hit.hit.q_idx, hit.hit.s_idx);
+    let mut first = 0;
+    for subject in list.chunk_by(|left, right| pair(left) == pair(right)) {
+        if let Some(&row) = by_pair.get(&pair(&subject[0])) {
+            rows.push(SubjectRow {
+                first: records[first].index,
+                row,
+            });
+        }
+        first += subject.len();
     }
 }

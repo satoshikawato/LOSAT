@@ -199,6 +199,7 @@ pub(crate) mod tools;
 mod view;
 
 pub use crate::record::FastaRecord;
+pub use crate::report::subject_scores::{TableRow, TableRowText};
 pub use batches::{run_batches, Batch, Batches};
 pub(crate) use describe::parameters as described_parameters;
 pub use describe::{describe, Description, Parameter, ValueKind};

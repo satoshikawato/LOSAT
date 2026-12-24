@@ -787,6 +787,9 @@ pub struct Inputs<'a> {
     /// which the search keeps (`set_id_scope`); none for records that left their reading
     /// (`Inputs::new`, `check_inputs`).
     pub(crate) id_scope: Option<&'a std::sync::Arc<crate::seqid::id_scope::IdScope>>,
+    /// Whether the results carry the values of the description table of each subject
+    /// (`Inputs::subject_rows`, `SubjectHits::row`).
+    pub(crate) subject_rows: bool,
 }
 
 impl<'a> Inputs<'a> {
@@ -822,6 +825,7 @@ impl<'a> Inputs<'a> {
             query_end: None,
             phi_pattern: None,
             id_scope: None,
+            subject_rows: false,
         }
     }
 
@@ -841,6 +845,7 @@ impl<'a> Inputs<'a> {
             query_end: None,
             phi_pattern: None,
             id_scope: None,
+            subject_rows: false,
         }
     }
 
@@ -910,6 +915,7 @@ impl<'a> Inputs<'a> {
             query_end: Some(strategy.query_end()),
             phi_pattern: None,
             id_scope: strategy.id_scope(),
+            subject_rows: false,
         }
     }
 
@@ -934,6 +940,19 @@ impl<'a> Inputs<'a> {
     pub fn phi_pattern(self, pattern: &'a [u8]) -> Self {
         Self {
             phi_pattern: Some(pattern),
+            ..self
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1560
+    /// The same inputs, whose results carry the values of each subject's row in NCBI's
+    /// description table (`SubjectHits::row`: Max Score, Total Score, Query Cover, E value and
+    /// Per. Ident of `-outfmt 0 -sorthits`), made by the search with its hit list. The calls that
+    /// hand over records ask the search for them (`run_collect`, `run_batches`); `run` and
+    /// `run_to_file`, which hand over none, ignore it. Without it the search makes none.
+    pub fn subject_rows(self) -> Self {
+        Self {
+            subject_rows: true,
             ..self
         }
     }

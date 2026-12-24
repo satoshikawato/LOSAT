@@ -29,6 +29,7 @@ use super::parts::Parts;
 use super::program::Program;
 use super::search::Search;
 use super::start::{CallStart, RunLog, RunSink};
+use super::view::SubjectRow;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::{
     parse_optional_range, record_interval, RangeRole, RecordInterval, SequenceRange,
@@ -36,6 +37,7 @@ use crate::blastinput::seq_range::{
 use crate::cli::Commands;
 use crate::report::blast_xml::XmlStats;
 use crate::report::pairwise::SumN;
+use crate::report::subject_scores::SubjectScores;
 use crate::report::PairwiseHit;
 
 /// One report of a search: the bytes that the command line writes to `-out` for this
@@ -288,6 +290,9 @@ pub struct Outcome {
     /// What the command line writes to its standard error for the search: the warnings of the
     /// reader and of the search, each once. Empty for a search without warnings.
     pub diagnostics: Vec<u8>,
+    /// The rows of the description table of the subjects of `hsps` (`SubjectHits::row`); empty
+    /// where the call does not ask for them (`Inputs::subject_rows`).
+    pub(super) subject_rows: Vec<SubjectRow>,
 }
 
 /// A writer into memory that tells its position, for the observer of its report.
@@ -361,12 +366,15 @@ struct RangeRecorder {
     heading: Vec<Option<Range<usize>>>,
     /// The statistics, database ranks and rounds of each part.
     parts: Parts,
+    /// Whether the search hands over the values of the description table of each subject
+    /// (`FormatObserver::wants_subject_scores`, `Inputs::subject_rows`).
+    rows: bool,
     /// The first observer event that does not fit the formatter contract; the search fails.
     fault: Option<String>,
 }
 
 impl RangeRecorder {
-    fn new(positions: Vec<Arc<AtomicUsize>>) -> Self {
+    fn new(positions: Vec<Arc<AtomicUsize>>, rows: bool) -> Self {
         let reports = positions.len();
         Self {
             positions,
@@ -376,6 +384,7 @@ impl RangeRecorder {
             heading_start: vec![None; reports],
             heading: vec![None; reports],
             parts: Parts::new(),
+            rows,
             fault: None,
         }
     }
@@ -494,6 +503,14 @@ impl FormatObserver for RangeRecorder {
 
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
         self.parts.phi_occurrences(occurrences);
+    }
+
+    fn wants_subject_scores(&self) -> bool {
+        self.rows
+    }
+
+    fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
+        self.parts.subject_scores(scores);
     }
 }
 
@@ -1626,7 +1643,9 @@ struct Searched {
 }
 
 /// One search of `run_collect`, of `command`: the formats at `positions` of `formats`, where the
-/// call's other searches write `others` (`ReportOutputs::other_outfmts`); `html_posts` receives the
+/// call's other searches write `others` (`ReportOutputs::other_outfmts`); the values of the
+/// description table of each subject where `inputs` asks for them (`Inputs::subject_rows`);
+/// `html_posts` receives the
 /// `-html` posts of a later search's reports (`ReportOutputs::html_posts`, `later_html_posts`).
 /// `joined`: the positions of the archives that share the search and fail alone
 /// (`alone::joined_archives`); the others fail the call, at their places where `calls` orders its
@@ -1646,7 +1665,10 @@ fn collect_one(
     let ordinals = searched_queries(query_range, inputs.query);
     let mut writers: Vec<CountingWriter> =
         positions.iter().map(|_| CountingWriter::new()).collect();
-    let mut recorder = RangeRecorder::new(writers.iter().map(|w| w.position.clone()).collect());
+    let mut recorder = RangeRecorder::new(
+        writers.iter().map(|w| w.position.clone()).collect(),
+        inputs.subject_rows,
+    );
     let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
     let result = {
         let mut on_hits = |hits| collected.push(hits);
@@ -1892,6 +1914,7 @@ pub fn run_collect(
                 inputs.query_count()
             ],
             diagnostics,
+            subject_rows: Vec::new(),
         });
     }
     let mut log = start.take_log();
@@ -1941,6 +1964,11 @@ pub fn run_collect(
                 // A later search's `-html` posts are its reports' own (`later_html_posts`).
                 let posts = (ordinal > 0).then_some(&mut later_posts);
                 let others = other_formats(formats, group);
+                // The records are the first search's: only it makes the subjects' rows.
+                let inputs = Inputs {
+                    subject_rows: inputs.subject_rows && ordinal == 0,
+                    ..inputs
+                };
                 collect_one(
                     start.command(),
                     inputs,
@@ -1999,7 +2027,10 @@ pub fn run_collect(
                 let sink = log.sink(&mut repeated, false);
                 collect_one(
                     alone::rerun_command(start.command()),
-                    inputs,
+                    Inputs {
+                        subject_rows: false,
+                        ..inputs
+                    },
                     (formats, &archives, &[]),
                     &mut start,
                     sink,
@@ -2072,6 +2103,7 @@ pub fn run_collect(
         query_stats: finished.query_stats,
         rounds: finished.rounds,
         diagnostics,
+        subject_rows: finished.subject_rows,
     })
 }
 

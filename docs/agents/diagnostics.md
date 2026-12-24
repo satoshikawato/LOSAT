@@ -2032,9 +2032,11 @@ Rebuilding less:
   of four, against the heaps as the window's start left them), and redoes its matches with per-worker
   scratch and the search's shared SEG store (`SEGSHARE`). A
   query's preliminary list is released after the replay of the window that holds its last match, as the
-  one-thread loop releases it (BPPFREE, BPPCOMPACT). The early termination test is
-  monotone over the replay (once true for a match's E-value, true afterwards), so a match whose test is
-  already true at its window's start is not computed. A match can be ended at all only for a query whose
+  one-thread loop releases it (BPPFREE, BPPCOMPACT). With E-values that are numbers the early
+  termination test is monotone over the replay (once true for a match's E-value, true afterwards), so a
+  match whose test is already true at its window's start is not computed; the replay tests it again and,
+  where it is false (a NaN E-value in the heap can make it so), redoes the match on the calling thread
+  with the code a job runs. A match can be ended at all only for a query whose
   batch's heaps can all be filled (with fresh heaps, the last query of a batch whose queries all have at
   least `max_target_seqs` matches) and with a best E-value above 5 x the cutoff; at a window's start, not
   when a query of its batch whose matches are all replayed has a heap that is not filled, nor among its
@@ -2049,7 +2051,9 @@ Rebuilding less:
   Since line RG X4-mt (2026-11-21) the path also runs the Smith-Waterman redo of `-use_sw_tback` (before, such
   a search ran the one-thread loop at every thread count): a job answers a match's heap test
   (`BlastCompo_HeapWouldInsert` before its first alignment) where the heap at the window's start makes the
-  answer certain, and otherwise stops the match's redo at the test as on FALSE and leaves the test to the
+  answer certain (a FALSE keeps the test's E-value and score; the replay asks the heap again with them
+  and, where it answers TRUE, which only a NaN E-value in the heap can cause, redoes the match on the
+  calling thread), and otherwise stops the match's redo at the test as on FALSE and leaves the test to the
   replay; a FALSE there keeps the job's result (NCBI's), a TRUE stops the replay and carries that match and
   the window's matches after it to the next window, which finishes the match (a continuation, which resumes
   the redo from the state its job kept at the test, so neither the composition adjustment nor the first

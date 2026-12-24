@@ -265,10 +265,10 @@ pub(super) fn refuse_pairwise_reports(
             // line DBID item s7v).
             crate::algorithm::common::database::refuse_sorted_record_joins(
                 hit_lists.len(),
-                view,
+                (view, report.html.as_ref()),
                 view.report_sort(sort),
                 reported_ranks,
-                |q_idx| {
+                |q_idx, alike| {
                     let rows = rows_of_query(q_idx)?;
                     Ok(crate::report::pairwise::sorted_rejoin(
                         view.report_sort(sort),
@@ -282,6 +282,7 @@ pub(super) fn refuse_pairwise_reports(
                                 s_idx as usize,
                             )
                         },
+                        alike,
                     ))
                 },
                 report.database_parsed,

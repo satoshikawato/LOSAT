@@ -6581,10 +6581,10 @@ fn check_pairwise_shown_titles(
             let sort = pairwise.report_sort(view.args.sort);
             crate::algorithm::common::database::refuse_sorted_record_joins(
                 view.hit_lists.len(),
-                pairwise,
+                (pairwise, view.args.html.as_ref()),
                 sort,
                 reported,
-                |q_idx| {
+                |q_idx, alike| {
                     let rows = report_prep::query_rows(view.pairwise_hits, rows_of, q_idx)?;
                     Ok(crate::report::pairwise::sorted_rejoin(
                         sort,
@@ -6601,6 +6601,7 @@ fn check_pairwise_shown_titles(
                                 s_idx as usize,
                             )
                         },
+                        alike,
                     ))
                 },
                 view.listed_parsed,

@@ -360,10 +360,12 @@ impl<'h> QueryGroup<'h> {
     /// which NCBI starts a line and a heading of its own (its subject neither), the HSP before it
     /// and that one's (`Splits`); a hit's first HSP whose subject is another than the hit's (one
     /// it shows), by which NCBI names the hit's line and heading, the hit's subject and that one
-    /// (`Leads`). Only where the hit whose line or heading changes (the one before for a join,
-    /// else the one itself) is one of the first `shown` (`max(-num_descriptions,
-    /// -num_alignments)`: the hits after the first such HSP are past it too). `None` where NCBI
-    /// groups every shown hit as the group does and names it by the group's subject. The group is
+    /// (`Leads`), unless the hit reads the same under either (`alike` of the hit's subject, that
+    /// one and the hit's rank from 1: `db_subject::leads_read_alike` of their records, review 7b
+    /// S1). Only where the hit whose line or heading changes (the one before for a join, else the
+    /// one itself) is one of the first `shown` (`max(-num_descriptions, -num_alignments)`: the
+    /// hits after the first such HSP are past it too). `None` where NCBI groups every shown hit as
+    /// the group does and names it by the group's subject or one that reads alike. The group is
     /// grouped and named before the sort only (review 5 B1 and review 6 B1-lead of line DBID item
     /// s7v): LOSAT refuses such a pair (`common::database::refuse_sorted_record_joins`) until the
     /// writer groups and names the hits again after the sort (line WQA item D63-sh1,
@@ -373,6 +375,7 @@ impl<'h> QueryGroup<'h> {
         &self,
         shown: usize,
         joins: impl Fn(u32, u32) -> bool,
+        alike: impl Fn(u32, u32, usize) -> bool,
     ) -> Option<(u32, u32, super::db_subject::SortedRegroup)> {
         use super::db_subject::SortedRegroup;
         let mut previous: Option<u32> = None;
@@ -392,8 +395,9 @@ impl<'h> QueryGroup<'h> {
                         return (changed < shown).then_some((before, own, regroup));
                     }
                 }
-                // A hit that starts with another subject's HSP: NCBI's line and heading name it.
-                if k == 0 && own != *s_idx {
+                // A hit that starts with another subject's HSP: NCBI's line and heading name it,
+                // which differ where they read otherwise under that subject's record.
+                if k == 0 && own != *s_idx && (hit >= shown || !alike(*s_idx, own, hit + 1)) {
                     return (hit < shown).then_some((*s_idx, own, SortedRegroup::Leads));
                 }
                 previous = Some(own);

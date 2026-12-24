@@ -2410,8 +2410,10 @@ fn a_check_by_oid_answers_as_each_read_of_the_header() {
 // otherwise, or whose HSP starts a hit that NCBI names by it (review 5 B1 and review 6 B1-lead
 // of line DBID item s7v): the rows of a query are asked for (`rejoined`) only where two of its
 // reported records join (`db_subject::join_keys` pairs the records of one key: two versions of
-// one accession share a key and do not join), and only under a sort. The text names what NCBI
-// shows by the format: alignment headings in outfmt 0 only (review 6 N1).
+// one accession share a key and do not join), and only under a sort, with the gate's reading of
+// two records (`db_subject::leads_read_alike`, review 7b S1: other versions of one accession read
+// otherwise). The text names what NCBI shows by the format: alignment headings in outfmt 0 only
+// (review 6 N1).
 #[test]
 fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
     use crate::report::db_subject::{record_of, SortedRegroup};
@@ -2447,22 +2449,44 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
         identity: true,
         anchored: true,
     };
+    type Alike = dyn Fn(u32, u32, usize) -> bool;
     let mut asked = Vec::new();
-    let rejoined = |query: usize| -> Result<Option<(u32, u32, SortedRegroup)>> {
+    let rejoined = |query: usize, alike: &Alike| -> Result<Option<(u32, u32, SortedRegroup)>> {
         asked.push(query);
+        // `gb|AAA00001.1|` and `gb|AAA00001|` (both titled `t`) read otherwise; a record reads
+        // as itself; a subject without parsed ids reads as none.
+        assert!(!alike(0, 3, 1) && !alike(3, 0, 1) && !alike(0, 1, 1));
+        assert!(alike(0, 0, 1) && !alike(0, 4, 1));
         Ok(None)
     };
-    refuse_sorted_record_joins(3, pairwise, sorted, reported, rejoined, &records, "BLASTP")
-        .unwrap();
+    refuse_sorted_record_joins(
+        3,
+        (pairwise, None),
+        sorted,
+        reported,
+        rejoined,
+        &records,
+        "BLASTP",
+    )
+    .unwrap();
     assert_eq!(asked, [1]);
     // The pair that the sorted report groups or names otherwise is refused by name, in the
     // words of the format.
     let refusal = |view, regroup| {
-        let refused =
-            |_: usize| -> Result<Option<(u32, u32, SortedRegroup)>> { Ok(Some((3, 0, regroup))) };
-        refuse_sorted_record_joins(3, view, sorted, reported, refused, &records, "BLASTP")
-            .unwrap_err()
-            .to_string()
+        let refused = |_: usize, _: &Alike| -> Result<Option<(u32, u32, SortedRegroup)>> {
+            Ok(Some((3, 0, regroup)))
+        };
+        refuse_sorted_record_joins(
+            3,
+            (view, None),
+            sorted,
+            reported,
+            refused,
+            &records,
+            "BLASTP",
+        )
+        .unwrap_err()
+        .to_string()
     };
     let joined = "the subject records gb|AAA00001| and gb|AAA00001.1| follow each other in the \
                   report of query 2 after -sorthits or -sorthsps, where NCBI BLAST+ shows them as \
@@ -2504,11 +2528,12 @@ fn the_sorted_rejoin_is_asked_only_of_a_query_whose_records_join() {
         )),
         "{error}"
     );
-    let unsorted =
-        |_: usize| -> Result<Option<(u32, u32, SortedRegroup)>> { panic!("asked without a sort") };
+    let unsorted = |_: usize, _: &Alike| -> Result<Option<(u32, u32, SortedRegroup)>> {
+        panic!("asked without a sort")
+    };
     refuse_sorted_record_joins(
         3,
-        pairwise,
+        (pairwise, None),
         Default::default(),
         reported,
         unsorted,

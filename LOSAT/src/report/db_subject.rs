@@ -7697,8 +7697,66 @@ pub enum SortedRegroup {
     Splits,
     /// The later record's HSP is the first of the earlier record's hit of LOSAT's: NCBI's
     /// description line and alignment heading of the hit name the later record (each is made
-    /// from the hit's first Seq-align), where LOSAT's name the earlier.
+    /// from the hit's first Seq-align), where LOSAT's name the earlier, and they read otherwise
+    /// under the two records (`leads_read_alike`).
     Leads,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
+/// Whether the outfmt 0 to 4 report shows the hit of rank `rank` (from 1) under the `-subject`
+/// record `later`, by whose Seq-align NCBI's description line and alignment heading name it where
+/// the sort puts `later`'s HSP first in the hit of `earlier` (`SortedRegroup::Leads`), with the
+/// bytes that LOSAT's writer shows under `earlier`, the hit's own: the description line
+/// (`description_line`: its id text, its title and whether it is the line of NCBI's `catch`), the
+/// alignment heading (`heading`, with and without a limit of its lines) and, with `-html` (`html`,
+/// the report's links), the description line's links (`HtmlReport::description_links`) and the
+/// heading's links and anchors, each made by the producer that the writer calls, under either
+/// molecule (so the report's own reads alike too). A link whose registry throws reads otherwise.
+/// The hit's other bytes are not the record's: its scores are the hit's, and `Length=` is its
+/// first HSP's subject length. `emb||LOCUSY t` and `gb||LOCUSY t` read alike (`LOCUSY t`: NCBI
+/// shows a name-only Seq-id without its type; review 7b S1 of line DBID item s7v, probe
+/// `blastdb-ids-20261021/R/ad130/s7v/rv7b/work/`, s_xyt); `emb||LOCUSY x` and `gb||LOCUSY y`
+/// (titles), or `gb|AAA00001| t` and `gb|AAA00001.1| t` (ids), do not.
+pub(crate) fn leads_read_alike(
+    earlier: &ParsedSubject,
+    later: &ParsedSubject,
+    rank: usize,
+    html: Option<&html_ids::HtmlReport>,
+) -> bool {
+    fn same<T: PartialEq>(a: Option<T>, b: Option<T>) -> bool {
+        matches!((a, b), (Some(a), Some(b)) if a == b)
+    }
+    let posts = std::cell::RefCell::new(Vec::new());
+    let heading = |subject: &ParsedSubject, protein: bool, every_line: bool| {
+        let html = html.map(|report| HtmlHeading {
+            report,
+            s_idx: 0,
+            rank,
+            posts: &posts,
+        });
+        subject.heading(protein, every_line, html).ok()
+    };
+    [false, true].into_iter().all(|protein| {
+        let line = |subject: &ParsedSubject| {
+            let (start, title, caught) = subject.description_line(protein);
+            let links = html.map(|report| {
+                report
+                    .description_links(Some(subject), 0, rank, caught, &mut Vec::new())
+                    .ok()
+            });
+            (start, title.text, caught, links)
+        };
+        let (earlier_line, later_line) = (line(earlier), line(later));
+        // A link whose registry throws (`None` inside `Some`) reads otherwise.
+        earlier_line == later_line
+            && !matches!(earlier_line.3, Some(None))
+            && [false, true].into_iter().all(|every_line| {
+                same(
+                    heading(earlier, protein, every_line),
+                    heading(later, protein, every_line),
+                )
+            })
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700

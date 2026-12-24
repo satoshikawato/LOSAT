@@ -1171,7 +1171,7 @@ fn write_pairwise(
         // line DBID item s7v).
         crate::algorithm::common::database::refuse_sorted_record_joins(
             queries.len(),
-            view,
+            (view, options.html.as_ref()),
             view.report_sort(options.report_sort()),
             |q_idx| {
                 hits.iter()
@@ -1179,7 +1179,7 @@ fn write_pairwise(
                     .map(|hit| hit.hit.s_idx)
                     .collect()
             },
-            |q_idx| {
+            |q_idx, alike| {
                 Ok(crate::report::pairwise::sorted_rejoin(
                     view.report_sort(options.report_sort()),
                     (
@@ -1195,6 +1195,7 @@ fn write_pairwise(
                             s_idx as usize,
                         )
                     },
+                    alike,
                 ))
             },
             records_parsed,

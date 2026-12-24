@@ -7,4 +7,5 @@
   with a named error. It also stops with a named error in the pairwise formats (`-outfmt` 0 to 4) where `-sorthits`
   or `-sorthsps` puts two such records, or two of one name under two types (such as `emb||N` and `gb||N`), side by
   side so that NCBI BLAST+ shows them as one hit where LOSAT would show two, or the other way round, and where
-  the sort starts a hit of two such records with the other record's alignment, by which NCBI BLAST+ names the hit.
+  the sort starts a hit of two such records with the other record's alignment, by which NCBI BLAST+ names the hit,
+  unless the two records read the same in the report (such as `emb||N t` and `gb||N t`, both shown as `N t`).

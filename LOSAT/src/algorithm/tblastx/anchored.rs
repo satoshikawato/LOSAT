@@ -236,10 +236,10 @@ pub(crate) fn refuse_pairwise_reports(
         // line DBID item s7v).
         return crate::algorithm::common::database::refuse_sorted_record_joins(
             run.queries.len(),
-            view,
+            (view, run.args.html_links.as_ref()),
             sort,
             reported_ranks,
-            |q_idx| {
+            |q_idx, alike| {
                 Ok(crate::report::pairwise::sorted_rejoin(
                     sort,
                     (
@@ -251,6 +251,7 @@ pub(crate) fn refuse_pairwise_reports(
                     q_idx,
                     &query_rows(q_idx),
                     joins,
+                    alike,
                 ))
             },
             records,

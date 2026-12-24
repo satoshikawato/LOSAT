@@ -4973,7 +4973,8 @@ pub(crate) fn blastp_described_subjects(
 /// The first two subjects of the report of query `q_idx` (outfmt 0 to 4) that NCBI groups or
 /// names otherwise after the sort `sort`, and how, in the report's first `shown` hits
 /// (`max(-num_descriptions, -num_alignments)`): `QueryGroup::sorted_rejoin` of the report's group
-/// (`blastp_report_group` of `rows`, grouped by `joins`; `tblastx`: TBLASTX's sort). `None` where
+/// (`blastp_report_group` of `rows`, grouped by `joins`; `tblastx`: TBLASTX's sort; `alike`: the
+/// gate's `db_subject::leads_read_alike` of two subjects' records). `None` where
 /// `sort` sorts nothing. Asked before any format of the call is written
 /// (`common::database::refuse_sorted_record_joins`).
 pub(crate) fn sorted_rejoin(
@@ -4982,6 +4983,7 @@ pub(crate) fn sorted_rejoin(
     q_idx: usize,
     rows: &[PairwiseHit],
     joins: impl Fn(u32, u32) -> bool,
+    alike: impl Fn(u32, u32, usize) -> bool,
 ) -> Option<(u32, u32, super::db_subject::SortedRegroup)> {
     if !sort.sorts() {
         return None;
@@ -4992,7 +4994,7 @@ pub(crate) fn sorted_rejoin(
         .filter(|(_, hit)| hit.hit.q_idx as usize == q_idx)
         .collect();
     super::x_pairwise_par::QueryGroup::sorted(&query_hits, &[], &joins, sort, (tblastx, &[]))?
-        .sorted_rejoin(shown, &joins)
+        .sorted_rejoin(shown, &joins, alike)
 }
 
 impl BlastpSections<'_> {

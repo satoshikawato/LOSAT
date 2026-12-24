@@ -12101,3 +12101,67 @@ fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
         }
     }
 }
+
+// Review 7b S1 of line DBID item s7v: a hit that the sort starts with the HSP of another record
+// that it shows is named by that record in NCBI's report (`SortedRegroup::Leads`), which LOSAT
+// refuses only where the writer shows the hit otherwise under the two records
+// (`leads_read_alike`: the description line, the alignment heading and with `-html` their
+// links, each by the writer's own producer). `emb||LOCUSY t`, `gb||LOCUSY t` and `dbj||LOCUSY t`
+// all print `LOCUSY t` (NCBI shows a name-only Seq-id without its type; probe
+// `blastdb-ids-20261021/R/ad130/s7v/rv7b/work/`, s_xyt and s2_xyt, where dev wrote NCBI
+// BLAST+ 2.17.0's bytes); another title, or another version of one accession, reads otherwise.
+#[test]
+fn a_lead_reads_alike_only_where_the_writer_shows_both_records_with_the_same_bytes() {
+    use crate::seqid::model::TextseqId;
+    let name = |kind: fn(TextseqId) -> ParsedSeqId, title: &[u8]| {
+        record_of(
+            kind(TextseqId {
+                name: Some(b"LOCUSY".to_vec()),
+                ..Default::default()
+            }),
+            title,
+        )
+        .unwrap()
+    };
+    let accession = |version, title: &[u8]| {
+        record_of(
+            ParsedSeqId::Genbank(TextseqId {
+                accession: Some(b"AAA00001".to_vec()),
+                version,
+                ..Default::default()
+            }),
+            title,
+        )
+        .unwrap()
+    };
+    let links = std::sync::Arc::new(html_ids::HtmlLinks {
+        registry: crate::report::formatter_registry::InitConfig::of(Some("blastp"), None).unwrap(),
+        db_name: Vec::new(),
+        nucleotide: false,
+        ncbirc: Default::default(),
+    });
+    let html = html_ids::HtmlReport::new(&links, []);
+    // Plain and `-html`, at the first and a later rank.
+    let alike = |earlier: &ParsedSubject, later: &ParsedSubject| {
+        [(None, 1), (Some(&html), 1), (Some(&html), 7)]
+            .map(|(html, rank)| leads_read_alike(earlier, later, rank, html))
+    };
+    let (emb, gb, dbj) = (
+        name(ParsedSeqId::Embl, b"t"),
+        name(ParsedSeqId::Genbank, b"t"),
+        name(ParsedSeqId::Ddbj, b"t"),
+    );
+    assert_eq!(alike(&emb, &gb), [true; 3]);
+    assert_eq!(alike(&gb, &emb), [true; 3]);
+    assert_eq!(alike(&emb, &dbj), [true; 3]);
+    assert_eq!(alike(&emb, &emb), [true; 3]);
+    // Another title (`LOCUSY y`), the pair of review 6 B1-lead (`emb||LOCUSY x`, `gb||LOCUSY y`).
+    let y = name(ParsedSeqId::Genbank, b"y");
+    assert_eq!(alike(&emb, &y), [false; 3]);
+    assert_eq!(alike(&name(ParsedSeqId::Embl, b"x"), &y), [false; 3]);
+    // Another version of one accession: `AAA00001 t` and `AAA00001.1 t`.
+    let (unversioned, versioned) = (accession(None, b"t"), accession(Some(1), b"t"));
+    assert_eq!(alike(&unversioned, &versioned), [false; 3]);
+    assert_eq!(alike(&versioned, &unversioned), [false; 3]);
+    assert_eq!(alike(&versioned, &versioned), [true; 3]);
+}

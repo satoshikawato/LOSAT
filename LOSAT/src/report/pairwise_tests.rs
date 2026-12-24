@@ -2529,15 +2529,78 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
         crate::report::db_subject::HitLoads::with_joined_copies(&[(6, 0), (5, 0), (3, 0), (2, 0)]);
     let aligned = group.aligned(3);
     assert_eq!(aligned, [6, 4, 3]);
-    let row = |s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, 0)));
-    assert_eq!((row(6), row(3), row(4)), (Some(6), Some(6), None));
+    let rows = SectionRows {
+        group: &group,
+        aligned,
+        parsed: &[],
+        loads: Some((&loads, 0)),
+    };
+    let row = |s_idx| rows.row(rows.bioseq(s_idx, s_idx));
+    assert_eq!((row(6), row(3), row(4)), (6, 6, 4));
+    // A copy shown in another copy's hit: the hit's Bioseq.
+    assert_eq!(rows.bioseq(6, 5), rows.bioseq(6, 6));
     // The first copy shown: its row.
     let aligned = group.aligned(5);
+    let rows = SectionRows { aligned, ..rows };
     assert_eq!(
-        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, 0)))),
-        [Some(0), Some(0), None]
+        [6, 3, 0].map(|s_idx| rows.row(rows.bioseq(s_idx, s_idx))),
+        [0, 0, 0]
     );
-    assert_eq!(anchored_section_row(&group, aligned, 6, None), None);
+    let rows = SectionRows {
+        loads: None,
+        ..rows
+    };
+    assert_eq!((rows.bioseq(6, 6), rows.bioseq(6, 5)), (6, 6));
+}
+
+// Line WPUB SORT15 (rows `db.sortjoin.<program>.so.1`, `.m1.sh2.1`): two records of one hit whose
+// Seq-align ids NCBI's lookup takes for one sequence (gb|JHT00001.1| and gb|JHT00001|) are two
+// Bioseqs where the prefetch loads each id's handle as a blob of its own (`HitLoads::note_rows`
+// notes the second's row as its own): NCBI's `CAlnMix` shows the first's rows, then the
+// second's. Before the fix every HSP of the hit was in the first's row (the rows of both
+// interleaved). Copies of one record (one handle) keep one row, and without loads a hit is one.
+#[test]
+fn a_record_of_its_own_bioseq_shown_in_another_s_hit_has_its_own_row() {
+    let hits: Vec<PairwiseHit> = [0, 0, 1, 1, 2]
+        .into_iter()
+        .map(|s_idx| {
+            PairwiseHit::from(Hit {
+                s_idx,
+                ..make_hit()
+            })
+        })
+        .collect();
+    let query_hits: Vec<_> = hits.iter().enumerate().collect();
+    let titles: Vec<Arc<[u8]>> = (0..3).map(|_| Arc::from(&b"t"[..])).collect();
+    let group =
+        crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |before, s_idx| {
+            (before, s_idx) == (0, 1)
+        })
+        .unwrap();
+    let aligned = group.aligned(5);
+    assert_eq!(aligned, [0, 2]);
+    let held = crate::report::db_subject::HitLoads::with_held_rows(&[(1, 1)]);
+    let rows = SectionRows {
+        group: &group,
+        aligned,
+        parsed: &[],
+        loads: Some((&held, 0)),
+    };
+    assert_eq!(rows.bioseq(0, 0), 0);
+    assert_eq!(rows.bioseq(0, 1), 1);
+    assert_eq!(rows.row(rows.bioseq(0, 1)), 1);
+    // Copies of one record: the hit's row.
+    let copies = crate::report::db_subject::HitLoads::with_joined_copies(&[(1, 0)]);
+    let rows = SectionRows {
+        loads: Some((&copies, 0)),
+        ..rows
+    };
+    assert_eq!(rows.bioseq(0, 1), 0);
+    let rows = SectionRows {
+        loads: None,
+        ..rows
+    };
+    assert_eq!(rows.bioseq(0, 1), 0);
 }
 
 // Line DBID hlb 2b, review rv1 N4: the copies that the loads of a batch after the first join (a
@@ -2568,10 +2631,16 @@ fn copies_joined_in_a_later_scope_give_the_rows_of_its_queries_only() {
     );
     let aligned = group.aligned(5);
     let rows = |report| {
-        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some((&loads, report))))
+        let rows = SectionRows {
+            group: &group,
+            aligned,
+            parsed: &[],
+            loads: Some((&loads, report)),
+        };
+        [6, 3, 0].map(|s_idx| rows.row(rows.bioseq(s_idx, s_idx)))
     };
-    assert_eq!(rows(1), [Some(0), Some(0), None]);
-    assert_eq!(rows(0), [None, None, None]);
+    assert_eq!(rows(1), [0, 0, 0]);
+    assert_eq!(rows(0), [6, 3, 0]);
 }
 
 // Line DBID hlb 2b, review rv1 S2 (N4): the query-anchored sections of a query whose batch's

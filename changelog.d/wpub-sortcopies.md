@@ -19,3 +19,8 @@
   NCBI BLAST+; the rows of the first show the coverage of both. Before, BLASTN, TBLASTN and
   TBLASTX showed that coverage on the second sequence's rows too, and BLASTP and BLASTX refused
   the search.
+- Query-anchored reports (`-outfmt` 1 to 4): two such database sequences shown in one
+  hit (such as `gb|X00001.1|` and `gb|X00001|` with the same letters, right after each other in
+  the hits or put next to each other by `-sorthits`) now show the first sequence's rows, then the
+  second's, as in NCBI BLAST+. Before, BLASTP, BLASTX, TBLASTN and TBLASTX mixed the rows of the
+  two, and BLASTP and BLASTX refused such a search without `-sorthits`.

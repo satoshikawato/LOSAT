@@ -13109,7 +13109,7 @@ impl HitLoads {
     /// the Bioseq of a held subject's Seq-align id): `None` for its own row, `Some(Some(other))`
     /// where its loads give the Bioseq of the subject `other`'s row ([`HitLoads::note_rows`]; one
     /// `other` for every subject of that Bioseq, whose first in a section holds the row there,
-    /// `pairwise::anchored_section_row`), `Some(None)` where LOSAT does not merge its rows as NCBI
+    /// `pairwise::SectionRows::row`), `Some(None)` where LOSAT does not merge its rows as NCBI
     /// does (no one row of that Bioseq, or a subject that joins another row in one query or batch
     /// than in another): only a subject whose loads give another sequence, which the programs
     /// refuse before any report (`common::database::ShownHolders::shown`,
@@ -13195,7 +13195,7 @@ impl HitLoads {
             // subject of the section joins is noted only where its holder's own Bioseq is
             // another row of it (`anchored_row` of a subject whose row is not in a section
             // is there the row of the first subject of that Bioseq that the section shows,
-            // its own where it is the only one, `pairwise::anchored_section_row`). The copies
+            // its own where it is the only one, `pairwise::SectionRows::row`). The copies
             // of the row's own subject join it where it is known.
             let noted = bulk || joined.is_none() || rows.len() > 1 || owned(sequence);
             for (key, _, row) in rows {
@@ -13278,7 +13278,7 @@ impl HitLoads {
     /// one Bioseq in every scope). Where another query or batch gave it another row, both rows
     /// are of that one Bioseq: they join, every subject of the later of the two taking the
     /// earlier (the row of its first subject in a section is the section's,
-    /// `pairwise::anchored_section_row`). So a copy's row is always one that LOSAT names. The
+    /// `pairwise::SectionRows::row`). So a copy's row is always one that LOSAT names. The
     /// scope's record joins them apart from the call's ([`CallScopes::join_copies`]): rows that
     /// the call's record joined in an earlier scope are not yet joined in this one.
     fn join_copies(&mut self, key: usize, row: usize) {
@@ -13306,7 +13306,7 @@ impl HitLoads {
     }
 
     /// Loads whose copies `copies` (key, row) join as [`HitLoads::join_copies`] joins them (the
-    /// rows of the query-anchored sections, `pairwise::anchored_section_row`).
+    /// rows of the query-anchored sections, `pairwise::SectionRows::row`).
     #[cfg(test)]
     pub(crate) fn with_joined_copies(copies: &[(usize, usize)]) -> Self {
         let mut loads = Self::default();
@@ -13316,10 +13316,22 @@ impl HitLoads {
         loads
     }
 
+    /// Loads whose held subjects `held` (key, row) give the Bioseq of the row of `row` as
+    /// [`HitLoads::note_row`] notes it (the rows of the query-anchored sections,
+    /// `pairwise::SectionRows`): a held subject of its own row where `row` is its key.
+    #[cfg(test)]
+    pub(crate) fn with_held_rows(held: &[(usize, usize)]) -> Self {
+        let mut loads = Self::default();
+        for &(key, row) in held {
+            loads.note_row(key, Some(row));
+        }
+        loads
+    }
+
     /// Loads of a call of `end` reports whose walk enters a second scope at the report `first`,
     /// whose loads join the copies `copies` as [`HitLoads::join_copies`] joins them: in that
     /// scope's record (and the call's), not in the first scope's (a query of a scoped batch,
-    /// `pairwise::anchored_section_row`).
+    /// `pairwise::SectionRows`).
     #[cfg(test)]
     pub(crate) fn with_copies_joined_after(
         first: usize,

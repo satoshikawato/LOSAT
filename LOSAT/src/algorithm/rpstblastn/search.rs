@@ -496,17 +496,21 @@ impl TranslatedRpsSearch {
                 // and its engine's start, the same for every batch: the first batch that searches
                 // the unit meets them. A count of 0 without the Gumbel block and a concatenated
                 // length NCBI cannot search are LOSAT's refusals (`RpsUnit::check_setup_count`,
-                // `check_engine_length`), an average below one letter NCBI's error (review A of
-                // D1a-4, MF5; review B, MF1: after the batch's query set-up).
+                // `check_engine_length`), an average below one letter and the hit-saving
+                // parameters of `-sum_stats true` on a negative average NCBI's errors
+                // (`RpsUnit::setup_error`, one owner with rpsblast's; review A of D1a-4, MF5;
+                // review B, MF1: after the batch's query set-up).
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-987 (cited
+                // at `RpsUnit::setup_error`)
                 let gumbel_block = options.has_gumbel_block();
                 let unit_checked = unit
                     .check_setup_count(gumbel_block, PROGRAM)
-                    .and_then(|()| match unit.setup_subject_length(gumbel_block) {
-                        Some(_) => Ok(()),
-                        None => Err(RpsBatchError::Setup(anyhow::anyhow!(
-                            crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT
-                        ))
-                        .into()),
+                    .and_then(|()| {
+                        match unit.setup_error(gumbel_block, self.search.sum_stats, !self.ungapped)
+                        {
+                            Some(text) => Err(RpsBatchError::Setup(anyhow::anyhow!(text)).into()),
+                            None => Ok(()),
+                        }
                     })
                     .and_then(|()| unit.check_engine_length(options.window_size, PROGRAM));
                 if let Err(error) = unit_checked {

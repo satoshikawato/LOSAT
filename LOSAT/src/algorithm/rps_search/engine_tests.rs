@@ -293,13 +293,115 @@ fn the_sum_statistics_cutoffs_are_per_query_batch() {
         let mut one = SumStatsCutoffs::new(55, subject_length, decay);
         let first = one.next_valid_context(&gapped);
         let second = one.next_valid_context(&gapped);
-        assert_eq!(cutoffs(&[3]), [i32::MAX, first, second]);
+        assert_eq!(cutoffs(&[3]), [[i32::MAX], [first], [second]]);
         // Two batches: the invalid query alone (80), then 4 + 1 + 80 = 85 letters over 2, 42.
         let mut two = SumStatsCutoffs::new(42, subject_length, decay);
         let first = two.next_valid_context(&gapped);
         let second = two.next_valid_context(&gapped);
-        assert_eq!(cutoffs(&[1, 2]), [i32::MAX, first, second]);
+        assert_eq!(cutoffs(&[1, 2]), [[i32::MAX], [first], [second]]);
     }
+}
+
+// blast_parameters.c:949-977 (cited at `RpsRun::sum_stats_cutoffs`): rpstblastn's six frames per
+// query, an empty frame (two sentinels, no Karlin block) among them, which counts among the
+// batch's contexts, takes no byte of its concatenated length and steps no cutoff; the cutoffs by
+// query and frame, as the search reads them (`cutoffs[q_idx][context]`). The subject length
+// without the Gumbel block is the unit's total over its count (`RpsUnit::setup_subject_length`),
+// not its shortest length (line RL4 item rps-later-batch-search-refusal-reports, fix round 3, N7).
+#[test]
+fn the_sum_statistics_cutoffs_of_six_frames_are_by_query_and_frame() {
+    use crate::stats::cutoffs::SumStatsCutoffs;
+    let gumbel = crate::stats::lookup_protein_gumbel_params(
+        &crate::config::ProteinScoringSpec::default(),
+        1_000_000,
+    )
+    .unwrap();
+    let options = RpsSearch::default();
+    let unit = crate::algorithm::rps_search::volumes::RpsUnit {
+        total: 563,
+        setup_total: 563,
+        setup_count: 3,
+        request_count: 3,
+        min_length: 10,
+        engine_size: 563,
+        sorts_results: true,
+    };
+    let subject_length = unit.setup_subject_length(false).unwrap();
+    assert_eq!(subject_length, 187);
+    let (thirty, twenty_nine, twenty, empty) =
+        (vec![1u8; 32], vec![1u8; 31], vec![1u8; 22], vec![0u8; 2]);
+    let six = |lengths: [&[u8]; 6]| {
+        let mut query = cutoff_query(lengths[0], 1_000_000);
+        let first = query.frames[0];
+        query.frames = (0..6)
+            .map(|context| RpsFrame {
+                frame: [1, 2, 3, -1, -2, -3][context],
+                aa_seq: lengths[context],
+                valid: lengths[context].len() > 2,
+                ..first
+            })
+            .collect();
+        query
+    };
+    let queries = || {
+        vec![
+            six([
+                &thirty,
+                &thirty,
+                &empty,
+                &twenty_nine,
+                &twenty_nine,
+                &twenty_nine,
+            ]),
+            six([&twenty; 6]),
+        ]
+    };
+    let decay = crate::core::link_hsps::BLAST_GAP_DECAY_RATE_GAPPED;
+    let gapped = x_drop_run(&gumbel, &options, 15.0, 25.0).gapped;
+    let cutoffs = |batches: &[usize], subject_length: i32| {
+        RpsRun {
+            queries: queries(),
+            batches,
+            gumbel: None,
+            cutoff_subject_length: subject_length,
+            ..x_drop_run(&gumbel, &options, 15.0, 25.0)
+        }
+        .sum_stats_cutoffs()
+    };
+    // The expected cutoffs of each query and frame: the valid frames step `SumStatsCutoffs` of
+    // each batch in order.
+    let expected = |batches: &[(i32, usize)], subject_length: i32| {
+        let valid = [[true, true, false, true, true, true], [true; 6]];
+        let mut by_query = Vec::new();
+        let mut query = 0;
+        for &(avg_qlen, count) in batches {
+            let mut steps = SumStatsCutoffs::new(avg_qlen, subject_length, decay);
+            for _ in 0..count {
+                by_query.push(
+                    valid[query]
+                        .iter()
+                        .map(|&valid| match valid {
+                            true => steps.next_valid_context(&gapped),
+                            false => i32::MAX,
+                        })
+                        .collect::<Vec<_>>(),
+                );
+                query += 1;
+            }
+        }
+        by_query
+    };
+    // One batch: 30 + 1 + 30 + 1 + 29 + 1 + 29 + 1 + 29 + 1 + 20 x 6 + 5 = 277 letters over 12
+    // contexts, 23.
+    let one = cutoffs(&[2], subject_length);
+    assert_eq!(one, expected(&[(23, 2)], subject_length));
+    assert_eq!(one[0][2], i32::MAX);
+    // Two batches: 30 + 1 + 30 + 1 + 29 + 1 + 29 + 1 + 29 = 151 over 6, 25; 125 over 6, 20.
+    let two = cutoffs(&[1, 1], subject_length);
+    assert_eq!(two, expected(&[(25, 1), (20, 1)], subject_length));
+    // The batches' averages give the queries other cutoffs, and the shortest length others again.
+    assert_ne!(one[1], two[1]);
+    assert_ne!(cutoffs(&[2], unit.min_length), one);
 }
 
 // blast_parameters.c:455-469 (cited at `RpsRun::gapped_x_drops`): each X-drop truncated

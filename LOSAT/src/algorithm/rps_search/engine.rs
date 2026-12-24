@@ -435,17 +435,17 @@ impl RpsRun<'_> {
         })
     }
 
-    /// The cutoff with sum statistics of each context of each query (query after query,
-    /// `RpsQuery::frames` each; `i32::MAX` for an invalid context): per query batch (`batches`),
+    /// The cutoff with sum statistics of each context of each query (by query, then by context of
+    /// its `RpsQuery::frames`; `i32::MAX` for an invalid context): per query batch (`batches`),
     /// `stats::cutoffs::SumStatsCutoffs` with the gapped gap decay over the batch's average
     /// context length (its concatenated length over its number of contexts, as NCBI's `Int4`) and
     /// the unit's `cutoff_subject_length`, stepped once per valid context in order with the
     /// gapped block.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:949-977
-    fn sum_stats_cutoffs(&self) -> Vec<i32> {
+    fn sum_stats_cutoffs(&self) -> Vec<Vec<i32>> {
         debug_assert_eq!(self.batches.iter().sum::<usize>(), self.queries.len());
-        let mut cutoffs = Vec::new();
+        let mut cutoffs = Vec::with_capacity(self.queries.len());
         let mut rest = self.queries.as_slice();
         for &count in self.batches {
             let (batch, after) = rest.split_at(count);
@@ -459,12 +459,18 @@ impl RpsRun<'_> {
                 self.cutoff_subject_length,
                 crate::core::link_hsps::BLAST_GAP_DECAY_RATE_GAPPED,
             );
-            cutoffs.extend(contexts().map(|context| {
-                if context.valid {
-                    sum_stats.next_valid_context(&self.gapped)
-                } else {
-                    i32::MAX
-                }
+            cutoffs.extend(batch.iter().map(|query| {
+                query
+                    .frames
+                    .iter()
+                    .map(|context| {
+                        if context.valid {
+                            sum_stats.next_valid_context(&self.gapped)
+                        } else {
+                            i32::MAX
+                        }
+                    })
+                    .collect()
             }));
         }
         cutoffs
@@ -600,9 +606,7 @@ impl RpsRun<'_> {
             let frames = query.frames.len();
             let frame_cutoffs = |context: usize, frame: &RpsFrame<'_>, prelim_space: i64| {
                 if frame.valid {
-                    let sum_stats = sum_stats
-                        .as_deref()
-                        .map(|cutoffs| cutoffs[q_idx * frames + context]);
+                    let sum_stats = sum_stats.as_ref().map(|cutoffs| cutoffs[q_idx][context]);
                     self.cutoffs(frame, prelim_space, frames, scale, sum_stats)
                 } else {
                     Ok(RpsCutoffs {

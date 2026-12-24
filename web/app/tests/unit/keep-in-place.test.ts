@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRenderer, defineComponent, h, nextTick } from 'vue';
 import { Store } from '../../src/application/store';
-import { keepInPlace, listenToReader, NOWHERE, preferPlace, readerAnchor, topOf } from '../../src/ui/keep-in-place';
+import { keepInPlace, listenToReader, NOWHERE, placeKept, preferPlace, readerAnchor, topOf } from '../../src/ui/keep-in-place';
 import { useStore } from '../../src/ui/useStore';
 
 // vi.mock and vi.hoisted run before the imports.
@@ -787,6 +787,56 @@ describe('the control that the last key was pressed on', () => {
     second();
     expect(listeners.size).toBe(0);
     expect(readerAnchor()).toBeUndefined();
+  });
+});
+
+describe('the place that the last keeping kept (placeKept)', () => {
+  it('is the caller’s place that the last keeping kept, while the page and the place are where it left them', async () => {
+    // "Show earlier matches" clicked: the Ranges that it brings come above the Range being read, which keeps its place.
+    const read = placeAt(386.1875);
+    await keepInPlace(read.place, read.move(386.1875 + 3750));
+    expect(read.at()).toBe(386.1875);
+    expect(placeKept()?.()).toBe(386.1875);
+    // Their sections are read, above it too: kept as the place read, it keeps its place again.
+    await keepInPlace(placeKept()!, read.move(386.1875 + 942));
+    expect(read.at()).toBe(386.1875);
+    // A change that keeps no place (nothing of the caller's, no reader's place) leaves it the place kept.
+    await keepInPlace(NOWHERE, () => undefined);
+    expect(placeKept()?.()).toBe(386.1875);
+    expect(scrolls()).toEqual([4750, 5692]);
+  });
+
+  it('is nothing once a scroll moved the page since, a change that no keeping kept moved the place, or it left the page', async () => {
+    const read = placeAt(386);
+    await keepInPlace(read.place, read.move(800));
+    win.scrollY += 40;
+    expect(placeKept()).toBeUndefined();
+    await keepInPlace(read.place, read.move(read.at() + 100));
+    expect(placeKept()?.()).toBe(346);
+    read.move(read.at() + 62)();
+    expect(placeKept()).toBeUndefined();
+    await keepInPlace(read.place, read.move(read.at() + 100));
+    expect(placeKept()?.()).toBe(408);
+    read.move(undefined)();
+    expect(placeKept()).toBeUndefined();
+  });
+
+  it('is nothing after a keeping that the page’s top stopped, or that kept the reader’s place', async () => {
+    win.scrollY = 100;
+    const read = placeAt(500);
+    // What is above shrinks by 300 px: the page goes to its top, the place to 300.
+    await keepInPlace(read.place, read.move(200));
+    expect(read.at()).toBe(300);
+    expect(placeKept()).toBeUndefined();
+    await keepInPlace(read.place, read.move(400));
+    expect(placeKept()?.()).toBe(300);
+    // A key pressed on a control on the screen: the control is kept, not a place of the caller's.
+    stops.push(listenToReader());
+    const top = { at: 342 };
+    page.activeElement = element(() => ({ top: top.at, bottom: top.at + 30 }));
+    act('keydown');
+    await keepInPlace(read.place, () => (top.at += 900));
+    expect(placeKept()).toBeUndefined();
   });
 });
 

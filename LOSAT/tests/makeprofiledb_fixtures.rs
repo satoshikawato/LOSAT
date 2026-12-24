@@ -1744,18 +1744,18 @@ fn makeprofiledb_counts_the_new_volumes_not_those_kept_in_the_working_directory(
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1803
 // PD-LOSAT-NCBI-DEFECTS exception #2199 (Owner 2026-12-24 09:3x JST: Q-DELDB-MKPDB=A)
 /// makeprofiledb over an old profile database whose `-out`, as typed, has a space or a `"`:
-/// `-out 'my data/db'`, `-out 'my"data/db'` and the absolute `-out '<folder>/my data/db'`, each run
-/// in the folder above (probe P-D41OA-P1 of 2026-12-22, cases 1, 2 and 4, line WQA-LOG item
-/// D41OA-B4-P1; the profiles c1 and c2, 2 sequences of 40 residues in all, as the probe's two). NCBI's
-/// removal splits the name at that character (`SeqDB_SplitQuoted`) and finds no volume or alias
-/// file of it, so of the old database only the RPS and LMDB files of the name go. An old database
-/// of two volumes and a new one of one: NCBI ends with exit status 0 without "Deleted existing
-/// BLAST database with identical name.", leaving `db.pal` and `db.01.phr`, `.pin`, `.psq`, so the
-/// new database does not open. One old volume and two new: both end with exit status 2 and the
-/// alias file's error, NCBI leaving the old `db.phr`, `.pin` and `.psq`. Two and two: the same
-/// files, the line from LOSAT alone. LOSAT removes the old database whole and writes the line
-/// (PD-LOSAT-NCBI-DEFECTS exception #2199): the folder holds the new files only, and the new
-/// database of one volume opens. NCBI's result fails the standard output (old database of two
+/// `-out 'my data/db'`, `-out 'my"data/db'` and the absolute `-out '<folder>/my data/db'`, each
+/// run in the folder above (probe P-D41OA-P1 of 2026-12-22, cases 1, 2 and 4, line WQA-LOG item
+/// D41OA-B4-P1; the profiles c1 and c2, 2 sequences of 40 residues in all, as the probe's two).
+/// NCBI's removal splits the name at that character (`SeqDB_SplitQuoted`) and finds no volume or
+/// alias file of it, so of the old database only the RPS and LMDB files of the name go. An old
+/// database of two volumes and a new one of one: NCBI ends with exit status 0 without "Deleted
+/// existing BLAST database with identical name.", leaving `db.pal` and `db.01.phr`, `.pin`,
+/// `.psq`, so the new database does not open. One old volume and two new: both end with exit
+/// status 2 and the alias file's error, NCBI leaving the old `db.phr`, `.pin` and `.psq`. Two and
+/// two: the same files, the line from LOSAT alone. LOSAT removes the old database whole and writes
+/// the line (PD-LOSAT-NCBI-DEFECTS exception #2199): the folder holds the new files only, and the
+/// new database of one volume opens. NCBI's result fails the standard output (old database of two
 /// volumes) and the file list (all but two and two).
 #[cfg(target_os = "linux")]
 #[test]

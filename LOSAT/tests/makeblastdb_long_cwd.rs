@@ -652,7 +652,7 @@ fn makeprofiledb_in_a_long_cwd_removes_the_database_that_blastdb_dot_finds() {
     let path_of = |name: &str| smp.join(name).to_str().unwrap().to_string();
     let list = format!("{}\n{}\n", path_of("c1.smp"), path_of("c2.smp"));
     let args = ["-in", "l.lst", "-out", "db", "-max_smp_vol", "2"];
-    for (case, version, files) in [("b5", "5", &PROFILE_V5[..]), ("b4", "4", &PROFILE_V4[..])] {
+    for (case, version, names) in [("b5", "5", &PROFILE_V5[..]), ("b4", "4", &PROFILE_V4[..])] {
         // The old database, built at a short working directory: its files and their bytes, which
         // the working directory of 4095 bytes is made with.
         let old = base.0.join(format!("old-{case}"));
@@ -669,9 +669,9 @@ fn makeprofiledb_in_a_long_cwd_removes_the_database_that_blastdb_dot_finds() {
         let mut made: Vec<String> = ["00", "01"]
             .into_iter()
             .flat_map(|vol| {
-                files
+                names
                     .iter()
-                    .map(move |file| file.replacen("db.", &format!("db.{vol}."), 1))
+                    .map(move |name| name.replacen("db.", &format!("db.{vol}."), 1))
             })
             .collect();
         made.push("db.pal".to_string());

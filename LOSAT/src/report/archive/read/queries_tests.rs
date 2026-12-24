@@ -302,6 +302,7 @@ fn a_query_entry_registers_its_set_ids_in_ncbis_attach_order() {
         format!("set {{ {id}{descr}seq-set {{ {} }} }}", entries.join(", "))
     };
     let (q1, q1t, q2t) = (q("Q1", ""), q("Q1", TITLE), q("Q2", TITLE));
+    let one = std::slice::from_ref::<String>;
     let titled = ">lcl|Q1 own title";
     let set_id = |id: &str| Err((SET_ID, format!(" duplicate Bioseq_set id '{id}")));
     // (row, the queries set's own fields, its entries, the line of Q1 or the exception)
@@ -309,41 +310,37 @@ fn a_query_entry_registers_its_set_ids_in_ncbis_attach_order() {
         (
             "distinct",
             "",
-            vec![set("id 1", SRC, &[set("id 2", INNER, &[q1.clone()])])],
+            vec![set("id 1", SRC, &[set("id 2", INNER, one(&q1))])],
             Ok(">lcl|Q1 unnamed protein product [Mus musculus]"),
         ),
         (
             "repeat",
             "",
-            vec![set("id 1", SRC, &[set("id 1", INNER, &[q1.clone()])])],
+            vec![set("id 1", SRC, &[set("id 1", INNER, one(&q1))])],
             set_id("1"),
         ),
         (
             "repeat_titled",
             "",
-            vec![set("id 1", SRC, &[set("id 1", INNER, &[q1t.clone()])])],
+            vec![set("id 1", SRC, &[set("id 1", INNER, one(&q1t))])],
             set_id("1"),
         ),
         (
             "distinct_titled",
             "",
-            vec![set("id 1", SRC, &[set("id 2", INNER, &[q1t.clone()])])],
+            vec![set("id 1", SRC, &[set("id 2", INNER, one(&q1t))])],
             Ok(titled),
         ),
         (
             "repeat_no_descr",
             "",
-            vec![set("id 1", "", &[set("id 1", "", &[q1t.clone()])])],
+            vec![set("id 1", "", &[set("id 1", "", one(&q1t))])],
             set_id("1"),
         ),
         (
             "repeat_then_bioseq",
             "",
-            vec![set(
-                "id 1",
-                "",
-                &[q1t.clone(), set("id 1", "", &[q1t.clone()])],
-            )],
+            vec![set("id 1", "", &[q1t.clone(), set("id 1", "", one(&q1t))])],
             set_id("1"),
         ),
         (
@@ -352,30 +349,26 @@ fn a_query_entry_registers_its_set_ids_in_ncbis_attach_order() {
             vec![set(
                 "id 1",
                 "",
-                &[q1t.clone(), q1t.clone(), set("id 1", "", &[q2t.clone()])],
+                &[q1t.clone(), q1t.clone(), set("id 1", "", one(&q2t))],
             )],
             Err((BIOSEQ_ID, DUP_Q1.to_string())),
         ),
         (
             "str_repeat",
             "",
-            vec![set(
-                "str \"a\"",
-                "",
-                &[set("str \"a\"", "", &[q1t.clone()])],
-            )],
+            vec![set("str \"a\"", "", &[set("str \"a\"", "", one(&q1t))])],
             Ok(titled),
         ),
         (
             "negative_repeat",
             "",
-            vec![set("id -1", "", &[set("id -1", "", &[q1t.clone()])])],
+            vec![set("id -1", "", &[set("id -1", "", one(&q1t))])],
             Ok(titled),
         ),
         (
             "zero_repeat",
             "",
-            vec![set("id 0", "", &[set("id 0", "", &[q1t.clone()])])],
+            vec![set("id 0", "", &[set("id 0", "", one(&q1t))])],
             set_id("0"),
         ),
         (
@@ -384,26 +377,20 @@ fn a_query_entry_registers_its_set_ids_in_ncbis_attach_order() {
             vec![set(
                 "",
                 "",
-                &[
-                    set("id 5", "", &[q1t.clone()]),
-                    set("id 5", "", &[q2t.clone()]),
-                ],
+                &[set("id 5", "", one(&q1t)), set("id 5", "", one(&q2t))],
             )],
             set_id("5"),
         ),
         (
             "two_entries",
             "",
-            vec![
-                set("id 1", "", &[q1t.clone()]),
-                set("id 1", "", &[q2t.clone()]),
-            ],
+            vec![set("id 1", "", one(&q1t)), set("id 1", "", one(&q2t))],
             Ok(titled),
         ),
         (
             "queries_set_id",
             "id id 1, ",
-            vec![set("id 1", "", &[q1t.clone()])],
+            vec![set("id 1", "", one(&q1t))],
             Ok(titled),
         ),
     ];
@@ -420,7 +407,7 @@ fn a_query_entry_registers_its_set_ids_in_ncbis_attach_order() {
                 assert!(got.lines().any(|at| at == line), "{case}: {got}");
             }
             (Err((function, message)), Err(RenderError::Exception(e))) => assert_eq!(
-                (e.site().function, &e.get_msg()[..]),
+                (e.site().function, e.get_msg()),
                 (Some(function), message.as_bytes()),
                 "{case}"
             ),

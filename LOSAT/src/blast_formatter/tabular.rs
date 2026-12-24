@@ -1118,8 +1118,10 @@ fn subject_finds(
 /// `AddScope`, which copies its TSEs in the order of their addresses (`GetStaticBlobs`, a map by
 /// `CTSE_Info*`), and the blob order follows that copy, so NCBI writes the copy that lies lower in
 /// memory; on Linux that is the later copy for some pairs from the 65th `-subject` Bioseq on
-/// (review 3 of PR #2182, H1: a block that the heap freed and gave again). LOSAT does not model
-/// the allocator: a recorded departure (Owner card Q-2182-HEAP).
+/// (review 3 of PR #2182, H1: a block that the heap freed and gave again), and one later copy in
+/// every place of an id of many such copies (review 4 of PR #2182, M-C: copy 57 of 800 and more
+/// copies of one id after 200 `-subject` Bioseqs). LOSAT does not model the allocator: a recorded
+/// departure (Owner card Q-2182-HEAP).
 /// `Several` where a Bioseq of the own key holds only another handle that the id
 /// matches (`lcl id 5` and `lcl str "5"`, `gb|X.3|` and `gb|X.3|NAME`, a general tag in its two
 /// forms) or none holds the id's own handle: the `-subject` Bioseqs are a scope of their own that
@@ -1838,9 +1840,10 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// item D75: a later copy of one id that differs in the title, the letters or another id is
     /// written as the first one, and a query Bioseq of the id in both places), where NCBI writes
     /// the copy that lies lower in memory (`subject_holding_own_handle`: a recorded departure for
-    /// some pairs from the 65th `-subject` Bioseq on). A Bioseq without a best id is
-    /// written as read; refused (in the formats `format`) where the find depends on the order of
-    /// the run's lookups (`subject_holding_own_handle`) or names several query Bioseqs. `best`
+    /// some copies from the 65th `-subject` Bioseq on: a pair's later copy, and one later copy in
+    /// every place of an id of many copies). A Bioseq without a best id is written as read;
+    /// refused (in the formats `format`) where the find depends on the order of the run's lookups
+    /// (`subject_holding_own_handle`) or names several query Bioseqs. `best`
     /// are the best ids of the scope's `-subject` Bioseqs with the own keys that their scope index
     /// made (`archive_subject_index`), each made once for both data sources.
     pub(super) fn archived_subjects(

@@ -3174,10 +3174,20 @@ fn source_facts(
             (query.nucleotide, query.length)
         }
         // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
+        // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3005
+        // NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:471-479
+        // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343
         // No Bioseq: no length (the reports that write one write their own, `Hit_len` 0 and
-        // `len` -1), the molecule of the program's subjects.
+        // `len` -1). Its residue type is the scope's `GetSequenceType`, as a query location's
+        // that nothing holds (`QueryEntry::unresolved`): a database's loader gives the
+        // database's for any Seq-id, which the scope takes as found; without a database no place
+        // knows the id (`eMol_not_set`, not nucleotide), whatever the program. A TBLASTX
+        // archive's tabular row of such a subject so converts its Std-seg without
+        // `CreateTranslatedDensegFromNADenseg` (`tabular.cpp:913-924`, rows `btx_txqcv_*`).
         SubjectSource::NoBioseq(_) => (
-            super::search_program::program_type(inputs.options.program).subject_nucleotide,
+            inputs
+                .database
+                .is_some_and(|(_, db)| db.seqtype() != SeqType::Protein),
             0,
         ),
     })

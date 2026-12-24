@@ -272,6 +272,7 @@ fn a_domain_section_holds_its_report_for_its_query_s_round_1() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let scope_records = super::super::ScopeRecords {
@@ -391,6 +392,7 @@ fn a_deltablast_batchs_first_round_one_is_made_in_the_batchs_scope() {
         stop_batch: None,
         query_scopes: None,
         scope_refusal: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     };
     let scope = super::super::ScopeRecords {

@@ -59,3 +59,11 @@ letters is kept in the repository; the commit is the one that added the files.
   (`pd_subjid_pq.faa`); one subject each, titled `s1 subject one`, whose ids are `gi|123456|lcl|Subject_1` (or
   `gi|123456|lcl|s1` in the `lcl` files) and whose letters are those of `s.fa` (`.fna`), of `ps.faa` (`_p.faa`) or of
   `pd_subjid_pq.faa` (`_x.faa`); rows `pd.subjid.*`. Written by a probe script that is not in the repository.
+- `pd_ord_o7_n.fna`, `pd_ord_o7_p.faa`, `pd_ord_o7_x.faa`, `pd_ord_oN_p.faa`, `pd_ord_ao_*`, `pd_ord_oa_*`, `pd_ord_nt_*`,
+  `pd_ord_t2b_*`, `pd_ord_gi_n.fna`, `pd_ord_lcl_n.fna`, `pd_ord_lcl_p.faa` (2026-12-23): one subject each with the letters
+  of `pd_subjid_n.fna` (`_n.fna`), `pd_subjid_p.faa` (`_p.faa`) or `pd_subjid_x.faa` (`_x.faa`) whose ids name a
+  database ordinal: `gnl|BL_ORD_ID|7` alone titled `s1 subject one` (`o7`), `gnl|BL_ORD_ID|1000000` (`oN`), after
+  `gb|AB000001.1|` (`gb|AAA00001.1|` in the protein files; `ao`) or before it (`oa`), after `gi|5|` (`gi`) or `lcl|x1`
+  (`lcl`), alone without a title (`nt`); `t2b` holds `gnl|BL_ORD_ID|1 s1 subject one` and then `s2 subject two`, whose
+  letters are the first three quarters of the first record's. The queries are the `pd_subjid_*` ones; rows `pd.ord.*`.
+  Written by a probe script that is not in the repository.

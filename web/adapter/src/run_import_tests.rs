@@ -402,9 +402,9 @@ fn a_strategy_that_is_not_registered_is_a_file_that_is_not_accessible() {
     );
 }
 
-/// The standard input of a run is the null device: a strategy `-` that no file is registered under
-/// reads no bytes and ends with NCBI's error for a file that is not a strategy, as the command
-/// line's with `</dev/null` (rows `E.*.stdin.*`).
+/// The standard input of a run is the null device: the strategy `-` reads no bytes and ends with
+/// NCBI's error for a file that is not a strategy, as the command line's with `</dev/null` (rows
+/// `E.*.stdin.*`).
 #[test]
 fn the_standard_input_of_a_run_is_empty() {
     let error = crate::run::parse_imported(&["blastp", "-import_search_strategy", "-"])

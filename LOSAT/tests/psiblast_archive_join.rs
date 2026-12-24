@@ -8,7 +8,7 @@
 //! formatting options whose handler warnings differ by format, as the archive saves those of
 //! `-outfmt 11` alone); with `LOSAT_X_PSIARCH=0`, and where the rule does not hold, the archive
 //! has a search of its own. After the first round the joined archive stops where its own run may
-//! differ from the shared search, and runs alone from there (`api::archive_rerun`,
+//! differ from the shared search, and runs alone from there (`api::alone`,
 //! `blast_engine::archive_reads`; `ROUNDS`).
 //!
 //! The properties under test: the grouping follows the rule (so the joined search runs where it
@@ -118,9 +118,10 @@ struct Rounds {
     /// search, and whether the archive's own search runs besides it (the check of `archive_reads`
     /// says "may differ").
     reach: (bool, bool),
-    /// With `LOSAT_X_PSIARCH=0` the archive shares the search of the organism report (outfmt 18)
-    /// before it at every round, which writes it of the report's reads (the path of dev): each
-    /// format is compared with a call of that format alone, not with `=0`.
+    /// Each format is compared with a call of that format alone, not with `LOSAT_X_PSIARCH=0`:
+    /// there the archive shares the search of the organism report (outfmt 18) before it at every
+    /// round, which writes it of the report's reads, and a format after the archive (outfmt 6 or 0)
+    /// has a search of its own whose call alone may search another PSSM than the archive's.
     own_shares: bool,
     /// The options of the PSSM files (`-out_pssm`, `-out_ascii_pssm`), each given a file in the
     /// case's own folder (`pssm_folder`): the files of each call are those of a call of its first
@@ -188,10 +189,10 @@ const TAXIDS: Rounds = Rounds {
 /// round a run of the archive alone posts the warning of the UTF8String once, at the second query,
 /// where its Seq-align reads OID 0 (as NCBI BLAST+ 2.17.0's `-outfmt 11` does), while NCBI's
 /// prefetch of outfmt 6 reads OID 0's header for that id at the first query already and posts it
-/// there. The joined search must not let that read of the first format (muted for the archive)
-/// take the post from the archive. LOSAT's psiblast does not post that warning at the first query
-/// yet, so these cases pass also without such a guard; they turn red if the first format's read
-/// comes to post it there and the archive then loses its own.
+/// there, as LOSAT's psiblast does too. The joined search must not let that read of the first
+/// format (muted for the archive) take the post from the archive: the archive keeps its own once
+/// (`SeqDb::take_archive_utf8_post`), and these cases turn red where the first format's read takes
+/// it and the archive loses its own.
 const UTF8_LATER: Rounds = Rounds {
     database: Some("tests/db_search/t5/pdo_none tests/db_search/t5/pds"),
     query: &[
@@ -252,7 +253,7 @@ const HELD_PRF: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 48] = [
+const ROUNDS: [Rounds; 51] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -537,14 +538,37 @@ const ROUNDS: [Rounds; 48] = [
         formats: &["18", "11"],
         ..TAXIDS
     },
-    // Unchanged: the archive before the organism report (the search reads as its own run does),
-    // and one round (no PSSM after it).
+    // Each format after the archive as its call alone: the organism report rides the archive's
+    // search, and outfmt 6 has a search of its own; their runs prefetch (pf1000, plain) where the
+    // archive's does not (`WEAK`), so their round 2 may search another PSSM than the archive's
+    // (psiblast [11,18], line PSIR).
     Rounds {
         name: "organisms_after_archive",
         formats: &["11", "18"],
+        envs: &["pf0", "pf1000", "plain"],
         reach: (false, false),
+        own_shares: true,
         ..WEAK
     },
+    Rounds {
+        name: "table_after_archive",
+        formats: &["11", "6"],
+        envs: &["pf0", "pf1000", "plain"],
+        reach: (false, false),
+        own_shares: true,
+        ..WEAK
+    },
+    // The pairwise report after the archive, in a search of its own: its call alone reads the PSSM
+    // of round 1 without a refusal (`HELD_ID` at pf0), and so does it in the call.
+    Rounds {
+        name: "pairwise_after_archive",
+        formats: &["11", "0"],
+        envs: &["pf0"],
+        reach: (false, false),
+        own_shares: true,
+        ..HELD_ID
+    },
+    // Unchanged: the organism report before the archive at one round (no PSSM after it).
     Rounds {
         name: "organisms_one_round",
         formats: &["18", "11"],
@@ -648,6 +672,19 @@ const ROUNDS: [Rounds; 48] = [
         name: "utf8_post_later_rounds",
         options: &["-evalue", "1e-5", "-num_iterations", "2"],
         reach: (true, true),
+        ..UTF8_LATER
+    },
+    // The same post where the search then fails: the second query's Seq-aligns read OID 0 after
+    // the first query's prefetch posted the warning, then a header that NCBI's read fails on
+    // (`pz_dmg`). The archive of the joined call is the error archive of a call of it alone, with
+    // the warning where its own read posts it (NCBI 2.17.0's `-outfmt 11` alone: 803.10 once,
+    // exit status 255); with `LOSAT_X_PSIARCH=0` the call ends before the archive's own search.
+    Rounds {
+        name: "utf8_post_later_then_search_fails",
+        database: Some(
+            "tests/db_search/t5/pdo_none tests/db_search/t5/pds tests/db_search/t5/pz_dmg",
+        ),
+        end: End::SearchFails("unexpected tag: GeneralString (27)"),
         ..UTF8_LATER
     },
     // PHI-BLAST: the rule refuses, so the archive has its own search.
@@ -1129,7 +1166,7 @@ fn the_archive_joining_a_search_changes_no_output() {
     assert_eq!(cuts(&joined, 0, 0), after_after);
     assert_eq!(cuts(&joined, 0, 3), after_after);
     // Rounds after the first: the archive joins too, and stops where its own run may differ
-    // (Q-PSIARCH-ROUNDS=A, `api::archive_rerun`).
+    // (Q-PSIARCH-ROUNDS=A, `api::alone`).
     assert_eq!(cuts(&joined, 1, 0), after_after);
     assert_eq!(cuts(&joined, 1, 3), after_after);
     // `-line_length`: joined after format 6 and after format 0, whose handler lines are not the

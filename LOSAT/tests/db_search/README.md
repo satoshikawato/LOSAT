@@ -1118,9 +1118,9 @@ pair, line WPUB SORT15) are two sequences of the alignment: where the prefetch l
 each Seq-align id, so the first's rows come first and the second's after them, where copies of one record
 (`psort_ab`, one id) share their rows. In BLASTN's four rows each record has one HSP, so they show the same either
 way; its rows `db.sortjoin.blastn.rep.1`, `.rep.3` (line WPUB SORT23) tell them apart: `make_ids.py --sortjoin-only`
-also writes `ids/nsort_rep` (version 5) from `ids/nsort_rep.fna` of `ids/make_sortjoin_fasta.py`, the so pair's ids
-`gb|JHT00009.1|` and `gb|JHT00009|` on one record that holds the query `ids/nsort_qr.fna` twice, so each has two HSPs
-that overlap on the query, and NCBI shows the second's rows after the first's.
+also writes `ids/nsort_rep` (version 5) from `ids/nsort_rep.fna` of `ids/make_sortjoin_fasta.py`, ids of the so pair's
+kind, `gb|JHT00009.1|` and `gb|JHT00009|`, on one record that holds the query `ids/nsort_qr.fna` once and its first 150 nt
+once more, so each has two HSPs that overlap on the query, and NCBI shows the second's rows after the first's.
 The same reports with the prefetch off (line WPUB SORT18; rows `db.sortjoin.<program>.pf1.*`, `PRE_FETCH_SEQS_LIMIT=1`
 in their extra_args): read one by one, NCBI's scope loads a hit by its first Seq-align id, and the other subjects
 shown in the hit are that hit's Bioseq, so their HSPs share the hit's rows: the copies of one record in three
@@ -1132,10 +1132,14 @@ Bioseq read one by one, its rows mixed, where the prefetch makes it two (rows `.
 `.pf1.rep.1`, `.rep.1`).
 One call whose query batches do both (line WPUB SORT22B; rows `db.sortjoin.tblastx.mix.b1000.1`, `.mix.b1300.1`):
 `ids/make_sortjoin_fasta.py` also writes `ids/nsort_q4.fna`, a query without hits at `-evalue 1e-10` (q0) and three
-copies of `nsort_q.fna` (t1 to t3). With `-out` (device `out-stdout-merged`) TBLASTX writes the call's reports at its
-end, and `PRE_FETCH_SEQS_LIMIT=3` with `BATCH_SIZE=1000` or `1300` leaves the prefetch of one batch on (t1's or t3's):
-the so pair is two Bioseqs in that query and one in the others, as NCBI decides batch by batch; the query without hits
-keeps the numbers of the queries after it (`algorithm::tblastx::database::hit_loads`).
+copies of `nsort_q.fna` (t1 to t3). With `-out` (device `out-stdout-merged`) the command line writes each query batch
+as a call of its own, and `PRE_FETCH_SEQS_LIMIT=3` with `BATCH_SIZE=1000` or `1300` leaves the prefetch of one batch
+on (t1's or t3's): the so pair is two Bioseqs in that query and one in the others, as NCBI decides batch by batch.
+These rows guard that rule of one batch at a time. They do not guard the numbering of a call's reports
+(`algorithm::tblastx::database::hit_loads`, where a query without hits keeps the numbers of the queries after it): that
+can change rows only where one call writes several batches at its end (`algorithm::tblastx::report_stream::check`: a
+library call whose output is a file, that keeps the hit records, has an observer or writes several formats), and its
+guard is the unit test `a_query_without_hits_keeps_the_numbers_of_the_reports_after_it`.
 
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then

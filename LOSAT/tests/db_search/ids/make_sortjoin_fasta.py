@@ -26,13 +26,13 @@ them (`psort_m1.faa`, `psort_m2.faa`, `nsort_m1.fna`, `nsort_m2.fna`): `-sorthit
       in the search's order; NCBI's lookup of the second's id gives the first (one Bioseq, one hit without -sorthits)
 
 `nsort_q4.fna` (line WPUB SORT22B): a random query q0 of 300 nucleotides (seed 20261225) that has no hit on `nsort_so`
-at `-evalue 1e-10`, then N1 three times (t1, t2, t3): a call whose query batches (`BATCH_SIZE`) are prefetched or
+at `-evalue 1e-10`, then N1 three times (t1, t2, t3): a run whose query batches (`BATCH_SIZE`) are prefetched or
 read one by one (`PRE_FETCH_SEQS_LIMIT`) after a query without hits.
 
 `nsort_rep.fna` and its query `nsort_qr.fna` (line WPUB SORT23): a random unit U of 200 nucleotides (seed 20261226),
-the query, and one record of 650 that holds it twice, U at 101-300 and its first 150 nucleotides at 401-550 (random
-nucleotides between and around them), as gb|JHT00009.1| and then gb|JHT00009| (the so pair's ids, one record's
-letters): a BLASTN hit whose alignments overlap on the query.
+the query, and one record of 650 that holds it once and its first 150 nt once more: U at 101-300, the first 150 at
+401-550 (random nucleotides between and around them), as gb|JHT00009.1| and then gb|JHT00009| (ids of the so pair's
+kind, one record's letters): a BLASTN hit whose alignments overlap on the query.
 
 usage: make_sortjoin_fasta.py [--out LOSAT/tests/db_search/ids]
 """

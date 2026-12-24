@@ -222,8 +222,8 @@ Copies of one record that only `-sorthits` puts next to each other (line WPUB SO
 5: `psort_a.*`, `psort_b.*` and `nsort_a.*`, `nsort_b.*` from the FASTA of the same names, read through `psort_ab.pal`
 and `nsort_ab.nal`; `psort_m1.*`, `psort_m2.*`, `nsort_m1.*` and `nsort_m2.*` (records whose Seq-align ids match but
 that are not copies); `psort_so.*` and `nsort_so.*` (two such records next to each other in the search's order);
-`nsort_rep.*` (such a pair whose record holds the query `nsort_qr.fna` twice, line WPUB SORT23). `--sortjoin-only`
-builds only these.
+`nsort_rep.*` (such a pair whose record holds the query `nsort_qr.fna` once and its first 150 nt once more, line WPUB SORT23).
+`--sortjoin-only` builds only these.
 
 psiblast's PSSM reads that another sequence answers, across the run's queries (line DBID hr-3, review 1), version 5,
 from the FASTA of the same names: through `prd_hzhy.pal`, `prd_hz` (Z `gi|8199|ref|XP_819999.1|`), `prd_hh` (H with

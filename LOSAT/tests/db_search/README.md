@@ -3770,8 +3770,10 @@ status 0; 6: a null pointer exception, which LOSAT refuses as over `dpig`). The 
 -dbtype rps -threshold 9.82 -scale 100` of three copies of `../../fixtures/makeprofiledb/in/pc.smp` with the local ids `pc`,
 `pd`, `pe`), and `dtie_r.pal` (`FIRST_OID 2`, `LAST_OID 2`) keeps `lcl|tin` only. With `qtie.faa` (the 36 letters) the
 three hits tie in E-value and score, and NCBI orders them by OID downwards, `gnl|PIG|xyz`, `lcl|tin`, `gnl|PIG|abc`, the two
-out of the range among them, as over `dtie` itself (`db.dlz.rpig.tie.f0`, `.f5`). dev before the item ended each with
-LOSAT's database error (exit status 2; probes in `blastdb-ids-20261021/R/ad129/pig/i1/` and `R/ad129/pigr/`).
+out of the range among them, as over `dtie` itself (`db.dlz.rpig.tie.f0`, `.f5`); rpstblastn with `qtn.fna` (`lcl|qtn`, the 36
+letters back-translated) writes the same order (`db.dlz.rtpig.tie.f0`, `.f5`). dev before the item ended each with
+LOSAT's database error (exit status 2; probes in `blastdb-ids-20261021/R/ad129/pig/i1/`, `R/ad129/pigr/` and
+`R/ad130/pigr/`).
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

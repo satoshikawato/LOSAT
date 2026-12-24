@@ -9194,7 +9194,9 @@ fn early_refusal(refusal: &mut Option<anyhow::Error>, request: bool) -> Option<a
 /// With `-export_search_strategy` (`request`), a refused batch that keeps its repeats
 /// (`query_batch::ScopeRefusal::repeats`: NCBI's set-up of the batch then fails) holds them as
 /// NCBI's scope finds them too, for the batch's request written before that failure; the refusal
-/// is returned with no repeats (the batch is not searched).
+/// is returned with no repeats (the batch is not searched). `count`: the run's count of the
+/// records into the batches (`BatchCount`), what it read of the batch's records the add takes
+/// (`BatchCount::take_counted`: they are read once), with or without scopes.
 fn add_batch_to_scopes<'a>(
     scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
     queries: x_query_stream::Queries<'a>,
@@ -9202,13 +9204,13 @@ fn add_batch_to_scopes<'a>(
     kept: &mut x_query_stream::Kept,
     (query_input, skipped): (&QueryInput, &[bool]),
     (input, searched): (std::ops::Range<usize>, std::ops::Range<usize>),
-    request: bool,
-    counted: Option<crate::blastinput::query_batch::CountedBatch>,
+    (request, count): (bool, Option<&mut BatchCount>),
 ) -> (
     Option<anyhow::Error>,
     Vec<Option<crate::blastinput::query_batch::RepeatQuery>>,
 ) {
     use crate::blastinput::query_batch::QueryScopes;
+    let counted = count.map(BatchCount::take_counted);
     let Some(scopes) = scopes else {
         return (None, Vec::new());
     };
@@ -10561,9 +10563,7 @@ fn run_in_pool(
             &mut kept,
             (query_input, &batch_skipped),
             (input_start..input_end, start..end),
-            args.strategy.is_some(),
-            // What the batch's count read of its records, which the add takes (read once).
-            batch_count.as_mut().map(BatchCount::take_counted),
+            (args.strategy.is_some(), batch_count.as_mut()),
         );
         // `-subject` records that NCBI's scope finds as a query of the run with other contents
         // (line RG-XT item X7-6): a refusal stops the run where the read's refusal of such a

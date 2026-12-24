@@ -198,12 +198,32 @@ pub(crate) fn db_use<'w, S: AsRef<OsStr>>(
     scan_argv_kinds(program, words, |name, kind, value| {
         if (value.is_some() || kind == Kind::Flag) && !unread.contains(&name) {
             db_use.note_option(name, value);
+            if program == "blastdbcmd" {
+                note_cmd_option(&mut db_use, name, value);
+            }
         }
         if let ("outfmt", Some(value)) = (name, value) {
             lookups.outfmt = Some(value);
         }
     });
     (db_use, lookups)
+}
+
+/// Takes in what `blastdbcmd`'s option `name` with its `value` asks for by its text, as
+/// `blastdbcmd`'s own readers read it, after `DbUse::note_option` of the option ([`db_use`]): what
+/// its `-outfmt` reads of each sequence written, the id kinds of an `-entry` other than `all`, and
+/// whether the databases that `-list` lists are opened for its `-list_outfmt`.
+fn note_cmd_option(db_use: &mut DbUse, name: &str, value: Option<&OsStr>) {
+    match (name, value.map(OsStr::as_encoded_bytes)) {
+        ("outfmt", Some(value)) => db_use.note_cmd_output(crate::blastdbcmd::output_reads(value)),
+        ("entry", Some(entry)) if entry != b"all" => {
+            db_use.note_cmd_entries(crate::blastdbcmd::entry_kinds(entry))
+        }
+        ("list_outfmt", value) => {
+            db_use.note_list_opens(value.is_some_and(crate::blastdbcmd::list_outfmt_opens))
+        }
+        _ => {}
+    }
 }
 
 /// The `-outfmt` of a run of `program` ([`db_use`]), whose report may look its subjects' taxids

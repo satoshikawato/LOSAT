@@ -1,16 +1,58 @@
 use std::ffi::OsStr;
 
-use super::{DbUse, HeldIdKinds, IndexRead, MaskUse};
+use super::{DbUse, EntryKinds, HeldIdKinds, IndexRead, MaskUse};
 use crate::seqdb::id_list::IdListKind;
 
 /// The use of `program` with the options `options` (a name and its value, `None` for a flag),
-/// once they are all read.
+/// once they are all read: `blastdbcmd`'s `-entry` other than `all` notes the kinds of its ids
+/// ([`entry_kinds`]) after the option, as `report::log_inputs::db_use` notes its reader's.
 fn use_of(program: &str, options: &[(&str, Option<&str>)]) -> DbUse {
     let mut db_use = DbUse::of_program(program);
     for (name, value) in options {
         db_use.note_option(name, value.map(OsStr::new));
+        if let ("blastdbcmd", "entry", Some(entry)) = (program, *name, *value) {
+            if entry != "all" {
+                db_use.note_cmd_entries(entry_kinds(entry));
+            }
+        }
     }
     db_use.resolved()
+}
+
+/// The id kinds of the `blastdbcmd -entry` ids of these tests, as `blastdbcmd`'s own reader of
+/// the option's text gives them to [`DbUse::note_cmd_entries`] (`blastdbcmd::entry_kinds`, whose
+/// tests check the same answers for these ids).
+fn entry_kinds(entry: &str) -> EntryKinds {
+    let none = EntryKinds::default();
+    match entry {
+        "n3" => EntryKinds {
+            string: true,
+            ..none
+        },
+        // A version 5 volume looks `gi|1001` up as the accession `1001` too.
+        "gi|1001" => EntryKinds {
+            gi: true,
+            numeric_label: true,
+            ..none
+        },
+        "1001" => EntryKinds {
+            gi: true,
+            numeric: true,
+            ..none
+        },
+        "gnl|ti|7" => EntryKinds {
+            ti: true,
+            ti_string_fallback: true,
+            ..none
+        },
+        "gnl|BL_ORD_ID|3" => EntryKinds { oid: true, ..none },
+        "gnl|BL_ORD_ID|3,n3" => EntryKinds {
+            string: true,
+            oid: true,
+            ..none
+        },
+        _ => panic!("no kinds for `-entry {entry}`"),
+    }
 }
 
 /// [`DbUse::reads_id_index`] of the six id index files of a volume that has the files `present`
@@ -175,14 +217,14 @@ fn an_entry_batch_file_is_not_read_by_the_use() {
         complete
     );
     // Its kinds, once read, decide.
-    let gi_only = crate::blastdbcmd::entry_kinds(b"gi|1001");
+    let gi_only = entry_kinds("gi|1001");
     let read = batch.with_entry_batch(gi_only);
     assert!(!read.has_unread_entry_batch());
     assert_eq!(
         reads(&id_reads(read.resolved(), false, &complete), Yes),
         ["ni", "nd"]
     );
-    let none = batch.with_entry_batch(super::EntryKinds::default());
+    let none = batch.with_entry_batch(EntryKinds::default());
     assert_eq!(
         reads(&id_reads(none.resolved(), false, &complete), Yes),
         Vec::<&str>::new()
@@ -190,7 +232,7 @@ fn an_entry_batch_file_is_not_read_by_the_use() {
     // A bare number in a batch looks the string index up before the GI index (but with
     // `-get_dups`, where it looks one line at a time as `-entry` does, the string index only
     // where the database finds the number as no GI: DECISIONS 166).
-    let number = crate::blastdbcmd::entry_kinds(b"1001");
+    let number = entry_kinds("1001");
     let read = batch.with_entry_batch(number);
     assert_eq!(
         reads(&id_reads(read.resolved(), false, &complete), Yes),

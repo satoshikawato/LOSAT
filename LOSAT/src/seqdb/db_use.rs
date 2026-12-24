@@ -26,7 +26,7 @@
 //! header and index files and the id indexes that the database's alias files' lists ask for, and
 //! makeblastdb's copy of a database adds its masks. The tools that look a database up by their
 //! options open what their options ask for, as traced (`blastdbcmd`: its mode and its `-outfmt`,
-//! read by its own reader `blastdbcmd::OutputReads`; `blastdb_aliastool`: its id lists;
+//! read by its own reader into an [`OutputReads`]; `blastdb_aliastool`: its id lists;
 //! `blastdbcheck`: the sequences and the lookups of their ids; `blast_formatter`: the sequences
 //! for every report that shows them (all but `-outfmt` 8, 9, 11 and 12, and 13 and 14 on the
 //! standard output, `reads_subject_sequences`), by the archive's program for
@@ -424,16 +424,52 @@ impl EntryKinds {
     }
 }
 
+/// What the retrieval reads of each sequence it writes, by its `-outfmt` (no NCBI counterpart:
+/// line WQA D26, the files of a database that `-logfile` must not name, [`DbUse`]), as `blastdbcmd`'s
+/// own reader of the request's format gives it (`blastdbcmd::output_reads`: [`DbUse::note_cmd_output`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OutputReads {
+    /// The definition lines (the header file): the FASTA and Bioseq formatters, a specifier
+    /// that reads them (`FormatSpec::reads_deflines`, `%d`).
+    pub(crate) headers: bool,
+    /// The letters (the sequence file): the FASTA and Bioseq formatters, `%s` and the hash `%h`.
+    pub(crate) letters: bool,
+    /// The length of each sequence (`%l`), which a nucleotide volume reads from its sequence
+    /// file.
+    pub(crate) lengths: bool,
+    /// The masks of each sequence (`%m`).
+    pub(crate) masks: bool,
+    /// Letters that `-mask_sequence_with` masks: the FASTA formatter, `%s`.
+    pub(crate) masked_letters: bool,
+    /// The names of each sequence's taxids, looked up in NCBI's taxonomy name database: the FASTA
+    /// and Bioseq formatters (`GetBioseq`), a specifier that looks them up
+    /// (`FormatSpec::looks_up_taxonomy`, `%L %B %K %S %C %N`).
+    pub(crate) tax_names: bool,
+}
+
+impl OutputReads {
+    /// The output without `-outfmt`: the FASTA formatter.
+    pub(crate) const FASTA: Self = Self {
+        headers: true,
+        letters: true,
+        lengths: false,
+        masks: false,
+        masked_letters: true,
+        tax_names: true,
+    };
+}
+
 /// What the options of a `blastdbcmd` run ask for, of which its mode decides
 /// ([`DbUse::resolved`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CmdRequest {
-    /// What `-outfmt` reads of each sequence written (the FASTA formatter without it).
-    output: crate::blastdbcmd::OutputReads,
+    /// What `-outfmt` reads of each sequence written (the FASTA formatter without it), as
+    /// `blastdbcmd`'s reader gives it ([`DbUse::note_cmd_output`]).
+    output: OutputReads,
     /// `-entry all`: every sequence in OID order without ISAM lookups.
     all_entries: bool,
-    /// The id kinds named by `-entry` (other than `all`) and by an `-entry_batch` that was read
-    /// ([`DbUse::with_entry_batch`]).
+    /// The id kinds named by `-entry` (other than `all`: [`DbUse::note_cmd_entries`]) and by an
+    /// `-entry_batch` that was read ([`DbUse::with_entry_batch`]).
     entries: EntryKinds,
     /// A bare numeric id appeared in `-entry_batch` (which looks up the string ISAM before the GI
     /// ISAM on version 4 volumes unless `-get_dups` is set).
@@ -464,13 +500,13 @@ struct CmdRequest {
     /// and which exclude `-db` (a usage error then).
     discovery: bool,
     /// `-list`'s lines open each database they list (`-list_outfmt` with a letter that reads it,
-    /// `blastdbcmd::list::list_outfmt_opens`; not the default `%f %p`).
+    /// as `blastdbcmd`'s reader gives it: [`DbUse::note_list_opens`]; not the default `%f %p`).
     list_opens: bool,
 }
 
 impl CmdRequest {
     const NONE: Self = Self {
-        output: crate::blastdbcmd::OutputReads::FASTA,
+        output: OutputReads::FASTA,
         all_entries: false,
         entries: EntryKinds {
             string: false,
@@ -496,20 +532,17 @@ impl CmdRequest {
         list_opens: false,
     };
 
+    /// Takes in the option `name` with its `value` ([`DbUse::note_option`]); what `-outfmt`,
+    /// `-entry` and `-list_outfmt` ask for by their text is `blastdbcmd`'s own readers', which the
+    /// caller notes after this option ([`DbUse::note_cmd_output`], [`DbUse::note_cmd_entries`],
+    /// [`DbUse::note_list_opens`]).
     fn note(&mut self, name: &str, value: Option<&OsStr>) {
         let value = value.map(OsStr::as_encoded_bytes);
         match name {
-            "outfmt" => {
-                if let Some(value) = value {
-                    self.output = crate::blastdbcmd::OutputReads::of_outfmt(value);
-                }
-            }
             "entry" => {
                 self.retrieves = true;
                 if value == Some(b"all".as_slice()) {
                     self.all_entries = true;
-                } else if let Some(entry) = value {
-                    self.entries.merge(crate::blastdbcmd::entry_kinds(entry));
                 }
             }
             "entry_batch" => {
@@ -536,13 +569,11 @@ impl CmdRequest {
             "info" => self.info = true,
             "metadata" => self.metadata = true,
             "tax_info" => self.tax_info = true,
-            "list_outfmt" => {
-                self.discovery = true;
-                self.list_opens = value.is_some_and(crate::blastdbcmd::list_outfmt_opens);
-            }
-            "show_blastdb_search_path" | "list" | "recursive" | "remove_redundant_dbs" => {
-                self.discovery = true
-            }
+            "show_blastdb_search_path"
+            | "list"
+            | "list_outfmt"
+            | "recursive"
+            | "remove_redundant_dbs" => self.discovery = true,
             _ => {}
         }
     }
@@ -595,7 +626,7 @@ pub(crate) struct DbUse {
     /// ([`IndexRead::IfGiMisses`]).
     numeric_fallback: bool,
     /// An `-entry` id whose version 5 key is a number though the id is not (`gi|N`,
-    /// `blastdbcmd::EntryKinds::numeric_label`): a version 5 volume looks it up as an accession of
+    /// [`EntryKinds::numeric_label`]): a version 5 volume looks it up as an accession of
     /// its LMDB file where the GI lookup finds no OID.
     numeric_label: bool,
     /// Trace-id `-entry` lookup that falls back to the version 4 string ISAM only when the volume
@@ -898,6 +929,34 @@ impl DbUse {
                 self.note_search_option(name, value);
             }
             Reader::Sequences | Reader::Tool => self.note_search_option(name, value),
+        }
+    }
+
+    /// Takes in what `blastdbcmd`'s `-outfmt` reads of each sequence written, as its own reader of
+    /// the option's text gives it (`blastdbcmd::output_reads`), after [`DbUse::note_option`] of
+    /// that option: the last one decides. The use of another program is unchanged.
+    pub(crate) fn note_cmd_output(&mut self, output: OutputReads) {
+        if let Reader::BlastDbCmd(request) = &mut self.reader {
+            request.output = output;
+        }
+    }
+
+    /// Takes in the id kinds of a `blastdbcmd` `-entry` other than `all`, as its own reader of the
+    /// option's text gives them (`blastdbcmd::entry_kinds`), after [`DbUse::note_option`] of that
+    /// option: with the kinds of the others. The use of another program is unchanged.
+    pub(crate) fn note_cmd_entries(&mut self, kinds: EntryKinds) {
+        if let Reader::BlastDbCmd(request) = &mut self.reader {
+            request.entries.merge(kinds);
+        }
+    }
+
+    /// Takes in whether the lines of a `blastdbcmd` `-list` open each database they list, as its
+    /// own reader of `-list_outfmt` gives it (`blastdbcmd::list_outfmt_opens`), after
+    /// [`DbUse::note_option`] of that option: the last one decides. The use of another program is
+    /// unchanged.
+    pub(crate) fn note_list_opens(&mut self, opens: bool) {
+        if let Reader::BlastDbCmd(request) = &mut self.reader {
+            request.list_opens = opens;
         }
     }
 

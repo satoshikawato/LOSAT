@@ -16,7 +16,7 @@ use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::{input_lines, read_input_file, Cin, LineEnds, OutputFile};
 use crate::ncbi_str::string_to_non_negative_int;
 use crate::report::ostream::{with_stream_inserter, CutBuffer, ReportWrite, StreamInserter};
-use crate::seqdb::db_use::EntryKinds;
+use crate::seqdb::db_use::{EntryKinds, OutputReads};
 use crate::seqdb::isam::{seqdb_simplify_accession, SeqDbIdType, SimplifyError};
 use crate::seqdb::lookup::{IdLookup, ID_OVERFLOWS};
 use crate::seqdb::tax_files::NO_ACCESSION_INFO;
@@ -1034,70 +1034,36 @@ fn first_mask_specifier(outfmt: &[u8]) -> Option<usize> {
     outfmt.windows(2).position(|window| window == b"%m")
 }
 
-/// What the retrieval reads of each sequence it writes, by its `-outfmt` (no NCBI counterpart:
-/// line WQA D26, the files of a database that `-logfile` must not name, `seqdb::DbUse`), as the
-/// request reads the format (`requested_output`, `FormatSpec::parse`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OutputReads {
-    /// The definition lines (the header file): the FASTA and Bioseq formatters, a specifier
-    /// that reads them (`FormatSpec::reads_deflines`, `%d`).
-    pub(crate) headers: bool,
-    /// The letters (the sequence file): the FASTA and Bioseq formatters, `%s` and the hash `%h`.
-    pub(crate) letters: bool,
-    /// The length of each sequence (`%l`), which a nucleotide volume reads from its sequence
-    /// file.
-    pub(crate) lengths: bool,
-    /// The masks of each sequence (`%m`).
-    pub(crate) masks: bool,
-    /// Letters that `-mask_sequence_with` masks: the FASTA formatter, `%s`.
-    pub(crate) masked_letters: bool,
-    /// The names of each sequence's taxids, looked up in NCBI's taxonomy name database: the FASTA
-    /// and Bioseq formatters (`GetBioseq`), a specifier that looks them up
-    /// (`FormatSpec::looks_up_taxonomy`, `%L %B %K %S %C %N`).
-    pub(crate) tax_names: bool,
-}
-
-impl OutputReads {
-    /// The output without `-outfmt`: the FASTA formatter.
-    pub(crate) const FASTA: Self = Self {
-        headers: true,
-        letters: true,
+/// What the request of the `-outfmt` value `given` reads of each sequence it writes
+/// ([`OutputReads`], which `report::log_inputs` notes in the run's `DbUse`); nothing for a format
+/// the request refuses before it reads a sequence.
+pub(crate) fn output_reads(given: &[u8]) -> OutputReads {
+    let nothing = OutputReads {
+        headers: false,
+        letters: false,
         lengths: false,
         masks: false,
-        masked_letters: true,
-        tax_names: true,
+        masked_letters: false,
+        tax_names: false,
     };
-
-    /// What the request of the `-outfmt` value `given` reads; nothing for a format the request
-    /// refuses before it reads a sequence.
-    pub(crate) fn of_outfmt(given: &[u8]) -> Self {
-        let nothing = Self {
-            headers: false,
-            letters: false,
-            lengths: false,
-            masks: false,
+    match requested_output(given) {
+        Ok((_, OutputKind::Fasta)) => OutputReads::FASTA,
+        Ok((_, OutputKind::Bioseq)) => OutputReads {
             masked_letters: false,
-            tax_names: false,
-        };
-        match requested_output(given) {
-            Ok((_, OutputKind::Fasta)) => Self::FASTA,
-            Ok((_, OutputKind::Bioseq)) => Self {
-                masked_letters: false,
-                ..Self::FASTA
-            },
-            Ok((text, OutputKind::Fields(..))) => match FormatSpec::parse(&text, Vec::new()) {
-                Ok(spec) => Self {
-                    headers: spec.reads_deflines(),
-                    letters: spec.writes_letters() || spec.hashes_letters(),
-                    lengths: spec.writes_lengths(),
-                    masks: first_mask_specifier(&text).is_some(),
-                    masked_letters: spec.writes_letters(),
-                    tax_names: spec.looks_up_taxonomy(),
-                },
-                Err(_) => nothing,
+            ..OutputReads::FASTA
+        },
+        Ok((text, OutputKind::Fields(..))) => match FormatSpec::parse(&text, Vec::new()) {
+            Ok(spec) => OutputReads {
+                headers: spec.reads_deflines(),
+                letters: spec.writes_letters() || spec.hashes_letters(),
+                lengths: spec.writes_lengths(),
+                masks: first_mask_specifier(&text).is_some(),
+                masked_letters: spec.writes_letters(),
+                tax_names: spec.looks_up_taxonomy(),
             },
             Err(_) => nothing,
-        }
+        },
+        Err(_) => nothing,
     }
 }
 

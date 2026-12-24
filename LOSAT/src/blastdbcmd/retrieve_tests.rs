@@ -156,7 +156,7 @@ fn the_output_reads_what_its_format_writes() {
         masked_letters: false,
         tax_names: false,
     };
-    let reads = |outfmt: &str| OutputReads::of_outfmt(outfmt.as_bytes());
+    let reads = |outfmt: &str| output_reads(outfmt.as_bytes());
     assert_eq!(reads("%f"), OutputReads::FASTA);
     assert_eq!(reads("x %f %l"), OutputReads::FASTA);
     assert_eq!(
@@ -249,7 +249,7 @@ fn entry_ids_name_the_kinds_of_index_they_look_up() {
         numeric_label: false,
         ti_string_fallback: ti,
     };
-    let rows: [(&[u8], EntryKinds); 7] = [
+    let rows: [(&[u8], EntryKinds); 8] = [
         // A version 5 volume looks `gi|1001` up as the accession `1001` too (review r1a L4).
         (
             b"gi|1001",
@@ -263,6 +263,10 @@ fn entry_ids_name_the_kinds_of_index_they_look_up() {
         (b"gnl|BL_ORD_ID|3", kinds(false, false, false, true, false)),
         (b"n3", kinds(true, false, false, false, false)),
         (b"n3,1001", kinds(true, true, false, false, true)),
+        (
+            b"gnl|BL_ORD_ID|3,n3",
+            kinds(true, false, false, true, false),
+        ),
         (
             b"gnl|PIG|5",
             EntryKinds {

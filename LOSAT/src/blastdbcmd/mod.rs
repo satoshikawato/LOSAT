@@ -23,7 +23,7 @@ mod retrieve;
 mod taxonomy;
 
 pub(crate) use list::list_outfmt_opens;
-pub(crate) use retrieve::{bare_number_misses_gis, entry_batch_kinds, entry_kinds, OutputReads};
+pub(crate) use retrieve::{bare_number_misses_gis, entry_batch_kinds, entry_kinds, output_reads};
 
 use std::ffi::OsString;
 use std::io::{Read, Write};

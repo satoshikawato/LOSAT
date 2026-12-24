@@ -4017,8 +4017,9 @@ refuses it (row `db.x72h.bp.title.f5.reject`).
   row has the query's Seq-id, and NCBI writes the pattern row below it too (outfmt 1 and 3), below the `Sbjct`
   row in outfmt 0.
 - `qpdb.faa` (`pdb|1ABC|B`, `q65.faa`'s residues) with `sp_pdbae.fa` (`pdb|1ABC|A` of the same residues, then
-  `pdb|1ABC|`, a blank chain, whose last residue differs) or `sp_pdbea.fa` (the same two records in the other
-  order), `-parse_deflines` (rows `db.hlb.px.pdbae.*`, `db.hlb.px.pdbea.*`, line WQA D63-sh1, #2271): a PDB id of a
+  `pdb|1ABC|`, a blank chain, whose last residue differs) or `sp_pdbea.fa` (the two ids swapped: `pdb|1ABC|` first,
+  with the query's residues, then `pdb|1ABC|A`, whose last residue differs), `-parse_deflines` (rows
+  `db.hlb.px.pdbae.*`, `db.hlb.px.pdbea.*`, line WQA D63-sh1, #2271): a PDB id of a
   blank chain matches one of every chain and two chains do not match each other, so the two records are one hit and
   the query's Seq-id matches the blank chain's record alone. NCBI tests each HSP's own subject (each Seq-align's
   `CAlnVec`) and writes the pattern row below the `Sbjct` row of the blank chain's HSP only (outfmt 0), below the

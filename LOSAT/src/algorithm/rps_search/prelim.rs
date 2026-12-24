@@ -4,7 +4,7 @@
 //! the sort by score, the e-values and the reap by the preliminary e-value, then the collector's
 //! split into one list per profile (`s_BlastHSPCollectorRun_RPS`) and the query's hit list.
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{bail, Result};
 
 use super::wordfinder::{word_finder, RpsInitHsp, RpsWordParams, RpsWordScratch};
 use super::ProfileSlice;
@@ -12,6 +12,7 @@ use crate::algorithm::blastn::interval_tree::{BlastIntervalTree, TreeHsp};
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHspList};
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
+use crate::algorithm::common::hard_chunk_scan::chunk_merge_undefined_refusal_of;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::gapalign::{
     pssm_get_start_for_gapped_alignment, pssm_score_only_gapped_alignment, PssmGapScratch,
@@ -133,7 +134,9 @@ pub(crate) fn scan_length(length: usize) -> usize {
 /// HSPs sorted by score, at chunk positions); the HSPs move by the chunk's first letter
 /// (`Blast_HSPListAdjustOffsets`) and join `merged` (`Blast_HSPListsMerge` with the chunk's
 /// overlap, 0 for the first chunk; `hsp_num_max` `INT4_MAX`, gapped: `core::blast_hits::
-/// merge_subject_chunk_hsps`). `merged` ends sorted by score; `incoming` is a buffer.
+/// merge_subject_chunk_hsps`). `merged` ends sorted by score; `incoming` is a buffer. A merge
+/// whose score NCBI leaves undefined is LOSAT's refusal of the frame
+/// (`common::hard_chunk_scan::chunk_merge_undefined_refusal_of`).
 pub(crate) fn merge_context_chunks(
     subject_len: usize,
     merged: &mut Vec<BlastpPreliminaryHsp>,
@@ -164,11 +167,7 @@ pub(crate) fn merge_context_chunks(
             true,
             score_compare,
         )
-        .map_err(|_| {
-            anyhow!(
-                "a query whose frame {frame} has gapped alignments across the overlap of its chunks of {MAX_DBSEQ_LEN} letters whose merged score is undefined in NCBI BLAST+ 2.17.0 (a query-length sum of 0 or a scaled score out of range) is not supported by LOSAT's {program}"
-            )
-        })?;
+        .map_err(|_| chunk_merge_undefined_refusal_of(&format!("query frame {frame}"), program))?;
     }
     Ok(())
 }

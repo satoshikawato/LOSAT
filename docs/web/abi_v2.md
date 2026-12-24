@@ -377,7 +377,8 @@ the WASI imports.
   lists, as `-outfmt 11` does, in the search of the argv's own `-outfmt 18` (whose lists are uncut too) or in a search
   of its own. At rounds, an archive that shares a search stops where its own run may differ from it (or, in the search
   of `-outfmt 18` where the rule refuses, before round 1: `BlastpArgs::archive_share`), and its run alone writes the
-  rest of it after that search (`api::archive_rerun`; line WUX's D-M2097-2, 2026-12-17). Without
+  rest of it after that search (`api::alone`'s `joined_ends` and `rerun_archives`; line WUX's D-M2097-2, 2026-12-17).
+  Without
   `-num_descriptions` and `-num_alignments`, and outside those `psiblast` formats, this is the one search of
   today. A search whose streams have all failed alone (above) ends there in every program, as the CLI run of
   each of those streams ends at its refusal: the run shows those streams' refusals rather than a later query

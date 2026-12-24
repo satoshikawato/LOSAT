@@ -10,12 +10,12 @@
 //! rows of a missing lookup file beside a `.ptf` or `.ntf` without its table (NCBI reads that
 //! first, and names it with its extension); `blastdbcmd -tax_info` and `-metadata` of an alias
 //! with an OID range (`tfe_pr`), which read the `.pot`; and a `.pto`, `.pot` or `.pos` list that
-//! runs past the end of the file into its last page, which NCBI reads as zeros. The expected bytes and exit statuses are NCBI BLAST+ 2.17.0's, run as a user that is
-//! not the superuser (tests/seqdb/expected/unreadable_files.tsv, frozen from the probes of D18
-//! and, for the missing lookup files and the rest of the rows above, from the official Linux x64
-//! build run on these sets as `prepare` and `run` make them, 2026-12-24 and 2026-12-25); NCBI is
-//! not run here. A superuser reads a file of
-//! mode 000, so there the rows of mode 000 are not compared.
+//! runs past the end of the file into its last page, which NCBI reads as zeros. The expected
+//! bytes and exit statuses are NCBI BLAST+ 2.17.0's, run as a user that is not the superuser
+//! (tests/seqdb/expected/unreadable_files.tsv, frozen from the probes of D18 and, for the missing
+//! lookup files and the rest of the rows above, from the official Linux x64 build run on these
+//! sets as `prepare` and `run` make them, 2026-12-24 and 2026-12-25); NCBI is not run here. A
+//! superuser reads a file of mode 000, so there the rows of mode 000 are not compared.
 #![cfg(unix)]
 
 use std::fs;

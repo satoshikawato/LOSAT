@@ -179,6 +179,7 @@ impl DbFile {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:739-740
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:890-892
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1238
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1484-1487
     // NCBI maps the lookup files of a version 5 database (`.pos`/`.nos`, `.pot`/`.not`,
     // `.pto`/`.nto`) and a seqid list file with `CMemoryFile` itself, outside the reader's atlas,
     // so `CMemoryFile`'s exception reaches the program as it is: the search programs write
@@ -191,9 +192,11 @@ impl DbFile {
     // tests/seqdb/expected/unreadable_files.tsv); it then opens and maps the file (NCBI BLAST+
     // 2.17.0 with a lookup file without read permission, or its `open()` or `mmap()` made to
     // fail, EMFILE included: line WQA D18 probes 5-7, 2026-11-21). The mapping holds the whole
-    // file from offset 0, so NCBI's reads of these files, which it does not bound by the file's
-    // length, read zeros after its end to the end of its last page, and past the mapping after
-    // that, where LOSAT refuses: the file is read so (`DbFile::zero_pad_last_page`; NCBI BLAST+
+    // file from offset 0, so NCBI's reads of the lookup files (the lists `tax_files` reads), which
+    // it does not bound by the file's length, read zeros after its end to the end of its last
+    // page, and past the mapping after that, where LOSAT refuses: a lookup file is read so
+    // (`DbFile::zero_pad_last_page`; a seqid list file is read to its length, as NCBI bounds its
+    // text form by the file's size; NCBI BLAST+
     // 2.17.0 with a `.pto`, `.pot` or `.pos` list that runs past the end of the file into its
     // last page: tests/seqdb/expected/unreadable_files.tsv).
     /// Opens `path` as NCBI's `CMemoryFile` maps a file that NCBI maps outside the reader's atlas:

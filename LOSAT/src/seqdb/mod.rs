@@ -1246,6 +1246,16 @@ pub fn db_argument_name_bytes(value: &[u8]) -> &[u8] {
     crate::ncbi_str::truncate_spaces(value)
 }
 
+/// A run's state of NCBI's warning of a UTF8String header that the order of its posts and loads
+/// decides, kept apart from the database's for another run of the same search
+/// ([`SeqDb::swap_utf8_run`]): a new run's is all false.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Utf8RunState {
+    posted: bool,
+    claimed: bool,
+    ended: bool,
+}
+
 /// A contiguous range of sequences inside one volume, as planned by
 /// [`SeqDb::next_block`] and read by [`SeqDb::read_block`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -5056,6 +5066,18 @@ impl SeqDb {
             .store(false, std::sync::atomic::Ordering::Relaxed);
         self.scope_utf8_ended
             .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Swaps the run's state of NCBI's warning of a UTF8String header that the order of its posts
+    /// and loads decides (`take_utf8_post`, `claim_utf8_post`, `end_scope_utf8_loads`) with
+    /// `state`: the state of another run of the same search, NCBI's run alone of the formats of
+    /// another answer (`algorithm::common::database::TaxdbRun::as_answer_run`). What a reader met
+    /// (`note_scope_utf8`) is the search's and stays.
+    pub fn swap_utf8_run(&self, state: &mut Utf8RunState) {
+        use std::sync::atomic::Ordering::Relaxed;
+        state.posted = self.utf8_posted.swap(state.posted, Relaxed);
+        state.claimed = self.utf8_claimed.swap(state.claimed, Relaxed);
+        state.ended = self.scope_utf8_ended.swap(state.ended, Relaxed);
     }
 
     /// Notes that a reader read a title that holds a byte outside ' ' ..= '~' (a reported

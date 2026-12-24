@@ -709,6 +709,19 @@ impl LazyTaxDb {
         self.again.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Whether the run of this handle has handed over the texts of opening, swapped with `handed`,
+    /// that of another run of the same search (NCBI's run alone of the formats of another answer,
+    /// `algorithm::common::database::TaxdbRun::as_answer_run`): from here on the next call hands
+    /// them over unless `handed`. Before the database is opened no run has handed them, and the
+    /// open hands them over itself.
+    pub fn swap_handed(&self, handed: bool) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        let opened = self.db.get().is_some();
+        let was = opened && !self.again.load(Relaxed);
+        self.again.store(opened && !handed, Relaxed);
+        was
+    }
+
     /// Opens the database if no call has (`CTaxDBFileInfo`, at the first `GetTaxNames`) and returns
     /// the `ERR_POST` texts of opening when this call opened it, none when it was open already.
     /// An open that was refused is the same error on every call.

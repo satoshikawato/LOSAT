@@ -816,9 +816,10 @@ pub(super) struct ReportedPrefetch {
     /// but where a run of the BLAST archive alone prefetches too (`archive_prefetches`).
     pub(super) posts: Vec<(usize, crate::report::diag_log::Posts)>,
     /// The posts of each batch's prefetch of the other answer of NCBI's `s_PreFetchSeqs`, by the
-    /// batch's first query (`other_answer_prefetch_posts`), which only a later format whose
-    /// batches prefetch by that answer writes (`query_warnings::with_other_answer`).
-    pub(super) other_posts: Vec<(usize, crate::report::diag_log::Posts)>,
+    /// batch's first query (`other_answer_prefetch_posts`), of each throw answer whose formats
+    /// prefetch by it (by the answer's index, each its own run alone), which only a later format
+    /// of that answer writes (`query_warnings::with_other_answer`).
+    pub(super) other_posts: Vec<(usize, Vec<(usize, crate::report::diag_log::Posts)>)>,
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-277
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
     /// Whether a run of the BLAST archive alone prefetches the batches too, and so makes the posts
@@ -2060,20 +2061,24 @@ pub(super) fn prefetch_reported_subjects(
                 .collect()
         },
     );
-    // The prefetch posts of the formats whose batches prefetch by the other answer, as their run
-    // alone makes them, up to their batch whose prefetch stops (`other_call_reads`).
-    let other_posts = match (
-        other_reads.as_ref(),
-        answers.answers().iter().position(|answer| answer.by_other),
-    ) {
-        (Some(other), Some(answer)) => other_answer_prefetch_posts(
-            prep,
-            (other, &walks[answer]),
-            &batch_seq_aligns,
-            reports_unchanged_by_load_throws,
-        )?,
-        _ => Vec::new(),
-    };
+    // The prefetch posts of the formats whose batches prefetch by the other answer, as the run
+    // alone of each throw answer of them makes them, up to its batch whose prefetch stops
+    // (`other_call_reads`): each in that run's own state of the lookups and posts
+    // (`TaxdbRun::as_answer_run`; line WQA's walk F2, piece (d), open points 2 and 3).
+    let mut other_posts = Vec::new();
+    if let (Some(other), Some(database)) = (other_reads.as_ref(), database) {
+        for (answer, _) in (answers.answers().iter().enumerate()).filter(|(_, of)| of.by_other) {
+            let posts = database.as_answer_run(answer, || {
+                other_answer_prefetch_posts(
+                    prep,
+                    (other, &walks[answer]),
+                    &batch_seq_aligns,
+                    reports_unchanged_by_load_throws,
+                )
+            })?;
+            other_posts.push((answer, posts));
+        }
+    }
     Ok(ReportedPrefetch {
         subject_reads,
         title_posts,

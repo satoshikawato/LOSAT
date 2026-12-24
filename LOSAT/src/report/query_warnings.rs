@@ -40,10 +40,10 @@ pub struct QueryWarnings<'a> {
     /// the texts of the first format's reads among `later`'s posts and the reads of the subjects
     /// one by one (`with_own_lines`, `with_subject_reads`), as its own run makes them.
     own_reads: Option<std::sync::Arc<LoadTexts>>,
-    /// Whether that later format's batches prefetch by the other answer of NCBI's
-    /// `s_PreFetchSeqs` than the call's first format's (`with_own_lines`): its own reads' texts
-    /// are that answer's (`Posts::other_answer`), not the first format's.
-    own_by_other: bool,
+    /// The throw answer of that later format where its batches prefetch by the other answer of
+    /// NCBI's `s_PreFetchSeqs` than the call's first format's (`with_own_lines`): its own reads'
+    /// texts are that answer's (`Posts::other_answer`), not the first format's.
+    own_by_other: Option<usize>,
     /// The format's receiver of the posts that the BLAST archive's writer makes while it writes
     /// the archive (`with_archive_posts`), `None`: `sink`.
     archive_posts: Option<&'a mut Vec<u8>>,
@@ -1510,7 +1510,7 @@ impl<'a> QueryWarnings<'a> {
             later: None,
             later_results: true,
             own_reads: None,
-            own_by_other: false,
+            own_by_other: None,
             archive_posts: None,
             shared_posts: None,
             html_posts: None,
@@ -1628,13 +1628,14 @@ impl<'a> QueryWarnings<'a> {
     /// reads among them (`Posts::write_own`, in a ledger of this format's own, which its reads
     /// one by one take too, `with_subject_reads`; line WQA's walk F2, plan C' and open point (ii),
     /// 2026-12-24). Where the format's batches prefetch by the other answer of NCBI's
-    /// `s_PreFetchSeqs` (`by_other`, `common::database::FormatBatches::by_other`), the texts of
-    /// that answer's reads instead (`Posts::other_answer`; piece (d)).
+    /// `s_PreFetchSeqs` (`by_other`: the format's throw answer,
+    /// `common::database::FormatBatches::by_other`), the texts of that answer's reads instead
+    /// (`Posts::other_answer`; piece (d)).
     pub(crate) fn with_own_lines(
         mut self,
         posts: &'a [Posts],
         results: bool,
-        (reads, by_other): (bool, bool),
+        (reads, by_other): (bool, Option<usize>),
     ) -> Self {
         if results || reads {
             self.later = Some((posts, None));
@@ -2047,10 +2048,10 @@ pub fn query_posts(
 /// batches of a later format that prefetches where the call's first format does not,
 /// `common::database::FormatBatches::by_other`), each at the front of its query's posts, before
 /// the query's result warnings, where that format's own run makes them (`Posts::other_answer`,
-/// which only such a format's own lines write, `Posts::write_own`). A prefetch whose batch starts
-/// after the last query's posts goes with that query (line WQA's walk F2, open point (ii), piece
-/// (d), 2026-12-24).
-pub fn with_other_answer(posts: &mut Vec<Posts>, mut other: Vec<(usize, Posts)>) {
+/// which only such a format's own lines write, `Posts::write_own`), of the throw answer `answer`
+/// whose formats' run alone makes them. A prefetch whose batch starts after the last query's
+/// posts goes with that query (line WQA's walk F2, open point (ii), piece (d), 2026-12-24).
+pub fn with_other_answer(posts: &mut Vec<Posts>, answer: usize, mut other: Vec<(usize, Posts)>) {
     other.retain(|(_, prefetch)| !prefetch.is_empty());
     if other.is_empty() {
         return;
@@ -2059,7 +2060,7 @@ pub fn with_other_answer(posts: &mut Vec<Posts>, mut other: Vec<(usize, Posts)>)
     let last = posts.len().saturating_sub(1);
     let mut fronts: Vec<Posts> = vec![Posts::new(); posts.len().max(1)];
     for (first, prefetch) in other {
-        fronts[first.min(last)].other_answer(&prefetch);
+        fronts[first.min(last)].other_answer(answer, &prefetch);
     }
     if posts.is_empty() {
         posts.push(Posts::new());

@@ -62,10 +62,12 @@ enum Post {
     /// The texts of the reads of the subjects that a later format makes in its own run where its
     /// batches prefetch by the other answer of NCBI's `s_PreFetchSeqs` than the call's first
     /// format's (`Posts::other_answer`, `common::database::FormatBatches::by_other`): that
-    /// answer's batch prefetch posts. Only such a format's own lines write them
-    /// (`Posts::write_own` with `by_other`); they show nothing on the diagnostics, which are the
-    /// first format's answer's (line WQA's walk F2, open point (ii), piece (d), 2026-12-24).
-    OtherAnswer(Posts),
+    /// answer's batch prefetch posts, of the throw answer (by its index among the call's answers,
+    /// `report::db_subject::FormatAnswers`) whose formats make them in their run alone. Only such
+    /// a format's own lines write them (`Posts::write_own` with `by_other`); they show nothing on
+    /// the diagnostics, which are the first format's answer's (line WQA's walk F2, open point
+    /// (ii), piece (d), 2026-12-24; open point 3: one run alone per such answer).
+    OtherAnswer(usize, Posts),
     /// The place of a file that NCBI saves among the posts (`Posts::save`).
     Save(SaveMark),
 }
@@ -316,7 +318,7 @@ impl Posts {
                 | Post::Loads(_)
                 | Post::Later(_)
                 | Post::Result(_)
-                | Post::OtherAnswer(_)
+                | Post::OtherAnswer(..)
                 | Post::Cerr(_)
                 | Post::Save(_) => self.0.push(post.clone()),
             }
@@ -354,7 +356,7 @@ impl Posts {
                 | Post::Later(_)
                 | Post::Result(_)
                 // Placed where the later format writes them (`write_own`), in its own ledger.
-                | Post::OtherAnswer(_)
+                | Post::OtherAnswer(..)
                 | Post::Cerr(_)
                 | Post::Save(_) => posts.0.push(post.clone()),
             }
@@ -373,14 +375,15 @@ impl Posts {
     /// later lines repeat. None of the search's posts that the run of every format writes. The
     /// model of a later format whose run reads the subjects as the first format's does (line
     /// WQA's walk F2, open point (ii), 2026-12-24). A format whose batches prefetch by the other
-    /// answer of NCBI's `s_PreFetchSeqs` (`by_other`) reads none of the first format's reads: it
-    /// writes, in that ledger, the texts of that answer's reads instead (`Post::OtherAnswer`),
-    /// and the first format's own posts only place the later lines (piece (d)).
+    /// answer of NCBI's `s_PreFetchSeqs` (`by_other`: its throw answer) reads none of the first
+    /// format's reads: it writes, in that ledger, the texts of its answer's reads instead
+    /// (`Post::OtherAnswer` of that answer), and the first format's own posts only place the
+    /// later lines (piece (d)).
     pub(crate) fn write_own(
         &self,
         reads: Option<&std::sync::Arc<crate::report::query_warnings::LoadTexts>>,
         results: bool,
-        by_other: bool,
+        by_other: Option<usize>,
         sink: &mut dyn std::io::Write,
     ) -> std::io::Result<()> {
         let later: Vec<u8> = match results {
@@ -393,12 +396,14 @@ impl Posts {
             sink,
         };
         // The ledger of the first format's reads' texts where this format reads as it does.
-        let first_reads = reads.filter(|_| !by_other);
+        let first_reads = reads.filter(|_| by_other.is_none());
         for post in &self.0 {
             match post {
                 Post::Later(_) => own.later()?,
                 Post::FirstFormat(posts) => posts.write_reads(first_reads, &mut own)?,
-                Post::OtherAnswer(posts) if by_other => posts.write_reads(reads, &mut own)?,
+                Post::OtherAnswer(answer, posts) if by_other == Some(*answer) => {
+                    posts.write_reads(reads, &mut own)?
+                }
                 _ => {}
             }
         }
@@ -406,15 +411,16 @@ impl Posts {
     }
 
     /// Adds `posts`, the texts of the reads that the other answer of NCBI's `s_PreFetchSeqs` makes
-    /// (`Post::OtherAnswer`): a batch's prefetch posts of a later format whose batches prefetch by
-    /// that answer, where the call's first format does not prefetch.
-    pub fn other_answer(&mut self, posts: &Posts) {
+    /// (`Post::OtherAnswer`): a batch's prefetch posts of the later formats of the throw answer
+    /// `answer` whose batches prefetch by that answer, where the call's first format does not
+    /// prefetch.
+    pub fn other_answer(&mut self, answer: usize, posts: &Posts) {
         if posts.is_empty() {
             return;
         }
         match self.0.last_mut() {
-            Some(Post::OtherAnswer(last)) => last.append(posts),
-            _ => self.0.push(Post::OtherAnswer(posts.clone())),
+            Some(Post::OtherAnswer(of, last)) if *of == answer => last.append(posts),
+            _ => self.0.push(Post::OtherAnswer(answer, posts.clone())),
         }
     }
 
@@ -456,7 +462,7 @@ impl Posts {
                     Post::Request(_)
                     | Post::Save(_)
                     | Post::Later(_)
-                    | Post::OtherAnswer(_)
+                    | Post::OtherAnswer(..)
                     | Post::Lines(_)
                     | Post::Whole { .. }
                     | Post::Cerr(_)
@@ -490,7 +496,7 @@ impl Posts {
     /// them can make one: `placed` first where it decides).
     pub fn has_text(&self) -> bool {
         self.0.iter().any(|post| match post {
-            Post::Request(_) | Post::Later(_) | Post::OtherAnswer(_) | Post::Save(_) => false,
+            Post::Request(_) | Post::Later(_) | Post::OtherAnswer(..) | Post::Save(_) => false,
             Post::Loads(reads) => reads
                 .iter()
                 .any(|read| !read.text.is_empty() || read.load.is_some()),
@@ -515,7 +521,7 @@ impl Posts {
                 Post::Replaced(posts) => posts.extend_text(&mut text),
                 Post::FirstFormat(posts) => text.extend(posts.text()),
                 Post::Loads(reads) => text.extend(reads.iter().flat_map(|read| read.placed())),
-                Post::Request(_) | Post::Later(_) | Post::OtherAnswer(_) | Post::Save(_) => {}
+                Post::Request(_) | Post::Later(_) | Post::OtherAnswer(..) | Post::Save(_) => {}
             }
         }
         text
@@ -571,7 +577,7 @@ impl Posts {
                         .release_through(mark.first, diagnostics, archive)?
                 }
                 // Neither is the diagnostics' (`later`, `other_answer`).
-                (Post::Later(_) | Post::OtherAnswer(_), _) => {}
+                (Post::Later(_) | Post::OtherAnswer(..), _) => {}
                 (Post::Save(SaveMark(save)), _) => {
                     let save = save
                         .lock()

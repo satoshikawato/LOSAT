@@ -15372,7 +15372,9 @@ fn report_call(
     }
     // The batch prefetch posts of the other answer of `s_PreFetchSeqs`, which only a later
     // format whose batches prefetch by it writes (`LaterLines::Own`'s `by_other`).
-    crate::report::query_warnings::with_other_answer(&mut query_posts, prefetched.other_posts);
+    for (answer, posts) in prefetched.other_posts {
+        crate::report::query_warnings::with_other_answer(&mut query_posts, answer, posts);
+    }
     let mut warning_lines: Option<&[crate::report::diag_log::Posts]> = Some(&query_posts);
     // Every structured format of the call is XML2 or JSON: none writes the report that a
     // `-subject` document holds back (`blast_xml::write_blastp_xml`).
@@ -15561,9 +15563,12 @@ fn report_call(
         let shared_posts = std::cell::Cell::new(false);
         let received = receivers.received();
         // A later format whose batches prefetch by the other answer of NCBI's `s_PreFetchSeqs`
-        // writes that answer's reads' texts (`ReportedPrefetch::other_posts`), not the first's.
-        let by_other =
-            prefetched.answers.answers()[prefetched.answers.answer_of(format_index)].by_other;
+        // writes its throw answer's reads' texts (`ReportedPrefetch::other_posts`), not the
+        // first's.
+        let answer = prefetched.answers.answer_of(format_index);
+        let by_other = prefetched.answers.answers()[answer]
+            .by_other
+            .then_some(answer);
         let (mut stderr, later_lines) = receivers.stderr(
             &mut *outputs.diagnostics,
             (outfmt == BlastpReport::Archive, by_other),
@@ -15605,7 +15610,7 @@ fn report_call(
                     .with_held_arrivals(&prefetched.held_arrivals),
                 // The first format's reads one by one are not those of a format whose batches
                 // prefetch by the other answer.
-                (None, true) if !by_other => {
+                (None, true) if by_other.is_none() => {
                     warnings.with_subject_reads(prefetched.subject_reads.queries())
                 }
                 (None, _) => warnings,

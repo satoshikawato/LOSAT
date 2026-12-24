@@ -591,6 +591,13 @@ impl BlastpDatabase {
         self.taxdb.found(&self.db)
     }
 
+    /// `model` in the state of NCBI's run alone of the formats of the throw answer `answer`, which
+    /// prefetch by the other answer of `s_PreFetchSeqs` than the call's first format
+    /// (`shared::TaxdbRun::as_answer_run`).
+    pub(super) fn as_answer_run<T>(&self, answer: usize, model: impl FnOnce() -> T) -> T {
+        self.taxdb.as_answer_run(&self.db, answer, model)
+    }
+
     /// Takes `main`'s taxonomy database handle for this database's lookups
     /// (`shared::TaxdbRun::share_taxdb_of`): deltablast's domain database shares `-db`'s, as
     /// NCBI's process has one.

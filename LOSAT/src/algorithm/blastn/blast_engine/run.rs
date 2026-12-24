@@ -6105,7 +6105,7 @@ fn post_process_hits_and_write(
         let received = receivers.received();
         let (mut stderr, later_lines) = receivers.stderr(
             &mut *outputs.diagnostics,
-            (output_format == BlastnOutputFormat::Archive, false),
+            (output_format == BlastnOutputFormat::Archive, None),
             &shared_posts,
         );
         // NCBI's posts of each read of a subject's definition line by a table's rows or the

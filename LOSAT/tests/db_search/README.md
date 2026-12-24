@@ -3788,8 +3788,17 @@ before the profile files (probes in `blastdb-ids-20261021/R/ad124/inv/pig/`).
 A domain record whose header NCBI cannot read (line PS item PS-DL-DMGHDR; rows `db.dlz.hd.*`): `hd/title/dg2`, `hd/cut/dg2`
 and `hd/eof/dg2` are copies of `dg2` (version 4) whose header record of OID 2 (`lcl|888 ^A gi|888`, which the domain loader
 finds first for the `-db pg2` hit `gi|888`) is edited by `t5/make_t5.py`'s `HEADER_EDITS` `title` (a `CSerialException`),
-`cut` (a `CSerialException` `eEOF`) and `eof` (a `CEofException`), written by `python3 tests/db_search/dlz/make_dlz_hd.py`
-from `LOSAT/` (no NCBI program: copy and patch; every other file is `dg2`'s bytes). `zq2.faa` is `zq.faa`'s query and a
+`cut` (a `CSerialException` `eEOF`) and `eof` (a `CEofException`), written by `python3 tests/db_search/dlz/make_dlz_hd.py
+NCBI_BIN` from `LOSAT/` (copied and patched, with no NCBI program; every other file is `dg2`'s bytes). The same script makes,
+with NCBI 2.17.0's makeblastdb in `NCBI_BIN` (`-parse_seqids -blastdb_version 4 -title <name>`), the `-db` databases `hd/hf`
+and `hd/hl` from `hd/hf.faa` and `hd/hl.faa`, which it writes: one sequence `gi|999` whose second definition line holds
+`gi|888` (`gi|999 main protein 9 ^A gi|888 held line`), of `zq.faa`'s 24 letters in `hf` (ranked before `pg2`'s `gi|888`)
+and their first 16 in `hl` (ranked after it). Listed after `pg2` (`-db "tests/db_search/dlz/pg2 tests/db_search/dlz/hd/hf"`),
+the scope asks the domain loader for `gi|888` before any place of `-db`'s: with `hf` the load of `gi|888` still throws after
+the load of `gi|999` (outfmt 7 `gi|999 0` for `gi|888`'s row, outfmt 0 the description `gi|888 Unknown` and its alignment
+skipped with `no longer exists in database`, exit status 0; `db.dlz.hd.hf.it2.*`), and with `hl` the prefetch that the
+domain loader ends loads no `-db` sequence (outfmt 7 `Unknown 0` first and `gi|999 16` last, outfmt 0 ends at `gi|888`'s
+alignment with `Error:` and exit status 255; `db.dlz.hd.hl.it2.*`). `zq2.faa` is `zq.faa`'s query and a
 copy of its letters as `lcl|zzq2` (`db.dlz.hd.t.b2.it1.7s`: two queries in one batch). With `-show_domain_hits` the scope
 asks the domain loader first, whose header read throws for `gi|888` at every ask: NCBI's prefetch catches it with
 `Warning: [deltablast] Error pre-fetching sequence data`, outfmt 7 writes `gi|888 Unknown 0`, outfmt 5 `Hit_def` Unknown and

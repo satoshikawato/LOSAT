@@ -1453,7 +1453,8 @@ impl QueryBinds {
     /// The query whose length the `catch` of a conflicting lookup of `id` gives, if its lookup
     /// conflicts.
     fn conflict(&self, id: &ParsedSeqId) -> Option<usize> {
-        self.answer(id).and_then(|(at, conflict)| conflict.then_some(at))
+        self.answer(id)
+            .and_then(|(at, conflict)| conflict.then_some(at))
     }
 }
 

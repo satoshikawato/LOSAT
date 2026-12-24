@@ -1099,24 +1099,30 @@ impl Document {
             None => request_queries.bioseqs(),
         };
         // The Seq-ids of the object's lookups: of its queries and its Seq-aligns (`lookup_ids`),
-        // and the held reports' queries and Seq-aligns; the earlier objects' query Bioseqs that they find
-        // (with the held reports' queries) and the query data sources of those and of the
-        // object's own query Bioseqs ([`ScopeSources`]).
+        // and the held reports' queries and Seq-aligns (`held_lookups`); the earlier objects'
+        // query Bioseqs that they find (with the held reports' queries) and the query data
+        // sources of those and of the object's own query Bioseqs ([`ScopeSources`]).
         let mut lookup_ids: Vec<&ParsedSeqId> = Vec::new();
         let earlier_found = if self.obj1_queries.is_some() {
             lookup_ids.extend(request_queries.bioseqs().iter().flat_map(|b| b.ids()));
             lookup_ids.extend(request_queries.seq_locs().filter_map(seq_loc_id));
             align_ids(alignments, !self.head.formatter.gapped, &mut lookup_ids);
             let (held_ids, held_at) = held_lookups(&self.held_iters);
-            let held_ids = held_ids.into_iter().chain(held_query_ids(&self.held_iters));
-            self.earlier.found(lookup_ids.iter().copied().chain(held_ids), held_at)
+            self.earlier
+                .found(lookup_ids.iter().copied().chain(held_ids), held_at)
         } else {
             EarlierFound::default()
         };
         let earlier = earlier_found.queries(&obj1_bioseqs);
         let query_sources = (is_xml2 && self.obj1_queries.is_some()).then(|| {
             let ranks = args.run.loaders.object_ranks().unwrap_or_default();
-            ScopeSources::new(&self.earlier, &earlier, &own_bioseqs.bioseqs, own_bioseqs.base, ranks)
+            ScopeSources::new(
+                &self.earlier,
+                &earlier,
+                &own_bioseqs.bioseqs,
+                own_bioseqs.base,
+                ranks,
+            )
         });
         // XML2/JSON: the prefetch's bulk lookup binds the query data sources' Seq-ids that it
         // asks, before the flush and the object's reports read them (`ScopeBindings`).
@@ -1125,8 +1131,12 @@ impl Document {
             .filter(|&runs| runs)
             .and_then(|_| prefetch_handles(sets, alignments, STRUCTURED_FORMATS));
         if let Some((_, ids)) = prefetch_ids {
-            let scope =
-                QueryScope::new(query_sources.as_ref(), &self.scope_ids, &self.bindings.queries, None);
+            let scope = QueryScope::new(
+                query_sources.as_ref(),
+                &self.scope_ids,
+                &self.bindings.queries,
+                None,
+            );
             let binds = (self.bindings).prefetch_binds(ids, &scope);
             self.bindings.bind(binds);
         }
@@ -1134,8 +1144,12 @@ impl Document {
         Self::held_identities(&mut self.held_iters, &self.head, &rebound, &earlier)?;
         // The handles kept for the `-subject` Bioseqs are this object's prefetch's too: the
         // scope's rule is given them after the prefetch (`QueryScope::subject_kept`).
-        let mut query_scope =
-            QueryScope::new(query_sources.as_ref(), &self.scope_ids, &self.bindings.queries, None);
+        let mut query_scope = QueryScope::new(
+            query_sources.as_ref(),
+            &self.scope_ids,
+            &self.bindings.queries,
+            None,
+        );
         let mut aligns = PrefetchAligns {
             sets,
             alignments,
@@ -1303,21 +1317,12 @@ impl Document {
             }
         };
         // XML2/JSON: the scope's query data sources answer as the document's one scope binds them
-        // (`ScopeBindings`, `QueryScope::binds`): each query of it at its place in the store.
-        if is_xml2 && self.obj1_queries.is_some() {
-            let positions: Vec<Option<usize>> = (queries.iter())
-                .map(|entry| {
-                    let bioseq = entry.bioseq().filter(|_| entry.location().is_none())?;
-                    earlier.at(bioseq).or_else(|| own_bioseqs.at(bioseq))
-                })
-                .collect();
-            let (held_ids, _) = held_lookups(&self.held_iters);
-            let held_ids = held_ids.into_iter().chain(held_query_ids(&self.held_iters));
-            let ids = lookup_ids.iter().copied().chain(held_ids);
-            scope.bind_queries(query_scope.binds(&queries, &positions, ids));
-        }
-        // The rows' lookups of the `-subject` Bioseqs read the object's scope (`aligns.kept`).
-        scope.replay_subjects(&aligns, STRUCTURED_FORMATS)?;
+        // (`QueryScope::binds`); the rows' lookups of the `-subject` Bioseqs read the object's
+        // scope (`aligns.kept`).
+        let (held_ids, _) = held_lookups(&self.held_iters);
+        let ids = lookup_ids.iter().copied().chain(held_ids);
+        let places = (&earlier, Some(&own_bioseqs));
+        bind_and_replay(&mut scope, &query_scope, &queries, places, ids, &aligns)?;
         // XML2/JSON's one scope keeps the answers of the prefetch's lookups and of the rows of
         // the reports held past their objects that this object flushes (`ScopeBindings`,
         // `PrefetchAligns::held`).
@@ -1952,8 +1957,8 @@ impl Document {
         let is_xml2 = self.writer.is_xml2();
         let holds_back = self.writer.holds_back();
 
-        for q_idx in 0..self.stale_queries.len() {
-            if holds_back {
+        if holds_back {
+            for q_idx in 0..self.stale_queries.len() {
                 if ends_held(&self.held_iters, self.stale_queries[q_idx].result_id()) {
                     self.flush_at_error(run, output, diag)?;
                 }
@@ -1962,11 +1967,42 @@ impl Document {
                 let (searched, empty) = (ResultSet::Searched, HeldSet::Empty);
                 let report = HeldReport::new(q_stale, obj_stats, Vec::new(), searched, empty);
                 self.held_iters.push(report);
-                continue;
             }
-            let q_stale = &self.stale_queries[q_idx];
+            if last && !self.held_iters.is_empty() {
+                // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:489-491
+                // The archive's last object: `PrintEpilog` flushes the held report in the scope
+                // that the re-add left.
+                self.flush_at_error(run, output, diag)?;
+            }
+            return Ok(());
+        }
+        // XML2/JSON: the query data sources of the one scope that the lookups of the queries'
+        // Seq-ids read (`ScopeSources`, of the earlier query Bioseqs that they find; an Error
+        // object adds no query scope of its own).
+        let one_scope = is_xml2 && self.obj1_queries.is_some();
+        let obj1_bioseqs = match &self.obj1_queries {
+            Some(queries) if one_scope => {
+                self.earlier.index_obj1(Some(queries));
+                queries.bioseqs()
+            }
+            _ => Vec::new(),
+        };
+        let stale_ids = (self.stale_queries.iter())
+            .filter(|query| query.location.is_none())
+            .filter_map(|query| query.seq_id.as_ref());
+        let found = if one_scope {
+            self.earlier.found(stale_ids, Vec::new())
+        } else {
+            EarlierFound::default()
+        };
+        let earlier = found.queries(&obj1_bioseqs);
+        let sources = one_scope.then(|| {
+            let ranks = run.loaders.object_ranks().unwrap_or_default();
+            ScopeSources::new(&self.earlier, &earlier, &[], self.earlier.len(), ranks)
+        });
+        for (q_idx, q_stale) in self.stale_queries.iter().enumerate() {
             let query_scope = QueryScope::new(
-                None,
+                sources.as_ref(),
                 &self.scope_ids,
                 &self.bindings.queries,
                 self.bindings.kept(),
@@ -2008,12 +2044,6 @@ impl Document {
             hit_posts.document(doc_posts);
             flush_hit_posts(&self.buf, &hit_posts, q_idx, serial_end, output, diag)?;
         }
-        if last && !self.held_iters.is_empty() {
-            // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:489-491
-            // The archive's last object: `PrintEpilog` flushes the held report in the scope
-            // that the re-add left.
-            self.flush_at_error(run, output, diag)?;
-        }
         Ok(())
     }
 
@@ -2027,16 +2057,30 @@ impl Document {
         diag: &mut Diag,
     ) -> Result<()> {
         self.earlier.index_obj1(self.obj1_queries.as_ref());
+        let reports = std::mem::take(&mut self.held_iters);
+        // The earlier query Bioseqs that the held reports' lookups find, and the query data
+        // sources of the one scope (`ScopeSources`; an Error object adds no query scope of its
+        // own), which the flush's lookups and its reports' queries read.
+        let obj1_bioseqs = (self.obj1_queries.as_ref())
+            .map(Queries::bioseqs)
+            .unwrap_or_default();
+        let (held_ids, held_at) = held_lookups(&reports);
+        let found = self.earlier.found(held_ids, held_at);
+        let earlier = found.queries(&obj1_bioseqs);
+        let sources = (self.writer.is_xml2() && self.obj1_queries.is_some()).then(|| {
+            let ranks = run.loaders.object_ranks().unwrap_or_default();
+            ScopeSources::new(&self.earlier, &earlier, &[], self.earlier.len(), ranks)
+        });
         let made = made_at_error(
-            std::mem::take(&mut self.held_iters),
+            reports,
             &self.head,
-            (self.obj1_queries.as_ref(), &self.earlier),
+            (&earlier, sources.as_ref(), &self.scope_ids),
             &mut self.bindings,
             &mut self.subject_ties,
             run,
         )?;
         let query_scope = QueryScope::new(
-            None,
+            sources.as_ref(),
             &self.scope_ids,
             &self.bindings.queries,
             self.bindings.kept(),
@@ -2274,7 +2318,11 @@ impl ScopeBindings {
     /// The handle of `id` and the own keys of `id`, where the scope binds nothing for it yet: no
     /// answer kept for it (of the `-subject` Bioseqs, or a query binding) and object 1 does not
     /// answer it.
-    fn unbound(&self, id: &ParsedSeqId, scope: &QueryScope<'_, '_>) -> Option<(ScopeHandle, OwnKeys)> {
+    fn unbound(
+        &self,
+        id: &ParsedSeqId,
+        scope: &QueryScope<'_, '_>,
+    ) -> Option<(ScopeHandle, OwnKeys)> {
         let found = FoundKey::of(id)?;
         let key = ScopeHandle::of_found(id, &found);
         if self.queries.contains_key(&key) || self.answers.contains(&found) {
@@ -2446,19 +2494,22 @@ impl<'a, 'k> QueryScope<'a, 'k> {
         if self.sources.is_none() {
             return binds;
         }
+        // Each handle once: the ids of one handle find the same.
         let mut seen: FxHashSet<ScopeHandle> = FxHashSet::default();
         for id in ids {
+            let Some(key) = ScopeHandle::of(id) else {
+                continue;
+            };
+            if self.bound.contains_key(&key) || !seen.insert(key.clone()) {
+                continue;
+            }
             let own = OwnKeys::of(id);
             let Some(SourceFinds::Conflict(first)) = self.later_finds(&own, id) else {
                 continue;
             };
-            let Some(key) = ScopeHandle::of(id) else {
-                continue;
-            };
-            if self.bound.contains_key(&key) || seen.contains(&key) || self.in_obj1(&own, id) {
+            if self.in_obj1(&own, id) {
                 continue;
             }
-            seen.insert(key.clone());
             if let Some(&at) = query_at.get(&first) {
                 binds.conflicts.push((key, at));
             }
@@ -3035,7 +3086,11 @@ impl<'v> ScopeSources<'v> {
         let mut sources: Vec<SourceBioseqs<'v>> = vec![SourceBioseqs::default()];
         let mut last = 0;
         for &(at, bioseq) in &earlier.found {
-            let source = if at < earlier.obj1 { 0 } else { store.source_of(at) };
+            let source = if at < earlier.obj1 {
+                0
+            } else {
+                store.source_of(at)
+            };
             if source != last {
                 sources.push(SourceBioseqs::default());
                 last = source;
@@ -3055,9 +3110,17 @@ impl<'v> ScopeSources<'v> {
     /// The position of the Bioseq that the data source `source` finds for `id`, whose own keys
     /// are `own`: the first added that holds its own handle, else the one its handles tell
     /// (`AddedHandles::finds`); none where it finds none or several alike.
-    fn source_finds(&self, source: &SourceBioseqs<'v>, own: &OwnKeys, id: &ParsedSeqId) -> Option<usize> {
+    fn source_finds(
+        &self,
+        source: &SourceBioseqs<'v>,
+        own: &OwnKeys,
+        id: &ParsedSeqId,
+    ) -> Option<usize> {
         let ids_of = |at: usize| source.bioseqs[at].1.ids();
-        let found = match source.index.finds_first_added_own(own, id, NameBlockers::Unknown)? {
+        let found = match source
+            .index
+            .finds_first_added_own(own, id, NameBlockers::Unknown)?
+        {
             Finds::One(at) => at,
             Finds::Several => {
                 let handles = source.handles.get_or_init(|| {
@@ -3258,20 +3321,46 @@ fn align_ids<'a>(set: &[V<'a>], ungapped: bool, out: &mut Vec<&'a ParsedSeqId>) 
     }
 }
 
-/// What the flushing object's scope asks the [`EarlierStore`] for the kept reports of `held`
-/// ([`HeldSet::Kept`]): their Seq-aligns' Seq-ids and the positions of their queries kept there
-/// ([`HeldQuery::Earlier`]).
-/// The Seq-ids of the queries given as Bioseqs of the held reports `held`, which their reports'
-/// lookups ask ([`QueryScope::conflicted`]).
-fn held_query_ids(held: &[HeldReport]) -> impl Iterator<Item = &ParsedSeqId> {
-    (held.iter())
-        .filter(|report| report.location.is_none())
-        .filter_map(|report| report.seq_id.as_ref())
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
+/// Binds the query data sources of the flushing XML2/JSON scope `scope` as the document's one
+/// scope does ([`QueryScope::binds`] of `ids`, the Seq-ids of the lookups of the object and of
+/// the held reports that it flushes: each query of `queries` at its place in the
+/// [`EarlierStore`], of the found Bioseqs or of the object's own, `places`), where the scope
+/// has the query data sources of an object 2..N (`QueryScope::sources`), then replays the
+/// rows' lookups of the `-subject` Bioseqs (`aligns`). The one builder of the flushing scope
+/// of a search object (`Document::object`) and of an Error object (`made_at_error`): line RG-F3
+/// item WKF-L3, review 8 M-2, cell `H8e_15p0` (NCBI BLAST+ 2.17.0 rc 0, twice: object 4's held
+/// report flushed at the Error object writes the `catch`'s `Hit`, `lcl|Query_3`).
+fn bind_and_replay<'i>(
+    scope: &mut ScopeBioseqs<'_, '_>,
+    query_scope: &QueryScope<'_, '_>,
+    queries: &[QueryEntry<'_>],
+    (earlier, own): (&EarlierQueries<'_>, Option<&OwnQueries<'_>>),
+    ids: impl IntoIterator<Item = &'i ParsedSeqId>,
+    aligns: &PrefetchAligns<'_, '_>,
+) -> Result<()> {
+    if query_scope.sources.is_some() {
+        let positions: Vec<Option<usize>> = (queries.iter())
+            .map(|entry| {
+                let bioseq = entry.bioseq().filter(|_| entry.location().is_none())?;
+                earlier.at(bioseq).or_else(|| own?.at(bioseq))
+            })
+            .collect();
+        scope.bind_queries(query_scope.binds(queries, &positions, ids));
+    }
+    scope.replay_subjects(aligns, STRUCTURED_FORMATS)
 }
 
+/// What the flushing object's scope asks the [`EarlierStore`] for the held reports `held`: the
+/// Seq-ids of their queries given as Bioseqs, which their reports' lookups ask
+/// ([`QueryScope::conflicted`]), and of the kept ones ([`HeldSet::Kept`]) their Seq-aligns'
+/// Seq-ids and the positions of their queries kept there ([`HeldQuery::Earlier`]).
 fn held_lookups(held: &[HeldReport]) -> (Vec<&ParsedSeqId>, Vec<usize>) {
     let (mut ids, mut at) = (Vec::new(), Vec::new());
     for report in held {
+        if let (None, Some(id)) = (&report.location, &report.seq_id) {
+            ids.push(id);
+        }
         if let HeldSet::Kept {
             ids: kept, query, ..
         } = &report.set
@@ -3340,7 +3429,7 @@ fn make_held<'g, 'r, 'n>(
 fn made_at_error(
     reports: Vec<HeldReport>,
     head: &DocHead,
-    earlier: (Option<&Queries>, &EarlierStore),
+    (earlier, sources, scope_ids): (&EarlierQueries<'_>, Option<&ScopeSources<'_>>, &ScopeIds),
     kept: &mut ScopeBindings,
     ties: &mut Vec<usize>,
     run: RunInputs<'_>,
@@ -3358,15 +3447,10 @@ fn made_at_error(
             .collect());
     }
     let sets = values.sets();
-    let (obj1, store) = earlier;
-    let obj1_bioseqs = obj1.map(Queries::bioseqs).unwrap_or_default();
-    let (held_ids, held_at) = held_lookups(&reports);
-    let found = store.found(held_ids, held_at);
-    let earlier = found.queries(&obj1_bioseqs);
     let subject_bioseqs = (head.subjects.as_ref())
         .map(Subject::bioseqs)
         .unwrap_or_default();
-    let mut queries = values.entries(&reports, &earlier, &subject_bioseqs, head.believe);
+    let mut queries = values.entries(&reports, earlier, &subject_bioseqs, head.believe);
     queries.extend(earlier.entries(&[], &queries, head.believe));
     let inputs = head.object_inputs(run);
     let mut scope =
@@ -3385,7 +3469,17 @@ fn made_at_error(
         kept: kept.kept(),
         query_bioseqs: None,
     };
-    scope.replay_subjects(&aligns, STRUCTURED_FORMATS)?;
+    let query_scope = QueryScope::new(sources, scope_ids, &kept.queries, None);
+    let (held_ids, _) = held_lookups(&reports);
+    let places = (earlier, None);
+    bind_and_replay(
+        &mut scope,
+        &query_scope,
+        &queries,
+        places,
+        held_ids,
+        &aligns,
+    )?;
     if let Some(lookups) = scope.subject_scope() {
         kept.answers.keep_from(lookups, 0);
     }

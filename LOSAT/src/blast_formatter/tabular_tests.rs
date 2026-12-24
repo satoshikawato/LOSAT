@@ -1012,7 +1012,10 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
 /// Line WQA-AR item D75 (2026-12-14, NCBI BLAST+ 2.17.0 blast_formatter, `tests/blast_formatter`
 /// rows `d75_*`, rc 0 in every format, each run twice with identical bytes): of two or three
 /// `-subject` Bioseqs of one Seq-id that are not equal (another title, other letters), in either
-/// order, the scope finds the first added, for the id itself, for the same id without its version
+/// order, LOSAT takes the first added (the add order; NCBI's scope takes the copy that lies lower
+/// in memory, which is the first added in these archives of 2 or 3 `-subject` Bioseqs and, for
+/// some pairs from the 65th Bioseq on, the later one: a recorded departure, rows `d75_heap_*`,
+/// `subject_holding_own_handle`), for the id itself, for the same id without its version
 /// and for another database's form of it (`gb||LOCUSY` and `emb||LOCUSY`; `gb|AB000011.3|`,
 /// `gb|AB000011|` and `emb|AB000011.3|`, one handle), also where the later one holds another id
 /// that a lookup finds it by (`lcl|b`). Two that hold two handles of one id that NCBI matches to

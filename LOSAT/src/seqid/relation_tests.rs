@@ -564,6 +564,48 @@ fn the_own_keys_looked_up_once_give_the_old_forms_answers() {
     }
 }
 
+// Review 3 of PR #2182 (line WQA-AR item D75), M1: the Bioseqs that hold an id's own keys
+// (`ScopeIndex::own_holders`) are those of the Bioseq adds, in their order, kept where a key turns
+// several, so that a lookup of an id whose own key several `-subject` Bioseqs hold
+// (`subject_holding_own_handle`) reads those Bioseqs alone; a repeated Bioseq's add notes none, and
+// a query reader's records (`add_keys`) note none.
+#[test]
+fn the_holders_of_an_own_key_are_kept_where_it_turns_several() {
+    let mut index = ScopeIndex::default();
+    let adds: [(&[&str], bool); 6] = [
+        (&["lcl|A"], false),
+        (&["lcl|B"], false),
+        (&["lcl|A"], false),
+        (&["lcl|A"], false),
+        (&["lcl|C", "lcl|A"], false),
+        (&["lcl|B"], true),
+    ];
+    for (item, (ids, repeated)) in adds.iter().enumerate() {
+        let ids: Vec<ParsedSeqId> = ids.iter().map(|text| id(text)).collect();
+        let own = OwnKeys::of(&ids[0]);
+        if index
+            .add_first_unless_repeated(item, &own, &ids[0], |_| *repeated)
+            .is_none()
+        {
+            for other in &ids[1..] {
+                index.add_bioseq_keys(item, OwnKeys::of(other).keys(), other);
+            }
+        }
+    }
+    let holders = |text: &str| index.own_holders(&OwnKeys::of(&id(text)));
+    assert_eq!(holders("lcl|A"), [0, 2, 3, 4]);
+    assert_eq!(holders("lcl|B"), [1]);
+    assert_eq!(holders("lcl|C"), [4]);
+    assert!(holders("lcl|Z").is_empty());
+    assert_eq!(index.shared_own.len(), 1);
+    let mut records = ScopeIndex::default();
+    for item in 0..3 {
+        let each = id("lcl|A");
+        records.add_keys(item, OwnKeys::of(&each).keys(), &each);
+    }
+    assert!(records.shared_own.is_empty());
+}
+
 // Fix 18 of PR #1936 (line DBID): the test of a repeated Bioseq (now
 // `ScopeIndex::add_first_unless_repeated`) asks an earlier Bioseq equal to an added one by the own
 // keys of its first id alone (`ScopeIndex::finds_itself`),

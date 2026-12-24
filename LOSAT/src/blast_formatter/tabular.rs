@@ -1048,7 +1048,9 @@ fn subject_finds(
     match index.finds_itself(own) {
         None => {}
         // Several Bioseqs hold the id's own key (`subject_holding_own_handle`).
-        Some(Finds::Several) => return Ok(Some(subject_holding_own_handle(subjects, own, id))),
+        Some(Finds::Several) => {
+            return Ok(Some(subject_holding_own_handle(index, subjects, own, id)));
+        }
         found => return Ok(found),
     }
     let found = index.found_weakly(id, blockers);
@@ -1082,8 +1084,8 @@ fn subject_finds(
                 LoadedFind::NotFound => continue,
                 LoadedFind::Unsure => return Err(subject_unsure()),
             }
-            // A handle that several Bioseqs hold is the first added one's (`x_FindBestTSE`),
-            // whether the others are equal to it or not.
+            // A handle that several Bioseqs hold is taken as the first added one's, whether the
+            // others are equal to it or not (the add order, `subject_holding_own_handle`).
             if !held.iter().any(|&(other, _)| one_handle(other, id_held)) {
                 held.push((id_held, at));
             }
@@ -1096,31 +1098,42 @@ fn subject_finds(
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:229-246
-// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1437-1468
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:243-249, 1437-1468
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-938
-/// What NCBI's scope finds for `id`, whose own keys `own` ([`OwnKeys::of`]) several `-subject`
-/// Bioseqs hold ([`ScopeIndex::finds_itself`]): the first added of the Bioseqs that hold the
-/// id's own handle (`x_FindBestTSE`, `x_IsBetter`: the blob order of the static TSEs is the order
-/// of the adds), whether the others are equal to it or not and whatever the run looked up before
-/// (NCBI BLAST+ 2.17.0 blast_formatter, probe of line WQA-AR item D75: copies of one id that differ
-/// in the title or the letters, in either order, three copies, and a later copy found first by an
-/// id of its own). `Several` where a Bioseq of the own key holds only another handle that the id
+// NCBI reference (598d8ae6): c++/src/objmgr/priority.cpp:155-166
+// NCBI reference (598d8ae6): c++/include/objmgr/impl/tse_lock.hpp:162
+/// The `-subject` Bioseq that LOSAT takes for `id`, whose own keys `own` ([`OwnKeys::of`])
+/// several `-subject` Bioseqs hold ([`ScopeIndex::finds_itself`]; read in `index`'s holders of
+/// those keys, [`ScopeIndex::own_holders`]): the first added of the Bioseqs that hold the id's own
+/// handle, whether the others are equal to it or not and whatever the run looked up before. That
+/// is the order of blast_formatter's adds, which `x_IsBetter` prefers ("we'll prefer the first
+/// one added"), and NCBI BLAST+ 2.17.0's pick wherever the copies lie in memory in the order of
+/// their adds (probe of line WQA-AR item D75: copies of one id that differ in the title or the
+/// letters, in either order, three copies, and a later copy found first by an id of its own).
+/// It is not NCBI's rule for every input: the formatter's scope takes the `-subject` scope by
+/// `AddScope`, which copies its TSEs in the order of their addresses (`GetStaticBlobs`, a map by
+/// `CTSE_Info*`), and the blob order follows that copy, so NCBI writes the copy that lies lower in
+/// memory; on Linux that is the later copy for some pairs from the 65th `-subject` Bioseq on
+/// (review 3 of PR #2182, H1: a block that the heap freed and gave again). LOSAT does not model
+/// the allocator: a recorded departure (Owner card Q-2182-HEAP).
+/// `Several` where a Bioseq of the own key holds only another handle that the id
 /// matches (`lcl id 5` and `lcl str "5"`, `gb|X.3|` and `gb|X.3|NAME`, a general tag in its two
 /// forms) or none holds the id's own handle: the `-subject` Bioseqs are a scope of their own that
 /// the formatter's scope takes by `AddScope`, where every lookup of either form finds the Bioseq
 /// that the run's first lookup of the two found (the same probe), and LOSAT does not model the
 /// order of the run's lookups.
-fn subject_holding_own_handle(subjects: &[Bioseq<'_>], own: &OwnKeys, id: &ParsedSeqId) -> Finds {
-    let shares_key = |held: &ParsedSeqId| {
-        let keys = OwnKeys::of(held);
-        keys.keys().iter().any(|key| own.keys().contains(key))
-    };
+fn subject_holding_own_handle(
+    index: &ScopeIndex,
+    subjects: &[Bioseq<'_>],
+    own: &OwnKeys,
+    id: &ParsedSeqId,
+) -> Finds {
     with_handle_key(id, |handle| {
         let mut first = None;
-        for (at, bioseq) in subjects.iter().enumerate() {
-            if bioseq.ids().any(|held| has_handle(held, handle)) {
+        for at in index.own_holders(own) {
+            if subjects[at].ids().any(|held| has_handle(held, handle)) {
                 first.get_or_insert(at);
-            } else if bioseq.ids().any(shares_key) {
+            } else {
                 return Finds::Several;
             }
         }
@@ -1215,8 +1228,10 @@ fn start_handles(
 /// (`ScopeIndex::add_first_unless_repeated`), as the copy of an earlier record that NCBI's archive
 /// lists in the place of a record whose id finds it (`report::db_subject::archive_listed`, line
 /// DBID item s7wk-a11); any other two Bioseqs of one
-/// id are both added, and the scope finds the first added of them that holds the id's own handle
-/// (`subject_holding_own_handle`).
+/// id are both added, and LOSAT takes the first added of them that holds the id's own handle
+/// (`subject_holding_own_handle`: the add order; NCBI's scope takes the copy that lies lower in
+/// memory, a recorded departure). The adds keep the Bioseqs of each own key that several hold
+/// (`ScopeIndex::add_bioseq_keys`) for that lookup.
 /// Each id's own keys are made once, for the test and the add, and given to `keep` with the
 /// position of its Bioseq: the first id of every Bioseq and every id of a Bioseq that the index
 /// adds. A caller that looks up some of those ids after the index is made
@@ -1244,7 +1259,7 @@ pub(super) fn scope_index(
             for id in ids {
                 let own = OwnKeys::of(id);
                 keep(at, id, &own);
-                index.add_keys(at, own.keys(), id);
+                index.add_bioseq_keys(at, own.keys(), id);
             }
         }
     }
@@ -1350,7 +1365,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 for id in ids {
                     let own = OwnKeys::of(id);
                     keep(id, own);
-                    query_ids.add_keys(at, own.keys(), id);
+                    query_ids.add_bioseq_keys(at, own.keys(), id);
                 }
             }
         }
@@ -1769,10 +1784,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// first that finds one (`x_FindBioseqInfo`): the query Bioseqs that blast_formatter added
     /// (`AddBioseq`; a `seq-loc-list` adds none, `adds_query_bioseqs`), which hold the id itself
     /// or weakly (`queries_holding`), then the `-subject` Bioseqs' scope, which it added at the
-    /// lower `kSubjectsDataLoaderPriority`: the first added of the `-subject` Bioseqs that hold
-    /// the id (`subject_finds`; NCBI BLAST+ 2.17.0 blast_formatter, probe of line WQA-AR item D75:
-    /// a later copy of one id that differs in the title, the letters or another id is written as
-    /// the first one, and a query Bioseq of the id in both places). A Bioseq without a best id is
+    /// lower `kSubjectsDataLoaderPriority`: LOSAT takes the first added of the `-subject` Bioseqs
+    /// that hold the id (`subject_finds`; NCBI BLAST+ 2.17.0 blast_formatter, probe of line WQA-AR
+    /// item D75: a later copy of one id that differs in the title, the letters or another id is
+    /// written as the first one, and a query Bioseq of the id in both places), where NCBI writes
+    /// the copy that lies lower in memory (`subject_holding_own_handle`: a recorded departure for
+    /// some pairs from the 65th `-subject` Bioseq on). A Bioseq without a best id is
     /// written as read; refused (in the formats `format`) where the find depends on the order of
     /// the run's lookups (`subject_holding_own_handle`) or names several query Bioseqs. `best`
     /// are the best ids of the scope's `-subject` Bioseqs with the own keys that their scope index

@@ -671,6 +671,13 @@ pub(crate) struct ScopeIndex {
     /// The handle trees (bit `1 << tree`) of the Bioseqs added with a name and nothing else
     /// (`only_name_tree`): the only trees whose name-alone keys find one here (`weak_keys_in`).
     only_name_trees: u32,
+    /// Each own key that more than one Bioseq of a Bioseq add holds
+    /// ([`ScopeIndex::add_first_unless_repeated`], [`ScopeIndex::add_bioseq_keys`]) with those
+    /// Bioseqs in their order, noted where the key turns several, so that the Bioseqs that hold an
+    /// id's own keys ([`ScopeIndex::own_holders`]) are read without a look at every Bioseq (review
+    /// 3 of PR #2182, M1). Empty where no own key is held twice; the adds of a query reader's
+    /// records ([`ScopeIndex::add_keys`]) note none.
+    shared_own: FxHashMap<u64, Vec<usize>>,
 }
 
 /// What [`ScopeIndex`] holds for a key: the number of the first Bioseq with it, shifted left by
@@ -932,6 +939,51 @@ impl ScopeIndex {
         self.add_kinds(item, id);
     }
 
+    /// [`ScopeIndex::add_keys`] of an id of a Bioseq add, after its first id
+    /// ([`ScopeIndex::add_first_unless_repeated`] gave `None`), that notes the own keys that
+    /// another Bioseq holds too (`shared_own`).
+    pub(crate) fn add_bioseq_keys(&mut self, item: usize, own: &[u64], id: &ParsedSeqId) {
+        let held = held_by(item);
+        for &key in own {
+            let before = self.note(key, held);
+            self.note_shared(key, before, item);
+        }
+        self.add_kinds(item, id);
+    }
+
+    /// Notes in `shared_own` that the Bioseq `item` holds the own key `key`, where it held
+    /// `before` (what [`ScopeIndex::note`] gave): of another first Bioseq, the key turns or is
+    /// several.
+    fn note_shared(&mut self, key: u64, before: Option<Held>, item: usize) {
+        let Some(first) = before.map(|before| (before >> 1) as usize) else {
+            return;
+        };
+        if first == item {
+            return;
+        }
+        let holders = self.shared_own.entry(key).or_insert_with(|| vec![first]);
+        if holders.last() != Some(&item) {
+            holders.push(item);
+        }
+    }
+
+    /// The Bioseqs that hold an own key of `own` ([`OwnKeys::of`] of an id), in their order and
+    /// each once: those that `shared_own` keeps of a key that several hold, else the key's one
+    /// Bioseq. Complete for the Bioseqs that Bioseq adds put in the index
+    /// ([`ScopeIndex::add_first_unless_repeated`], [`ScopeIndex::add_bioseq_keys`]).
+    pub(crate) fn own_holders(&self, own: &OwnKeys) -> Vec<usize> {
+        let mut holders = Vec::new();
+        for &key in own.keys() {
+            match self.shared_own.get(&key) {
+                Some(shared) => holders.extend_from_slice(shared),
+                None => holders.extend(self.first_holder(key)),
+            }
+        }
+        holders.sort_unstable();
+        holders.dedup();
+        holders
+    }
+
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:885-938
     /// The Bioseq of the index that NCBI's scope finds for `id`, the first id of the Bioseq `item`
     /// (not below a Bioseq added before), whose own keys are `own` ([`OwnKeys::of`]), where that
@@ -968,6 +1020,9 @@ impl ScopeIndex {
                 Some(earlier)
             }
             _ => {
+                for (&key, &before) in own.keys().iter().zip(&before) {
+                    self.note_shared(key, before, item);
+                }
                 self.add_kinds(item, id);
                 None
             }

@@ -231,7 +231,7 @@ fn an_entry_is_walked_once_each_set_before_its_entries() {
     };
     let mut queries = Vec::new();
     for entry in entries() {
-        let (bioseqs, _) = entry_bioseqs(entry).expect("an entry without annotations");
+        let (bioseqs, _) = entry_bioseqs(entry, "query").expect("an entry without annotations");
         // One block of the entry's number of Bioseqs (counted before they are read).
         assert_eq!(bioseqs.capacity(), bioseqs.len());
         queries.extend(bioseqs);

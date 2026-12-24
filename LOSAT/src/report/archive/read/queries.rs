@@ -442,7 +442,7 @@ struct QueryBioseq<'a> {
 /// [`check_entry_ids`] name the `role` of the stream that writes the entry (`FastaOstream::role`).
 fn entry_bioseqs(
     entry: V<'_>,
-    role: &str,
+    role: &'static str,
 ) -> Result<(Vec<QueryBioseq<'_>>, QueryEntryRule), RenderError> {
     // The Bioseqs are held in one block of their number: none grown and copied as they are read,
     // none larger than they need.
@@ -712,7 +712,8 @@ fn query_title(
 /// the descriptors that `title_descriptor` refuses and of a segmented or map Bioseq without a
 /// title. NCBI adds the subjects to a scope without writing them (`s_ImportSubjects`); the
 /// queries' rule is [`query_title`]. The refusals name the `role` of the stream that writes the
-/// Bioseq (`FastaOstream::role`, `subject`).
+/// Bioseq (`FastaOstream::role`, `subject`). The generator's reading past the end of a title of
+/// punctuation is approved exception 2 of PD-LOSAT-NCBI-DEFECTS (`report::defline`).
 fn subject_title(
     bioseq: Bioseq<'_>,
     ids: &[ParsedSeqId],

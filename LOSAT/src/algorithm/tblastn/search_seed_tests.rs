@@ -2145,7 +2145,8 @@ fn c5_ring_pages_share_the_limit_and_give_it_back_when_evicted() {
     drop(next);
     assert_eq!(budget.load(Relaxed), 9 * each);
     assert!(ring.acquire(2 * wrap).is_none());
-    drop((again, ring));
+    drop(again);
+    drop(ring);
     assert_eq!(budget.load(Relaxed), 0);
 }
 

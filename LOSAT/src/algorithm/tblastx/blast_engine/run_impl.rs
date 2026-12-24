@@ -4730,6 +4730,75 @@ fn read_batch_reported(
     }
 }
 
+/// A query batch that `run_batch_loop` reads (`read_loop_batch`).
+struct ReadBatch {
+    /// The end of the batch's input records (from the end of the batch before).
+    input_end: usize,
+    /// The batch's searched queries (`QueryInput::searched_in`).
+    searched: std::ops::Range<usize>,
+    /// The reader's messages of the batch's records, then those of an `eEOF` that ends the batch.
+    warnings: Posts,
+    /// The reader error (or LOSAT's rejection of a Seq-id line) that stops the run while the
+    /// batch is read, with the messages that the reader wrote before it.
+    error: Option<(crate::blastinput::fasta_reader::ReadError, Vec<u8>)>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
+/// `run_batch_loop`'s read of the query batch from input record `input_start` of `query_runs`,
+/// of at most `batch_size` whole records as NCBI's reader counts them (`count`,
+/// `BatchCount::next_batch`; a record whose range starts past its end is skipped). NCBI reads the
+/// batch's queries here (`GetNextSeqBatch`), and what ends the input after them (`reading`,
+/// taken, and `reading_ended` set; an `eEOF` ends the batch with the records read so far) where
+/// the records run out before the batch reaches its size, before the batch's search and its loads
+/// of the database's subjects: the run's reads of the rank of a `gi` that the reading of the
+/// queries made ahead for those records are made now (`query_batch::read_batch_ranks`; line DBID
+/// item seqrank-batch-order). `CFastaReader` writes its messages about a batch's queries (their
+/// lines and titles; skipped records are read too) when it reads them, after the report of the
+/// batch before: before the report of the batch's first query (`QueryWarnings`). A part of
+/// `run_batch_loop`, whose length the function size limit caps.
+fn read_loop_batch(
+    query_runs: &QueryRuns<'_>,
+    count: &mut Option<BatchCount>,
+    reading: &mut QueryReading,
+    reading_ended: &mut bool,
+    input_start: usize,
+    batch_size: u32,
+) -> ReadBatch {
+    let input = query_runs.input;
+    let (input_end, reached_size) = BatchCount::next_batch(
+        count.as_mut(),
+        &|record| query_runs.input_records[record].believed_shared(),
+        &input.input_lengths,
+        &input.skipped,
+        input_start,
+        batch_size,
+    );
+    let reading_ends_here =
+        input_end == input.input_lengths.len() && !reached_size && reading.reads_past_records();
+    crate::blastinput::query_batch::read_batch_ranks(input_end, reading_ends_here);
+    let mut warnings = Posts::of_lines(
+        query_runs.input_records[input_start..input_end]
+            .iter()
+            .flat_map(|record| record.warnings.iter().copied())
+            .collect(),
+    );
+    let mut error = None;
+    if reading_ends_here {
+        *reading_ended = true;
+        match reading.take_end() {
+            (error_warnings, Some(read_error)) => error = Some((read_error, error_warnings)),
+            // An `eEOF`'s messages are the batch's last (`QueryReading::take_end`).
+            (end_warnings, None) => warnings.lines(&end_warnings),
+        }
+    }
+    ReadBatch {
+        input_end,
+        searched: input.searched_in(input_start..input_end),
+        warnings,
+        error,
+    }
+}
+
 /// The batch loop of `run_in_pool`: reads the batches, checks them, takes each one's search
 /// result from `take` (or searches it with `search_records`: the set-up of a refused batch, NCBI's
 /// view of a batch, `BatchReports::note_repeats`), and writes the reports: each batch's when
@@ -4896,51 +4965,31 @@ fn run_batch_loop(
     while input_start < input.input_lengths.len()
         || (reading.reads_past_records() && !reading_ended)
     {
-        let (input_end, reached_size) = BatchCount::next_batch(
-            count.as_mut(),
-            &|record| query_runs.input_records[record].believed_shared(),
-            &input.input_lengths,
-            &input.skipped,
+        // The batch's records, their messages (`read_loop_batch`), and the run's reads of the rank
+        // of a `gi` for them. NCBI's posts of the bytes replaced in the batch's search strategy
+        // request follow the messages (below), so every error of the batch writes both.
+        let ReadBatch {
+            input_end,
+            searched: std::ops::Range { start, end },
+            warnings: mut batch_warnings,
+            error,
+        } = read_loop_batch(
+            query_runs,
+            &mut count,
+            &mut reading,
+            &mut reading_ended,
             input_start,
             sizes.current(),
         );
-        let std::ops::Range { start, end } = input.searched_in(input_start..input_end);
-        let reading_ends_here =
-            input_end == input.input_lengths.len() && !reached_size && reading.reads_past_records();
-        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-171
-        // NCBI reads the batch's queries here (`GetNextSeqBatch`), and what ends the input after them
-        // where the reading ends here, before the batch's search and its loads of the database's
-        // subjects: the run's reads of the rank of a `gi` that the reading of the queries made ahead
-        // for those records are made now (`read_batch_ranks`; line DBID item seqrank-batch-order).
-        crate::blastinput::query_batch::read_batch_ranks(input_end, reading_ends_here);
-        // `CFastaReader` writes its messages about a batch's queries (their lines and
-        // titles) when it reads them, after the report of the batch before: before the
-        // report of the batch's first query (`QueryWarnings`). Skipped records are read too.
-        // NCBI's posts of the bytes replaced in the batch's search strategy request follow them
-        // (below), so every error of the batch writes both.
-        let mut batch_warnings = Posts::of_lines(
-            query_runs.input_records[input_start..input_end]
-                .iter()
-                .flat_map(|record| record.warnings.iter().copied())
-                .collect(),
-        );
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-152
-        // An `eEOF` ends the batch with the records read so far. A reader error (or LOSAT's
-        // rejection of a Seq-id line) stops the run while the batch is read: after the
-        // reports of the batches before (without the epilog) and the messages of the
-        // batch's records, which are neither searched nor reported.
-        if reading_ends_here {
-            reading_ended = true;
-            match reading.take_end() {
-                (error_warnings, Some(error)) => {
-                    reports.write_before_failed_batch(outputs, done, &warnings)?;
-                    batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-                    outputs.diagnostics.write_all(&error_warnings)?;
-                    return Err(error.into_app_error());
-                }
-                // An `eEOF`'s messages are the batch's last (`QueryReading::take_end`).
-                (end_warnings, None) => batch_warnings.lines(&end_warnings),
-            }
+        // A reader error (or LOSAT's rejection of a Seq-id line) stops the run while the batch is
+        // read: after the reports of the batches before (without the epilog) and the messages of
+        // the batch's records, which are neither searched nor reported.
+        if let Some((error, error_warnings)) = error {
+            reports.write_before_failed_batch(outputs, done, &warnings)?;
+            batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+            outputs.diagnostics.write_all(&error_warnings)?;
+            return Err(error.into_app_error());
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:378-380
         // A batch without a query (a batch size of 0, a batch of skipped records only with

@@ -3307,8 +3307,9 @@ enum LoaderOid {
     /// Neither an earlier load nor the database's lookup holds the id.
     NotFound,
     /// No earlier load holds the id, and the database's lookup throws this exception on the id
-    /// itself, before it reads a file (`SeqidLookup::throws_on_id`).
-    Throws(crate::ncbi_exception::NcbiException),
+    /// itself, before it reads a file (`SeqidLookup::throws_on_id`). Boxed: every lookup's
+    /// answer stays two words, as the OID's alone was (`Subjects::source_of`'s cost per id).
+    Throws(Box<crate::ncbi_exception::NcbiException>),
 }
 
 impl LoaderOid {
@@ -3346,7 +3347,7 @@ fn resolve_database_oid<E>(
         (None, Ok(Some(oid))) => Ok(LoaderOid::Found(oid, false)),
         (None, Ok(None)) => Ok(LoaderOid::NotFound),
         (None, Err(_)) => match throws() {
-            Some(exception) => Ok(LoaderOid::Throws(exception)),
+            Some(exception) => Ok(LoaderOid::Throws(Box::new(exception))),
             None => Err(refused_in(format, LOOKUP_THROWS)),
         },
     }
@@ -3400,7 +3401,7 @@ fn database_sequence(
 ) -> Result<SubjectSource> {
     let resolved = match lookup_database_oid((name, db), lookup, id, loaders, format)? {
         LoaderOid::Found(oid, from_loader) => (oid, from_loader),
-        LoaderOid::Throws(exception) => return Ok(SubjectSource::thrown(id, exception)),
+        LoaderOid::Throws(exception) => return Ok(SubjectSource::thrown(id, *exception)),
         LoaderOid::NotFound => {
             if let Some(source) = SubjectSource::no_bioseq(id) {
                 return Ok(source);

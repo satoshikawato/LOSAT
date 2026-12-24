@@ -1267,7 +1267,8 @@ impl Document {
                     None => QueryEntry::new(bioseq, self.head.believe),
                 });
             }
-            let ids = entries.iter().map(QueryEntry::result_id);
+            let ids =
+                (entries.iter().enumerate()).map(|(q, entry)| own_bioseqs.result_id(q, entry));
             held_values = HeldValues::flushed(&self.held_iters, last, ids.take(sets.len()));
             held_sets = held_values.sets();
             aligns.held = &held_sets;
@@ -1546,14 +1547,15 @@ impl Document {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2376-2377
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2107-2110
             // The results' query id, which NCBI's held XML2/JSON report compares: a location's
-            // Seq-id, a query Bioseq's best id (`q`'s own, not the shown query's), kept where it is
-            // not the shown query's best id (`StaleQuery::result_id`).
+            // Seq-id, a query Bioseq's best id (`q`'s own request Bioseq's, not the shown query's
+            // nor the Bioseq that the scope gives, `OwnQueries::result_id`), kept where it is not
+            // the shown query's best id (`StaleQuery::result_id`).
             // A location whose sequence a `-subject` Bioseq gives (`QueryScope::conflicted`).
             let subject_location = location.filter(|_| block.bioseq().is_some());
             stale.push(StaleQuery::new(
                 identity,
                 len,
-                query.result_id(),
+                own_bioseqs.result_id(q, query),
                 subject_location,
                 whole,
             ));
@@ -2541,6 +2543,25 @@ impl<'a> OwnQueries<'a> {
             places
         });
         places.get(&bioseq.place()).map(|at| self.base + at)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2087
+    /// The results' query id (`CSearchResults::GetSeqId`) of the object's query `q`, whose entry
+    /// is `entry`: the best id of its own query Bioseq of the request
+    /// (`s_ExtractQueryIdsFromBioseqSet`), also where NCBI's scope gives it another Bioseq (one
+    /// that an earlier lookup bound its handle to, or object 1's: `QueryEntry::new` of that
+    /// Bioseq), as its HSPs' lookups ask it (`HeldPlace::aligns_conflicted`); the entry's own
+    /// for any other query (a location's Seq-id; none for one that object 1's location
+    /// resolved). Line RG-F3 item WKF-L3, cells `K2ISS_15` and `K2SII_15` of WKFL3-17k (NCBI
+    /// BLAST+ 2.17.0 rc 0, twice): object 2's prefetch binds `lcl|"5"` to object 2's query
+    /// `lcl|5`, and object 3's query `lcl|"5"` reads that Bioseq: its HSP is aligned.
+    fn result_id<'q>(&'q self, q: usize, entry: &'q QueryEntry<'_>) -> Option<&'q ParsedSeqId> {
+        let own = (self.bioseqs.get(q))
+            .filter(|_| entry.location().is_none() && entry.result_id().is_some());
+        match own {
+            Some(&bioseq) => QueryEntry::request_bioseq_ids(bioseq)[1],
+            None => entry.result_id(),
+        }
     }
 }
 

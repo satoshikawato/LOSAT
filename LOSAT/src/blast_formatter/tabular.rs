@@ -2598,16 +2598,6 @@ impl ScopeHandle {
         let mut key = Vec::new();
         write_handle_key(id, &mut key).then_some(Self(key))
     }
-
-    /// The key of `id`'s handle, whose [`FoundKey`] the caller made (`found`).
-    pub(super) fn of_found(id: &ParsedSeqId, found: &FoundKey) -> Self {
-        let ParsedSeqId::Local(tag) = id else {
-            return Self(found.0.clone());
-        };
-        let mut key = Vec::new();
-        write_local_handle_key(tag, &mut key);
-        Self(key)
-    }
 }
 
 /// Writes the [`ScopeHandle`] bytes of `id` into `out` (a local id's own, [`FoundKey`]'s of

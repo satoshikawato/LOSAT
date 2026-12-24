@@ -1110,6 +1110,9 @@ no `-sorthits`): `make_ids.py --sortjoin-only` also writes `ids/psort_so` and `i
 FASTA of `ids/make_sortjoin_fasta.py` (`MATCHING` so): `gb|JHT00001.1|`, then `gb|JHT00001|`, both with s1's letters.
 NCBI's lookup of the second's id gives the first, so its reports show both in one hit with the first's names; every
 program reads the pair with the record that the writer writes (the holder's), as the check of the sort's order does.
+Their table (rows `db.sortjoin.<program>.so.6.qcov`, `6 std qcovs qcovus`, line WPUB SORT14) shows the coverage of
+both on the first's rows and `N/A` on the second's: the rows keep a hit's coverage only while their Seq-align id has
+the FASTA string of the row before (`report::tabular::subject_coverage`), and the second's is `gb|JHT00001|`.
 
 Sequences whose only Seq-id is `gnl|BL_ORD_ID|n` (line DBID N2a; rows `db.id.*.ord.*`): `make_ids.py` writes, from
 the FASTA of `ids/make_ord_fasta.py`, `ids/pord_v5` and `ids/pord_v4` from `ids/pord.faa` (two accessions, then

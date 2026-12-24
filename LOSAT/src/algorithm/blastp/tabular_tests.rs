@@ -725,13 +725,13 @@ fn the_scope_of_a_batch_holds_the_prefetched_bioseq_or_nothing() {
     let none = PrefetchBefore::None;
     let db_off = PrefetchBefore::Db(read(true, false));
     assert_eq!(
-        HeldBioseq::of(Some(read(false, false)), never, true, || false, || none),
+        HeldBioseq::of(Some(read(false, false)), || never, true, || false, || none),
         HeldBioseq::Loaded
     );
     assert_eq!(
         HeldBioseq::of(
             Some(read(false, false)),
-            SubjectFetch::Every,
+            || SubjectFetch::Every,
             false,
             || false,
             || none
@@ -742,7 +742,7 @@ fn the_scope_of_a_batch_holds_the_prefetched_bioseq_or_nothing() {
     assert_eq!(
         HeldBioseq::of(
             Some(read(false, false)),
-            never,
+            || never,
             true,
             || false,
             || PrefetchBefore::Unknown
@@ -753,52 +753,52 @@ fn the_scope_of_a_batch_holds_the_prefetched_bioseq_or_nothing() {
     for report in [None, Some(read(true, false)), Some(read(true, true))] {
         for fetch in [never, SubjectFetch::Every] {
             assert_eq!(
-                HeldBioseq::of(report, fetch, false, || true, || none),
+                HeldBioseq::of(report, || fetch, false, || true, || none),
                 HeldBioseq::Loaded
             );
         }
     }
     for before in [none, db_off] {
         assert_eq!(
-            HeldBioseq::of(Some(read(true, false)), never, true, || false, || before),
+            HeldBioseq::of(Some(read(true, false)), || never, true, || false, || before),
             HeldBioseq::Nothing
         );
     }
     for held in [
-        HeldBioseq::of(None, never, true, || false, || none),
-        HeldBioseq::of(Some(read(true, true)), never, true, || false, || none),
+        HeldBioseq::of(None, || never, true, || false, || none),
+        HeldBioseq::of(Some(read(true, true)), || never, true, || false, || none),
         HeldBioseq::of(
             Some(read(true, false)),
-            SubjectFetch::Every,
+            || SubjectFetch::Every,
             true,
             || false,
             || none,
         ),
         HeldBioseq::of(
             Some(read(true, false)),
-            SubjectFetch::WithIdentities,
+            || SubjectFetch::WithIdentities,
             true,
             || false,
             || none,
         ),
-        HeldBioseq::of(Some(read(true, false)), never, false, || false, || none),
+        HeldBioseq::of(Some(read(true, false)), || never, false, || false, || none),
         HeldBioseq::of(
             Some(read(true, false)),
-            never,
+            || never,
             true,
             || false,
             || PrefetchBefore::Db(read(false, false)),
         ),
         HeldBioseq::of(
             Some(read(true, false)),
-            never,
+            || never,
             true,
             || false,
             || PrefetchBefore::Db(read(true, true)),
         ),
         HeldBioseq::of(
             Some(read(true, false)),
-            never,
+            || never,
             true,
             || false,
             || PrefetchBefore::Unknown,

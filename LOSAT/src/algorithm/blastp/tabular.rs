@@ -576,14 +576,14 @@ impl<'a> TabularSubjects<'a> {
                 };
                 let length = if shows_length { length(s_idx) } else { 0 };
                 let ordinal = ordinals.get(s_idx).copied().unwrap_or_default();
-                // What the scope of the report's batch holds of the subject by its Seq-align id
-                // `id` where a row reads its length alone and the domain database gives another
-                // (`CaughtLengthRead::light`).
+                // What the scope of the report's batch holds of the subject by its Seq-align id,
+                // which `id` builds, where a row reads its length alone and the scope has a domain
+                // database (`CaughtLengthRead::light`): each part asked only where it decides.
                 let oid = || oids.oid(ordinal);
-                let held = |id: &crate::seqid::ParsedSeqId| {
+                let held = |id: &dyn Fn() -> Cow<'a, crate::seqid::ParsedSeqId>| {
                     HeldBioseq::of(
                         loads.prefetch_of_report(q_idx),
-                        spec.subject_fetch(crate::blastinput::app::Program::Blastp),
+                        || spec.subject_fetch(crate::blastinput::app::Program::Blastp),
                         iteration.is_none_or(|round| round == 1),
                         || {
                             pssm_read.is_some_and(|sets| {
@@ -597,7 +597,7 @@ impl<'a> TabularSubjects<'a> {
                         },
                         || {
                             domain_loads.map_or(before, |domain| {
-                                PrefetchBefore::Domain(domain.held(id, ordinal))
+                                PrefetchBefore::Domain(domain.held(&id(), ordinal))
                             })
                         },
                     )

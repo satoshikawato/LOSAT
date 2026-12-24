@@ -46,7 +46,7 @@ pub enum XmlSubjects<'a> {
         parsed: &'a [Option<Arc<ParsedSubject>>],
         /// What the taxonomy database said about the taxid of each definition line of a subject
         /// with parsed Seq-ids, by rank (empty where nothing was asked;
-        /// `algorithm::common::database::read_reported_taxonomy`).
+        /// `blastinput::database::read_reported_taxonomy`).
         parsed_taxonomy: &'a [Vec<HitTaxonomy>],
         /// What the reports do at the `Hit` of each sequence by rank (`db_subject::HitLoads`: one
         /// whose `Hit` throws, one that no report loads), for `hit_names`.

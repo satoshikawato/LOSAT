@@ -312,7 +312,7 @@ pub enum SeqDbError {
     /// BLAST+ maps as a null pointer and crashes reading: LOSAT's refusal in the words of an
     /// `Unsupported` database. The variant, not the text, says that NCBI crashes there, so that a
     /// search program refuses the lookup of a query batch's loads where NCBI's run ends, after
-    /// the reports of the batches before (`algorithm::common::database::batch_loads_error`).
+    /// the reports of the batches before (`blastinput::database::batch_loads_error`).
     TaxdbNullMap { path: PathBuf, message: String },
     /// A `CSeqDBException` of the code `eMemoryMappingFailure` whose message is NCBI's (an OID
     /// list file of an alias file's `OIDLIST` that is not a file, `oid_list::OidListError`; the
@@ -1405,7 +1405,7 @@ impl ReopenCerr<'_> {
     /// its open (where its constructor builds the list), and at its first use of the list (where
     /// it does not, and it uses the list, `uses`). Its two users write the first where the
     /// database opens again and the second at the list's first use: NCBI's RPS search of a
-    /// batch (`common::database::rps_batch_posts`, whose `start` and `read` are written
+    /// batch (`blastinput::database::rps_batch_posts`, whose `start` and `read` are written
     /// together) and deltablast's PSSM input (`delta_hooks`, with the profile files between
     /// them).
     pub fn at_open_and_first_use(&self, uses: bool) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
@@ -2348,7 +2348,7 @@ impl SeqDb {
     /// The records are read once: the names opened alone do not see this database's list, and a
     /// name's record is read before any list, so a later read of the same `name` and `masks`
     /// (BLASTN's mixer reads them for its first size before the search,
-    /// `algorithm::common::database::names_total_length`) keeps the first's records. A `-db` list
+    /// `blastinput::database::names_total_length`) keeps the first's records. A `-db` list
     /// of several names is then not opened again: the first read's lines come again (one opening
     /// of each name per search; line RG-XT item X7-2h V1). The database of one name meets the
     /// errors of its walks again where a list was applied since. A read of another `name` or
@@ -3578,7 +3578,7 @@ impl SeqDb {
     // cannot be opened fails there, not here (`Volume::lazy_file`).
     /// Whether the database holds parsed Seq-ids, which a search program asks where NCBI makes its
     /// formatter, after the check of the XInclude formats
-    /// (`algorithm::common::database::FormatterReads`): the first header of every volume is decoded
+    /// (`blastinput::database::FormatterReads`): the first header of every volume is decoded
     /// with the ordinal-id decoder (`deflines`), whose error for any other Seq-id is
     /// `SeqDbError::Unsupported` (`SeqDbError::is_parsed_seqids`). `Ok(true)` when some volume's
     /// first header holds parsed Seq-ids; any other error of a first header is returned. A volume
@@ -3825,7 +3825,7 @@ impl SeqDb {
     /// that is not positive reads the length of OID 0 here, as NCBI's setup does: its error is
     /// that read's (`SeqDb::first_oid_length`). The searches take them where NCBI makes its
     /// formatter, not where they open their database
-    /// (`algorithm::common::database::FormatterReads`): a search that ends before reads no
+    /// (`blastinput::database::FormatterReads`): a search that ends before reads no
     /// sequence file (line D35-E1).
     pub fn statistics(&self) -> Result<DbStatistics, SeqDbError> {
         let RequestNumbers {
@@ -3868,7 +3868,7 @@ impl SeqDb {
     /// The total length and the number of sequences that the statistics of a search read
     /// (`BLAST_CalcEffLengths`, `BlastSetup_GetScoreBlock`): `DbStatistics::setup_total` and
     /// `setup_count`, NCBI's `Int8` and `Int4`. The number is 0 for an alias file's `NSEQ 0`,
-    /// which NCBI's average subject length divides by (`common::database::setup_count_refused`), and
+    /// which NCBI's average subject length divides by (`blastinput::database::setup_count_refused`), and
     /// negative for a negative `NSEQ` or one of 2^31 or more (for unit tests).
     #[cfg(test)]
     pub fn statistics_numbers(&self) -> Result<(i64, i32), SeqDbError> {
@@ -3894,7 +3894,7 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:932-936 (at
     // `statistics`)
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:240-251 (at
-    // `common::database::PreliminaryReadError`): the `CSeqDBException` of that read is
+    // `blastinput::database::PreliminaryReadError`): the `CSeqDBException` of that read is
     // `BLAST engine error: Database memory map file error` (exit status 3; psiblast's
     // `BLAST Database error: OID not found`, exit status 2).
     /// Whether the setup of the first query batch with a valid context fails: the statistics'
@@ -5125,7 +5125,7 @@ impl SeqDb {
     }
 
     /// Whether a read of a header still names the member of that warning
-    /// (`algorithm::common::database::HeaderReader::first_utf8`): the run has not posted it
+    /// (`blastinput::database::HeaderReader::first_utf8`): the run has not posted it
     /// (`utf8_posted`), or the load that posts it is one that a run of the BLAST archive alone may
     /// not make (a prefetch's or a report's, `Utf8Load`) and no header read has decided it for that
     /// archive yet (`take_archive_utf8_post`).
@@ -5202,7 +5202,7 @@ impl SeqDb {
     }
 
     /// Notes that a reader read a title that holds a byte outside ' ' ..= '~' (a reported
-    /// sequence's, `algorithm::common::database::HeaderReader`; a failed read's,
+    /// sequence's, `blastinput::database::HeaderReader`; a failed read's,
     /// `ErrorAfterBatchReports::title_posts`): the reads of NCBI's cache of header records are modelled from here
     /// on (`read_header_record`).
     #[cold]
@@ -5354,14 +5354,14 @@ impl SeqDb {
 
     /// Notes that a reader met a reported sequence whose Seq-align id the lookup gives first to
     /// another sequence whose header holds a UTF8String where a VisibleString is expected
-    /// (`algorithm::common::database::HeaderReader`'s scope read, `ParsedSubject::scope_utf8`).
+    /// (`blastinput::database::HeaderReader`'s scope read, `ParsedSubject::scope_utf8`).
     pub fn note_scope_utf8(&self) {
         self.scope_utf8
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The model of the run's loads reaches a batch whose own reads (its fetches, Seq-aligns and
-    /// the reads of its reported sequences, `algorithm::common::database::Utf8Read`) post NCBI's
+    /// the reads of its reported sequences, `blastinput::database::Utf8Read`) post NCBI's
     /// warning of a UTF8String header, before any load of the batch: no load posts it after
     /// (`scope_utf8_loads`), whether the run has written it yet or not (a program that models
     /// every batch before it writes a report).
@@ -5386,7 +5386,7 @@ impl SeqDb {
                 .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// `model` (a model of loads, `algorithm::common::database::batch_prefetch`) where NCBI does
+    /// `model` (a model of loads, `blastinput::database::batch_prefetch`) where NCBI does
     /// not make the loads whose Seq-align id's lookup reads such a header: none of them posts the
     /// warning (`scope_utf8_loads`), which a later load or read may still post.
     #[cold]
@@ -5755,7 +5755,7 @@ impl SeqDb {
     /// `visit` returns false; returns whether every call returned true. The headers of the range
     /// are read as [`SeqDb::visit_deflines`] reads them (one read of the index file and one read of
     /// the header file per MiB), decoded as `defline_taxids` decodes them: the taxdb pre-pass of
-    /// BLASTX 15/16 (`algorithm::common::database::taxdb_may_refuse`) walks the database with it.
+    /// BLASTX 15/16 (`blastinput::database::taxdb_may_refuse`) walks the database with it.
     pub fn visit_defline_taxids(
         &self,
         range: BlockRange,
@@ -5927,7 +5927,7 @@ pub enum Utf8Load {
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:304-309 (cited at
-// `algorithm::common::database::Utf8Read`)
+// `blastinput::database::Utf8Read`)
 /// The first, in NCBI's order, of a reader's reads of header records that hold a UTF8String
 /// where a VisibleString is expected (`DeflineSet::utf8`, `OrdinalDefline::utf8`). NCBI's reader
 /// posts its warning at the first such read of the process (`ERR_POST_X_ONCE`,
@@ -5935,7 +5935,7 @@ pub enum Utf8Load {
 /// ([`SeqDb::utf8_string_path`]), wherever the read is: this is the one note of every LOSAT read
 /// that stands for one of NCBI's reads of a header. Its readers: a search's reads of its
 /// reported sequences and of the other sequences its scope reads
-/// (`algorithm::common::database::HeaderReader`), the fetches with `check_oid_exclusion` and the
+/// (`blastinput::database::HeaderReader`), the fetches with `check_oid_exclusion` and the
 /// Seq-aligns under a seqid list (`LineCheck`), the lookups of an accession whose version NCBI
 /// checks against the candidates' Seq-ids (`IdLookup`, `x_CheckVersions`), and blastdbcmd's
 /// reads (`Source`). A reader gives each read its place in NCBI's order (`order`, the least

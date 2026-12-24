@@ -6,7 +6,7 @@
 //! TBLASTN and TBLASTX check a nucleotide database as a copy of it into packed subjects would
 //! be read (`x_check_nucleotide_stores`; the copy, `read_nucleotide_stores`, is the reference of
 //! the unit tests) and read each sequence where they search it (`x_read_nucleotide_store`,
-//! `common::x_db_stream`).
+//! `algorithm::common::x_db_stream`).
 //!
 //! The reader (`crate::seqdb`) knows nothing of the command line; this module maps its
 //! errors to NCBI's application errors (`crate::cli::NativeError`) and to LOSAT's
@@ -1061,7 +1061,8 @@ const STORE_BLOCK_BYTES: u64 = 1 << 20;
 /// (`search_read_error`). Ambiguity data that cannot be read are not an error of the copy: the
 /// sequence is stored without runs and the error is given by ordinal id with the stores, for the
 /// fetch of its letters (`StoredRuns`, `AmbiguityFetch`). The searches read their sequences where
-/// they search them (`common::x_db_stream`); this copy is the reference of the unit tests.
+/// they search them (`algorithm::common::x_db_stream`); this copy is the reference of the unit
+/// tests.
 #[cfg(test)]
 pub(crate) fn read_nucleotide_stores(
     db: &SeqDb,
@@ -6773,146 +6774,6 @@ fn differs_in_case_only(alignment: &[u8], ids: &[crate::seqid::ParsedSeqId]) -> 
     })
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-40 (the fields of
-// `-outfmt 6` without a list)
-/// The subject id of the default tabular fields (`saccver`) of each reported database sequence by
-/// rank, for BLASTN, TBLASTN and TBLASTX: the `saccver` of a sequence without parsed Seq-ids
-/// (`TabularSubjectId::accession`: the first word of the title that NCBI makes of the stored one,
-/// an empty one made from the name of its source, `sources[rank]`, or `BL_ORD_ID:n`), or of a
-/// sequence with parsed Seq-ids (`parsed[rank]`, `ParsedSubject::tabular_ids`). The custom fields
-/// ask `sseqid` of it (`tabular_seqid`). `records[rank]` holds the stored title, `ordinals[rank]`
-/// the ordinal id, `oids` the database's OIDs; `protein` for a protein database. `None` where the
-/// lookup fails (`common::tabular::SubjectId`). An id that LOSAT cannot write as NCBI is its
-/// refusal where a tabular report `reads` the subject (`report::tabular::reads_subject`), else
-/// empty: a table of fields that read nothing of the subject prints none of its ids.
-pub(crate) fn tabular_subject_ids(
-    records: &[crate::blastinput::fasta_reader::FastaRecord],
-    ordinals: &[u32],
-    oids: crate::seqdb::OidMap<'_>,
-    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
-    sources: &[crate::report::defline::SourceTaxname],
-    protein: bool,
-    reads: bool,
-    program: &str,
-) -> Result<Vec<crate::algorithm::common::tabular::SubjectId>> {
-    records
-        .iter()
-        .zip(ordinals)
-        .enumerate()
-        .map(|(rank, (record, &ordinal))| {
-            let id = match parsed.get(rank).and_then(Option::as_deref) {
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
-                Some(subject) if subject.scope_finds_none() => Ok(None),
-                Some(subject) => subject.tabular_saccver(protein).map_err(|problem| {
-                    parsed_refusal(oids.oid(ordinal), &format!("has {problem}"), program)
-                }),
-                None => tabular_subject_id(
-                    &record.title,
-                    sources
-                        .get(rank)
-                        .unwrap_or(&crate::report::defline::UNNAMED_SOURCE),
-                    oids.oid(ordinal),
-                    protein,
-                    program,
-                )
-                .map(|id| match id {
-                    TabularSubjectId::Unknown(_) => None,
-                    id => Some(std::sync::Arc::from(id.accession())),
-                }),
-            };
-            match id {
-                Err(_) if !reads => Ok(Some(std::sync::Arc::from(&b""[..]))),
-                id => id,
-            }
-        })
-        .collect()
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-40
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
-/// A reported sequence as a caller of the library reads it (`FormatObserver::database_subjects`):
-/// the id of the default tabular report (`tabular_subject_ids`) of the sequence `ordinal` with the
-/// stored title `title` and the source `source` of its Bioseq (with parsed Seq-ids: `parsed`), and
-/// the length of the sequence whose record that is (`slen`): the holder's where the reports write
-/// another sequence's record for the subject (`ParsedSubject::database_sequence` of a record of
-/// `ParsedSubject::shown_by`), whose id and length the tables write. The OID stays the subject's.
-/// A sequence whose tabular id LOSAT refuses shows the first word of its title: only a tabular
-/// report refuses that id, not the search.
-pub(crate) fn library_subject(
-    db: &SeqDb,
-    title: &[u8],
-    source: &crate::report::defline::SourceTaxname,
-    ordinal: u32,
-    parsed: Option<&crate::report::db_subject::ParsedSubject>,
-    protein: bool,
-    program: &str,
-) -> Result<crate::api::local_blast::ReportedSubject> {
-    let read = parsed
-        .and_then(crate::report::db_subject::ParsedSubject::database_sequence)
-        .map_or(ordinal, crate::seqdb::DbSequence::ordinal);
-    let length = if protein {
-        db.protein_length(read).map(|length| length as usize)
-    } else {
-        db.nucleotide_length(read)
-    }
-    .map_err(|error| database_error(error, program))?;
-    let id = match parsed {
-        // No `saccver`: the lookup throws; the library names it as one without parsed ids.
-        Some(subject) => subject
-            .tabular_saccver(protein)
-            .ok()
-            .flatten()
-            .map(|id| id.to_vec()),
-        None => tabular_subject_id(title, source, db.oid(ordinal), protein, program)
-            .ok()
-            .filter(|id| !matches!(id, TabularSubjectId::Unknown(_)))
-            .map(|id| id.accession().into_owned()),
-    }
-    .unwrap_or_else(|| {
-        title
-            .split(|&byte| byte == b' ')
-            .next()
-            .unwrap_or_default()
-            .to_vec()
-    });
-    Ok(crate::api::local_blast::ReportedSubject {
-        oid: db.oid(ordinal).get(),
-        id: crate::api::Id::new(&id),
-        length,
-    })
-}
-
-/// `library_subject` of each reported sequence of a nucleotide database, by rank: `records` hold
-/// the stored titles, `ordinals`, `parsed` and `sources` as in `tabular_subject_ids`.
-pub(crate) fn library_subjects(
-    db: &SeqDb,
-    records: &[crate::blastinput::fasta_reader::FastaRecord],
-    ordinals: &[u32],
-    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
-    sources: &[crate::report::defline::SourceTaxname],
-    program: &str,
-) -> Result<Vec<crate::api::local_blast::ReportedSubject>> {
-    records
-        .iter()
-        .zip(ordinals)
-        .enumerate()
-        .map(|(rank, (record, &ordinal))| {
-            let subject = parsed.get(rank).and_then(Option::as_deref);
-            library_subject(
-                db,
-                &record.title,
-                sources
-                    .get(rank)
-                    .unwrap_or(&crate::report::defline::UNNAMED_SOURCE),
-                ordinal,
-                subject,
-                false,
-                program,
-            )
-        })
-        .collect()
-}
-
 // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1865-1886
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqinfosrc_seqdb.cpp:67-70
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:306-313
@@ -7546,7 +7407,7 @@ impl TabularSubjectId {
 
     /// `sacc` and `saccver`, and `sallacc`: the word, or the general id's content label
     /// `BL_ORD_ID:n`; empty where the lookup fails (`Unknown`, which the programs' id lists hold
-    /// as `None`, `common::tabular::SubjectId`).
+    /// as `None`, `algorithm::common::tabular::SubjectId`).
     pub(crate) fn accession(&self) -> std::borrow::Cow<'_, [u8]> {
         match self {
             TabularSubjectId::Word(word) => std::borrow::Cow::Borrowed(word),

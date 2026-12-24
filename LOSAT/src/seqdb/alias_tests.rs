@@ -1930,8 +1930,8 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
 
 // Line RG-XT item X7-2h V1: BLASTN's mixer reads the records of the names for its first size on the
 // opening that the search takes, and the search reads them again where NCBI makes its formatter
-// (`common::database::names_total_length`, `open_names_at_formatter`). The names of a `-db` list
-// of several names are opened alone, without the list: the second read of the same value and
+// (`blastinput::database::names_total_length`, `open_names_at_formatter`). The names of a `-db`
+// list of several names are opened alone, without the list: the second read of the same value and
 // masks keeps the first's records and lines (here without the files of a name, removed between
 // the reads). A read of other masks after it is LOSAT's internal error
 // (`another_read_of_the_names_is_an_internal_error`).

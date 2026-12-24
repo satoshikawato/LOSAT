@@ -161,7 +161,7 @@ impl Posts {
     }
 
     /// The lines `lines` that NCBI writes to its standard error stream (a search's first request of its
-    /// database's OIDs, `common::database::search_start_posts`), in their order: written on the
+    /// database's OIDs, `blastinput::database::search_start_posts`), in their order: written on the
     /// diagnostics with the BLAST archive's handle muted (`ArchiveHandle::write_cerr`).
     pub fn cerr(lines: Vec<Vec<u8>>) -> Self {
         let text: Vec<u8> = lines.concat();
@@ -198,7 +198,7 @@ impl Posts {
     /// `lines`, each a warning that a run of the BLAST archive alone posts here and the call's
     /// first format does not: NCBI's warning of a UTF8String header at the call's first read of
     /// one, which a load of the first format's posted before (`SeqDb::take_archive_utf8_post`,
-    /// `common::database::CallUtf8::post`). The archive's handle saves them where the
+    /// `blastinput::database::CallUtf8::post`). The archive's handle saves them where the
     /// diagnostics stream would save them now (`ArchiveHandle::feed`: held for an archive written
     /// after the first format, `ArchiveHandle::at_query`); nothing of them shows on the
     /// diagnostics (`write`, `text`, `has_text`).
@@ -253,11 +253,11 @@ impl Posts {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
     /// Adds the texts of the loads of a batch's prefetch (`reads`, in the order of the loads;
-    /// `common::database::batch_prefetch`), each line a warning. NCBI's prefetch loads the batch's
-    /// subjects after the reports of the batches before, whose loads a BLAST XML stream that cut
-    /// a report did not make (`query_warnings::ReadCursor::cut`): their texts go to the prefetch's
-    /// loads that make the same asks, so each load's text is made where the posts are written
-    /// (`SubjectRead::placed`), not where the program models the batch.
+    /// `blastinput::database::batch_prefetch`), each line a warning. NCBI's prefetch loads the
+    /// batch's subjects after the reports of the batches before, whose loads a BLAST XML stream
+    /// that cut a report did not make (`query_warnings::ReadCursor::cut`): their texts go to the
+    /// prefetch's loads that make the same asks, so each load's text is made where the posts are
+    /// written (`SubjectRead::placed`), not where the program models the batch.
     pub fn loads(&mut self, reads: Vec<crate::report::query_warnings::SubjectRead>) {
         if reads.iter().any(|read| read.load.is_some()) {
             self.0.push(Post::Loads(reads));

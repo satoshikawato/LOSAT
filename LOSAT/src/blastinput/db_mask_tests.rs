@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
-use crate::algorithm::common::hard_chunk_walk::NcbiStart;
+use crate::core::hard_chunk_walk::NcbiStart;
 use crate::seqdb::SeqType;
 
 fn dbmask(name: &str) -> PathBuf {
@@ -684,7 +684,7 @@ fn each_name_s_masked_using_line_comes_from_its_own_record() {
     let (resolved, _) = resolve(&soft("11"), &db, &name);
     let resolved = resolved.unwrap().unwrap();
     let pairwise =
-        crate::algorithm::common::database::pairwise_database_masked(&db, Some(&resolved.shown));
+        crate::blastinput::database::pairwise_database_masked(&db, Some(&resolved.shown));
     let lines: Vec<_> = pairwise
         .databases
         .iter()
@@ -718,7 +718,7 @@ fn a_masked_using_list_of_another_length_than_the_names_is_a_bug() {
     let (db, name) = open(&[dbmask("b5"), dbmask("a5")]);
     let (resolved, _) = resolve(&soft("11"), &db, &name);
     let resolved = resolved.unwrap().unwrap();
-    crate::algorithm::common::database::pairwise_database_masked(&db, Some(&resolved.shown[..1]));
+    crate::blastinput::database::pairwise_database_masked(&db, Some(&resolved.shown[..1]));
 }
 
 /// `HardMaskShape::of_scan` of BLASTN's scan, whose words have `scanned_word` letters.

@@ -3232,7 +3232,7 @@ fn collect_exact(
 
 impl ReportedSubjects {
     /// The subject id of the tabular formats (`sseqid`, `sacc`, `saccver`) of every
-    /// reported sequence, by rank (`algorithm::common::database::tabular_subject_ids`). A
+    /// reported sequence, by rank (`algorithm::common::tabular::tabular_subject_ids`). A
     /// sequence whose id LOSAT cannot write as NCBI is an error before any format is
     /// written where a tabular report `reads` the subject, else its id is empty; `None` where the
     /// lookup fails (`common::tabular::SubjectId`). The subjects are those of `database`.
@@ -3241,7 +3241,7 @@ impl ReportedSubjects {
         database: &BlastnDatabase,
         reads: bool,
     ) -> Result<Vec<crate::algorithm::common::tabular::SubjectId>> {
-        shared::tabular_subject_ids(
+        crate::algorithm::common::tabular::tabular_subject_ids(
             &self.records,
             &self.ordinals,
             database.oid_map(),
@@ -3253,12 +3253,13 @@ impl ReportedSubjects {
         )
     }
 
-    /// The reported sequences as the library's records name them (`shared::library_subjects`).
+    /// The reported sequences as the library's records name them
+    /// (`api::local_blast::library_subjects`).
     pub(super) fn library_subjects(
         &self,
         database: &BlastnDatabase,
     ) -> Result<Vec<crate::api::local_blast::ReportedSubject>> {
-        shared::library_subjects(
+        crate::api::local_blast::library_subjects(
             &database.db,
             &self.records,
             &self.ordinals,

@@ -2,8 +2,8 @@
 //! series NP, M4b): what BLASTP and BLASTX share, and what TBLASTN and TBLASTX take for their
 //! own chunks and reports. The options, their resolution and their refusals are
 //! `blastinput::db_mask`; the archive's and the search strategy's program options are
-//! `algorithm::common::database::note_archive_database_masking`; the `Masked using:` lines are
-//! `algorithm::common::database::pairwise_database_masked`. Here are the parts of the search:
+//! `blastinput::database::note_archive_database_masking`; the `Masked using:` lines are
+//! `blastinput::database::pairwise_database_masked`. Here are the parts of the search:
 //!
 //! - [`SearchMask`]: the resolved algorithm and kind that the search reads;
 //! - [`SubjectMasks`]: a reader of the stored masks of database sequences, one block of them at a
@@ -182,7 +182,7 @@ impl SubjectPlan {
     /// The next hard chunk (`None`: none left), with NCBI's chunk overlap (`DBSEQ_CHUNK_OVERLAP`,
     /// which NCBI's merge takes after every chunk that ends a range, as it compares the chunk's
     /// offset with the next range's left). BLASTP and BLASTX search every chunk, whatever its
-    /// length (`algorithm::common::hard_chunk_walk::DiagonalWalk::chunk`), and merge each chunk's
+    /// length (`core::hard_chunk_walk::DiagonalWalk::chunk`), and merge each chunk's
     /// HSPs across `chunk.overlap` via `core::blast_hits::merge_subject_chunk_hsps`
     /// (`Blast_HSPListsMerge`, series NP, M4b-3d).
     pub(crate) fn next_chunk(&mut self) -> Option<HardChunk> {
@@ -318,7 +318,7 @@ pub(crate) fn read_shown_stored(
             db,
             ordinal,
             algo_id,
-            crate::algorithm::common::database::database_error_of,
+            crate::blastinput::database::database_error_of,
             program,
         )?;
         stored.insert(rank, masks.to_vec());

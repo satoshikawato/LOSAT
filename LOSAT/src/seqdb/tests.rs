@@ -643,7 +643,7 @@ fn open_error(name: &str, seqtype: SeqType) -> SeqDbError {
 #[test]
 fn the_first_header_check_reads_the_stored_lines() {
     // Line RG D1a-2 (E): search programs check the first headers after the list
-    // (`common::database::restrict_database`). A seqid rule that keeps no line of OID 0 refuses
+    // (`blastinput::database::restrict_database`). A seqid rule that keeps no line of OID 0 refuses
     // the reads of that sequence, not the check of a database without parsed Seq-ids.
     let mut db = SeqDb::open(&db_name("prot_v4"), SeqType::Protein).unwrap();
     let rule = std::sync::Arc::new(super::filter::DeflineRule::Seqids(vec![
@@ -3303,7 +3303,7 @@ fn check_search_path_row(
         (&row[0], &row[1], &row[2], &row[3], &row[4], &row[5]);
     // The tables hold the value of blastp's `-db`, which the program trims. A
     // search program reads the first header of each volume where NCBI makes its formatter,
-    // after the check of the XInclude formats (`algorithm::common::database::FormatterReads`).
+    // after the check of the XInclude formats (`blastinput::database::FormatterReads`).
     let name = db_argument_name(name);
     let opened = SeqDb::open_in(name.as_bytes(), SeqType::Protein, search)
         .and_then(|db| db.has_parsed_seqids().map(|parsed| (db, parsed)));

@@ -1359,10 +1359,10 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
     use std::sync::Arc;
 
     use crate::algorithm::blastp::blast_engine::check_shown_subject_titles;
-    use crate::algorithm::common::database::{
+    use crate::blast_formatter::check_bioseq_record_title;
+    use crate::blastinput::database::{
         check_shown_parsed_subject, check_shown_protein_title, tabular_subject_id,
     };
-    use crate::blast_formatter::check_bioseq_record_title;
     use crate::blastinput::fasta_reader::believed::BelievedIds;
     use crate::record::FastaRecord;
     use crate::report::archive::bioseq::SeqLocStrand;
@@ -1405,7 +1405,7 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
             .to_string(),
     ));
     rendered.push((
-        "algorithm::common::database::tabular_subject_id",
+        "blastinput::database::tabular_subject_id",
         tabular_subject_id(
             punct,
             &SourceTaxname::default(),
@@ -1437,7 +1437,7 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
     ));
     let parsed_db = make_parsed(gb_id.clone());
     rendered.push((
-        "algorithm::common::database::check_shown_parsed_subject",
+        "blastinput::database::check_shown_parsed_subject",
         check_shown_parsed_subject(
             &parsed_db,
             true,
@@ -1449,7 +1449,7 @@ fn punctuation_title_refusals_name_no_internals_of_ncbis_toolkit() {
         .to_string(),
     ));
     rendered.push((
-        "algorithm::common::database::check_shown_protein_title",
+        "blastinput::database::check_shown_protein_title",
         check_shown_protein_title(punct, || Oid::of_unrestricted(4), "BLASTP")
             .unwrap_err()
             .to_string(),

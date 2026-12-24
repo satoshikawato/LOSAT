@@ -66,10 +66,10 @@ pub struct XmlRun<'a> {
 
 impl XmlRun<'_> {
     /// LOSAT's refusal of the database counts that a report of `outfmt` (5, 13 to 16) of this
-    /// run would print where NCBI's sums overflow (`common::database::check_sums_of`), made by
+    /// run would print where NCBI's sums overflow (`blastinput::database::check_sums_of`), made by
     /// the documents' `StructuredXml::start` before their first byte.
     pub(crate) fn check_sums(&self, outfmt: i32) -> anyhow::Result<()> {
-        crate::algorithm::common::database::check_sums_of(
+        crate::blastinput::database::check_sums_of(
             self.db_num,
             self.db_len_overflow,
             outfmt,

@@ -975,7 +975,7 @@ impl DbUse {
     /// taxids (`.not`) of a negative taxid list (`negative_taxid_list`), which the opening makes to
     /// exclude its OIDs; a positive taxid list reads none there. Of a mask option it reads the
     /// algorithm tables that the formatter's resolution of the option reads
-    /// ([`MaskUse::Algorithms`], `algorithm::common::database::open_names_at_formatter`), not
+    /// ([`MaskUse::Algorithms`], `blastinput::database::open_names_at_formatter`), not
     /// the ranges (a database with GI masks: the `.nog`), which only its search reads. It opens no
     /// RPS file: `rpsblast` opens them at its search and `rpstblastn` where it sets its search up,
     /// after the XInclude check; `rpsblast`'s check of composition-based statistics before it
@@ -983,7 +983,7 @@ impl DbUse {
     /// NCBI's does, and a file that is only looked at is not read: the log of a `-logfile` that
     /// names it is made before the check, by NCBI and by LOSAT, and the run ends without opening
     /// it. LOSAT's engines make the reads of the subjects' headers and of OID 0's length where
-    /// NCBI makes its formatter (`algorithm::common::database::FormatterReads`, after the
+    /// NCBI makes its formatter (`blastinput::database::FormatterReads`, after the
     /// XInclude check; line D35-E1).
     fn ending_at_xinclude(self) -> Self {
         let asked = |lookups: IdLookups| {

@@ -297,7 +297,7 @@ impl PackedNucleotide {
     /// (a run of ncbi4na 15 over packed `A`). The bases, runs and lower-case intervals within
     /// both lengths are its own. No NCBI counterpart: the reports of a sequence whose Seq-id the
     /// lookup gives to a holder of another length read the holder's letters at the subject's
-    /// places (`common::database::ShownHolders::check_length`), which every aligned range reads
+    /// places (`blastinput::database::ShownHolders::check_length`), which every aligned range reads
     /// within the holder's end, so no report reads a base of the padding.
     pub fn placed(&self, length: usize) -> Self {
         let kept = self.length.min(length);

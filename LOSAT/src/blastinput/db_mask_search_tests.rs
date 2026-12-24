@@ -138,7 +138,7 @@ fn the_reader_gives_the_stored_masks_of_each_sequence() {
                     &db,
                     ordinal,
                     21,
-                    crate::algorithm::common::database::search_read_error_of,
+                    crate::blastinput::database::search_read_error_of,
                     "BLASTP",
                 )
                 .unwrap()

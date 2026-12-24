@@ -1720,7 +1720,7 @@ impl SeqDb {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:300-313
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:241-251 (at
-    // `common::database::PreliminaryReadError`)
+    // `blastinput::database::PreliminaryReadError`)
     // A search asks for its first chunk of OIDs (`GetNextOIDChunk`, which builds the list) just
     // before it reads their sequences, in its preliminary stage: a build that fails fails the
     // search where the first read of a sequence file fails, as one that cannot be opened does
@@ -1730,7 +1730,7 @@ impl SeqDb {
     // review A of line RG D1b-1).
     /// Makes every read of a sequence fail with the failure of NCBI's build of its OID list
     /// ([`SeqDb::build_oid_list`]), as the reads of a search follow its first request of OIDs:
-    /// the database's opening for a search (`common::database::open_search_database`). The
+    /// the database's opening for a search (`blastinput::database::open_search_database`). The
     /// reads follow the failure as the search's list changes it
     /// (`SeqDb::x_give_search_reads_oid_list_error`).
     pub fn fail_search_reads_with_oid_list(&mut self) {
@@ -2239,7 +2239,7 @@ impl SeqDb {
     /// Whether the database's reads may keep a sequence without any of its lines (a list of any
     /// kind, or the alias files' erasure of model lines): such a sequence is
     /// searched and counts in the statistics, and its hits that reach NCBI's Seq-aligns leave the
-    /// reports there (`line_read`, `algorithm::common::database::SeqAligned`).
+    /// reports there (`line_read`, `blastinput::database::SeqAligned`).
     pub fn drops_lineless_hits(&self) -> bool {
         self.volumes.iter().any(|volume| volume.filters_lines())
     }
@@ -2269,7 +2269,7 @@ impl SeqDb {
     /// Whether NCBI's fetches with `check_oid_exclusion` exclude the sequences that keep no
     /// line (`line_read`): the database's rule fills NCBI's `CSeqDBIdSet` (`x_InitIdSet`: a
     /// negative seqid list, a positive GI list, or a negative GI list;
-    /// `algorithm::common::database::FetchExcluded`).
+    /// `blastinput::database::FetchExcluded`).
     pub fn excludes_lineless_at_fetch(&self) -> bool {
         self.volumes
             .iter()
@@ -2291,7 +2291,7 @@ impl SeqDb {
 
     /// The header file of the volume that holds `ordinal` (`None` outside the database, or where
     /// the file does not open): LOSAT's refusal of a header that NCBI's fetch cannot read names
-    /// it (`algorithm::common::database::FetchExcluded::refusal`).
+    /// it (`blastinput::database::FetchExcluded::refusal`).
     #[cold]
     pub fn header_file(&self, ordinal: u32) -> Option<PathBuf> {
         let at = self.find_volume(ordinal).ok()?;

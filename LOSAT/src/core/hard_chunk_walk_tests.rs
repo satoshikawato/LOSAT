@@ -715,8 +715,8 @@ fn sequences_whose_hits_meet_other_entries_are_kept_apart() {
 /// chunk in B0 vs second chunk in B2, and skipped no-range chunk.
 #[test]
 fn ncbi_walk_translated_matches_frozen_layouts_and_clears() {
-    use crate::algorithm::common::translated_chunks::translated_soft_mask_exits;
     use crate::core::subject_split::{complement_masks, HardSplitState};
+    use crate::core::translated_chunks::translated_soft_mask_exits;
     use std::borrow::Cow;
 
     let t2_masks: &[(u32, u32)] = &[
@@ -846,10 +846,8 @@ fn translated_hard_items(
     masks: &[(u32, u32)],
     word: usize,
 ) -> Vec<(usize, usize, i32)> {
-    use crate::algorithm::common::translated_chunks::{
-        frame_length, translated_db_mask_chunks, NCBI_FRAMES,
-    };
     use crate::core::subject_split::{complement_masks, HardSplitState};
+    use crate::core::translated_chunks::{frame_length, translated_db_mask_chunks, NCBI_FRAMES};
 
     if length < word * 3 + 2 {
         return Vec::new();

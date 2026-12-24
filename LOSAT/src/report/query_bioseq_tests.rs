@@ -622,11 +622,9 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     // The words of several queries found by the id itself and found weakly.
     let subject = db_record(&[("gb|AAQ00002|", "subject", None)]);
     let words = |found| {
-        crate::algorithm::common::database::refuse_id_of_a_query(
-            &subject, oid, found, "BLASTP", None,
-        )
-        .unwrap_err()
-        .to_string()
+        crate::blastinput::database::refuse_id_of_a_query(&subject, oid, found, "BLASTP", None)
+            .unwrap_err()
+            .to_string()
     };
     let own = words(Some(Found::Several { weak: false }));
     assert!(own.contains("has the Seq-id of"), "{own}");
@@ -1106,8 +1104,8 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
 /// A dropped query's Seq-id that more than one sequence of the database holds, or holds in another
 /// letter case (`tests/db_search/ids/pshare_v5`: `lcl|555` on OIDs 0 and 1, `lcl|abc` on 4 and
 /// `lcl|ABC` on 5): in a run of one query batch, the find is the lookup's first OID, which
-/// `x_GetOid` keeps (`common::database::loader_oid`; the loader compares local string ids in any
-/// letter case; review 36 of line RG item X7-2c, m1); in a run of several, it is refused
+/// `x_GetOid` keeps (`blastinput::database::loader_oid`; the loader compares local string ids in
+/// any letter case; review 36 of line RG item X7-2c, m1); in a run of several, it is refused
 /// (`ScopeDatabase::other_holder`): once another batch's search has loaded the other holder,
 /// NCBI's scope can take it for the id. A sequence that holds the id alone is the find either way.
 /// `DroppedFind::read` takes the ids and title of the definition line that holds the id and the
@@ -2001,7 +1999,7 @@ fn only_a_noted_find_leaves_a_subjects_rows_without_a_lookup() {
         // `PrefetchQueries::finds`), not a weak, several or later one.
         assert_eq!(seen.narrow(0..1).finds_in_batch(1), found, "{case}");
         let none = crate::seqid::relation::QueryIndex::default;
-        let prefetch = crate::algorithm::common::database::PrefetchQueries::new(0, Some(0), &none);
+        let prefetch = crate::blastinput::database::PrefetchQueries::new(0, Some(0), &none);
         assert_eq!(prefetch.finding(seen, 0..1).finds(1), found, "{case}");
         let call = CallReads {
             found: [(0, 1)]
@@ -3323,8 +3321,8 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
 // find before any note, so that prefetch hides nothing either.
 #[test]
 fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
-    use crate::algorithm::common::database::PrefetchQueries;
     use crate::blastinput::app::Program;
+    use crate::blastinput::database::PrefetchQueries;
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
     let input = parsed_queries(b">ref|XM_999999.1| other\nMKV\n>gb|AAQ00001.1| holder\nMKV\n");
     let queries = [
@@ -5263,7 +5261,7 @@ fn a_scope_database_serves_only_what_its_loader_keeps() {
 }
 
 /// `ScopeDatabase::serves` where the loader's read of the header that its lookup gives posts
-/// NCBI's warning of a UTF8String (`Unsure::Utf8`, `common::database::LoaderOid::HeaderUtf8`;
+/// NCBI's warning of a UTF8String (`Unsure::Utf8`, `blastinput::database::LoaderOid::HeaderUtf8`;
 /// review 36 of line RG item X7-2c, B1, cells `u1.gb.f15` and `u2.lcl.f15`): `dlz/u8dom` is
 /// `x7r/domqid` whose first header (OID 0, `lcl|Query_1`) holds its title as a UTF8String. The
 /// lookup of `lcl|Query_1` (which `x_GetOid` keeps) and of `gb|Query_1|` (which it does not keep:
@@ -5592,7 +5590,7 @@ fn a_dropped_hits_refusals_name_the_domain_database() {
 /// taxname}.15` pin the line without the id, the several and the taxonomy name of a parsed
 /// record): a database without parsed Seq-ids (`multidb/pU`, makeblastdb without
 /// `-parse_seqids`) for an id that its ordinal lines do not hold, while its sequence 1 is the
-/// Bioseq of `gnl|BL_ORD_ID|1` (`common::database::bioseq_lines`), which NCBI BLAST+ 2.17.0
+/// Bioseq of `gnl|BL_ORD_ID|1` (`blastinput::database::bioseq_lines`), which NCBI BLAST+ 2.17.0
 /// shows as `BL_ORD_ID:1` with the title `ptitle 3 of the protein set` (probe `o1.15` of slice
 /// M5 of line RG item X7-2c: `psiblast -query` of `>gnl|BL_ORD_ID|1` with `-parse_deflines -db
 /// multidb/pU -outfmt 15`; LOSAT refuses that query id where it reads it,
@@ -5835,7 +5833,7 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
 // title for the description line; a display id that several queries hold, which
 // `FoundShown::note_described` does not note, is refused in the words of the read, where a
 // database sequence passes `check` and its description table refuses it
-// (`common::database::refuse_display_id_of_a_query`).
+// (`blastinput::database::refuse_display_id_of_a_query`).
 #[test]
 fn check_refuses_a_subject_records_display_find_that_its_description_line_does_not_write() {
     use crate::blastinput::app::Program;

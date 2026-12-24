@@ -243,8 +243,8 @@ impl RequestLength {
 /// handle per run, which the archive (`ArchiveHandle`) and the search strategy
 /// (`strategy::StrategyExport`) share, as NCBI's applications hand the one handle to
 /// `SaveSearchStrategy` and `WriteArchive`; it is set once, where the database is opened
-/// (`common::database::note_archive_database_filter`). What the searches set in the handle batch
-/// by batch is carried by each writer (`HandleCarry`): the strategy's request of a batch is
+/// (`blastinput::database::note_archive_database_filter`). What the searches set in the handle
+/// batch by batch is carried by each writer (`HandleCarry`): the strategy's request of a batch is
 /// written before the batch's search and its archive after it, and LOSAT writes some archives
 /// after the searches of later batches, so each writer passes the batches at its own place.
 #[derive(Clone, Debug, Default)]
@@ -302,7 +302,7 @@ impl OptionsHandle {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_aux_priv.cpp:164-173
     /// What the database's list and statistics make of the requests: its `program-options`
     /// parameter (`DbFilterArgs::archive_parameters`), and how the `EffectiveSearchSpace` option
-    /// of a searched batch is made (`RequestLength`, `common::database::note_archive_database_filter`):
+    /// of a searched batch is made (`RequestLength`, `blastinput::database::note_archive_database_filter`):
     /// for a statistics length that is not positive it is not the search's own value, though the
     /// statistics of the results read the length of OID 0 (`SeqDb::statistics`). Set once per
     /// run, where the database is opened; a second setting is LOSAT's internal error.

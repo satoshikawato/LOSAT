@@ -10,7 +10,7 @@
 //! holder's blob, the names, titles, taxids, length and letters that they write are the
 //! holder's; the Seq-align's coordinates, scores and gaps stay the subject's. A program writes it
 //! by putting this record, length and letters in the subject's place of its reported subjects
-//! (`algorithm::common::database::ShownHolders`), so every writer of the program reads them
+//! (`blastinput::database::ShownHolders`), so every writer of the program reads them
 //! through the one table it already reads.
 
 use std::sync::Arc;
@@ -262,12 +262,12 @@ impl ShownBioseq {
 /// What the record writers of a program read for one reported subject with parsed Seq-ids, the
 /// one carrier of every program: the subject's own record, its loads' answer and its own letters
 /// and length, or where its places give a holder ([`ShownBioseq`], made by
-/// `algorithm::common::database::ShownHolders::shown`) the holder's record, loaded, with the
+/// `blastinput::database::ShownHolders::shown`) the holder's record, loaded, with the
 /// holder's letters and length (read by [`Written::ordinal`] from the program's letter table;
 /// BLASTN's and BLASTP's rows then pass the holder's end through
 /// [`crate::report::row_letters::shown_subject_row`]). Each program puts it in the subject's place
 /// of its reported subjects and checks it as the subject's own
-/// (`algorithm::common::database::check_reported_parsed`).
+/// (`blastinput::database::check_reported_parsed`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Written<'s> {
     /// The record that the writers write.

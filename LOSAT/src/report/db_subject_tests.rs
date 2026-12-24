@@ -30,7 +30,7 @@ fn text(bytes: &[u8]) -> &str {
 // stored title without them, and so does the tabular title word. A protein subject is refused.
 #[test]
 fn a_nucleotide_title_of_punctuation_stops_at_its_end() {
-    use crate::algorithm::common::database::check_shown_parsed_subject;
+    use crate::blastinput::database::check_shown_parsed_subject;
     let subject = |id: ParsedSeqId| {
         let defline = BlastDefline {
             title: Some(b", ,".to_vec()),
@@ -635,7 +635,7 @@ fn a_seq_align_id_by_which_ncbi_finds_another_sequence_or_none() {
 
 // Line RG item T5d fixes 3 and 4: the sequence that the lookup gives first, another one whose
 // header holds a UTF8String, is read by NCBI's scope with its warning, which the load of the
-// id posts (`common::database::load_read_texts`), also where the batch reads one by one: no
+// id posts (`blastinput::database::load_read_texts`), also where the batch reads one by one: no
 // refusal.
 #[test]
 fn a_utf8string_header_that_the_scope_reads_is_no_refusal() {
@@ -2695,7 +2695,7 @@ fn the_names_of_the_tables_take_only_the_loaded_subjects() {
 
 // Line DBID pssmread (probe `R/pssmread`, reviews 1 and 2): LOSAT's refusals of what
 // psiblast's PSSM reads by the Seq-align id (what the scope gets is
-// `common::database::scope_bioseq`'s).
+// `blastinput::database::scope_bioseq`'s).
 #[test]
 fn the_pssm_refuses_reads_that_losat_does_not_make_as_ncbi() {
     let subject = ParsedSubject::new(one_defline(vec![gb("AAA00001", 0)])).unwrap();
@@ -2894,7 +2894,7 @@ fn the_prefetch_of_an_unshown_subject_reads_what_the_lookup_finds() {
 // replaced id) and by those of taxids, not by the others (tabular ids, `stitle`, XML).
 #[test]
 fn a_title_made_from_a_copy_s_taxids_is_refused_where_a_generated_title_is_shown() {
-    use crate::algorithm::common::database::check_shown_parsed_subject;
+    use crate::blastinput::database::check_shown_parsed_subject;
     let title_apart = Some(FoundInstead::CopyApart(
         DbSequence::of_unrestricted(3),
         CopyApart::Title,
@@ -3534,7 +3534,7 @@ fn a_record_heading_leaves_out_a_subject_id_among_others() {
 // source's name.
 #[test]
 fn a_protein_title_ending_in_a_bracket_gets_its_end_from_the_source() {
-    use crate::algorithm::common::database::check_shown_parsed_subject;
+    use crate::blastinput::database::check_shown_parsed_subject;
     let set = |lines: &[(ParsedSeqId, &str, Option<i32>)]| DeflineSet {
         deflines: lines
             .iter()
@@ -4268,7 +4268,7 @@ fn a_pdb_chain_that_the_handle_changes_finds_no_bioseq() {
     // Bioseq NCBI builds is made of that line: the description line, the organism report and the
     // heading's title of an untitled line show its title; the heading lists the sequence's own
     // lines (review 2 of line RG-KB item 12, N3: probes `e15_twoline`, `e15nt`).
-    use crate::algorithm::common::database::description_line_refusal;
+    use crate::blastinput::database::description_line_refusal;
     let two_lines = |first: Option<&[u8]>| {
         ParsedSubject::new(DeflineSet {
             deflines: vec![
@@ -4498,7 +4498,7 @@ fn a_load_whose_bioseq_build_throws_adds_its_handle() {
 // `-num_descriptions`; review 1 of line RG-KB item 12, R1).
 #[test]
 fn a_description_line_is_refused_only_where_a_report_prints_it() {
-    use crate::algorithm::common::database::{
+    use crate::blastinput::database::{
         description_line_refusal, refuse_described_lines, refuse_described_records,
     };
     let unserved = lines(vec![vec![pdb_id("1AB1", Some(321), None)]]);
@@ -5671,7 +5671,7 @@ fn the_organism_report_ends_before_a_line_without_a_seq_id_and_a_set_without_any
 // passes), and must also cover an empty nucleotide title whose source name throws.
 #[test]
 fn thrown_description_title_measures_seq_align_id_for_65_byte_limit() {
-    use crate::algorithm::common::database::description_line_refusal;
+    use crate::blastinput::database::description_line_refusal;
     use crate::report::defline::SourceTaxname;
     let long_acc = "X".repeat(66);
     let long_local = ParsedSeqId::Local(ObjectId::Str(vec![b'a'; 66]));
@@ -6801,7 +6801,7 @@ fn a_described_query_title_takes_the_rules_of_the_query_molecule() {
 // the load gave by that line answers: NCBI 2.17.0 writes the title of line 1 (`XX_000001.1 X copy
 // in Y`), one by one and after a prefetch alike. Without the database's lines of the holder
 // (`NO_HOLDER_LINES`) LOSAT does not know that display id (`Some(None)`: the refusal of
-// `common::database`).
+// `blastinput::database`).
 #[test]
 fn a_holder_that_no_report_names_describes_the_line_of_its_display_lookup() {
     let refseq = |accession: &str| {
@@ -7369,10 +7369,10 @@ fn a_load_by_another_lines_id_makes_that_lines_bioseq() {
 
 // Review of line RG series D's D-SO-5, H1 and L6: the run's record notes each query batch alone
 // (the stream's notes, and the stop's copy of the batches that the loop holds,
-// `common::database::TaxdbRun::loads_at_stop`), so a later batch's load registers a handle after
-// the batches before; one note of both leaves their order unknown. A later load of the subject
-// whose own sequence may have registered the handle gives no holder, and its refusal's words name
-// the other sequence (re-review M1, D-SO-10).
+// `blastinput::database::TaxdbRun::loads_at_stop`), so a later batch's load registers a handle
+// after the batches before; one note of both leaves their order unknown. A later load of the
+// subject whose own sequence may have registered the handle gives no holder, and its refusal's
+// words name the other sequence (re-review M1, D-SO-10).
 #[test]
 fn each_batch_of_the_record_registers_after_the_batches_before() {
     let a = sequence(vec![gb("AAA00001", 1)], 0);
@@ -7409,7 +7409,7 @@ fn each_batch_of_the_record_registers_after_the_batches_before() {
 
 // Re-review of line RG series D's D-SO-5, M1 (D-SO-10): three sequences of one note hold the
 // subject's Seq-align id, and the subject's own may have registered it last. The checks that
-// decide by the holder (`common::database::check_prefetched_parsed`, `pssm_holds` of
+// decide by the holder (`blastinput::database::check_prefetched_parsed`, `pssm_holds` of
 // BLASTP) see no holder, as before the words named another sequence, so they refuse the subject
 // whichever of the others NCBI's order gives; the refusal names one of them. A later load of the
 // handle (the scope's cache) gives the same.
@@ -7551,7 +7551,7 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
     assert!(other.hidden_by_query(|| &scope));
     assert!(!other.hidden_by_query(|| &empty));
     // A subject whose load neither throws nor gives an empty handle is not asked (its id of a
-    // query is `common::database::refuse_id_of_a_query`'s refusal).
+    // query is `blastinput::database::refuse_id_of_a_query`'s refusal).
     assert!(
         !kept.hidden_by_query(|| -> &'static crate::seqid::relation::QueryIndex {
             unreachable!("the scope is made only where the load throws or finds no Bioseq")
@@ -9877,7 +9877,7 @@ fn reports_without_a_prefetch_refuse_records_with_hits_that_find_each_other_weak
     let refused = off(&[Some(&emb_y), Some(&gb_y)], &[0, 1]).unwrap_err();
     // LOSAT's refusal of the refuse_joined_hits family, which BLASTX's reports pass on as such, not
     // as NCBI's engine error (`blastx::native::report_error`; probe p2 bx6pf).
-    assert!(refused.is::<crate::algorithm::common::database::ParsedRefusal>());
+    assert!(refused.is::<crate::blastinput::database::ParsedRefusal>());
     let error = refused.to_string();
     assert!(error.contains("PRE_FETCH_SEQS_LIMIT"), "{error}");
     assert!(

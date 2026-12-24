@@ -61,6 +61,67 @@ pub(crate) fn printed_id(ids: &[SubjectId], s_idx: usize) -> &[u8] {
         .unwrap_or_default()
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-40 (the fields of
+// `-outfmt 6` without a list)
+/// The subject id of the default tabular fields (`saccver`) of each reported database sequence by
+/// rank, for BLASTN, TBLASTN and TBLASTX: the `saccver` of a sequence without parsed Seq-ids
+/// (`blastinput::database::TabularSubjectId::accession`: the first word of the title that NCBI
+/// makes of the stored one, an empty one made from the name of its source, `sources[rank]`, or
+/// `BL_ORD_ID:n`), or of a sequence with parsed Seq-ids (`parsed[rank]`,
+/// `ParsedSubject::tabular_ids`). The custom fields ask `sseqid` of it
+/// (`blastinput::database::tabular_seqid`). `records[rank]` holds the stored title,
+/// `ordinals[rank]` the ordinal id, `oids` the database's OIDs; `protein` for a protein database.
+/// `None` where the lookup fails (`common::tabular::SubjectId`). An id that LOSAT cannot write as
+/// NCBI is its refusal where a tabular report `reads` the subject
+/// (`report::tabular::reads_subject`), else empty: a table of fields that read nothing of the
+/// subject prints none of its ids.
+pub(crate) fn tabular_subject_ids(
+    records: &[crate::blastinput::fasta_reader::FastaRecord],
+    ordinals: &[u32],
+    oids: crate::seqdb::OidMap<'_>,
+    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    sources: &[crate::report::defline::SourceTaxname],
+    protein: bool,
+    reads: bool,
+    program: &str,
+) -> Result<Vec<crate::algorithm::common::tabular::SubjectId>> {
+    records
+        .iter()
+        .zip(ordinals)
+        .enumerate()
+        .map(|(rank, (record, &ordinal))| {
+            let id = match parsed.get(rank).and_then(Option::as_deref) {
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
+                Some(subject) if subject.scope_finds_none() => Ok(None),
+                Some(subject) => subject.tabular_saccver(protein).map_err(|problem| {
+                    crate::blastinput::database::parsed_refusal(
+                        oids.oid(ordinal),
+                        &format!("has {problem}"),
+                        program,
+                    )
+                }),
+                None => crate::blastinput::database::tabular_subject_id(
+                    &record.title,
+                    sources
+                        .get(rank)
+                        .unwrap_or(&crate::report::defline::UNNAMED_SOURCE),
+                    oids.oid(ordinal),
+                    protein,
+                    program,
+                )
+                .map(|id| match id {
+                    crate::blastinput::database::TabularSubjectId::Unknown(_) => None,
+                    id => Some(std::sync::Arc::from(id.accession())),
+                }),
+            };
+            match id {
+                Err(_) if !reads => Ok(Some(std::sync::Arc::from(&b""[..]))),
+                id => id,
+            }
+        })
+        .collect()
+}
+
 /// The subjects as the report shows them, by subject index (a subject set) or rank (the
 /// reported sequences of a database).
 pub(crate) enum TabularSubjects<'a> {
@@ -81,7 +142,7 @@ pub(crate) enum TabularSubjects<'a> {
         seen: crate::report::query_bioseq::FoundFrom<'a>,
     },
     /// The reported sequences of a database: their tabular ids (`saccver`,
-    /// `common::database::tabular_subject_ids`), ordinal ids, records (with
+    /// `common::tabular::tabular_subject_ids`), ordinal ids, records (with
     /// the stored title of a sequence without parsed Seq-ids), parsed Seq-ids (empty when none
     /// has them), the names of the sources from which NCBI makes empty stored titles (empty when
     /// none has one), lengths, and taxonomy (empty when no field shows it).

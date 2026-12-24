@@ -170,10 +170,7 @@ fn widened_types_have_the_measured_sizes() {
         size_of::<anyhow::Result<crate::seqdb::XPooledBlock>>(),
         112 + path
     );
-    assert_eq!(
-        size_of::<crate::algorithm::common::database::XChecked>(),
-        32
-    );
+    assert_eq!(size_of::<crate::blastinput::database::XChecked>(), 32);
 }
 
 // `narrow` stores every position below 2^32 - 2 as its value and NCBI's -1 as `NARROW_NONE`, and

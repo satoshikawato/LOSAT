@@ -58,7 +58,7 @@ pub(crate) struct BdbRecord {
 pub(crate) enum BdbError {
     /// NCBI's exception.
     Ncbi(NcbiException),
-    /// LOSAT's refusal: a whole message (`algorithm::common::database::refusal`), or a noun
+    /// LOSAT's refusal: a whole message (`blastinput::database::refusal`), or a noun
     /// phrase (`Unsupported`) that the program completes with "is not supported by LOSAT's
     /// `<program>`".
     Refused(String),
@@ -81,7 +81,7 @@ pub(crate) struct MaskBdbReader {
     program: &'static str,
     /// The taxonomy database of the search path (`CSeqDBTaxInfo`, opened at the first lookup) and
     /// the lookups of the volumes' caches, each `GetBioseq` a load.
-    taxdb: crate::algorithm::common::database::TaxdbRun,
+    taxdb: crate::blastinput::database::TaxdbRun,
     /// What `source_taxname` looked up, as NCBI's volume keeps it (`seqdb::taxdb::TaxCache`).
     source_names: crate::seqdb::taxdb::TaxCache,
     /// The search path the database was opened on (`volume_paths`).
@@ -153,7 +153,7 @@ impl MaskBdbReader {
             oid: 0,
             title_printed,
             program,
-            taxdb: crate::algorithm::common::database::TaxdbRun::sequential(),
+            taxdb: crate::blastinput::database::TaxdbRun::sequential(),
             source_names: Default::default(),
             path,
             get_title: false,
@@ -169,7 +169,7 @@ impl MaskBdbReader {
     }
 
     /// The taxonomy database of the reads and the lookups of the volumes' caches.
-    pub(crate) fn taxonomy(&self) -> &crate::algorithm::common::database::TaxdbRun {
+    pub(crate) fn taxonomy(&self) -> &crate::blastinput::database::TaxdbRun {
         &self.taxdb
     }
 
@@ -178,10 +178,7 @@ impl MaskBdbReader {
     /// NCBI's taxonomy database is one per process (`CSeqDBTaxInfo`), so its texts of opening come
     /// once, while each `CSeqDB`'s volumes have their own caches
     /// (`TaxdbRun::sequential_after`). Before the first read.
-    pub(crate) fn follow_taxonomy_of(
-        &mut self,
-        previous: &crate::algorithm::common::database::TaxdbRun,
-    ) {
+    pub(crate) fn follow_taxonomy_of(&mut self, previous: &crate::blastinput::database::TaxdbRun) {
         self.taxdb = previous.sequential_after();
     }
 
@@ -476,7 +473,7 @@ fn database_error(error: SeqDbError, program: &str) -> BdbError {
                 .unwrap_or(ThrowSite::generated("CSeqDBException::eInvalid"));
             BdbError::Ncbi(NcbiException::new(site, text))
         }
-        None => BdbError::Refused(crate::algorithm::common::database::losat_reader_error(
+        None => BdbError::Refused(crate::blastinput::database::losat_reader_error(
             &error, program,
         )),
     }

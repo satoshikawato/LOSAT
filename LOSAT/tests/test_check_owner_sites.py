@@ -783,7 +783,7 @@ class BatchDriver(unittest.TestCase):
         )
 
     def test_a_precise_capturing_bound_is_not_a_use_item(self) -> None:
-        # `use<'a>` in `impl Trait + use<'a>` (common/database.rs has it) is no import: the sites up to
+        # `use<'a>` in `impl Trait + use<'a>` (blastinput/database.rs has it) is no import: the sites up to
         # the next `;` are counted; a real `use` item still is not.
         self.check(
             "use crate::blastinput::query_batch::read_query_batches;\n"

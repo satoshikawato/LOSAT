@@ -322,8 +322,8 @@ pub fn reads_subject(spec: Option<&TabularSpec>, program: crate::blastinput::app
 /// Whether a tabular report of `spec` (`None`: the default fields) prints identities (`nident`,
 /// `pident`, `mismatch`) without its rows (none of the fields of `TabularNeeds::rows`), which
 /// NCBI counts on the letters of the subject's Bioseq and TBLASTN's tables then on the search's
-/// (`common::database::HolderTables::search_identities`, which `ShownHolders::shown` reads for a
-/// holder of other letters); with the rows they count the rows' letters.
+/// (`blastinput::database::HolderTables::search_identities`, which `ShownHolders::shown` reads for
+/// a holder of other letters); with the rows they count the rows' letters.
 pub fn prints_identities(spec: Option<&TabularSpec>) -> bool {
     spec.is_none_or(|spec| {
         spec.has_any(&[
@@ -622,7 +622,7 @@ impl TabularSpec {
 
     /// Whether NCBI's formatter reads the subject's definition line for each row
     /// (`CSeqDB::ExtractBlastDefline`; the formatter reads at
-    /// `algorithm::common::database::check_reported_title`): one of the subject's `sall*` ids,
+    /// `blastinput::database::check_reported_title`): one of the subject's `sall*` ids,
     /// taxonomy or title fields, once for the row whatever their number. Not the organism
     /// report's, which reads its own.
     ///
@@ -806,7 +806,7 @@ impl TabularSpec {
     /// of other fields (`6 qseqid evalue`, the coordinates, `length`, `gaps`, `qcovs`; in
     /// BLASTN also `pident`, `nident` and `mismatch`) writes nothing of that sequence, so it is
     /// the same whatever the lookup finds; only the batches' prefetch reads it
-    /// (`common::database::ParsedShown::prefetched`).
+    /// (`blastinput::database::ParsedShown::prefetched`).
     pub fn reads_subject(&self, program: crate::blastinput::app::Program) -> bool {
         self.subject_lookup(program) != SubjectFetch::Never
     }
@@ -1678,7 +1678,7 @@ impl TabularTaxonomy {
 #[derive(Debug)]
 pub struct TabularNames {
     /// The prefix of NCBI's messages: the program's name in lower case, `None` for
-    /// blast_formatter (`algorithm::common::database::TaxdbRun::prefix`).
+    /// blast_formatter (`blastinput::database::TaxdbRun::prefix`).
     program: Option<String>,
     /// The texts of opening the database, when the lookups of the report opened it: NCBI writes
     /// them at the first lookup of the process.

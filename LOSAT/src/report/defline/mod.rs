@@ -264,15 +264,15 @@ pub enum SourceTaxname {
     /// (`seqdb::SeqDbError::TaxdbNullMap`, kept as [`NullMappedLookup`]): NCBI BLAST+ maps the
     /// file as a null pointer and crashes at the sequence's load, before any title is made. LOSAT's
     /// refusal where a report shows the title is the load's, in its words, and fails the query
-    /// batch whose report shows the title (`common::database::null_mapped_refusal`,
-    /// `common::database::batch_loads_error`; lines DBID rf-1 and rf-2).
+    /// batch whose report shows the title (`blastinput::database::null_mapped_refusal`,
+    /// `blastinput::database::batch_loads_error`; lines DBID rf-1 and rf-2).
     NullMapped(NullMappedLookup),
 }
 
 /// The lookup of a [`SourceTaxname::NullMapped`] source: the empty `taxdb.btd` that it reads and
 /// the reader's words of the record (`seqdb::SeqDbError::TaxdbNullMap`), from which LOSAT's
 /// refusal of the title is the refusal of the sequence's load
-/// (`common::database::null_mapped_refusal`).
+/// (`blastinput::database::null_mapped_refusal`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NullMappedLookup {
     /// The path of the empty `taxdb.btd`.
@@ -285,7 +285,7 @@ pub struct NullMappedLookup {
 /// sequence N has", for the readers of a source that make such words after the reports' loads
 /// (`report::tax_report`, the tabular words of `report::db_subject`): never shown, as the load
 /// of the sequence, which every report that shows a title made from its source makes first, is
-/// refused before (`common::database::null_mapped_refusal`).
+/// refused before (`blastinput::database::null_mapped_refusal`).
 pub const NULL_MAPPED_SOURCE: &str = "a taxid whose lookup reads a record of an empty taxdb.btd (NCBI BLAST+ 2.17.0 maps the file as a null pointer and crashes at the sequence's load)";
 
 /// `SourceTaxname::Unnamed`, for a subject without a source.

@@ -804,8 +804,8 @@ impl NativeError {
     /// (`BLAST_UNKNOWN_ERROR`). Every place of a `CSeqDBException` that LOSAT raises reports the
     /// code `eInvalid` (`seqdb::throw_site`), so the texts of that branch for `eTooManyOpenFiles`
     /// and `eMemoryMappingFailure` do not arise here (the reader's errors of those codes are
-    /// `common::database::database_error`'s). The one producer of these reports: an exception of
-    /// NCBI's that LOSAT raises where NCBI throws it becomes this error.
+    /// `blastinput::database::database_error`'s). The one producer of these reports: an exception
+    /// of NCBI's that LOSAT raises where NCBI throws it becomes this error.
     pub(crate) fn exception(e: &crate::ncbi_exception::NcbiException) -> NativeError {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:216-229
         // NCBI reference (598d8ae6): c++/include/algo/blast/api/remote_blast.hpp:63-64

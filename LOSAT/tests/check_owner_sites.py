@@ -54,7 +54,7 @@ Families (key: what is counted):
   count (#1593, #1616, #1660 and #1781 widened 32-bit lengths reader by reader): the files under
   `LOSAT/src/seqdb/`, `writedb/`, `dbindex/`, `seqmasks_io/`, `blastdbcmd/`, `blastdbcheck/` and
   `blast_formatter/`, and `LOSAT/src/report/query_bioseq.rs`,
-  `LOSAT/src/algorithm/common/database.rs`, `LOSAT/src/algorithm/blastn/blast_engine/database.rs`,
+  `LOSAT/src/blastinput/database.rs`, `LOSAT/src/algorithm/blastn/blast_engine/database.rs`,
   `LOSAT/src/algorithm/tblastn/database.rs`, `LOSAT/src/algorithm/tblastx/database.rs` (and
   `LOSAT/src/common/database.rs` should it appear). No owner. `as usize` is not counted (too many,
   and 32 bits on wasm32 anyway).
@@ -1122,7 +1122,7 @@ DIRECT_IO_OWNED = ("stdout", "stderr", "file-create", "closed-pipe")
 DB_SCOPE = (
     "LOSAT/src/seqdb/", "LOSAT/src/writedb/", "LOSAT/src/dbindex/", "LOSAT/src/seqmasks_io/",
     "LOSAT/src/blastdbcmd/", "LOSAT/src/blastdbcheck/", "LOSAT/src/blast_formatter/",
-    "LOSAT/src/report/query_bioseq.rs", "LOSAT/src/algorithm/common/database.rs",
+    "LOSAT/src/report/query_bioseq.rs", "LOSAT/src/blastinput/database.rs",
     "LOSAT/src/common/database.rs", "LOSAT/src/algorithm/blastn/blast_engine/database.rs",
     "LOSAT/src/algorithm/tblastn/database.rs", "LOSAT/src/algorithm/tblastx/database.rs",
 )

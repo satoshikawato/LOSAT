@@ -556,7 +556,7 @@ pub(crate) fn unadjusted_square_matrix(
 /// `-num_threads 1` (`status_code_tld`): a match whose Smith-Waterman redo fails sets it
 /// (`SwRedoFailed`, `redone`), the next match that the redo reaches clears it, by its redo
 /// (`redone`) or by the fetch that excludes its subject (`excluded_at_fetch`,
-/// `algorithm::common::database::FetchMarks`), and a match that early termination stops leaves
+/// `blastinput::database::FetchMarks`), and a match that early termination stops leaves
 /// it. The status left at the end of the batch fails it (`failed`, `sw_batch_failed_error`). One
 /// owner of the rule for every program's redo loop: TBLASTN's (`match_redo::match_outcome`,
 /// `stage_d_pipeline`) and BLASTP's one-thread loop (`blastp::blast_engine::redo_run`, which reads

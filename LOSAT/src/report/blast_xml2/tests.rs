@@ -622,9 +622,9 @@ fn the_start_refuses_the_report_sums_before_its_first_byte() {
         let refused = |run: &XmlRun<'_>| {
             let mut writer = Xml2Writer::new(kind, params(Xml2Target::Database));
             let mut out = Vec::new();
-            let refused = writer.start(Some(run), &mut out).is_err_and(|error| {
-                error.is::<crate::algorithm::common::database::ReportSumRefusal>()
-            });
+            let refused = writer
+                .start(Some(run), &mut out)
+                .is_err_and(|error| error.is::<crate::blastinput::database::ReportSumRefusal>());
             // A refusal writes nothing; otherwise the start is written.
             if refused {
                 assert!(out.is_empty(), "{kind:?}");

@@ -379,12 +379,8 @@ fn an_excluded_list_clears_the_status_unless_early_termination_stops_it() {
     assert!(!status.failed());
     // Without a negative seqid list no list of the stream is marked.
     let lists = [3u32, 1, 2];
-    let (marks, _) = crate::algorithm::common::database::FetchMarks::of_noting(
-        None,
-        &lists,
-        |&oid| Some(oid),
-        |_| (),
-    );
+    let (marks, _) =
+        crate::blastinput::database::FetchMarks::of_noting(None, &lists, |&oid| Some(oid), |_| ());
     assert!((0..=lists.len()).all(|index| !marks.excluded(index)));
 }
 

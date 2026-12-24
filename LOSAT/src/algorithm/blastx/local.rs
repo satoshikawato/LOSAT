@@ -20,7 +20,7 @@ use super::{
     runtime::BatchResults,
     subjects::Subjects,
 };
-use crate::algorithm::common::database::library_subject;
+use crate::api::local_blast::library_subject;
 use crate::api::local_blast::{FormatProbe, FoundSubject, ReportOutputs, ReportedSubject};
 use crate::api::QueryEnd;
 use crate::blastinput::app::{self, Program};

@@ -657,6 +657,41 @@ class CrateLayerTests(unittest.TestCase):
                  "LOSAT/src/algorithm/common/database.rs:3", "crate::main_entry"),
             ])
 
+    def test_a_core_module_naming_a_re_exported_core_module_by_its_losat_path(self) -> None:
+        # `algorithm/common/mod.rs` keeps the old path of `blastinput::database` (core) by
+        # `pub(crate) use` for its losat users. The resolver does not follow the re-export: a core
+        # module that names the old path uses the losat module `algorithm::common`, and names the
+        # new path instead.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_tree(root, {"common/mod.rs": "pub(crate) use crate::blastinput::database;\n"
+                                              "pub fn f() { database::open(); }\n"})
+            write(root, "LOSAT/src/lib.rs",
+                  "pub mod algorithm;\npub mod utils;\npub mod blastinput;\npub mod report;\n")
+            write(root, "LOSAT/src/blastinput/mod.rs", "pub(crate) mod database;\n")
+            write(root, "LOSAT/src/blastinput/database.rs", "pub(crate) fn open() {}\n")
+            write(root, "LOSAT/src/report.rs",
+                  "pub fn g() { crate::algorithm::common::database::open(); }\n"
+                  "pub fn h() { crate::blastinput::database::open(); }\n"
+                  "use crate::algorithm::common::database as d;\npub fn k() { d::open(); }\n")
+            layers(root, self.BASE + ["blastinput\tcore", "report\tcore"])
+            code, out = run(root, [])
+            self.assertEqual(code, 1)
+            self.assertEqual(crate_lines(out), [
+                ("report", "algorithm::common", "code", "LOSAT/src/report.rs:1",
+                 "crate::algorithm::common::database::open"),
+            ])
+            # every site: the path, and the alias at its `use` (`d::open()` counts there)
+            code, out = run(root, [], "--list-crate")
+            self.assertEqual(code, 0)
+            self.assertEqual([tuple(line.split("\t")) for line in out.splitlines()], [
+                ("src", "dst", "scope", "site", "site_scope", "reference"),
+                ("report", "algorithm::common", "code", "LOSAT/src/report.rs:1", "code",
+                 "crate::algorithm::common::database::open"),
+                ("report", "algorithm::common", "code", "LOSAT/src/report.rs:3", "code",
+                 "crate::algorithm::common::database"),
+            ])
+
     def test_an_inherent_impl_of_a_core_type_in_losat(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -1448,7 +1448,7 @@ fn resolve_rps_volume(
                 }
             }
             Err(RpsHeaderError::Refused(
-                crate::algorithm::common::database::losat_reader_error(&error, program),
+                crate::blastinput::database::losat_reader_error(&error, program),
             ))
         }
     }

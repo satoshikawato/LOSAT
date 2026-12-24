@@ -38,7 +38,7 @@ pub(crate) enum ChunkWork {
     Words { reference: bool },
     /// A chunk of a two-hit search shorter than the word (of no letters, or of a negative length,
     /// too): the scan reads the one word at the chunk's offset, past the chunk
-    /// (`common::hard_chunk_scan::OneWord`).
+    /// (`algorithm::common::hard_chunk_scan::OneWord`).
     OneWord,
     /// A chunk of a one-hit search shorter than the word: its scan range is empty, nothing is read.
     Nothing,
@@ -467,12 +467,13 @@ impl DiagonalWalk {
     // context test of the batch's offsets decide.
     /// Whether a search that holds several NCBI query batches on one table (BLASTP's) keeps the
     /// sequence of `length` letters whose hard chunks are `chunks` (none: a sequence without masks)
-    /// apart, on NCBI's tables of each batch (`common::query_batch_tables::QueryBatchTables`), and
-    /// at which start of those tables: a sequence that starts on a new table (`ncbi`, from
-    /// [`NcbiWalk`]) at NCBI's one-thread offset, and one whose walk reads back (a chunk within
-    /// reach of an entry that an earlier chunk can store) at the window plus its margin below its
-    /// start, on entries of 0, which no hit reaches (every entry of another sequence out of reach,
-    /// as [`DiagonalWalk::start_after_others`] takes them; no clear falls inside it there, nor in
+    /// apart, on NCBI's tables of each batch
+    /// (`algorithm::common::query_batch_tables::QueryBatchTables`), and at which start of those
+    /// tables: a sequence that starts on a new table (`ncbi`, from [`NcbiWalk`]) at NCBI's
+    /// one-thread offset, and one whose walk reads back (a chunk within reach of an entry that an
+    /// earlier chunk can store) at the window plus its margin below its start, on entries of 0,
+    /// which no hit reaches (every entry of another sequence out of reach, as
+    /// [`DiagonalWalk::start_after_others`] takes them; no clear falls inside it there, nor in
     /// NCBI's one-thread search, else it is `ncbi`). `None`: every hit of the sequence reaches only
     /// entries of its own chunk's scan, or entries out of reach, so it shares the search's table.
     pub(crate) fn apart(

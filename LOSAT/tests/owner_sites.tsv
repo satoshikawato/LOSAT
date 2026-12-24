@@ -144,8 +144,8 @@ batch-driver	LOSAT/src/algorithm/blastx/runtime/kappa_batch.rs	wrap	1	1
 batch-driver	LOSAT/src/algorithm/blastx/seqalign.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/blastx/tabular.rs	loop	2	2	
 batch-driver	LOSAT/src/algorithm/blastx/web.rs	prolog	1	1	
-batch-driver	LOSAT/src/algorithm/common/database.rs	loop	3	3	
-batch-driver	LOSAT/src/algorithm/common/database.rs	wrap	3	3	
+batch-driver	LOSAT/src/blastinput/database.rs	loop	3	3	
+batch-driver	LOSAT/src/blastinput/database.rs	wrap	3	3	
 batch-driver	LOSAT/src/algorithm/pssm_search/gapalign.rs	wrap	1	1	
 batch-driver	LOSAT/src/algorithm/rps_search/engine.rs	loop	1	1	
 batch-driver	LOSAT/src/algorithm/rpstblastn/search.rs	loop	3	3	
@@ -174,8 +174,8 @@ batch-driver	LOSAT/src/api/batches.rs	reader	1	1
 batch-driver	LOSAT/src/report/db_subject.rs	loop	1	0	#1918 (-subject records found weakly across query batches, line DBID S7: refuse_weak_batches walks, after they ran, the records with hits of a run's or a call's query batches with each batch's prefetch state, to carry NCBI's scope across batches (in a batch that reads its records one by one, a record new to the run finds those of earlier batches weakly, and one with hits in an earlier batch finds itself by its own id); it reads, runs or wraps no batch, and each program's run state holds the hits (RecordHits) and calls it; c++/src/app/blast/blast_app_util.cpp:728-753)
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/blastn/blast_engine/database.rs	as u32	6	6	
-db-u32	LOSAT/src/algorithm/common/database.rs	as i32	3	3	
-db-u32	LOSAT/src/algorithm/common/database.rs	as u32	5	5	
+db-u32	LOSAT/src/blastinput/database.rs	as i32	3	3	
+db-u32	LOSAT/src/blastinput/database.rs	as u32	5	5	
 db-u32	LOSAT/src/algorithm/tblastn/database.rs	as u32	5	5	
 db-u32	LOSAT/src/algorithm/tblastx/database.rs	as i32	1	1	
 db-u32	LOSAT/src/algorithm/tblastx/database.rs	as u32	2	2	
@@ -356,7 +356,7 @@ os-text	LOSAT/src/algorithm/blastn/alignment/gapped.rs	to_string_lossy	1	1
 os-text	LOSAT/src/algorithm/blastn/alignment/greedy.rs	to_string_lossy	1	1	
 os-text	LOSAT/src/algorithm/blastn/repeat_filter.rs	to_string_lossy	2	2	
 os-text	LOSAT/src/algorithm/blastx/web.rs	to_string_lossy	2	2	
-os-text	LOSAT/src/algorithm/common/database.rs	display	2	2	
+os-text	LOSAT/src/blastinput/database.rs	display	2	2	
 os-text	LOSAT/src/algorithm/psiblast/pssm.rs	display	1	1	
 os-text	LOSAT/src/algorithm/pssm_search/in_pssm.rs	display	3	3	
 os-text	LOSAT/src/algorithm/tblastx/args.rs	display	1	1	
@@ -436,10 +436,10 @@ scope	LOSAT/src/algorithm/blastx/native/run_parts.rs	query_refusal	1	1
 scope	LOSAT/src/algorithm/blastx/report.rs	lookup	3	3	
 scope	LOSAT/src/algorithm/blastx/tabular.rs	lookup	3	1	feature/rg-xt-x76 (X7-6 step 6): the tabular report's subject values and its per-row seen read FoundFrom::of for a -subject record that the scope finds as a query, as the -db arm reads ReportedSubjects::seen_of for a database's sequence (NCBI tabular.cpp:474-507,836-866; c++/src/objmgr/scope_impl.cpp:3288-3297)
 scope	LOSAT/src/algorithm/blastx/web.rs	lookup	1	1	
-scope	LOSAT/src/algorithm/common/database.rs	lookup	21	16	#1851 scope step 0: PrefetchQueries::hides and walk_prefetch skip subjects found as queries (c++/src/objmgr/scope_impl.cpp:3288-3297); wip/rg-kb-x73b6-20261205 (X7-3 b-6): display_id_scope_of, the one lookup of the display-id refusals of BLASTN, BLASTX, TBLASTN and TBLASTX (the run reader's QueryScopes where -parse_deflines, else the shown records' generated ids): 2 sites here, the callers' own lookups go; wip/rg-kb12i-20261205 (line RG-KB item 12i): other_bioseq finds another sequence's Bioseq by scope_finds, the handle match of the scope (c++/src/objmgr/data_source.cpp:1439-1471), not Compare
-scope	LOSAT/src/algorithm/common/database.rs	query_refusal	11	10	wip/rg-kb-x73b6b-20261205 (X7-3 b-6b, CI fix f1): refuse_display_ids_in_run_scopes, the one caller of refuse_display_ids_of_queries for BLASTN, BLASTX, TBLASTN and TBLASTX, pairs each batch's scope with whether its ids are generated; their 4 sites (report_write.rs, blastx report.rs, stage_e_report.rs, tblastx anchored.rs) go, 3 fewer in all
-scope	LOSAT/src/algorithm/common/database.rs	scope_walk	1	1	
-scope	LOSAT/src/algorithm/common/database.rs	subject_keys	4	4	
+scope	LOSAT/src/blastinput/database.rs	lookup	21	16	#1851 scope step 0: PrefetchQueries::hides and walk_prefetch skip subjects found as queries (c++/src/objmgr/scope_impl.cpp:3288-3297); wip/rg-kb-x73b6-20261205 (X7-3 b-6): display_id_scope_of, the one lookup of the display-id refusals of BLASTN, BLASTX, TBLASTN and TBLASTX (the run reader's QueryScopes where -parse_deflines, else the shown records' generated ids): 2 sites here, the callers' own lookups go; wip/rg-kb12i-20261205 (line RG-KB item 12i): other_bioseq finds another sequence's Bioseq by scope_finds, the handle match of the scope (c++/src/objmgr/data_source.cpp:1439-1471), not Compare
+scope	LOSAT/src/blastinput/database.rs	query_refusal	11	10	wip/rg-kb-x73b6b-20261205 (X7-3 b-6b, CI fix f1): refuse_display_ids_in_run_scopes, the one caller of refuse_display_ids_of_queries for BLASTN, BLASTX, TBLASTN and TBLASTX, pairs each batch's scope with whether its ids are generated; their 4 sites (report_write.rs, blastx report.rs, stage_e_report.rs, tblastx anchored.rs) go, 3 fewer in all
+scope	LOSAT/src/blastinput/database.rs	scope_walk	1	1	
+scope	LOSAT/src/blastinput/database.rs	subject_keys	4	4	
 scope	LOSAT/src/algorithm/common/tabular.rs	lookup	5	5	
 scope	LOSAT/src/algorithm/pssm_search/mod.rs	query_index_new	1	1	
 scope	LOSAT/src/algorithm/tblastn/blast_xml.rs	lookup	2	2	feature/rg-kb7d: repeated query id lookup in QueryScopes/QueryScopesFrom (NCBI c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652)

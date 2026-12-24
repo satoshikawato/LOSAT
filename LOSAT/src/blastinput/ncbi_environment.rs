@@ -1112,7 +1112,7 @@ pub struct ApplicationSettings {
     /// The first of `SEQ_ID_RANK_VARIABLES` that is set (with any value). NCBI's choice of the
     /// Seq-ids of a database with parsed Seq-ids depends on it; only a program that opens such
     /// a database has to refuse to run then, where NCBI makes its formatter
-    /// (`algorithm::common::database::FormatterReads`), since the ids of the other searches are
+    /// (`blastinput::database::FormatterReads`), since the ids of the other searches are
     /// local or ordinal.
     pub seq_id_rank_variable: Option<&'static str>,
     /// The value of the registry entry `[BLAST] MAX_SEQID_LENGTH` in the first layer that has

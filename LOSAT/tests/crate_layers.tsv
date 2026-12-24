@@ -15,7 +15,6 @@ algorithm::blastn	losat
 algorithm::blastp	losat
 algorithm::blastx	losat
 algorithm::common	losat
-algorithm::common::database	core
 algorithm::deltablast	losat
 algorithm::phi_search	losat
 algorithm::psiblast	losat
@@ -78,8 +77,10 @@ blastinput::aln_reader	core
 blastinput::app	core
 blastinput::batch_run	core
 blastinput::compressed	core
+blastinput::database	core
 blastinput::db_filter	core
 blastinput::db_mask	core
+blastinput::db_mask_search	core
 blastinput::earlier_records	core
 blastinput::fasta_reader	core
 blastinput::input_files	core
@@ -117,12 +118,14 @@ core::blast_hspstream	core
 core::blast_seg	core
 core::blast_util	core
 core::composition_adjustment	core
+core::hard_chunk_walk	core
 core::hspfilter_besthit	core
 core::hspfilter_culling	core
 core::link_hsps	core
 core::psi	core
 core::subject_pos	core
 core::subject_split	core
+core::translated_chunks	core
 core::x_drop	core
 dbindex	losat
 dbindex::factory	losat

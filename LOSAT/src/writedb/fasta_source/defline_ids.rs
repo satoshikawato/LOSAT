@@ -36,7 +36,7 @@ pub(crate) fn post_seq_id_warning_of(name: &str, warning: SeqIdWarning, warn: Wa
 }
 
 /// The line of `post_seq_id_warning_of` without its line feed, after the prefix `[name] ` or none
-/// where the application sets none (`common::database::list_warning_line`).
+/// where the application sets none (`blastinput::database::list_warning_line`).
 pub(crate) fn seq_id_warning_line(name: Option<&str>, warning: SeqIdWarning) -> Vec<u8> {
     let tag = name.map(|name| format!("[{name}] ")).unwrap_or_default();
     crate::ncbi_exception::post_text(

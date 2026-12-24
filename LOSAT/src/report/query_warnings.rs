@@ -56,7 +56,7 @@ pub struct QueryWarnings<'a> {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:839-842
 // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1865-1886
 /// NCBI's posts of one read of the definition line of each reported database subject whose read
-/// posts (`algorithm::common::database::title_decodes`: a title with a byte outside ' ' ..= '~'),
+/// posts (`blastinput::database::title_decodes`: a title with a byte outside ' ' ..= '~'),
 /// by the key that the report's writer gives the subject: what each read of a formatter writes to
 /// standard error (`CSeqDB::ExtractBlastDefline` decodes the header again each time), after the
 /// report written before it (the post flushes it). Boxed, made at the first subject whose read
@@ -109,7 +109,7 @@ impl TitleDecodes {
 /// its taxids up (`x_GetTaxonomy`), and the posts of the lookup flush the report written before
 /// it. By query index, the subjects whose first read writes a text, in the order the report
 /// reads them, each with that text (made by the program's model of the reads,
-/// `algorithm::common::database::subject_read_texts`).
+/// `blastinput::database::subject_read_texts`).
 #[derive(Debug, Default)]
 pub struct SubjectReads {
     queries: Vec<QueryReads>,
@@ -160,7 +160,7 @@ impl SubjectRead {
     }
 
     /// [`ReadLoad::place`] of this read (a load of a batch's prefetch that stops,
-    /// `common::database::prefetch_stop`) with the texts left out `left` instead of the run's
+    /// `blastinput::database::prefetch_stop`) with the texts left out `left` instead of the run's
     /// ledger: those that the reports and prefetches before it leave where they are written
     /// ([`LoadTexts::left_before`]), for a program that models the batch before it writes them.
     pub fn place_left(&mut self, left: &std::sync::Arc<LoadTexts>) {
@@ -207,7 +207,7 @@ pub struct ReadLoad {
     pub scope_utf8: bool,
     /// LOSAT's refusal where NCBI does not make this load (`left_out`), whose lookups take the
     /// slot of the offset error's taxid on a database whose volume holds that taxid and another of
-    /// its slot (`common::database::TaxdbRun::cache_collision`): the model of the later loads
+    /// its slot (`blastinput::database::TaxdbRun::cache_collision`): the model of the later loads
     /// followed the slot through this one. `None` for any other load.
     pub cut_refusal: Option<std::sync::Arc<str>>,
 }
@@ -274,7 +274,7 @@ impl ReadLoad {
         self.with_left_out(own.to_vec()).0
     }
 
-    /// `placed` for the model's read of this load (`common::database::subject_read_texts`, a
+    /// `placed` for the model's read of this load (`blastinput::database::subject_read_texts`, a
     /// batch modelled after a report that left loads out): its text, whose warning and texts of
     /// opening are then those placed before its own.
     pub fn place(&mut self, own: Vec<u8>) -> Vec<u8> {
@@ -362,7 +362,7 @@ impl ReadLoad {
 
 /// The texts of the loads of a run that NCBI does not make (`ReadLoad::left_out`), until the load
 /// that makes their asks (`ReadLoad::placed`): a load of a later read of the report, of a later
-/// batch's reads, or a later batch's prefetch (`common::database::subject_read_texts`). A text
+/// batch's reads, or a later batch's prefetch (`blastinput::database::subject_read_texts`). A text
 /// that no later load asks for is never written. One per run (`TaxdbRun`).
 #[derive(Debug, Default)]
 pub struct LoadTexts {
@@ -408,9 +408,10 @@ impl LoadTexts {
     /// it (`ReadCursor::subject_read`, `ReadCursor::before_query`; the ledger sees them in the same
     /// order either way). Last, the reads of the report before `query` that it did not place. For
     /// a program that models a later batch's prefetch before it writes these reports
-    /// (`common::database::XmlReportsBefore`): what the run's ledger holds at that prefetch where
-    /// they are written (review 6 of line DBID loadord, L2: one walk). A cut at a later `Hit` is
-    /// the writer's alone (the model writes no report); a database title cannot make it (review 6).
+    /// (`blastinput::database::XmlReportsBefore`): what the run's ledger holds at that prefetch
+    /// where they are written (review 6 of line DBID loadord, L2: one walk). A cut at a later `Hit`
+    /// is the writer's alone (the model writes no report); a database title cannot make it (review
+    /// 6).
     pub fn left_before<'p>(
         reads: &[QueryReads],
         cut: &dyn Fn(usize) -> bool,
@@ -1851,23 +1852,23 @@ fn before_report(
 /// each query (`lines`, each line a warning), NCBI's posts of the bytes replaced in the search
 /// strategy requests of the batches (`requests`: each with the batch's first query, numbered as
 /// `lines`, in order; `StrategyExport::take_posts`) and the texts of the batches' prefetches
-/// (`prefetches`, the same way; `common::database::batch_prefetch`, whose loads' texts are made
+/// (`prefetches`, the same way; `blastinput::database::batch_prefetch`, whose loads' texts are made
 /// where they are written, `Posts::loads`). NCBI posts a request's when it writes the request,
 /// after it read the batch and before the batch's search, and the prefetch's after the search:
 /// in the batch's first query, after the reader's messages of the batch (the first
 /// `reader(query)` bytes of its lines), the request's, the prefetch's, then the rest (the query's
 /// own warnings). NCBI's posts of its first read of the reported sequences' headers
 /// (`header_read`: with the first query of the batch whose Seq-aligns read them,
-/// `common::database::Utf8Read`) come after the search, before the prefetch: at the batch's first
-/// query after its request's posts and before its prefetch's. The posts of the search's first
+/// `blastinput::database::Utf8Read`) come after the search, before the prefetch: at the batch's
+/// first query after its request's posts and before its prefetch's. The posts of the search's first
 /// request of its database's OIDs (`search_start`: the lines of the alias files' id lists where
-/// NCBI builds the OID list there, `common::database::search_start_posts`, with the first query
+/// NCBI builds the OID list there, `blastinput::database::search_start_posts`, with the first query
 /// of the batch whose search makes it) come after the request's posts and before the rest.
 /// NCBI's posts of the titles that each batch's Seq-aligns read (`titles`, the same way;
-/// `common::database::batch_title_posts`) come after its first read of a UTF8String header and
+/// `blastinput::database::batch_title_posts`) come after its first read of a UTF8String header and
 /// before its prefetch's posts. A call with the BLAST archive beside other formats posts them
 /// where every format writes the Seq-aligns as they are
-/// (`common::database::TitleReads::SeqAligns`), and a run of the archive alone makes the same:
+/// (`blastinput::database::TitleReads::SeqAligns`), and a run of the archive alone makes the same:
 /// they are not the first format's own, and are held for the archive like the reader's
 /// (`ArchiveHandle::at_query`). (The posts of a prefetch's loads that they carry,
 /// `TitleReads::Prefetched`, are of a call of one format only.)

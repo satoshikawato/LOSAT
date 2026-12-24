@@ -948,6 +948,103 @@ pub struct ReportedSubject {
     pub length: usize,
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-40
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
+/// A reported sequence as a caller of the library reads it (`FormatObserver::database_subjects`):
+/// the id of the default tabular report (`algorithm::common::tabular::tabular_subject_ids`) of the
+/// sequence `ordinal` with the stored title `title` and the source `source` of its Bioseq (with
+/// parsed Seq-ids: `parsed`), and the length of the sequence whose record that is (`slen`): the
+/// holder's where the reports write another sequence's record for the subject
+/// (`ParsedSubject::database_sequence` of a record of `ParsedSubject::shown_by`), whose id and
+/// length the tables write. The OID stays the subject's. A sequence whose tabular id LOSAT refuses
+/// shows the first word of its title: only a tabular report refuses that id, not the search.
+pub(crate) fn library_subject(
+    db: &crate::seqdb::SeqDb,
+    title: &[u8],
+    source: &crate::report::defline::SourceTaxname,
+    ordinal: u32,
+    parsed: Option<&crate::report::db_subject::ParsedSubject>,
+    protein: bool,
+    program: &str,
+) -> anyhow::Result<crate::api::local_blast::ReportedSubject> {
+    let read = parsed
+        .and_then(crate::report::db_subject::ParsedSubject::database_sequence)
+        .map_or(ordinal, crate::seqdb::DbSequence::ordinal);
+    let length = if protein {
+        db.protein_length(read).map(|length| length as usize)
+    } else {
+        db.nucleotide_length(read)
+    }
+    .map_err(|error| crate::blastinput::database::database_error(error, program))?;
+    let id = match parsed {
+        // No `saccver`: the lookup throws; the library names it as one without parsed ids.
+        Some(subject) => subject
+            .tabular_saccver(protein)
+            .ok()
+            .flatten()
+            .map(|id| id.to_vec()),
+        None => crate::blastinput::database::tabular_subject_id(
+            title,
+            source,
+            db.oid(ordinal),
+            protein,
+            program,
+        )
+        .ok()
+        .filter(|id| {
+            !matches!(
+                id,
+                crate::blastinput::database::TabularSubjectId::Unknown(_)
+            )
+        })
+        .map(|id| id.accession().into_owned()),
+    }
+    .unwrap_or_else(|| {
+        title
+            .split(|&byte| byte == b' ')
+            .next()
+            .unwrap_or_default()
+            .to_vec()
+    });
+    Ok(crate::api::local_blast::ReportedSubject {
+        oid: db.oid(ordinal).get(),
+        id: crate::api::Id::new(&id),
+        length,
+    })
+}
+
+/// `library_subject` of each reported sequence of a nucleotide database, by rank: `records` hold
+/// the stored titles, `ordinals`, `parsed` and `sources` as in
+/// `algorithm::common::tabular::tabular_subject_ids`.
+pub(crate) fn library_subjects(
+    db: &crate::seqdb::SeqDb,
+    records: &[crate::blastinput::fasta_reader::FastaRecord],
+    ordinals: &[u32],
+    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
+    sources: &[crate::report::defline::SourceTaxname],
+    program: &str,
+) -> anyhow::Result<Vec<crate::api::local_blast::ReportedSubject>> {
+    records
+        .iter()
+        .zip(ordinals)
+        .enumerate()
+        .map(|(rank, (record, &ordinal))| {
+            let subject = parsed.get(rank).and_then(Option::as_deref);
+            library_subject(
+                db,
+                &record.title,
+                sources
+                    .get(rank)
+                    .unwrap_or(&crate::report::defline::UNNAMED_SOURCE),
+                ordinal,
+                subject,
+                false,
+                program,
+            )
+        })
+        .collect()
+}
+
 /// A subject of a search's final hit list that NCBI's scope finds as a query, whose rows the
 /// reports read from that query's Bioseq (`FormatObserver::found_subjects`).
 #[derive(Debug, Clone, PartialEq, Eq)]

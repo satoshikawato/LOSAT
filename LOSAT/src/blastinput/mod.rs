@@ -15,11 +15,18 @@ pub(crate) mod aln_reader;
 pub(crate) mod batch_run;
 pub mod compressed;
 pub(crate) mod title_parser;
+// The search of an NCBI BLAST database (`-db NAME`) that the search programs share: its opening,
+// the reader's errors as the command line reports them, the `Database:` lines and the stored
+// titles.
+pub(crate) mod database;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp (s_GetTaxIDList): the taxid options of a database search.
 pub mod db_filter;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2342-2356, c++/src/algo/blast/api/uniform_search.cpp: the database masks of a
 // database search (`-db_soft_mask`, `-db_hard_mask`).
 pub mod db_mask;
+// The database masking of a search of a protein database (`-db_soft_mask`, `-db_hard_mask`) that
+// the search programs share.
+pub(crate) mod db_mask_search;
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652: the earlier query records a later
 // record's repeat reads (line RG-KB item 7d).
 pub(crate) mod earlier_records;

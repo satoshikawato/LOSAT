@@ -5708,15 +5708,16 @@ impl ListedTitles<'_> {
         Ok(taxonomy)
     }
 
-    /// The listed subjects as the library's records name them (`shared::library_subject`); a
-    /// subject without rows, which no record names, has an empty title.
+    /// The listed subjects as the library's records name them
+    /// (`api::local_blast::library_subject`); a subject without rows, which no record names, has an
+    /// empty title.
     pub(super) fn library_subjects(
         &self,
         database: &BlastpDatabase,
     ) -> Result<Vec<crate::api::local_blast::ReportedSubject>> {
         (0..self.listed.ordinals.len())
             .map(|rank| {
-                shared::library_subject(
+                crate::api::local_blast::library_subject(
                     &database.db,
                     self.title(rank),
                     self.source(rank),

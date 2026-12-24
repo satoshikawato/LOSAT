@@ -1054,12 +1054,13 @@ impl ReportedSubjects {
         self.parsed.get(rank).and_then(Option::as_deref)
     }
 
-    /// The reported sequences as the library's records name them (`shared::library_subjects`).
+    /// The reported sequences as the library's records name them
+    /// (`api::local_blast::library_subjects`).
     pub(super) fn library_subjects(
         &self,
         database: &TblastnDatabase,
     ) -> Result<Vec<crate::api::local_blast::ReportedSubject>> {
-        shared::library_subjects(
+        crate::api::local_blast::library_subjects(
             &database.db,
             &self.records,
             &self.ordinals,
@@ -2405,7 +2406,7 @@ fn hit_loads<'p>(
 
 impl ReportedSubjects {
     /// The subject id of the tabular formats (`sseqid`, `sacc`, `saccver`) of every reported
-    /// sequence, by rank (`algorithm::common::database::tabular_subject_ids`). A sequence whose
+    /// sequence, by rank (`algorithm::common::tabular::tabular_subject_ids`). A sequence whose
     /// id LOSAT cannot write as NCBI is an error before any format is written where a tabular
     /// report `reads` the subject, else its id is empty.
     pub(super) fn tabular_subject_ids(
@@ -2413,7 +2414,7 @@ impl ReportedSubjects {
         oids: crate::seqdb::OidMap<'_>,
         reads: bool,
     ) -> Result<Vec<crate::algorithm::common::tabular::SubjectId>> {
-        shared::tabular_subject_ids(
+        crate::algorithm::common::tabular::tabular_subject_ids(
             &self.records,
             &self.ordinals,
             oids,

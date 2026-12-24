@@ -616,7 +616,7 @@ pub(crate) fn database_error(diag: &mut Diag, error: crate::seqdb::SeqDbError) -
         }
         None => {
             let program = diag.tool.refusal_name;
-            diag.refuse(&crate::algorithm::common::database::losat_reader_error(
+            diag.refuse(&crate::blastinput::database::losat_reader_error(
                 &error, program,
             ))
         }

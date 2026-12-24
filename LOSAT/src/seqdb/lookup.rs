@@ -548,7 +548,7 @@ impl SeqDb {
     // ISAM whose files exist (regular files, `CFile::Exists`) throws `Error: Could not open input
     // file` where one does not open (seqdbisam.cpp:1102-1171, cited at `StringIsam::open`), at
     // the first lookup that reaches the volume, which then fails on a file with NCBI's exception
-    // (the prefetch's stop, `common::database::batch_prefetch`).
+    // (the prefetch's stop, `blastinput::database::batch_prefetch`).
     /// Whether a lookup of a reported sequence's Seq-align id (`seqid_lookup`) may fail to open an
     /// ISAM of a volume with NCBI's exception: the open that the lookup makes of the string ISAM
     /// (`.psi`/`.psd`, `.nsi`/`.nsd`) or the PIG ISAM (`.ppi`/`.ppd`) of a volume with sequences,
@@ -593,7 +593,7 @@ impl SeqidLookup<'_> {
     /// one whose Bioseq NCBI's BLAST database data loader serves for it
     /// (`CBlastDbDataLoader::x_GetOid`, bdbloader.cpp:393; the search's own database, so its
     /// list's OIDs only), and its exception: the one lookup of NCBI's prefetch and formatters
-    /// (`common::database::HeaderReader::found_instead`, `stop_lookup_unsure`). Without `multi`
+    /// (`blastinput::database::HeaderReader::found_instead`, `stop_lookup_unsure`). Without `multi`
     /// the ISAMs of the volumes return at the first OID found, so a volume after the first one
     /// that holds the id is never opened (an ISAM there that does not open stops none of them;
     /// review 3 of line DBID loadord, H3), where `seqid_to_oids` with `multi`, LOSAT's list of
@@ -776,7 +776,7 @@ impl SeqidLookup<'_> {
     /// lookup of a text id fails on a file (`DB contains no accession info.` of a list that puts
     /// version 5 databases with and without the table side by side, NCBI's exception,
     /// `LookupFailure::ncbi_message`): the databases where the prefetch of a query batch can stop
-    /// (`common::database::batch_prefetch`).
+    /// (`blastinput::database::batch_prefetch`).
     pub fn lacks_an_accession_table(&self) -> bool {
         let mut kept = self.kept.borrow_mut();
         self.envs
@@ -789,7 +789,7 @@ impl SeqidLookup<'_> {
     /// version 5 databases with and without it side by side, NCBI's lookup of a text id fails
     /// (`DB contains no accession info.`), but the sequences of the other files that hold such an
     /// id are those whose loads register it in NCBI's BLAST database data loader
-    /// (`common::database::stop_lookup_unsure`). A file without the table holds no text id.
+    /// (`blastinput::database::stop_lookup_unsure`). A file without the table holds no text id.
     pub fn in_indexed_files(mut self) -> Self {
         self.skip_unindexed = true;
         self
@@ -807,7 +807,7 @@ impl SeqidLookup<'_> {
     /// file: `SeqDB_SimplifySeqid`'s (a string tag of `BL_ORD_ID` or `PIG`, `CObject_id::GetId`'s
     /// `CInvalidChoiceSelection`; a `ti` that is not a number, `NStr::StringToInt8`'s
     /// `CStringException`; a `CSeqIdException`), which is no `CSeqDBException`: NCBI's prefetch
-    /// catches it with its warning (`common::database::batch_prefetch`), where it rethrows the
+    /// catches it with its warning (`blastinput::database::batch_prefetch`), where it rethrows the
     /// exception of a file, and `CATCH_ALL` ends a run with it as `Error: ` and its `what()`, exit
     /// status 255 (`cli::NativeError::exception`; probe t7 of line DBID pfoff-7). `None` where the
     /// lookup reads the files.
@@ -831,7 +831,7 @@ impl SeqidLookup<'_> {
     /// list's OIDs only: LOSAT's own search under the keys that makeblastdb writes for such an id
     /// (version 4: its FASTA text and its tag, in lower case; version 5: its content text as
     /// written and in upper case), a superset that the caller keeps to the sequences whose
-    /// definition lines hold such an id (`common::database::HeaderReader::failed_holders`).
+    /// definition lines hold such an id (`blastinput::database::HeaderReader::failed_holders`).
     pub fn thrown_id_oids(&self, seqid: &ParsedSeqId) -> Result<Vec<u32>, SeqDbError> {
         let mut oids = Vec::new();
         let mut add = |found: Vec<u32>| {

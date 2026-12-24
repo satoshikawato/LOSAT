@@ -17,6 +17,10 @@
 //! - **HSP stream** (`blast_hspstream`): the preliminary stage's close with `ADAPTIVE_CBS`
 //! - **Subject chunks with hard ranges** (`subject_split`, NCBI core/blast_engine.c's
 //!   `s_GetNextSubjectChunk`): BLASTN's `-db_hard_mask` search and its refusals
+//! - **Diagonal walk over hard chunks** (`hard_chunk_walk`): the diagonal offsets of the protein
+//!   word finders over a database sequence's `-db_hard_mask` chunks
+//! - **Translated subject chunks** (`translated_chunks`): the `MAX_DBSEQ_LEN` chunks of a
+//!   translated subject frame and their scan ranges
 //! - **PSI-BLAST's PSSM engine** (`psi`, NCBI core/blast_psi.c and blast_psi_priv.c): psiblast's
 //!   `-out_ascii_pssm` and `-out_pssm`
 
@@ -47,6 +51,12 @@ pub mod subject_pos;
 // The chunks of a database sequence with hard ranges (NCBI core/blast_engine.c's
 // `s_GetNextSubjectChunk`): BLASTN's `-db_hard_mask` search and its refusals
 pub mod subject_split;
+// The walk of the diagonal offsets over the hard chunks of a database sequence with
+// `-db_hard_mask` (BLASTP, BLASTX, TBLASTN and TBLASTX)
+pub(crate) mod hard_chunk_walk;
+// The chunks of a translated subject frame and the scan ranges of each (NCBI's `MAX_DBSEQ_LEN`
+// subject chunks)
+pub(crate) mod translated_chunks;
 
 // PSI-BLAST's PSSM engine (NCBI core/blast_psi.c, blast_psi_priv.c)
 pub(crate) mod psi;

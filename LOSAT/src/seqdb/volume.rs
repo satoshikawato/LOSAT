@@ -1949,7 +1949,7 @@ impl Volume {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2208-2218
     // NCBI decodes every member of the header for each report (`x_GetFilteredHeader`); the
     // reports read the title and the taxid of a record without parsed Seq-ids (its source,
-    // `algorithm::common::database::HeaderReader::stored_source`) from this one decode.
+    // `blastinput::database::HeaderReader::stored_source`) from this one decode.
     /// The definition lines of the sequence `oid` (volume-relative), with
     /// their ordinal ids still relative to the volume and their `taxid`.
     pub fn deflines(&self, oid: u32) -> Result<Vec<Defline>, SeqDbError> {
@@ -2458,7 +2458,7 @@ impl Volume {
     /// `visit_defline_taxids` with the decoder of `defline_set` (`header::decode_full`), which
     /// reads the definition lines of any Seq-ids, parsed ones too: the taxid of every definition
     /// line, 0 for none (item T: the check of NCBI's taxonomy cache,
-    /// `algorithm::common::database::TaxdbRun::cache_collision`).
+    /// `blastinput::database::TaxdbRun::cache_collision`).
     pub(super) fn visit_defline_set_taxids(
         &self,
         first: u32,
@@ -3590,7 +3590,7 @@ impl SequenceBlock {
 
     /// The residues of protein `i`, to be changed in place: the copy that a fetch after the
     /// preliminary stage of a search with `-db_hard_mask` masks
-    /// (`algorithm::common::db_mask_search::mask_protein_letters`).
+    /// (`blastinput::db_mask_search::mask_protein_letters`).
     pub fn protein_mut(&mut self, i: usize) -> &mut [u8] {
         self.expect(SeqType::Protein);
         let lo = (u64::from(self.seq_offsets[i]) - self.data_start) as usize;

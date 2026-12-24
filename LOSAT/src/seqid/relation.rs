@@ -179,7 +179,7 @@ enum NameRelease<'a> {
 pub(crate) enum NameBlockers<'a> {
     /// Not known: the keys keep every tree's match ([`weak_keys`], a superset), the exact rule
     /// none where the accession packs ([`weak_match_holds`]: not sure). The search programs'
-    /// lookups (`algorithm::common::database`, `report::db_subject`, `report::query_bioseq`,
+    /// lookups (`blastinput::database`, `report::db_subject`, `report::query_bioseq`,
     /// `blastinput::query_batch`) ask so, and [`loaded_find`], which tests the skip on the
     /// loaded sequence's own ids alone (`LoadedFind::Unsure` where the run's other handles
     /// decide).
@@ -1116,7 +1116,7 @@ fn with_other_form_handle<R>(id: &ParsedSeqId, f: impl FnOnce(&[u8]) -> R) -> Op
 
 /// Whether the handle of `id` (`mask_handle_key`) is `handle`: the confirm of a handle key
 /// (`hash_handle_bytes`, which two handles may share), and the test of each id of a database
-/// sequence's header (`common::database::header_holds_handle`).
+/// sequence's header (`blastinput::database::header_holds_handle`).
 pub(crate) fn has_handle(id: &ParsedSeqId, handle: &[u8]) -> bool {
     with_handle_key(id, |own| own == handle) == Some(true)
 }
@@ -1357,7 +1357,7 @@ pub(crate) enum LoadedFind {
 
 /// LOSAT's words for a [`LoadedFind::Unsure`] find of an id in a sequence, after the words that
 /// name that id and that sequence: the one text of each refusal of it (the scope's reads of a
-/// subject, `common::database::scope_bioseq` and `ParsedSubject::scope_unsure_reason`;
+/// subject, `blastinput::database::scope_bioseq` and `ParsedSubject::scope_unsure_reason`;
 /// deltablast's domain loader, the dropped query's find (`report::query_bioseq::Unsure::KeptFind`)
 /// and `blast_formatter`'s other loads; `blast_formatter`'s
 /// `database_sequence_of` refuses it with `SCOPE_ELSEWHERE` instead; line RG-KB item 12i-c).
@@ -2067,7 +2067,7 @@ impl QueryIndex {
     /// ([`weak_keys`]; its release rule is NCBI's: `sp|P0C000|NAMEA_HUMAN` finds no query
     /// `gb||NAMEA_HUMAN`, whose id has no release), so the readers that act on the answer instead
     /// of refusing ask this one: a subject that NCBI's prefetch then neither looks up nor loads
-    /// (`ParsedSubject::hidden_by_query`, `common::database::batch_prefetch`).
+    /// (`ParsedSubject::hidden_by_query`, `blastinput::database::batch_prefetch`).
     pub(crate) fn surely_finds(&self, keys: &ReportedKeys) -> bool {
         matches!(
             self.found(keys),

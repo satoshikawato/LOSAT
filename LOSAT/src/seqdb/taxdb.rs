@@ -8,7 +8,7 @@
 //! organism report (`-outfmt 18`). The lookups also write NCBI's messages on
 //! standard error when a query batch of outfmt 0, 5, 6, 7 or 17 prefetches the
 //! subjects it reports (`CSeqDBVol::x_GetTaxonomy`; the texts of opening and
-//! [`MSG_OFFSET_ERROR`], `algorithm::common::database::prefetch_messages`).
+//! [`MSG_OFFSET_ERROR`], `blastinput::database::prefetch_messages`).
 //! This module is the reader only; the report code decides when a name is
 //! looked up and what it writes when the lookup finds nothing.
 //!
@@ -165,7 +165,7 @@ pub const MSG_OFFSET_ERROR: &str = "Error: Offset error at end of taxdb file.";
 /// prefix (`SetDiagPostPrefix`): the name of the program, as it appears after
 /// `-version`, in lower case; `None` for blast_formatter, which sets none
 /// (`Error: Error: Offset error at end of taxdb file.`,
-/// `algorithm::common::database::TaxdbRun::unprefixed`).
+/// `blastinput::database::TaxdbRun::unprefixed`).
 /// A post of NCBI's main thread: its header alone after the stream failed
 /// (`ncbi_exception::post_line`).
 pub fn err_post_line(prefix: Option<&str>, text: &str) -> String {
@@ -547,7 +547,7 @@ impl TaxDb {
     /// Whether [`Self::lookup`] can fail or give a part of a record from past NCBI's mapping of
     /// `taxdb.btd` for some taxid ([`TaxLookup::PastMapping`], a kingdom `Err`), decided by one
     /// sequential pass over the index alone (the checks before a search,
-    /// `algorithm::common::database::taxdb_may_refuse`): only a lookup that reads a record past the
+    /// `blastinput::database::taxdb_may_refuse`): only a lookup that reads a record past the
     /// mapping (the end of the file's last 4096-byte page; every record of an empty file, which
     /// NCBI maps as a null pointer) does. Besides a read error, a lookup reads the record
     /// `offset[i]..offset[i+1]` of the entry `i` that its search ends on (below the search's last
@@ -703,7 +703,7 @@ impl LazyTaxDb {
 
     /// Back to a handle that has handed over nothing: the next call hands over the texts of
     /// opening, as a new handle's first would (a run that searches the batches before a failed
-    /// one again, `algorithm::common::database::TaxdbRun::restart`). The database read is kept:
+    /// one again, `blastinput::database::TaxdbRun::restart`). The database read is kept:
     /// a new handle opens the same files to the same answers.
     pub fn restart(&self) {
         self.again.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -864,14 +864,14 @@ const TAX_CACHE_SLOTS: usize = 256;
 // `CSeqDBException` of `GetTaxNames` counts as not found), so a volume asks the taxonomy database
 // again only where the slot of the taxid holds another one; on other threads it asks at every
 // load. The texts that a lookup writes come from `GetTaxNames` and so only where it is asked:
-// `algorithm::common::database::TaxdbRun` keeps that per volume for the texts of the loads (the
+// `blastinput::database::TaxdbRun` keeps that per volume for the texts of the loads (the
 // search's and the readers'). A lookup that faults (a record of an empty `taxdb.btd`, which NCBI
 // maps as a null pointer) or whose names NCBI reads past its mapping of the file (no defined
 // result) is refused at the first by the reader that writes them: there is nothing to keep.
 /// The sources' names that a reader of a database's Bioseqs looked up, by taxid: NCBI's taxonomy
 /// cache of a volume (`CSeqDBVol::m_TaxCache`, 256 slots, a taxid in the slot `taxid & 255`, which
 /// holds the last taxid looked up there). The one memo of the lookups of the readers of the stored
-/// titles (`algorithm::common::database::HeaderReader`, blastdbcmd's `retrieve::Source`, the
+/// titles (`blastinput::database::HeaderReader`, blastdbcmd's `retrieve::Source`, the
 /// maskers' `seqmasks_io::bdb_reader::MaskBdbReader`), each with its own.
 ///
 /// It keeps only a lookup that found its answer without writing a text and without an error,
@@ -879,7 +879,7 @@ const TAX_CACHE_SLOTS: usize = 256;
 /// lookup that writes a text (those of opening the database, which come with the first lookup;
 /// the offset error of the last entry) or fails is asked again each time, as NCBI writes the
 /// offset error at each lookup where it asks: the texts are those of the loads, which
-/// `algorithm::common::database::TaxdbRun` writes for the search and the readers alike, and the
+/// `blastinput::database::TaxdbRun` writes for the search and the readers alike, and the
 /// readers' lookups of names leave them out. So its answers do not depend on what it holds, and
 /// it holds at most 256 of them (nothing until the first lookup).
 #[derive(Debug, Default)]

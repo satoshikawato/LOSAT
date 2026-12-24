@@ -124,14 +124,14 @@ pub fn query_error(message: &str) -> anyhow::Error {
 /// when the search of a batch stops NCBI has printed the reports of the batches before, without
 /// the epilog. The one type of that concept (line RG item X-short-bat-2, X4's Q2): the error held
 /// is the run's error as it is, NCBI's own (`engine_error`, exit 3; a reader error of a header file
-/// that the batch's hit lists reach, `common::database::stored_title`, rpsblast's profile
+/// that the batch's hit lists reach, `blastinput::database::stored_title`, rpsblast's profile
 /// sequences read by a batch's traceback, a lookup that fails on a file in a batch's prefetch, a
 /// `-use_sw_tback` redo whose batch's last redone match fails, `Traceback failed`) or LOSAT's
 /// refusal of a step where NCBI crashes, does not finish or stops (exit 1: a fetch of a header
 /// that cannot be read under a negative seqid list, a Smith-Waterman redo without end, a query
 /// chunk split again or without a query, a
 /// lookup of a batch's loads that reads a record of an empty `taxdb.btd`,
-/// `common::database::batch_loads_error`).
+/// `blastinput::database::batch_loads_error`).
 /// The batch loop that meets it writes those reports (for the first batch, the prologs), then the
 /// failing batch's reader messages and search strategy posts, then NCBI's warning of `utf8` where
 /// the run has not posted it, and returns the error it holds, its message unchanged: TBLASTX's
@@ -161,9 +161,9 @@ pub(crate) struct ErrorAfterBatchReports {
     pub(crate) query: Option<usize>,
     /// The first UTF8String that the batch's reads before the failure (in NCBI's order), or the
     /// failed read itself before its failure, took for a VisibleString
-    /// (`common::database::HeaderReader::first_utf8`): NCBI posted its warning before the error
-    /// (`common::database::Utf8Read::post`).
-    pub(crate) utf8: Option<crate::algorithm::common::database::Utf8Read>,
+    /// (`blastinput::database::HeaderReader::first_utf8`): NCBI posted its warning before the error
+    /// (`blastinput::database::Utf8Read::post`).
+    pub(crate) utf8: Option<crate::blastinput::database::Utf8Read>,
     /// The ordinal ids of the subjects whose headers the batch's Seq-aligns read up to the
     /// failed one, which ends them (that one alone until the batch adds the reads before it,
     /// `after_seq_aligns`), whose titles NCBI posted before the error (`title_posts`); for a
@@ -203,7 +203,7 @@ impl ErrorAfterBatchReports {
     }
 
     /// `error` of a batch whose Seq-aligns NCBI makes from the reads `reads` (as
-    /// `common::database::batch_title_posts` takes them: the ordinal ids of the subjects of its
+    /// `blastinput::database::batch_title_posts` takes them: the ordinal ids of the subjects of its
     /// final hit lists that get a Seq-align, query by query in the order of each list), where it
     /// is an `ErrorAfterBatchReports` of the read of one of them (`title_reads`): with the reads
     /// before the first of that one, which NCBI made before it failed.
@@ -229,7 +229,7 @@ impl ErrorAfterBatchReports {
     /// `error` of a batch whose prefetch failed after NCBI made all of its Seq-aligns from the
     /// reads `reads` (as `after_seq_aligns` takes them), where it is an `ErrorAfterBatchReports`
     /// that names no read: NCBI posted the titles of all of them before the error (the
-    /// prefetch's own loads before its stop post nothing, `common::database::prefetch_stop`).
+    /// prefetch's own loads before its stop post nothing, `blastinput::database::prefetch_stop`).
     #[cold]
     #[inline(never)]
     pub(crate) fn of_seq_aligns(
@@ -248,7 +248,7 @@ impl ErrorAfterBatchReports {
     }
 
     /// NCBI's posts of the titles that the failed batch's Seq-aligns read before the error
-    /// (`title_reads`), delegating to `common::database::failed_batch_title_posts`.
+    /// (`title_reads`), delegating to `blastinput::database::failed_batch_title_posts`.
     #[cold]
     #[inline(never)]
     pub(crate) fn title_posts(
@@ -257,7 +257,7 @@ impl ErrorAfterBatchReports {
         utf8_posted: bool,
         program: &str,
     ) -> anyhow::Result<crate::report::diag_log::Posts> {
-        crate::algorithm::common::database::failed_batch_title_posts(
+        crate::blastinput::database::failed_batch_title_posts(
             &self.title_reads,
             db,
             utf8_posted,
@@ -271,7 +271,7 @@ impl ErrorAfterBatchReports {
     /// before the failure.
     pub(crate) fn after_reads(
         error: anyhow::Error,
-        read: Option<&crate::algorithm::common::database::Utf8Read>,
+        read: Option<&crate::blastinput::database::Utf8Read>,
     ) -> anyhow::Error {
         match error.downcast::<ErrorAfterBatchReports>() {
             Ok(mut failure) => {
@@ -1301,7 +1301,7 @@ pub fn check_search_environment(program: &str, fasta_subjects: bool) -> anyhow::
 /// errors come first) and before anything of its report (the query warnings included); each
 /// program returns it through the error frame of that batch, after the outfmt 0 prolog and the
 /// reader's messages of the batch's records. An integer only decides whether the sequences are
-/// fetched ahead (`common::database::prefetch_off`).
+/// fetched ahead (`blastinput::database::prefetch_off`).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:732-737
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:756-765
@@ -1331,7 +1331,7 @@ pub fn check_prefetch_environment(archive: bool) -> anyhow::Result<()> {
 /// `check_prefetch_environment`): `None` when it is not set; `Err` is the `CStringException` of a
 /// value that `NStr::StringToInt` cannot convert ([`environment_int`]). The one reader of the
 /// variable: the check of the first batch's prefetch, and the limit that decides whether a batch's
-/// prefetch is on (`common::database::prefetch_off`).
+/// prefetch is on (`blastinput::database::prefetch_off`).
 pub(crate) fn prefetch_seqs_limit() -> anyhow::Result<Option<i32>> {
     std::env::var_os("PRE_FETCH_SEQS_LIMIT")
         .map(|value| environment_int(&value))

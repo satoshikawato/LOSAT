@@ -487,7 +487,7 @@ pub enum TaxPlain<'a> {
         titles: &'a crate::report::defline::BioseqTitles,
     },
     /// The database sequence `oid`: its stored title, the name of its source (from which
-    /// NCBI makes an empty title, `algorithm::common::database::source_name`) and its taxid.
+    /// NCBI makes an empty title, `blastinput::database::source_name`) and its taxid.
     Stored {
         oid: crate::seqdb::Oid,
         title: &'a [u8],
@@ -637,7 +637,7 @@ impl<'p> SubjectTable<'p> {
 
     /// The table where every load of a database sequence that looks a positive taxid up throws
     /// (`throws`: a file of the run's taxonomy database does not open,
-    /// `common::database::TaxdbRun::load_throws`, `TaxNamesDb::loads_throw`).
+    /// `blastinput::database::TaxdbRun::load_throws`, `TaxNamesDb::loads_throw`).
     pub fn with_loads_that_throw(self, throws: bool) -> Self {
         SubjectTable {
             taxid_loads_throw: throws,
@@ -716,7 +716,7 @@ pub struct TaxNamesDb {
     /// (`TaxdbRun::open_for_rows`), which the run's first lookup of a report writes.
     opened_before: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
     /// LOSAT's error of an open or a lookup that the reader refuses or cannot read, naming the
-    /// program (`common::database::taxdb_error`).
+    /// program (`blastinput::database::taxdb_error`).
     error: fn(crate::seqdb::SeqDbError, &str) -> anyhow::Error,
     /// Whether every load of a database sequence that looks a positive taxid up throws
     /// (`where_loads_throw`).
@@ -740,8 +740,8 @@ impl TaxNamesDb {
 
     /// The lookups of a `-db` run where every load of a database sequence that looks a positive
     /// taxid up throws (`throws`: a file of the database does not open,
-    /// `common::database::TaxdbRun::load_throws`): the report leaves such a subject's HSPs out at
-    /// its load (`SubjectTable::with_loads_that_throw`).
+    /// `blastinput::database::TaxdbRun::load_throws`): the report leaves such a subject's HSPs out
+    /// at its load (`SubjectTable::with_loads_that_throw`).
     pub(crate) fn where_loads_throw(self, throws: bool) -> Self {
         TaxNamesDb {
             loads_throw: throws,

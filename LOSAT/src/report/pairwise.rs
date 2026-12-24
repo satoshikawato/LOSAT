@@ -1116,7 +1116,7 @@ pub struct PairwiseDatabase {
     pub num_sequences: i64,
     /// The sum of their total lengths, NCBI's `Int8` (`tot_length`). A sum that overflows the
     /// `Int8` (`total_letters_overflow`) is refused where NCBI's formatter would sum it
-    /// (`common::database::report_sum_refusal`).
+    /// (`blastinput::database::report_sum_refusal`).
     pub total_letters: i64,
     /// Whether the sum of the total lengths passes NCBI's `Int8` (a signed overflow).
     pub total_letters_overflow: bool,
@@ -2306,7 +2306,7 @@ fn stored_heading_title<'t>(
 }
 
 /// The source of the subject `s_idx` without parsed Seq-ids among `sources`, the sources of a
-/// report's database sequences by subject index (`algorithm::common::database::keep_source`;
+/// report's database sequences by subject index (`blastinput::database::keep_source`;
 /// empty where none has one).
 pub fn stored_source(
     sources: &[super::defline::SourceTaxname],
@@ -2332,7 +2332,7 @@ fn write_database_subject_heading<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2296-2303
     // The heading of a loaded subject (`x_PrintDefLine`) reads its definition line once, before
     // its bytes and the reads of its links, posting for the bytes of its title that NCBI replaces
-    // (the formatter reads at `common::database::check_reported_title`).
+    // (the formatter reads at `blastinput::database::check_reported_title`).
     if place.takes_titles() && !matches!(heading, DatabaseHeading::Skipped(_)) {
         place.at(super::query_warnings::ReportPlace::Titles(s_idx, 1), writer)?;
     }
@@ -5233,9 +5233,9 @@ fn blastp_report_group<'h>(
 /// group, grouped by `joins` and sorted by `sort` as the writer's (the first `num_descriptions`
 /// subjects, or with `found_before`, a psiblast round with the previous round's set,
 /// `psiblast_round`, those of the lines of its two-part table). The description line of each
-/// looks its title up again by its display id (`common::database::refuse_display_id_of_a_query`);
-/// asked before any format of the call is written, only for a query that reports a sequence whose
-/// display id a query of its batch has.
+/// looks its title up again by its display id
+/// (`blastinput::database::refuse_display_id_of_a_query`); asked before any format of the call is
+/// written, only for a query that reports a sequence whose display id a query of its batch has.
 pub(crate) fn blastp_described_subjects(
     sort: super::hit_sort::ReportSort,
     found_before: Option<&[bool]>,
@@ -6359,7 +6359,7 @@ impl DescriptionLabel {
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:915-918,930
     /// String widths are byte counts, including non-ASCII FASTA titles. (NCBI cuts the title
     /// alone, which is the same cut for an id text of up to 65 bytes; a longer id is refused
-    /// before any output (`common/database.rs`, `report/db_subject.rs`), so the cut of the
+    /// before any output (`blastinput/database.rs`, `report/db_subject.rs`), so the cut of the
     /// whole label below never cuts the id.)
     fn write_cut<W: Write>(&self, writer: &mut W) -> io::Result<()> {
         // A label of a title alone is written as the joined label was: one write of its letters.
@@ -6428,7 +6428,7 @@ fn write_description_row_start<W: Write>(
             // The line's subject (`x_FillDeflineAndId`, not on the row of NCBI's `catch`) reads
             // its definition line twice before the line, each read posting for the bytes of its
             // title that NCBI replaces (the formatter reads at
-            // `common::database::check_reported_title`).
+            // `blastinput::database::check_reported_title`).
             if place.takes_titles() && !label.caught {
                 place.at(
                     super::query_warnings::ReportPlace::Titles(rank.0, 2),

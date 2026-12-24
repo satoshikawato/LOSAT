@@ -441,8 +441,8 @@ impl<'h> QueryGroup<'h> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
     /// What one query's pairwise report reads, for the models of the reads that are made before
     /// the rows exist (the loads, `report::db_subject::HitLoads::of_call`; the texts of the reads,
-    /// `common::database::subject_read_texts`): `hits`, each HSP of the query's hit list with its
-    /// subject as the report's rows name it, in the order of the rows, are grouped as
+    /// `blastinput::database::subject_read_texts`): `hits`, each HSP of the query's hit list with
+    /// its subject as the report's rows name it, in the order of the rows, are grouped as
     /// [`Self::new`] groups the rows (`joins`), and the groups and each group's HSPs put in the
     /// order of `-sorthits` and `-sorthsps` (`reading.sort`, TBLASTX's `tblastx`) as
     /// [`Self::sort`] puts them, by the same `sort_query_hits` of the HSPs' values (`scores`, read

@@ -1736,7 +1736,7 @@ pub(crate) fn reported_subjects(
 impl ReportedSubjects {
     /// The subject ids of the tabular reports (`saccver`), by rank: the first word of the stored
     /// title or the general id's `BL_ORD_ID:n` (`oids`), or the id of a sequence with parsed
-    /// Seq-ids (`common::database::tabular_subject_ids`; an id LOSAT cannot write is empty where no
+    /// Seq-ids (`common::tabular::tabular_subject_ids`; an id LOSAT cannot write is empty where no
     /// tabular report `reads` the subject). `program`: the name in LOSAT's refusals (the running
     /// application's, `TblastxDatabase::program`).
     pub(crate) fn tabular_subject_ids(
@@ -1745,7 +1745,7 @@ impl ReportedSubjects {
         reads: bool,
         program: &str,
     ) -> Result<Vec<crate::algorithm::common::tabular::SubjectId>> {
-        shared::tabular_subject_ids(
+        crate::algorithm::common::tabular::tabular_subject_ids(
             &self.records,
             &self.ordinals,
             oids,
@@ -1757,12 +1757,13 @@ impl ReportedSubjects {
         )
     }
 
-    /// The reported sequences as the library's records name them (`shared::library_subjects`).
+    /// The reported sequences as the library's records name them
+    /// (`api::local_blast::library_subjects`).
     pub(crate) fn library_subjects(
         &self,
         database: &TblastxDatabase,
     ) -> Result<Vec<crate::api::local_blast::ReportedSubject>> {
-        shared::library_subjects(
+        crate::api::local_blast::library_subjects(
             &database.db,
             &self.records,
             &self.ordinals,

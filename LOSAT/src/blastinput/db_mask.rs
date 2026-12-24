@@ -24,8 +24,8 @@ use anyhow::Result;
 
 use std::ffi::OsString;
 
-use crate::algorithm::common::hard_chunk_walk::{HardStarts, NcbiStart, NcbiWalk};
 use crate::cli::NativeError;
+use crate::core::hard_chunk_walk::{HardStarts, NcbiStart, NcbiWalk};
 use crate::core::subject_split::HardSplitState;
 use crate::report::archive::fields;
 use crate::report::archive::options::{Param, ParamValue};
@@ -164,7 +164,7 @@ impl DbMaskOption {
         }
         let algorithms = db
             .mask_algorithms()
-            .map_err(|error| crate::algorithm::common::database::database_error(error, program))?;
+            .map_err(|error| crate::blastinput::database::database_error(error, program))?;
         if !algorithms.ids().contains(&id) {
             let kind = if nucleotide { "nucleotide" } else { "protein" };
             let mut message =
@@ -188,7 +188,7 @@ impl DbMaskOption {
     /// warning to `warning` and give `None`: the search is not masked. `app` is the running
     /// application, the prefix of the warning. The formatter then opens each name of the `-db`
     /// list again (`SeqDb::read_name_records`, `GetBlastDbInfo`) and reads the id's details in
-    /// each (`DbMaskOption::resolved`): `algorithm::common::database::open_names_at_formatter`.
+    /// each (`DbMaskOption::resolved`): `blastinput::database::open_names_at_formatter`.
     pub fn resolve_id(
         &self,
         db: &SeqDb,
@@ -205,9 +205,7 @@ impl DbMaskOption {
                     // NCBI catches its `CSeqDBException` and answers -1.
                     Err(error) if error.ncbi_message().is_some() => None,
                     Err(error) => {
-                        return Err(crate::algorithm::common::database::database_error(
-                            error, program,
-                        ))
+                        return Err(crate::blastinput::database::database_error(error, program))
                     }
                 };
                 (id, Some(name.clone()))
@@ -294,7 +292,7 @@ impl ResolvedMask {
     /// keeps the sequences that the search starts on a new table (`ResolvedMask::hard_starts`).
     pub fn check_losat_limits(&self, db: &SeqDb, program: &str, scan: HardScan) -> Result<()> {
         db.check_search_masks(self.id)
-            .map_err(|error| crate::algorithm::common::database::database_error(error, program))?;
+            .map_err(|error| crate::blastinput::database::database_error(error, program))?;
         if self.kind == MaskKind::Hard {
             let found = match scan {
                 HardScan::Protein {
@@ -364,7 +362,7 @@ impl ResolvedMask {
 
     /// The searched sequences that a BLASTP or BLASTX search of `db` with `-db_hard_mask`, the word
     /// `word` and the window `window` starts on a new table at NCBI's one-thread offset
-    /// (`algorithm::common::hard_chunk_walk::NcbiWalk`): the table of `check_losat_limits`, which
+    /// (`core::hard_chunk_walk::NcbiWalk`): the table of `check_losat_limits`, which
     /// the search's start runs, or the same walk where it did not run (a search that a caller
     /// set up without it).
     pub(crate) fn hard_starts(&self, db: &SeqDb, word: i32, window: i32) -> &HardStarts {
@@ -407,7 +405,7 @@ impl ResolvedMask {
 /// The error of `SeqDb::name_mask_details`, as the formatter's `GetBlastDbInfo` ends the run with
 /// it (`CATCH_ALL`, cited at `DbMaskOption::resolve_id`): NCBI's `Filtering algorithm ID ... is not
 /// supported.` of a name's database that lacks the id, or the error of reading its table, as
-/// `LOSAT database error: <text>` with exit status 2 (`common::database::database_error_of`).
+/// `LOSAT database error: <text>` with exit status 2 (`blastinput::database::database_error_of`).
 /// The one mapping of these errors: the search programs' database masking (`resolved`) and
 /// blast_formatter's database of an archive (`blast_formatter::archive`).
 pub(crate) fn name_mask_error(error: &NameMaskError<'_>, program: &str) -> anyhow::Error {
@@ -426,7 +424,7 @@ pub(crate) fn name_mask_error(error: &NameMaskError<'_>, program: &str) -> anyho
             message: format!("{DATABASE_ERROR} {text}\n").into(),
         }
         .into(),
-        error => crate::algorithm::common::database::database_error_of(error, program),
+        error => crate::blastinput::database::database_error_of(error, program),
     }
 }
 
@@ -457,7 +455,7 @@ fn protein_walk(
     let carried = window < 0;
     let mut walk = NcbiWalk::new(word, window);
     let mut starts = HardStarts::default();
-    let mut plan = crate::algorithm::common::db_mask_search::SubjectPlan::default();
+    let mut plan = crate::blastinput::db_mask_search::SubjectPlan::default();
     let mut chunks = Vec::new();
     let found = db
         .searched_sequences(algo_id, |ordinal, length, masks| {
@@ -535,8 +533,8 @@ fn translated_walk(
     window: i32,
     zero_words: bool,
 ) -> (HardStarts, Option<(u32, std::path::PathBuf, HardMaskShape)>) {
-    use crate::algorithm::common::translated_chunks::{frame_length, translated_db_mask_chunks};
     use crate::core::subject_split::complement_masks;
+    use crate::core::translated_chunks::{frame_length, translated_db_mask_chunks};
     const NCBI_FRAMES: [i8; 6] = [1, 2, 3, -1, -2, -3];
 
     let scan = HardScan::Translated {
@@ -658,7 +656,7 @@ pub enum HardScan {
     /// M4b-3b: the Owner's answer of 2026-11-21 on overlapping masks): every chunk is searched as
     /// NCBI searches it, those between overlapping masks of a negative length too, and the
     /// diagonal offset moves by each chunk's length plus the window
-    /// (`algorithm::common::hard_chunk_walk::DiagonalWalk`); the one-hit scan reads no word of a
+    /// (`core::hard_chunk_walk::DiagonalWalk`); the one-hit scan reads no word of a
     /// chunk shorter than the word, the two-hit scan the one word at its start. Ranges longer than
     /// `MAX_DBSEQ_LEN` and out-of-order parts whose alignments overlap are merged across their
     /// overlap by `core::blast_hits::merge_subject_chunk_hsps` (`Blast_HSPListsMerge`, series NP,
@@ -673,7 +671,7 @@ pub enum HardScan {
     /// exception 29, the Owner's answer Q5 = B of M4b, 2026-11-22: `algorithm::common::
     /// hard_chunk_walk::DiagonalWalk::start`), and those whose hits meet entries that no sequence
     /// wrote in NCBI's one-thread search start on such a table at NCBI's offset (`algorithm::
-    /// common::hard_chunk_walk::NcbiWalk`).
+    /// core::hard_chunk_walk::NcbiWalk`).
     Protein {
         /// The letters of a word.
         word: i32,
@@ -681,12 +679,12 @@ pub enum HardScan {
         window: i32,
         /// Whether the query's lookup table can hold a word with the residue 0, the sequence's
         /// sentinel byte (BLASTP: a query that holds the gap `-`; BLASTX never, its translation
-        /// gives `X` for a codon with a gap): `common::hard_chunk_walk::DiagonalWalk::new`.
+        /// gives `X` for a codon with a gap): `core::hard_chunk_walk::DiagonalWalk::new`.
         zero_words: bool,
     },
     /// tblastn and tblastx (translated nucleotide subjects; series NP, M4b PR 2 and M4b-3c part 2):
     /// the complement of a sequence's stored masks is mapped to each of its six frames (dividing
-    /// by 3, the minus frames reflected on frame -1's length; `common::translated_chunks::
+    /// by 3, the minus frames reflected on frame -1's length; `core::translated_chunks::
     /// translated_frame_ranges`) and each frame is chunked as a protein subject (residual 0). Masks
     /// that overlap or nest in the order of their start are searched as NCBI searches them (every
     /// frame's chunk moves the diagonal table by its `Int4` length plus the window, a chunk shorter
@@ -767,7 +765,7 @@ pub enum HardMaskShape {
     /// A chunk at `offset` shorter than the word, of a two-hit search in a protein or translated
     /// program (`HardScan::Protein`, `HardScan::Translated`), whose one word runs past the
     /// sequence's or frame's sentinel where its hits can change a result
-    /// (`algorithm::common::hard_chunk_walk::DiagonalWalk::word_past_end`).
+    /// (`core::hard_chunk_walk::DiagonalWalk::word_past_end`).
     WordPastEnd { offset: usize },
     /// A mask `[start, end)` that ends before it starts, in a protein program
     /// (`HardScan::Protein`; series NP, M4b-3b). makeblastdb does not write such a mask (it
@@ -847,7 +845,7 @@ impl HardMaskShape {
     /// The shape of the stored masks `masks` (`[start, end)`, as stored, not empty) of a sequence
     /// whose length `length` gives, that `-db_hard_mask` refuses in a search whose scan is `scan`
     /// (in the protein programs where the search starts it: on a new table at `ncbi`, else
-    /// after sequences whose entries do not reach it, `algorithm::common::hard_chunk_walk::
+    /// after sequences whose entries do not reach it, `core::hard_chunk_walk::
     /// NcbiWalk`)
     /// (BLASTN's `HardScan::Nucleotide`, whose words have `scanned_word` letters: the word size,
     /// or the discontiguous template's length), or
@@ -988,7 +986,7 @@ impl HardMaskShape {
         ncbi: Option<NcbiStart>,
         split: &mut HardSplitState,
     ) -> Option<HardMaskShape> {
-        use crate::algorithm::common::hard_chunk_walk::DiagonalWalk;
+        use crate::core::hard_chunk_walk::DiagonalWalk;
         use crate::core::subject_split::{complement_masks, HardChunk, DBSEQ_CHUNK_OVERLAP};
         let protein = matches!(scan, HardScan::Protein { .. });
         if protein {
@@ -1047,7 +1045,7 @@ impl HardMaskShape {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-276, 579-584
     // (cited at `core::subject_split::HardSplitState::next_chunk`)
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:40-66, 87-107, 110-155,
-    // 162-173 (cited at `algorithm::common::hard_chunk_walk::DiagonalWalk`): a thread's table is
+    // 162-173 (cited at `core::hard_chunk_walk::DiagonalWalk`): a thread's table is
     // made with its entries 0 and its offset the window, a clear sets every entry to the window
     // less than 0, and the exit of each chunk's word finder moves the offset.
     /// The shape of a protein program's chunks of a sequence of `length` letters (`split`, started
@@ -1067,7 +1065,7 @@ impl HardMaskShape {
         masks: &[(u32, u32)],
         length: usize,
         word: i32,
-        mut walk: crate::algorithm::common::hard_chunk_walk::DiagonalWalk,
+        mut walk: crate::core::hard_chunk_walk::DiagonalWalk,
         ncbi: Option<NcbiStart>,
         split: &mut HardSplitState,
     ) -> Option<HardMaskShape> {
@@ -1120,7 +1118,7 @@ impl HardMaskShape {
     /// The refused shape of the sorted masks `masks` of a translated subject of `length` bases
     /// (`HardScan::Translated`): a mask that ends past the sequence (`PastEnd`), in a sequence that
     /// the search reads (`min_length` bases or more). Every other shape of sorted masks is
-    /// searched as its frames' chunks give it (`common::translated_chunks::
+    /// searched as its frames' chunks give it (`core::translated_chunks::
     /// translated_db_mask_chunks`): a frame's first part that NCBI's "no chunking" branch scans
     /// past (exception 21, series NP, M4b-3) and one after an empty first part, on which NCBI
     /// crashes (exception 27, M4b-3c).

@@ -758,8 +758,9 @@ impl QueryScope {
 /// read, `None` without the option, numbered in order): the generated local ids
 /// (`add_generated_ids`, the reader's `Query_N` of the whole input, which the records hold)
 /// where the first record has no believed ids, else the ids of the records. One owner of the
-/// scope of query records: the scope at a batch's prefetch (`common::database::PrefetchQueries`)
-/// and the generated ids of a batch's check (`GeneratedQueries`).
+/// scope of query records: the scope at a batch's prefetch
+/// (`blastinput::database::PrefetchQueries`) and the generated ids of a batch's check
+/// (`GeneratedQueries`).
 pub(crate) fn index_of_shown<'r>(
     records: impl IntoIterator<Item = (&'r str, Option<&'r BelievedIds>)>,
 ) -> crate::seqid::relation::QueryIndex {
@@ -956,13 +957,13 @@ pub(crate) fn repeated_earlier(records: &[FastaRecord], _program: &'static str) 
 }
 
 /// The scopes of the query batches of one report, for the refusals of the query-anchored formats
-/// (outfmt 0 to 4; `common::database::refuse_display_ids_of_queries`), one owner for
+/// (outfmt 0 to 4; `blastinput::database::refuse_display_ids_of_queries`), one owner for
 /// BLASTN's, BLASTX's, TBLASTN's and TBLASTX's reports where the run reads no Seq-ids of its
 /// queries (no `-parse_deflines`, no PSSM query shown with its ids: the run then has no
-/// `QueryScopes`, `common::database::display_id_scope_of`): the scope of each batch (`spans`: the
-/// query records, by index, that NCBI's formatter adds to its scope for the batch's reports) holds
-/// the generated local ids (`index_of_generated_ids`) of the batch's queries. A batch's scope is
-/// made where a refusal first asks for it (`of_query`): a report whose sequences no query can
+/// `QueryScopes`, `blastinput::database::display_id_scope_of`): the scope of each batch (`spans`:
+/// the query records, by index, that NCBI's formatter adds to its scope for the batch's reports)
+/// holds the generated local ids (`index_of_generated_ids`) of the batch's queries. A batch's scope
+/// is made where a refusal first asks for it (`of_query`): a report whose sequences no query can
 /// match asks for none.
 pub(crate) struct AnchoredBatchScopes<'r> {
     ids: AnchoredIds<'r>,
@@ -1528,7 +1529,7 @@ pub(crate) struct RefusedFind {
 /// NCBI's scope finds a sequence by its id, so two queries of one scope with one id show as one
 /// (the first: its letters are searched for both), and a reported database sequence with the id
 /// of a query of its scope shows as that query (`DI7/DECISIONS.md` 8, 12 of the drop-in survey;
-/// `common::database::refuse_id_of_a_query`). Full-id query repeats are searched in the earlier
+/// `blastinput::database::refuse_id_of_a_query`). Full-id query repeats are searched in the earlier
 /// record's letters (`RepeatQuery`); partial or split id matches and `psiblast` past-end repeats
 /// stay refused.
 #[derive(Debug)]

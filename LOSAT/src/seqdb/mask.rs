@@ -948,7 +948,7 @@ impl SeqDb {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1407-1432 (cited at
-    // `algorithm::common::hard_chunk_walk::NcbiWalk`): with one thread the search reads every
+    // `core::hard_chunk_walk::NcbiWalk`): with one thread the search reads every
     // included sequence in the order of its id.
     /// Every sequence that a search of this database reads (by ordinal id: those the list and the
     /// alias files' ranges include), in that order, with its exact length (for proteins,

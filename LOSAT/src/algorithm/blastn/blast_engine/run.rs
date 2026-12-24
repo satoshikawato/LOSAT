@@ -11077,9 +11077,7 @@ fn run_in_pool(
                 &batch_records,
                 (&batch_lengths, &batch_input_lengths, &batch_skipped),
                 (start, input_start..input_end, ranged, xml),
-                // The flag of every record of the run, held unless a live stream reads the
-                // records batch by batch (`x_query_stream::Mode::Live`).
-                (!queries.is_live()).then_some(query_input.skipped.as_slice()),
+                queries.run_skipped(query_input),
                 query_scopes.as_ref(),
                 // The scope of a batch read batch by batch numbers the batch's records from its
                 // first.

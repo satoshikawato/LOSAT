@@ -6160,8 +6160,9 @@ fn run_local_formats(
             xinclude.as_ref(),
         );
     }
-    // The PSSM files of the records, checked after the formatter (`search`), where the command
-    // line checks those of a query file that is not empty (no records: `Query is Empty!`).
+    // The PSSM files of the records, checked after the formatter and the prologs (`search`), where
+    // the command line checks those of a query file that is not empty (no records: `Query is
+    // Empty!`).
     let pssm_files = (!query_records.is_empty()).then_some(&scope);
     search(
         args,
@@ -6351,8 +6352,9 @@ fn search_database(
             xinclude.as_ref(),
         );
     }
-    // The PSSM files of the records, checked after the formatter (`search`), where the command
-    // line checks those of a query file that is not empty (no records: `Query is Empty!`).
+    // The PSSM files of the records, checked after the formatter and the prologs (`search`), where
+    // the command line checks those of a query file that is not empty (no records: `Query is
+    // Empty!`).
     let scope = pssm_check_scope(args);
     let pssm_files = (!query_records.is_empty()).then_some(&scope);
     search(

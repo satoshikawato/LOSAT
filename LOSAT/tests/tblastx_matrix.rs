@@ -250,6 +250,14 @@ fn a_name_read_as_identity_without_its_statistics_is_refused() {
                 && empty.stdout.starts_with(&output.stdout),
             "{name}: the prolog of the run without queries"
         );
+        // The whole prolog: what the run without queries writes after it is its epilog.
+        let epilog = &empty.stdout[output.stdout.len()..];
+        let epilog = &epilog[epilog.iter().take_while(|&&byte| byte == b'\n').count()..];
+        assert!(
+            epilog.starts_with(b"  Database: "),
+            "{name}: the epilog follows the refused run's bytes: {}",
+            String::from_utf8_lossy(epilog)
+        );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stderr.contains(&format!("-matrix {name} is read as IDENTITY"))

@@ -8042,8 +8042,9 @@ struct Formatter {
 /// queries: the batch size of another running application, the MegaBLAST index, NCBI's formatter
 /// (`CBlastFormat`: the database masking and each name opened again, the `-db` list's sums, the
 /// empty subjects' warnings), the check of the XInclude formats and the reads of the database
-/// there (`BlastnDatabase::read_at_formatter`). None reads the queries: the search reads them
-/// after its prolog (`search_after_formatter`), as NCBI does.
+/// there (`BlastnDatabase::read_at_formatter`). None reads the queries: the command line reads
+/// them after its prolog (`search_after_formatter`), as NCBI does; `search`'s callers read theirs
+/// before.
 fn make_formatter(
     args: &mut BlastnArgs,
     subjects: Subjects<'_>,
@@ -8123,14 +8124,14 @@ fn make_formatter(
 }
 
 /// The search after its formatter (`formatter`, `make_formatter`), of the queries `inputs`: LOSAT's
-/// limits and the checks that need no query, the prolog (`write_run_prolog`), then the reading of
-/// the command line's queries (`CliQueries::read`), as NCBI reads its first batch of queries after
-/// its prolog, and the search.
+/// limits and the checks that need no query, the prolog and the batch sizes (`write_run_prolog`),
+/// then the reading of the command line's queries (`CliQueries::read`), as NCBI reads its first
+/// batch of queries after its prolog and its batch sizes, and the search.
 #[allow(clippy::too_many_arguments)]
 fn search_after_formatter(
     mut args: BlastnArgs,
     formatter: Formatter,
-    inputs: QueryInputs<'_>,
+    mut inputs: QueryInputs<'_>,
     ranges: Ranges<'_>,
     subjects: Subjects<'_>,
     outputs: &mut ReportOutputs<'_>,
@@ -8217,8 +8218,31 @@ fn search_after_formatter(
     .map(|source| write_run_prolog(&args, source, outputs, &output_formats, batching))
     .transpose()?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
-    // The command line's queries are read here, after the prolog; `search`'s callers read theirs
-    // before.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:135-143
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
+    // A batch size of 0 (`CHUNK_SIZE` 1000 without `BATCH_SIZE`: the mixer's maximum is 0; or
+    // `BATCH_SIZE=0` under another running application) reads no record: NCBI's loop asks the
+    // reader whether it is at its end (`End()`, a peek), and the first batch, read up to a size of
+    // 0, has no query. A reader with input fails that batch after the prolog (outfmt 0) without a
+    // query read; a reader at its end reads no batch (`run_in_pool`: the report of no query).
+    if let Some(prolog) = prolog.as_ref().filter(|prolog| prolog.sizes.current() == 0) {
+        let at_end = match &mut inputs {
+            QueryInputs::Cli(cli) => cli.source.end(),
+            QueryInputs::Read(queries, reading) => {
+                matches!(queries, SearchQueries::Records(records) if records.is_empty())
+                    && matches!(reading, QueryReading::End)
+            }
+        };
+        if !at_end {
+            write_pairwise_prologs(outputs, &output_formats, prolog.intro, &prolog.shown, false)?;
+            return Err(crate::blastinput::app::engine_error(
+                "Empty CBlastQueryVector",
+            ));
+        }
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
+    // The command line's queries are read here, after the prolog and the batch sizes; `search`'s
+    // callers read theirs before.
     let cli_queries;
     let (queries, reading) = match inputs {
         QueryInputs::Read(queries, reading) => (queries, reading),
@@ -8304,13 +8328,15 @@ fn search_after_formatter(
 
 /// What the prolog leaves the search (`write_run_prolog`): the subjects as the batches search them
 /// (`source`) and as the reports show them (`shown`), the outfmt 0 report's introduction
-/// (`intro`), and the query batching of NCBI's variables with the error of an overlap that the
-/// first batch meets (`query_batching_from_environment`).
+/// (`intro`), the query batching of NCBI's variables with the error of an overlap that the
+/// first batch meets (`query_batching_from_environment`), and the loop's batch sizes (`sizes`,
+/// whose first size the batching holds).
 struct RunProlog<'s> {
     source: SubjectSource<'s>,
     shown: ShownSubjects,
     intro: BlastnIntro,
     batching: (QueryBatching, Result<()>),
+    sizes: LoopBatchSizes,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258-276
@@ -8319,8 +8345,9 @@ struct RunProlog<'s> {
 /// first query batch, and its stream throws at the prolog's first flush when the write fails
 /// (blast_format.cpp:118-119), before any query is read or searched. The mixer's `CHUNK_SIZE` and
 /// then `BATCH_SIZE` are read after it, before the first batch: a value that NCBI cannot convert
-/// stops the run with its exception (`batching`'s error, `query_batching_from_environment`), as a
-/// batch size of 0 does in the batch loop (`run_in_pool`).
+/// stops the run with its exception (`batching`'s error, `query_batching_from_environment`). The
+/// loop's batch sizes follow, before any query is read: a size of 0 ends the run there
+/// (`search_after_formatter`).
 fn write_run_prolog<'s>(
     args: &BlastnArgs,
     source: SubjectSource<'s>,
@@ -8333,18 +8360,30 @@ fn write_run_prolog<'s>(
     let shown = ShownSubjects::new(args, source);
     let intro = blastn_intro(args);
     write_pairwise_prologs(outputs, output_formats, intro, &shown, true)?;
-    let batching = match batching {
+    let (mut batching, overlap_error) = match batching {
         Ok(batching) => batching,
         Err(error) => {
             write_pairwise_prologs(outputs, output_formats, intro, &shown, false)?;
             return Err(error);
         }
     };
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-275
+    // The loop's batch sizes: BLASTN's application's mixer starts from the database's total, the
+    // `Int8` of its index files (`GetDbTotalLength` sums `m_DbInfo`, `GetBlastDbInfo`: the whole
+    // database's, also with a list); another running application's size is fixed.
+    let sizes = batching.sizes(|| {
+        shown.database.as_ref().map_or_else(
+            || source.metadata().db_len_total,
+            |database| database.total_letters,
+        )
+    });
+    batching.batch_size = sizes.current();
     Ok(RunProlog {
         source,
         shown,
         intro,
-        batching,
+        batching: (batching, overlap_error),
+        sizes,
     })
 }
 
@@ -10278,12 +10317,13 @@ fn run_in_pool(
     output_formats: Vec<BlastnOutputFormat>,
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
 ) -> Result<()> {
-    // The prolog was written before the queries were read (`write_run_prolog`).
+    // The prolog and the batch sizes were made before the queries were read (`write_run_prolog`).
     let RunProlog {
         source,
         shown,
         intro,
         batching: (mut batching, mut overlap_error),
+        mut sizes,
     } = prolog;
     let subject_metadata = source.metadata();
     // The archive's listing of the `-subject` records, made once before the search
@@ -10337,22 +10377,10 @@ fn run_in_pool(
             }
         };
     }
-    // The loop's batch sizes: BLASTN's application's mixer starts from the database's total, the
-    // `Int8` of its index files (`GetDbTotalLength` sums `m_DbInfo`, `GetBlastDbInfo`: the whole
-    // database's, also with a list); another running application's size is fixed.
-    let mut sizes = batching.sizes(|| {
-        shown
-            .database
-            .as_ref()
-            .map_or(subject_metadata.db_len_total, |database| {
-                database.total_letters
-            })
-    });
-    batching.batch_size = sizes.current();
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-280
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
     // A reader at the end of its input reads no batch (its `End()` is true): the report of no
-    // query, the prolog and the epilog (an empty pipe, or `-query -` after `-subject -`).
+    // query, the prolog and the epilog (an empty pipe, or `-query -` after `-subject -`), at any
+    // batch size (a size of 0 with input ended the run before, `search_after_formatter`).
     if queries.is_empty_input(matches!(reading, QueryReading::End)) {
         return write_batch_reports(
             &args,
@@ -10380,14 +10408,6 @@ fn run_in_pool(
             true,
             None,
         );
-    }
-    // A batch size of 0 (`CHUNK_SIZE` 1000 without `BATCH_SIZE`: the mixer's maximum is
-    // 0) reads no query, so the first batch fails after the prolog (outfmt 0).
-    if batching.batch_size == 0 {
-        write_pairwise_prologs(outputs, &output_formats, intro, &shown, false)?;
-        return Err(crate::blastinput::app::engine_error(
-            "Empty CBlastQueryVector",
-        ));
     }
 
     // The lengths of the searched queries (their intervals with `-query_loc`; with

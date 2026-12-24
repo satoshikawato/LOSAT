@@ -200,6 +200,14 @@ fn a_matrix_file_that_ncbi_reads_is_refused() {
                         && without_queries.stdout.starts_with(&output.stdout),
                     "{program} {at}: the prolog of the run without queries"
                 );
+                // The whole prolog: what the run without queries writes after it is its epilog.
+                let epilog = &without_queries.stdout[output.stdout.len()..];
+                let epilog = &epilog[epilog.iter().take_while(|&&byte| byte == b'\n').count()..];
+                assert!(
+                    epilog.starts_with(b"  Database: "),
+                    "{program} {at}: the epilog follows the refused run's bytes: {}",
+                    String::from_utf8_lossy(epilog)
+                );
             } else {
                 assert_eq!(output.status.code(), Some(3), "{program} {at}: {stderr}");
                 assert!(

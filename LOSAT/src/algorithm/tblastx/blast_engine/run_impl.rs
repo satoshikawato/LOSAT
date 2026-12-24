@@ -1896,7 +1896,8 @@ fn search(
 
 /// What the formatter leaves the search (`make_formatter`).
 struct Formatter {
-    /// The query batch size of the running application (`None`: BLASTN's, read after the prolog).
+    /// The query batch size of the running application (`None`: BLASTN's, read after the prolog
+    /// and before the queries, `search_after_formatter`).
     batch_size: Option<u32>,
     /// The database masking that the formatter resolved (`TblastxDatabase::open_at_formatter`).
     db_mask: Option<crate::blastinput::db_mask::ResolvedMask>,
@@ -1908,7 +1909,8 @@ struct Formatter {
 /// and each name opened again, the `-db` list's sums), the checks of the report formats (the
 /// XInclude formats among them) and the reads of the database there
 /// (`TblastxDatabase::read_at_formatter`). None reads the queries: the command line reads them
-/// after it (`search_cli`), as NCBI does.
+/// after the prologs (`search_after_formatter`), as NCBI does; `search`'s callers read theirs
+/// before.
 fn make_formatter(
     args: &TblastxArgs,
     source: &SubjectSource<'_>,
@@ -1918,9 +1920,9 @@ fn make_formatter(
     // The batch size of the running application is read before the formatter is made and before
     // the queries, which NCBI reads one batch at a time after the outfmt 0 prolog (`run_in_pool`):
     // tblastx's and blastx's (running this strategy) `BATCH_SIZE` or 10002. BLASTN's application,
-    // running a TBLASTX strategy, reads its sizes after the prolog (`None`:
-    // `blastn_app_batch_sizes`). The library's batch is one batch (`one_query_batch`), sized by the
-    // library as the application's loop sizes it.
+    // running a TBLASTX strategy, reads its sizes after the prolog, before the queries (`None`:
+    // `search_after_formatter`, `blastn_app_batch_sizes`). The library's batch is one batch
+    // (`one_query_batch`), sized by the library as the application's loop sizes it.
     let batch_size = if args.one_query_batch {
         Some(i32::MAX as u32)
     } else {
@@ -2020,12 +2022,12 @@ enum QueryInputs<'q> {
 /// The search after its formatter (`formatter`, `make_formatter`), of the queries `queries`:
 /// LOSAT's limits and environment, the subjects as the run searches and shows them, the prologs
 /// (`write_pairwise_prologs`, where NCBI writes them: before its first `GetNextSeqBatch`), the
-/// reading of the command line's queries (a run that ends at the prologs reads none of them, as
-/// NCBI's), then the query batches.
+/// loop's batch sizes, the reading of the command line's queries (a run that ends at the prologs
+/// or at the batch sizes reads none of them, as NCBI's), then the query batches.
 fn search_after_formatter(
     args: TblastxArgs,
     formatter: Formatter,
-    queries: QueryInputs<'_>,
+    mut queries: QueryInputs<'_>,
     query_range: Option<SequenceRange>,
     source: SubjectSource<'_>,
     outputs: &mut ReportOutputs<'_>,
@@ -2145,11 +2147,49 @@ fn search_after_formatter(
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:173
     write_pairwise_prologs(outputs, &args, &run_subjects.shown)?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:261-275
+    // The loop's batch sizes: the running application's fixed size, or BLASTN's application's,
+    // read here, after the prolog and before any query is read, where a value of its environment
+    // that NCBI cannot take stops the run (`blastn_app_batch_sizes`).
+    let sizes = match batch_size {
+        Some(size) => LoopBatchSizes::Fixed(size),
+        None => match blastn_app_batch_sizes(db_total_length(&run_subjects.shown)) {
+            Ok(sizes) => sizes,
+            Err(error) => {
+                write_document_starts(outputs)?;
+                return Err(error);
+            }
+        },
+    };
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-178
-    // The command line's records are read here, after the prologs, and their messages are written
-    // batch by batch (`run_in_pool`). What ends the reading (the end of the input, an `eEOF`, a
-    // reader error or LOSAT's rejection of a Seq-id line) comes in the batch that NCBI reads it in,
-    // after the reports of the batches before (`run_in_pool`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:135-143
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:375-380
+    // A batch size of 0 (`BATCH_SIZE=0` of TBLASTX's or BLASTX's application; BLASTN's mixer
+    // never starts at 0 here: its maximum is 0 only at a `CHUNK_SIZE` of 1000, which is not a
+    // multiple of 3) reads no record: NCBI's loop asks the reader whether it is at its end
+    // (`End()`, a peek), and the first batch, read up to a size of 0, has no query, whose query
+    // factory fails before the batch's set-up (the matrix refusals, `run_in_pool`). A reader with
+    // input fails that batch after the prologs without a query read; a reader at its end reads no
+    // batch (`run_in_pool`: the report of no query).
+    if sizes.current() == 0 {
+        let at_end = match &mut queries {
+            QueryInputs::Source(query_source) => query_source.end(),
+            QueryInputs::Records(records, reading) => {
+                records.is_empty() && matches!(reading, QueryReading::End)
+            }
+        };
+        if !at_end {
+            write_document_starts(outputs)?;
+            return Err(crate::blastinput::app::engine_error(
+                "Empty CBlastQueryVector",
+            ));
+        }
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176-178
+    // The command line's records are read here, after the prologs and the batch sizes, and their
+    // messages are written batch by batch (`run_in_pool`). What ends the reading (the end of the
+    // input, an `eEOF`, a reader error or LOSAT's rejection of a Seq-id line) comes in the batch
+    // that NCBI reads it in, after the reports of the batches before (`run_in_pool`).
     let read_records;
     let (query_records, reading) = match queries {
         QueryInputs::Source(mut query_source) => {
@@ -2199,7 +2239,7 @@ fn search_after_formatter(
             stores_error,
             outputs,
             pool,
-            batch_size,
+            sizes,
         )
     })
 }
@@ -2486,6 +2526,23 @@ pub(crate) fn blastn_app_batch_sizes(total_length: i64) -> Result<LoopBatchSizes
         total_length,
     ))
 }
+
+/// Writes the start of every XML2 and JSON document (outfmt 13 to 16; `blast_xml2::framing::
+/// prolog_bytes`), which a run that ends before its first batch's reports writes after the prologs
+/// (`write_pairwise_prologs`) and before its error: one whose batch sizes BLASTN's application
+/// cannot take or whose first batch has no query (`search_after_formatter`), or one whose first
+/// batch fails (`BatchReports::write_before_failed_batch`).
+fn write_document_starts(outputs: &mut ReportOutputs<'_>) -> Result<()> {
+    for format in outputs.formats.iter_mut() {
+        if let report::TblastxOutputFormat::Xml2(kind) = report::output_format(format.outfmt) {
+            let mut writer = format.sink.open()?;
+            writer.write_all(&crate::report::blast_xml2::framing::prolog_bytes(kind))?;
+            writer.flush()?;
+        }
+    }
+    Ok(())
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:173-178
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
 /// Writes and flushes the outfmt 0 prolog of every outfmt 0 sink and outfmt 20's line of the field
@@ -3725,7 +3782,7 @@ fn run_in_pool(
     stores_error: Option<anyhow::Error>,
     outputs: &mut ReportOutputs<'_>,
     parallel_pool: &crate::utils::threading::SearchPool<'_>,
-    batch_size: Option<u32>,
+    sizes: LoopBatchSizes,
 ) -> Result<()> {
     let query_records = query_runs.records;
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
@@ -3779,26 +3836,14 @@ fn run_in_pool(
     // A reader at the end of its input reads no batch (its `End()` is true): the report of no
     // query, the prolog and the epilog (an empty pipe, or `-query -` after `-subject -`).
     let no_batch = query_runs.input_records.is_empty() && matches!(reading, QueryReading::End);
-    // The loop's batch sizes: the running application's fixed size, or BLASTN's application's,
-    // read here, after the prolog and before the loop, where a value of its environment that NCBI
-    // cannot take stops the run (`blastn_app_batch_sizes`).
-    let sizes = match batch_size {
-        Some(size) => LoopBatchSizes::Fixed(size),
-        None => match blastn_app_batch_sizes(db_total_length(&subjects.shown)) {
-            Ok(sizes) => sizes,
-            Err(error) => {
-                reports.write_before_failed_batch(outputs, SearchedBatches::default(), &[])?;
-                return Err(error);
-            }
-        },
-    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3103-3105, 3136 (the length
     // adjustment's tables of a name that the matrix loader read as IDENTITY,
     // raw_scoremat.c:157-161)
     // NCBI 2.17.0 frees arrays that it never set and aborts (`free(): invalid size`, rc 134)
-    // when it sets up a batch, after its prolog and the batch sizes; a run without a batch reads
-    // no matrix. LOSAT refuses a run with a batch there, after the prologs
-    // (`search_after_formatter`) and before the first batch's reports.
+    // when it sets up a batch, after its prolog and the batch sizes; a run without a batch, or with
+    // a batch size of 0 (`search_after_formatter`), reads no matrix. LOSAT refuses a run with a
+    // batch there, after the prologs and the batch sizes (`search_after_formatter`) and before the
+    // first batch's reports.
     if !no_batch && args.scoring_matrix() == TblastxMatrix::Aborts {
         return Err(
             crate::algorithm::tblastx::args::identity_named_matrix_refusal(
@@ -6263,16 +6308,7 @@ impl BatchReports<'_> {
         if self.queries_written.get() > 0 {
             Ok(())
         } else if done.searched.is_empty() || xml_matrix_failed {
-            // The XML2 and JSON documents start with their prolog too.
-            for format in outputs.formats.iter_mut() {
-                if let report::TblastxOutputFormat::Xml2(kind) =
-                    report::output_format(format.outfmt)
-                {
-                    let mut writer = format.sink.open()?;
-                    writer.write_all(&crate::report::blast_xml2::framing::prolog_bytes(kind))?;
-                    writer.flush()?;
-                }
-            }
+            write_document_starts(outputs)?;
             for posts in &warnings[..done.searched.len()] {
                 posts.write(&mut *outputs.diagnostics, self.args.archive.as_ref())?;
             }

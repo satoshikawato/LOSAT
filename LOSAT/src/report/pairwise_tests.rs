@@ -327,6 +327,7 @@ fn the_gap_extension_is_written_as_the_stream_writes_a_double() {
         sum_stats: false,
         num_descriptions: 500,
         num_alignments: 250,
+        subject_mapper: false,
     };
     let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
     for (gap_open, gap_extend, line) in [
@@ -2591,6 +2592,182 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
     .unwrap();
 }
 
+/// A database report that blast_formatter could not convert (`PairwiseConfig::unconverted`, so
+/// every program's `-html` Dense-segs read the subjects' Seq-id texts,
+/// `QuerySections::alignment_id_texts`) whose subject 0 has the parsed id `gb|AB000001.1|` and
+/// whose subject 1 (OID 9) none: the texts of both as NCBI's Seq-align ids give them
+/// (`IdTextsDatabase::check`). Also `psiblast_round`'s test.
+pub(super) struct IdTextsDatabase {
+    pub(super) config: PairwiseConfig,
+    pub(super) report: BlastpPairwiseReport,
+    pub(super) database: PairwiseDatabase,
+    pub(super) parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>,
+    pub(super) oids: [u32; 2],
+    pub(super) loads: crate::report::db_subject::HitLoads,
+}
+
+impl IdTextsDatabase {
+    pub(super) fn new() -> Self {
+        let exception = crate::ncbi_exception::NcbiException::new(
+            crate::ncbi_exception::ThrowSite::generated("eTest"),
+            "unconverted",
+        );
+        let accession = crate::seqid::model::TextseqId {
+            accession: Some(b"AB000001".to_vec()),
+            version: Some(1),
+            ..Default::default()
+        };
+        IdTextsDatabase {
+            config: PairwiseConfig {
+                unconverted: Some(Box::new(exception)),
+                ..Default::default()
+            },
+            report: BlastpPairwiseReport {
+                version: String::new(),
+                database_name: Vec::new(),
+                database_num_sequences: 2,
+                database_total_letters: 600,
+                matrix_name: Some("BLOSUM62".into()),
+                gap_open: 11,
+                gap_extend: 1,
+                word_threshold: 11.0,
+                window_size: 40,
+                gapped_karlin: Default::default(),
+                gumbel: None,
+                gapped: true,
+                show_linked_set_size: false,
+                num_descriptions: 500,
+                num_alignments: 250,
+                ancillary: None,
+            },
+            database: PairwiseDatabase::new(Vec::new()),
+            parsed: vec![
+                Some(Arc::new(
+                    crate::report::db_subject::ParsedSubject::no_bioseq(
+                        crate::seqid::ParsedSeqId::Genbank(accession),
+                    ),
+                )),
+                None,
+            ],
+            oids: [5, 9],
+            loads: crate::report::db_subject::HitLoads::default(),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2145-2154
+    /// `GetSeqIdString` without and with the version of each subject's Seq-align id: the parsed
+    /// `AB000001` and `AB000001.1`, the general id `BL_ORD_ID:9` (no version) of the sequence
+    /// without parsed Seq-ids.
+    pub(super) fn check(
+        &self,
+        program: &str,
+        sections: &impl crate::report::x_pairwise_par::QuerySections,
+    ) {
+        let texts = |a: &[u8], b: &[u8]| Some([a.to_vec(), b.to_vec()]);
+        assert_eq!(
+            sections.alignment_id_texts(0),
+            texts(b"AB000001", b"AB000001.1"),
+            "{program}"
+        );
+        assert_eq!(
+            sections.alignment_id_texts(1),
+            texts(b"BL_ORD_ID:9", b"BL_ORD_ID:9"),
+            "{program}"
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
+// The `-html` Dense-segs of an unconverted blast_formatter report pass over a subject by its
+// Seq-align id's texts (`html_links_densegs`): every program reads them of the database's
+// subjects as BLASTN and TBLASTN do, a sequence without parsed Seq-ids `BL_ORD_ID:<oid>` (not
+// `Subject_N`) and, for BLASTX, a parsed one its parsed id (BLASTX had read the `-subject`
+// records, none in a `-db` report). PSIBLAST's round: `psiblast_round`'s test. Line WQA D64-x5t.
+#[test]
+fn blastp_tblastx_blastx_id_texts_name_database_subjects_by_their_seq_align_ids() {
+    let fixture = IdTextsDatabase::new();
+    let IdTextsDatabase {
+        config,
+        report,
+        database,
+        parsed,
+        oids,
+        loads,
+    } = &fixture;
+    fixture.check(
+        "blastp",
+        &BlastpSections {
+            config,
+            queries: &[],
+            query_titles: &[],
+            report,
+            query_gapped_k: None,
+            database: Some(database),
+            parsed_subjects: parsed,
+            subject_sources: &[],
+            subject_oids: Some(oids),
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads,
+            found: FoundRecords::default(),
+        },
+    );
+    let tblastx_report = TblastxPairwiseReport {
+        database_name: Vec::new(),
+        database_num_sequences: 2,
+        database_total_letters: 600,
+        matrix_name: Some("BLOSUM62".into()),
+        word_threshold: 13.0,
+        window_size: 40,
+        num_descriptions: 500,
+        num_alignments: 250,
+        unsearched: Vec::new(),
+        epilog: false,
+        parsed_subjects: parsed.clone(),
+        subject_sources: Vec::new(),
+        subject_oids: Some(Arc::from(&oids[..])),
+        sum_stats: true,
+    };
+    fixture.check(
+        "tblastx",
+        &TblastxSections {
+            config,
+            queries: &[],
+            report: &tblastx_report,
+            database: Some(database),
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads,
+        },
+    );
+    let options = BlastxPairwiseOptions {
+        word_threshold: 12.0,
+        gapped: true,
+        sum_stats: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+        subject_mapper: false,
+    };
+    let titles: [Arc<[u8]>; 2] = [Arc::from(&b"t0"[..]), Arc::from(&b"t1"[..])];
+    fixture.check(
+        "blastx",
+        &BlastxSections {
+            config,
+            options: &options,
+            queries: &[],
+            subject_labels: &[],
+            report,
+            query_gapped_k: None,
+            database: Some((database, &titles, parsed, &[], Some(oids))),
+            records_parsed: &[],
+            record_titles: &[],
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads,
+        },
+    );
+}
+
 // Review 1 of line DBID hr-2b, H-1 (probe `R/ad41/hr2br/bin/rprobe.py`, `blastp.F4n3.pf.1`): five
 // copies of one record (one Bioseq) whose hits X, Z, X, Y, X are cut at three alignments by
 // `-num_alignments 3`; the prefetch joined every copy to the first by key (`HitLoads::note_rows`),
@@ -3158,4 +3335,54 @@ fn skipped_alignment_lines_name_each_seq_align_id_where_held() {
         lines(AlignIds(&stretch)),
         [line("ab"), line("ab"), line("AB")].concat()
     );
+}
+
+// NCBI 2.17.0 (manifest row db.hlb.px.self.0: psiblast -parse_deflines -phi_pattern
+// tests/fixtures/phi/nglst.pat with tests/db_search/hlbpx/q65.faa as query and subject, outfmt
+// 0) puts the pattern row below the Sbjct row too where the subject's Seq-id matches the query's
+// (`x_GetQueryFeatureList` tests every row, `x_DisplayRowDataSet` writes a subject row's feature
+// after it); a subject of another Seq-id has the query's row alone.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4349-4352
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1534-1537
+#[test]
+fn a_phi_blast_subject_of_the_query_s_seq_id_has_its_own_pattern_row() {
+    use super::psiblast_round::phi_round::PatternRow;
+    let letters = "SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRIISKYSG";
+    let hit = Hit {
+        length: 65,
+        q_start: 1,
+        q_end: 65,
+        s_start: 1,
+        s_end: 65,
+        ..make_hit()
+    };
+    let rows = |subject_matches| {
+        let mut output = Vec::new();
+        write_alignment_with_sequences(
+            &mut output,
+            &hit,
+            letters,
+            letters,
+            Default::default(),
+            None,
+            &PairwiseConfig::default(),
+            &PatternRow {
+                from: 30,
+                to: 34,
+                subject_matches,
+            },
+        )
+        .unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let pattern = format!("pattern{}*****{}\n", " ".repeat(36), " ".repeat(25));
+    let first = &letters[..60];
+    let query = format!("Query    1   {first}  60\n             {first}\n");
+    let subject = format!("Sbjct    1   {first}  60\n");
+    let second = "\nQuery    61  SKYSG  65\n             SKYSG\nSbjct    61  SKYSG  65\n\n";
+    assert_eq!(
+        rows(true),
+        format!("{pattern}{query}{subject}{pattern}{second}")
+    );
+    assert_eq!(rows(false), format!("{pattern}{query}{subject}{second}"));
 }

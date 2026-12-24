@@ -61,12 +61,11 @@ fn searches_every_subject_once_with_one_state_per_thread() {
 
 #[test]
 fn the_first_subjects_are_searched_at_once_on_different_threads() {
-    // Each of the first four subjects waits until all four have started: only threads that
-    // take the next subject when they are free get there (one thread searching the four in
+    // Each of the first four subjects waits until all four have started (`Signal`): only threads
+    // that take the next subject when they are free get there (one thread searching the four in
     // order would wait for ever; the wait gives up after a minute and the test fails).
     let threads = 4;
-    let started = Mutex::new(0usize);
-    let all_started = std::sync::Condvar::new();
+    let started = Signal::<usize>::default();
     let owner = Mutex::new(vec![None; 64]);
     pool(threads).install(|| {
         for_each_subject(
@@ -74,19 +73,10 @@ fn the_first_subjects_are_searched_at_once_on_different_threads() {
             &|| (),
             &|_: &mut (), i| {
                 if i < threads {
-                    let mut count = started.lock().unwrap();
-                    *count += 1;
-                    all_started.notify_all();
-                    let (count, timeout) = all_started
-                        .wait_timeout_while(count, std::time::Duration::from_secs(60), |c| {
-                            *c < threads
-                        })
-                        .unwrap();
-                    assert!(
-                        !timeout.timed_out(),
-                        "{} of the first subjects started",
-                        *count
-                    );
+                    started.update(|started| *started += 1);
+                    started.wait_until(|&started| started >= threads);
+                    let count = started.read(|&started| started);
+                    assert!(count >= threads, "{count} of the first subjects started");
                 }
                 owner.lock().unwrap()[i] = rayon::current_thread_index();
             },

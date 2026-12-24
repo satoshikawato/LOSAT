@@ -1119,7 +1119,7 @@ pub struct ApplicationSettings {
     /// `GiRank::Last`) or that NCBI cannot read (`GiRank::Unreadable`), `None` with NCBI's
     /// default. A program that LOSAT does not run with that
     /// rank refuses to run then: rpsbproc. (The searches of a database with parsed Seq-ids run
-    /// with it, `algorithm::common::database::check_seqids`.)
+    /// with it, where NCBI makes its formatter: `algorithm::common::database::FormatterReads`.)
     pub seq_id_rank_variable: Option<&'static str>,
     /// The value of the registry entry `[BLAST] MAX_SEQID_LENGTH` in the first layer that has
     /// the entry (the environment, then the program's `.ini` file, then `.ncbirc`), an empty

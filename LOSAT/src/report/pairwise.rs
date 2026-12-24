@@ -90,14 +90,23 @@ pub struct PairwiseConfig {
     /// (`blast_formatter` under `-sorthits 3`, which compares the hits by those of their first
     /// HSPs: `hit_sort::HspScores::seq_evalue`); -1 for the others. Empty for every search.
     pub(crate) seq_scores: Vec<(u32, [f64; 2])>,
+    /// The query's HSPs, by index in the query's hits (`HspIndex`) in increasing order, whose
+    /// translated query row has a strand other than plus and minus in its archive's Seq-align
+    /// (unknown, both, both-rev, other or none: `blast_formatter` of a crafted archive of BLASTX
+    /// or TBLASTX): their rows show the plus frame of the row's low end (as a plus row's), and
+    /// the query-anchored formats group them under the minus frame of its high end
+    /// (`query_anchored::HspStrands::strandless_query`). Empty for every search.
+    pub(crate) strandless_query_rows: Vec<u32>,
     /// The Seq-align ids of the query's HSPs, by index in the query's hits (`HspIndex`): each
     /// entry the id of the HSPs from its index to the next entry's, in increasing order
     /// (`seq_align_ids_match`). NCBI's alignment display asks whether each alignment's id
     /// `Match`es that of the alignment it showed last (`x_pairwise_par::QueryGroup::heading`'s
     /// `continued`): `blast_formatter` gives them for a query where a run of its Seq-aligns has
     /// an id that can `Match` one of an earlier run (a later, non-adjacent run of a subject of
-    /// an archive, each its own subject). Empty for its other queries and for every search,
-    /// where no subject continues another.
+    /// an archive, each its own subject), and for a query where a Seq-align's id is another text
+    /// than its subject's (`AlignIds`: NCBI's line in place of each alignment names its
+    /// Seq-align's own id). Empty for its other queries and for every search, where no subject
+    /// continues another and each subject's id is its Seq-aligns'.
     pub(crate) seq_align_ids: Vec<(u32, crate::seqid::ParsedSeqId)>,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
@@ -144,6 +153,7 @@ impl Default for PairwiseConfig {
             global: false,
             table_values: Vec::new(),
             seq_scores: Vec::new(),
+            strandless_query_rows: Vec::new(),
             seq_align_ids: Vec::new(),
             rows_nucleotide: None,
         }
@@ -156,13 +166,14 @@ impl PairwiseConfig {
     /// has none.
     pub(crate) fn seq_align_ids_match(&self, a: HspIndex, b: HspIndex) -> bool {
         use crate::seqid::defline_set::{compare, Sic};
-        let id = |hsp: HspIndex| {
-            let after = self
-                .seq_align_ids
-                .partition_point(|&(first, _)| first as usize <= hsp);
-            after.checked_sub(1).map(|at| &self.seq_align_ids[at].1)
-        };
-        matches!((id(a), id(b)), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
+        let ids = self.align_ids();
+        matches!((ids.of(a), ids.of(b)), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
+    }
+
+    /// The Seq-align ids that the config holds (`seq_align_ids`), for NCBI's lines in place of
+    /// the alignments.
+    pub(crate) fn align_ids(&self) -> AlignIds<'_> {
+        AlignIds(&self.seq_align_ids)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-335
@@ -471,15 +482,21 @@ pub struct PairwiseHit {
     pub sum_n: Option<SumN>,
     /// The columns (0-based) of `subject_seq` whose letter is a stored gap character (`-`,
     /// NCBIstdaa 0, which makeblastdb stores for a `-` of a protein FASTA): residues of the
-    /// subject that the row shows as the letter of a gap. Empty when the subject holds none.
+    /// subject that the row shows as the letter of a gap. In blast_formatter also a column that
+    /// the Seq-align gives the row past the end of the Bioseq read for it, which the row shows as
+    /// `-`: from the fills of `AlnMap::whole_aln_row` for a row of width 1 whose letters cannot
+    /// hold `-` (`RowSequence::gap_letters` unset), else from the scan of its letters
+    /// (`stored_gap_columns` there). Empty when the subject holds none.
     /// NCBI counts the coordinates of the rows by the Dense-seg, where these columns are
     /// residues (`write_hsp_rows`).
-    pub subject_stored_gaps: Vec<u32>,
+    pub subject_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// The columns (0-based) of `query_seq` whose letter is the gap residue of the query (`-` of
     /// ncbieaa, 0 of ncbistdaa, which a PSSM query of `-in_pssm` can hold): residues of the query
     /// that the row shows as the letter of a gap, as `subject_stored_gaps` are the subject's.
-    /// Empty when the query holds none.
-    pub query_stored_gaps: Vec<u32>,
+    /// In blast_formatter also a column that the Seq-align gives the row past the end of the
+    /// Bioseq read for it, as for `subject_stored_gaps` (the fills of `AlnMap::whole_aln_row`, or
+    /// `stored_gap_columns` there). Empty when the query holds none.
+    pub query_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// How the reports compare the letters of `query_seq` (`row_letters::QueryCase`): a record's
     /// row, whose lower case is a mask, or a PSSM query's Bioseq letters as they are.
     pub(crate) query_case: super::row_letters::QueryCase,
@@ -899,8 +916,8 @@ impl From<Hit> for PairwiseHit {
             subject_title: None,
             comp_adjust_method: None,
             sum_n: None,
-            subject_stored_gaps: Vec::new(),
-            query_stored_gaps: Vec::new(),
+            subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+            query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
             query_case: Default::default(),
             seqalign_num_ident: seqalign_num_ident as i64,
             edge: PairwiseEdge::Normal,
@@ -1147,7 +1164,7 @@ pub fn write_subject_header<W: Write>(
 fn write_subject_alignments_part<W: Write>(
     writer: &mut W,
     mut probe: Option<&mut FormatProbe<'_>>,
-    s_idx: u32,
+    (s_idx, align_ids): (u32, AlignIds<'_>),
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     title: &[u8],
     protein: bool,
@@ -1167,7 +1184,7 @@ fn write_subject_alignments_part<W: Write>(
             protein,
             parsed,
             None,
-            s_idx,
+            (s_idx, align_ids),
             hits,
             hsp_indices,
             part,
@@ -1232,7 +1249,7 @@ fn write_subject_alignments_part<W: Write>(
         hits,
         hsp_indices,
         part,
-        skipped,
+        (skipped, align_ids),
         |writer, place| {
             SubjectHeading::Record(record)
                 .write_heading(writer, protein, length, html, parsed, s_idx, place)
@@ -1556,7 +1573,13 @@ fn write_subject_part<'h, W: Write>(
     if !config.seq_align_ids.is_empty() && heading(s_idx).continued {
         let skip_id = heading_of(s_idx).skip_id(records, oids, s_idx);
         return write_continued_subject_part(
-            writer, probe, &skip_id, hits, indices, part, write_hsp,
+            writer,
+            probe,
+            (&skip_id, config.align_ids()),
+            hits,
+            indices,
+            part,
+            write_hsp,
         );
     }
     let posts = std::cell::RefCell::new(Vec::new());
@@ -1566,15 +1589,27 @@ fn write_subject_part<'h, W: Write>(
         rank: heading(s_idx).rank,
         posts: &posts,
     });
+    let align_ids = config.align_ids();
     match heading_of(s_idx) {
         SubjectHeading::Database(heading) => write_database_subject_alignments_part(
-            writer, probe, heading, protein, records, oids, s_idx, hits, indices, part, html,
-            place, write_hsp,
+            writer,
+            probe,
+            heading,
+            protein,
+            records,
+            oids,
+            (s_idx, align_ids),
+            hits,
+            indices,
+            part,
+            html,
+            place,
+            write_hsp,
         ),
         SubjectHeading::Record(record) => write_subject_alignments_part(
             writer,
             probe,
-            s_idx,
+            (s_idx, align_ids),
             records,
             record.title,
             protein,
@@ -1598,7 +1633,7 @@ fn write_subject_part<'h, W: Write>(
 fn write_continued_subject_part<W: Write>(
     writer: &mut W,
     mut probe: Option<&mut FormatProbe<'_>>,
-    skip_id: &[u8],
+    (skip_id, align_ids): (&[u8], AlignIds<'_>),
     hits: &[&PairwiseHit],
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
@@ -1610,7 +1645,7 @@ fn write_continued_subject_part<W: Write>(
             probe.begin(hsp_index);
         }
         if hit.skips_pairwise_hsp() {
-            write_skipped_alignment(writer, skip_id)?;
+            write_skipped_alignment(writer, (align_ids, hsp_index), skip_id)?;
         } else {
             write_hsp(writer, hit, hsp_index)?;
         }
@@ -1651,7 +1686,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
             true,
             parsed_subjects,
             None,
-            s_idx,
+            (s_idx, AlignIds::NONE),
             &group.subject_hits[&s_idx],
             &group.subject_hit_indices[&s_idx],
             part,
@@ -1709,6 +1744,7 @@ fn write_heading_lines<W: Write>(
 /// `previousId` only after a heading, so each alignment of a skipped subject makes its heading
 /// again (`retry`: the heading's writer, with its posts at `place`), which writes it where it
 /// succeeds (a read of the run's rank that failed at the one before, `ParsedSubject::heading`).
+/// Each line names its HSP's Seq-align id where the report holds it (`align_ids`), else `skipped`.
 #[allow(clippy::too_many_arguments)]
 fn write_hsps_or_skips<W: Write>(
     writer: &mut W,
@@ -1716,7 +1752,7 @@ fn write_hsps_or_skips<W: Write>(
     hits: &[&PairwiseHit],
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
-    mut skipped: Option<Vec<u8>>,
+    (mut skipped, align_ids): (Option<Vec<u8>>, AlignIds<'_>),
     mut retry: impl FnMut(
         &mut W,
         super::query_warnings::ReportHook<'_, '_, W>,
@@ -1738,7 +1774,7 @@ fn write_hsps_or_skips<W: Write>(
         }
         match &skipped {
             None => write_hsp(writer, hit, hsp_index)?,
-            Some(id) => write_skipped_alignment(writer, id)?,
+            Some(id) => write_skipped_alignment(writer, (align_ids, hsp_index), id)?,
         }
         if let Some(probe) = probe.as_mut() {
             writer.flush()?;
@@ -1779,7 +1815,7 @@ fn write_database_subject_alignments_part<W: Write>(
     protein: bool,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
-    s_idx: u32,
+    (s_idx, align_ids): (u32, AlignIds<'_>),
     hits: &[&PairwiseHit],
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
@@ -1795,7 +1831,7 @@ fn write_database_subject_alignments_part<W: Write>(
             protein,
             parsed,
             oids,
-            s_idx,
+            (s_idx, align_ids),
             hits,
             hsp_indices,
             part,
@@ -1837,7 +1873,7 @@ fn write_database_subject_alignments_part<W: Write>(
         hits,
         hsp_indices,
         part,
-        skipped,
+        (skipped, align_ids),
         |writer, place| {
             write_database_subject_heading(writer, title, protein, (s_idx, length), html, place)
         },
@@ -1868,7 +1904,7 @@ fn write_subject_with_skips<W: Write>(
     protein: bool,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
-    s_idx: u32,
+    (s_idx, align_ids): (u32, AlignIds<'_>),
     hits: &[&PairwiseHit],
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
@@ -1882,7 +1918,7 @@ fn write_subject_with_skips<W: Write>(
         return write_continued_subject_part(
             writer,
             probe,
-            &skip_id,
+            (&skip_id, align_ids),
             hits,
             hsp_indices,
             part,
@@ -1899,7 +1935,7 @@ fn write_subject_with_skips<W: Write>(
                 writer.flush()?;
                 probe.begin(hsp_index);
             }
-            write_skipped_alignment(writer, &skip_id)?;
+            write_skipped_alignment(writer, (align_ids, hsp_index), &skip_id)?;
             if let Some(probe) = probe.as_mut() {
                 writer.flush()?;
                 probe.end(hsp_index);
@@ -1952,7 +1988,7 @@ fn write_subject_with_skips<W: Write>(
         }
         match &heading_skipped {
             None => write_hsp(writer, hit, hsp_index)?,
-            Some(id) => write_skipped_alignment(writer, id)?,
+            Some(id) => write_skipped_alignment(writer, (align_ids, hsp_index), id)?,
         }
         if let Some(probe) = probe.as_mut() {
             writer.flush()?;
@@ -1962,12 +1998,45 @@ fn write_subject_with_skips<W: Write>(
     Ok(())
 }
 
-/// NCBI's line in place of an alignment whose heading it cannot make (c++/src/objtools/align_format/showalign.cpp:1976-1981,
-/// cited at `write_subject_alignments_part`): of a database subject (`DatabaseHeading::skipped_id`)
-/// and of a `-subject` record (`Subject_N`), `id` the Seq-id text of the Seq-align's subject.
-fn write_skipped_alignment<W: Write>(writer: &mut W, id: &[u8]) -> io::Result<()> {
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+/// The Seq-align ids of a query's HSPs that a report holds (`PairwiseConfig::seq_align_ids`):
+/// NCBI's line in place of an alignment (`write_skipped_alignment`) names the subject row of
+/// that alignment's own Seq-align (`GetSeqIdString`), which in an archive can be another text
+/// than its subject's parsed id (`lcl|AB` in a run of `lcl|ab`; `gi|900011` of a database
+/// sequence parsed as `gb|AB000011.1|`). None (`NONE`) for a search, whose Seq-aligns are made
+/// of their subjects' ids.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AlignIds<'a>(&'a [(u32, crate::seqid::ParsedSeqId)]);
+
+impl<'a> AlignIds<'a> {
+    pub(crate) const NONE: AlignIds<'static> = AlignIds(&[]);
+
+    /// The Seq-align id of the HSP `hsp` (by index in the query's hits), where held.
+    pub(crate) fn of(self, hsp: HspIndex) -> Option<&'a crate::seqid::ParsedSeqId> {
+        let after = self.0.partition_point(|&(first, _)| first as usize <= hsp);
+        after.checked_sub(1).map(|at| &self.0[at].1)
+    }
+}
+
+/// NCBI's line in place of the alignment of the HSP `hsp` whose heading it cannot make
+/// (showalign.cpp:1976-1981, cited at `write_subject_alignments_part`): the `GetSeqIdString` of
+/// its Seq-align's subject id where the report holds it (`align_ids`), else `id`, that of its
+/// subject: of a database subject (`DatabaseHeading::skipped_id`) or of a `-subject` record
+/// (`Subject_N`).
+fn write_skipped_alignment<W: Write>(
+    writer: &mut W,
+    (align_ids, hsp): (AlignIds<'_>, HspIndex),
+    id: &[u8],
+) -> io::Result<()> {
     writer.write_all(b"Sequence with id ")?;
-    writer.write_all(id)?;
+    match align_ids.of(hsp) {
+        Some(own) => {
+            let mut text = Vec::new();
+            crate::seqid::label::content(own, false, &mut text);
+            writer.write_all(&text)?;
+        }
+        None => writer.write_all(id)?,
+    }
     writer.write_all(b" no longer exists in database...alignment skipped\n")
 }
 
@@ -2671,10 +2740,13 @@ const ROW_LABELS: [&str; 2] = ["Query", "Sbjct"];
 /// (`aln_stop` cast to `int` is -1). `prev_stop` starts at 0 (`vector<int>`).
 ///
 /// `decoration` adds the query's feature (`RowDecoration`; `PlainRows`: none): its row above the
-/// query row of each line that meets it, and the labels' width (`maxIdLen`) of its id.
+/// query row of each line that meets it, and below the subject row where the subject's Seq-id
+/// matches the query's (`RowDecoration::subject_feature`), and the labels' width (`maxIdLen`) of
+/// its id where a row has it.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1365-1373
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1518-1521
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1534-1537
 #[allow(clippy::too_many_arguments)]
 fn write_hsp_rows<W: Write, D: RowDecoration>(
     writer: &mut W,
@@ -2707,13 +2779,13 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                  have different lengths",
             ));
         }
-        // The query's feature where it meets the HSP (`x_GetQueryFeatureList`), whose id widens
-        // the labels.
-        let feature = decoration.feature(rows);
+        // The query's feature where it meets the HSP on each row (`x_GetQueryFeatureList`: the
+        // query's, the subject's of the query's Seq-id), whose id widens the labels.
+        let features = [decoration.feature(rows), decoration.subject_feature(rows)];
         let padded: [String; 2];
-        let labels: [&str; 2] = match feature {
-            None => ROW_LABELS,
-            Some(_) => {
+        let labels: [&str; 2] = match features {
+            [None, None] => ROW_LABELS,
+            _ => {
                 padded = ROW_LABELS.map(|label| format!("{label:<0$}", D::FEATURE_ID.len()));
                 [&padded[0], &padded[1]]
             }
@@ -2726,17 +2798,15 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                 let Some((left, right)) = rows.line(row, index, cur_range.0, cur_range.1)? else {
                     continue;
                 };
-                if let Some(columns) =
-                    feature.filter(|&(from, to)| from < line.end && line.start <= to)
-                {
-                    if row == 0 {
-                        write_feature_row::<W, D>(
-                            writer,
-                            label.len() + 2 + width + 2,
-                            line.clone(),
-                            columns,
-                        )?;
-                    }
+                let feature =
+                    features[row].filter(|&(from, to)| from < line.end && line.start <= to);
+                if let (0, Some(columns)) = (row, feature) {
+                    write_feature_row::<W, D>(
+                        writer,
+                        label.len() + 2 + width + 2,
+                        line.clone(),
+                        columns,
+                    )?;
                 }
                 let kind = AlignRow::of(row);
                 let (start, end) = (kind.one_based(left), kind.one_based(right));
@@ -2764,6 +2834,13 @@ fn write_hsp_rows<W: Write, D: RowDecoration>(
                     write_spaces(writer, label.len() + 2 + width + 2)?;
                     write_middle(writer, line.clone())?;
                     writer.write_all(b"\n")?;
+                } else if let Some(columns) = feature {
+                    write_feature_row::<W, D>(
+                        writer,
+                        label.len() + 2 + width + 2,
+                        line.clone(),
+                        columns,
+                    )?;
                 }
                 prev_stop[row] = end;
             }
@@ -2784,6 +2861,10 @@ pub(crate) trait RowDecoration {
     /// The first and last alignment columns of the feature on the HSP of rows `rows`, `None`
     /// where it has none there.
     fn feature(&self, rows: &super::query_anchored::HspAlnVec) -> Option<(usize, usize)>;
+    /// The first and last alignment columns of the feature on the subject's row of the HSP of
+    /// rows `rows`, which has it where its Seq-id matches the query's (`x_GetQueryFeatureList`
+    /// tests every row), `None` where it has none there.
+    fn subject_feature(&self, rows: &super::query_anchored::HspAlnVec) -> Option<(usize, usize)>;
     /// The query positions `from..=to` (0-based) of the feature, which a query-anchored section
     /// takes to its columns (`query_anchored::write_decorated_section`); `None` without one.
     fn query_positions(&self) -> Option<(u32, u32)>;
@@ -2799,6 +2880,11 @@ impl RowDecoration for PlainRows {
 
     #[inline(always)]
     fn feature(&self, _rows: &super::query_anchored::HspAlnVec) -> Option<(usize, usize)> {
+        None
+    }
+
+    #[inline(always)]
+    fn subject_feature(&self, _rows: &super::query_anchored::HspAlnVec) -> Option<(usize, usize)> {
         None
     }
 
@@ -4194,6 +4280,7 @@ fn section_hsps(
     ),
     is_query: impl Fn(u32) -> bool,
     segments_of: impl FnMut(
+        HspIndex,
         &PairwiseHit,
         &mut super::serial::seqalign::Segments,
     ) -> super::query_anchored::HspStrands,
@@ -4230,6 +4317,7 @@ fn section_hsps_of(
     is_query: impl Fn(u32) -> bool,
     query_of: impl Fn(HspIndex) -> super::query_anchored::SeqKey,
     mut segments_of: impl FnMut(
+        HspIndex,
         &PairwiseHit,
         &mut super::serial::seqalign::Segments,
     ) -> super::query_anchored::HspStrands,
@@ -4265,7 +4353,7 @@ fn section_hsps_of(
             .iter()
             .zip(&group.subject_hit_indices[&s_idx])
         {
-            let strands = segments_of(hit, &mut segments);
+            let strands = segments_of(hsp, hit, &mut segments);
             // A query row that is a subject's Bioseq has that subject's row (as a subject does).
             let query = match query_of(hsp) {
                 super::query_anchored::SeqKey::Subject(subject) => {
@@ -4367,7 +4455,7 @@ pub(crate) fn blastp_section_hsps(
         parsed,
         is_query,
         query_of,
-        |hit, segments| {
+        |_, hit, segments| {
             if nucleotide {
                 blastn_row_segments(hit, segments)
             } else {
@@ -4412,7 +4500,7 @@ pub(crate) fn blastn_section_hsps(
         parsed,
         is_query,
         query_of,
-        blastn_row_segments,
+        |_, hit, segments| blastn_row_segments(hit, segments),
     )
 }
 
@@ -4449,6 +4537,7 @@ pub(crate) fn blastx_section_hsps(
         Option<&crate::report::db_subject::HitLoads>,
     ),
     is_query: impl Fn(u32) -> bool,
+    strandless: &[u32],
 ) -> super::query_anchored::Hsps {
     // The query's record, in which `blastx_row_segments` makes each HSP's rows (the hits' own).
     section_hsps(
@@ -4457,8 +4546,29 @@ pub(crate) fn blastx_section_hsps(
         group,
         parsed,
         is_query,
-        blastx_row_segments,
+        |hsp, hit, segments| {
+            let strands = blastx_row_segments(hit, segments);
+            query_row_strands(strandless, hsp, hit, hit.hit.query_length, strands)
+        },
     )
+}
+
+/// The strands of the HSP `hit` of a translated query (by index `hsp` in the query's hits), as
+/// its row segments give them (`strands`): `HspStrands::strandless_query` where its query row
+/// has a strand other than plus and minus (`strandless`: `PairwiseConfig::strandless_query_rows`),
+/// in the query's record of `query_length` nucleotides.
+fn query_row_strands(
+    strandless: &[u32],
+    hsp: HspIndex,
+    hit: &PairwiseHit,
+    query_length: usize,
+    strands: super::query_anchored::HspStrands,
+) -> super::query_anchored::HspStrands {
+    if u32::try_from(hsp).is_ok_and(|hsp| strandless.binary_search(&hsp).is_ok()) {
+        strands.strandless_query(hit.hit.q_start.max(hit.hit.q_end), query_length)
+    } else {
+        strands
+    }
 }
 
 /// The Dense-seg segments of a BLASTX HSP, for its rows in outfmt 0 (`write_blastx_alignment`)
@@ -4635,6 +4745,7 @@ fn blastx_anchored_stop(
             group,
             (&[], None),
             |_| false,
+            &config.strandless_query_rows,
         ))?;
     Ok(frees.then_some(EmptyRowsStop::MergeFreesSegment))
 }
@@ -4703,7 +4814,7 @@ pub(crate) fn tblastn_section_hsps(
         group,
         parsed,
         is_query,
-        tblastn_row_segments,
+        |_, hit, segments| tblastn_row_segments(hit, segments),
     )
 }
 
@@ -4722,6 +4833,7 @@ pub(crate) fn tblastx_section_hsps(
     ),
     is_query: impl Fn(u32) -> bool,
     query_length: usize,
+    strandless: &[u32],
 ) -> super::query_anchored::Hsps {
     section_hsps(
         super::query_anchored::Hsps::of_translated_nucleotides(query_length),
@@ -4729,7 +4841,10 @@ pub(crate) fn tblastx_section_hsps(
         group,
         parsed,
         is_query,
-        |hit, segments| tblastx_row_segments(hit, query_length, segments),
+        |hsp, hit, segments| {
+            let strands = tblastx_row_segments(hit, query_length, segments);
+            query_row_strands(strandless, hsp, hit, query_length, strands)
+        },
     )
 }
 
@@ -7880,6 +7995,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
                     (&self.report.parsed_subjects, Some(self.loads)),
                     |s_idx| sequences.subject_is_query(q_idx, s_idx),
                     query_length,
+                    &self.config.strandless_query_rows,
                 )
             },
         )
@@ -8197,7 +8313,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 false,
                 self.parsed_subjects,
                 None,
-                s_idx,
+                (s_idx, AlignIds::NONE),
                 &group.subject_hits[&s_idx],
                 &group.subject_hit_indices[&s_idx],
                 part,
@@ -8915,6 +9031,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
                         self.database.is_some().then_some(self.loads),
                     ),
                     |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                    &self.config.strandless_query_rows,
                 )
             },
         )

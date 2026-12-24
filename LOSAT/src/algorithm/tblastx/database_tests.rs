@@ -4,7 +4,9 @@ use super::*;
 // moves the GIs to the end of NCBI's ranks (SEQ_ID_PREFER_ACCESSION_OVER_GI, SEQ_ID_AVOID_GI)
 // changes the Seq-align ids of a database with parsed Seq-ids, and with them the definition line
 // that the reports show for an entry with several (`common::database::check_seqids`), which LOSAT
-// reads through the ranks of the run: such a database opens under it, with the rank it names.
+// reads through the ranks of the run: such a database opens under it, with the rank it names. Its
+// first headers are read where NCBI makes its formatter (`read_at_formatter`, line D35-E1): the
+// opening reads none.
 #[test]
 fn a_seq_id_variable_opens_a_database_with_parsed_seqids() {
     let path = |name: &str| {
@@ -14,17 +16,34 @@ fn a_seq_id_variable_opens_a_database_with_parsed_seqids() {
             .expect("fixture path is UTF-8")
             .to_string()
     };
+    let open_restricted = |name: &str, settings: &ApplicationSettings| {
+        TblastxDatabase::open_restricted(
+            name.as_bytes(),
+            settings,
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+            crate::blastinput::app::Program::Tblastx,
+            None,
+        )
+    };
     let settings = ApplicationSettings {
         seq_id_rank_variable: Some("SEQ_ID_PREFER_ACCESSION_OVER_GI"),
         gi_rank: crate::seqid::rank::RunRank::new(crate::seqid::rank::GiRank::Last),
         ..ApplicationSettings::default()
     };
-    let parsed = TblastxDatabase::open(path("tests/db_search/ids/nucl_v5"), &settings)
-        .expect("a database with parsed Seq-ids opens with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    let parsed = open_restricted(&path("tests/db_search/ids/nucl_v5"), &settings)
+        .expect("the opening of a database with parsed Seq-ids reads no header");
+    parsed
+        .read_at_formatter()
+        .expect("a database with parsed Seq-ids is read with SEQ_ID_PREFER_ACCESSION_OVER_GI");
     assert!(parsed.parsed_seqids());
-    let plain = TblastxDatabase::open(path("tests/seqdb/db/nucl_v4"), &settings)
+    let unparsed = open_restricted(&path("tests/seqdb/db/nucl_v4"), &settings)
         .expect("a database without parsed Seq-ids opens with SEQ_ID_PREFER_ACCESSION_OVER_GI");
-    assert!(!plain.parsed_seqids());
+    unparsed
+        .read_at_formatter()
+        .expect("a database without parsed Seq-ids is read with SEQ_ID_PREFER_ACCESSION_OVER_GI");
+    assert!(!unparsed.parsed_seqids());
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-911
@@ -70,8 +89,10 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     )
     .unwrap();
     TblastxDatabase {
-        parsed: db.has_parsed_seqids().unwrap(),
-        statistics: db.statistics().unwrap(),
+        formatter_reads: shared::FormatterReads::filled(
+            db.has_parsed_seqids().unwrap(),
+            db.statistics().unwrap(),
+        ),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),

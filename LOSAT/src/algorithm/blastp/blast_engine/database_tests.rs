@@ -205,23 +205,28 @@ fn prot_v4_at_the_page_end(
 }
 
 /// A total length of 0 makes the statistics read the length of OID 0 (`BLAST_GapAlignSetUp`),
-/// which BLASTP takes where it opens its database (line RG item T8n): with the header array and
-/// the start of OID 0 inside the page and its end past it, the open refuses that read with the
-/// one text of a read past the page (NCBI BLAST+ 2.17.0 reads memory past its mapping there);
-/// the same file with its total opens. With only the last offset past the page, the statistics
-/// hold the length of OID 0 and 1 sequence, as NCBI's setup does.
+/// which BLASTP takes where NCBI makes its formatter (`read_at_formatter`; line RG item T8n,
+/// line D35-E1), not where it opens its database: with the header array and the start of OID 0
+/// inside the page and its end past it, the open succeeds and the reads at the formatter refuse
+/// that read with the one text of a read past the page (NCBI BLAST+ 2.17.0 reads memory past its
+/// mapping there); the same file with its total opens. With only the last offset past the page,
+/// the statistics hold the length of OID 0 and 1 sequence, as NCBI's setup does.
 #[test]
-fn a_total_of_0_reads_oid_0_where_blastp_opens_its_database() {
+fn a_total_of_0_reads_oid_0_where_blastp_makes_its_formatter() {
     let settings = ApplicationSettings::default();
     let count = open("prot_v4").num_sequences() as usize;
     assert!(count >= 2);
     let (_dir, path) = prot_v4_at_the_page_end(4 * (count + 1) + 4, true);
-    let error = format!(
-        "{:#}",
-        BlastpDatabase::open(&path, &settings, "BLASTP")
-            .err()
-            .unwrap()
-    );
+    let opened = BlastpDatabase::open_restricted(
+        path.as_bytes(),
+        &settings,
+        "BLASTP",
+        None,
+        None,
+        &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+    )
+    .expect("the opening reads no length of OID 0");
+    let error = format!("{:#}", opened.read_at_formatter().err().unwrap());
     assert!(
         error.contains(
             "the index file ends inside its offset arrays (8 bytes wanted at offset 4092"
@@ -311,14 +316,54 @@ fn a_database_without_a_title_shows_its_name() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// The first header of each volume is read when the database is opened (`shared::
-// check_seqids`), as before line DBID ID2a: a header that LOSAT does not read is refused
-// there, and only one with parsed Seq-ids is let through (review 1 of ID2a, M2). A header
-// that NCBI's read fails on is not refused: NCBI reads no header at the opening, and fails
-// where a report reads it (RG-T5d G3); the volume is classified by its next header.
+// Line DBID item seqrank-env (2026-12-14), in place of DECISIONS 3 Q8's refusal: a variable that
+// moves the GIs to the end of NCBI's ranks (SEQ_ID_PREFER_ACCESSION_OVER_GI, SEQ_ID_AVOID_GI)
+// changes the Seq-align ids of a database with parsed Seq-ids (`common::database::check_seqids`),
+// which LOSAT reads through the ranks of the run: the blastp family's database (BLASTP, PSIBLAST,
+// RPSBLAST, DELTABLAST) opens under it, and its first headers are read where NCBI makes its
+// formatter (`read_at_formatter`, line D35-E1): the opening reads none.
+#[test]
+fn a_seq_id_variable_opens_a_database_with_parsed_seqids() {
+    let settings = ApplicationSettings {
+        seq_id_rank_variable: Some("SEQ_ID_AVOID_GI"),
+        gi_rank: crate::seqid::rank::RunRank::new(crate::seqid::rank::GiRank::Last),
+        ..ApplicationSettings::default()
+    };
+    let open_restricted = |name: &str, program: &'static str| {
+        BlastpDatabase::open_restricted(
+            fixture(name).as_bytes(),
+            &settings,
+            program,
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        )
+    };
+    for program in ["BLASTP", "PSIBLAST"] {
+        for (name, parsed) in [("prot_ids_v4", true), ("prot_v4", false)] {
+            let database = open_restricted(name, program)
+                .unwrap_or_else(|error| panic!("{program} {name}: {error:#}"));
+            database
+                .read_at_formatter()
+                .unwrap_or_else(|error| panic!("{program} {name}: {error:#}"));
+            assert_eq!(
+                database.formatter_reads.parsed_seqids(),
+                parsed,
+                "{program} {name}"
+            );
+        }
+    }
+}
+
+// The first header of each volume is read where NCBI makes its formatter (`shared::
+// check_seqids` in `BlastpDatabase::read_at_formatter`, which the tests' `open` makes; line
+// D35-E1), as before line DBID ID2a: a header that LOSAT does not read is refused there, and
+// only one with parsed Seq-ids is let through (review 1 of ID2a, M2). A header that NCBI's read
+// fails on is not refused: NCBI reads no header at the opening, and fails where a report reads
+// it (RG-T5d G3); the volume is classified by its next header.
 #[cfg(unix)]
 #[test]
-fn the_first_header_of_each_volume_is_read_at_open() {
+fn the_first_header_of_each_volume_is_read_at_the_formatter() {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
         "losat-db-badheader-{}-{:?}",
         crate::utils::test_dir::process_id(),
@@ -1451,7 +1496,6 @@ fn excluded_lists_leave_marks_of_their_places() {
         Some(&negative),
         None,
         &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
-        true,
     )
     .unwrap();
     let mut lists = make();
@@ -2447,7 +2491,10 @@ fn blocks_with_the_prefetch_need_lookups_that_cannot_be_refused() {
         let db =
             SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
         let database = BlastpDatabase {
-            statistics: db.statistics().unwrap(),
+            formatter_reads: shared::FormatterReads::filled(
+                db.has_parsed_seqids().unwrap(),
+                db.statistics().unwrap(),
+            ),
             db,
             name: b"sprot_tax".to_vec(),
             taxdb: shared::TaxdbRun::default(),

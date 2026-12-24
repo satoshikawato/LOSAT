@@ -1896,7 +1896,7 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
     // The totals scan: the constructor builds the list (one line), and the formatter's reopening
     // of the name builds it again (one line).
     for (alias, without) in [("g4_sqff", "g4_sq"), ("g_sqff", "g_sq")] {
-        let mut db = open(alias).unwrap();
+        let db = open(alias).unwrap();
         assert_eq!(lines(&db), lines(&open(without).unwrap()), "{alias}");
         assert_eq!(db.take_cerr(), std::slice::from_ref(&line), "{alias}");
         assert!(db.take_cerr().is_empty(), "{alias}: once per build");
@@ -1909,7 +1909,7 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
     // `NSEQ` and `LENGTH`: the first use builds it (a reader, or a search's first OIDs); the
     // reopening builds nothing.
     for alias in ["g4_sqffn", "g_sqffn"] {
-        let mut db = open(alias).unwrap();
+        let db = open(alias).unwrap();
         assert!(db.take_cerr().is_empty(), "{alias}: not built yet");
         let name = idlist.join(alias);
         db.read_name_records(name.to_str().unwrap().as_bytes(), false)
@@ -1929,11 +1929,12 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
 }
 
 // Line RG-XT item X7-2h V1: BLASTN's mixer reads the records of the names for its first size on the
-// opening that the search takes, and the search reads them again after its list
-// (`common::database::names_total_length`, `restrict_database`). The names of a `-db` list of
-// several names are opened alone, without the list: the second read of the same value and masks
-// keeps the first's records and lines (here without the files of a name, removed between the
-// reads), and a read of other masks opens the names again.
+// opening that the search takes, and the search reads them again where NCBI makes its formatter
+// (`common::database::names_total_length`, `open_names_at_formatter`). The names of a `-db` list
+// of several names are opened alone, without the list: the second read of the same value and
+// masks keeps the first's records and lines (here without the files of a name, removed between
+// the reads). A read of other masks after it is LOSAT's internal error
+// (`another_read_of_the_names_is_an_internal_error`).
 #[test]
 fn the_names_of_a_list_are_opened_once_for_their_records() {
     let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
@@ -1966,7 +1967,7 @@ fn the_names_of_a_list_are_opened_once_for_their_records() {
             })
             .collect::<Vec<_>>()
     };
-    let mut db = SeqDb::open(&value, SeqType::Protein).unwrap();
+    let db = SeqDb::open(&value, SeqType::Protein).unwrap();
     db.read_name_records(value.as_bytes(), false).unwrap();
     let first = shown(&db);
     assert_eq!(first.len(), 2);
@@ -1980,10 +1981,29 @@ fn the_names_of_a_list_are_opened_once_for_their_records() {
         std::slice::from_ref(&line),
         "its lines"
     );
-    db.read_name_records(value.as_bytes(), true)
-        .expect_err("other masks open the names again");
-    db.read_name_records(value.as_bytes(), false)
-        .expect_err("a read that failed keeps nothing");
+}
+
+// Line D35-E1 step 3b: the names' records are read once, where NCBI's formatter opens each name
+// (`SeqDb::read_name_records`); a path that asks for them before (`SeqDb::name_records`) or that
+// reads them again for other masks fails loudly (LOSAT's internal error, a panic).
+#[test]
+#[should_panic(expected = "names were asked for before the formatter's opening of each name")]
+fn the_names_asked_for_before_their_read_are_an_internal_error() {
+    let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let db = SeqDb::open(idlist.join("g4").to_str().unwrap(), SeqType::Protein).unwrap();
+    let _ = db.name_records();
+}
+
+#[test]
+#[should_panic(expected = "names were read again for another -db value or masks")]
+fn another_read_of_the_names_is_an_internal_error() {
+    let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let name = idlist.join("g4");
+    let name = name.to_str().unwrap();
+    let db = SeqDb::open(name, SeqType::Protein).unwrap();
+    db.read_name_records(name.as_bytes(), false).unwrap();
+    assert_eq!(db.name_records().len(), 1);
+    let _ = db.read_name_records(name.as_bytes(), true);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:235-240

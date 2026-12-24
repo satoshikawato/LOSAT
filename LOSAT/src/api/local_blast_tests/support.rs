@@ -483,7 +483,30 @@ pub(super) fn search_called(
     formats: &[(&str, bool)],
     hits: bool,
     later: Option<&mut [Vec<u8>]>,
+    observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+) -> Called {
+    search_called_to(argv, formats, hits, later, observer, false)
+}
+
+/// A receiver of side files that keeps none (`report::run_files::FileReceiver`).
+struct Dropped;
+
+impl crate::report::run_files::FileReceiver for Dropped {
+    fn receive(&self, _name: &[u8], _bytes: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// [`search_called`], whose outfmt 13 and 14 go, where `side_files`, to the caller's receiver of
+/// their side files (`OutputSink::Files` of `-out results`, the sink kind that LOSAT Web gives
+/// them; the receiver keeps none), and else, as every other format, to writers.
+pub(super) fn search_called_to(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    hits: bool,
+    later: Option<&mut [Vec<u8>]>,
     mut observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+    side_files: bool,
 ) -> Called {
     use crate::api::local_blast::{
         run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
@@ -563,7 +586,15 @@ pub(super) fn search_called(
                 } else {
                     FormatRefusal::FailsCall
                 },
-                sink: OutputSink::Writer(sink),
+                sink: match side_files
+                    && matches!(outfmt.split_whitespace().next(), Some("13" | "14"))
+                {
+                    true => OutputSink::Files(
+                        sink,
+                        crate::report::blast_xml2::SideFileSink::new("results", Arc::new(Dropped)),
+                    ),
+                    false => OutputSink::Writer(sink),
+                },
             })
             .collect(),
         diagnostics: &mut diagnostics,

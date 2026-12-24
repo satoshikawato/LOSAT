@@ -13,7 +13,9 @@ fn fixture(name: &str) -> String {
 // moves the GIs to the end of NCBI's ranks (SEQ_ID_PREFER_ACCESSION_OVER_GI, SEQ_ID_AVOID_GI)
 // changes the Seq-align ids of a database with parsed Seq-ids, and with them the definition line
 // that the reports show for an entry with several (`common::database::check_seqids`), which LOSAT
-// reads through the ranks of the run: such a database opens under it, with the rank it names.
+// reads through the ranks of the run: such a database opens under it, with the rank it names. Its
+// first headers are read where NCBI makes its formatter (`read_at_formatter`, line D35-E1): the
+// opening reads none.
 #[test]
 fn a_seq_id_variable_opens_a_database_with_parsed_seqids() {
     let settings = ApplicationSettings {
@@ -21,12 +23,28 @@ fn a_seq_id_variable_opens_a_database_with_parsed_seqids() {
         gi_rank: crate::seqid::rank::RunRank::new(crate::seqid::rank::GiRank::Last),
         ..ApplicationSettings::default()
     };
-    let parsed = BlastxDatabase::open(fixture("prot_ids_v4"), &settings)
-        .expect("a database with parsed Seq-ids opens with SEQ_ID_AVOID_GI");
+    let open_restricted = |name: &str| {
+        BlastxDatabase::open_restricted(
+            fixture(name).as_bytes(),
+            &settings,
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+            super::super::args::ProgramName::BLASTX,
+        )
+    };
+    let parsed = open_restricted("prot_ids_v4")
+        .expect("the opening of a database with parsed Seq-ids reads no header");
+    parsed
+        .read_at_formatter()
+        .expect("a database with parsed Seq-ids is read with SEQ_ID_AVOID_GI");
     assert!(parsed.parsed_seqids());
-    let plain = BlastxDatabase::open(fixture("prot_v4"), &settings)
+    let unparsed = open_restricted("prot_v4")
         .expect("a database without parsed Seq-ids opens with SEQ_ID_AVOID_GI");
-    assert!(!plain.parsed_seqids());
+    unparsed
+        .read_at_formatter()
+        .expect("a database without parsed Seq-ids is read with SEQ_ID_AVOID_GI");
+    assert!(!unparsed.parsed_seqids());
 }
 
 #[test]
@@ -65,11 +83,10 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
     let path = tests.join("db_search").join(name);
     let db = SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
     BlastxDatabase {
-        statistics: db.statistics().unwrap(),
+        formatter_reads: shared::FormatterReads::filled(false, db.statistics().unwrap()),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
-        parsed_seqids: false,
         program: "BLASTX",
     }
 }
@@ -436,11 +453,10 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
     );
     let db = SeqDb::open_in(spec.as_bytes(), SeqType::Protein, &search).unwrap();
     let database = BlastxDatabase {
-        statistics: db.statistics().unwrap(),
+        formatter_reads: shared::FormatterReads::filled(false, db.statistics().unwrap()),
         db,
         name: spec.into_bytes(),
         taxdb: shared::TaxdbRun::default(),
-        parsed_seqids: false,
         program: "BLASTX",
     };
     let read = |lists: &[(usize, i32)]| {

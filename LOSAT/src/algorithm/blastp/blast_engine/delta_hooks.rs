@@ -320,7 +320,7 @@ impl DeltaRun {
         };
         let name_bytes = crate::utils::os_bytes::os_str_bytes(name);
         let name = crate::seqdb::db_argument_name_bytes(&name_bytes);
-        let mut db = crate::algorithm::common::database::open_database(
+        let db = crate::algorithm::common::database::open_database(
             name,
             crate::seqdb::SeqType::Protein,
             &settings,
@@ -530,6 +530,13 @@ impl DeltaRun {
                 .ok_or_else(|| {
                     anyhow!("LOSAT internal error: deltablast opened no domain database")
                 })?;
+        // The domain search makes no formatter and is opened after the prolog (its first round):
+        // its names are opened again at its opening, without their lines
+        // (`BlastpDatabase::open_names_without_formatter`), and its database's headers are read
+        // there (`BlastpDatabase::read_at_formatter`; line D35-E1), where its refusal of a Seq-id
+        // variable came before.
+        database.open_names_without_formatter(resolved.db_mask.is_some())?;
+        database.read_at_formatter()?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1518-1523
         if ethresh <= 0.0 {
             return Err(crate::algorithm::psiblast::pssm::blast_options_error(
@@ -719,24 +726,31 @@ impl DeltaRun {
         }
         let range_start = query.placement.map_or(0, |placement| placement.offset);
         let hits = side.hits(list.as_ref(), range_start)?;
-        let hits = cdd_input::included_hits(hits, self.options.domain_inclusion_ethresh);
+        // A Seq-align without its E-value is NCBI's error (exit 3), before `-rpsdb` opens again.
+        let hits = cdd_input::included_hits(hits, self.options.domain_inclusion_ethresh)
+            .map_err(engine_error)?;
         let hits = cdd_input::remove_multiple_cd_hits(hits)
             .map_err(|refusal| anyhow!(refusal.message()))?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423
-        // `CCddInputData::x_FillHitsData` opens `-rpsdb` again, without a list, and looks each kept
-        // hit's Seq-id up (`SeqidToOid`): its lines (`SeqDb::reopen_cerr`) where its open builds
-        // the OID list, else where the query keeps a hit; before the profile files open (probe O4-6
-        // of line RG-F3).
-        crate::report::diag_log::Posts::cerr(
-            side.database
-                .seqdb()
-                .reopen_cerr()
-                .lines_if(!hits.is_empty()),
-        )
-        .write(&mut *diagnostics, args.archive.as_ref())?;
+        // `CCddInputData::x_FillHitsData` opens `-rpsdb` again, without a list, then the profile
+        // files, then looks each kept hit's Seq-id up (`SeqidToOid`, `fill_oids`). The lines of
+        // that open (`SeqDb::reopen_cerr`) come at the open where it builds the OID list (probe
+        // O4-6 of line RG-F3), else at the first lookup, after the files: without `.wcounts` NCBI
+        // writes the domain search's line, then the files' error (probe `dtn.nowc` of line DBID
+        // item dlzpig255).
+        let (at_open, at_first_use) = side
+            .database
+            .seqdb()
+            .reopen_cerr()
+            .at_open_and_first_use(!hits.is_empty());
+        crate::report::diag_log::Posts::cerr(at_open)
+            .write(&mut *diagnostics, args.archive.as_ref())?;
         // The files open after the domain search, also for a query without a hit.
         let files = side.profile_files()?;
+        crate::report::diag_log::Posts::cerr(at_first_use)
+            .write(&mut *diagnostics, args.archive.as_ref())?;
+        fill_oids(side.database.seqdb(), &hits)?;
         let msa = cdd_input::build_msa(letters, &hits, &files, range_start)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:412-445
         let (matrix, sbp) = engine_score_block(
@@ -911,7 +925,7 @@ impl DomainSide {
             let id = match ids.entry(hsp_list.oid) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(self.profile_id(hsp_list.oid)?)
+                    entry.insert(self.alignment_id(hsp_list.oid)?)
                 }
             };
             for hsp in &hsp_list.hsps {
@@ -950,15 +964,16 @@ impl DomainSide {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
-    /// The Seq-align id of the profile `oid` (the id that `SeqidToOid` finds back, or the
-    /// ordinal id of a database whose profiles have no parsed Seq-ids).
-    fn profile_id(&self, oid: u32) -> Result<ParsedSeqId> {
+    /// The Seq-align id of the profile `oid` (the ordinal id of a database whose profiles have no
+    /// parsed Seq-ids), which the PSSM input looks up again (`fill_oids`).
+    fn alignment_id(&self, oid: u32) -> Result<ParsedSeqId> {
         use crate::seqdb::SequenceHeader;
-        let seqdb = self.database.seqdb();
-        let header = seqdb
+        let header = self
+            .database
+            .seqdb()
             .read_header_of_oid(oid)
             .map_err(|error| anyhow!("{error}"))?;
-        let id = match header {
+        Ok(match header {
             SequenceHeader::Parsed(set) => set
                 .alignment_id()
                 .map_err(|error| crate::cli::NativeError::rank("deltablast", &error))?
@@ -972,19 +987,7 @@ impl DomainSide {
                 db: b"BL_ORD_ID".to_vec(),
                 tag: ObjectId::Id(oid as i32),
             }),
-        };
-        // `CCddInputData` reads the files by the OID that the id finds in the database.
-        let found = seqdb
-            .seqid_lookup()
-            .map_err(|error| anyhow!("{error}"))?
-            .seqid_to_oid(&id)
-            .map_err(|error| anyhow!("{error}"))?;
-        if found != Some(oid) {
-            bail!(
-                "a domain database in which the Seq-align id of a profile finds another profile or none is not supported by LOSAT's DELTABLAST"
-            );
-        }
-        Ok(id)
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:576-592
@@ -1000,6 +1003,51 @@ impl DomainSide {
         *files = Some(Arc::clone(&opened));
         Ok(opened)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423
+/// `CCddInputData::x_FillHitsData` after the profile files open: each kept hit's Seq-align id
+/// looked up in the domain database `seqdb` (`CHit::FillData`'s `SeqidToOid`), in the hits' order,
+/// whose OID's columns the PSSM reads. A lookup that throws on the id
+/// (`SeqidLookup::throws_on_id`, such as on a `PIG` or `BL_ORD_ID` id with a string tag) ends the
+/// run with NCBI's exception (`cli::NativeError::exception`, exit status 255), one that fails on a
+/// file with the reader's error (`common::database::database_error_of`); an id that finds another
+/// profile or none is LOSAT's refusal (NCBI reads another profile's columns). One lookup for each
+/// run of hits of one profile: `cdd_input::remove_multiple_cd_hits` sorts the hits by id and a
+/// profile's hits have one id (a later run of the same profile looks it up again, with the same
+/// answer).
+fn fill_oids(seqdb: &crate::seqdb::SeqDb, hits: &[Hit]) -> Result<()> {
+    use crate::algorithm::common::database::database_error_of;
+    use crate::cli::NativeError;
+    if hits.is_empty() {
+        return Ok(());
+    }
+    let lookup = seqdb
+        .seqid_lookup()
+        .map_err(|error| database_error_of(&error, "DELTABLAST"))?;
+    let mut previous = None;
+    for hit in hits {
+        if previous == Some(hit.oid) {
+            continue;
+        }
+        previous = Some(hit.oid);
+        let found = match lookup.seqid_to_oid(&hit.id) {
+            Ok(found) => found,
+            Err(error) => {
+                return Err(match lookup.throws_on_id(&hit.id) {
+                    Some(exception) => NativeError::exception(&exception).into(),
+                    None => database_error_of(&error, "DELTABLAST"),
+                })
+            }
+        };
+        if found != Some(hit.oid) {
+            bail!(
+                "a domain database in which the Seq-align id of a profile finds another profile or none is not supported by LOSAT's DELTABLAST"
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

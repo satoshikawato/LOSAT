@@ -3,7 +3,8 @@
 //! on a whole run of the binary of each search program.
 //!
 //! NCBI keeps the queries and the subjects in one scope and finds a sequence again by its id: of
-//! two subjects with one id it shows the first for both, a subject with the id of a query is shown
+//! two subjects with one id it shows the first for both, or stops with an error where the second
+//! is longer (`believed::subject_pair_reason`), a subject with the id of a query is shown
 //! with the query's title, and a subject's accession without a version is one sequence with the
 //! query's version of it (probe `DI7/ws/pd_sub.py`, 2026-11-01; the other way, the subject is
 //! itself: fix round 1 of line RG-X item X7-1w). A record given as both query and subject is

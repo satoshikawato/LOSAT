@@ -9170,10 +9170,17 @@ impl TaxdbRun {
     /// had looked the taxonomy database up and claimed the warning in the call's state, which the
     /// first format's run, which reads nothing then, posts at its own read of a later batch).
     /// What a reader met and what the database can write are the search's and stay.
+    ///
+    /// `search`: the call's first read of a UTF8String header among the search's own reads
+    /// (`Utf8Read`), whose warning the call's run posts where it has neither posted it nor claimed
+    /// it for a load (`SeqDb::utf8_posted`): that answer's run makes those reads too, so it posts
+    /// the warning unless one of its loads did before, and a load of it whose warning names the
+    /// same member writes no text (the call's post, which every format's run is counted to hold,
+    /// stands for it; `Utf8RunState::with_search_post`; open point 2's residual, 2026-12-25).
     pub(crate) fn as_answer_run<T>(
         &self,
         db: &SeqDb,
-        answer: usize,
+        (answer, search): (usize, Option<&Utf8Read>),
         model: impl FnOnce() -> T,
     ) -> T {
         let mut run = {
@@ -9183,9 +9190,13 @@ impl TaxdbRun {
                 None => AnswerRun::default(),
             }
         };
+        let search = search.filter(|_| !db.utf8_posted());
+        run.utf8
+            .with_search_post(search.map(|read| read.path.clone()));
         self.swap_run(db, &mut run);
         let modelled = model();
         self.swap_run(db, &mut run);
+        run.utf8.end_call();
         self.answer_runs
             .lock()
             .expect("the answers' runs")
@@ -11891,7 +11902,10 @@ fn volume_name(db: &SeqDb, volume: usize) -> String {
 /// The warning (803.10) that the load of `parsed`'s Seq-align id posts, where its lookup reads a
 /// header with a UTF8String where a VisibleString is expected (`ParsedSubject::scope_utf8`) and
 /// the run has not posted it (`SeqDb::claim_utf8_post`, once): `Warning: (803.10) [<program>] ...`
-/// naming the member of that header (`seqid::ber::utf8_string_warning`); else empty.
+/// naming the member of that header (`seqid::ber::utf8_string_warning`); else empty. Empty too in
+/// the run alone of another answer's formats where the call's run posts the warning of the
+/// search's read naming the same member, which stands for it (`SeqDb::search_posts_member`;
+/// line WQA's walk F2, piece (d), open point 2's residual, 2026-12-25).
 #[cold]
 #[inline(never)]
 fn scope_utf8_lead(
@@ -11902,7 +11916,7 @@ fn scope_utf8_lead(
     let Some(path) = scope_utf8_path(db, parsed) else {
         return Vec::new();
     };
-    if !db.claim_utf8_post() {
+    if !db.claim_utf8_post() || db.search_posts_member(&path) {
         return Vec::new();
     }
     crate::seqid::ber::utf8_string_warning(lower, &path)

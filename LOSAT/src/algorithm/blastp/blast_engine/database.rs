@@ -592,9 +592,14 @@ impl BlastpDatabase {
     }
 
     /// `model` in the state of NCBI's run alone of the formats of the throw answer `answer`, which
-    /// prefetch by the other answer of `s_PreFetchSeqs` than the call's first format
+    /// prefetch by the other answer of `s_PreFetchSeqs` than the call's first format, with the
+    /// call's first read of a UTF8String header among the search's own reads, `search`
     /// (`shared::TaxdbRun::as_answer_run`).
-    pub(super) fn as_answer_run<T>(&self, answer: usize, model: impl FnOnce() -> T) -> T {
+    pub(super) fn as_answer_run<T>(
+        &self,
+        answer: (usize, Option<&Utf8Read>),
+        model: impl FnOnce() -> T,
+    ) -> T {
         self.taxdb.as_answer_run(&self.db, answer, model)
     }
 

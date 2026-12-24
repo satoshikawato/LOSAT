@@ -8,10 +8,10 @@ use super::lib_child_support;
 use super::support::{
     assert_all_failed_call_ends_run, assert_failed_alone_as_alone, assert_formats_as_alone,
     assert_later_batch_find_as_alone, assert_later_receivers_as_alone, assert_observer_ranges,
-    assert_refused_beside_outfmt_5, assert_tabular_ranges, db_search_volumes, field,
-    fixture_letters, pdbnorm_1ab8_letters, read_records, reader_records, run_formats,
-    run_formats_with, search_refusing, search_refusing_posts, temp_path, with_padded_first_record,
-    Run, TempFasta,
+    assert_receivers_as_alone, assert_refused_beside_outfmt_5, assert_tabular_ranges,
+    db_search_volumes, field, fixture_letters, pdbnorm_1ab8_letters, read_records, reader_records,
+    run_formats, run_formats_with, search_refusing, search_refusing_posts, temp_path,
+    with_padded_first_record, Run, TempFasta,
 };
 use crate::algorithm::blastp::BlastpArgs;
 use crate::api::local_blast::{run_local_blastp, FormatOutput, OutputSink, ReportOutputs};
@@ -2067,6 +2067,43 @@ fn a_later_formats_receiver_holds_its_own_prefetch_texts_beside_a_first_format_w
     let argv = later_reads_argv(&database);
     for formats in [["8", "6"], ["8", "0"]] {
         assert_later_receivers_as_alone(&argv, &formats);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbidiag.hpp:617-622
+// The same where the search's own read of a later batch posts the warning too: NCBI posts it once
+// per process, so the run alone of outfmt 6 (or 0) after outfmt 8 posts it at the first of its
+// prefetch's load of q0's batch and the search's read of q1's (pdo_none's OID 2, `gb|DUP00001.1|`
+// with a UTF8String title, the same member), outfmt 8's at that read (NCBI BLAST+ 2.17.0, list
+// "pdo_same pds pdo_none", BATCH_SIZE=1, -evalue 1e-5 -max_target_seqs 1: q0 then q1 one (803.10)
+// in outfmt 6, 8, 0 and 11 each, both orders; q0 alone one in outfmt 6 and 0, none in 8 and 11;
+// line WQA's walk F2, probe3, 2026-12-25). The call's post of the search's read, which every
+// format's run is counted to hold, stands for the later format's (`TaxdbRun::as_answer_run`; open
+// point 2's residual): its receiver holds no line of its own then.
+#[test]
+fn a_later_formats_receiver_leaves_its_prefetch_warning_to_the_searchs_read_of_a_later_batch() {
+    let test =
+        "a_later_formats_receiver_leaves_its_prefetch_warning_to_the_searchs_read_of_a_later_batch";
+    if !lib_child_support::in_child(module_path!(), test, &[("BATCH_SIZE", "1")]) {
+        return;
+    }
+    let database = db_search_volumes(&["t5/pdo_same", "t5/pds", "t5/pdo_none"]);
+    let (q0, q1) = (
+        fixture_letters("tests/db_search/t5/hd_q0.faa"),
+        fixture_letters("tests/db_search/t5/hd_q1.faa"),
+    );
+    for (name, records) in [
+        ("blastp_later_utf8_q01.faa", [("q0", &q0), ("q1", &q1)]),
+        ("blastp_later_utf8_q10.faa", [("q1", &q1), ("q0", &q0)]),
+    ] {
+        let records = records.map(|(id, letters)| (id, letters.as_slice()));
+        let query = TempFasta::new(name, &records);
+        let query = query.0.display().to_string();
+        let mut argv = later_reads_argv(&database);
+        argv[3] = &query;
+        eprintln!("{name}");
+        assert_receivers_as_alone(&argv, &["8", "6"], Some(false));
+        assert_receivers_as_alone(&argv, &["8", "0"], None);
     }
 }
 
